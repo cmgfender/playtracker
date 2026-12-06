@@ -120,10 +120,11 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   }
 
   // how you played it: tracked sessions when there are any, else the shape of the history
-  const ses = db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(s.minutes), 0) m, MAX(s.minutes) longest FROM sessions s JOIN entries e ON e.id = s.entry_id
+  // (by the game's entries: left to itself SQLite walks every play session of the library by length)
+  const ses = db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(s.minutes), 0) m, MAX(s.minutes) longest FROM sessions s INDEXED BY sessions_entry_kind_time JOIN entries e ON e.id = s.entry_id
     WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play' AND s.source != 'inferred'`).get(id);
   if (ses.c >= 2) {
-    const big = db.prepare(`SELECT s.minutes, COALESCE(s.started_at, s.ended_at, s.window_end) t FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play' AND s.source != 'inferred'
+    const big = db.prepare(`SELECT s.minutes, COALESCE(s.started_at, s.ended_at, s.window_end) t FROM sessions s INDEXED BY sessions_entry_kind_time JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play' AND s.source != 'inferred'
       ORDER BY s.minutes DESC, s.id LIMIT 1`).get(id);
     chapter('played', 'How you play it', B(count(ses.c, 'session')), ` on record, ${hrs(ses.m / ses.c)} at a time.`,
       big && big.minutes >= 60 ? [' The longest: ', B(hrs(big.minutes)), big.t ? [' on ', { d: dayKey(big.t), p: 'day' }] : '', '.'] : '');
