@@ -166,7 +166,7 @@ export function hostAllowed(header, { allowed = env('ALLOWED_HOSTS', ''), cors =
  * dbFile: undefined = from the environment and the data folder (resolveDbFile).
  * password: undefined = VESTIGO_PASSWORD / PLAYTRACKER_PASSWORD; passwordEnv names the variable a given one stands for.
  */
-export function createApp({ dbFile, password, passwordEnv, log: rawLog, scheduler = true, dev = process.env.NODE_ENV === 'development' } = {}) {
+export function createApp({ dbFile, password, passwordEnv, log: rawLog, scheduler = true, runtime = 'server', platforms = null, dev = process.env.NODE_ENV === 'development' } = {}) {
   const log = rawLog ? asLogger(rawLog) : createLogger();
   if (password === undefined) { password = env('PASSWORD'); passwordEnv ??= envSource('PASSWORD'); }
   dbFile ??= resolveDbFile({ log: log.scoped('db') });
@@ -181,7 +181,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
   const router = new Router();
   const http_ = { requests: 0, errors: 0, client_errors: 0, started_at: Date.now(), slow: 0 };
-  const app = { db, dbFile, settings, sync, backups, weekly, igdb, auth, log, version: pkg.version, revision: REVISION, router, http: http_, rebuildRollups: () => rebuildRollups(db) };
+  // runtime: 'server' (Docker, Unraid, node) or 'ios' (the iOS app's on-device engine, src/embedded.js):
+  // the UI hides what only a server has (a password, API tokens, metrics, the backups folder)
+  const app = { db, dbFile, settings, sync, backups, weekly, igdb, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
@@ -350,6 +352,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   let closed = false;
   return {
     server, app,
+    handler, // (req, res) without a socket: the iOS app's engine calls it directly (src/embedded.js)
     close: () => {
       if (closed) return;
       closed = true;
@@ -446,11 +449,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     log.info(`Vestigo ${pkg.version}${REVISION ? ` (${REVISION})` : ''} ready on port ${actual} (TZ=${tz}, db=${instance.app.dbFile})`);
     for (const ip of lanAddresses()) log.info(`  → http://${ip}:${actual}`);
     if (tz === 'UTC' && !process.env.TZ) log.warn('TZ is not set - daily stats use UTC. Set the TZ variable (e.g. America/New_York).');
+    // Bonjour, so the iPhone app finds this server on the home network (needs host networking)
+    if (env('MDNS') !== 'false') {
+      import('./services/mdns.js').then(({ advertise }) => { instance.mdns = advertise({ port: actual, version: pkg.version, log }); })
+        .catch((err) => log.warn(`Bonjour advertising is off: ${err.message}`));
+    }
   }).catch((err) => {
     log.error(`Could not listen on port ${port}: ${err.message}`);
     process.exit(1);
   });
-  const shutdown = (sig) => { log.info(`${sig} received, shutting down`); instance.close(); setTimeout(() => process.exit(0), 300); };
+  const shutdown = (sig) => { log.info(`${sig} received, shutting down`); instance.mdns?.close(); instance.close(); setTimeout(() => process.exit(0), 300); };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 }

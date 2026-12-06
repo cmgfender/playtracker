@@ -225,11 +225,11 @@ export function registerRoutes(r, app) {
     if (!Array.isArray(v)) throw new HttpError(400, `${name} must be an array`);
     return v;
   };
-  const { db, settings, sync, auth, version, revision = null } = app;
+  const { db, settings, sync, auth, version, revision = null, runtime = 'server', platforms: offered = null } = app;
 
   // ---------- meta ----------
-  r.get('/api/v1/health', () => ({ ok: true, version, revision, time: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { summary: 'Health check', public: true });
-  r.get('/api/v1/platforms', () => providerInfo(), { summary: 'Supported platforms and their credential fields' });
+  r.get('/api/v1/health', () => ({ ok: true, app: 'vestigo', runtime, version, revision, time: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { summary: 'Health check', public: true });
+  r.get('/api/v1/platforms', () => providerInfo(offered), { summary: 'Supported platforms and their credential fields' });
   r.get('/api/v1/platforms/:id/sign-in', (c) => {
     const p = providers[c.params.id];
     if (!p?.signInUrl) throw new HttpError(404, 'This platform has no sign-in link');
@@ -239,7 +239,7 @@ export function registerRoutes(r, app) {
   // ---------- auth ----------
   // password_env (the variable that sets the password) is configuration detail: signed-in callers only
   r.get('/api/v1/auth/status', (c) => ({
-    auth_enabled: auth.enabled(), authenticated: c.auth.ok, via: c.auth.via, password_source: auth.passwordSource(),
+    auth_enabled: auth.enabled(), authenticated: c.auth.ok, via: c.auth.via, password_source: auth.passwordSource(), runtime,
     ...(c.auth.ok ? { password_env: auth.passwordEnv() } : {}),
   }), { summary: 'Auth status', public: true });
   // failed logins per client address: after 5 within 15 minutes, wait (grows up to 15 minutes)
@@ -1093,6 +1093,7 @@ export function registerRoutes(r, app) {
 
   r.post('/api/v1/accounts/test', async (c) => {
     const platform = String(c.body.platform || '');
+    if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = objectField(c.body, 'config') || {};
     requireFields(platform, config);
     const p = providers[platform];
@@ -1129,6 +1130,7 @@ export function registerRoutes(r, app) {
 
   r.post('/api/v1/accounts', (c) => {
     const platform = String(c.body.platform || '');
+    if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = objectField(c.body, 'config') || {};
     requireFields(platform, config);
     const name = String(c.body.name || providers[platform].label).slice(0, 80);

@@ -89,7 +89,7 @@ function checklist({ accounts, hasData, syncs, dupes, hist }, { first = false } 
     { title: 'Date old playtime', done: hasData && pctSolid >= 80,
       text: !hasData ? 'Hours played before tracking are dated from what the platforms report.' : histMin ? `${pctSolid}% of the ${fmtHours(histMin)}h before tracking is dated solidly` : 'No history before tracking to date',
       act: hasData && pctSolid < 80 ? '<a class="btn sm" href="/history" data-link>Improve history</a>' : '' },
-    ...(state.authEnabled ? [] : [{ title: 'Protect with a password', done: false, text: 'Until you set one, anyone who can reach this server can see and change your data.', act: `<a class="btn sm" href="/settings#security" data-link>${icon('key')}Set a password</a>` }]),
+    ...(state.authEnabled || state.runtime === 'ios' ? [] : [{ title: 'Protect with a password', done: false, text: 'Until you set one, anyone who can reach this server can see and change your data.', act: `<a class="btn sm" href="/settings#security" data-link>${icon('key')}Set a password</a>` }]),
   ];
   const active = steps.findIndex((s) => !s.done);
   const done = steps.filter((s) => s.done).length;

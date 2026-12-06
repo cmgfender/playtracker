@@ -64,6 +64,17 @@ function segSetting(key, title, opts, s, desc = '') {
   return `<div class="setting"><div><div class="t">${title}</div>${desc ? `<div class="d">${desc}</div>` : ''}</div><div class="seg" data-seg="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(s[key]) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
 }
 
+/**
+ * Inside the iOS app (window.vestigoApp, set by the app before the page loads): where the library
+ * lives, and the way to the app's own settings (server, subscription, iCloud).
+ */
+function appCard() {
+  const a = window.vestigoApp;
+  const where = a.mode === 'device' ? 'On this iPhone, kept in your iCloud' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
+  return `<div class="card" id="ios-app"><div class="card-h"><h2>iPhone app</h2></div>
+    <div class="setting"><div><div class="t">Your library</div><div class="d">${where}</div></div><button class="btn sm" data-app-settings>${icon('settings')}App settings</button></div></div>`;
+}
+
 /** The "Install app" row: an Install button when the browser offers one, else how (or why not). */
 function installRow() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -89,7 +100,8 @@ function savedTick(at, what) {
 }
 
 export async function settings(view, stale) {
-  const [s, tokens, auth, bk, ig] = await Promise.all([api('/settings'), api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null)]);
+  const onDevice = state.runtime === 'ios';
+  const [s, tokens, auth, bk, ig] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null)]);
   if (stale()) return;
   const assumed = await api('/history/assumed').catch(() => null);
   if (stale()) return;
@@ -99,6 +111,7 @@ export async function settings(view, stale) {
     <div class="page-h"><div><h1>Settings</h1></div><span class="vh" role="status" id="set-st"></span></div>
     <div class="grid grid-2">
       <div class="stack">
+        ${window.vestigoApp ? appCard() : ''}
         <div class="card" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">saved for every device</span></div>
           ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens')}
           <div class="setting"><div><div class="t" id="accent-t">Accent</div></div><div class="row wrap" role="group" aria-labelledby="accent-t">${ACCENTS.map(([c, name]) => `<button class="swatch" data-accent="${c}" style="--c:${c}" aria-label="${name}" title="${name}" aria-pressed="${accent === c}"></button>`).join('')}
@@ -106,7 +119,7 @@ export async function settings(view, stale) {
           ${segSetting('ui_density', 'Density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], s, 'Compact fits more on screen')}
           ${segSetting('time_format', 'Time format', [['hm', '1h 5m'], ['decimal', '1.1h']], s)}
           <div class="setting"><div><div class="t">Start page</div><div class="d">What opens when you launch Vestigo</div></div><select class="input" data-str="start_page" style="width:auto">${[['home', 'Home'], ['library', 'Library'], ['sessions', 'Sessions'], ['stats', 'Stats']].map(([v, l]) => `<option value="${v}" ${s.start_page === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-          ${installRow()}
+          ${window.vestigoApp ? '' : installRow()}
           <h3 style="margin:16px 0 2px">Library</h3>
           ${segSetting('library_view', 'Default view', [['grid', 'Covers'], ['list', 'List']], s)}
           ${segSetting('cover_size', 'Cover size', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], s)}
@@ -178,15 +191,15 @@ export async function settings(view, stale) {
           <div class="setting"><div><div class="t">Summary time</div></div><input class="input" type="time" data-str="weekly_summary_time" value="${esc(s.weekly_summary_time)}" style="width:auto" aria-label="Weekly summary time"></div>
           <div class="row wrap" style="margin-top:8px"><button class="btn sm" id="wk-preview">${icon('eye')}Preview</button><button class="btn sm" id="wk-send">${icon('external')}Send last week’s now</button></div>
         </div>
-        <div class="card" id="security"><div class="card-h"><h2>Security</h2></div>
+        ${onDevice ? '' : `<div class="card" id="security"><div class="card-h"><h2>Security</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
           <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : '<p class="small muted" style="margin:0">No password set — anyone on your network can open Vestigo. Set one before exposing it through a reverse proxy.</p>'}
             <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
             <div><button class="btn">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
-        </div>
-        <div class="card" id="tokens"><div class="card-h"><h2>API tokens</h2><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
+        </div>`}
+        ${onDevice ? '' : `<div class="card" id="tokens"><div class="card-h"><h2>API tokens</h2><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
           <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span> · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
-        </div>
+        </div>`}
       </div>
     </div>`;
   bindScheduleFields(view);
@@ -370,7 +383,7 @@ export async function settings(view, stale) {
       await bkRedraw((box) => { const left = box.querySelectorAll('[data-bk-del]'); return left[Math.min(at, left.length - 1)] || box.querySelector('details summary'); });
     }
   });
-  $('#tok-new').addEventListener('click', () => modal({
+  $('#tok-new')?.addEventListener('click', () => modal({
     title: 'New API token',
     body: '<div class="field"><label>Name</label><input class="input" id="tok-name" placeholder="Home Assistant"></div><div id="tok-out"></div>',
     foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="tok-go">Create</button>',
@@ -386,6 +399,7 @@ export async function settings(view, stale) {
       });
     },
   }));
+  view.querySelector('[data-app-settings]')?.addEventListener('click', () => window.vestigoApp?.openSettings?.());
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-revoke]');
     if (!b) return;

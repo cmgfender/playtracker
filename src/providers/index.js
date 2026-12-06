@@ -45,8 +45,9 @@ const custom = {
 
 export const providers = { steam, xbox, psn, nintendo, custom };
 
-export function providerInfo() {
-  return Object.values(providers).map((p) => ({
+/** Every platform, or only those in `only` (the iPhone app can offer a subset; custom is always there). */
+export function providerInfo(only = null) {
+  return Object.values(providers).filter((p) => !only || p.id === 'custom' || only.includes(p.id)).map((p) => ({
     id: p.id, label: p.label, fields: p.fields, notes: p.notes, push: !!p.push, capabilities: p.capabilities,
     history_model: modelFor(p).describe(), history: p.profile?.history || null,
     presence_interval_sec: p.profile?.presence?.interval_sec || null, sync_after_session_sec: p.profile?.presence?.sync_after_sec || null,
