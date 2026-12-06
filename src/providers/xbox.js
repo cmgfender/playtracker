@@ -216,6 +216,9 @@ export const xbox = {
     const deferredSince = Object.fromEntries((account.state.deferred_titles || []).map((id) => [id, account.state.deferred_since?.[id] ?? null]));
     const unmetered = { ...(account.state.unmetered || {}) };
     const samples = [];
+    // weekly rechecks of titles without playtime, at most this many per sync (the rest wait for the next)
+    const recheckCap = Math.max(5, Math.floor(this.hourlyLimit(account) * 0.1));
+    let rechecks = 0;
     // most recently played first so active games are always fresh
     titles.sort((a, b) => Date.parse(b.titleHistory?.lastTimePlayed || 0) - Date.parse(a.titleHistory?.lastTimePlayed || 0));
     for (const t of titles) {
@@ -237,6 +240,16 @@ export const xbox = {
       // failed or odd response must not stick forever)
       const recheckDue = !(zeroChecked[extId] > Date.now() - 7 * 86_400_000);
       const wasUnmetered = !!unmetered[extId];
+      // a title asked again only because its weekly recheck is due (not played since): a few per
+      // sync. Titles first checked together come due together, and asking them all at once spent
+      // more than the hourly limit, deferred titles and held presence for an hour or two each week
+      const zeroLag = zeroChecked[extId] && lastPlayedAt && zeroChecked[extId] - lastPlayedAt < 3_600_000;
+      const lagged = readSoon[extId] && lastPlayedAt && readSoon[extId] - lastPlayedAt < 3_600_000;
+      const recheckOnly = existing && !changed && !lagged && !zeroLag && (wasUnmetered || !existing.playtime_min);
+      if (recheckOnly && recheckDue && rechecks >= recheckCap) {
+        items.push({ ...base, playtimeMin: existing.playtime_min });
+        continue;
+      }
       // played since last time, but the platform reports no playtime: tracked by presence, with
       // a fallback session ending at the new last-played time when presence missed it
       const fallback = existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {};
@@ -246,14 +259,13 @@ export const xbox = {
       }
       // unchanged since last time: reuse the stored minutes (titles stuck at 0 are rechecked
       // weekly, or on the next sync when the 0 was read right after a session: the stat lags it)
-      const zeroLag = zeroChecked[extId] && lastPlayedAt && zeroChecked[extId] - lastPlayedAt < 3_600_000;
-      const lagged = readSoon[extId] && lastPlayedAt && readSoon[extId] - lastPlayedAt < 3_600_000;
       if (existing && !changed && !lagged && !(!existing.playtime_min && (recheckDue || zeroLag))) {
         items.push({ ...base, playtimeMin: existing.playtime_min });
         continue;
       }
       if (budget <= 0) { deferredIds.push(extId); continue; }
       budget--;
+      if (recheckOnly) rechecks++;
       let minutes = null;
       let failure = null;
       let stats = null;

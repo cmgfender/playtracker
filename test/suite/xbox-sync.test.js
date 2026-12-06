@@ -1573,3 +1573,37 @@ describe('scheduler (real tick)', () => {
     }
   });
 });
+
+// =====================================================================================
+describe('weekly rechecks of titles without playtime', () => {
+  test('titles that come due together are rechecked a few per sync: nothing deferred, the hour not spent, every title kept', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      const ids = [];
+      for (let i = 0; i < 60; i++) {
+        const id = String(9000 + i);
+        x.title(id, { name: `PC Title ${i}`, minutes: 'absent', lastPlayed: T0 - 30 * DAY - i * HOUR, devices: ['PC'] });
+        ids.push(id);
+      }
+      x.title('8000', { name: 'Console Game', minutes: 500, lastPlayed: T0 - 2 * DAY });
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(statsCalls(x), 61, 'the first import reads every title');
+      // a week later all 60 are due at once
+      clock.advance(8 * DAY);
+      const c0 = statsCalls(x);
+      const r = await h.sync(acc.id);
+      const asked = statsCalls(x) - c0;
+      assert.ok(asked > 0 && asked <= 15, `a few rechecks per sync, not all 60 (asked ${asked})`);
+      assert.equal(r.body.games_seen, 61, 'titles waiting for their recheck are still in the library');
+      const info = JSON.parse(h.lastSync(acc.id).details).info;
+      assert.equal(info.deferred, 0, 'a recheck that waits is not a deferred title');
+      assert.equal(h.entries(acc.id).length, 61);
+      // the rest follow on later syncs, each title asked once
+      for (let i = 0; i < 6; i++) { clock.advance(HOUR); await h.sync(acc.id); }
+      for (const id of ids) assert.equal(statsCalls(x, id), 2, `title ${id} rechecked exactly once`);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+});
