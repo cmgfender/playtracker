@@ -107,7 +107,8 @@ export function advertise({ port, version, log, name = os.hostname() }) {
     socket.send(msg, 0, msg.length, PORT, GROUP, () => {});
   };
   socket.on('message', (msg) => {
-    const ours = new Set([SERVICE, `${instance}.${SERVICE}`.toLowerCase(), host, '_services._dns-sd._udp.local']);
+    // (questions are read in lower case: a host named Tower is asked for as vestigo-tower.local)
+    const ours = new Set([SERVICE, `${instance}.${SERVICE}`.toLowerCase(), host.toLowerCase(), '_services._dns-sd._udp.local']);
     if (parseQuestions(msg).some((q) => ours.has(q.name))) send();
   });
   socket.on('error', (err) => {
