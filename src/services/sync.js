@@ -687,6 +687,7 @@ export class SyncService {
       if (a.u > Date.now()) this.quota.set(a.id, { remaining: 0, blockedUntil: a.u });
     }
     this.presenceState = new Map(); // accountId -> { lastPoll, failures, error }
+    this.presencePaused = false; // the iOS app in the background: no live polls, scheduled syncs only
     this.timer = null;
     this.stopping = false;
   }
@@ -1435,7 +1436,7 @@ export class SyncService {
             this.sync(a.id, trigger).catch(() => {});
           }
         }
-        if (provider?.presence && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {
+        if (!this.presencePaused && provider?.presence && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {
           const st = this.presenceState.get(a.id) || {};
           const backoff = Math.min(10, 2 ** Math.max(0, (st.failures || 0) - 1));
           if (!st.lastPoll || now - st.lastPoll >= provider.profile.presence.interval_sec * 1000 * backoff) await this.pollPresence(a);
@@ -1453,6 +1454,7 @@ export class SyncService {
     this.coverTimer.unref?.();
     // one tick at a time: a platform hanging on a presence poll must not start another poll of
     // the same account every 30 seconds (requests are bounded by their timeouts)
+    this.tickOnce = tick;
     const run = () => {
       if (this.ticking) return;
       this.ticking = true;
@@ -1462,6 +1464,26 @@ export class SyncService {
     this.timer.unref?.();
     this.firstTick = setTimeout(run, 5_000);
     this.firstTick.unref?.();
+  }
+
+  /**
+   * Run every sync that is due now and wait for them (and any already running) to finish. For a
+   * host that is not always on (the iOS app's background refresh, a return to the foreground):
+   * the 30-second scheduler only runs while the process does. Presence is polled too unless paused.
+   */
+  async syncDue() {
+    if (!this.tickOnce || this.stopping) return { ran: 0 };
+    while (this.ticking) await new Promise((r) => setTimeout(r, 100));
+    this.ticking = true;
+    try { await this.tickOnce(); } finally { this.ticking = false; }
+    const pending = [...this.running.values()];
+    await Promise.allSettled(pending);
+    return { ran: pending.length };
+  }
+
+  /** Live presence polls off (the app went to the background) or back on. */
+  setPresencePaused(paused) {
+    this.presencePaused = !!paused;
   }
 
   stop() {

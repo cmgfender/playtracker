@@ -289,6 +289,7 @@ Main endpoints:
 | `VESTIGO_ALLOWED_HOSTS` | | Only matters without a password. Such an instance answers only to IP addresses, `localhost`, single-label names (`tower`) and local domains (`.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localdomain`, `.fritz.box`), so a website cannot reach it through DNS rebinding. Reach it by another name (a reverse proxy with its own domain)? List that name here, comma separated: `vestigo.example.com`, or `.example.com` for a domain and its subdomains, or `*` for any name. A refused name gets a 403 and one warning in the log that names it. The host of `VESTIGO_CORS_ORIGIN` and requests with an API token are always allowed. |
 | `PUID` / `PGID` | `99` / `100` | User and group the container runs as. It starts as root, fixes `/data` ownership, then drops to this user. |
 | `VESTIGO_PORT_FALLBACK` | `true` | With host networking, move to the next free port if the chosen one is taken |
+| `VESTIGO_MDNS` | `true` | Advertise the server on the local network (Bonjour, `_vestigo._tcp`) so the iPhone app finds it. Needs host networking; in a bridge network the app finds the server on port 7720 instead. Set to `false` to turn it off. |
 
 Every `VESTIGO_` variable (here and in the logging table above) also works under its PlayTracker name, so existing containers need no change:
 

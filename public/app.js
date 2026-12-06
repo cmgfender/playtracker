@@ -1173,6 +1173,9 @@ let themeWatch = false;
 async function boot({ focus = false } = {}) {
   const st = await api('/auth/status').catch(() => ({ auth_enabled: false, authenticated: true }));
   state.authEnabled = st.auth_enabled;
+  // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:
+  // inside the iOS app, in either mode (its native settings are reached from Settings and More)
+  state.runtime = st.runtime || 'server';
   if (!st.authenticated) { state.needLogin = true; return render(); }
   state.settings = await api('/settings').catch(() => ({}));
   applyTheme(state.settings);
@@ -1191,7 +1194,8 @@ async function boot({ focus = false } = {}) {
 }
 
 // offline support needs a secure context: HTTPS, or localhost / 127.0.0.1
-if ('serviceWorker' in navigator && window.isSecureContext) {
+// (not inside the iOS app: it serves the files itself, and a worker would keep an old server's UI)
+if ('serviceWorker' in navigator && window.isSecureContext && !window.vestigoApp) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 boot();
