@@ -1,5 +1,5 @@
 import { esc, icon, api, state, plural } from '../app.js';
-import { prose } from './shared.js';
+import { prose, emptyState } from './shared.js';
 
 // =====================================================================
 // You: the hub of the pages about the player (Insights, Legends, Year in review; Trophies is its own tab). It
@@ -20,6 +20,12 @@ export async function you(view, stale) {
   const year = state.latestYear || new Date().getFullYear();
   const near = (m?.coming || []).filter((x) => x.current > 0).slice(0, 4);
   const found = f?.findings || [];
+  // nothing played yet: one way forward, not a year in review of nothing
+  if (!m?.first_day && !found.length && !near.length) {
+    view.innerHTML = `<div class="page-h"><div><h1>You</h1><p>What your play says about you.</p></div></div>
+      <div class="card">${emptyState('user', 'Nothing to tell yet', 'Once Vestigo knows what you have played, this is where your habits, your stories and your year in review show up.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
+    return;
+  }
   view.innerHTML = `<div class="page-h"><div><h1>You</h1><p>What your play says about you${m?.first_day ? `, from ${m.first_precision === 'day' ? '' : 'about '}${m.first_day.slice(0, 4)} on` : ''}.</p></div></div>
     <a class="card you-year" href="/wrapped/${year}" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>${year} in review</b><span class="small muted">The trail you left this year, month by month</span></span>${icon('chevR', 'ic-16')}</a>
     ${found.length ? `<section class="card" id="you-found"><div class="card-h"><h2>What stands out this year</h2><a href="/insights" data-link>All insights${icon('chevR', 'ic-inline')}</a></div>
