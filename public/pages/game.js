@@ -154,12 +154,14 @@ function bindAch(root, ach) {
 
 export async function game(view, id, stale) {
   // what is drawn below Notes is asked for with the page's own data, not after it is up
-  const below = Promise.all([api(`/stats/records?range=all&game_id=${id}`).catch(() => null), import('../insights.js'), api(`/games/${id}/forecast`).catch(() => null)]);
+  const fcP = api(`/games/${id}/forecast`).catch(() => null);
+  const below = Promise.all([api(`/stats/records?range=all&game_id=${id}`).catch(() => null), import('../insights.js'), fcP]);
   below.catch(() => {});
-  const [g, ach, curve] = await Promise.all([
+  const [g, ach, curve, fc] = await Promise.all([
     api(`/games/${id}`),
     api(`/games/${id}/achievements`).catch(() => null),
     api(`/games/${id}/stats`).catch(() => null),
+    fcP,
   ]);
   if (stale()) return;
   setTitle(g.title);
@@ -232,6 +234,7 @@ export async function game(view, id, stale) {
           <div class="row wrap" style="margin-bottom:8px">${g.platforms.map(platTag).join('')}</div>
           <h1>${esc(g.title)}</h1>
           ${relLine ? `<div class="hero-rel small" id="g-release">${relLine}</div>` : ''}
+          ${(() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}
           <div class="hero-life">${s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })}</span><span class="muted">lifetime</span>`
     : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${ach.summary.total.toLocaleString()} achievements · its platform reported no playtime</span>`}</div>
           <div class="hero-line small muted">${nSessions ? `${plural(nSessions, 'session')} · ` : ''}${g.last_played_at ? `played ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked play yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'not played yet'}</div>
@@ -665,6 +668,38 @@ function fixPanel(g) {
   return `<section class="card fix-card" id="g-fix" aria-labelledby="g-fix-h"><div class="card-h"><h2 id="g-fix-h">${icon('edit', 'ic-inline')}Fix this game</h2></div>
       <p class="small muted" style="margin-top:-6px">Everything above is what Vestigo knows. Here is where you correct it; if the page looks right, there is nothing to do.</p>
       ${rows.join('')}</section>`;
+}
+
+const ORD = (n) => { const t = n % 100; return `${n}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`; };
+/**
+ * The game in a sentence or two, before any number: where it stands in your life, where you are
+ * with it, and the one figure that says the most. Plain words; nothing when there is nothing to say.
+ */
+export function verdict(g, { s, st, sp, ach, fc, typical }) {
+  const total = s?.total_minutes || 0;
+  const yrs = (a, b) => (a && b && a.slice(0, 4) !== b.slice(0, 4) ? ` from ${a.slice(0, 4)} to ${b.slice(0, 4)}` : a ? ` in ${a.slice(0, 4)}` : '');
+  const out = [];
+  // where it stands
+  // (the hours themselves are the big figure just below: not said twice)
+  if (st?.rank === 1 && st.of > 1) out.push(`<b>Your most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
+  else if (st?.rank && st.rank <= 10 && st.of >= 10) out.push(`<b>Your ${ORD(st.rank)} most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
+  else if (total && sp?.first_day && !['completed', 'beaten'].includes(g.status)) out.push(`${g.status === 'playing' ? 'Playing now, since' : 'Played'}${g.status === 'playing' ? ` ${sp.first_day.slice(0, 4)}` : yrs(sp.first_day, sp.last_day)}.`);
+  // where you are with it
+  if (g.status === 'completed' || (ach?.completed && ach.total)) out.push(ach?.completed ? 'Completed, every achievement.' : 'Completed.');
+  else if (g.status === 'beaten') out.push(typical && total ? `Finished, in ${(Math.round((total / typical) * 10) / 10).toLocaleString()}× its typical length.` : 'Finished.');
+  else if (fc?.available && fc.state === 'playing') {
+    const span = fc.text.match(/^(.*?) to finish/)?.[1];
+    out.push(`About <b>${esc(span)}</b> to finish at your pace, around ${fmtDate(new Date(`${fc.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`);
+  } else if (fc?.available && fc.state === 'idle') out.push(`${fmtMin(fc.remaining_minutes)} from the end, and not played in four weeks.`);
+  else if (g.status === 'dropped') out.push('Set aside.');
+  else if (!total && typical) out.push(`Not started. It usually takes about ${fmtMin(typical, { short: true })}.`);
+  else if (g.last_played_at && Date.now() - g.last_played_at > 365 * 86_400_000) {
+    const y = Math.floor((Date.now() - g.last_played_at) / (365.25 * 86_400_000));
+    out.push(`Last played ${y === 1 ? 'a year' : `${y} years`} ago.`);
+  }
+  // one more figure, when there is room
+  if (out.length < 2 && ach?.total && ach.unlocked && !ach.completed) out.push(`${Math.round(ach.percent || 0)}% of its achievements unlocked.`);
+  return out.slice(0, 2).join(' ');
 }
 
 /** GET /games/:id/forecast as a card: how long until the game is finished, and what that rests on. */

@@ -393,7 +393,8 @@ test('the sync after a session waits while a game is still being played, then ru
   assert.equal(s.computeNext(a()), nextRun(s.scheduleFor(a()), a().last_sync_at, Date.now()), 'the next sync is the scheduled one');
   play(Date.now() + 1, false);
   assert.ok(s.soonFor(a()) > Date.now(), 'armed again when the game ends');
-  assert.equal(s.computeNext(a()), s.soonFor(a()));
+  // (the earlier of the two: the schedule itself may be due before the sync armed for the game's end - 04:00 by default)
+  assert.equal(s.computeNext(a()), Math.min(s.soonFor(a()), nextRun(s.scheduleFor(a()), a().last_sync_at, Date.now())));
   // a game presence no longer sees (polling stopped) never holds the sync back
   s.soon.set(acc.id, Date.now() - 1000);
   app.app.db.prepare('UPDATE presence SET ended_at = NULL, last_seen_at = ? WHERE account_id = ?').run(Date.now() - 60 * MIN, acc.id);
