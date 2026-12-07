@@ -1,7 +1,7 @@
 import { $, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, navigate, plural, MARK } from '../app.js';
 import { topList, mountCharts, dayName } from '../charts.js';
 import { eraStrip } from '../insights.js';
-import { hourLabel, emptyState, fmtRarity, achIcon } from './shared.js';
+import { hourLabel, emptyState, fmtRarity, achIcon, shareButton, bindShare } from './shared.js';
 
 // =====================================================================
 // Year in review
@@ -38,6 +38,7 @@ export async function wrapped(view, year, stale) {
         <p>${w.total_minutes ? `The trail you left in ${y}: <b>${fmtHours(w.total_minutes)}h</b>${parts.length > 1 ? ` · ${parts.join(' + ')}` : parts.length ? ` · ${parts[0]}` : ''}.` : `Nothing recorded for ${y} yet.`}</p></div>
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Year">${step(prev, 'prev')}<span class="wr-y" aria-current="page">${y}</span>${step(next, 'next')}</nav>
+        ${w.total_minutes ? shareButton('.wrapped', `My ${y} in games`, `${fmtHours(w.total_minutes)} hours${top ? `, most of all ${top.title}` : ''}. My ${y} in games, tracked with Vestigo.`) : ''}
         <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Before tracking</label>
       </div>
     </div>`;
@@ -72,6 +73,7 @@ export async function wrapped(view, year, stale) {
   mountCharts(view);
   bindWrapped();
   function bindWrapped() {
+    bindShare(view);
     $('#wr-est').addEventListener('change', (e) => navigate(`/wrapped/${y}${e.target.checked ? '' : '?estimates=exclude'}`, { replace: true }));
   }
 }

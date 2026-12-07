@@ -462,3 +462,21 @@ export function prose(parts) {
     return '';
   }).join('');
 }
+
+/**
+ * A Share button for one part of a page (the trophy case plaque, Year in review): inside the iOS app
+ * it opens the share sheet with a picture of `selector` (window.vestigoApp.share); in a browser that
+ * can share, the text and a link. Nothing where neither can. Wire it with bindShare(view).
+ */
+export function shareButton(selector, title, text) {
+  if (!window.vestigoApp?.share && !navigator.share) return '';
+  return `<button class="btn ghost sm" data-share="${esc(selector)}" data-share-title="${esc(title)}" data-share-text="${esc(text)}">${icon('share')}Share</button>`;
+}
+
+export function bindShare(view) {
+  view.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => {
+    const { share: selector, shareTitle: title, shareText: text } = b.dataset;
+    if (window.vestigoApp?.share) window.vestigoApp.share({ selector, title, text });
+    else navigator.share?.({ title, text, url: location.href }).catch(() => {});
+  }));
+}

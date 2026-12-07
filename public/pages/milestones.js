@@ -7,7 +7,7 @@
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
 import { esc, fmtDate, fmtMin, icon, api, plural, plat, cover } from '../app.js';
-import { emptyState } from './shared.js';
+import { emptyState, shareButton, bindShare } from './shared.js';
 
 export const CATS = [
   ['playtime', 'Playtime', 'clock'], ['library', 'Library', 'library'], ['genres', 'Genres', 'grid'], ['series', 'Series', 'merge'],
@@ -147,9 +147,10 @@ export async function milestonesPage(view, stale) {
   ]);
   if (stale()) return;
   const firstYear = m.first_day ? m.first_day.slice(0, 4) : null;
-  view.innerHTML = `<div class="page-h"><div><h1>Trophy case</h1><p>${m.total ? `Your whole gaming life, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'The round numbers of your gaming life, from the first game on'}</p></div></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Trophy case</h1><p>${m.total ? `Your whole gaming life, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'The round numbers of your gaming life, from the first game on'}</p></div>${life && (life.minutes || life.games) ? shareButton('.tc-plaque', 'My gaming life', `${num(hoursOf(life.minutes))} hours, ${num(life.games)} ${life.games === 1 ? 'game' : 'games'}, every platform. Tracked with Vestigo.`) : ''}</div>
     ${life && (life.minutes || life.games) ? plaque(life, m) + recordsGrid(life, rec) + firstsRow(m) + '<h2 class="tc-h2">Milestones, year by year</h2>' : ''}
     <div id="ms-page"></div>`;
+  bindShare(view);
   const host = view.querySelector('#ms-page');
   if (!m.total && !m.coming.some((x) => x.current > 0)) {
     host.innerHTML = `<div class="card">${emptyState('trophy', 'No milestones yet', 'Connect Steam, Xbox or PlayStation (or add a game with the hours you played): every hour, game and achievement of your history counts, from the first one on.')}</div>`;
