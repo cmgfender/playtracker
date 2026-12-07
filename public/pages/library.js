@@ -107,7 +107,7 @@ export async function library(view, stale) {
     try { r = await api(`/games?${params(0)}`); } finally { loading = false; }
     if (my !== seq || stale()) return;
     total = r.total; loaded = r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
-    $('#lib-count').textContent = `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
+    $('#lib-count').textContent = !platforms.games ? 'Nothing here yet' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
     if (!r.items.length) {
       box.innerHTML = platforms.games
         ? emptyState('search', 'Nothing matches', `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)

@@ -1517,3 +1517,18 @@ a.mrow.mlink:hover .ml, a.mrow.mlink:focus-visible .ml { color: var(--accent-ink
 .shelf[data-shelf="playing"] .shelf-row { grid-auto-columns: 150px; }
 @media (min-width: 861px) { .shelf-row { grid-auto-columns: 164px; } .shelf[data-shelf="playing"] .shelf-row { grid-auto-columns: 196px; } }
 @media (prefers-reduced-motion: reduce) { .shelf-tile .shelf-cover { transition: none; } .shelf-tile:hover .shelf-cover { transform: none; } }
+
+/* ---------- premium polish: light, depth and response ---------- */
+html { text-rendering: optimizeLegibility; font-feature-settings: "kern", "calt"; }
+::selection { background: color-mix(in srgb, var(--accent) 38%, transparent); color: var(--text); }
+/* cards catch a little light along their top edge (dark themes), and lift when they are links */
+:root:not([data-theme="light"]) .card { box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 4%, transparent), var(--shadow-card, 0 0 #0000); }
+a.card { transition: transform .18s cubic-bezier(.2, .8, .2, 1), border-color .18s, box-shadow .18s; }
+@media (hover: hover) { a.card:hover { transform: translateY(-2px); border-color: var(--line-strong); box-shadow: var(--shadow); } }
+a.card:active { transform: scale(.99); transition-duration: 0s; }
+/* empty states: the icon tile glows a little, so a first screen feels intended, not missing */
+.empty .em-ic { background: radial-gradient(120% 120% at 30% 20%, color-mix(in srgb, var(--accent) 30%, var(--panel)), color-mix(in srgb, var(--accent) 10%, var(--panel)));
+  box-shadow: 0 12px 30px -14px color-mix(in srgb, var(--accent) 70%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 10%, transparent); }
+.empty h2 { font-size: 1.25rem; letter-spacing: -0.02em; }
+.page-h h1 { letter-spacing: -0.035em; }
+@media (prefers-reduced-motion: reduce) { a.card, a.card:hover { transition: none; transform: none; } }
