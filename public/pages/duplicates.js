@@ -9,21 +9,45 @@ const shown = { merge: false, cross: false };
 const capped = (rows, key, what) => (shown[key] || rows.length <= FIRST + 5 ? rows.join('')
   : `${rows.slice(0, FIRST).join('')}<div class="item" style="justify-content:center"><button class="btn sm ghost" data-open="${key}">Show all ${rows.length.toLocaleString()} ${what}</button></div>`);
 
+const copyLabel = (x, e) => {
+  const named = e.title && e.title !== x.game.title ? e.title : null;
+  const src = e.imported ? `Imported (${plat(e.platform).label})` : (e.account_name || plat(e.platform).label);
+  return named ? `${src}: ${named}` : src;
+};
+const what = (x, e) => (e.imported ? `the imported ${fmtMin(e.playtime_min)}` : `the ${fmtMin(e.playtime_min)} copy`);
+// one game that may be counted twice: why, each copy on its own line, then the choices under them
+// (never beside them: on a phone the buttons squeezed the copies into a column a word wide)
+function doubleRow(x) {
+  const drop = x.entries.find((e) => e.id === x.suggest_exclude) || x.entries[0];
+  const total = x.entries.reduce((a, e) => a + e.playtime_min, 0);
+  const why = x.kind === 'import'
+    ? (x.entries.every((e) => e.imported) ? 'Two imports both count this game, probably the same play from two files.' : 'An import and your synced account both count this game. The import is probably older numbers for the same play.')
+    : 'Both copies report almost the same time, which usually means one source is mirroring the other.';
+  return `<div class="item dc-item" style="align-items:flex-start">
+    <a href="/game/${x.game.id}" data-link>${cover(x.game)}</a>
+    <div class="grow" style="min-width:0">
+      <a class="ttl" href="/game/${x.game.id}" data-link>${esc(x.game.title)}</a>
+      <div class="small muted" style="margin:2px 0 6px">${esc(why)} Counted now: ${fmtMin(total)}.</div>
+      ${x.entries.map((e) => `<div class="small row" style="gap:6px;min-width:0">${platDot(e.platform)}<span class="ellipsis" style="min-width:0">${esc(copyLabel(x, e))}</span><b style="margin-left:auto;white-space:nowrap">${fmtMin(e.playtime_min)}</b></div>`).join('')}
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn sm primary" data-exclude="${drop.id}" data-what="${esc(what(x, drop))}">Don’t count ${esc(what(x, drop))}</button>
+        <button class="btn sm ghost" data-dismiss="${esc(x.key)}">Both are real</button>
+      </div>
+    </div></div>`;
+}
+
 export async function duplicates(view, stale) {
   const d = await api('/duplicates');
   if (stale()) return;
   // a basis lets the pair wrap on a phone instead of squeezing both cards to nothing
   const gameCard = (g) => `<a class="row" href="/game/${g.id}" data-link style="min-width:0;flex:1 1 150px">${cover(g, '', 'width:46px;')}<div style="min-width:0"><div class="ttl ellipsis" style="font-weight:650">${esc(g.title)}</div><div class="small muted row" style="gap:5px">${(g.platforms || []).map(platDot).join('')}${fmtMin(g.minutes)}</div></div></a>`;
+  const ignoredN = (d.ignored?.double_counted || 0) + (d.ignored?.suggestions || 0);
   view.innerHTML = `
     <div class="page-h"><div><h1>Duplicates</h1><p>Keep one game per title and make sure nothing is counted twice.</p></div></div>
     <div class="stack">
-      <div class="card"><div class="card-h"><h2>Possible double counting <span class="badge ${d.counts.double_counted ? 'warn' : ''}">${d.counts.double_counted.toLocaleString()}</span></h2></div>
-        <p class="small muted" style="margin-top:-6px">The same game is counted from two sources that probably report the same playtime — e.g. an imported spreadsheet plus the live Steam account, or two accounts sharing a library.</p>
-        <div class="list">${d.double_counted.map((x) => `<div class="item" style="flex-wrap:wrap">
-          <a href="/game/${x.game.id}" data-link>${cover(x.game)}</a>
-          <div class="grow"><a class="ttl" href="/game/${x.game.id}" data-link>${esc(x.game.title)}</a><div class="sub">${esc(x.reason)}</div>
-            <div class="sub">${x.entries.map((e) => `${platDot(e.platform)}${esc(e.account_name || plat(e.platform).label)} ${fmtMin(e.playtime_min)}`).join(' &nbsp;·&nbsp; ')}</div></div>
-          <div class="row"><button class="btn sm primary" data-exclude="${x.suggest_exclude}">Exclude ${esc((x.entries.find((e) => e.id === x.suggest_exclude)?.account_name) || plat(x.entries.find((e) => e.id === x.suggest_exclude)?.platform).label)}</button><button class="btn sm ghost" data-dismiss="${esc(x.key)}">Ignore</button></div></div>`).join('') || `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing is counted twice.</p>`}</div>
+      <div class="card"><div class="card-h"><h2>Possibly counted twice <span class="badge ${d.counts.double_counted ? 'warn' : ''}">${d.counts.double_counted.toLocaleString()}</span></h2></div>
+        <p class="small muted" style="margin-top:-6px">Games where the same play may be in your totals twice, such as a spreadsheet you imported plus the live account. Pick the copy to stop counting, or say both are real. Nothing is deleted, and you can undo either choice.</p>
+        <div class="list">${d.double_counted.map(doubleRow).join('') || `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing is counted twice.</p>`}</div>
       </div>
       <div class="card"><div class="card-h"><h2>Merge suggestions <span class="badge ${d.counts.suggestions ? 'accent' : ''}">${d.counts.suggestions.toLocaleString()}</span></h2>${d.suggestions.length > 1 ? '<button class="btn sm" id="merge-all">Merge all ≥ 95%</button>' : ''}</div>
         <p class="small muted" style="margin-top:-6px">Similar titles that weren’t grouped automatically (editions, subtitles, platform tags).${d.counts.suggestions > d.suggestions.length ? ` Showing the ${d.suggestions.length} strongest — resolve some and more appear.` : ''}</p>
@@ -35,9 +59,10 @@ export async function duplicates(view, stale) {
         ${d.counts.cross_platform > d.cross_platform.length ? `<p class="small muted" style="margin-top:-6px">Showing the first ${d.cross_platform.length}.</p>` : ''}
         <div class="list">${capped(d.cross_platform.map((x) => `<a class="item" href="/game/${x.game.id}" data-link>${cover(x.game)}<div class="grow"><div class="ttl ellipsis">${esc(x.game.title)}</div><div class="sub">${x.entries.map((e) => `<span style="${e.excluded ? 'text-decoration:line-through;opacity:.6' : ''}">${platDot(e.platform)} ${esc(e.account_name || plat(e.platform).label)} ${fmtMin(e.playtime_min)}</span>`).join(' &nbsp;')}</div></div></a>`), 'cross', 'games') || '<p class="muted">No games are grouped across platforms yet.</p>'}</div>
       </div>
+      ${ignoredN ? `<p class="small muted" style="text-align:center">${plural(ignoredN, 'pair')} you marked as fine ${ignoredN === 1 ? 'is' : 'are'} hidden. <button class="link linkbtn" id="dupes-unhide">Show ${ignoredN === 1 ? 'it' : 'them'} again</button></p>` : ''}
     </div>`;
   view.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-merge],[data-dismiss],[data-exclude],[data-open],#merge-all');
+    const b = e.target.closest('[data-merge],[data-dismiss],[data-exclude],[data-open],#merge-all,#dupes-unhide');
     if (!b) return;
     try {
       if (b.dataset.open) {
@@ -50,11 +75,15 @@ export async function duplicates(view, stale) {
         await api(`/games/${target}/merge`, { method: 'POST', body: { source_ids: [src] } });
         toast('Merged');
       } else if (b.dataset.dismiss) {
-        await api('/duplicates/dismiss', { method: 'POST', body: { key: b.dataset.dismiss } });
+        const key = b.dataset.dismiss;
+        await api('/duplicates/dismiss', { method: 'POST', body: { key } });
+        undoToast(key.startsWith('double:') ? 'Both copies still count' : 'Kept as separate games', () => api('/duplicates/undismiss', { method: 'POST', body: { key } }), rerender);
       } else if (b.dataset.exclude) {
         const en = b.dataset.exclude;
         await api(`/entries/${en}`, { method: 'PATCH', body: { excluded: true } });
-        undoToast('Excluded from totals', () => api(`/entries/${en}`, { method: 'PATCH', body: { excluded: false } }), rerender);
+        undoToast(`Stopped counting ${b.dataset.what || 'that copy'}`, () => api(`/entries/${en}`, { method: 'PATCH', body: { excluded: false } }), rerender);
+      } else if (b.id === 'dupes-unhide') {
+        await api('/duplicates/dismissed', { method: 'DELETE' });
       } else if (b.id === 'merge-all') {
         const strong = d.suggestions.filter((s) => s.score >= 0.95);
         if (!(await confirmBox(`Merge the ${plural(strong.length, 'pair')} that match at 95% or more? Each pair becomes one game; this cannot be undone in one step.`, { ok: 'Merge all', title: `Merge ${plural(strong.length, 'pair')}?` }))) return;

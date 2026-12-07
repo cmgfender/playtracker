@@ -1084,7 +1084,12 @@ export function registerRoutes(r, app) {
     db.prepare('INSERT OR IGNORE INTO dismissed_duplicates(key, created_at) VALUES (?, ?)').run(String(c.body.key), Date.now());
     return { ok: true };
   }, { summary: 'Dismiss a duplicate suggestion', body: '{ key }' });
-  r.delete('/api/v1/duplicates/dismissed', () => { db.prepare('DELETE FROM dismissed_duplicates').run(); return { ok: true }; }, { summary: 'Reset dismissed suggestions' });
+  r.post('/api/v1/duplicates/undismiss', (c) => {
+    if (!c.body.key) throw new HttpError(400, 'key is required');
+    db.prepare('DELETE FROM dismissed_duplicates WHERE key = ?').run(String(c.body.key));
+    return { ok: true };
+  }, { summary: 'Bring back one dismissed duplicate (undo Ignore / Not the same)', body: '{ key }' });
+  r.delete('/api/v1/duplicates/dismissed', () => { db.prepare('DELETE FROM dismissed_duplicates').run(); return { ok: true }; }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
 
   // ---------- accounts & syncs ----------
   r.get('/api/v1/accounts', () => db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
