@@ -464,6 +464,22 @@ const MIGRATIONS = [
   (db) => {
     if (!db.prepare('PRAGMA table_info(game_meta)').all().some((c) => c.name === 'art_image')) db.exec('ALTER TABLE game_meta ADD COLUMN art_image TEXT');
   },
+  // 19: the fixes you make (merge, split, count or not, delete, edit a session, set dates, ...),
+  //     each with the rows it changed, so any of them can be undone later (services/changes.js).
+  //     A new table: nothing that is here changes.
+  `
+  CREATE TABLE IF NOT EXISTS changes (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    game_ids TEXT NOT NULL,        -- JSON: the games it touched
+    effect TEXT,                   -- JSON: hours before / after (changes.js effectOf)
+    data TEXT NOT NULL,            -- JSON: per table, the rows before and after (only what differs)
+    undone_at INTEGER,
+    reverts INTEGER                -- an undo: the fix it took back
+  );
+  `,
 ];
 
 /** The schema version this build migrates a database to. */
