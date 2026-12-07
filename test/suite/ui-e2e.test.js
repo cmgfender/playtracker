@@ -3055,6 +3055,10 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       const tall = await page.evaluate(() => document.documentElement.scrollHeight);
       assert.ok(tall < 4200, `the game page is ${tall}px tall`);
       assert.equal(await page.locator('#g-franchise h2').innerText(), 'Long Game', 'with its series card');
+      // the verdict: the game in a sentence before any number, in words (no stray values)
+      const verdict = (await page.locator('#g-verdict').innerText()).trim();
+      assert.match(verdict, /^(Your (\d+(st|nd|rd|th) )?most played game|Played|Playing now|About|Completed|Finished)/, verdict);
+      assert.doesNotMatch(verdict, /undefined|NaN|null/);
       const all = page.locator('#view a', { hasText: 'All 150 sessions' });
       assert.equal(await all.getAttribute('href'), `/sessions?game_id=${first.id}`);
       await all.click();

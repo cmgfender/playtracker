@@ -1490,3 +1490,8 @@ a.mrow.mlink:hover .ml, a.mrow.mlink:focus-visible .ml { color: var(--accent-ink
   background: linear-gradient(120deg, color-mix(in srgb, var(--gold) 16%, var(--panel2)), var(--panel2)); border: 1px solid color-mix(in srgb, var(--gold) 30%, var(--line)); }
 .tc-new > svg { color: var(--gold-ink); flex: none; }
 .tc-new .grow { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+
+/* the game page's verdict: the game in a sentence, before any number */
+.verdict { margin: 6px 0 10px; max-width: 62ch; font-size: 1.0625rem; line-height: 1.45; color: color-mix(in srgb, var(--text) 88%, var(--muted)); }
+.verdict b { color: var(--text); font-weight: 700; }
+@media (max-width: 560px) { .verdict { font-size: 1rem; } }
