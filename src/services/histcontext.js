@@ -104,6 +104,8 @@ export function historyContext(db, entryId, { window = null } = {}) {
     },
     tracked_sessions: tracked?.n || 0,
     others,
+    // unlock times a file brought (GameTrack): evidence like the achievements' own
+    anchor_times: (h.anchors || []).filter((t) => realTime(t) != null && t < ts).sort((a, b) => a - b),
   };
   // checked: a window about to be set, or yours (an automatic one is worked out from this evidence)
   const w = window || (manual ? [manual.start || null, manual.end || null] : null);
@@ -120,7 +122,8 @@ export function conflicts(ctx, h, w) {
   const [s, en] = w;
   const ts = ctx.tracking_start;
   const out = [];
-  const times = ctx.unlocks.times;
+  // (an anchor is often an unlock already listed: each time once)
+  const times = ctx.anchor_times?.length ? [...new Set([...ctx.unlocks.times, ...ctx.anchor_times])].sort((a, b) => a - b) : ctx.unlocks.times;
   const where = PLATFORM[ctx.platform] || 'The import';
   if (s != null) {
     const before = times.filter((t) => t < s - DAY);

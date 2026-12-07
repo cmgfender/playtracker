@@ -68,7 +68,7 @@ test('Ocarina of Time on the N64 and its Switch 2 remake, one game: both release
     assert.deepEqual(g.franchise.parts.map((p) => [p.title, p.year, p.kind, p.minutes, p.main]),
       [['The Legend of Zelda: Ocarina of Time', 1998, 'main', 6000, true], ['The Legend of Zelda: Ocarina of Time (2026)', 2026, 'remake', 871, false]]);
     const entryOf = (platform) => g.entries.find((e) => e.platform === platform).id;
-    assert.deepEqual(g.franchise.parts.map((p) => p.entries), [[entryOf('manual')], [entryOf('nintendo')]]);
+    assert.deepEqual(g.franchise.parts.map((p) => p.entries), [[entryOf('n64')], [entryOf('nintendo')]]);
     assert.equal(g.franchise.title, 'The Legend of Zelda: Ocarina of Time', 'the release the game is speaks for it');
 
     // console generations: the original in the N64 era with its 100 hours, the remake in today's with its own

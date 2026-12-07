@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount } from './services/titles.js';
+import { playedOn } from './services/playedon.js';
 
 const MIGRATIONS = [
   // 1: initial schema
@@ -471,7 +472,37 @@ const MIGRATIONS = [
   //     original. Games already holding both stay as they are: the duplicates page lists them as
   //     "Different games?" for you to split (nothing is split for you).
   (db) => renormalizeTitles(db),
+  // 21: hours you typed as played before (a game added by hand) become a playthrough of their own:
+  //     a copy with your dates and where you played, apart from the sessions you log by hand, so a
+  //     second time you played it never re-dates the first and a logged session never joins them
+  (db) => splitTypedHistory(db),
 ];
+
+/** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */
+function splitTypedHistory(db) {
+  const rows = db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND platform = 'manual' AND baseline_min > 0").all();
+  const ins = db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, last_synced_at, excluded, meta, hist, inferred_v)
+    VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ?');
+  for (const e of rows) {
+    const meta = JSON.parse(e.meta || '{}'); const h = JSON.parse(e.hist || '{}');
+    const on = playedOn(meta.played_on);
+    let ext = `playthrough:${e.game_id}:${e.first_seen_at}`;
+    for (let i = 2; taken.get(on.platform, ext); i++) ext = `playthrough:${e.game_id}:${e.first_seen_at}:${i}`;
+    const { joined, ...ph } = h; void joined;
+    ph.tracking_start ??= e.first_seen_at;
+    const m = ph.manual || {};
+    const id = Number(ins.run(e.game_id, on.platform, ext, e.title, e.baseline_min, e.baseline_min, m.start || null, m.end || m.start || null, e.first_seen_at, e.last_synced_at, e.excluded,
+      JSON.stringify({ kind: 'playthrough', played_on: on.label }), JSON.stringify(ph), e.inferred_v ?? 0).lastInsertRowid);
+    // the dated hours go with them (the same sessions: nothing is re-dated)
+    db.prepare("UPDATE sessions SET entry_id = ? WHERE entry_id = ? AND source = 'inferred'").run(id, e.id);
+    // the by-hand copy keeps what you logged; with nothing logged it is no longer needed
+    const keep = { ...(h.joined ? { joined: h.joined } : {}) };
+    db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = 0, hist = ?, inferred_v = 0 WHERE id = ?').run(e.baseline_min, JSON.stringify(keep), e.id);
+    const left = db.prepare('SELECT playtime_min m, (SELECT COUNT(*) FROM sessions WHERE entry_id = ?) n FROM entries WHERE id = ?').get(e.id, e.id);
+    if (left.m <= 0 && left.n === 0) db.prepare('DELETE FROM entries WHERE id = ?').run(e.id);
+  }
+}
 
 /** Stored titles normalised by the current rules (games' norm_title, imported copies' ext_id). */
 function renormalizeTitles(db) {

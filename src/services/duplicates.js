@@ -140,7 +140,8 @@ function compute(db, threshold, limit) {
   const crossPlatform = [];
   for (const [gameId, list] of byGame) {
     // hours assumed for a copy its platform reports no time for are no second report of the same play
-    const counted = list.filter((e) => !e.excluded && e.platform !== 'manual' && !(e.account_id == null && String(e.ext_id).startsWith('assumed:')));
+    // (a playthrough you typed is asked about as "Same play?", never listed as a double count)
+    const counted = list.filter((e) => !e.excluded && e.platform !== 'manual' && !(e.account_id == null && /^(assumed|playthrough):/.test(String(e.ext_id))));
     const g = { id: gameId, title: list[0].game_title, cover_url: list[0].cover_url };
     crossPlatform.push({ game: g, entries: list.map(slimEntry), platforms: [...new Set(list.map((e) => e.platform))] });
     for (let i = 0; i < counted.length; i++) {

@@ -27,6 +27,7 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
+import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON } from '../services/playthroughs.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
 import { snapshotAsync, isBackupName } from '../services/backup.js';
 import { weeklySummary, summaryText } from '../services/digest.js';
@@ -377,16 +378,14 @@ export function registerRoutes(r, app) {
       const gid = c.body.merge === false
         ? Number(db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(cleanTitle(title), normalizeTitle(title), coverUrl, now, now).lastInsertRowid)
         : findOrCreateGame(db, { title, coverUrl }, { autoMerge: true, now });
-      const e = manualEntry(db, gid, now);
-      if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
       if (past) {
-        const h = JSON.parse(e.hist || '{}');
-        h.tracking_start ??= e.first_seen_at;
-        if (past.start || past.end) h.manual = { start: past.start || undefined, end: past.end || undefined, ...(past.coarse ? { coarse: true } : {}) };
-        db.prepare('UPDATE entries SET hist = ?, baseline_min = baseline_min + ?, playtime_min = playtime_min + ? WHERE id = ?').run(JSON.stringify(h), past.minutes, past.minutes, e.id);
-        flushRollups(db);
-        reinferMany(db, [e.id], { settings: settings.all() });
-        flushRollups(db);
+        // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
+        const p = readPlaythrough(db, gid, { platform: playedOn, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
+        checkPlaythrough(db, gid, p);
+        insertPlaythrough(db, gid, p, { now, settings: settings.all() });
+      } else {
+        const e = manualEntry(db, gid, now);
+        if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
       }
       if (c.body.status && STATUSES.includes(c.body.status)) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
       return gid;
@@ -420,6 +419,10 @@ export function registerRoutes(r, app) {
           playtime_min: e.playtime_min, last_played_at: e.last_played_at, first_played_at: e.first_played_at, play_count: e.play_count,
           first_seen_at: e.first_seen_at, last_synced_at: e.last_synced_at, excluded: !!e.excluded, meta: JSON.parse(e.meta || '{}'),
           missing_since: e.missing_since || null, group_key: e.group_key || null,
+          // where the copy comes from: an account, a file, a playthrough you typed, sessions you logged, a guess
+          kind: e.account_id != null ? 'synced' : isPlaythrough(e) ? 'playthrough' : e.platform === 'manual' ? 'by_hand' : String(e.ext_id).startsWith('assumed:') ? 'assumed' : 'imported',
+          platform_label: isPlaythrough(e) ? (JSON.parse(e.meta || '{}').played_on || PLAYED_ON[e.platform] || e.platform) : null,
+          played_on: JSON.parse(e.meta || '{}').played_on || null,
           // a file and the account gave different hours: the most counts until you answer
           same_play: h.same_play && !h.same_play.answered ? { imported_min: h.same_play.imported_min, platform_min: h.same_play.platform_min, from: h.same_play.from ?? null } : null,
           history: e.baseline_min > 0 ? {
@@ -1675,6 +1678,45 @@ export function registerRoutes(r, app) {
     });
   }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
 
+  // ---------- playthroughs: a time you played a game, typed ----------
+  r.get('/api/v1/playthroughs/platforms', () => ({ items: Object.entries(PLAYED_ON).map(([platform, label]) => ({ platform, label })) }),
+    { summary: 'The platforms a playthrough can name (any other name is kept as you write it)' });
+  r.post('/api/v1/games/:id/playthroughs', (c) => {
+    const gid = toInt(c.params.id);
+    if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
+    const now = Date.now();
+    const p = readPlaythrough(db, gid, c.body || {}, { now });
+    checkPlaythrough(db, gid, p);
+    const label = `Added a playthrough of ${gameTitle(gid)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
+    return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: gid })));
+  }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
+    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate? }',
+    returns: `{ playthrough_id, game_id }.${FIX_RET}` });
+  r.post('/api/v1/playthroughs/bulk', (c) => {
+    const rows = Array.isArray(c.body?.rows) ? c.body.rows : null;
+    if (!rows || !rows.length) throw new HttpError(400, 'Send { rows: [{ title, platform, year | first_played_at/last_played_at, minutes?, status? }] }');
+    if (rows.length > 2000) throw new HttpError(400, 'At most 2,000 rows at a time');
+    const now = Date.now();
+    // every row is read first: one bad row refuses the batch, saying which
+    const read = rows.map((row, i) => {
+      const title = typeof row?.title === 'string' ? row.title.trim() : '';
+      if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
+      tooLong(title);
+      try { return { title, p: readPlaythrough(db, null, { ...row, at_release: false }, { now }) }; } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+    });
+    const label = read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
+    return fix(c, { kind: 'playthroughs', label, scope: {}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
+      const out = [];
+      for (const [i, { title, p }] of read.entries()) {
+        const gid = findOrCreateGame(db, { title }, { autoMerge: true, now });
+        try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+        out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });
+      }
+      return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
+    }));
+  }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
+    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, status?, separate? }], separate? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
     { summary: `Games marked Playing that have not been played in ${STILL_PLAYING_DAYS} days, oldest play first`, returns: '{ items: [{ game_id, title, cover_url, last_played_at, days_idle }], days }' });
@@ -1709,7 +1751,7 @@ export function registerRoutes(r, app) {
     const b = c.body;
     // a game you added by hand: the hours you played before adding it are its history (set, or
     // changed, here); platforms report theirs
-    const byHand = e.account_id == null && e.platform === 'manual';
+    const byHand = e.account_id == null && (e.platform === 'manual' || isPlaythrough(e));
     let minutes = null;
     if ('minutes' in b) {
       if (!byHand) throw new HttpError(400, 'Only a game added by hand takes hours played before it was added: platforms report their own');
