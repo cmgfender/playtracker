@@ -246,14 +246,24 @@ export function summaryOf(r, fetchedAt = null, reported = null) {
 }
 
 /**
- * Summaries for entries (rows with id, ach_v, ach_at, ach_total): Map(entry id -> summary | null). null =
- * never read (or the platform has no achievements); a read title without any is all zeros.
+ * Summaries for entries (rows with id, ach_v, ach_at, ach_total, meta): Map(entry id -> summary | null). null =
+ * never read (or the platform has no achievements, or its read failed: none stored though the
+ * platform's own summary - meta - says some were unlocked); a read title without any is all zeros.
  */
 export function entrySummaries(db, entries) {
   const list = [...entries];
   if (!list.length) return new Map();
   const rows = new Map(db.prepare(`${SUMMARY} WHERE a.entry_id IN (SELECT value FROM json_each(?)) GROUP BY a.entry_id`).all(JSON.stringify(list.map((e) => e.id))).map((r) => [r.entry_id, r]));
-  return new Map(list.map((e) => [e.id, rows.has(e.id) || e.ach_v > 0 ? summaryOf(rows.get(e.id), e.ach_at ?? null, e.ach_total ?? null) : null]));
+  return new Map(list.map((e) => [e.id, rows.has(e.id) || (e.ach_v > 0 && !reportsUnlocks(e)) ? summaryOf(rows.get(e.id), e.ach_at ?? null, e.ach_total ?? null) : null]));
+}
+
+/** An entry (with its meta) whose platform reports unlocks (Xbox's title summary): none stored means they could not be read, not that there are none. */
+function reportsUnlocks(e) {
+  if (e.meta == null) return false;
+  try {
+    const m = typeof e.meta === 'string' ? JSON.parse(e.meta) : e.meta;
+    return Number(m?.achievement?.currentAchievements) > 0;
+  } catch { return false; }
 }
 
 /** Several entries' summaries as one (a game): counts add up, completed when any entry is. */
@@ -416,7 +426,7 @@ export function withSessionAchievements(db, rows, opts) {
 export function gameAchievements(db, gameId, { entryId = null, state = 'all' } = {}) {
   const ent = entryId ? 'AND e.id = ?' : '';
   const args = entryId ? [gameId, entryId] : [gameId];
-  const entries = db.prepare(`SELECT e.id, e.platform, e.account_id, ac.name account_name, e.title, e.excluded, e.ach_v, e.ach_at, e.ach_total
+  const entries = db.prepare(`SELECT e.id, e.platform, e.account_id, ac.name account_name, e.title, e.excluded, e.ach_v, e.ach_at, e.ach_total, e.meta
     FROM entries e LEFT JOIN accounts ac ON ac.id = e.account_id WHERE e.game_id = ? ${ent} ORDER BY e.id`).all(...args);
   const sums = entrySummaries(db, entries);
   const st = state === 'unlocked' ? 'AND a.unlocked = 1' : state === 'locked' ? 'AND a.unlocked = 0' : '';
