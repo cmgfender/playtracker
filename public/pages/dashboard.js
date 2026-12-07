@@ -290,7 +290,7 @@ const DASH_SECTIONS = {
   jump: { label: 'Jump back in', desc: 'Played in the last two weeks' },
   suggest: { label: 'What should I play?', desc: 'A pick for the time you have' },
   recap: { label: 'Last week', desc: 'Hours, top games, achievements and the change from the week before' },
-  almost: { label: 'Almost there', desc: 'The milestones you are closest to', half: true },
+  almost: { label: 'Trophy case', desc: 'Your newest trophy and the milestones you are closest to', half: true },
   week: { label: 'Last 7 days', desc: 'Each day against your usual day', half: true },
   chart: { label: 'Last 30 days', desc: 'Daily chart', half: true },
   top: { label: 'Top this month', desc: 'Most played games', half: true },
@@ -415,16 +415,21 @@ function healthFix(h, accounts) {
 /** The milestones nearest to being reached (GET /stats/milestones' coming), with what is left. */
 function almostCard(m) {
   const near = (m?.coming || []).filter((x) => x.current > 0 && x.percent >= 50).slice(0, 3);
-  if (!near.length) return '';
+  // the newest trophy, while it is new (the last 30 days)
+  const latest = m?.reached?.[0];
+  const fresh = latest?.day && (Date.now() - new Date(`${latest.day}T12:00`).getTime()) / 86_400_000 <= 30 ? latest : null;
+  if (!near.length && !fresh) return '';
   const left = (x) => {
     const n = x.target - x.current;
     if (/hours$/.test(x.kind)) return n < 1 ? `${Math.max(1, Math.round(n * 60))}m to go` : `${Math.ceil(n)}h to go`;
     return x.kind === 'streak' ? `${plural(Math.ceil(n), 'day')} to go` : `${Math.ceil(n).toLocaleString()} to go`;
   };
   const what = (x) => (x.game_id && x.title ? esc(x.text).replace(esc(x.title), `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : esc(x.text));
-  return `<div class="card" id="dash-almost"><div class="card-h"><h2>Almost there</h2><a href="/milestones" data-link>Milestones${arrow()}</a></div>
-    <div class="near">${near.map((x) => `<div class="near-r"><div class="row between"><span class="near-t">${what(x)}</span><span class="small muted nowrap">${left(x)}</span></div>
-      <div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div></div>`).join('')}</div></div>`;
+  const when = fresh && new Date(`${fresh.day}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `<div class="card" id="dash-almost"><div class="card-h"><h2>Trophy case</h2><a href="/milestones" data-link>See all${arrow()}</a></div>
+    ${fresh ? `<div class="tc-new">${icon('trophy', 'ic-18')}<span class="grow"><span class="tc-lbl">New</span><span class="tc-what">${what(fresh)}</span></span><span class="small muted nowrap">${when}</span></div>` : ''}
+    ${near.length ? `<div class="near">${near.map((x) => `<div class="near-r"><div class="row between"><span class="near-t">${what(x)}</span><span class="small muted nowrap">${left(x)}</span></div>
+      <div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div></div>`).join('')}</div>` : ''}</div>`;
 }
 /** The last 7 days, a bar each, against the usual day (a dashed line). */
 function weekCard(b) {
