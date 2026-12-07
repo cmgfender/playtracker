@@ -43,7 +43,7 @@ export const BASIS = [
   ['imported', 'Imported sessions', 'Exact past sessions from an import (JSON/CSV, GameTrack)'],
   ['confirmed', 'History you confirmed', 'Estimated history whose dates you confirmed or set yourself'],
   ['anchored', 'Dated by unlocks', 'Estimated history on days with an achievement or trophy unlock'],
-  ['estimated', 'Estimated history', 'Playtime from before tracking began, dated from first/last played and release dates'],
+  ['estimated', 'Before tracking', 'Play from before Vestigo started tracking, dated from first and last played and release dates'],
   ['assumed', 'Assumed hours', 'Hours the platform never reported (Xbox 360, PS3): the game\'s typical time x the share of its achievements you unlocked, dated by the unlocks'],
 ];
 
@@ -79,7 +79,7 @@ export function stackedSeries(stats) {
 /** Legend entries for the kinds of history in the range, each with its pattern and minutes. */
 export function estimatedLegend(stats) {
   const m = stats.minutes_by_basis;
-  if (!m) return stats.estimated_minutes ? `<span title="${BASIS[3][2]}"><i class="dot hatch-dot"></i>Estimated history · ${fmtMin(stats.estimated_minutes, { short: true })}</span>` : '';
+  if (!m) return stats.estimated_minutes ? `<span title="${BASIS[3][2]}"><i class="dot hatch-dot"></i>Before tracking · ${fmtMin(stats.estimated_minutes, { short: true })}</span>` : '';
   return BASIS.filter(([k]) => m[k] > 0).map(([k, label, why]) => `<span title="${esc(why)}"><i class="dot basis-${k}"></i>${label} · ${fmtMin(m[k], { short: true })}</span>`).join('');
 }
 
@@ -98,11 +98,28 @@ export function kpi(label, value, sub = '', extra = '', cls = '') {
 
 export const hoursVal = (m) => `${fmtHours(m)}<small>h</small>`;
 
+/** A part of the day: 'morning' 5–12, 'afternoon' 12–17, 'evening' 17–22, 'night' 22–5. */
+const partOfDay = (t) => { const h = new Date(t).getHours(); return h >= 5 && h < 12 ? 'morning' : h < 17 && h >= 12 ? 'afternoon' : h >= 17 && h < 22 ? 'evening' : 'night'; };
+/** A time rounded to the half hour, "9 PM", "1:30 AM". */
+const roughTime = (t) => { const d = new Date(Math.round(t / 1800e3) * 1800e3); return fmtTime(d.getTime()).replace(/:00(?=\s?[AP]M|$)/i, ''); };
+/**
+ * A session known only to a sync window, in words: "sometime in the evening" when the window sits in one
+ * part of the day, else "sometime between 9 PM and 1:30 AM" (the half hours round; the exact window is in
+ * the edit dialog). short: for one phone line ("evening", "~9 PM–1:30 AM").
+ */
+export function windowWords(a, b, short = false) {
+  const p = partOfDay(a);
+  if (p === partOfDay(b) && b - a < 8 * 3600e3) return short ? p : `sometime ${p === 'night' ? 'at night' : `in the ${p}`}`;
+  return short ? `~${roughTime(a)}–${roughTime(b)}` : `sometime between ${roughTime(a)} and ${roughTime(b)}`;
+}
+// notes Vestigo writes on sessions it had to split: how it worked them out, shown in the "≈" badge's tip, not the row
+const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;
+
 function sessionWhen(s) {
   if (s.precise) return `${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
   if (s.window_start && s.window_end) {
     const span = s.window_end - s.window_start;
-    if (span < 36 * 3600e3) return `between ${fmtTime(s.window_start)} and ${fmtTime(s.window_end)}`;
+    if (span < 36 * 3600e3) return windowWords(s.window_start, s.window_end);
     return `${fmtDate(s.window_start)} – ${fmtDate(s.window_end)}`;
   }
   return fmtDate(s.window_end || s.created_at);
@@ -117,7 +134,7 @@ function sessionWhenShort(s) {
   };
   if (s.precise) return span(s.started_at, s.ended_at);
   if (s.window_start && s.window_end) {
-    if (s.window_end - s.window_start < 36 * 3600e3) return `~${span(s.window_start, s.window_end)}`;
+    if (s.window_end - s.window_start < 36 * 3600e3) return windowWords(s.window_start, s.window_end, true);
     return `${fmtDate(s.window_start)}–${fmtDate(s.window_end)}`;
   }
   return fmtDate(s.window_end || s.created_at);
@@ -147,10 +164,10 @@ function sourceBadge(s) {
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
   if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}">● exact</span>${s.device ? `<span class="badge">${esc(deviceName(s.device))}</span>` : ''}`;
-  if (s.device) return `<span class="badge">${esc(deviceName(s.device))}</span>${s.precise ? '' : `<span class="badge" title="${approx('Exact time unknown — spread across the sync window')}">≈</span>`}`;
+  if (s.device) return `<span class="badge">${esc(deviceName(s.device))}</span>${s.precise ? '' : `<span class="badge" title="${approx('The exact time isn’t known: Vestigo only saw the hours change between two checks')}">≈</span>`}`;
   if (s.source === 'import') return `<span class="badge basis-b" title="${BASIS[0][2]}"><i class="dot basis-imported" aria-hidden="true"></i>imported</span>`;
   if (s.source === 'api') return '<span class="badge">api</span>';
-  return s.precise ? '' : `<span class="badge" title="${approx('Exact time unknown — spread across the sync window')}">≈</span>`;
+  return s.precise ? '' : `<span class="badge" title="${approx('The exact time isn’t known: Vestigo only saw the hours change between two checks')}">≈</span>`;
 }
 
 /**
@@ -169,7 +186,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
     ${showGame ? `<a href="/game/${s.game_id}" data-link>${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${esc(day + sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
+      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${esc(day + sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>

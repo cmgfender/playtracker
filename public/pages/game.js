@@ -60,7 +60,7 @@ function popover(btn, { title, html, onMount }) {
 function gameCurve(series, mode, g) {
   if (mode === 'month') {
     // tracked live solid; imported sessions and each kind of history in its own pattern
-    const parts = (x) => (x.by_basis ? BASIS.map(([k, l]) => [k, l, x.by_basis[k] || 0]) : [['estimated', 'Estimated history', x.estimated || 0]]).filter(([, , m]) => m > 0);
+    const parts = (x) => (x.by_basis ? BASIS.map(([k, l]) => [k, l, x.by_basis[k] || 0]) : [['estimated', 'Before tracking', x.estimated || 0]]).filter(([, , m]) => m > 0);
     return barChart(series.slice(-36).map((x) => ({ label: x.label, name: x.name, value: x.minutes, tip: `${x.name}: ${x.minutes ? fmtMin(x.minutes) : 'no play'}${parts(x).length ? ` (${parts(x).map(([, l, m]) => `${fmtMin(m)} ${l.toLowerCase()}`).join(', ')})` : ''}${x.sessions ? ` · ${plural(x.sessions, 'session')}` : ''}${x.unlocked ? ` · ${x.unlocked} unlocked` : ''}`,
       stack: [{ key: 'tracked', value: x.by_basis ? x.by_basis.tracked : x.tracked, color: 'var(--accent-mark)' }, ...parts(x).map(([k, , m]) => ({ key: k, value: m, color: BASIS_FILL[k] }))] })), { size: 'page', title: `${g.title}, playtime by month` });
   }
@@ -70,7 +70,7 @@ function gameCurve(series, mode, g) {
 /** Legend entries for the kinds of history on a game's curve (its last cumulative point has them all). */
 function curveKinds(series) {
   const last = series.at(-1)?.cumulative_by_basis;
-  if (!last) return series.some((x) => x.cumulative_estimated) ? '<span><i class="dot hatch-dot"></i>Estimated history</span>' : '';
+  if (!last) return series.some((x) => x.cumulative_estimated) ? '<span><i class="dot hatch-dot"></i>Before tracking</span>' : '';
   return BASIS.filter(([k]) => last[k] > 0).map(([k, label, why]) => `<span title="${esc(why)}"><i class="dot basis-${k}"></i>${label}</span>`).join('');
 }
 
@@ -180,7 +180,7 @@ export async function game(view, id, stale) {
   const nSessions = Math.max(s.sessions, plays.length);
   // hours assumed for copies their platform reports no time for: a part of their own, never "estimated history"
   const assumedMin = Math.min(s.estimated_minutes || 0, g.entries.filter((e) => isAssumed(e) && !e.excluded).reduce((a, e) => a + e.playtime_min, 0));
-  const parts = [[s.tracked_minutes, 'tracked', 'background:var(--accent-mark)'], [(s.estimated_minutes || 0) - assumedMin, 'estimated history', null, 'hatch'], [assumedMin, 'assumed', null, 'basis-assumed'],
+  const parts = [[s.tracked_minutes, 'since tracking', 'background:var(--accent-mark)'], [(s.estimated_minutes || 0) - assumedMin, 'before tracking', null, 'hatch'], [assumedMin, 'assumed', null, 'basis-assumed'],
     [s.baseline_minutes, 'undated', 'background:var(--line-strong)']].filter(([m]) => m > 0);
   const relLine = releaseLine(g.franchise);
   const series = (curve?.series || []).map((x) => ({ ...x, label: x.key.endsWith('-01') && curve.series.length > 12 ? x.key.slice(0, 4) : seriesLabel(x.key, 'month'), major: x.key.endsWith('-01') && curve.series.length > 36, name: seriesName(x.key, 'month') }));
