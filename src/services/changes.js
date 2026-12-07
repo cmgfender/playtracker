@@ -13,6 +13,7 @@
 // =====================================================================
 import { tx, inTx } from '../db.js';
 import { flushRollups } from './rollup.js';
+import { reinferMany } from './inference.js';
 
 /** The tables a fix can touch: how each is keyed and how its rows are found for a set of games. */
 const TABLES = [
@@ -81,7 +82,27 @@ function capture(db, scope) {
   return { rows: out, entries: entryIds };
 }
 
-const sameRow = (a, b, cols) => cols.every((c) => a[c] === b[c]);
+// Dated history is worked out from what you set (hist.manual, the history total) and what the
+// platforms said: its rows (sessions of source 'inferred') and the parts of hist it writes
+// (inference, the saved rows of a confirmed estimate) are never put back as they were. An undo
+// puts back what you set and dates the history again from it, so it can never leave rows that
+// no longer add up (an older fix undone after a newer one, a re-dating since the fix).
+const DERIVED_HIST = new Set(['inference']);
+const derived = (t, row) => t.name === 'sessions' && row.source === 'inferred';
+/** hist as you set it: without what dating it wrote. */
+function histInputs(json) {
+  const h = JSON.parse(json || '{}');
+  for (const k of DERIVED_HIST) delete h[k];
+  if (h.manual) { const { chunks, undated, ...m } = h.manual; h.manual = m; } // eslint-disable-line no-unused-vars
+  return h;
+}
+const sameCol = (t, col, x, y) => {
+  if (x === y) return true;
+  if (t.name === 'entries' && col === 'hist') return JSON.stringify(histInputs(x)) === JSON.stringify(histInputs(y));
+  if (t.name === 'entries' && col === 'inferred_v') return true;
+  return false;
+};
+const sameRow = (a, b, cols, t = null) => cols.every((c) => (t ? sameCol(t, c, a[c], b[c]) : a[c] === b[c]));
 
 /** Only what the fix changed: rows changed (before and after), removed (before) and created (after). */
 function diff(db, before, after, maxIds, scope, trustNew = false) {
@@ -92,12 +113,13 @@ function diff(db, before, after, maxIds, scope, trustNew = false) {
     const cols = columns(db, t.name);
     const b = []; const a = [];
     for (const [k, row] of B || []) {
+      if (derived(t, row)) continue;
       const now = A?.get(k);
       if (!now) b.push(row);
-      else if (!sameRow(row, now, cols)) { b.push(row); a.push(now); }
+      else if (!sameRow(row, now, cols, t)) { b.push(row); a.push(now); }
     }
     for (const [k, row] of A || []) {
-      if (B?.has(k)) continue;
+      if (B?.has(k) || derived(t, row)) continue;
       // a row that was there before but outside what was read (a copy moved in from a game the fix
       // did not name) is not the fix's to remove: only rows made by it are
       // (an undo puts back rows with their old ids: every new row of it is its own)
@@ -246,7 +268,7 @@ const rowArgs = (cols, row) => cols.map((c) => row[c] ?? null);
  * so an undo can be undone too. Returns { ok, change, kept } (kept: values left as they are now,
  * because they changed after the fix).
  */
-export function undoChange(db, id) {
+export function undoChange(db, id, { settings = null } = {}) {
   const c = db.prepare('SELECT * FROM changes WHERE id = ?').get(id);
   if (!c) throw Object.assign(new Error('That fix is no longer on record'), { status: 404 });
   if (c.undone_at) throw Object.assign(new Error('That fix was already undone'), { status: 409 });
@@ -259,17 +281,35 @@ export function undoChange(db, id) {
   const label = c.kind === 'undo' ? c.label.replace(/^Undid: /, '') : `Undid: ${c.label}`;
   const out = correction(db, { kind: 'undo', label, scope: { games: gameIds, keys, deep }, extraGames: () => gameIds }, () => {
     const tables = TABLES.filter((t) => data[t.name]);
+    // (fixes kept before dated history was left out of the journal still carry its rows: never put back)
     const maps = new Map(tables.map((t) => [t.name, {
-      b: new Map(data[t.name].before.map((r) => [keyOf(t, r), r])),
-      a: new Map(data[t.name].after.map((r) => [keyOf(t, r), r])),
+      b: new Map(data[t.name].before.filter((r) => !derived(t, r)).map((r) => [keyOf(t, r), r])),
+      a: new Map(data[t.name].after.filter((r) => !derived(t, r)).map((r) => [keyOf(t, r), r])),
     }]));
     const cur = (t, row) => db.prepare(`SELECT * FROM ${t.name} WHERE ${t.pk.map((k) => `"${k}" = ?`).join(' AND ')}`).get(...t.pk.map((k) => row[k]));
+    // the copies whose history is dated again at the end: every copy the fix touched
+    const redate = new Set();
+    for (const r of [...(data.entries?.before || []), ...(data.entries?.after || [])]) redate.add(r.id);
+    for (const r of [...(data.sessions?.before || []), ...(data.sessions?.after || [])]) redate.add(r.entry_id);
+    // a removed row whose key is now another row's (a sync made a new copy, a new game took the
+    // id): that row is not the one removed, and nothing of the removed one goes onto it
+    const blocked = { games: new Set(), entries: new Set() };
+    const isBlocked = (t, row) => (t.by === 'entries' && t.name !== 'entries' && blocked.entries.has(row.entry_id))
+      || (t.by === 'games' && t.name !== 'games' && blocked.games.has(row.game_id))
+      || (t.name === 'entries' && blocked.games.has(row.game_id));
     // 1. rows the fix removed come back, parents first
     for (const t of tables) {
       const { b, a } = maps.get(t.name);
       const cols = columns(db, t.name);
       for (const [k, row] of b) {
-        if (a.has(k) || cur(t, row)) continue;
+        if (a.has(k)) continue;
+        if (isBlocked(t, row)) { kept++; if (t.name === 'entries') blocked.entries.add(row.id); continue; }
+        const now = cur(t, row);
+        if (now) {
+          if (t.name === 'entries' && (now.game_id !== row.game_id || now.first_seen_at !== row.first_seen_at || now.account_id !== row.account_id || now.ext_id !== row.ext_id)) { blocked.entries.add(row.id); redate.delete(row.id); kept++; }
+          if (t.name === 'games' && now.created_at !== row.created_at) { blocked.games.add(row.id); kept++; }
+          continue;
+        }
         try { db.prepare(`INSERT INTO ${t.name}(${cols.map((x) => `"${x}"`).join(',')}) VALUES (${inList(cols.length)})`).run(...rowArgs(cols, row)); } catch { kept++; }
       }
     }
@@ -282,9 +322,24 @@ export function undoChange(db, id) {
         if (!made) continue;
         const now = cur(t, was);
         if (!now) { kept++; continue; }
+        if (isBlocked(t, was)) { kept++; continue; }
         const sets = []; const args = [];
         for (const col of cols) {
-          if (t.pk.includes(col) || was[col] === made[col]) continue;
+          if (t.pk.includes(col) || sameCol(t, col, was[col], made[col])) continue;
+          if (t.name === 'entries' && col === 'hist') {
+            // what you set in hist goes back part by part, where nothing has changed it since
+            const W = histInputs(was.hist); const M = histInputs(made.hist); const N = JSON.parse(now.hist || '{}');
+            let changed = false;
+            for (const key of new Set([...Object.keys(W), ...Object.keys(M)])) {
+              const w = JSON.stringify(W[key] ?? null); const m = JSON.stringify(M[key] ?? null);
+              if (w === m) continue;
+              if (JSON.stringify(histInputs(JSON.stringify({ [key]: N[key] }))[key] ?? null) !== m) { kept++; continue; }
+              if (W[key] === undefined) delete N[key]; else N[key] = W[key];
+              changed = true;
+            }
+            if (changed) { sets.push('"hist" = ?'); args.push(JSON.stringify(N)); }
+            continue;
+          }
           if (now[col] === made[col]) { sets.push(`"${col}" = ?`); args.push(was[col] ?? null); } else kept++;
         }
         if (sets.length) db.prepare(`UPDATE ${t.name} SET ${sets.join(', ')} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...args, ...t.pk.map((x) => was[x]));
@@ -299,6 +354,10 @@ export function undoChange(db, id) {
         db.prepare(`DELETE FROM ${t.name} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...t.pk.map((x) => row[x]));
       }
     }
+    // 4. the history of every copy it touched is dated again from what is set now
+    // (a copy with no history and no dated rows has nothing to date)
+    const still = [...redate].filter((e) => e != null && db.prepare("SELECT 1 FROM entries WHERE id = ? AND (baseline_min > 0 OR EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id AND source = 'inferred'))").get(e));
+    if (still.length) reinferMany(db, still, { settings });
     db.prepare('UPDATE changes SET undone_at = ? WHERE id = ?').run(Date.now(), id);
     return null;
   });

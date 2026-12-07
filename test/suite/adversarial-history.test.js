@@ -33,7 +33,7 @@ describe('A-H', () => {
   const W2019 = { first_played_at: iso(local(2019, 1, 1, 12)), last_played_at: iso(local(2019, 6, 30, 20)) };
   const basisOf = (b) => (b === 'assumed' ? 5 : b === 'confirmed' ? 3 : b === 'anchored' ? 2 : 4);
 
-  test('A-H1 undoing an older date fix after a newer one on the same copy double-counts its history', { todo: 'bug' }, async () => {
+  test('A-H1 undoing an older date fix after a newer one on the same copy double-counts its history', async () => {
     const { entry } = await historyCopy(h, { ext: 'h1' });
     const f1 = await h.patch(`/entries/${entry.id}/history`, { first_played_at: iso(local(2020, 1, 1, 12)), last_played_at: iso(local(2020, 3, 1, 20)) });
     await h.patch(`/entries/${entry.id}/history`, { first_played_at: iso(local(2022, 1, 1, 12)), last_played_at: iso(local(2022, 3, 1, 20)) });
@@ -43,7 +43,7 @@ describe('A-H', () => {
     assertInvariants(h, 'after undoing the older of two date fixes');
   });
 
-  test('A-H2 after history is re-dated (algorithm update / new evidence), Undo of a date fix keeps your dates but moves the rows', { todo: 'bug' }, async () => {
+  test('A-H2 after history is re-dated (algorithm update / new evidence), Undo of a date fix keeps your dates but moves the rows', async () => {
     const { entry } = await historyCopy(h, { ext: 'h2' });
     const f = await h.patch(`/entries/${entry.id}/history`, W2019);
     clock.advance(HOUR);
@@ -55,7 +55,7 @@ describe('A-H', () => {
     assert.equal(hist.manual ?? null, null, `dates still set after Undo (kept ${u.kept}); rows dated ${firstRow}, window ${new Date(hist.inference.window[0]).getFullYear()}`);
   });
 
-  test('A-H3 after history is re-dated, Undo of "looks right" leaves it confirmed', { todo: 'bug' }, async () => {
+  test('A-H3 after history is re-dated, Undo of "looks right" leaves it confirmed', async () => {
     const { entry } = await historyCopy(h, { ext: 'h3' });
     const c = await h.patch(`/entries/${entry.id}/history`, { confirm: true });
     clock.advance(HOUR);
@@ -64,7 +64,7 @@ describe('A-H', () => {
     assert.equal(histOf(h, entry.id).manual ?? null, null, `still confirmed after Undo (kept ${u.kept})`);
   });
 
-  test('A-H4 Undo of "looks right" leaves the charts saying confirmed (play_days.basis not re-rolled)', { todo: 'bug' }, async () => {
+  test('A-H4 Undo of "looks right" leaves the charts saying confirmed (play_days.basis not re-rolled)', async () => {
     const { entry } = await historyCopy(h, { ext: 'h4' });
     const before = h.db.prepare('SELECT DISTINCT basis FROM play_days WHERE entry_id = ?').all(entry.id).map((r) => r.basis);
     const c = await h.patch(`/entries/${entry.id}/history`, { confirm: true });
@@ -76,7 +76,7 @@ describe('A-H', () => {
     assert.deepEqual(days, sess);
   });
 
-  test('A-H5 Undo of deleting a synced game after a sync brought the copy back puts the old sessions on the new copy', { todo: 'bug' }, async () => {
+  test('A-H5 Undo of deleting a synced game after a sync brought the copy back puts the old sessions on the new copy', async () => {
     const { gameId, acc } = await historyCopy(h, { ext: 'h5', title: 'Fez' });
     const d = await h.call('DELETE', `/games/${gameId}?force=true`);
     assert.equal(d.status, 200);
@@ -87,7 +87,7 @@ describe('A-H', () => {
     assertInvariants(h, 'after undoing a delete the sync had undone');
   });
 
-  test('A-H6 only a last played date before 1995 crams the history into that one day (the rest undated)', { todo: 'bug' }, async () => {
+  test('A-H6 only a last played date before 1995 crams the history into that one day (the rest undated)', async () => {
     const g = await h.post('/games', { title: 'Super Metroid', merge: false, history: { minutes: 1200, last_played_at: iso(local(1994, 6, 30, 20)) } });
     const e = h.db.prepare('SELECT id FROM entries WHERE game_id = ?').get(g.id);
     const rows = inferred(h, e.id);
@@ -98,7 +98,7 @@ describe('A-H', () => {
     assert.ok(days > 1, `charted on ${days} day(s)`);
   });
 
-  test('A-H7 a period you typed that starts in 1970 loses its start: all of it lands on the last day', { todo: 'bug' }, async () => {
+  test('A-H7 a period you typed that starts in 1970 loses its start: all of it lands on the last day', async () => {
     const g = await h.post('/games', { title: 'Pong', merge: false, history: { minutes: 600, first_played_at: iso(local(1970, 3, 1, 12)), last_played_at: iso(local(1974, 12, 31, 20)), coarse: true } });
     const e = h.db.prepare('SELECT id FROM entries WHERE game_id = ?').get(g.id);
     const years = h.db.prepare('SELECT DISTINCT substr(day, 1, 4) y FROM play_days WHERE entry_id = ? ORDER BY y').all(e.id).map((r) => r.y);

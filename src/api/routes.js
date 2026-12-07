@@ -462,7 +462,7 @@ export function registerRoutes(r, app) {
     query: { limit: '1..200 (default 50)', before: 'id: older fixes than this (next)' },
     returns: '{ items: [{ id, at, kind, label, effect, can_undo, undone_at, reverts (an undo: the fix it took back), games: [{ id, title, cover_url }] }], next }',
   });
-  r.post('/api/v1/changes/:id/undo', (c) => undoChange(db, toInt(c.params.id)), {
+  r.post('/api/v1/changes/:id/undo', (c) => undoChange(db, toInt(c.params.id), { settings: settings.all() }), {
     summary: 'Take a fix back. What changed since (new play from a sync) is kept. The undo is a fix of its own: undo it to make the fix again',
     returns: `{ ok, kept (values left as they are now: they changed after the fix), change: ${CHANGE_DOC} }`,
   });

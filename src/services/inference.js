@@ -29,7 +29,7 @@ import { inTx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
 
-export const INFER_VERSION = 7;
+export const INFER_VERSION = 8; // 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
 const DAY = 86_400_000;
 // A platform time before this is a placeholder, not a date: Steam reports a last played time of
 // 1 Jan 1970 + one day for games last played before it kept the date
@@ -192,7 +192,9 @@ export function looksCoarse(m) {
 
 export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, shape = SHAPE, style = null } = {}) {
   // placeholders (Steam's 1970 last played) are no evidence at all
-  const man = e.manual ? { ...e.manual, start: realTime(e.manual.start) ?? undefined, end: realTime(e.manual.end) ?? undefined } : null;
+  // (dates you typed are always real, also in 1970: only a platform's 1970 is a placeholder)
+  const typed = (t) => (Number.isFinite(t) && t > 0 ? t : undefined);
+  const man = e.manual ? { ...e.manual, start: typed(e.manual.start), end: typed(e.manual.end) } : null;
   e = {
     ...e, lastPlayedAt: realTime(e.lastPlayedAt), firstPlayedAt: realTime(e.firstPlayedAt), dateAdded: realTime(e.dateAdded),
     releaseAt: realTime(e.releaseAt), accountCreatedAt: realTime(e.accountCreatedAt), anchors: (e.anchors || []).filter((a) => realTime(a) != null),
@@ -229,7 +231,11 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
   // day (early access, a re-release's store date) or it is after tracking began: then they are
   // wrong for this play and bound nothing, instead of leaving no window at all
   // (dates you set can go further back: a game from the 80s played on its own console)
-  const earliest = Math.min(Date.UTC(1995, 0, 1), ...[e.manual?.start, e.manual?.end].filter((t) => t != null).map(startOfDay));
+  // (a platform date before 1995 - a game last played in 1994 - moves the floor back too, ten years
+  // before it, so its history is spread out instead of crammed into that one day)
+  const OLD = Date.UTC(1995, 0, 1);
+  const earliest = Math.min(OLD, ...[e.manual?.start].filter((t) => t != null).map(startOfDay),
+    ...[e.manual?.end, lastPlayed, e.firstPlayedAt].filter((t) => t != null && t < OLD).map((t) => startOfDay(t) - 3653 * DAY));
   const bound = Math.max(e.releaseAt || 0, e.accountCreatedAt || 0, earliest);
   const lastKnown = e.manual?.end ?? lastPlayed;
   const lower0 = startOfDay(bound) > (lastKnown ?? T) ? earliest : bound;
@@ -246,11 +252,16 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
   //    never before the first or after the last played time, with a bump on the last-played day.
   let upper = lastPlayed ?? T;
   let latest = T; // where history can end at all: tracking start, or the day before the counter's days
-  if (e.recent?.minutes > 0) {
+  // an end date you set caps the counter too: nothing is placed after it, and a counter whose days
+  // all fall after it has nothing to place (its minutes join the rest, inside your dates)
+  const manEnd = e.manual?.end ?? null;
+  const wStart0 = Math.max(lower, hardStart ?? -Infinity, T - (e.recent?.days || 14) * DAY);
+  if (e.recent?.minutes > 0 && (manEnd == null || startOfDay(manEnd) >= startOfDay(wStart0))) {
     const r = Math.min(e.recent.minutes, remaining);
-    const wStart = Math.max(lower, hardStart ?? -Infinity, T - (e.recent.days || 14) * DAY);
+    const wStart = wStart0;
     // a last-played date older than the recent window contradicts the counter: trust the counter
     if (upper < wStart) upper = T;
+    if (manEnd != null) upper = Math.min(upper, manEnd);
     const wEnd = Math.max(wStart, upper);
     const d0 = startOfDay(wStart);
     const n = daysBetween(d0, wEnd) + 1;
