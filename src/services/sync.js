@@ -18,6 +18,13 @@ import { ACH_VERSION, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+// bumped when Xbox titles read wrongly before must be read again once (rereadShortXbox)
+const XBOX_ACH_FIX = 1;
+// a title's achievements are read again once this old (lists grow: DLC), `stale` of them per run (ACH_PACE)
+const ACH_STALE_AFTER = 30 * 24 * 3_600_000;
+// Xbox titles with fewer unlocks stored than Xbox reports: read again this often, this many per run
+const XBOX_SHORT_EVERY = 7 * 24 * 3_600_000;
+const XBOX_SHORT_MAX = 3;
 const PIN_MAX = 360; // a single delta up to 6h is treated as one continuous session
 // Xbox services on a PC report games started from Steam too, and can keep reporting one for hours
 // after it closes, or report it again later with nothing running. A run of PC sightings of a game
@@ -33,9 +40,9 @@ const TYPICAL_SESSION = { median: 120, long: 240 }; // until learned from exactl
 // / 120 per run, runs 5 s / 15 min apart); Xbox never goes below enrichment's 30% reserve and
 // back-fills at most a quarter of its hourly limit per clock hour.
 const ACH_PACE = {
-  steam: { played: 25, backfill: 150, calls: 400, every: 5000 },
-  psn: { played: 10, backfill: 40, calls: 120, every: 15 * MIN },
-  xbox: { played: 5, backfill: 40, calls: 45, hourlyShare: 0.25 },
+  steam: { played: 25, backfill: 150, calls: 400, every: 5000, stale: 5 },
+  psn: { played: 10, backfill: 40, calls: 120, every: 15 * MIN, stale: 3 },
+  xbox: { played: 5, backfill: 40, calls: 45, hourlyShare: 0.25, stale: 2 },
 };
 
 /** Apply the keys that changed between `before` and `after` to the current stored state. */
@@ -537,7 +544,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       seen.push(entry.id);
       fillCover.run(it.coverUrl || null, gameId);
       insSnap.run(entry.id, syncId, now, playtime);
-      const copy = importedCopy(it.title || extId);
+      // (a title past the platform's cap, known only from its achievements, reports no playtime:
+      // it must not take over an imported copy - that would drop the copy's hours)
+      const copy = it.noAdopt ? null : importedCopy(it.title || extId);
       if (copy) {
         const a = adopt(entry, copy, playtime);
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
@@ -1061,6 +1070,7 @@ export class SyncService {
     if (!provider?.achievements) return null;
     const db = this.db;
     const pace = ACH_PACE[account.platform] || ACH_PACE.steam;
+    if (account.platform === 'xbox' && !(account.state?.ach_fix >= XBOX_ACH_FIX)) this.rereadShortXbox(account);
     const t0 = Date.now();
     const hour = Math.floor(t0 / HOUR);
     const todo = db.prepare(`SELECT COALESCE(SUM(ach_v < ?), 0) pending, COALESCE(SUM(${PLAYED_SINCE_SQL}), 0) due FROM entries
@@ -1068,6 +1078,23 @@ export class SyncService {
     const start = todo.get(ACH_VERSION, account.id);
     const played = db.prepare(`SELECT * FROM entries WHERE account_id = ? AND ${PLAYED_SINCE_SQL} AND NOT ${HISTORY_PENDING_SQL}
       ORDER BY last_session_at DESC, id LIMIT ?`).all(account.id, pace.played);
+    // Xbox: titles whose stored unlocks fall short of what Xbox's own summary of them says - new
+    // unlocks in a title with no playtime stat (no session marks it played), or a read that kept
+    // failing - are read again, a few at a time, at most once a week each
+    if (account.platform === 'xbox') {
+      const ids = new Set(played.map((e) => e.id));
+      for (const e of db.prepare(`SELECT * FROM entries WHERE account_id = ? AND ach_v >= ? AND COALESCE(ach_at, 0) < ? AND NOT ${HISTORY_PENDING_SQL}
+          AND json_valid(meta) AND COALESCE(json_extract(meta, '$.achievement.currentAchievements'), 0) >
+            (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = entries.id AND a.unlocked = 1)
+          ORDER BY COALESCE(last_played_at, 0) DESC, id LIMIT ?`).all(account.id, ACH_VERSION, t0 - XBOX_SHORT_EVERY, XBOX_SHORT_MAX)) if (!ids.has(e.id)) played.push(e);
+    }
+    // every platform: a title read long ago is read again now and then, oldest first - its list can
+    // grow (DLC achievements added to a game you no longer play) and only play made it read again
+    {
+      const ids = new Set(played.map((e) => e.id));
+      for (const e of db.prepare(`SELECT * FROM entries WHERE account_id = ? AND ach_v >= ? AND ach_at IS NOT NULL AND ach_at < ? AND ${PLAYED_SQL} AND NOT ${HISTORY_PENDING_SQL}
+          ORDER BY ach_at, id LIMIT ?`).all(account.id, ACH_VERSION, t0 - ACH_STALE_AFTER, pace.stale ?? 0)) if (!ids.has(e.id)) played.push(e);
+    }
     let share = pace.backfill;
     if (pace.hourlyShare) {
       const h = this.achHour.get(account.id);
@@ -1110,6 +1137,25 @@ export class SyncService {
       } else if (progressed) retryIn = pace.every;
     }
     return { read, backfilled, pending: left.pending, played_since: left.due, api_calls: counters.calls, retry_in: retryIn };
+  }
+
+  /**
+   * Once per Xbox account (state.ach_fix): titles read before Xbox 360 lists were read from their
+   * own endpoints stored none (0/0) though Xbox's summary of the title (titleHistory's
+   * achievement) says achievements were unlocked. Those - every Xbox title with fewer unlocks
+   * stored than Xbox reports - are marked unread, so the back-fill reads them again at its pace.
+   */
+  rereadShortXbox(account) {
+    const db = this.db;
+    tx(db, () => {
+      const r = db.prepare(`UPDATE entries SET ach_v = 0 WHERE account_id = ? AND ach_v > 0
+        AND json_valid(meta) AND COALESCE(json_extract(meta, '$.achievement.currentAchievements'), 0) >
+          (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = entries.id AND a.unlocked = 1)`).run(account.id);
+      const state = { ...this.account(account.id).state, ach_fix: XBOX_ACH_FIX };
+      db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(state), account.id);
+      account.state = { ...(account.state || {}), ach_fix: XBOX_ACH_FIX };
+      if (r.changes) this.log.info(`Reading achievements of ${r.changes} Xbox titles again (fewer unlocks stored than Xbox reports)`);
+    });
   }
 
   /** Start reading achievements where some are due (after a restart: the back-fill of an upgrade). */

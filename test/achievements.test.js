@@ -7,7 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
 import { openDb } from '../src/db.js';
 import { parseSteamAchievements } from '../src/providers/steam.js';
-import { parseXboxAchievements, findUnlockTimes, pagingOf, ACH_PAGES } from '../src/providers/xbox.js';
+import { parseXboxAchievements, findUnlockTimes, pagingOf, ACH_PAGES, parseAchievementTitles, isXbox360, reportedUnlocks } from '../src/providers/xbox.js';
+import { providers } from '../src/providers/index.js';
 import { parsePsnTrophies, earnedTimes } from '../src/providers/psn.js';
 import { storeAchievements, entrySummaries, combineSummaries, ownersOf, sessionAchievements, summaryOf, ACH_SLACK, ACH_VERSION } from '../src/services/achievements.js';
 import { importGameTrack } from '../src/services/gametrack.js';
@@ -296,7 +297,7 @@ const sent = (re) => net.filter((c) => re.test(c.path)).length;
 
 const fake = {
   steam: { games: new Map(), player: new Map(), schema: new Map(), rarity: new Map() },
-  xbox: { limit: 150, spent: new Map(), titles: new Map(), ach: new Map() },
+  xbox: { limit: 150, spent: new Map(), titles: new Map(), ach: new Map(), x360: new Map(), catalog: new Map(), achTitles: null },
   psn: { titles: [], sets: new Map(), earned: new Map(), lists: new Map() },
 };
 const xboxHour = () => Math.floor(clock.t / HOUR);
@@ -338,7 +339,19 @@ async function platforms(url, opts = {}) {
     x.spent.set(xboxHour(), spent + 1);
     const h = { 'x-ratelimit-limit': String(x.limit), 'x-ratelimit-remaining': String(xboxRemaining()) };
     if (p === '/api/v2/player/titleHistory') {
-      return jsonRes({ content: { xuid: XUID, titles: [...x.titles.values()].map((t) => ({ titleId: t.id, name: t.name, type: 'Game', devices: ['XboxSeries'], titleHistory: { lastTimePlayed: new Date(t.lastPlayed).toISOString() } })) }, code: 200 }, 200, h);
+      return jsonRes({ content: { xuid: XUID, titles: [...x.titles.values()].map((t) => ({ titleId: t.id, name: t.name, type: 'Game', devices: t.devices ?? ['XboxSeries'], ...(t.achievement ? { achievement: t.achievement } : {}), titleHistory: { lastTimePlayed: new Date(t.lastPlayed).toISOString() } })) }, code: 200 }, 200, h);
+    }
+    // the achievement title list (every title earned in), page by page
+    if (p === '/api/v2/achievements') {
+      const v = typeof x.achTitles === 'function' ? x.achTitles(q) : x.achTitles;
+      return typeof v === 'number' ? jsonRes({ error: 'x' }, v, h) : jsonRes(v ?? { titles: [], pagingInfo: { continuationToken: null } }, 200, h);
+    }
+    // Xbox 360 lists: what was earned, and every achievement of the title
+    let m360 = /^\/api\/v2\/achievements\/(x360|player)\/[^/]+\/title\/([^/]+)$/.exec(p);
+    if (m360) {
+      const a = (m360[1] === 'x360' ? x.x360 : x.catalog).get(m360[2]);
+      const v = typeof a === 'function' ? a(q) : a;
+      return typeof v === 'number' ? jsonRes({ error: 'x' }, v, h) : v ? jsonRes(v, 200, h) : jsonRes({ error: 'not found' }, 404, h);
     }
     if (p.startsWith('/api/v2/achievements/stats/')) return jsonRes({ statlistscollection: [{ stats: [{ name: 'MinutesPlayed', value: String(x.titles.get(p.split('/').pop())?.minutes ?? 0) }] }] }, 200, h);
     if (p.startsWith('/api/v2/achievements/player/')) {
@@ -612,7 +625,8 @@ const reply360 = (titleId, list) => ({ achievements: list.map((a) => ({
 function xboxWorld(limit = 150) {
   const x = fake.xbox;
   x.limit = limit;
-  for (const m of [x.spent, x.titles, x.ach]) m.clear();
+  for (const m of [x.spent, x.titles, x.ach, x.x360, x.catalog]) m.clear();
+  x.achTitles = null;
 }
 const usedThisHour = (t, acc, calls) => {
   const hour = Math.floor(clock.t / HOUR);
@@ -920,6 +934,485 @@ describe('Xbox: long achievement lists are read page by page, inside the hourly 
       assert.equal(pageCalls('3004').length, ACH_PAGES);
       assert.equal(t.entry(acc, '3004').ach_v, ACH_VERSION, 'taken as read');
       assert.equal((await t.get(`/games/${(await t.get('/games?q=Endless')).items[0].id}`)).achievements.total, 1000);
+    } finally { await t.close(); }
+  });
+});
+
+// =====================================================================================
+// Xbox 360 titles (their own lists) and titles past titleHistory's 1000-title cap
+// =====================================================================================
+const EMPTY_MODERN = { content: { achievements: [], pagingInfo: { continuationToken: null, totalRecords: 0 } }, code: 200 };
+/** The full list of an Xbox 360 title: every achievement, its unlocked flag and time placeholders. */
+const catalog360 = (titleId, list) => ({ achievements: list.map((a) => ({
+  id: a.id, titleId: Number(titleId), name: `Classic ${a.id}`, unlocked: false, isSecret: !!a.secret, gamerscore: a.gs, imageId: a.id + 100,
+  description: `Classic thing ${a.id}`, lockedDescription: 'Locked', timeUnlocked: '2002-01-01T00:00:00.0000000Z',
+})), pagingInfo: { continuationToken: null, totalRecords: list.length } });
+/** The achievement title list in Xbox Live's history/titles shape, in pages ({ token } = the next page's). */
+const achTitle = (id, name, { platform = 'Xbox360', last = null, earned = 0, gs = 0, max = 1000, type = 'LiveTitle' } = {}) => ({
+  titleId: Number(id), name, platform, titleType: type, lastUnlock: last ? new Date(last).toISOString() : '0001-01-01T00:00:00Z', earnedAchievements: earned, currentGamerscore: gs, maxGamerscore: max,
+});
+const pagedTitles = (pages) => (q) => {
+  const i = q.continuationToken ? Number(q.continuationToken.slice(1)) : 0;
+  return { titles: pages[i], pagingInfo: { continuationToken: i + 1 < pages.length ? `t${i + 1}` : null, totalRecords: pages.flat().length } };
+};
+const x360Calls = (kind, id) => net.filter((c) => c.path.endsWith(`/achievements/${kind}/${XUID}/title/${id}`)).length;
+
+describe('Xbox 360: achievements read from the Xbox 360 lists, never stored as "none" when Xbox says some were unlocked', () => {
+  test('parseAchievementTitles: Xbox Live\'s history/titles shape and the titlehub one', () => {
+    const h = parseAchievementTitles({ content: { titles: [
+      achTitle('1414793383', 'GTA V', { last: Date.UTC(2013, 9, 5), earned: 13, gs: 215, max: 1250 }),
+      achTitle('1', 'Nothing Earned', { platform: 'Durango' }),
+      { titleId: '', name: 'no id' }, null,
+    ], pagingInfo: { continuationToken: 'abc' } }, code: 200 });
+    assert.deepEqual(h, [
+      { id: '1414793383', name: 'GTA V', type: 'LiveTitle', last: Date.UTC(2013, 9, 5), devices: ['Xbox360'], earned: 13, gamerscore: 215, max_gamerscore: 1250, total: null },
+      { id: '1', name: 'Nothing Earned', type: 'LiveTitle', last: null, devices: ['Durango'], earned: 0, gamerscore: 0, max_gamerscore: 1000, total: null },
+    ], 'a placeholder last unlock is no time');
+    const hub = parseAchievementTitles({ titles: [{ titleId: '972249091', name: 'Grand Theft Auto V', type: 'Game', devices: ['XboxOne', 'XboxSeries'],
+      achievement: { currentAchievements: 2, totalAchievements: 77, currentGamerscore: 40, totalGamerscore: 1750 }, titleHistory: { lastTimePlayed: '2016-12-19T21:43:25.489Z' } }] });
+    assert.deepEqual(hub, [{ id: '972249091', name: 'Grand Theft Auto V', type: 'Game', last: Date.parse('2016-12-19T21:43:25.489Z'), devices: ['XboxOne', 'XboxSeries'], earned: 2, gamerscore: 40, max_gamerscore: 1750, total: 77 }]);
+    assert.deepEqual(parseAchievementTitles(null), []);
+    assert.deepEqual(parseAchievementTitles({ code: 200, content: 'oops' }), []);
+    assert.equal(isXbox360({ meta: JSON.stringify({ devices: ['Xbox360'] }) }), true);
+    assert.equal(isXbox360({ meta: { devices: ['Xbox360', 'XboxOne', 'XboxSeries'] } }), true, 'backward compatible titles too');
+    assert.equal(isXbox360({ meta: '{"devices":["XboxSeries"]}' }), false);
+    assert.equal(isXbox360({ meta: 'not json' }), false);
+    assert.equal(reportedUnlocks({ meta: '{"achievement":{"currentAchievements":13}}' }), 13);
+    assert.equal(reportedUnlocks({ meta: null }), 0);
+  });
+
+  test('the earned list and the full list merge by id: real unlock times only, the full list\'s names and totals; the history is dated by real unlocks only', async () => {
+    clock.t = T0 + 100 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    // "GTA V" on the Xbox 360: no MinutesPlayed (0), achievements/player answers an empty list
+    x.titles.set('4001', { id: '4001', name: 'GTA V', minutes: 0, lastPlayed: ago(400), devices: ['Xbox360'],
+      achievement: { currentAchievements: 2, totalAchievements: 4, currentGamerscore: 30, totalGamerscore: 100 } });
+    x.ach.set('4001', EMPTY_MODERN);
+    x.x360.set('4001', reply360('4001', [{ id: 1, at: ago(500), gs: 10 }, { id: 3, at: ago(450), gs: 20 }]));
+    x.catalog.set('4001', catalog360('4001', [{ id: 1, gs: 10 }, { id: 2, gs: 30, secret: true }, { id: 3, gs: 20 }, { id: 4, gs: 40 }]));
+    // a backward-compatible 360 title with playtime (read by history enrichment): achievements/player answers 404
+    x.titles.set('4002', { id: '4002', name: 'Classic With Time', minutes: 300, lastPlayed: ago(300), devices: ['Xbox360', 'XboxOne'],
+      achievement: { currentAchievements: 1, totalAchievements: 2 } });
+    x.ach.set('4002', 404);
+    x.x360.set('4002', reply360('4002', [{ id: 7, at: ago(320), gs: 50 }]));
+    x.catalog.set('4002', catalog360('4002', [{ id: 7, gs: 50 }, { id: 8, gs: 50 }]));
+    // a modern title answered with its list: the Xbox 360 lists are never asked for it
+    x.titles.set('4003', { id: '4003', name: 'Modern Normal', minutes: 120, lastPlayed: ago(5), achievement: { currentAchievements: 1, totalAchievements: 2 } });
+    x.ach.set('4003', modernReply([{ id: 1, at: ago(6), gs: 10 }, { id: 2, at: null, gs: 20 }]));
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-360' })).id;
+      await t.sync(acc);
+      const gameOf = async (q) => t.get(`/games/${(await t.get(`/games?q=${encodeURIComponent(q)}`)).items[0].id}`);
+      const g = await gameOf('GTA V');
+      assert.deepEqual([g.achievements.total, g.achievements.unlocked, g.achievements.points, g.achievements.points_total], [4, 2, 30, 100]);
+      const items = (await t.get(`/games/${g.id}/achievements`)).items;
+      assert.deepEqual(items.map((i) => [i.id, i.name, i.unlocked, i.unlocked_at, i.points, i.hidden]), [
+        ['3', 'Classic 3', true, ago(450), 20, false], ['1', 'Classic 1', true, ago(500), 10, false],
+        ['2', 'Classic 2', false, null, 30, true], ['4', 'Classic 4', false, null, 40, false]], 'the full list\'s 2002 placeholders are never unlock times');
+      assert.equal(items[0].icon_url, 'https://image.xboxlive.com/global/t.fa1/ach/0/67');
+      assert.equal(t.entry(acc, '4001').ach_v, ACH_VERSION);
+      assert.equal(t.entry(acc, '4001').ach_total, 4);
+
+      const c = await gameOf('Classic With Time');
+      assert.deepEqual([c.achievements.total, c.achievements.unlocked, c.achievements.points], [2, 1, 50]);
+      assert.deepEqual(t.hist(acc, '4002').anchors, [ago(320)], 'dated by the earned list\'s time, not the full list\'s placeholders');
+      assert.ok(t.entry(acc, '4002').enriched_at != null);
+
+      assert.deepEqual([x360Calls('x360', '4003'), x360Calls('player', '4003')], [0, 0], 'a modern title with a list costs nothing more');
+      assert.deepEqual([x360Calls('x360', '4001'), x360Calls('player', '4001'), x360Calls('x360', '4002'), x360Calls('player', '4002')], [1, 1, 1, 1]);
+      assert.deepEqual(t.unbalanced(), []);
+      assert.equal(t.db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play'").get().n, 0, 'reading achievements never makes play');
+
+      // read for good: not asked again until played
+      const n = net.length;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(net.filter((q, i) => i >= n && /\/achievements\/(x360|player)\//.test(q.path)).length, 0);
+    } finally { await t.close(); }
+  });
+
+  test('without a full list (404) the earned list is kept with Xbox\'s own count; without any count, or the full list failing, it is a failed read - never 100%', async () => {
+    clock.t = T0 + 110 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    x.titles.set('4011', { id: '4011', name: 'Half Read', minutes: 0, lastPlayed: ago(900), devices: ['Xbox360'], achievement: { currentAchievements: 2, totalAchievements: 49 } });
+    x.ach.set('4011', EMPTY_MODERN);
+    x.x360.set('4011', reply360('4011', [{ id: 1, at: ago(950), gs: 15 }, { id: 2, at: ago(940), gs: 25 }]));
+    x.catalog.set('4011', 404);
+    // no count anywhere (a title from the achievement list gives none): the earned two would be "2/2"
+    x.titles.set('4012', { id: '4012', name: 'Uncounted', minutes: 0, lastPlayed: ago(910), devices: ['Xbox360'], achievement: { currentAchievements: 2 } });
+    x.ach.set('4012', EMPTY_MODERN);
+    x.x360.set('4012', reply360('4012', [{ id: 1, at: ago(950), gs: 15 }, { id: 2, at: ago(940), gs: 25 }]));
+    // the full list failing (not 404): tried again
+    x.titles.set('4013', { id: '4013', name: 'Flaky Full', minutes: 0, lastPlayed: ago(920), devices: ['Xbox360'], achievement: { currentAchievements: 1, totalAchievements: 10 } });
+    x.ach.set('4013', EMPTY_MODERN);
+    x.x360.set('4013', reply360('4013', [{ id: 1, at: ago(960), gs: 15 }]));
+    x.catalog.set('4013', 500);
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-half' })).id;
+      await t.sync(acc);
+      const sum = async (q) => (await t.get(`/games/${(await t.get(`/games?q=${encodeURIComponent(q)}`)).items[0].id}`)).achievements;
+      const a = await sum('Half Read');
+      assert.deepEqual([a.total, a.unlocked, a.points, a.completed], [49, 2, 40, false], 'never 2/2 "completed"');
+      assert.equal(await sum('Uncounted'), null, 'not read: no total to show it against');
+      assert.equal(t.entry(acc, '4012').ach_v, 0);
+      assert.equal(await sum('Flaky Full'), null);
+      assert.equal(t.entry(acc, '4013').ach_v, 0, 'tried again');
+      x.catalog.set('4013', catalog360('4013', Array.from({ length: 10 }, (_, i) => ({ id: i + 1, gs: 10 }))));
+      clock.t = (Math.floor(clock.t / HOUR) + 1) * HOUR + 3 * MIN;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      const f = await sum('Flaky Full');
+      assert.deepEqual([f.total, f.unlocked, f.completed], [10, 1, false]);
+      // given up after 3 tries: shown as not read, not as 2/2
+      for (let i = 0; i < 3; i++) { clock.t = (Math.floor(clock.t / HOUR) + 1) * HOUR + 3 * MIN; await t.post(`/accounts/${acc}/enrich?wait=true`); }
+      assert.equal(t.entry(acc, '4012').ach_v, ACH_VERSION);
+      assert.equal(await sum('Uncounted'), null);
+    } finally { await t.close(); }
+  });
+
+  test('every list empty (or failing) while Xbox says achievements were unlocked: a failed read, tried again - never 0/0; a title Xbox says has none is read as none', async () => {
+    clock.t = T0 + 120 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    x.titles.set('4021', { id: '4021', name: 'Stubborn 360', minutes: 0, lastPlayed: ago(700), devices: ['Xbox360'], achievement: { currentAchievements: 5, totalAchievements: 50 } });
+    x.ach.set('4021', EMPTY_MODERN);
+    x.x360.set('4021', { achievements: [], pagingInfo: { continuationToken: null } });
+    x.catalog.set('4021', catalog360('4021', [{ id: 1, gs: 10 }]));
+    x.titles.set('4022', { id: '4022', name: 'Erroring 360', minutes: 0, lastPlayed: ago(710), devices: ['Xbox360'], achievement: { currentAchievements: 3, totalAchievements: 20 } });
+    x.ach.set('4022', EMPTY_MODERN);
+    x.x360.set('4022', 500);
+    x.titles.set('4023', { id: '4023', name: 'Truly None 360', minutes: 0, lastPlayed: ago(720), devices: ['Xbox360'], achievement: { currentAchievements: 0, totalAchievements: 0 } });
+    x.ach.set('4023', 404);
+    x.titles.set('4024', { id: '4024', name: 'Modern Empty', minutes: 0, lastPlayed: ago(730), achievement: { currentAchievements: 4, totalAchievements: 10 } });
+    x.ach.set('4024', EMPTY_MODERN);
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-stubborn' })).id;
+      await t.sync(acc);
+      const summary = async (q) => (await t.get(`/games/${(await t.get(`/games?q=${encodeURIComponent(q)}`)).items[0].id}`)).achievements;
+      for (const [id, q] of [['4021', 'Stubborn'], ['4022', 'Erroring'], ['4024', 'Modern Empty']]) {
+        assert.equal(t.entry(acc, id).ach_v, 0, `${q}: not read for good`);
+        assert.equal(await summary(q), null, `${q}: no 0/0 shown`);
+      }
+      assert.equal(t.entry(acc, '4023').ach_v, ACH_VERSION, 'none unlocked and none listed: read as none');
+      assert.equal((await summary('Truly None')).total, 0);
+      assert.equal(t.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 0);
+      // the next reads (the back-fill tries 3 times, then waits for the title to be played again)
+      for (let i = 0; i < 3; i++) {
+        clock.t = (Math.floor(clock.t / HOUR) + 1) * HOUR + 3 * MIN;
+        await t.post(`/accounts/${acc}/enrich?wait=true`);
+      }
+      assert.equal(t.entry(acc, '4021').ach_v, ACH_VERSION, 'given up after 3 tries');
+      assert.equal(await summary('Stubborn'), null, 'given up, still no 0/0: it has no rows and its total is not 0');
+      // Xbox answers now: within the week it is left alone, after a week it is read again (a title
+      // without playtime never has a session to say it was played)
+      x.x360.set('4021', reply360('4021', [{ id: 1, at: ago(760), gs: 10 }]));
+      const n = x360Calls('x360', '4021');
+      clock.t = (Math.floor(clock.t / HOUR) + 1) * HOUR + 5 * MIN;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(x360Calls('x360', '4021'), n, 'not within the week');
+      clock.t += 7 * DAY;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.deepEqual([(await summary('Stubborn')).unlocked, (await summary('Stubborn')).total], [1, 1], 'the full list is the total');
+      assert.equal(x360Calls('x360', '4021'), n + 1);
+      // still short of the 5 Xbox reports, but read this week: left alone
+      clock.t += DAY;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(x360Calls('x360', '4021'), n + 1);
+    } finally { await t.close(); }
+  });
+
+  test('a 403 from an Xbox 360 list fails that title only: the titles after it are still read', async () => {
+    clock.t = T0 + 130 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    x.titles.set('4041', { id: '4041', name: 'Private 360', minutes: 0, lastPlayed: ago(10), devices: ['Xbox360'], achievement: { currentAchievements: 2, totalAchievements: 5 } });
+    x.ach.set('4041', EMPTY_MODERN);
+    x.x360.set('4041', 403);
+    x.titles.set('4042', { id: '4042', name: 'Later Modern', minutes: 0, lastPlayed: ago(20), achievement: { currentAchievements: 1, totalAchievements: 2 } });
+    x.ach.set('4042', modernReply([{ id: 1, at: ago(21) }, { id: 2, at: null }]));
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-403' })).id;
+      await t.sync(acc);
+      assert.equal(t.entry(acc, '4041').ach_v, 0);
+      assert.equal(t.entry(acc, '4042').ach_v, ACH_VERSION, 'read though the one before it was refused');
+      assert.equal(JSON.parse(t.db.prepare('SELECT last_status FROM accounts WHERE id = ?').get(acc).last_status === 'ok' ? '1' : '0'), 1);
+    } finally { await t.close(); }
+  });
+
+  test('upgrade: titles stored as 0/0 (or short) though Xbox reports unlocks are read again once; the rest are not', async () => {
+    clock.t = T0 + 140 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    x.titles.set('4031', { id: '4031', name: 'Was Zero', minutes: 0, lastPlayed: ago(800), devices: ['Xbox360'], achievement: { currentAchievements: 1, totalAchievements: 3 } });
+    x.titles.set('4032', { id: '4032', name: 'Was Right', minutes: 0, lastPlayed: ago(810), achievement: { currentAchievements: 1, totalAchievements: 2 } });
+    x.ach.set('4031', EMPTY_MODERN);
+    x.ach.set('4032', modernReply([{ id: 1, at: ago(820) }, { id: 2, at: null }]));
+    x.x360.set('4031', reply360('4031', [{ id: 9, at: ago(805), gs: 5 }]));
+    x.catalog.set('4031', catalog360('4031', [{ id: 9, gs: 5 }, { id: 10, gs: 5 }, { id: 11, gs: 5 }]));
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-upgrade' })).id;
+      await t.sync(acc);
+      // as an older build left it: read, nothing stored, total 0, the fix never run
+      t.db.prepare('DELETE FROM achievements WHERE entry_id = ?').run(t.entry(acc, '4031').id);
+      t.db.prepare('UPDATE entries SET ach_total = 0 WHERE id = ?').run(t.entry(acc, '4031').id);
+      const st = JSON.parse(t.db.prepare('SELECT state FROM accounts WHERE id = ?').get(acc).state);
+      delete st.ach_fix;
+      t.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(st), acc);
+      t.svc.achTries?.clear?.();
+      const before = { zero: x360Calls('x360', '4031'), right: sent(/\/achievements\/player\/[^/]+\/4032$/) };
+      clock.t = (Math.floor(clock.t / HOUR) + 1) * HOUR + 3 * MIN;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(x360Calls('x360', '4031'), before.zero + 1, 'read again');
+      assert.equal(sent(/\/achievements\/player\/[^/]+\/4032$/), before.right, 'stored as Xbox reports it: not read again');
+      const s = (await t.get(`/games/${(await t.get('/games?q=Was%20Zero')).items[0].id}`)).achievements;
+      assert.deepEqual([s.unlocked, s.total], [1, 3]);
+      assert.equal(JSON.parse(t.db.prepare('SELECT state FROM accounts WHERE id = ?').get(acc).state).ach_fix, 1);
+      // once: later runs reset nothing
+      t.db.prepare('DELETE FROM achievements WHERE entry_id = ?').run(t.entry(acc, '4031').id);
+      clock.t = (Math.floor(clock.t / HOUR) + 1) * HOUR + 3 * MIN;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(x360Calls('x360', '4031'), before.zero + 1);
+    } finally { await t.close(); }
+  });
+});
+
+describe('every platform: a list read long ago is read again now and then (it grows: DLC)', () => {
+  test('Steam: a game not played since its list grew is read again after 30 days, a few per run, oldest first; not before', async () => {
+    clock.t = T0 + 500 * HOUR;
+    steamWorld();
+    net.length = 0;
+    const t = await startApp();
+    try {
+      const acc = (await t.link('steam', { api_key: 'steam-stale', steam_id: STEAMID })).id;
+      await t.sync(acc);
+      const game = (await t.get('/games?q=Space')).items[0];
+      assert.equal((await t.get(`/games/${game.id}`)).achievements.total, 5);
+      // DLC: two more achievements, the game not played since
+      fake.steam.player.get('100').push({ apiname: 'F', achieved: 0, unlocktime: 0, name: 'Phi', description: 'DLC' }, { apiname: 'G', achieved: 0, unlocktime: 0, name: 'Gee', description: 'DLC' });
+      fake.steam.schema.get('100').push(...['F', 'G'].map((n) => ({ name: n, displayName: n, hidden: 0, description: '', icon: `https://cdn/${n}.jpg`, icongray: '' })));
+      const reads = () => net.filter((c) => /GetPlayerAchievements/.test(c.path) && c.params.appid === '100').length;
+      const n = reads();
+      clock.t += 20 * DAY;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(reads(), n, 'read 20 days ago: left alone');
+      clock.t += 11 * DAY;
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(reads(), n + 1, 'read again');
+      const a = (await t.get(`/games/${game.id}`)).achievements;
+      assert.deepEqual([a.total, a.unlocked], [7, 3]);
+      await t.post(`/accounts/${acc}/enrich?wait=true`);
+      assert.equal(reads(), n + 1, 'once, not every run');
+      assert.deepEqual(t.unbalanced(), []);
+    } finally { await t.close(); }
+  });
+});
+
+describe('Xbox: titles past titleHistory\'s cap come from the achievement title list', () => {
+  test('a beyond-cap title played again: its first real total is history, never a burst of play today', async () => {
+    clock.t = T0 + 600 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    for (const [id, d] of [['5501', 1], ['5502', 2], ['5503', 3]]) x.titles.set(id, { id, name: `Cap ${id}`, minutes: 60 * d, lastPlayed: ago(d) });
+    x.achTitles = { titles: [achTitle('5510', 'Old Epic', { platform: 'Durango', last: ago(3000), earned: 4, gs: 80 })], pagingInfo: { continuationToken: null } };
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-replay' })).id;
+      await t.sync(acc);
+      assert.equal(t.entry(acc, '5510').playtime_min, 0);
+      clock.t += 2 * HOUR;
+      x.titles.set('5510', { id: '5510', name: 'Old Epic', minutes: 3000 + 40, lastPlayed: clock.t - 5 * MIN });
+      await t.sync(acc);
+      const e = t.entry(acc, '5510');
+      assert.equal(e.playtime_min, 3040);
+      const play = t.db.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play'").get(e.id).m;
+      assert.equal(play, 0, 'the lifetime total is history');
+      assert.equal(t.db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND note LIKE 'Reported late%'").get(e.id).n, 0);
+      assert.deepEqual(t.unbalanced(), []);
+    } finally { await t.close(); }
+  });
+
+  test('a long list is walked over the days from where the last read stopped, then from the top again', async () => {
+    clock.t = T0 + 700 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    for (const [id, d] of [['5601', 1], ['5602', 2], ['5603', 3]]) x.titles.set(id, { id, name: `Cap ${id}`, minutes: 60 * d, lastPlayed: ago(d) });
+    // 14 pages: the first 13 hold titles titleHistory shows, the last one the old game
+    const pages = Array.from({ length: 13 }, (_, i) => [achTitle('5601', 'Cap 5601', { platform: 'Durango', last: ago(1), earned: 1 + i, gs: 10 })]);
+    pages.push([achTitle('5699', 'Very Old 360', { last: Date.UTC(2007, 0, 1), earned: 3, gs: 30 })]);
+    x.achTitles = pagedTitles(pages);
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-walk' })).id;
+      await t.sync(acc);
+      const reads = () => net.filter((c) => c.path === '/api/v2/achievements').map((c) => c.params.continuationToken ?? null);
+      assert.deepEqual(reads(), [null, 't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'], 'ten pages a day');
+      assert.equal(t.entry(acc, '5699'), undefined);
+      clock.t += 25 * HOUR;
+      await t.sync(acc);
+      assert.deepEqual(reads().slice(10), ['t10', 't11', 't12', 't13'], 'on from where it stopped, to the end');
+      assert.ok(t.entry(acc, '5699'), 'the old game is found');
+      clock.t += 25 * HOUR;
+      await t.sync(acc);
+      assert.equal(reads()[14], null, 'then from the top again');
+    } finally { await t.close(); }
+  });
+
+  const capWas = providers.xbox.titleHistoryCap;
+  before(() => { providers.xbox.titleHistoryCap = 3; });
+  after(() => { providers.xbox.titleHistoryCap = capWas; });
+  const listCalls = () => net.filter((c) => c.path === '/api/v2/achievements').length;
+
+  test('at the cap: titles earned in that titleHistory no longer shows are added once a day as titles without playtime, read like any 360 title, never removed or made into play', async () => {
+    clock.t = T0 + 200 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    x.titles.set('5001', { id: '5001', name: 'Recent A', minutes: 100, lastPlayed: ago(1) });
+    x.titles.set('5002', { id: '5002', name: 'Recent B', minutes: 200, lastPlayed: ago(2) });
+    x.titles.set('5003', { id: '5003', name: 'Recent C', minutes: 300, lastPlayed: ago(3) });
+    x.ach.set('5001', modernReply([{ id: 1, at: ago(1) }]));
+    const gta4 = Date.UTC(2008, 4, 28);
+    x.achTitles = pagedTitles([
+      [achTitle('5001', 'Recent A', { platform: 'Durango', last: ago(1), earned: 1, gs: 10 }), achTitle('5100', 'GTA IV', { last: gta4, earned: 2, gs: 150, max: 1000 })],
+      [achTitle('5101', 'Never Earned', { last: null, earned: 0, gs: 0 }), achTitle('5102', 'Some App', { last: ago(500), earned: 1, gs: 5, type: 'App' }), achTitle('750323071', 'Home', { earned: 1, gs: 1 })],
+    ]);
+    x.ach.set('5100', EMPTY_MODERN);
+    x.x360.set('5100', reply360('5100', [{ id: 1, at: Date.UTC(2008, 3, 29), gs: 50 }, { id: 2, at: gta4, gs: 100 }]));
+    x.catalog.set('5100', catalog360('5100', [{ id: 1, gs: 50 }, { id: 2, gs: 100 }, { id: 3, gs: 50 }]));
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-cap' })).id;
+      const r = await t.sync(acc);
+      assert.equal(listCalls(), 2, 'both pages of the list');
+      const e = t.entry(acc, '5100');
+      assert.ok(e, 'GTA IV is back');
+      assert.deepEqual([e.title, e.playtime_min, e.last_played_at, e.missing_since], ['GTA IV', 0, gta4, null]);
+      assert.deepEqual(JSON.parse(e.meta).devices, ['Xbox360']);
+      assert.equal(JSON.parse(e.meta).beyond_cap, true);
+      for (const id of ['5101', '5102', '750323071']) assert.equal(t.entry(acc, id), undefined, `${id}: nothing earned, an app, or the dashboard: not added`);
+      const g = (await t.get('/games?q=GTA%20IV')).items[0];
+      const a = (await t.get(`/games/${g.id}`)).achievements;
+      assert.deepEqual([a.unlocked, a.total, a.points, a.points_total], [2, 3, 150, 200]);
+      assert.equal(t.db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'").get(e.id).n, 0);
+      assert.deepEqual(t.unbalanced(), []);
+      assert.ok(r.warning == null || !/beyond/.test(r.warning));
+      const info = JSON.parse(t.db.prepare('SELECT details FROM syncs WHERE account_id = ? ORDER BY id DESC LIMIT 1').get(acc).details).info;
+      assert.deepEqual([info.capped, info.beyond_cap, info.achievement_titles.added], [true, 1, 1]);
+
+      // later the same day: the list is not read again, the title stays (not missing), nothing changes
+      clock.t += 3 * HOUR;
+      await t.sync(acc);
+      assert.equal(listCalls(), 2);
+      assert.deepEqual([t.entry(acc, '5100').missing_since, t.entry(acc, '5100').playtime_min, t.entry(acc, '5100').last_played_at], [null, 0, gta4]);
+      // a day later it is read again
+      clock.t += 22 * HOUR;
+      await t.sync(acc);
+      assert.equal(listCalls(), 4);
+      assert.equal(t.db.prepare('SELECT COUNT(*) n FROM entries WHERE account_id = ? AND ext_id = ?').get(acc, '5100').n, 1, 'never twice');
+
+      // GTA IV played again: titleHistory lists it (with playtime) - it is no longer kept from the list
+      clock.t += HOUR;
+      const replayed = clock.t - 5 * MIN;
+      x.titles.set('5100', { id: '5100', name: 'GTA IV', minutes: 0, lastPlayed: replayed, devices: ['Xbox360'] });
+      await t.sync(acc);
+      const st = JSON.parse(t.db.prepare('SELECT state FROM accounts WHERE id = ?').get(acc).state);
+      assert.deepEqual(Object.keys(st.beyond_cap), []);
+      assert.equal(t.entry(acc, '5100').last_played_at, replayed);
+      assert.deepEqual(t.unbalanced(), []);
+    } finally { await t.close(); }
+  });
+
+  test('a title added from the list never takes over an imported copy: its imported hours stay', async () => {
+    clock.t = T0 + 250 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    for (const [id, d] of [['5401', 1], ['5402', 2], ['5403', 3]]) x.titles.set(id, { id, name: `Cap ${id}`, minutes: 60 * d, lastPlayed: ago(d) });
+    x.achTitles = { titles: [achTitle('5410', 'GTA IV', { last: Date.UTC(2008, 4, 28), earned: 16, gs: 150 })], pagingInfo: { continuationToken: null } };
+    const t = await startApp();
+    try {
+      await t.post('/import', { games: [{ title: 'GTA IV', platform: 'xbox', account: 'GameTrack', playtime_minutes: 2400, last_played: '2008-06-01' }] });
+      const copy = () => t.db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%'").get();
+      assert.equal(copy().playtime_min, 2400);
+      const acc = (await t.link('xbox', { api_key: 'xbl-adopt' })).id;
+      await t.sync(acc);
+      assert.equal(t.entry(acc, '5410').playtime_min, 0);
+      assert.ok(copy(), 'the imported copy is still there');
+      assert.equal(copy().playtime_min, 2400, 'with its hours');
+      assert.equal(t.db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ?').get(copy().id).m, 2400);
+      assert.deepEqual(t.unbalanced(), []);
+    } finally { await t.close(); }
+  });
+
+  test('a title that fell off titleHistory keeps its playtime, later last-played time and details; below the cap the list is never read', async () => {
+    clock.t = T0 + 300 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    for (const [id, d] of [['5201', 1], ['5202', 2], ['5203', 3]]) x.titles.set(id, { id, name: `Now ${id}`, minutes: 60 * d, lastPlayed: ago(d) });
+    x.titles.set('5210', { id: '5210', name: 'Old Favourite', minutes: 900, lastPlayed: ago(30), devices: ['XboxOne'] });
+    providers.xbox.titleHistoryCap = 10;
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-fell' })).id;
+      await t.sync(acc);
+      assert.equal(listCalls(), 0, 'not at the cap: not read');
+      providers.xbox.titleHistoryCap = 3;
+      // the newest three push Old Favourite off the end of titleHistory
+      x.titles.delete('5210');
+      x.achTitles = { titles: [achTitle('5210', 'Old Fav', { platform: 'Durango', last: ago(40), earned: 3, gs: 60 })], pagingInfo: { continuationToken: null } };
+      clock.t += HOUR;
+      await t.sync(acc);
+      const e = t.entry(acc, '5210');
+      assert.deepEqual([e.playtime_min, e.last_played_at, e.missing_since], [900, ago(30), null], 'its later last-played time, its hours');
+      assert.deepEqual(JSON.parse(e.meta).devices, ['Durango']);
+      assert.deepEqual(t.unbalanced(), []);
+      assert.equal(t.db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'").get(e.id).n, 0);
+    } finally { providers.xbox.titleHistoryCap = 3; await t.close(); }
+  });
+
+  test('a list that fails is asked again on the next sync, not a day later; the sync itself goes on', async () => {
+    clock.t = T0 + 400 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    for (const [id, d] of [['5301', 1], ['5302', 2], ['5303', 3]]) x.titles.set(id, { id, name: `Cap ${id}`, minutes: 60 * d, lastPlayed: ago(d) });
+    x.achTitles = 500;
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-fail' })).id;
+      const r = await t.sync(acc);
+      assert.equal(r.status ?? 'ok', 'ok');
+      const n = listCalls();
+      assert.ok(n >= 1);
+      clock.t += 20 * MIN;
+      await t.sync(acc);
+      assert.equal(listCalls(), n, 'not every sync');
+      x.achTitles = { titles: [achTitle('5310', 'Late 360', { last: ago(2000), earned: 1, gs: 10 })], pagingInfo: { continuationToken: null } };
+      clock.t += HOUR;
+      await t.sync(acc);
+      assert.equal(listCalls(), n + 1, 'an hour later');
+      assert.ok(t.entry(acc, '5310'));
+      // a refusal (403) waits a day
+      x.achTitles = 403;
+      clock.t += 25 * HOUR;
+      await t.sync(acc);
+      const m = listCalls();
+      clock.t += 2 * HOUR;
+      await t.sync(acc);
+      assert.equal(listCalls(), m);
     } finally { await t.close(); }
   });
 });
