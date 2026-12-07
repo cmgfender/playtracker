@@ -6,6 +6,7 @@ import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } fr
 import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionItem, groupByDay, logSessionModal, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal } from './accounts.js';
+import { stillPlayingSheet } from './fix.js';
 
 // =====================================================================
 // Dashboard
@@ -150,6 +151,7 @@ export async function dashboard(view, stale) {
     on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
     on.has('facts') ? api('/stats/facts?limit=4').catch(() => null) : null,
     api('/summary/brief').catch(() => null),
+    api('/still-playing').catch(() => null),
     on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
   ]);
   const early = lsGet(FIRSTRUN) === '1' ? null : sections();
@@ -180,7 +182,7 @@ export async function dashboard(view, stale) {
 
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
-  const [heat, upNext, dupes, hist, recap, facts, brief, miles] = await (early || sections());
+  const [heat, upNext, dupes, hist, recap, facts, brief, still, miles] = await (early || sections());
   // the first-run checklist stays on Home (on the device that saw it) until it is dismissed
   const ck = lsGet(FIRSTRUN) === '1' ? await checklistData(d.accounts, true, { dupes, hist }) : null;
   if (stale()) return;
@@ -192,6 +194,7 @@ export async function dashboard(view, stale) {
     health && health.level !== 'good' && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
     nDupes && ['/duplicates', 'dupes', nDupes === 1 ? 'A game may be counted twice' : `${nDupes} games may be counted twice`, 'Merge them or leave one out'],
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
+    still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);
   const noTracked = !wk.sessions && !mo.tracked_minutes;
@@ -249,12 +252,15 @@ export async function dashboard(view, stale) {
     <div class="dash">
     ${ck ? `<div class="card checklist-card" id="checklist">${checklist(ck)}</div>` : ''}
     ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow">${attention.length === 1 ? '' : 'to keep your numbers right'}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
-      <div class="attn" role="group" aria-label="Quick fixes">${attention.map(([href, ic, what, act, cls = '']) => `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`).join('')}</div></details>` : ''}
+      <div class="attn" role="group" aria-label="Quick fixes">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
+        ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
+        : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div></details>` : ''}
     ${blocks.join('\n') || `<div class="card muted">Every section is hidden. <a href="#" id="dash-custom2" class="link">Customize</a> to bring some back.</div>`}
     </div>
     <div class="dash-foot mob-only"><button class="btn ghost sm" id="dash-custom3">${icon('sliders')}Customize home</button></div>
     <button class="fab" id="fab-log" aria-label="Log session">${icon('plus')}</button>`;
   mountCharts(view);
+  view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => logSessionModal());
   $('#fab-log').addEventListener('click', () => logSessionModal());

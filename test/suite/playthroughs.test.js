@@ -190,7 +190,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S8 an imported "Playing" counts only with play in the last 60 days', { todo: 'step 1: status rule' }, async () => {
+  test('S8 an imported "Playing" counts only with play in the last 60 days', async () => {
     const h = await fresh();
     try {
       const xbox = account(h, 'xbox');
@@ -206,6 +206,66 @@ describe('scenarios', () => {
       // a Playing game idle 90 days is asked about
       await h.patch(`/games/${gameOf(h, 'Assassin\'s Creed Mirage')}`, { status: 'playing' });
       assert.deepEqual((await h.get('/still-playing')).items.map((x) => x.game_id), [gameOf(h, 'Assassin\'s Creed Mirage')]);
+    } finally { h.close(); }
+  });
+
+  test('S8 repair: a stale "Playing" set by an older import is asked about; one answer for all, one Undo', async () => {
+    const h = await fresh();
+    try {
+      const xbox = account(h, 'xbox');
+      await report(h, xbox, [
+        { id: 'mirage', title: 'Assassin\'s Creed Mirage', playtime_minutes: 188, last_played_at: local(2023, 10, 12) },
+        { id: 'fm', title: 'Forza Motorsport', playtime_minutes: 106, last_played_at: local(2023, 11, 28) },
+        { id: 'lop', title: 'Lies of P', playtime_minutes: 64, last_played_at: NOW - 10 * DAY },
+      ]);
+      // (as an import before this rule left them: Playing, idle for years)
+      h.db.prepare("UPDATE games SET status = 'playing'").run();
+      const mirage = gameOf(h, 'Assassin\'s Creed Mirage'); const fm = gameOf(h, 'Forza Motorsport'); const lop = gameOf(h, 'Lies of P');
+      const still = await h.get('/still-playing');
+      assert.deepEqual(still.items.map((x) => x.game_id), [mirage, fm], 'oldest play first; Lies of P was played 10 days ago');
+      assert.ok(still.items[0].days_idle > 365);
+      // the preview changes nothing
+      const pre = await h.call('POST', '/still-playing?dry_run=true', { game_ids: [mirage, fm], answer: 'unset' });
+      assert.equal(pre.status, 200);
+      assert.equal((await game(h, mirage)).status, 'playing');
+      const res = await h.post('/still-playing', { game_ids: [mirage, fm], answer: 'unset' });
+      assert.equal((await game(h, mirage)).status, 'unset'); assert.equal((await game(h, fm)).status, 'unset');
+      assert.equal((await game(h, lop)).status, 'playing');
+      assert.deepEqual((await h.get('/still-playing')).items, []);
+      await h.post(`/changes/${res.change.id}/undo`, {});
+      assert.equal((await game(h, mirage)).status, 'playing', 'Undo puts both back');
+      assert.equal((await game(h, fm)).status, 'playing');
+      // "still playing": kept, and not asked again for 90 days
+      await h.post('/still-playing', { game_id: mirage, answer: 'playing' });
+      assert.deepEqual((await h.get('/still-playing')).items.map((x) => x.game_id), [fm]);
+      clock.set(NOW + 91 * DAY);
+      assert.deepEqual((await h.get('/still-playing')).items.map((x) => x.game_id), [mirage, fm, lop], 'asked again after another 90 days (and Lies of P, idle 100 days by then)');
+      // bringing back dismissed duplicates leaves these answers alone
+      clock.set(NOW);
+      await h.call('DELETE', '/duplicates/dismissed');
+      assert.deepEqual((await h.get('/still-playing')).items.map((x) => x.game_id), [fm]);
+      assertInvariants(h, 'S8 repair');
+    } finally { h.close(); }
+  });
+
+  test('S8 your own export restores "Playing" as you left it', async () => {
+    const h = await fresh();
+    try {
+      const xbox = account(h, 'xbox');
+      await report(h, xbox, [{ id: 'mirage', title: 'Assassin\'s Creed Mirage', playtime_minutes: 188, last_played_at: local(2023, 10, 12) }]);
+      await h.patch(`/games/${gameOf(h, 'Assassin\'s Creed Mirage')}`, { status: 'playing' });
+      const exported = await h.get('/export');
+      const h2 = await fresh();
+      try {
+        await h2.post('/import', exported);
+        assert.equal((await game(h2, gameOf(h2, 'Assassin\'s Creed Mirage'))).status, 'playing');
+        // a file of another app with the same row is not taken as current
+        const h3 = await fresh();
+        try {
+          await h3.post('/import', { games: exported.games.map(({ status, title, platform, playtime_minutes, last_played }) => ({ status, title, platform, playtime_minutes, last_played })) });
+          assert.equal((await game(h3, gameOf(h3, 'Assassin\'s Creed Mirage'))).status, 'unset');
+        } finally { h3.close(); }
+      } finally { h2.close(); }
     } finally { h.close(); }
   });
 
@@ -349,7 +409,7 @@ describe('faults', () => {
     } finally { h.close(); }
   });
 
-  test('B4 GameTrack-style import: a stale "Playing" is not applied', { todo: 'step 1' }, async () => {
+  test('B4 GameTrack-style import: a stale "Playing" is not applied', async () => {
     const h = await fresh();
     try {
       const xbox = account(h, 'xbox');

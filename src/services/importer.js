@@ -1,3 +1,4 @@
+import { importedStatus } from './status.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
@@ -69,7 +70,7 @@ function minutesOf(row) {
  * 'baseline' (lifetime only), so a mass import never shows up as one giant burst of play.
  * Rows: { title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{date|started_at, minutes, note}] }
  */
-export function importRows(db, rows, { settings, now = Date.now() } = {}) {
+export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
   const res = {
     games: 0, entries_created: 0, entries_updated: 0, merged_synced: 0, sessions: 0, sessions_restored: 0,
     baseline_minutes: 0, tracked_minutes: 0, skipped: 0, details_filled: 0,
@@ -191,11 +192,13 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
   const fillGame = (gameId, row) => {
     const g = st.game.get(gameId);
     if (!g) return false;
-    const status = str(row.status).toLowerCase();
+    const said = str(row.status).toLowerCase();
+    // (an imported "Playing" counts only with recent play; your own export is restored as it was)
+    const status = ownExport ? said : importedStatus(db, gameId, said, { now, lastPlayed: toTime(row.last_played || row.last_played_at) });
     const rating = row.rating !== undefined && row.rating !== '' && Number.isFinite(Number(row.rating)) && Number(row.rating) > 0 ? Math.min(10, Math.max(0, Number(row.rating))) : null;
     const notes = str(row.notes).trim();
     const next = {
-      status: g.status === 'unset' && STATUSES.has(status) && status !== 'unset' ? status : g.status,
+      status: g.status === 'unset' && status && STATUSES.has(status) && status !== 'unset' ? status : g.status,
       rating: g.rating == null && rating != null ? rating : g.rating,
       // notes are added to yours (once), never replace them
       notes: !notes ? g.notes : !g.notes ? notes : String(g.notes).includes(notes) ? g.notes : `${g.notes}\n\n${notes}`,
