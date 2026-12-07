@@ -1882,7 +1882,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} games`));
 
       await row('Mario Kart 8 Deluxe').locator('[data-confirm]').click();
-      await toast(page, 'Kept as estimated');
+      await toast(page, 'Kept Vestigo’s guess');
       await waitUntil(async () => row('Mario Kart 8 Deluxe').locator('[data-confirm]').isDisabled(), { message: 'row disabled after answering' });
       const hist = (await game(D.ids.mk8)).entries[0].history;
       assert.equal(hist.confidence, 'high', 'a confirmed estimate counts as high confidence');
@@ -2665,7 +2665,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         [`/game/${D.ids.celeste}`, ['#g-more', '#g-edit'], 'Name and cover'], [`/game/${D.ids.celeste}`, '[data-fx^="copy:"]', null, () => h.settle()], [`/game/${D.ids.celeste}`, ['#g-more', '#g-merge'], 'Same game as', () => h.settle()],
         ['/library', '#lib-add', 'Add a game'], ['/', '[data-action="palette"]', 'Search', async () => { await page.keyboard.type('ce'); await page.locator('#pal-list [role=option]').first().waitFor(); }],
         ['/insights', '[data-action="palette"]', 'Search'],
-        [`/game/${D.ids.zelda}`, '[data-fx^="hist:"]', 'from before tracking?', () => h.settle()], ['/accounts', '[data-edit]', 'Edit'], ['/settings', '#tok-new', 'New API token'],
+        [`/game/${D.ids.zelda}`, '[data-fx^="hist:"]', 'When did you play these', () => h.settle()], ['/accounts', '[data-edit]', 'Edit'], ['/settings', '#tok-new', 'New API token'],
         ['/accounts', '#acc-add', 'Connect', async () => { await page.locator('[data-p="custom"]').click(); await page.locator('.modal', { hasText: 'Connect Custom' }).waitFor(); }],
       ];
       for (const [path, sel, title, then] of dialogs) {

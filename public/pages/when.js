@@ -3,7 +3,7 @@
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
 import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
-import { changeToast } from './fix.js';
+import { changeToast, effectHtml } from './fix.js';
 
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
@@ -127,6 +127,22 @@ export function evidenceSpan(ctx) {
   return [s.at, e.at, `from ${name[s.key]} to ${name[e.key]}`];
 }
 
+/** How sure a guessed date is, in words: the clues behind it rather than a grade. */
+export const sureWord = (c) => ({ high: 'from strong clues', medium: 'from some clues', low: 'a rough guess, few clues' }[c] || 'a guess');
+
+/** What a copy's history dates are now, in a sentence: Vestigo's guess, yours, or none. */
+export function nowDated(h, { fmt = MONF } = {}) {
+  if (!h) return '';
+  if (h.mode === 'undated') return 'Left out of charts by you: the hours count, on no date';
+  const mine = h.manual && !h.manual.confirmed ? h.manual : null;
+  const w = mine ? [mine.start, mine.end] : h.window;
+  if (!w || (!w[0] && !w[1])) return 'No dates yet: the hours count, on no date';
+  const span = `<b>${w[0] ? fmtDate(w[0], fmt) : '…'} – ${w[1] ? fmtDate(w[1], fmt) : '…'}</b>`;
+  if (h.manual?.confirmed) return `You confirmed ${span}`;
+  if (mine) return `You set ${span}`;
+  return `Vestigo’s guess: ${span}, ${sureWord(h.confidence)}`;
+}
+
 export const conflictList = (list) => (list?.length ? `<ul class="hconf">${list.map((c) => `<li>${icon('info', 'ic-inline')}${esc(c.text)}</li>`).join('')}</ul>` : '');
 
 // ---------------------------------------------------------------------
@@ -158,25 +174,32 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       <span class="hm-v"><b>${day(m.at)}</b>${m.detail ? ` · “${esc(m.detail)}”` : ''}${m.source ? ` <span class="muted">· ${esc(m.source)}</span>` : ''}</span><span class="hm-b">${btn}</span></div>`;
   };
   const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} ${fmtDate(o.window[0], MONF)} – ${fmtDate(o.window[1], MONF)}` : ''}</div>`).join('');
+  const hrsShort = (x) => fmtMin(x, { short: x >= 600 });
+  const nowLine = nowDated({ ...ctx, confidence: ctx.confidence });
   const m = modal({
-    title: 'When did you play this?',
+    title: byHand ? 'When did you play it before adding it?' : `When did you play these ${hrsShort(ctx.minutes)}?`,
     wide: true,
-    body: `<p class="small muted" style="margin-top:0">${byHand ? `Played before you added it on ${day(ctx.tracking_start)}.` : `<b style="color:var(--text)">${fmtMin(ctx.minutes)}</b> on ${where} happened before tracking began on ${day(ctx.tracking_start)}.`}
-        Set when you played it and the hours are spread across those dates. A start on the 1st of a month and an end on the last day of one is taken as a period and spread evenly.</p>
+    body: `${byHand ? `<p class="fx-lead">Hours you played before adding it on ${day(ctx.tracking_start)}. Say when, and they land in those months and years.</p>`
+      : `<div class="hx-explain"><p><b>${fmtMin(ctx.minutes)}</b> on ${where} were played before Vestigo started watching on ${day(ctx.tracking_start)}. The platform reports the hours, not when you played them.</p>
+        <p class="hx-now">${nowLine}.</p>
+        <p class="tiny muted">The hours are real and always count. Only their dates are a guess, and the dates decide which days, months and years they show up in.</p></div>`}
       ${ctx.enrich_pending ? '<p class="small" style="color:var(--warn-ink)">Achievement times for this game are still being read: they may tell more in a few minutes.</p>' : ''}
-      <div id="h-strip">${evidenceStrip(ctx, cur)}</div>
-      ${ctx.marks.length ? `<h3 class="ach-h" style="margin-top:14px">What is known</h3><div class="hm-list">${ctx.marks.map(markRow).join('')}</div>` : ''}
-      ${ctx.unlocks.before_tracking ? `<p class="tiny muted" style="margin:6px 0 0">${esc(unlockLine(ctx.unlocks))}</p>` : ''}
-      ${others}
       <form id="h-f" class="stack" style="margin-top:14px">
         ${byHand ? `<div class="field"><label for="h-hours">Hours played before you added it</label><input class="input" id="h-hours" name="hours" type="number" min="0" step="0.5" inputmode="decimal" value="${ctx.minutes ? Math.round((ctx.minutes / 60) * 10) / 10 : ''}" style="max-width:160px"></div>` : ''}
         <div class="grid grid-2"><div class="field"><label for="h-s">Started playing</label><input class="input" id="h-s" type="date" name="s" value="${dateValue(cur[0])}"></div>
         <div class="field"><label for="h-e">Last played</label><input class="input" id="h-e" type="date" name="e" value="${dateValue(cur[1])}" max="${dateValue(ctx.tracking_start)}"></div></div>
         ${span ? `<div class="row wrap" style="gap:8px"><button type="button" class="btn sm" id="h-fit">${icon('check')}Use the evidence: ${fmtDate(span[0], MONF)} – ${fmtDate(span[1], MONF)}</button><span class="tiny muted">${esc(span[2])}</span></div>` : ''}
         <div id="h-conf" aria-live="polite">${conflictList(ctx.conflicts)}</div>
-      </form>`,
+      </form>
+      <section class="fx-preview" id="h-fx" aria-live="polite" aria-label="What changes" hidden><h3>What changes</h3><div class="fx-body"></div></section>
+      <details class="hx-clues"${byHand ? '' : ' open'}><summary>The clues${ctx.marks.length ? ` (${ctx.marks.filter((x) => x.key !== 'tracking' && x.key !== 'account').length})` : ''}</summary>
+        <div id="h-strip">${evidenceStrip(ctx, cur)}</div>
+        ${ctx.marks.length ? `<div class="hm-list">${ctx.marks.map(markRow).join('')}</div>` : ''}
+        ${ctx.unlocks.before_tracking ? `<p class="tiny muted" style="margin:6px 0 0">${esc(unlockLine(ctx.unlocks))}</p>` : ''}
+        ${others}</details>
+      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a href="/fixes" data-link>Recent fixes</a>.</p>`,
     // (a game added by hand has no evidence to date it from: automatic would leave it undated)
-    foot: `${manual && !byHand ? '<button class="btn ghost" id="h-reset">Reset to automatic</button>' : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Save</button>`,
+    foot: `${manual && !byHand ? '<button class="btn ghost" id="h-reset">Go back to Vestigo’s guess</button>' : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
     onMount(el, close) {
       const s = el.querySelector('[name=s]'); const e = el.querySelector('[name=e]');
       const t = (inp, end) => (inp.value ? new Date(apiTime(inp.value, end)).getTime() : null);
@@ -188,13 +211,29 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
           const my = ++seq;
           const win = [t(s, false), t(e, true)];
           el.querySelector('#h-strip').innerHTML = evidenceStrip(ctx, win);
-          if (!ctx.minutes || (!win[0] && !win[1])) { el.querySelector('#h-conf').innerHTML = ''; return; }
-          if (win[0] && win[1] && win[1] < win[0]) { el.querySelector('#h-conf').innerHTML = conflictList([{ text: 'Last played is before the start' }]); return; }
+          if ((!ctx.minutes && !byHand) || (!win[0] && !win[1])) { el.querySelector('#h-conf').innerHTML = ''; el.querySelector('#h-fx').hidden = true; return; }
+          if (win[0] && win[1] && win[1] < win[0]) { el.querySelector('#h-conf').innerHTML = conflictList([{ text: 'Last played is before the start' }]); el.querySelector('#h-fx').hidden = true; return; }
           const q = new URLSearchParams(Object.entries({ start: s.value ? apiTime(s.value) : '', end: e.value ? apiTime(e.value, true) : '' }).filter(([, v]) => v));
-          const r = await api(`/entries/${entryId}/history/context?${q}`).catch(() => null);
-          if (my === seq && r && el.isConnected) el.querySelector('#h-conf').innerHTML = conflictList(r.conflicts);
+          const [r, p] = await Promise.all([api(`/entries/${entryId}/history/context?${q}`).catch(() => null), preview()]);
+          if (my !== seq || !el.isConnected) return;
+          if (r) el.querySelector('#h-conf').innerHTML = conflictList(r.conflicts);
+          const fx = el.querySelector('#h-fx');
+          fx.hidden = !p?.effect;
+          if (p?.effect) fx.querySelector('.fx-body').innerHTML = effectHtml(p.effect, 'history');
         }, 220);
       };
+      // "What changes": the server's preview of these dates (dry_run), as the fix sheets show it
+      const body = () => {
+        const b = { first_played_at: apiTime(s.value), last_played_at: apiTime(e.value, true), mode: 'auto' };
+        if (byHand) { const h = Number(el.querySelector('[name=hours]').value || 0); if (h >= 0) b.minutes = Math.round(h * 60); }
+        return b;
+      };
+      const preview = () => {
+        if (!s.value && !e.value) return null;
+        if (s.value && e.value && e.value < s.value) return null;
+        return api(`/entries/${entryId}/history?dry_run=true`, { method: 'PATCH', body: body() }).catch(() => null);
+      };
+      el.querySelector('[name=hours]')?.addEventListener('input', check);
       s.addEventListener('input', check); e.addEventListener('input', check);
       el.addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-use]');
@@ -204,23 +243,21 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       el.querySelector('#h-reset')?.addEventListener('click', async () => {
         let r;
         try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body: { reset: true } }); } catch (err) { return fail(err); }
-        close(); changeToast(r.change, onDone, 'Dated automatically again'); onDone();
+        close(); changeToast(r.change, onDone, 'Back to Vestigo’s guess'); onDone();
       });
       let saving = false;
       el.querySelector('#h-save').addEventListener('click', async () => {
         if (saving) return;
         if (s.value && e.value && e.value < s.value) return toast('Last played is before the start', { bad: true });
-        const body = { first_played_at: apiTime(s.value), last_played_at: apiTime(e.value, true), mode: 'auto' };
+        const b = body();
         if (byHand) {
-          const h = Number(el.querySelector('[name=hours]').value || 0);
-          if (!(h >= 0)) return toast('Enter the hours as a number', { bad: true });
-          body.minutes = Math.round(h * 60);
-          if (!body.minutes && !ctx.minutes) { close(); return undefined; }
+          if (!(Number(el.querySelector('[name=hours]').value || 0) >= 0)) return toast('Enter the hours as a number', { bad: true });
+          if (!b.minutes && !ctx.minutes) { close(); return undefined; }
         }
         saving = true;
         let r;
-        try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body }); } catch (err) { saving = false; return fail(err); }
-        close(); changeToast(r.change, onDone, body.minutes === 0 ? 'Hours before tracking removed' : 'Dates saved'); onDone();
+        try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body: b }); } catch (err) { saving = false; return fail(err); }
+        close(); changeToast(r.change, onDone, b.minutes === 0 ? 'Hours before tracking removed' : 'Dates saved'); onDone();
         return undefined;
       });
     },

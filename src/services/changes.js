@@ -127,7 +127,10 @@ function measure(db, gameIds) {
     // what the charts hold: tracked play and dated history (lifetime-only time is not charted)
     const charted = db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM play_days WHERE game_id = ? AND excluded = 0').get(id).m;
     const sessions = db.prepare("SELECT COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND s.kind = 'play' AND e.excluded = 0").get(id).n;
-    games[id] = g ? { id, title: g.title, hidden: !!g.hidden, minutes: e.m, copies: e.n, not_counted: e.x, charted: Math.round(charted), sessions } : null;
+    // the charted hours by year: what a change of dates moves from one year to another
+    const years = {};
+    for (const r of db.prepare('SELECT substr(day, 1, 4) y, SUM(minutes) m FROM play_days WHERE game_id = ? AND excluded = 0 GROUP BY y').all(id)) if (Math.round(r.m)) years[r.y] = Math.round(r.m);
+    games[id] = g ? { id, title: g.title, hidden: !!g.hidden, minutes: e.m, copies: e.n, not_counted: e.x, charted: Math.round(charted), sessions, years } : null;
   }
   return { total, games };
 }
@@ -140,8 +143,8 @@ function effectOf(m0, m1) {
     if (!a && !b) return null;
     return {
       id, title: (b || a).title,
-      before: a ? { minutes: a.minutes, copies: a.copies, not_counted: a.not_counted, charted: a.charted, sessions: a.sessions, hidden: a.hidden } : null,
-      after: b ? { minutes: b.minutes, copies: b.copies, not_counted: b.not_counted, charted: b.charted, sessions: b.sessions, hidden: b.hidden } : null,
+      before: a ? { minutes: a.minutes, copies: a.copies, not_counted: a.not_counted, charted: a.charted, sessions: a.sessions, hidden: a.hidden, years: a.years } : null,
+      after: b ? { minutes: b.minutes, copies: b.copies, not_counted: b.not_counted, charted: b.charted, sessions: b.sessions, hidden: b.hidden, years: b.years } : null,
     };
   }).filter(Boolean);
   return { total: { before: m0.total, after: m1.total }, games };
@@ -318,5 +321,5 @@ export function listChanges(db, { limit = 50, before = null } = {}) {
   };
 }
 
-export const CHANGE_DOC = '{ id, kind, label (what was done, in a sentence), effect: { total: { before, after } (minutes counted across the library), games: [{ id, title, before, after }] (each { minutes, copies, not_counted, charted (minutes in charts), sessions, hidden } | null: the game did not exist) }, can_undo }';
+export const CHANGE_DOC = '{ id, kind, label (what was done, in a sentence), effect: { total: { before, after } (minutes counted across the library), games: [{ id, title, before, after }] (each { minutes, copies, not_counted, charted (minutes in charts), sessions, hidden, years: { YYYY: charted minutes } } | null: the game did not exist) }, can_undo }';
 export { ORDER as CHANGE_TABLES };

@@ -4,7 +4,7 @@ import {
 } from '../app.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, logSessionModal, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
-import { whenDialog, conflictList } from './when.js';
+import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { fixSheet, fixCall, gamePickInput, changeToast } from './fix.js';
 
@@ -525,11 +525,16 @@ function hoursLine(e, g) {
 function datedLine(e) {
   const h = e.history;
   if (!h) return '';
-  if (h.mode === 'undated') return 'Not charted: counts toward lifetime only';
-  if (!h.window) return `No dates known: counts toward lifetime only${h.enrich_pending ? ' · looking up achievement times…' : ''}`;
+  if (h.mode === 'undated') return 'Left out of charts: the hours count, on no date';
+  if (!h.window) return `No dates yet: the hours count, on no date${h.enrich_pending ? ' · reading achievement times…' : ''}`;
   const mine = h.manual && !h.manual.confirmed ? h.manual : null;
   const from = mine?.start ?? h.window[0]; const to = mine?.end ?? h.window[1];
-  return `${h.manual?.confirmed ? 'Confirmed' : h.manual ? 'Set to' : isAssumed(e) ? 'Dated by your unlocks to' : 'Estimated'} <b>${fmtDate(from, DAYF)} – ${fmtDate(to, DAYF)}</b> · <span class="conf-${h.confidence}">${h.confidence} confidence</span>${h.undated ? ` · ${fmtMin(h.undated)} undated` : ''}`;
+  const span = `<b>${fmtDate(from, DAYF)} – ${fmtDate(to, DAYF)}</b>`;
+  const rest = h.undated ? ` · ${fmtMin(h.undated)} on no date` : '';
+  if (h.manual?.confirmed) return `You confirmed ${span}${rest}`;
+  if (h.manual) return `You set ${span}${rest}`;
+  if (isAssumed(e)) return `Dated by your unlocks to ${span}${rest}`;
+  return `Vestigo’s guess: ${span}, <span class="conf-${h.confidence}">${sureWord(h.confidence)}</span>${rest}`;
 }
 
 /** Every date a copy's history can be told from, as chips. */
@@ -670,16 +675,17 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     const warn = h.conflicts?.length && !h.acknowledged && h.mode !== 'undated';
     const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body });
     const choices = [];
-    if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The estimate is right', desc: 'Keep these dates. Vestigo won’t move them again.', cta: 'Keep these dates', request: call({ confirm: true }) });
-    choices.push({ id: 'set', label: 'I’ll set the dates', desc: 'Say when you started and stopped. The hours are spread across those dates.', cta: 'Set dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
+    if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The guess is right', desc: 'Keep these dates. Vestigo stops re-guessing them.', cta: 'Keep these dates', request: call({ confirm: true }) });
+    choices.push({ id: 'set', label: 'I know when I played it', desc: 'Say when you started and stopped, with the clues beside you. The hours are spread across those dates.', cta: 'Set the dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
     if (warn) choices.push({ id: 'ack', label: 'My dates are right', desc: 'The evidence disagrees, but you know better. It won’t be pointed out again.', cta: 'Keep my dates', request: call({ acknowledge: true }) });
     choices.push(h.mode === 'undated'
       ? { id: 'chart', label: 'Show it in charts', desc: 'Spread the hours across their dates again.', cta: 'Show in charts', request: call({ mode: 'auto' }) }
       : { id: 'undated', label: 'Leave it out of charts', desc: 'The hours still count toward the game and your lifetime total, just not on any day or month.', cta: 'Leave out of charts', request: call({ mode: 'undated' }) });
-    if ((h.manual && !byHandEntry(en)) || h.mode === 'undated') choices.push({ id: 'reset', label: 'Let Vestigo date it', desc: 'Forget your choice and go back to the estimate from the evidence.', cta: 'Date it automatically', request: call({ reset: true }) });
+    if ((h.manual && !byHandEntry(en)) || h.mode === 'undated') choices.push({ id: 'reset', label: 'Go back to Vestigo’s guess', desc: 'Forget your dates. Vestigo dates the hours from the clues again.', cta: 'Use Vestigo’s guess', request: call({ reset: true }) });
     return fixSheet({
-      title: `When did you play the ${hrs(h.minutes)} from before tracking?`,
-      lead: `${platDot(en.platform)}${esc(entryName(en))} · ${datedLine(en)}${warn ? conflictList(h.conflicts) : ''}`,
+      title: `When did you play these ${hrs(h.minutes)}?`,
+      lead: `<span class="hx-why">${platDot(en.platform)}${esc(entryName(en))} reports ${hrs(h.minutes)} played before Vestigo started watching, but not when. The hours are real and always count; the dates only decide which days, months and years they show up in.</span>
+        <span class="hx-now">${datedLine(en)}</span>${warn ? conflictList(h.conflicts) : ''}`,
       choices,
     });
   }

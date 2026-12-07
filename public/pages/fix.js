@@ -35,9 +35,35 @@ function gameSub(g, kind) {
   return out.join(' · ');
 }
 
+/** For a change of dates: the years the hours move between (2019 loses 30h, 2018 gains them). */
+function yearsHtml(effect) {
+  const rows = [];
+  for (const g of effect.games) {
+    const a = g.before?.years; const b = g.after?.years;
+    if (!a || !b) continue;
+    for (const y of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().reverse()) {
+      if (Math.abs((b[y] || 0) - (a[y] || 0)) >= 1) rows.push(deltaRow(`${y}${effect.games.length > 1 ? ` <span class="muted">· ${esc(g.title)}</span>` : ''}`, a[y] || 0, b[y] || 0));
+    }
+  }
+  if (!rows.length) return '';
+  const more = rows.length > 6 ? `<p class="fx-note">and ${rows.length - 6} more years</p>` : '';
+  return `<h4 class="fx-years-h">Which years the hours land in</h4><div class="fx-rows fx-years">${rows.slice(0, 6).join('')}</div>${more}`;
+}
+
 /** "What changes", from a preview (or a fix made): each game it touches, then the library. */
 export function effectHtml(effect, kind = '') {
   if (!effect) return '';
+  if (kind === 'history') {
+    // a change of dates moves hours between years; their number only changes when hours are added or removed
+    const years = yearsHtml(effect);
+    const t = effect.total;
+    const same = t.before === t.after;
+    const charts = effect.games.map((g) => g.before && g.after && Math.abs(g.after.charted - g.before.charted) >= 1 && g.after.minutes === g.before.minutes
+      && (g.after.charted < g.before.charted ? `<p class="fx-note">${icon('info', 'ic-inline')}${hrs(g.before.charted - g.after.charted)} leave the charts. They still count in the game and your lifetime total.</p>`
+        : `<p class="fx-note">${icon('info', 'ic-inline')}${hrs(g.after.charted - g.before.charted)} come back to the charts, on their dates.</p>`)).filter(Boolean).join('');
+    if (same && (years || charts)) return `${years}${charts}<p class="fx-note">${icon('check', 'ic-inline')}Same hours, new dates: the game and your lifetime total don’t change.</p>`;
+    if (same) return `<p class="fx-note">${icon('check', 'ic-inline')}Nothing moves. The dates stay as they are, and Vestigo stops re-guessing them.</p>`;
+  }
   // the game that stays first (a merge's target above the one that joins it)
   const list = [...effect.games].sort((x, y) => (!x.after) - (!y.after));
   const games = list.slice(0, 4).map((g) => deltaRow(esc(g.title), g.before?.minutes ?? null, g.after?.minutes ?? null, { sub: gameSub(g, kind) }));

@@ -1667,3 +1667,15 @@ label.fx-choice:has(input:checked) { border-color: var(--accent); background: co
 label.fx-choice:has(input:checked) > .fx-radio { border-color: var(--accent); }
 label.fx-choice:has(input:checked) > .fx-radio::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* estimated history: what it is, and what it is dated to now */
+.hx-why, .hx-now { display: block; }
+.hx-now { margin-top: 8px; color: var(--text); }
+.hx-explain { padding: 12px 14px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); }
+.hx-explain p { margin: 0 0 6px; font-size: 0.875rem; line-height: 1.5; }
+.hx-explain p:last-child { margin-bottom: 0; }
+.hx-explain .hx-now { margin-top: 0; }
+.hx-clues { margin-top: 14px; }
+.hx-clues > summary { cursor: pointer; font-weight: 600; font-size: 0.875rem; padding: 6px 0; }
+#h-fx { margin-top: 14px; }
+.fx-years-h { margin: 10px 0 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
