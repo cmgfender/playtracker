@@ -383,9 +383,13 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // 3b) platforms that credit minutes late: last played (an end) has not moved since the last
     //     report and lies before this window, so nothing was played in it - a total read while it
     //     still lagged has caught up. The minutes join the session that ended then, or become one
-    //     ending then; never a session of their own somewhere between two syncs.
+    //     ending then; never a session of their own somewhere between two syncs. The same for a
+    //     last played time that moved on but is still before this window (a report later than the
+    //     platform's usual lag, or one served from a cache): that sitting ended then, before the
+    //     last report - not inside this window, after it.
     if (model.lag_min > 0 && model.lastPlayed === 'end' && !spans.length && remaining <= PIN_MAX && it.lastPlayedAt
-      && it.lastPlayedAt === entry.last_played_at && it.lastPlayedAt < ws && !model.pin(remaining, ws, we, it.lastPlayedAt)) {
+      && (it.lastPlayedAt === entry.last_played_at || it.lastPlayedAt > (entry.last_played_at ?? 0))
+      && it.lastPlayedAt < ws && !model.pin(remaining, ws, we, it.lastPlayedAt)) {
       const lp = it.lastPlayedAt;
       const m = Math.round(remaining);
       const prev = lastPlay.get(entry.id);
@@ -413,7 +417,15 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     if (remaining <= PIN_MAX) {
       const pin = model.pin(remaining, ws, we, it.lastPlayedAt);
       const lp = it.lastPlayedAt;
-      if (model.lastPlayed === 'start' && lp && lp > ws && lp < we + 2 * MIN && (!pin || (remaining > typical.long && !oneLaunch))) {
+      // The launch the last report already showed, before this window began, with no minutes of
+      // its own yet: that session was still running then (the total is written when a game closes)
+      const prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
+        && entry.last_played_at >= ws - model.max_session_min * MIN && !sessionAt.get(entry.id, entry.last_played_at) ? entry.last_played_at : null;
+      // an earlier sitting needs time of its own: in the window before the last one, or from that
+      // earlier launch. Without it the whole delta is the session the last-played time pins
+      const roomBefore = (lastPart) => Math.max(0, (prevLaunch != null ? lp - 5 * MIN - prevLaunch : (model.lastPlayed === 'start' ? lp : lp - lastPart * MIN) - 5 * MIN - ws) / MIN);
+      if (model.lastPlayed === 'start' && lp && lp > ws && lp < we + 2 * MIN && (!pin || (remaining > typical.long && !oneLaunch
+        && roomBefore(0) >= Math.round(remaining) - Math.min(typical.median, Math.round(remaining) - 1)))) {
         // A launch time only proves the LAST session started then. When the delta doesn't fit
         // after it, or is longer than this player's long sessions: a typical session at the
         // launch, the rest earlier in the same sitting. (If that launch was really a session
@@ -423,10 +435,17 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         const before = Math.round(remaining) - lastPart;
         if (lastPart > 0) play(entry, title, { minutes: lastPart, windowStart: ws, windowEnd: we, started: lp, ended: lp + lastPart * MIN, confidence: 'pinned', device, note: baseNote });
         const end = Math.max(ws + MIN, lp - 5 * MIN);
+        // the session running at the last report began at that launch - not somewhere after the
+        // report (which moved a session begun before midnight onto the next day)
+        if (prevLaunch != null && prevLaunch + before * MIN <= end) {
+          play(entry, title, { minutes: before, windowStart: prevLaunch, windowEnd: end, started: prevLaunch, ended: prevLaunch + before * MIN, confidence: 'pinned', device, note: baseNote });
+          return;
+        }
         play(entry, title, { minutes: before, windowStart: Math.max(ws, end - (before + 120) * MIN), windowEnd: end, confidence: 'window', device, note: baseNote ?? 'Earlier session before the last launch' });
         return;
       }
-      if (pin && model.lastPlayed === 'end' && remaining > typical.long && !oneLaunch) {
+      if (pin && model.lastPlayed === 'end' && remaining > typical.long && !oneLaunch
+        && roomBefore(Math.min(Math.round(remaining) - 1, typical.median)) >= Math.round(remaining) - Math.min(Math.round(remaining) - 1, typical.median)) {
         // mirror case for 'end' platforms: last played only proves when the LAST session ended
         const lastPart = Math.min(Math.round(remaining) - 1, typical.median);
         const before = Math.round(remaining) - lastPart;
@@ -492,8 +511,11 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     toInfer.add(entry.id);
   };
 
-  for (const it of items) {
+  for (let it of items) {
     if (!it || it.extId == null) continue;
+    // a last played time ahead of ours (the platform's clock runs fast) is now: a session never
+    // ends in the future
+    if (it.lastPlayedAt > now) it = { ...it, lastPlayedAt: now };
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
