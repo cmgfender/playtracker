@@ -223,7 +223,7 @@ test('recent play keeps the days Nintendo dates it on', () => {
   }, now);
   assert.equal(it.recentMin, 119);
   // the window reaches back to the first dated day (Nov 10), not a fixed 7 days (Nov 18)
-  assert.equal(it.recentWindowDays, 16);
+  assert.equal(it.recentWindowDays, 17, 'from the earliest a Nov 10 anywhere can begin');
   assert.equal(it.lastPlayedAt, Date.parse('2026-11-13T02:25:30Z'), 'a later last played time stands');
 });
 
@@ -233,7 +233,7 @@ test('a recent day after Nintendo\'s last played time moves it to that day', () 
     playHistories: [{ titleId: '0100A', titleName: 'Ocarina', platform: 'BEE', lastPlayedAt: '2026-11-13T02:25:30Z', totalPlayedMinutes: 871 }],
     recentPlayHistories: [{ playedDate: '2026-11-21', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 40 }] }],
   }, now);
-  assert.equal(it.recentWindowDays, 5);
+  assert.equal(it.recentWindowDays, 6);
   assert.equal(it.lastPlayedAt, Date.parse('2026-11-21T12:00:00Z'), 'played that day');
 });
 
@@ -259,4 +259,39 @@ test('a recent day in the inferred history lands on its own dates', async () => 
   const r = inferHistory({ minutes: 871, trackingStart: T, lastPlayedAt: it.lastPlayedAt, firstPlayedAt: it.firstPlayedAt, recent: { minutes: it.recentMin, days: it.recentWindowDays ?? nintendo.profile.history.recent.days } });
   const latest = Math.max(...r.chunks.map((c) => c.end));
   assert.ok(latest <= it.lastPlayedAt, `nothing after Nintendo's last played time (got ${new Date(latest).toISOString()})`);
+});
+
+// Review (2026-12-07) of the first version: playedDate is a bare date in the player's own time zone, but it is read as UTC
+// midnight. East of UTC (Japan: UTC+9) a morning's play is on a date whose UTC midnight is AFTER it, so
+// Nintendo's accurate last played time is taken for a lagging one and replaced by noon UTC of that day.
+test('an accurate last played time early on a local day (east of UTC) is not moved later', () => {
+  const now = Date.parse('2026-12-08T14:00:00Z');
+  // played 07:00-08:00 JST on Dec 8 = Dec 7 22:00-23:00 UTC; Nintendo's last played time is exact
+  const [it] = parsePlayHistory({
+    playHistories: [{ titleId: '0100A', titleName: 'Zelda', platform: 'HAC', lastPlayedAt: '2026-12-07T23:00:00Z', totalPlayedMinutes: 3060 }],
+    recentPlayHistories: [{ playedDate: '2026-12-08', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 60 }] }],
+  }, now);
+  assert.equal(new Date(it.lastPlayedAt).toISOString(), '2026-12-07T23:00:00.000Z');
+});
+
+test('through sync, that morning\'s play stays pinned where Nintendo says it ended', async () => {
+  const { openDb } = await import('../src/db.js');
+  const { Settings } = await import('../src/services/settings.js');
+  const { applyItems, parseAccount } = await import('../src/services/sync.js');
+  const db = openDb(':memory:'); const settings = new Settings(db);
+  const accId = Number(db.prepare("INSERT INTO accounts(platform, name, created_at) VALUES ('nintendo', 'N', 0)").run().lastInsertRowid);
+  const sync = (data, now) => {
+    const acc = parseAccount(db.prepare('SELECT * FROM accounts WHERE id = ?').get(accId));
+    const syncId = Number(db.prepare('INSERT INTO syncs(account_id, started_at) VALUES (?, ?)').run(accId, now).lastInsertRowid);
+    applyItems(db, acc, parsePlayHistory(data, now), { settings: settings.all(), now, syncId, initial: !acc.last_sync_at });
+    db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(now, accId);
+  };
+  const reply = (min, last, recent = []) => ({ playHistories: [{ titleId: '0100A', titleName: 'Zelda', platform: 'HAC', firstPlayedAt: '2026-01-10T03:00:00Z', lastPlayedAt: last, totalPlayedMinutes: min }], recentPlayHistories: recent });
+  // hourly syncs with nothing new
+  for (let t = Date.parse('2026-12-07T12:00:00Z'); t <= Date.parse('2026-12-08T13:00:00Z'); t += 3_600_000) sync(reply(3000, '2026-12-05T11:00:00Z'), t);
+  // played 07:00-08:00 JST Dec 8 (Dec 7 22:00-23:00 UTC); the console uploads it late, read at 14:00 UTC
+  sync(reply(3060, '2026-12-07T23:00:00Z', [{ playedDate: '2026-12-08', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 60 }] }]), Date.parse('2026-12-08T14:00:00Z'));
+  const s = db.prepare("SELECT minutes, ended_at, confidence FROM sessions WHERE kind = 'play'").get();
+  assert.equal(s.minutes, 60);
+  assert.equal(new Date(s.ended_at).toISOString(), '2026-12-07T23:00:00.000Z', `not a pinned sitting at 20:00-21:00 JST (${s.confidence})`);
 });

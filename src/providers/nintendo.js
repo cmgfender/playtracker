@@ -138,16 +138,19 @@ export function parsePlayHistory(data, now = Date.now()) {
     if (device && !String(it.meta.device || '').split('+').includes(device)) it.meta.device = it.meta.device ? `${it.meta.device}+${device}` : device;
     if (days != null) it.meta.played_days = (it.meta.played_days || 0) + days;
   }
-  // recent minutes are dated by their days: the window reaches back to the first of them (not a
-  // fixed 7 days before now, which put play from before the last played time after it), and a day
-  // later than the last played time says it was played then (that time can lag on Switch 2)
+  // Recent minutes come with their days: the window reaches back to the first of them (not a fixed
+  // 7 days before now, which put play from before the last played time after it). A playedDate is a
+  // bare date in the player's own time zone, so a day may begin as early as 14 hours before its UTC
+  // midnight (UTC+14): the window starts there, and only a last played time from before even that
+  // is stale (a day after it was played on): then it moves to the day. (The minutes of each day are
+  // not placed day by day; history spreads their total over the window.)
+  const EARLIEST = 14 * 3_600_000;
   for (const it of out.values()) {
     const on = days.get(it.extId);
     if (!on?.length) continue;
-    const first = Math.min(...on); const last = Math.max(...on);
+    const first = Math.min(...on) - EARLIEST; const last = Math.max(...on) - EARLIEST;
     if (first <= now) it.recentWindowDays = Math.max(1, Math.ceil((now - first) / DAY));
-    const played = Math.min(now, last + DAY / 2);
-    if (!it.lastPlayedAt || it.lastPlayedAt < last) it.lastPlayedAt = played;
+    if (last <= now && (!it.lastPlayedAt || it.lastPlayedAt < last)) it.lastPlayedAt = Math.min(now, last + EARLIEST + DAY / 2);
   }
   return [...out.values()];
 }
