@@ -20,6 +20,7 @@ import { reconcileAssumed, assumedSummary } from '../services/assumed.js';
 import { applyLicenses } from '../services/licenses.js';
 import { readZip, isZip } from '../services/zip.js';
 import { gameTrackTables, importGameTrack } from '../services/gametrack.js';
+import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../services/yamtrack.js';
 import { modelFor } from '../services/model.js';
 import { entrySummaries, combineSummaries, gameAchievements, withSessionAchievements, achievementStats, achievementProgress } from '../services/achievements.js';
 import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, libraryOverview, yearOverYear, records, playStyle, tagStats, paceStats, TAG_KIND_NAMES } from '../services/insights.js';
@@ -1310,6 +1311,10 @@ export function registerRoutes(r, app) {
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away
     if (['igdb_client_id', 'igdb_client_secret', 'igdb_enabled'].some((k) => k in v.values && v.values[k] !== prev[k])) { settings.set({ igdb_token: null }); app.igdb?.kick?.(); }
+    // another Yamtrack server or user holds none of what was sent: the next send carries every game
+    if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k])) { db.prepare('DELETE FROM yamtrack_sent').run(); settings.set({ yamtrack_last: null }); }
+    // turned on: the first send starts now (GET /yamtrack/status follows it)
+    if (v.values.yamtrack_auto && !prev.yamtrack_auto && app.yamtrack?.configured()) app.yamtrack.send({ reason: 'auto' }).catch(() => {});
     // history caps changed -> re-date history with the new limits
     if ('history_learn' in v.values && v.values.history_learn !== prev.history_learn) relearnStyle(db, { settings: settings.all() });
     if (['history_max_day_minutes', 'history_max_game_day_minutes', 'use_recent_on_import'].some((k) => k in v.values && v.values[k] !== prev[k])) {
@@ -1405,6 +1410,43 @@ export function registerRoutes(r, app) {
     if (out.matches && !out.dry_run) app.igdb?.kick?.();
     return { ...out, ...(backup ? { backup: backup.name } : {}) };
   }, { query: { dry_run: 'true = preview only' }, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip)', bodyType: ['application/zip'], bigBody: true, binary: true });
+
+  r.post('/api/v1/import/yamtrack', async (c) => {
+    const text = c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : null;
+    if (text == null) throw new HttpError(400, 'Send the Yamtrack CSV (Content-Type: text/csv)');
+    const backup = await copyBeforeImport(c);
+    const out = preview(c, () => {
+      const res = importYamtrack(db, text, { settings: settings.all() });
+      res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
+      return res;
+    });
+    if (out.matches && !out.dry_run) app.igdb?.kick?.();
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, {
+    query: { dry_run: 'true = preview only' }, bodyType: ['text/csv'], bigBody: true,
+    summary: 'Import a Yamtrack CSV export (Settings › Import / Export in Yamtrack). Its games join the library like any import (time only grows, empty status / rating / notes filled, untracked hours become dated history); Yamtrack\'s IGDB ids match games IGDB has not. Other media are skipped. A copy of the library is saved first.',
+    body: 'the CSV text (Content-Type: text/csv)',
+    returns: 'the import summary plus { yamtrack_rows, yamtrack_games, other_media, matches, backup? }',
+  });
+
+  r.get('/api/v1/export/yamtrack', (c) => {
+    const rows = yamtrackRows(db, { salt: app.yamtrack?.salt?.() || '' });
+    c.stream(200, 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="vestigo-yamtrack.csv"' });
+    c.res.end(yamtrackCsv(rows));
+    return undefined;
+  }, { summary: 'Your games as a CSV Yamtrack imports (Import › Yamtrack there): one row per game, time from every platform added up, IGDB ids where matched, manual entries otherwise', returns: 'text/csv' });
+
+  // the automatic send to your Yamtrack server
+  const ytFail = (err) => { if (err instanceof YamtrackError) throw new HttpError(err.status || 502, err.message); throw err; };
+  r.get('/api/v1/yamtrack/status', () => app.yamtrack.status(), {
+    summary: 'The Yamtrack send: whether it is set up and on, the last send, and how many games changed since',
+    returns: '{ configured, auto, url, username, password_set, last: { at, ok, sent, reason, error?, titles? } | null, pending, busy }',
+  });
+  r.post('/api/v1/yamtrack/test', () => app.yamtrack.test().catch(ytFail), { summary: 'Sign in to Yamtrack with the saved address, username and password', returns: '{ ok, url }' });
+  r.post('/api/v1/yamtrack/send', async (c) => {
+    await app.yamtrack.send({ all: c.query.all === 'true' || c.query.all === '1', reason: 'manual' }).catch(ytFail);
+    return app.yamtrack.status();
+  }, { summary: 'Send the games that changed since the last send to Yamtrack now (?all=true: every game). Yamtrack imports them in the background, merging into what it has.', query: { all: 'true = every game' } });
 
   r.get('/api/v1/export', async (c) => {
     const csv = c.query.format === 'csv';
