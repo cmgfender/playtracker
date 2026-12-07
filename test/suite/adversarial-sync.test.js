@@ -85,7 +85,7 @@ test('A-S5 an import row for another PSN account is swallowed by the synced acco
   } finally { h.close(); }
 });
 
-test('A-S6 "Mega Man X" and "Mega Man 10" are made one game (roman X read as 10)', { todo: 'bug' }, async () => {
+test('A-S6 "Mega Man X" and "Mega Man 10" are made one game (roman X read as 10)', async () => {
   const h = await fresh();
   try {
     const steam = account(h, 'steam');
@@ -95,7 +95,7 @@ test('A-S6 "Mega Man X" and "Mega Man 10" are made one game (roman X read as 10)
   } finally { h.close(); }
 });
 
-test('A-S7 the 2007 remake "Tomb Raider: Anniversary" folds into "Tomb Raider" ("Anniversary" stripped as an edition)', { todo: 'bug' }, async () => {
+test('A-S7 the 2007 remake "Tomb Raider: Anniversary" folds into "Tomb Raider" ("Anniversary" stripped as an edition)', async () => {
   const h = await fresh();
   try {
     const steam = account(h, 'steam');
@@ -157,7 +157,7 @@ test('A-S11 a platform-less import joins a synced copy when imported after it, b
   } finally { h.close(); }
 });
 
-test('A-S12 after you split a wrongly merged copy into its own game, the next copy of it synced lands back in the wrong game', { todo: 'bug' }, async () => {
+test('A-S12 after you split a wrongly merged copy into its own game, the next copy of it synced lands back in the wrong game', async () => {
   const h = await fresh();
   try {
     const steam = account(h, 'steam');

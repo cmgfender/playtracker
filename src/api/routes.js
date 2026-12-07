@@ -1160,7 +1160,7 @@ export function registerRoutes(r, app) {
     const key = String(c.body.key);
     const games = (key.match(/\d+/g) || []).map(Number);
     const names = key.startsWith('merge:') ? games.map(gameTitle).join(' and ') : null;
-    const label = names ? `Kept ${names} as separate games` : 'Kept both copies counted';
+    const label = names ? `Kept ${names} as separate games` : key.startsWith('split:') ? `Kept ${gameTitle(games[0])} as one game` : 'Kept both copies counted';
     return fix(c, { kind: 'dismiss', label, scope: { keys: [key], games: key.startsWith('merge:') ? games : [] } }, () => {
       db.prepare('INSERT OR IGNORE INTO dismissed_duplicates(key, created_at) VALUES (?, ?)').run(key, Date.now());
       return { ok: true };
