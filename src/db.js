@@ -459,6 +459,11 @@ const MIGRATIONS = [
   );
   INSERT OR IGNORE INTO settings(key, value) VALUES ('yamtrack_salt', '"' || lower(hex(randomblob(6))) || '"');
   `,
+  // 18: a wide picture per game from IGDB (its first artwork, else a screenshot) for the Apple TV's
+  //     backdrops. NULL = not asked yet ('' = IGDB has none): matched games are read again once to fill it.
+  (db) => {
+    if (!db.prepare('PRAGMA table_info(game_meta)').all().some((c) => c.name === 'art_image')) db.exec('ALTER TABLE game_meta ADD COLUMN art_image TEXT');
+  },
 ];
 
 /** The schema version this build migrates a database to. */

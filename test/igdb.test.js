@@ -19,13 +19,13 @@ const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 const CATALOG = [
   {
     id: 1942, name: 'The Witcher 3: Wild Hunt', slug: 'the-witcher-3-wild-hunt', url: 'https://www.igdb.com/games/the-witcher-3-wild-hunt', category: 0, platforms: [6, 48, 49],
-    first_release_date: 1431993600, total_rating: 92.34, total_rating_count: 2100, summary: 'A monster hunter.', cover: { id: 1, image_id: 'cow3' },
+    first_release_date: 1431993600, total_rating: 92.34, total_rating_count: 2100, summary: 'A monster hunter.', cover: { id: 1, image_id: 'cow3' }, artworks: [{ id: 7, image_id: 'arw3' }], screenshots: [{ id: 8, image_id: 'scw3' }],
     genres: [{ id: 12, name: 'Role-playing (RPG)' }, { id: 31, name: 'Adventure' }], themes: [{ id: 1, name: 'Action' }, { id: 17, name: 'Fantasy' }],
     game_modes: [{ id: 1, name: 'Single player' }], player_perspectives: [{ id: 2, name: 'Third person' }], franchises: [{ id: 5, name: 'The Witcher' }],
     involved_companies: [{ id: 1, developer: true, publisher: false, company: { id: 908, name: 'CD Projekt RED' } }, { id: 2, developer: false, publisher: true, company: { id: 99, name: 'CD Projekt' } }],
   },
   {
-    id: 113112, name: 'Hades', category: 0, platforms: [6, 130, 48], first_release_date: 1600300800, total_rating: 93, total_rating_count: 900, cover: { id: 2, image_id: 'cohades' },
+    id: 113112, name: 'Hades', category: 0, platforms: [6, 130, 48], first_release_date: 1600300800, total_rating: 93, total_rating_count: 900, cover: { id: 2, image_id: 'cohades' }, screenshots: [{ id: 9, image_id: 'schades' }],
     genres: [{ id: 25, name: "Hack and slash/Beat 'em up" }, { id: 32, name: 'Indie' }], game_modes: [{ id: 1, name: 'Single player' }],
   },
   { id: 999001, name: 'Hades', category: 1, platforms: [6], total_rating_count: 3 }, // a DLC of the same name
@@ -215,6 +215,10 @@ describe('IGDB metadata', () => {
     assert.equal(g.meta.rating, 92.3);
     assert.equal(g.cover_url, 'https://cdn.example/w3.jpg', 'its own cover stays');
     assert.equal((await api(`/games/${ids.hades}`)).body.cover_url, 'https://images.igdb.com/igdb/image/upload/t_cover_big/cohades.jpg', 'a cover where there was none');
+    // a wide picture for the Apple TV: the first artwork, else a screenshot
+    const art = (id) => app.db.prepare('SELECT art_image FROM game_meta WHERE game_id = ?').get(id).art_image;
+    assert.equal(art(ids.witcher), 'arw3');
+    assert.equal(art(ids.hades), 'schades');
   });
 
   test('games the old matcher found nothing for are looked up again once', async () => {
