@@ -3,6 +3,7 @@
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
 import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
+import { changeToast } from './fix.js';
 
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
@@ -201,8 +202,9 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       });
       el.querySelector('#h-fit')?.addEventListener('click', () => { s.value = dateValue(span[0]); e.value = dateValue(span[1]); check(); });
       el.querySelector('#h-reset')?.addEventListener('click', async () => {
-        try { await api(`/entries/${entryId}/history`, { method: 'PATCH', body: { reset: true } }); } catch (err) { return fail(err); }
-        close(); toast('Back to automatic dating'); onDone();
+        let r;
+        try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body: { reset: true } }); } catch (err) { return fail(err); }
+        close(); changeToast(r.change, onDone, 'Dated automatically again'); onDone();
       });
       let saving = false;
       el.querySelector('#h-save').addEventListener('click', async () => {
@@ -216,8 +218,9 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
           if (!body.minutes && !ctx.minutes) { close(); return undefined; }
         }
         saving = true;
-        try { await api(`/entries/${entryId}/history`, { method: 'PATCH', body }); } catch (err) { saving = false; return fail(err); }
-        close(); toast(body.minutes === 0 ? 'Hours before tracking removed' : 'History re-dated'); onDone();
+        let r;
+        try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body }); } catch (err) { saving = false; return fail(err); }
+        close(); changeToast(r.change, onDone, body.minutes === 0 ? 'Hours before tracking removed' : 'Dates saved'); onDone();
         return undefined;
       });
     },

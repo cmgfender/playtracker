@@ -271,7 +271,7 @@ export async function modalReady(page) {
   await page.waitForFunction(() => {
     const m = [...document.querySelectorAll('.modal')].pop();
     if (!m) return false;
-    const first = m.querySelector('input:not([type=hidden]):not([type=checkbox]), select, textarea');
+    const first = [...m.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea')].find((x) => x.getClientRects().length);
     const title = m.querySelector('.mh h2');
     if (matchMedia('(pointer: coarse)').matches && document.activeElement === title) return new Promise((r) => setTimeout(() => r(document.activeElement === title || document.activeElement === first), 80));
     return !first || document.activeElement === first;

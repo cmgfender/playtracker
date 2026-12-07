@@ -201,6 +201,8 @@ const P = {
   external: '<path d="M7 17 17 7M8 7h9v9"/>',
   flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.3 1.6 1.4 2.8 2.5 2.8z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -377,7 +379,8 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
   document.documentElement.style.overflow = 'hidden';
   onMount?.(m, close);
   a11y(m);
-  const field = m.querySelector('input:not([type=hidden]):not([type=checkbox]), select, textarea');
+  // (the first field that shows: a choice's own field stays hidden until the choice is picked)
+  const field = [...m.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea')].find(visible);
   const h2 = m.querySelector(`#${hid}`);
   h2.focus({ preventScroll: true }); // at once: the opener is inert now
   if (field && (autofocus || !matchMedia('(pointer: coarse)').matches)) setTimeout(() => { if (document.activeElement === h2) field.focus({ preventScroll: true }); }, 50);
@@ -458,6 +461,7 @@ const NAV = [
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
   { path: '/duplicates', label: 'Duplicates', icon: 'dupes', group: 'Tidy up', badge: 'dupes' },
   { path: '/history', label: 'Improve history', icon: 'history', group: 'Tidy up' },
+  { path: '/fixes', label: 'Recent fixes', icon: 'undo', group: 'Tidy up' },
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
   { path: '/system', label: 'System', icon: 'system', group: 'Advanced', badge: 'errors' },
@@ -561,7 +565,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Stats', insights: 'Insights', milestones: 'Trophy case', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Improve history',
+  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Stats', insights: 'Insights', milestones: 'Trophy case', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Improve history', fixes: 'Recent fixes',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -585,6 +589,7 @@ const ROUTES = [
   [/^\/api$/, 'apidocs'],
   [/^\/system$/, 'system'],
   [/^\/history$/, 'history'],
+  [/^\/fixes$/, 'fixes'],
   [/^\/more$/, 'more'],
   [/^\/you$/, 'you'],
 ];

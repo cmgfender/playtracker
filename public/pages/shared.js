@@ -3,6 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, undoToast, fail, modal,
   confirmBox, rerender, state, applyTheme, plural, imgSrc,
 } from '../app.js';
+import { effectHtml, changeToast, fixSheet, fixCall } from './fix.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
 export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
@@ -353,8 +354,8 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         saving = true;
         b.setAttribute('aria-busy', 'true');
         try {
-          await api('/sessions', { method: 'POST', body: { game_id: picked.id, minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
-          close(); toast(`Logged ${fmtMin(minutes)} of ${picked.title}`); onDone();
+          const r = await api('/sessions', { method: 'POST', body: { game_id: picked.id, minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
+          close(); changeToast(r.change, onDone, `Logged ${fmtMin(minutes)} of ${picked.title}`); onDone();
         } catch (e) { fail(e); } finally { saving = false; b.removeAttribute('aria-busy'); }
       });
     },
@@ -371,57 +372,78 @@ export async function restoreSession(s) {
 async function editSessionModal(id, onDone = rerender) {
   let s;
   try { s = await api(`/sessions/${id}`); } catch (e) { return fail(e); }
-  // the history of a synced game is like a synced session: it can only leave the stats
+  // the history of a synced game is like a synced session: it can only leave the charts
   const local = s.source !== 'sync' && !(s.source === 'inferred' && s.account_id);
   // pre-tracking history keeps its minutes and is never counted as tracked play
   const inferred = s.source === 'inferred';
-  modal({
+  const counts = (v, label, desc) => `<label class="fx-choice"><input type="radio" class="sr-only" name="count" value="${v}" ${s.kind === v || (v === 'play' && s.kind !== 'baseline') ? 'checked' : ''}><span class="fx-radio" aria-hidden="true"></span><span class="grow"><span class="fx-label">${label}</span><span class="fx-desc">${desc}</span></span></label>`;
+  const m = modal({
     title: esc(s.title),
-    body: `<div class="stack">
-      <div class="row wrap">${platTag(s.platform)} ${sourceBadge(s)} <span class="muted small">${esc(sessionWhen(s))}</span></div>
+    cls: 'fx-sheet',
+    body: `<div class="row wrap">${platTag(s.platform)} ${sourceBadge(s)} <span class="muted small">${esc(sessionWhen(s))}</span></div>
       ${s.achievements?.count ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
-      ${!local ? `<div class="card small muted" style="padding:12px">${icon('info', 'ic-inline')} Synced from ${esc(plat(s.platform).label)}. ${s.source === 'inferred'
-        ? `This is history from before tracking started: its <b>${fmtMin(s.minutes)}</b> are part of the platform's total, so it can only leave the stats.`
-        : `The platform only reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. You can pin the exact time below.`}</div>` : ''}
+      ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
+        ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
+        : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}
       ${local && !inferred ? `<div class="field"><label>Minutes</label><input class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
         <div class="field"><label>Started</label><input class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
         <div class="field"><label>Ended</label><input class="input" type="datetime-local" name="ended" value="${s.ended_at ? localInput(s.ended_at) : ''}"></div>
       </div>
       <div class="field"><label>Note</label><input class="input" name="note" maxlength="2000" value="${esc(s.note || '')}"></div>
-      ${!inferred ? `<div class="setting" style="border:0;padding:0"><div><div class="t">Count in stats</div><div class="d">Off = treat as pre-tracking history (still counts toward lifetime)</div></div>
-        <label class="switch"><input type="checkbox" name="play" ${s.kind === 'play' ? 'checked' : ''}><span></span></label></div>` : ''}
-    </div>`,
-    foot: `<button class="btn danger" id="s-del">${icon('trash')}${local ? 'Delete' : 'Remove from stats'}</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="s-save">Save</button>`,
+      ${!inferred ? `<div class="fx-choices" role="radiogroup" aria-label="How it counts">
+        ${counts('play', 'Counts everywhere', 'In this game, your lifetime total, and on its day in charts and streaks.')}
+        ${counts('baseline', 'Lifetime total only', 'Keeps the hours in the game and your lifetime total, but off days, weeks and streaks. For play that didn’t happen when it says.')}</div>` : ''}
+      <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body"><p class="fx-note">Change something above to see what it does.</p></div></section>`,
+    foot: `<button class="btn danger" id="s-del">${icon('trash')}${local ? 'Delete' : 'Take out of charts'}</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="s-save">Save</button>`,
     onMount(el, close) {
       const v = (n) => el.querySelector(`[name=${n}]`);
-      el.querySelector('#s-save').addEventListener('click', async () => {
-        const body = { note: v('note').value };
-        // kind only when the switch changed (history has none)
-        if (v('play') && v('play').checked !== v('play').defaultChecked) body.kind = v('play').checked ? 'play' : 'baseline';
+      const body = () => {
+        const b = {};
+        if (v('note').value !== v('note').defaultValue) b.note = v('note').value;
+        // kind only when the choice changed (history has none)
+        const k = el.querySelector('[name=count]:checked');
+        if (k && !k.defaultChecked) b.kind = k.value;
         // only times you changed: unchanged ones let new minutes move the start
-        if (v('started').value && v('started').value !== v('started').defaultValue) body.started_at = new Date(v('started').value).getTime();
-        if (v('ended').value && v('ended').value !== v('ended').defaultValue) body.ended_at = new Date(v('ended').value).getTime();
-        if (local && !inferred) body.minutes = Number(v('minutes').value);
-        try { await api(`/sessions/${s.id}`, { method: 'PATCH', body }); close(); toast('Session updated'); onDone(); } catch (e) { fail(e); }
+        if (v('started').value && v('started').value !== v('started').defaultValue) b.started_at = new Date(v('started').value).getTime();
+        if (v('ended').value && v('ended').value !== v('ended').defaultValue) b.ended_at = new Date(v('ended').value).getTime();
+        if (local && !inferred && Number(v('minutes').value) !== s.minutes) b.minutes = Number(v('minutes').value);
+        return b;
+      };
+      const out = el.querySelector('.fx-body');
+      let seq = 0; let t;
+      const preview = () => {
+        clearTimeout(t);
+        t = setTimeout(async () => {
+          const b = body(); const my = ++seq;
+          if (!Object.keys(b).length) { out.innerHTML = '<p class="fx-note">Change something above to see what it does.</p>'; return; }
+          if (Object.keys(b).every((k) => k === 'note')) { out.innerHTML = `<p class="fx-note">${icon('check', 'ic-inline')}Only the note changes.</p>`; return; }
+          try {
+            const p = await api(`/sessions/${s.id}?dry_run=true`, { method: 'PATCH', body: b });
+            if (my === seq && el.isConnected) out.innerHTML = effectHtml(p.effect, p.kind);
+          } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; }
+        }, 250);
+      };
+      el.addEventListener('input', preview);
+      el.addEventListener('change', preview);
+      el.querySelector('#s-save').addEventListener('click', async () => {
+        const b = body();
+        if (!Object.keys(b).length) { close(); return; }
+        try { const r = await api(`/sessions/${s.id}`, { method: 'PATCH', body: b }); close(); changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated'); onDone(); } catch (e) { fail(e); }
       });
-      el.querySelector('#s-del').addEventListener('click', async () => {
-        // a manual session comes back from what it was; a synced one back into the stats; an imported
-        // or pushed one cannot come back the same (it would return as a manual session), so it asks first
-        if (local && s.source !== 'manual' && !(await confirmBox(`Delete this ${fmtMin(s.minutes)} session of ${esc(s.title)}? It came from ${s.source === 'api' ? 'the API' : 'an import'} and cannot be restored.`, { ok: 'Delete', danger: true, title: 'Delete session?' }))) return;
-        try {
-          await api(`/sessions/${s.id}`, { method: 'DELETE' });
-          close();
-          if (s.source === 'manual') {
-            undoToast('Session deleted', () => restoreSession(s), onDone);
-          } else if (!local && !inferred && s.kind === 'play') {
-            undoToast('Removed from stats', () => api(`/sessions/${s.id}`, { method: 'PATCH', body: { kind: 'play', note: s.note || '' } }), onDone);
-          } else toast(local ? 'Session deleted' : 'Removed from stats');
-          onDone();
-        } catch (e) { fail(e); }
+      el.querySelector('#s-del').addEventListener('click', () => {
+        close();
+        fixSheet({
+          title: local ? `Delete this ${fmtMin(s.minutes)} session?` : `Take this ${fmtMin(s.minutes)} out of charts?`,
+          lead: local ? `${esc(s.title)}, ${esc(sessionWhen(s))}. Its minutes leave the game and your totals.`
+            : `${esc(s.title)}, ${esc(sessionWhen(s))}. ${esc(plat(s.platform).label)} still reports these hours, so they stay in your lifetime total; they come off days, weeks and streaks.`,
+          choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(`/sessions/${s.id}`, { method: 'DELETE' }) }],
+          onDone,
+        });
       });
     },
   });
+  return m;
 }
 
 export function bindSessionEdits(root, onDone) {

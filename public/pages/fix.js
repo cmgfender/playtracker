@@ -1,0 +1,205 @@
+import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot } from '../app.js';
+
+// =====================================================================
+// One way to fix anything. Every correction (a copy counted twice, two games that are one, a wrong
+// session, dates, a name, a delete) opens the same sheet: a plain question, the choices as cards
+// that each say what they do, and "What changes": the hours before and after, read from the
+// server's preview (dry_run) of exactly that fix. The button names the fix. Once made, a toast can
+// take it back, and so can Recent fixes, later; an undo can be undone too.
+// =====================================================================
+
+const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '');
+const hrs = (m) => fmtMin(Math.abs(m), { short: Math.abs(m) >= 600 });
+
+/** One line of "What changes": a game (or the whole library), before and after. */
+function deltaRow(name, before, after, { sub = '' } = {}) {
+  const d = (after ?? 0) - (before ?? 0);
+  const right = before == null ? `<b>${hrs(after)}</b>`
+    : after == null ? `<s class="muted">${hrs(before)}</s>`
+      : d ? `<span class="muted">${hrs(before)}</span>${icon('arrowR', 'fx-arrow')}<b>${hrs(after)}</b>` : `<b>${hrs(after)}</b>`;
+  const pill = before == null ? '<span class="fx-pill up">new</span>' : after == null ? '<span class="fx-pill">gone</span>'
+    : d ? `<span class="fx-pill ${d > 0 ? 'up' : 'down'}">${sign(d)}${hrs(d)}</span>` : '<span class="fx-pill same">same</span>';
+  return `<div class="fx-row"><div class="grow"><div class="fx-name ellipsis">${name}</div>${sub ? `<div class="fx-sub">${sub}</div>` : ''}</div><div class="fx-val">${right}</div>${pill}</div>`;
+}
+
+/** What a game's line says besides its hours: copies joined or left, charts, hidden. */
+function gameSub(g, kind) {
+  const a = g.before; const b = g.after;
+  if (!a) return 'a game of its own';
+  if (!b) return kind === 'delete_game' ? 'deleted, with its sessions' : kind === 'merge' ? 'joins the game above' : 'no longer a game of its own';
+  const out = [];
+  if (b.copies !== a.copies) out.push(`${b.copies} cop${b.copies === 1 ? 'y' : 'ies'} (was ${a.copies})`);
+  if (b.not_counted !== a.not_counted) out.push(b.not_counted > a.not_counted ? `${b.not_counted === 1 ? 'a copy' : `${b.not_counted} copies`} not counted` : 'every copy counted');
+  if (Math.abs(b.charted - a.charted) >= 1 && b.minutes === a.minutes) out.push(`in charts: ${hrs(b.charted)}, was ${hrs(a.charted)}`);
+  if (b.hidden !== a.hidden) out.push(b.hidden ? 'hidden from the library, still counted' : 'shown in the library');
+  return out.join(' · ');
+}
+
+/** "What changes", from a preview (or a fix made): each game it touches, then the library. */
+export function effectHtml(effect, kind = '') {
+  if (!effect) return '';
+  // the game that stays first (a merge's target above the one that joins it)
+  const list = [...effect.games].sort((x, y) => (!x.after) - (!y.after));
+  const games = list.slice(0, 4).map((g) => deltaRow(esc(g.title), g.before?.minutes ?? null, g.after?.minutes ?? null, { sub: gameSub(g, kind) }));
+  const t = effect.total;
+  const nothing = effect.games.every((g) => g.before && g.after && g.before.minutes === g.after.minutes && !gameSub(g, kind));
+  const total = t.before === t.after
+    ? `<p class="fx-note">${icon('check', 'ic-inline')}${nothing ? 'Nothing in your hours changes.' : 'Your lifetime total stays the same.'}</p>`
+    : deltaRow('<b>Your lifetime total</b>', t.before, t.after);
+  return `<div class="fx-rows">${games.join('')}</div>${total}`;
+}
+
+/** The toast after a fix: what was done, and Undo (an undo offers Redo). */
+export function changeToast(change, after = rerender, msg = null) {
+  if (!change) return toast(msg || 'Saved');
+  const text = msg || change.label;
+  if (!change.can_undo) return toast(text);
+  return toast(text, {
+    action: {
+      label: change.kind === 'undo' ? 'Redo' : 'Undo',
+      run: async () => {
+        try {
+          const r = await api(`/changes/${change.id}/undo`, { method: 'POST' });
+          after();
+          changeToast(r.change, after, change.kind === 'undo' ? 'Done again' : `Undone${r.kept ? '. Play added since was kept' : ''}`);
+        } catch (e) { fail(e); }
+      },
+    },
+  });
+}
+
+/** Take back several fixes (newest first): "Merge all" and other runs of fixes. */
+export function changesToast(changes, msg, after = rerender) {
+  const list = changes.filter((c) => c?.can_undo);
+  if (!list.length) return toast(msg);
+  return toast(msg, {
+    action: {
+      label: 'Undo',
+      run: async () => {
+        try { for (const c of [...list].reverse()) await api(`/changes/${c.id}/undo`, { method: 'POST' }); toast('Undone'); after(); } catch (e) { fail(e); }
+      },
+    },
+  });
+}
+
+/**
+ * The fix sheet.
+ *  title     the question, in plain words ("Is this copy counted twice?")
+ *  lead      one or two sentences of context (html)
+ *  choices   [{ id, label, desc, cta, danger?, current? (what is so now: shown, not offered), input? (html), ready?(el) (false: not yet), request(dry, el): an api promise, done?(res) }]
+ *            one choice: no cards, the sheet is a review of that one fix
+ *  pick      the choice selected first
+ *  extra     html under the choices (a link to a related fix)
+ *  onDone    after a fix is made (default: re-render the page)
+ */
+export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, extra = '' }) {
+  const live = choices.filter((c) => !c.current);
+  const single = live.length === 1 && choices.length === 1;
+  let sel = live.find((c) => c.id === pick) || (single ? live[0] : null);
+  const cards = single ? (live[0].input ? `<div class="fx-input" data-input="${live[0].id}">${live[0].input}</div>` : '') : `<div class="fx-choices" role="radiogroup" aria-label="${esc(title.replace(/<[^>]+>/g, ''))}">${choices.map((c) => `
+    <button type="button" class="fx-choice${c.current ? ' current' : ''}${c.danger ? ' danger' : ''}" role="radio" aria-checked="${c === sel}" data-choice="${c.id}" ${c.current ? 'aria-disabled="true" tabindex="-1"' : ''}>
+      <span class="fx-radio" aria-hidden="true"></span>
+      <span class="grow"><span class="fx-label">${c.label}${c.current ? ' <span class="badge">Now</span>' : ''}</span><span class="fx-desc">${c.desc || ''}</span></span>
+    </button>${c.input ? `<div class="fx-input" data-input="${c.id}" hidden>${c.input}</div>` : ''}`).join('')}</div>`;
+  let seq = 0;
+  return modal({
+    title,
+    cls: 'fx-sheet',
+    body: `${lead ? `<p class="fx-lead">${lead}</p>` : ''}${cards}
+      <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body">${sel ? '<p class="fx-note pulse">Working it out…</p>' : '<p class="fx-note">Pick what is true to see what it changes.</p>'}</div></section>
+      ${extra}
+      <p class="fx-undo">${icon('undo', 'ic-inline')}<span>You can undo this right after, or later from <a class="link" href="/fixes" data-link data-close>Recent fixes</a>.</span></p>`,
+    foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" ${sel ? '' : 'disabled'}>${sel ? esc(sel.cta) : 'Choose one'}</button>`,
+    onMount(el, close) {
+      const go = el.querySelector('#fx-go');
+      const out = el.querySelector('.fx-body');
+      const show = async () => {
+        const my = ++seq;
+        el.querySelectorAll('[data-choice]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.choice === sel?.id)));
+        el.querySelectorAll('[data-input]').forEach((x) => { x.hidden = x.dataset.input !== sel?.id; });
+        go.textContent = sel ? sel.cta : 'Choose one';
+        go.className = `btn ${sel?.danger ? 'danger solid' : 'primary'}`;
+        const ready = sel && (!sel.ready || sel.ready(el));
+        go.disabled = !ready;
+        if (!sel) return;
+        if (sel.open) { out.innerHTML = `<p class="fx-note">${sel.openNote || 'Next, you pick the dates. You see the change there before saving it.'}</p>`; return; }
+        if (!ready) { out.innerHTML = `<p class="fx-note">${sel.waiting || 'One more step above.'}</p>`; return; }
+        out.innerHTML = '<p class="fx-note pulse">Working it out…</p>';
+        try {
+          const p = await sel.request(true, el);
+          if (my !== seq || !el.isConnected) return;
+          out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${effectHtml(p.effect, p.kind)}`;
+        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; }
+      };
+      el.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-choice]');
+        if (!b || b.getAttribute('aria-disabled') === 'true') return;
+        sel = live.find((c) => c.id === b.dataset.choice);
+        show();
+        el.querySelector(`[data-input="${sel.id}"] input`)?.focus();
+      });
+      // arrow keys move between the cards, as in any radio group
+      el.querySelector('.fx-choices')?.addEventListener('keydown', (e) => {
+        if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+        const opts = [...el.querySelectorAll('[data-choice]:not([aria-disabled=true])')];
+        const i = opts.indexOf(document.activeElement);
+        const n = opts[(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : opts.length - 1)) % opts.length];
+        if (n) { e.preventDefault(); n.focus(); n.click(); }
+      });
+      el.fxRefresh = show; // an input inside a choice asks for a new preview
+      for (const c of choices) c.mount?.(el, show);
+      go.addEventListener('click', async () => {
+        if (!sel || go.disabled) return;
+        if (sel.open) { close(); sel.open(); return; }
+        go.setAttribute('aria-busy', 'true'); go.disabled = true;
+        try {
+          const res = await sel.request(false, el);
+          close();
+          changeToast(res.change, onDone);
+          (sel.done || onDone)(res);
+        } catch (e) { fail(e); go.disabled = false; } finally { go.removeAttribute('aria-busy'); }
+      });
+      if (sel) show();
+    },
+  });
+}
+
+/** A request for a fix: with dry, a preview of it. */
+export const fixCall = (path, { method = 'POST', body } = {}) => (dry) => api(`${path}${dry ? `${path.includes('?') ? '&' : '?'}dry_run=true` : ''}`, { method, body });
+
+/** A game picker inside a choice (move a copy, merge with): search, then one game picked. */
+export function gamePickInput(id, { exclude = [], q = '' } = {}) {
+  return {
+    input: `<div class="search">${icon('search')}<input class="input" data-gp="${id}" aria-label="Search your games" placeholder="Search your games" value="${esc(q)}" autocomplete="off"></div><div class="list fx-picks" data-gp-list="${id}" role="radiogroup" aria-label="Games"></div>`,
+    ready: (el) => !!el.querySelector(`[data-gp-list="${id}"]`)?.dataset.picked,
+    picked: (el) => Number(el.querySelector(`[data-gp-list="${id}"]`).dataset.picked),
+    mount(el, refresh) {
+      const input = el.querySelector(`[data-gp="${id}"]`);
+      const list = el.querySelector(`[data-gp-list="${id}"]`);
+      let t; let s = 0;
+      const search = async () => {
+        const my = ++s;
+        const r = await api(`/games?q=${encodeURIComponent(input.value)}&limit=12&hidden=all`).catch(() => ({ items: [] }));
+        if (my !== s) return;
+        let items = r.items.filter((x) => !exclude.includes(x.id));
+        let note = '';
+        // nothing by that name: the games played lately, to pick from or to show the search works
+        if (!items.length && input.value.trim()) {
+          const rec = await api('/games?limit=8&sort=recent&hidden=all').catch(() => ({ items: [] }));
+          if (my !== s) return;
+          items = rec.items.filter((x) => !exclude.includes(x.id));
+          note = `<p class="small muted" style="margin:4px 0">No other game is called “${esc(input.value.trim())}”. Played lately:</p>`;
+        }
+        list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${(x.platforms || []).map(platDot).join('')} ${fmtMin(x.minutes)}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
+      };
+      input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 180); });
+      list.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pick]'); if (!b) return;
+        list.dataset.picked = b.dataset.pick;
+        list.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+        refresh();
+      });
+      search();
+    },
+  };
+}

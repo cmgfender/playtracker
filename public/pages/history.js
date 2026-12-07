@@ -1,4 +1,5 @@
 import { $, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
+import { changeToast } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList } from './when.js';
 
 // =====================================================================
@@ -38,7 +39,7 @@ export async function historyPage(view, stale) {
         <div class="row wrap" style="gap:6px">${periodPicker(years(it))}
           <button class="btn sm primary" data-answer>${icon('check')}Save</button>
           <button class="btn sm ghost" data-exact>${icon('edit')}Exact dates…</button>
-          <button class="btn sm ghost" data-undated>Don’t chart</button>
+          <button class="btn sm ghost" data-undated>Leave out of charts</button>
           <button class="btn sm ghost" data-skip>Skip</button></div>
       </div></div>`;
   };
@@ -72,36 +73,38 @@ export async function historyPage(view, stale) {
       <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>Nothing left to answer</h2><p>All your play from before Vestigo is dated from good clues or by you.</p></div>`}</div>
       ${rev.total > rev.items.length ? '<button class="btn sm ghost" id="hist-more" style="margin-top:10px">Show more</button>' : ''}</div>`;
   let offset = rev.items.length;
-  const done = (el, msg) => { el.style.opacity = '.45'; el.querySelectorAll('button,select,input').forEach((x) => { x.disabled = true; }); if (msg) toast(msg); };
+  // a row answered fades; its toast can take the answer back (and the page then shows it again)
+  const done = (el, msg, r) => { el.style.opacity = '.45'; el.querySelectorAll('button,select,input').forEach((x) => { x.disabled = true; }); if (msg) changeToast(r?.change, rerender, msg); };
+  const patch = (entry, body) => api(`/entries/${entry}/history`, { method: 'PATCH', body });
   view.addEventListener('change', periodChange);
   view.addEventListener('click', async (e) => {
     const ck = e.target.closest('.hist-check');
     if (ck && e.target.closest('[data-exact]')) return whenDialog(Number(ck.dataset.entry), { onDone: rerender });
     if (ck && e.target.closest('[data-auto]')) {
-      try { await api(`/entries/${ck.dataset.entry}/history`, { method: 'PATCH', body: { reset: true } }); done(ck, 'Dated from the evidence'); } catch (err) { fail(err); }
+      try { done(ck, 'Dated from the evidence', await patch(ck.dataset.entry, { reset: true })); } catch (err) { fail(err); }
       return undefined;
     }
     if (ck && e.target.closest('[data-keep]')) {
-      try { await api(`/entries/${ck.dataset.entry}/history`, { method: 'PATCH', body: { acknowledge: true } }); done(ck, 'Your dates are kept'); } catch (err) { fail(err); }
+      try { done(ck, 'Your dates are kept', await patch(ck.dataset.entry, { acknowledge: true })); } catch (err) { fail(err); }
       return undefined;
     }
     const el = e.target.closest('.hist-row');
     if (el && e.target.closest('[data-skip]')) { el.remove(); return undefined; }
     if (el && e.target.closest('[data-exact]')) return whenDialog(Number(el.dataset.entry), { onDone: () => done(el) });
     if (el && e.target.closest('[data-confirm]')) {
-      try { await api(`/entries/${el.dataset.entry}/history`, { method: 'PATCH', body: { confirm: true } }); done(el, 'Kept as guessed'); } catch (err) { fail(err); }
+      try { done(el, 'Kept as estimated', await patch(el.dataset.entry, { confirm: true })); } catch (err) { fail(err); }
       return;
     }
     if (el && e.target.closest('[data-undated]')) {
-      try { await api(`/entries/${el.dataset.entry}/history`, { method: 'PATCH', body: { mode: 'undated' } }); done(el, 'Kept out of charts'); } catch (err) { fail(err); }
+      try { done(el, 'Left out of charts. Its hours still count', await patch(el.dataset.entry, { mode: 'undated' })); } catch (err) { fail(err); }
       return;
     }
     if (el && e.target.closest('[data-answer]')) {
       // a period: spread evenly over it (coarse), not front-loaded on its first day
       const [start, end] = readPeriod(el);
       try {
-        await api(`/entries/${el.dataset.entry}/history`, { method: 'PATCH', body: { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' } });
-        done(el, `Re-dated to ${fmtDate(start, { year: 'numeric', month: 'short' })} – ${fmtDate(end, { year: 'numeric', month: 'short' })}`);
+        const r = await patch(el.dataset.entry, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
+        done(el, `Re-dated to ${fmtDate(start, { year: 'numeric', month: 'short' })} – ${fmtDate(end, { year: 'numeric', month: 'short' })}`, r);
       } catch (err) { fail(err); }
       return undefined;
     }

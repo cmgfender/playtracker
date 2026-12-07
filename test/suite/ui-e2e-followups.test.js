@@ -109,15 +109,16 @@ describe('Vestigo web UI: a failed split and counts of one', UI, () => {
     try {
       const entries = () => S.db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ?').get(multi.id).n;
       const n = entries();
-      await page.locator(`[data-entry-menu="${multi.entry}"]`).click();
+      await page.locator(`[data-fx="copy:${multi.entry}"]`).click();
       await modalReady(page);
+      await page.locator('.modal [data-choice=split]').click();
       let failed = false;
       await page.route('**/api/v1/entries/*/split', (route) => {
         if (failed) return route.fallback();
         failed = true;
         return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The database is busy' }) });
       });
-      await page.locator('#en-split').click();
+      await page.locator('.modal #fx-go:not([disabled])').click();
       await toast(page, 'The database is busy');
       assert.equal(await page.locator('.modal').count(), 1, 'the dialog is still open');
       assert.equal(entries(), n, 'nothing was split');

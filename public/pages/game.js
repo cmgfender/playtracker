@@ -6,6 +6,7 @@ import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../chart
 import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, logSessionModal, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList } from './when.js';
 import { franchiseCard } from './franchises.js';
+import { fixSheet, fixCall, gamePickInput, changeToast } from './fix.js';
 
 // =====================================================================
 // Game detail
@@ -395,27 +396,34 @@ export async function game(view, id, stale) {
     const st = $('#g-notes-st'); if (st) st.textContent = ok ? 'Saved' : 'Not saved';
   }, 600); });
   $('#g-log').addEventListener('click', () => logSessionModal(g));
-  // the ⋯ menu: edit, merge, hide, block auto-merge, delete (what the old Details card held)
+  // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
   const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
   $('#g-more').addEventListener('click', (e) => popover(e.currentTarget, {
     title: 'Game actions',
     html: `<div role="menu" aria-label="Game actions" class="mlist">
-      <button class="mitem" id="g-edit" role="menuitem">${icon('edit')}<span class="grow">Edit title & cover</span></button>
-      <button class="mitem" id="g-merge" role="menuitem">${icon('merge')}<span class="grow">Merge with…</span></button>
-      ${toggleItem('g-hidden', g.hidden, 'Hide from library', 'Still counts toward stats')}
-      ${toggleItem('g-lock', g.merge_locked, 'Block auto-merge', 'New entries with this title stay apart')}
+      <button class="mitem" id="g-edit" role="menuitem">${icon('edit')}<span class="grow">Name and cover</span></button>
+      <button class="mitem" id="g-merge" role="menuitem">${icon('merge')}<span class="grow">Same game as another…</span></button>
+      ${toggleItem('g-hidden', g.hidden, 'Hide from library', 'Its hours still count')}
+      ${toggleItem('g-lock', g.merge_locked, 'Keep new copies apart', 'A new copy with this title becomes its own game')}
+      <button class="mitem" id="g-fixes" role="menuitem">${icon('undo')}<span class="grow">Recent fixes</span></button>
       <button class="mitem danger" id="g-del" role="menuitem">${icon('trash')}<span class="grow">Delete…</span></button></div>`,
     onMount(el, close) {
       const on = (sel, fn) => el.querySelector(sel).addEventListener('click', fn);
       on('#g-edit', () => { close(); editGame(); });
-      on('#g-merge', () => { close(); mergeModal(g); });
-      on('#g-hidden', (ev) => { const b = ev.currentTarget; undoable('hidden', !g.hidden, (v) => { b.setAttribute('aria-checked', String(!!v)); }, !g.hidden ? 'Hidden from library' : 'Visible in library'); });
-      on('#g-lock', (ev) => { const b = ev.currentTarget; g.merge_locked = !g.merge_locked; b.setAttribute('aria-checked', String(!!g.merge_locked)); patch({ merge_locked: g.merge_locked }, g.merge_locked ? 'Auto-merge blocked' : 'Auto-merge allowed'); });
+      on('#g-merge', () => { close(); openFix(g, 'merge'); });
+      on('#g-fixes', () => { close(); navigate('/fixes'); });
+      // quick toggles: made at once, and their toast takes them back
+      const flip = (key, msg) => async (ev) => {
+        const b = ev.currentTarget; const v = !g[key];
+        try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { [key]: v } }); g[key] = v; b.setAttribute('aria-checked', String(v)); changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
+      };
+      on('#g-hidden', flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')));
+      on('#g-lock', flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')));
       on('#g-del', () => { close(); deleteGame(); });
     },
   }));
   const editGame = () => modal({
-    title: 'Edit game',
+    title: 'Name and cover',
     body: `<form class="stack" id="ge"><div class="field"><label>Title</label><input class="input" name="title" maxlength="300" value="${esc(g.title)}"></div>
       <div class="field"><label>Cover image URL</label><input class="input" name="cover_url" maxlength="2000" value="${esc(g.cover_url || '')}"></div>
       ${g.entries.filter((e) => e.cover_url && e.cover_url !== g.cover_url).length ? `<div class="field"><label>Use a platform cover</label><div class="row wrap">${g.entries.filter((e) => e.cover_url).map((e) => `<button type="button" class="btn sm" data-cov="${esc(e.cover_url)}">${platDot(e.platform)}${esc(plat(e.platform).label)}</button>`).join('')}</div></div>` : ''}</form>`,
@@ -426,16 +434,13 @@ export async function game(view, id, stale) {
         const f = el.querySelector('#ge');
         if (!f.title.value.trim()) return toast('Enter a title', { bad: true });
         // a save that fails leaves the dialog open, with what was typed
-        try { await api(`/games/${id}`, { method: 'PATCH', body: { title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) { return fail(e); }
-        toast('Saved'); close(); rerender();
+        let r;
+        try { r = await api(`/games/${id}`, { method: 'PATCH', body: { title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) { return fail(e); }
+        close(); changeToast(r.change, rerender, f.title.value.trim() !== g.title ? `Renamed to ${f.title.value.trim()}` : 'Saved'); rerender();
       });
     },
   });
-  const deleteGame = async () => {
-    const synced = g.entries.some((e) => e.account_id);
-    if (!(await confirmBox(synced ? 'This game comes from a synced account and will come back on the next sync. Consider hiding it instead. Delete anyway?' : 'Delete this game and all of its sessions? This cannot be undone.', { ok: 'Delete', danger: true, title: 'Delete game?' }))) return;
-    try { await api(`/games/${id}${synced ? '?force=true' : ''}`, { method: 'DELETE' }); toast('Deleted'); navigate('/library', { replace: true }); } catch (e) { fail(e); }
-  };
+  const deleteGame = () => openFix(g, 'remove', { pick: 'delete' });
   // running total or month by month
   $('#g-curve-mode')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cm]');
@@ -460,69 +465,16 @@ export async function game(view, id, stale) {
     $('#g-hm-year')?.addEventListener('click', (e) => { const b = e.target.closest('[data-y]'); if (!b) return; heatYear = Number(b.dataset.y); $$('#g-hm-year button').forEach((x) => x.classList.toggle('on', x === b)); loadHeat(); });
   }
   if (hasAch) bindAch(view, ach);
-  view.addEventListener('click', async (ev) => {
+  view.addEventListener('click', (ev) => {
     const past = ev.target.closest('[data-hist-past]');
     if (past) return whenDialog(Number(past.dataset.histPast), { entry: g.entries.find((x) => x.id === Number(past.dataset.histPast)), game: g, onDone: rerender });
     const ed = ev.target.closest('[data-hist-edit]');
     if (ed) return whenDialog(Number(ed.dataset.histEdit), { entry: g.entries.find((x) => x.id === Number(ed.dataset.histEdit)), game: g, onDone: rerender });
-    const md = ev.target.closest('[data-hist-mode]');
-    const rs = ev.target.closest('[data-hist-reset]');
-    const cf = ev.target.closest('[data-hist-confirm]');
-    const ak = ev.target.closest('[data-hist-ack]');
     const jump = ev.target.closest('#g-fix-jump');
-    if (jump) { ev.preventDefault(); const fix = $('#g-fix'); fix.scrollIntoView({ behavior: 'smooth', block: 'start' }); fix.querySelector('button')?.focus({ preventScroll: true }); return undefined; }
-    const fx = ev.target.closest('[data-fix]');
-    if (fx) return fx.dataset.fix === 'edit' ? editGame() : fx.dataset.fix === 'merge' ? mergeModal(g) : metaModal(g);
-    const ax = ev.target.closest('[data-assumed-ex]');
-    if (ax) {
-      const ex = ax.dataset.on === '1';
-      const set = (v) => api(`/entries/${ax.dataset.assumedEx}`, { method: 'PATCH', body: { excluded: v } });
-      try { await set(ex); undoToast(ex ? 'Assumed hours left out of this game' : 'Assumed hours counted again', () => set(!ex), rerender); rerender(); } catch (err) { fail(err); }
-      return undefined;
-    }
-    try {
-      if (cf) { await api(`/entries/${cf.dataset.histConfirm}/history`, { method: 'PATCH', body: { confirm: true } }); toast('Kept as guessed'); rerender(); }
-      if (ak) { await api(`/entries/${ak.dataset.histAck}/history`, { method: 'PATCH', body: { acknowledge: true } }); toast('Your dates are kept'); rerender(); }
-      if (md) {
-        const back = md.dataset.histMode === 'undated' ? 'auto' : 'undated';
-        const set = (mode) => api(`/entries/${md.dataset.entry}/history`, { method: 'PATCH', body: { mode } });
-        await set(md.dataset.histMode);
-        undoToast(md.dataset.histMode === 'undated' ? 'Removed from charts' : 'Charted', () => set(back), rerender);
-        rerender();
-      }
-      if (rs) { await api(`/entries/${rs.dataset.histReset}/history`, { method: 'PATCH', body: { reset: true } }); toast('Back to automatic dating'); rerender(); }
-    } catch (err) { fail(err); }
-  });
-  view.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-entry-menu]');
-    if (!b) return;
-    const en = g.entries.find((x) => x.id === Number(b.dataset.entryMenu));
-    modal({
-      title: esc(en.account_name || plat(en.platform).label),
-      body: `<div class="stack"><div class="small muted">${esc(en.title)} · ${esc(en.platform)} id <span class="mono">${esc(en.ext_id)}</span><br>First seen ${fmtDate(en.first_seen_at)} · last synced ${ago(en.last_synced_at)}</div>
-        <div class="setting" style="border:0;padding:0"><div><div class="t">Exclude from totals</div><div class="d">Use when this entry duplicates playtime already counted on another platform.</div></div><label class="switch"><input type="checkbox" id="en-ex" ${en.excluded ? 'checked' : ''}><span></span></label></div>
-        ${en.account_id == null && en.platform === 'manual' ? `<button class="btn" id="en-past">${icon('history')}${en.history ? 'Hours played before you added it' : 'Add hours played before you added it'}</button>` : ''}
-        ${g.entries.length > 1 ? `<button class="btn" id="en-split">${icon('split')}Split into its own game</button>` : ''}
-        ${en.meta?.store ? `<a class="btn ghost" href="${esc(en.meta.store)}" target="_blank" rel="noopener">Open store page${icon('external')}</a>` : ''}</div>`,
-      onMount(el, close) {
-        el.querySelector('#en-ex').addEventListener('change', async (ev) => {
-          const ex = ev.target.checked;
-          try {
-            await api(`/entries/${en.id}`, { method: 'PATCH', body: { excluded: ex } });
-            close();
-            undoToast(ex ? 'Excluded from totals' : 'Counted in totals again', () => api(`/entries/${en.id}`, { method: 'PATCH', body: { excluded: !ex } }), rerender);
-            rerender();
-          } catch (err) { fail(err); }
-        });
-        el.querySelector('#en-past')?.addEventListener('click', () => { close(); whenDialog(en.id, { entry: en, game: g, onDone: rerender }); });
-        el.querySelector('#en-split')?.addEventListener('click', async () => {
-          // a split that fails says why and leaves the dialog open
-          let ng;
-          try { ng = await api(`/entries/${en.id}/split`, { method: 'POST' }); } catch (e) { return fail(e); }
-          close(); toast('Split into a separate game'); navigate(`/game/${ng.id}`);
-        });
-      },
-    });
+    if (jump) { ev.preventDefault(); const fix = $('#g-fix'); fix.scrollIntoView({ behavior: 'smooth', block: 'start' }); fix.querySelector('.fix-item.warn, .fix-item')?.focus({ preventScroll: true }); return undefined; }
+    const fx = ev.target.closest('[data-fx]');
+    if (fx) return openFix(g, fx.dataset.fx, { editGame, deleteGame });
+    return undefined;
   });
 }
 
@@ -604,7 +556,7 @@ function sourceRow(e, g) {
   return `<div class="item src" style="${e.excluded ? 'opacity:.55' : ''}" data-src="${e.id}">
       ${isAssumed(e) ? '<span class="src-ic basis-assumed" aria-hidden="true"></span>' : e.icon_url ? `<img ${imgSrc(e.icon_url, 128)} width="32" height="32" style="border-radius:8px" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : platIcon(e.platform, 32)}
       <div class="grow"><div class="ttl ellipsis">${esc(entryName(e))}</div>
-        <div class="sub">${platDot(e.platform)}${esc(e.title !== g.title ? e.title : plat(e.platform).label)}${e.meta?.played_on && !byHandEntry(e) ? ` · ${esc(e.meta.played_on)}` : ''}${e.excluded ? ' · <b>excluded from totals</b>' : ''}</div>
+        <div class="sub">${platDot(e.platform)}${esc(e.title !== g.title ? e.title : plat(e.platform).label)}${e.meta?.played_on && !byHandEntry(e) ? ` · ${esc(e.meta.played_on)}` : ''}${e.excluded ? ' · <b>not counted</b>' : ''}</div>
         ${what ? `<div class="sub src-line src-what">${what}</div>` : ''}
         ${dated ? `<div class="sub src-line">${dated}</div>` : ''}
         ${h && !isAssumed(e) && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map(esc).join(' · ')}</div>` : ''}
@@ -636,38 +588,128 @@ function sourcesCard(g) {
     </div>`;
 }
 
-/** "Fix this game": every correction, as a question and the buttons that answer it. */
+/**
+ * "Fix this game": every correction, as one list. Each row says what it is about and how it stands
+ * now; pressing it opens the fix sheet (pages/fix.js), which shows what a fix does before it is made.
+ */
 function fixPanel(g) {
-  const row = (q, sub, buttons, extra = '', attrs = '') => `<div class="fix-row" ${attrs}><div class="grow"><div class="t">${q}</div>${sub ? `<div class="d">${sub}</div>` : ''}${extra}</div><div class="row wrap fix-btns">${buttons}</div></div>`;
-  const rows = [];
-  // the dates of history from before tracking
-  for (const e of g.entries.filter((x) => x.history && !isAssumed(x))) {
-    const h = e.history;
-    const warn = h.conflicts?.length && !h.acknowledged && h.mode !== 'undated';
-    rows.push(row(`When did you play the ${fmtMin(h.minutes, { short: h.minutes >= 600 })} from before tracking?`, `${esc(entryName(e))} · ${datedLine(e)}`,
-      `${h.window && !h.manual && h.mode !== 'undated' && h.confidence !== 'high' && !h.enrich_pending ? `<button class="btn sm" data-hist-confirm="${e.id}">${icon('check')}Looks right</button>` : ''}<button class="btn sm${warn ? ' primary' : ''}" data-hist-edit="${e.id}">${icon('edit')}${warn ? 'Check dates' : 'Set dates'}</button>
-      ${warn ? `<button class="btn sm ghost" data-hist-ack="${e.id}">Keep my dates</button>` : ''}
-      ${h.mode === 'undated' ? `<button class="btn sm ghost" data-hist-mode="auto" data-entry="${e.id}">Chart it</button>` : `<button class="btn sm ghost" data-hist-mode="undated" data-entry="${e.id}">Don’t chart</button>`}
-      ${(h.manual && !byHandEntry(e)) || h.mode === 'undated' ? `<button class="btn sm ghost" data-hist-reset="${e.id}">Reset to automatic</button>` : ''}`, warn ? conflictList(h.conflicts) : '', `data-hist="${e.id}"`));
-  }
-  // hours assumed for a copy with no playtime
-  for (const e of g.entries.filter(isAssumed)) {
-    rows.push(row(`Are the ${fmtMin(e.playtime_min, { short: e.playtime_min >= 600 })} assumed for ${esc(plat(e.platform).label)} wrong?`,
-      'They are a guess from its achievements. Leave them out of this game, or say when you played. If you know the real hours, log them by hand and the guess goes away. To stop assuming hours for every game: <a class="link" href="/settings#assumed" data-link>Settings</a>.',
-      `${e.history ? `<button class="btn sm" data-hist-edit="${e.id}">${icon('edit')}Set dates</button>` : ''}<button class="btn sm ghost" data-assumed-ex="${e.id}" data-on="${e.excluded ? 0 : 1}">${e.excluded ? 'Count them again' : 'Don’t count them'}</button>`, '', `data-hist="${e.id}"`));
-  }
-  // each copy: counted twice, in the wrong game
-  for (const e of g.entries.filter((x) => !isAssumed(x))) {
-    rows.push(row(`${esc(entryName(e))}${e.title !== g.title ? `: ${esc(e.title)}` : ''}`,
-      `${fmtMin(e.playtime_min)}${e.last_played_at ? ` · played ${ago(e.last_played_at)}` : ''}${e.excluded ? ' · excluded from totals' : ''}. Counted twice, or a different game${g.franchise?.parts?.length > 1 ? ' or release' : ''}${byHandEntry(e) ? ', or hours missing from before you added it' : ''}?`,
-      `<button class="btn sm" data-entry-menu="${e.id}" aria-label="Entry options">${icon('more')}Options</button>`));
+  const row = (fx, ic, t, d, { warn = false, extra = '' } = {}) => `<button type="button" class="fix-item${warn ? ' warn' : ''}" data-fx="${fx}">
+      <span class="fix-ic" aria-hidden="true">${ic}</span>
+      <span class="grow"><span class="t">${t}</span><span class="d">${d}</span>${extra}</span>
+      ${warn ? '<span class="badge warn">Check</span>' : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></button>`;
+  const copies = g.entries.filter((x) => !isAssumed(x));
+  const groups = [];
+  // where the hours come from: each copy, counted or not
+  groups.push(['Where the hours come from', copies.map((e) => row(`copy:${e.id}`,
+    isAssumed(e) ? '' : e.icon_url ? `<img ${imgSrc(e.icon_url, 128)} alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : platIcon(e.platform, 28),
+    `${esc(entryName(e))}${e.title !== g.title ? ` <span class="muted">· ${esc(e.title)}</span>` : ''}`,
+    `${fmtMin(e.playtime_min)} · ${e.excluded ? '<b class="fx-off">not counted</b>' : 'counted'}${copies.length > 1 ? '' : ' · the only copy'}`))
+    .concat(g.entries.filter(isAssumed).map((e) => row(`assumed:${e.id}`, '<span class="src-ic basis-assumed"></span>',
+      `${fmtMin(e.playtime_min)} assumed for ${esc(plat(e.platform).label)}`, `A guess from its achievements · ${e.excluded ? '<b class="fx-off">not counted</b>' : 'counted'}`)))]);
+  // when the hours from before tracking were played
+  const hist = g.entries.filter((x) => x.history && !isAssumed(x));
+  if (hist.length) {
+    groups.push(['When you played it', hist.map((e) => {
+      const h = e.history;
+      const warn = !!(h.conflicts?.length && !h.acknowledged && h.mode !== 'undated');
+      return row(`hist:${e.id}`, icon('history'), `${fmtMin(h.minutes, { short: h.minutes >= 600 })} from before tracking · ${esc(entryName(e))}`, datedLine(e), { warn });
+    })]);
   }
   // the game itself
-  rows.push(row('The game itself', 'Its title or cover, the same game listed twice, or the wrong details from IGDB.',
-    `<button class="btn sm" data-fix="edit">${icon('edit')}Title & cover</button><button class="btn sm" data-fix="merge">${icon('merge')}Merge with…</button>${g.meta || g.igdb ? `<button class="btn sm" data-fix="meta">IGDB match</button>` : ''}`));
-  return `<section class="card fix-card" id="g-fix" aria-labelledby="g-fix-h"><div class="card-h"><h2 id="g-fix-h">${icon('edit', 'ic-inline')}Fix this game</h2></div>
-      <p class="small muted" style="margin-top:-6px">Everything above is what Vestigo knows. Here is where you correct it; if the page looks right, there is nothing to do.</p>
-      ${rows.join('')}</section>`;
+  groups.push(['The game itself', [
+    row('name', icon('edit'), 'Name and cover', esc(g.title)),
+    row('merge', icon('merge'), 'Same game as another', 'Two entries in your library that are really one game'),
+    ...(g.meta || g.igdb ? [row('igdb', icon('info'), 'Game details', g.meta?.igdb_id ? `From IGDB${g.meta.name && g.meta.name !== g.title ? ` as “${esc(g.meta.name)}”` : ''}` : 'Not matched on IGDB')] : []),
+    row('remove', icon(g.hidden ? 'eyeoff' : 'trash'), 'Hide or delete', g.hidden ? 'Hidden from the library, still counted' : 'Take it out of the library, or out of your hours'),
+  ]]);
+  return `<section class="card fix-card" id="g-fix" aria-labelledby="g-fix-h"><div class="card-h"><h2 id="g-fix-h">Fix this game</h2><a class="btn sm ghost" href="/fixes" data-link>${icon('undo')}Recent fixes</a></div>
+      <p class="small muted" style="margin-top:-6px">Something wrong above? Pick it here. You see what a fix changes before you make it, and you can undo it after.</p>
+      ${groups.map(([h, rows]) => (rows.length ? `<h3 class="fix-h">${h}</h3><div class="fix-list">${rows.join('')}</div>` : '')).join('')}</section>`;
+}
+
+/** The fix sheet for one row of "Fix this game" (and the same fixes from the ⋯ menu). */
+function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
+  const [kind, idStr] = what.split(':');
+  const en = g.entries.find((x) => x.id === Number(idStr));
+  const hrs = (m) => fmtMin(m, { short: m >= 600 });
+  if (kind === 'copy' || kind === 'assumed') {
+    const many = g.entries.length > 1;
+    const assumed = kind === 'assumed';
+    const choices = [
+      { id: 'count', label: assumed ? 'Count the guess' : 'Count it', desc: assumed ? 'Keep these assumed hours in this game and your totals.' : 'These hours are their own play. They count toward this game and your totals.',
+        current: !en.excluded, cta: 'Count it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { excluded: false } }) },
+      { id: 'nocount', label: assumed ? 'Don’t count the guess' : 'Don’t count it', desc: assumed ? 'Leave the guessed hours out. If you know the real hours, log them by hand.' : 'It is the same play as another copy (a mirror, an old import). Its hours leave your totals; nothing is deleted.',
+        current: !!en.excluded, cta: 'Stop counting it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { excluded: true } }) },
+    ];
+    if (!assumed && many) {
+      choices.push({ id: 'split', label: 'It’s a different game', desc: 'Make it a game of its own, with its hours and sessions.', cta: 'Make it its own game', request: fixCall(`/entries/${en.id}/split`) });
+    }
+    if (!assumed) {
+      const pick = gamePickInput('mv', { exclude: [g.id] });
+      choices.push({ id: 'move', label: 'It belongs to another game', desc: 'Move it, with its hours, into a game you pick.', cta: 'Move it', waiting: 'Pick the game it belongs to.', ...pick,
+        request: (dry, el) => fixCall(`/entries/${en.id}/move`, { body: { game_id: pick.picked(el) } })(dry) });
+    }
+    const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${en.achievements.total} achievements` : ''].filter(Boolean).join(' · ');
+    const m = fixSheet({
+      title: assumed ? `Are the ${hrs(en.playtime_min)} assumed for ${esc(plat(en.platform).label)} right?` : `What is this copy?`,
+      lead: assumed ? `${esc(plat(en.platform).label)} reports no playtime for it, so its hours are a guess from its achievements.`
+        : `${platDot(en.platform)}<b>${esc(entryName(en))}</b>${en.title !== g.title ? ` · ${esc(en.title)}` : ''} · <b>${fmtMin(en.playtime_min)}</b>${facts ? ` · ${facts}` : ''}`,
+      choices,
+      extra: byHandEntry(en) ? `<button type="button" class="link linkbtn fx-more" id="fx-past">${icon('history', 'ic-inline')}Hours played before you added it${icon('chevR', 'ic-inline')}</button>`
+        : en.history ? `<button type="button" class="link linkbtn fx-more" id="fx-dates">${icon('history', 'ic-inline')}Wrong dates? Fix when you played it${icon('chevR', 'ic-inline')}</button>` : '',
+    });
+    m.el.querySelector('#fx-past, #fx-dates')?.addEventListener('click', (e) => {
+      const past = e.currentTarget.id === 'fx-past';
+      m.close();
+      if (past) whenDialog(en.id, { entry: en, game: g, onDone: rerender }); else openFix(g, `hist:${en.id}`);
+    });
+    return m;
+  }
+  if (kind === 'hist') {
+    const h = en.history;
+    const warn = h.conflicts?.length && !h.acknowledged && h.mode !== 'undated';
+    const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body });
+    const choices = [];
+    if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The estimate is right', desc: 'Keep these dates. Vestigo won’t move them again.', cta: 'Keep these dates', request: call({ confirm: true }) });
+    choices.push({ id: 'set', label: 'I’ll set the dates', desc: 'Say when you started and stopped. The hours are spread across those dates.', cta: 'Set dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
+    if (warn) choices.push({ id: 'ack', label: 'My dates are right', desc: 'The evidence disagrees, but you know better. It won’t be pointed out again.', cta: 'Keep my dates', request: call({ acknowledge: true }) });
+    choices.push(h.mode === 'undated'
+      ? { id: 'chart', label: 'Show it in charts', desc: 'Spread the hours across their dates again.', cta: 'Show in charts', request: call({ mode: 'auto' }) }
+      : { id: 'undated', label: 'Leave it out of charts', desc: 'The hours still count toward the game and your lifetime total, just not on any day or month.', cta: 'Leave out of charts', request: call({ mode: 'undated' }) });
+    if ((h.manual && !byHandEntry(en)) || h.mode === 'undated') choices.push({ id: 'reset', label: 'Let Vestigo date it', desc: 'Forget your choice and go back to the estimate from the evidence.', cta: 'Date it automatically', request: call({ reset: true }) });
+    return fixSheet({
+      title: `When did you play the ${hrs(h.minutes)} from before tracking?`,
+      lead: `${platDot(en.platform)}${esc(entryName(en))} · ${datedLine(en)}${warn ? conflictList(h.conflicts) : ''}`,
+      choices,
+    });
+  }
+  if (kind === 'name') return editGame();
+  if (kind === 'igdb') return metaModal(g);
+  if (kind === 'merge') {
+    const pick = gamePickInput('mg', { exclude: [g.id], q: g.title.split(/[:\-–]/)[0].trim() });
+    return fixSheet({
+      title: `Same game as ${esc(g.title)}?`,
+      lead: 'Pick the entry that is really this game: another edition, the PS4 and PS5 versions, Steam and Game Pass. Its copies, hours and sessions move here.',
+      choices: [{ id: 'merge', label: 'Merge into this game', cta: 'Merge', waiting: 'Pick the game to merge in.', ...pick, request: (dry, el) => fixCall(`/games/${g.id}/merge`, { body: { source_ids: [pick.picked(el)] } })(dry) }],
+    });
+  }
+  if (kind === 'remove') {
+    const synced = g.entries.some((e) => e.account_id);
+    return fixSheet({
+      title: `Hide or delete ${esc(g.title)}?`,
+      pick,
+      choices: [
+        g.hidden
+          ? { id: 'show', label: 'Show it in the library', desc: 'Put it back on your shelves.', cta: 'Show it', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { hidden: false } }) }
+          : { id: 'hide', label: 'Hide it from the library', desc: 'Its hours still count. For tools, demos and things that aren’t really games.', cta: 'Hide it', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { hidden: true } }) },
+        { id: 'apart', label: g.merge_locked ? 'Let new copies join it' : 'Keep new copies apart', desc: g.merge_locked ? 'A new copy with this title joins this game again.' : 'A new copy with this title (another platform, an import) becomes a game of its own instead of joining this one.',
+          cta: g.merge_locked ? 'Let them join' : 'Keep them apart', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { merge_locked: !g.merge_locked } }) },
+        { id: 'delete', label: 'Delete it', danger: true, desc: synced ? 'Removes it with its sessions and hours. It comes from a synced account, so the next sync brings it back: hiding it is usually what you want.' : 'Removes it with its sessions and hours.',
+          cta: 'Delete game', request: async (dry) => { const r = await fixCall(`/games/${g.id}${synced ? '?force=true' : ''}`, { method: 'DELETE' })(dry); return dry && synced ? { ...r, warn: 'The next sync brings it back.' } : r; }, done: () => navigate('/library', { replace: true }) },
+      ],
+    });
+  }
+  return deleteGame?.();
 }
 
 const ORD = (n) => { const t = n % 100; return `${n}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`; };
@@ -713,27 +755,6 @@ function forecastCard(f) {
     <p class="ins-lead">${lead}</p>
     <div class="split-bar" role="img" aria-label="${f.percent}% of the expected length played"><i style="width:${f.percent}%;background:var(--accent-mark)"></i></div>
     <p class="small muted" style="margin:8px 0 0">${fmtMin(f.played_minutes)} of ${length}${f.state === 'playing' ? ` · ${fmtMin(f.weekly_minutes)} a week lately` : ''}</p></div>`;
-}
-
-function mergeModal(g) {
-  modal({
-    title: `Merge into “${esc(g.title)}”`,
-    body: `<p class="small muted" style="margin-top:0">Pick games that are really the same title (e.g. PS4 + PS5 versions, Steam + Game Pass). Their platforms and sessions move here.</p>
-      <div class="search">${icon('search')}<input class="input" id="mq" aria-label="Search games" placeholder="Search games" value="${esc(g.title.split(/[:\-–]/)[0].trim())}"></div><div class="list" id="mr" style="margin-top:10px"></div>`,
-    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="m-go" disabled>Merge</button>',
-    onMount(el, close) {
-      const picked = new Set();
-      const search = async () => {
-        const r = await api(`/games?q=${encodeURIComponent(el.querySelector('#mq').value)}&limit=30&hidden=all`);
-        el.querySelector('#mr').innerHTML = r.items.filter((x) => x.id !== g.id).map((x) => `<label class="item" style="cursor:pointer"><input type="checkbox" class="check" value="${x.id}" ${picked.has(x.id) ? 'checked' : ''}>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${x.platforms.map(platDot).join('')} ${fmtMin(x.minutes)}</div></div></label>`).join('') || '<p class="muted">No other games match.</p>';
-      };
-      let t;
-      el.querySelector('#mq').addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 180); });
-      el.querySelector('#mr').addEventListener('change', (e) => { const v = Number(e.target.value); e.target.checked ? picked.add(v) : picked.delete(v); el.querySelector('#m-go').disabled = !picked.size; el.querySelector('#m-go').textContent = picked.size ? `Merge ${picked.size}` : 'Merge'; });
-      el.querySelector('#m-go').addEventListener('click', async () => { try { await api(`/games/${g.id}/merge`, { method: 'POST', body: { source_ids: [...picked] } }); close(); toast('Merged'); rerender(); } catch (e) { fail(e); } });
-      search();
-    },
-  });
 }
 
 // ---------- IGDB metadata ----------
@@ -800,7 +821,7 @@ function metaModal(g) {
           out.innerHTML = r.length ? r.map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.main ? '' : ' · DLC, bundle or other edition'}${x.id === g.meta?.igdb_id ? ' · matched now' : ''}</div></div><button class="btn sm" data-pick="${x.id}">Use this</button></div>`).join('') : '<p class="small muted">Nothing found: try another spelling.</p>';
         } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>`; }
       };
-      const set = async (body, msg) => { try { await api(`/games/${g.id}/meta`, body); m.close(); toast(msg); rerender(); } catch (e) { fail(e); } };
+      const set = async (body, msg) => { try { const r = await api(`/games/${g.id}/meta`, body); m.close(); changeToast(r.change, rerender, msg); rerender(); } catch (e) { fail(e); } };
       el.querySelector('#mm-f').addEventListener('submit', (e) => { e.preventDefault(); search(); });
       out.addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) set({ method: 'PUT', body: { igdb_id: Number(b.dataset.pick) } }, 'Matched'); });
       el.querySelector('#mm-none').addEventListener('click', () => set({ method: 'PUT', body: { igdb_id: null } }, 'Marked as not on IGDB'));
