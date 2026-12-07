@@ -109,7 +109,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Stats · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Trophies', 'Milestones · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Improve history', 'Improve history · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
+    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Improve history', 'Improve history · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
   ];

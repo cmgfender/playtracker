@@ -76,6 +76,10 @@ describe('Vestigo web UI: milestones', UI, () => {
         const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
         assert.ok(coming.some((x) => /^100 hours of play\s*60h of 100h · 60%$/.test(x)), coming.join(' | '));
         assert.ok(coming.some((x) => /^50 days with tracked play\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
+        // the trophy case's plaque and records: every platform, all time
+        assert.equal((await h.page.locator('h1').innerText()).trim(), 'Trophy case');
+        assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^60 hours played$/);
+        assert.ok(await h.page.locator('#tc-records .tc-rec', { hasText: 'Most played' }).isVisible());
         const o = await overflow(h.page, viewport.width);
         assert.ok(o.doc <= o.client, `no horizontal overflow: ${JSON.stringify(o)}`);
         clean(h);

@@ -31,6 +31,7 @@ import { sendSummary } from '../services/webhook.js';
 import { facts, withFacts } from '../services/facts.js';
 import { finishForecast, backlogReality } from '../services/forecast.js';
 import { milestones, MARKS, CATEGORIES } from '../services/milestones.js';
+import { trophyCase } from '../services/trophies.js';
 import { franchiseList, franchiseDetail, gameFranchise } from '../services/franchises.js';
 import { gameStory } from '../services/gamestory.js';
 import { legends, legend, addEra, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../services/legends.js';
@@ -900,6 +901,12 @@ export function registerRoutes(r, app) {
     tag: 'stats',
     returns: '{ games, with_typical_time, assumed (games without a typical time, counted at the median of the others), remaining_minutes, pace_ratio, personal_pace, weekly_minutes, '
       + 'weeks, years (null without a pace or a typical time), added_per_month, finished_per_month (null until the library is four months old), text | null }',
+  });
+  r.get('/api/v1/stats/trophy-case', () => trophyCase(db), {
+    summary: 'Your whole gaming life in a few numbers, every platform and all time: hours (history before tracking and undated included), games, platforms, achievements and trophies, Gamerscore, platinums, completed games, the rarest unlock and the most played game',
+    tag: 'stats',
+    returns: '{ minutes, games, platforms: [{ platform, name, minutes, games }] (most played first), achievements, gamerscore, platinums, completed, '
+      + 'rarest: { name, description, icon_url, rarity (%), unlocked_at, game_id, title, platform } | null, top_game: { game_id, title, cover_url, minutes, share } | null }',
   });
   r.get('/api/v1/stats/milestones', (c) => {
     const category = c.query.category || null;
