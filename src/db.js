@@ -448,6 +448,17 @@ const MIGRATIONS = [
   (db) => {
     if (!db.prepare('PRAGMA table_info(api_tokens)').all().some((c) => c.name === 'scope')) db.exec("ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'");
   },
+  // 17: what was last sent to Yamtrack per game (services/yamtrack.js), so a send carries only the
+  //     games that changed since, and a salt of this library's own for the ids of games IGDB has not
+  //     matched (two Vestigo servers never share one in a Yamtrack). Nothing that is here changes.
+  `
+  CREATE TABLE IF NOT EXISTS yamtrack_sent (
+    game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    sig TEXT NOT NULL,
+    sent_at INTEGER NOT NULL
+  );
+  INSERT OR IGNORE INTO settings(key, value) VALUES ('yamtrack_salt', '"' || lower(hex(randomblob(6))) || '"');
+  `,
 ];
 
 /** The schema version this build migrates a database to. */

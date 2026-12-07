@@ -59,6 +59,29 @@ export function igdbStatus(st) {
     ${!st.running ? `<button class="btn sm" id="ig-run" style="margin-top:8px">${icon('sync')}Match now</button>` : ''}`;
 }
 
+/** The Yamtrack send in one badge: not set up, off, sending, failing, or in step. */
+function ytBadge(st) {
+  if (!st?.configured) return '<span class="badge">Not set up</span>';
+  if (st.busy) return '<span class="badge accent">Sending…</span>';
+  if (st.last && !st.last.ok) return '<span class="badge bad">Not sent</span>';
+  if (!st.auto) return '<span class="badge">Auto-send off</span>';
+  return st.pending ? `<span class="badge accent">${st.pending.toLocaleString()} to send</span>` : '<span class="badge good">In step</span>';
+}
+
+/** What the send has done: the last send (or why it failed), what is waiting, and Send now. */
+export function ytStatus(st) {
+  if (!st?.configured) return '';
+  const l = st.last;
+  const names = l?.titles?.length ? `: ${l.titles.map(esc).join(', ')}${l.sent > l.titles.length ? ` and ${(l.sent - l.titles.length).toLocaleString()} more` : ''}` : '';
+  const last = !l ? 'Nothing sent yet.'
+    : !l.ok ? `<span style="color:var(--bad-ink)">The last send, ${ago(l.at)}, failed: ${esc(l.error)}</span>${st.auto ? ' It is tried again on its own.' : ''}`
+      : l.sent ? `Sent ${plural(l.sent, 'game')} ${ago(l.at)}${names}.` : `Checked ${ago(l.at)}: Yamtrack already had everything.`;
+  if (st.busy) return `<p style="margin:0" class="pulse">Sending${st.pending ? ` ${plural(st.pending, 'game')}` : ''} to Yamtrack…</p>`;
+  const waiting = st.pending == null ? '' : st.pending ? ` ${plural(st.pending, 'game')} changed since${st.auto ? ', sent after the next sync' : ''}.` : (l?.ok ? ' Nothing new since.' : '');
+  return `<p style="margin:0">${last}${waiting}</p>
+    <div class="row wrap" style="margin-top:10px"><button class="btn sm${st.pending ? ' primary' : ''}" id="yt-send" ${st.busy ? 'disabled' : ''}>${icon('sync')}${st.pending ? `Send ${plural(st.pending, 'game')} now` : 'Send now'}</button>${l?.ok && l.sent ? '<button class="btn sm ghost" id="yt-all">Send every game again</button>' : ''}</div>`;
+}
+
 const ACCENTS = [['#7656ff', 'Violet (default)'], ['#22d3ee', 'Cyan'], ['#34d399', 'Mint'], ['#f472b6', 'Rose'], ['#fb923c', 'Ember'], ['#facc15', 'Gold'], ['#ef4444', 'Red'], ['#60a5fa', 'Sky']];
 function segSetting(key, title, opts, s, desc = '') {
   return `<div class="setting"><div><div class="t">${title}</div>${desc ? `<div class="d">${desc}</div>` : ''}</div><div class="seg" data-seg="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(s[key]) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
@@ -101,7 +124,7 @@ function savedTick(at, what) {
 
 export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
-  const [s, tokens, auth, bk, ig] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null)]);
+  const [s, tokens, auth, bk, ig, yt] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null)]);
   if (stale()) return;
   const assumed = await api('/history/assumed').catch(() => null);
   if (stale()) return;
@@ -158,8 +181,9 @@ export async function settings(view, stale) {
       <div class="stack">
         <div class="card" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted" style="margin-top:-6px">Bring history from spreadsheets, other trackers, Switch, etc. CSV columns: <code>title</code>, <code>platform</code>, <code>playtime_hours</code> or <code>playtime_minutes</code>, <code>last_played</code>, <code>status</code>, <code>rating</code>, <code>notes</code>, and to date the hours <code>first_played</code>, <code>date_added</code> and <code>play_count</code>. JSON may include per-game <code>sessions</code>. Totals without sessions become <b>history</b> — counted in lifetime, never as a burst in your charts.</p>
-          <label class="btn" style="cursor:pointer">${icon('upload')}Choose CSV / JSON / GameTrack .zip<input type="file" id="imp-file" class="vh" accept=".csv,.json,.txt,.zip,text/csv,application/json,application/zip"></label>
+          <label class="btn" style="cursor:pointer">${icon('upload')}Choose CSV / JSON / GameTrack .zip / Yamtrack CSV<input type="file" id="imp-file" class="vh" accept=".csv,.json,.txt,.zip,text/csv,application/json,application/zip"></label>
           <p class="tiny muted" style="margin:8px 0 0">GameTrack: in GameTrack choose Settings › Export, then pick the .zip here. Unlock times date your synced games' history; hours no account here tracks are added as history; nothing is counted twice.</p>
+          <p class="tiny muted" style="margin:6px 0 0">Yamtrack: in Yamtrack choose Settings › Import / Export › Export CSV, then pick it here. Its games come in with their time, status, score and notes; films, shows and books are left out.</p>
           <details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">…or paste</summary><textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" placeholder="title,platform,playtime_hours,status&#10;Hades,switch,42,completed" style="margin-top:8px"></textarea><button class="btn sm" id="imp-go" style="margin-top:8px">Import pasted data</button></details>
           <div id="imp-r" class="small" style="margin-top:10px" aria-live="polite"></div>
         </div>
@@ -171,6 +195,27 @@ export async function settings(view, stale) {
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
           <div class="setting"><div><div class="t">Keep</div><div class="d">The oldest are removed beyond this many. A copy made before an update changes the database, or before an import, is kept apart (the last 3 of each).</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
           <div id="bk-box">${backupBox(bk)}</div>` : ''}
+        </div>
+        <div class="card" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
+          <p class="small muted" style="margin-top:-6px">Keep your <a class="link" href="https://github.com/FuzzyGrim/Yamtrack" target="_blank" rel="noopener">Yamtrack</a> in step with what you play. Vestigo sends each game’s time, status, rating and notes to your Yamtrack server after a sync. Yamtrack merges them in: time only goes up and nothing you set there is replaced.</p>
+          ${onDevice ? '' : `${yt?.configured ? `<details id="yt-acct" class="yt-acct"><summary><span class="grow"><span class="t">Signed in as ${esc(yt.username)}</span><span class="d mono">${esc(yt.url.replace(/^https?:\/\//, ''))}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary>` : ''}<form class="stack" id="yt-f" autocomplete="off"${yt?.configured ? ' style="margin-top:12px"' : ''}>
+            <div class="field"><label for="yt-url">Yamtrack address</label><input class="input" id="yt-url" type="url" inputmode="url" value="${esc(s.yamtrack_url || '')}" placeholder="http://192.168.1.10:8000" spellcheck="false"></div>
+            <div class="grid grid-2" style="gap:12px">
+              <div class="field"><label for="yt-user">Username</label><input class="input" id="yt-user" value="${esc(s.yamtrack_username || '')}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+              <div class="field"><label for="yt-pass">Password</label><input class="input" id="yt-pass" type="password" autocomplete="new-password" placeholder="${s.yamtrack_password_set ? 'Saved' : ''}" aria-describedby="${s.yamtrack_password_set ? 'yt-pass-d' : ''}">${s.yamtrack_password_set ? '<div class="help" id="yt-pass-d">Type a new one to replace it</div>' : ''}</div>
+            </div>
+            <div class="row wrap"><button class="btn primary">${icon('check')}Save &amp; test</button>${yt?.configured ? '<button type="button" class="btn ghost danger" id="yt-off">Disconnect</button>' : ''}</div>
+          </form>${yt?.configured ? '</details>' : ''}
+          <div class="setting" style="margin-top:6px"><div><div class="t">Send after every sync</div><div class="d">${yt?.configured ? 'New play goes over a minute after a sync; changes you make by hand within half an hour.' : 'Save your Yamtrack sign-in above first.'}</div></div><label class="switch"><input type="checkbox" id="yt-auto" ${s.yamtrack_auto ? 'checked' : ''} ${yt?.configured ? '' : 'disabled'} aria-label="Send to Yamtrack after every sync"><span></span></label></div>
+          <div id="yt-st" class="small" style="margin-top:10px" aria-live="polite">${ytStatus(yt)}</div>`}
+          <div class="row wrap" style="margin-top:12px;align-items:center"><a class="btn sm" href="/api/v1/export/yamtrack" download>${icon('download')}CSV for Yamtrack</a><span class="tiny muted">Import it in Yamtrack under Import › Yamtrack.</span></div>
+          <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How it works</summary>
+            <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
+              <li><b>One row per game:</b> its time on every platform added up, its status (Playing is In progress, Beaten and Completed are Completed, Backlog is Planning), your stars as a score out of 10, and your notes.</li>
+              <li><b>The same entry every time:</b> a game IGDB matched goes to its IGDB entry, the one Yamtrack lists. One without a match goes as a manual entry of its own. <a class="link" href="#metadata">Game metadata</a> matches more of them.</li>
+              <li><b>Only what changed:</b> after the first send, only games whose time, status, rating or notes changed go again.</li>
+              <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so Vestigo signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
+            </ul></details>
         </div>
         ${ig ? `<div class="card" id="metadata"><div class="card-h"><h2>Game metadata</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
           <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), Vestigo adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
@@ -301,6 +346,17 @@ export async function settings(view, stale) {
     if (!isJson) headers = { 'Content-Type': 'text/csv' };
     return previewThenApply({ label: name || 'pasted data', send: (dry) => api(`/import${dry ? '?dry_run=true' : ''}`, { method: 'POST', body, headers }), summary: fileSummary });
   };
+  // a Yamtrack export names media_type and media_id in its header
+  const isYamtrack = (text) => { const h = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0].toLowerCase(); return /\bmedia_type\b/.test(h) && /\bmedia_id\b/.test(h); };
+  const yamtrackSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
+      ${li(true, `${plural(r.yamtrack_games, 'game')} in this Yamtrack export${r.other_media ? ` <span class="muted">(${plural(r.other_media, 'other entry', 'other entries')}, films, shows and books, left out)</span>` : ''}`)}
+    </ul>${fileSummary(r)}
+    ${r.matches ? `<p class="small muted" style="margin:6px 0 0">${plural(r.matches, 'game')} ${r.matches === 1 ? 'takes' : 'take'} the IGDB entry Yamtrack has (details arrive with the next IGDB lookup).</p>` : ''}
+    ${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below).</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)}.</div>` : ''}`;
+  const doYamtrack = (text, name) => previewThenApply({
+    label: name, summary: yamtrackSummary,
+    send: (dry) => api(`/import/yamtrack${dry ? '?dry_run=true' : ''}`, { method: 'POST', body: text, headers: { 'Content-Type': 'text/csv' } }),
+  });
   const doGameTrack = (file) => previewThenApply({
     label: file.name, summary: gameTrackSummary,
     send: (dry) => api(`/import/gametrack${dry ? '?dry_run=true' : ''}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
@@ -308,13 +364,69 @@ export async function settings(view, stale) {
   $('#imp-file').addEventListener('change', async (e) => {
     const f = e.target.files[0];
     if (f && /\.zip$/i.test(f.name)) doGameTrack(f);
-    else if (f) doImport(await f.text(), f.name.toLowerCase());
+    else if (f) {
+      const text = await f.text();
+      if (isYamtrack(text)) doYamtrack(text, f.name); else doImport(text, f.name.toLowerCase());
+    }
     e.target.value = '';
   });
   $('#imp-go').addEventListener('click', () => { const t = $('#imp-text').value; if (t.trim()) doImport(t); });
   $('#pw-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(r.auth_enabled ? 'Password saved' : 'Password removed'); rerender(); } catch (err) { fail(err); }
+  });
+  // Yamtrack: save and test the sign-in, the auto-send switch, send now, and follow a send while it runs
+  let ytTimer;
+  const ytShow = (st) => {
+    if (stale() || !$('#yt-st')) return;
+    $('#yt-st').innerHTML = ytStatus(st); $('#yt-badge').innerHTML = ytBadge(st);
+    clearTimeout(ytTimer);
+    if (st?.busy) ytTimer = setTimeout(async () => { if (!stale()) ytShow(await api('/yamtrack/status').catch(() => st)); }, 2000);
+  };
+  if (yt?.busy) ytShow(yt);
+  $('#yt-f')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = e.submitter || $('#yt-f button.primary');
+    const body = { yamtrack_url: $('#yt-url').value.trim(), yamtrack_username: $('#yt-user').value.trim() };
+    if ($('#yt-pass').value) body.yamtrack_password = $('#yt-pass').value;
+    if (!body.yamtrack_url || !body.yamtrack_username || (!body.yamtrack_password && !s.yamtrack_password_set)) { fail(new Error('Add the address, username and password')); return; }
+    b.disabled = true;
+    const label = b.innerHTML;
+    b.innerHTML = `${icon('sync')}Signing in…`;
+    try {
+      await api('/settings', { method: 'PUT', body });
+      $('#yt-pass').value = '';
+      const r = await api('/yamtrack/test', { method: 'POST' });
+      toast(`Signed in to Yamtrack at ${r.url}`);
+      rerender();
+    } catch (err) { fail(err); b.disabled = false; b.innerHTML = label; }
+  });
+  $('#yt-auto')?.addEventListener('change', async (e) => {
+    const el = e.currentTarget;
+    const st = await api('/yamtrack/status').catch(() => yt);
+    if (el.checked && st?.pending > 25 && !(await confirmBox(`The first send carries ${plural(st.pending, 'game')}. Yamtrack merges them into what it has: time only goes up, and nothing you set there is replaced.`, { ok: 'Turn on and send', title: 'Send your games to Yamtrack?' }))) { el.checked = false; return; }
+    el.disabled = true;
+    const r = await save({ yamtrack_auto: el.checked }, el, 'Auto-send');
+    el.disabled = false;
+    if (!r) { el.checked = !el.checked; return; }
+    ytShow({ ...(await api('/yamtrack/status').catch(() => st)), busy: el.checked && st?.pending > 0 });
+  });
+  const ytSend = async (all) => {
+    if (all && !(await confirmBox('Every game goes to Yamtrack again. Nothing there goes down or is replaced; use this if entries were deleted in Yamtrack.', { ok: 'Send all', title: 'Send every game again?' }))) return;
+    ytShow({ ...(await api('/yamtrack/status').catch(() => yt)), busy: true });
+    try {
+      const r = await api(`/yamtrack/send${all ? '?all=true' : ''}`, { method: 'POST' });
+      ytShow(r);
+      if (r.last?.sent) toast(`Sent ${plural(r.last.sent, 'game')} to Yamtrack. It imports them in the background.`);
+    } catch (err) { fail(err); ytShow(await api('/yamtrack/status').catch(() => yt)); }
+  };
+  $('#yt-st')?.addEventListener('click', (e) => {
+    if (e.target.closest('#yt-send')) ytSend(false);
+    else if (e.target.closest('#yt-all')) ytSend(true);
+  });
+  $('#yt-off')?.addEventListener('click', async () => {
+    if (!(await confirmBox('Vestigo stops sending to Yamtrack and forgets the address, username and password. What Yamtrack already has stays there.', { ok: 'Disconnect', danger: true, title: 'Disconnect Yamtrack?' }))) return;
+    try { await api('/settings', { method: 'PUT', body: { yamtrack_url: '', yamtrack_username: '', yamtrack_password: '', yamtrack_auto: false } }); rerender(); } catch (err) { fail(err); }
   });
   // IGDB: save and test the credentials, match now, follow a pass while it runs
   let igTimer;
@@ -424,5 +536,5 @@ export async function settings(view, stale) {
     if (!(await confirmBox('Anything using this token will stop working. This cannot be undone.', { ok: 'Revoke', danger: true, title: 'Revoke token?' }))) return;
     await api(`/tokens/${b.dataset.revoke}`, { method: 'DELETE' }); rerender();
   });
-  if (/^#(appearance|schedule|detection|import|export|backups|metadata|notifications|security|tokens)$/.test(location.hash)) setTimeout(() => $(location.hash)?.scrollIntoView({ behavior: scrollMotion() }), 100);
+  if (/^#(appearance|schedule|detection|import|export|backups|yamtrack|metadata|notifications|security|tokens)$/.test(location.hash)) setTimeout(() => $(location.hash)?.scrollIntoView({ behavior: scrollMotion() }), 100);
 }

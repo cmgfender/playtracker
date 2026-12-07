@@ -48,6 +48,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **Ops:**
   - No dependencies at all: Node 22 plus the built-in SQLite.
   - Optional password, a JSON/CSV export and a one-click SQLite backup.
+  - **Yamtrack:** import a [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) CSV export (its games join your library with their time, status, score, notes and IGDB entry), download your games as a CSV Yamtrack imports, or let Vestigo **send them to your Yamtrack server after every sync** (Settings → Yamtrack). Yamtrack has no API to write to, so the send signs in with your Yamtrack username and password and uses its own CSV import in merge mode: time only goes up, nothing you set in Yamtrack is replaced, and only games that changed are sent again.
   - Automatic backups: a copy of the database in `/data/backups` every night (or weekly), the last 7 kept, plus a copy before an update changes the database. Settings → Export & backups shows them; to restore, stop the container and put a backup in place of `vestigo.db` (or `playtracker.db`).
   - A weekly summary through the webhook: last week's hours, top games, new games and achievements.
   - Installable as a mobile web app (PWA).
