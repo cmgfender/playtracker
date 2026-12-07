@@ -45,7 +45,10 @@ describe('logging manual sessions', () => {
     assert.equal(s.ended_at, start + 90 * MIN);
     assert.equal(s.precise, true);
     assert.equal(s.note, 'Chapter 3');
-    assert.deepEqual(await h.get(`/sessions/${s.id}`), s);
+    // (the answer also carries the fix it made, which can be undone)
+    const { change, ...logged } = s;
+    assert.ok(change?.id, 'kept as a fix');
+    assert.deepEqual(await h.get(`/sessions/${s.id}`), logged);
     const game = await h.get(`/games/${g}`);
     assert.equal(game.minutes, 90);
     assert.equal(game.summary.tracked_minutes, 90);
@@ -334,7 +337,8 @@ describe('editing sessions', () => {
       assert.equal(r.status, 400, `got ${r.status} ${JSON.stringify(r.body)}`);
     }
     assert.equal((await h.call('POST', '/sessions/bulk', { ids: [m.id, undated.id], action: 'play' })).status, 400);
-    assert.deepEqual(await h.get(`/sessions/${est.id}`), s, 'nothing changed');
+    const { change: _c, ...was } = s;
+    assert.deepEqual(await h.get(`/sessions/${est.id}`), was, 'nothing changed');
     assert.equal((await h.get(`/sessions/${undated.id}`)).kind, 'baseline');
     assert.deepEqual(await h.get('/stats/lifetime'), l0);
     assert.deepEqual(await h.get('/stats?range=all'), s0);
@@ -356,7 +360,8 @@ describe('editing sessions', () => {
 
   test('an empty edit changes nothing', async () => {
     const before_ = await h.get(`/sessions/${m.id}`);
-    assert.deepEqual(await h.patch(`/sessions/${m.id}`, {}), before_);
+    const { change: _c, ...after_ } = await h.patch(`/sessions/${m.id}`, {});
+    assert.deepEqual(after_, before_);
   });
 });
 

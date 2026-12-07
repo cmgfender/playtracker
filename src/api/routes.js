@@ -25,6 +25,7 @@ import { modelFor } from '../services/model.js';
 import { entrySummaries, combineSummaries, gameAchievements, withSessionAchievements, achievementStats, achievementProgress } from '../services/achievements.js';
 import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, libraryOverview, yearOverYear, records, playStyle, tagStats, paceStats, TAG_KIND_NAMES } from '../services/insights.js';
 import { gameMeta } from '../services/igdb.js';
+import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
 import { snapshotAsync, isBackupName } from '../services/backup.js';
 import { weeklySummary, summaryText } from '../services/digest.js';
@@ -41,7 +42,7 @@ import { brief } from '../services/brief.js';
 import { showcaseExtras, gameArt } from '../services/showcase.js';
 import fsp from 'node:fs';
 import { httpJson, ProviderError } from '../providers/http.js';
-import { HttpError, toInt, toTime } from '../util.js';
+import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../util.js';
 
 const MIN = 60_000;
 const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
@@ -336,6 +337,21 @@ export function registerRoutes(r, app) {
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items };
   }, { summary: 'List / search the library (paginated)', query: { q: 'search', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
 
+  // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
+  const dry = (c) => c.query.dry_run === 'true' || c.query.dry_run === '1';
+  const gameTitle = (id) => db.prepare('SELECT title FROM games WHERE id = ?').get(id)?.title || 'a game';
+  const entryLabel = (e) => {
+    const acct = e.account_id ? db.prepare('SELECT name FROM accounts WHERE id = ?').get(e.account_id)?.name : null;
+    return acct || (e.platform === 'manual' ? 'the copy added by hand' : `the ${e.platform} copy`);
+  };
+  /** Run a fix: a preview with dry_run, else made and kept. shape(result, change) is the answer. */
+  const fix = (c, spec, fn, shape = (res, change) => (res && typeof res === 'object' && !Array.isArray(res) ? { ...res, change } : { ok: true, result: res, change })) => {
+    const out = correction(db, { ...spec, dryRun: dry(c) }, fn);
+    return out.dry_run ? out : shape(out.result, out.change);
+  };
+  const FIX_Q = { dry_run: 'true = change nothing: answer what it would do ({ dry_run, kind, label, effect })' };
+  const FIX_RET = ` The answer carries change: ${CHANGE_DOC} (POST /changes/{id}/undo takes it back).`;
+
   r.post('/api/v1/games', (c) => {
     const title = typeof c.body.title === 'string' ? c.body.title.trim() : '';
     if (!title) throw new HttpError(400, 'title is required');
@@ -356,7 +372,7 @@ export function registerRoutes(r, app) {
       if (minutes > 0) past = { minutes, start, end, coarse: x.coarse === true };
     }
     const now = Date.now();
-    const id = tx(db, () => {
+    return fix(c, { kind: 'add_game', label: `Added ${cleanTitle(title)}`, scope: {}, extraGames: (gid) => [gid] }, () => tx(db, () => {
       const gid = c.body.merge === false
         ? Number(db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(cleanTitle(title), normalizeTitle(title), coverUrl, now, now).lastInsertRowid)
         : findOrCreateGame(db, { title, coverUrl }, { autoMerge: true, now });
@@ -373,9 +389,9 @@ export function registerRoutes(r, app) {
       }
       if (c.body.status && STATUSES.includes(c.body.status)) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
       return gid;
-    });
-    return getGame(id);
+    }), (gid, change) => ({ ...getGame(gid), change }));
   }, {
+    query: FIX_Q,
     summary: 'Add a game manually (Switch, retro, …)',
     body: '{ title, cover_url?, status?, merge?, played_on? (where: "Nintendo 64"), history?: { minutes (played before adding it), first_played_at?, last_played_at?, coarse? (a period: spread evenly) } }',
   });
@@ -441,6 +457,16 @@ export function registerRoutes(r, app) {
     };
   }
 
+  r.get('/api/v1/changes', (c) => listChanges(db, { limit: clamp(c.query.limit, 50, 1, 200), before: toInt(c.query.before) }), {
+    summary: 'The fixes you made, newest first (merges, splits, copies counted or not, deleted games, edited sessions, dates, renames, IGDB matches), each undoable',
+    query: { limit: '1..200 (default 50)', before: 'id: older fixes than this (next)' },
+    returns: '{ items: [{ id, at, kind, label, effect, can_undo, undone_at, reverts (an undo: the fix it took back), games: [{ id, title, cover_url }] }], next }',
+  });
+  r.post('/api/v1/changes/:id/undo', (c) => undoChange(db, toInt(c.params.id)), {
+    summary: 'Take a fix back. What changed since (new play from a sync) is kept. The undo is a fix of its own: undo it to make the fix again',
+    returns: `{ ok, kept (values left as they are now: they changed after the fix), change: ${CHANGE_DOC} }`,
+  });
+
   r.get('/api/v1/games/:id', (c) => {
     const game = getGame(toInt(c.params.id));
     const sessions = db.prepare(`${SESSION_SELECT} WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind IN ('play', 'baseline') ORDER BY s.sort_time DESC, s.id DESC LIMIT 300`).all(game.id).map(sessionRow);
@@ -495,42 +521,59 @@ export function registerRoutes(r, app) {
       sets.push('notes = ?'); args.push(b.notes ? b.notes.slice(0, 10000) : null);
     }
     for (const f of ['favorite', 'hidden', 'merge_locked']) if (f in b) { sets.push(`${f} = ?`); args.push(flag(b[f])); }
-    if (sets.length) db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, Date.now(), id);
-    return getGame(id);
-  }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover', body: '{ status?, rating?, notes?, favorite?, hidden?, title?, cover_url?, merge_locked? }' });
+    const run = () => { if (sets.length) db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, Date.now(), id); };
+    // a correction (its name, cover, hidden, kept apart) is kept so it can be undone; notes, status and the rest are not fixes
+    const fixed = ['title', 'cover_url', 'hidden', 'merge_locked'].filter((k) => k in b);
+    if (!fixed.length) { run(); return getGame(id); }
+    const was = gameTitle(id);
+    const label = 'title' in b && cleanTitle(b.title) !== was ? `Renamed ${was} to ${cleanTitle(b.title)}`
+      : 'hidden' in b ? `${flag(b.hidden) ? 'Hid' : 'Showed'} ${was} ${flag(b.hidden) ? 'from' : 'in'} the library`
+        : 'merge_locked' in b ? `${flag(b.merge_locked) ? 'Kept new copies of' : 'Let new copies join'} ${was}${flag(b.merge_locked) ? ' apart' : ''}`
+          : `Changed the cover of ${was}`;
+    return fix(c, { kind: 'edit_game', label, scope: { games: [id] } }, () => { run(); return getGame(id); });
+  }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover', body: '{ status?, rating?, notes?, favorite?, hidden?, title?, cover_url?, merge_locked? }', query: FIX_Q, returns: `the game. A change of title, cover_url, hidden or merge_locked is a fix:${FIX_RET}` });
 
   r.delete('/api/v1/games/:id', (c) => {
     const id = toInt(c.params.id);
     const synced = db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ? AND account_id IS NOT NULL').get(id).n;
-    if (synced && c.query.force !== 'true') throw new HttpError(409, 'This game comes from a synced account and would re-appear on the next sync. Hide it instead, or pass ?force=true.');
-    tx(db, () => {
+    if (synced && c.query.force !== 'true' && !dry(c)) throw new HttpError(409, 'This game comes from a synced account and would re-appear on the next sync. Hide it instead, or pass ?force=true.');
+    if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
+    return fix(c, { kind: 'delete_game', label: `Deleted ${gameTitle(id)}`, scope: { games: [id], deep: true } }, () => {
       db.prepare('DELETE FROM entries WHERE game_id = ?').run(id);
       db.prepare('DELETE FROM games WHERE id = ?').run(id);
+      return { ok: true, synced: !!synced };
     });
-    return { ok: true };
-  }, { summary: 'Delete a game (manual/imported games; synced ones need ?force=true)' });
+  }, { summary: 'Delete a game (manual/imported games; synced ones need ?force=true)', query: { force: 'true: a synced game too (it comes back on the next sync)', ...FIX_Q }, returns: `{ ok, synced }.${FIX_RET}` });
 
   r.post('/api/v1/games/:id/merge', (c) => {
     const target = toInt(c.params.id);
     const ids = arr(c.body.source_ids || c.body.ids, 'source_ids').map(Number).filter(Boolean);
     if (!ids.length) throw new HttpError(400, 'source_ids is required');
-    tx(db, () => mergeGames(db, target, ids));
-    return getGame(target);
-  }, { summary: 'Merge other games into this one (duplicate tracking)', body: '{ source_ids: number[] }' });
+    if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(target)) throw new HttpError(404, 'Game not found');
+    const names = ids.map(gameTitle);
+    return fix(c, { kind: 'merge', label: `Merged ${names.join(', ')} into ${gameTitle(target)}`, scope: { games: [target, ...ids] } }, () => { mergeGames(db, target, ids); return getGame(target); });
+  }, { summary: 'Merge other games into this one (duplicate tracking)', body: '{ source_ids: number[] }', query: FIX_Q, returns: `the game.${FIX_RET}` });
 
   // ---------- entries ----------
   r.patch('/api/v1/entries/:id', (c) => {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
-    if ('excluded' in c.body) db.prepare('UPDATE entries SET excluded = ? WHERE id = ?').run(flag(c.body.excluded), id);
-    return getGame(e.game_id);
-  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates)', body: '{ excluded: boolean }' });
+    if (!('excluded' in c.body)) return getGame(e.game_id);
+    const ex = flag(c.body.excluded);
+    const label = `${ex ? 'Stopped counting' : 'Counted'} ${entryLabel(e)} of ${gameTitle(e.game_id)}${ex ? '' : ' again'}`;
+    return fix(c, { kind: ex ? 'exclude' : 'include', label, scope: { games: [e.game_id] } }, () => {
+      db.prepare('UPDATE entries SET excluded = ? WHERE id = ?').run(ex, id);
+      return getGame(e.game_id);
+    });
+  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates)', body: '{ excluded: boolean }', query: FIX_Q, returns: `the game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/split', (c) => {
-    const gid = tx(db, () => splitEntry(db, toInt(c.params.id)));
-    return getGame(gid);
-  }, { summary: 'Detach an entry into its own game (undo a wrong merge)' });
+    const id = toInt(c.params.id);
+    const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
+    if (!e) throw new HttpError(404, 'Entry not found');
+    return fix(c, { kind: 'split', label: `Made ${entryLabel(e)} of ${gameTitle(e.game_id)} its own game`, scope: { games: [e.game_id] } }, () => getGame(splitEntry(db, id)));
+  }, { summary: 'Detach an entry into its own game (undo a wrong merge)', query: FIX_Q, returns: `the new game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/move', (c) => {
     const id = toInt(c.params.id);
@@ -538,9 +581,11 @@ export function registerRoutes(r, app) {
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     if (!db.prepare('SELECT id FROM games WHERE id = ?').get(target)) throw new HttpError(404, 'Target game not found');
-    tx(db, () => { db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(target, id); pruneEmptyGames(db); });
-    return getGame(target);
-  }, { summary: 'Move an entry to another game', body: '{ game_id }' });
+    return fix(c, { kind: 'move', label: `Moved ${entryLabel(e)} of ${gameTitle(e.game_id)} to ${gameTitle(target)}`, scope: { games: [e.game_id, target] } }, () => {
+      db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(target, id); pruneEmptyGames(db);
+      return getGame(target);
+    });
+  }, { summary: 'Move an entry to another game', body: '{ game_id }', query: FIX_Q, returns: `the game it moved to.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/playtime', async (c) => {
     const id = toInt(c.params.id);
@@ -645,16 +690,16 @@ export function registerRoutes(r, app) {
     if (!started) { ended = now; started = now - minutes * MIN; }
     if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
     if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
-    const id = tx(db, () => {
+    const logged = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } }, () => tx(db, () => {
       const e = manualEntry(db, gameId, now);
       const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
         .run(e.id, minutes, started, ended, started, ended, note, now);
       db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), last_synced_at = ? WHERE id = ?').run(minutes, ended, now, e.id);
       if (b.status && STATUSES.includes(b.status)) db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
       return Number(r2.lastInsertRowid);
-    });
-    return sessionOut(id);
-  }, { summary: 'Log a manual session', body: '{ game_id, minutes|hours, started_at?|ended_at?|date?, note?, status? }', returns: 'the session, as GET /sessions/{id}' });
+    }), (id, change) => ({ ...sessionOut(id), change }));
+    return logged;
+  }, { summary: 'Log a manual session', body: '{ game_id, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
 
   function changeSession(id, patch) {
     const s = db.prepare('SELECT s.*, e.platform, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
@@ -709,22 +754,33 @@ export function registerRoutes(r, app) {
     return 'deleted';
   }
 
+  const sessionName = (id) => {
+    const s = db.prepare('SELECT s.minutes, e.game_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
+    if (!s) throw new HttpError(404, 'Session not found');
+    return `the ${fmtMins(s.minutes)} session of ${gameTitle(s.game_id)}`;
+  };
   r.patch('/api/v1/sessions/:id', (c) => {
     const id = toInt(c.params.id);
-    tx(db, () => changeSession(id, c.body));
-    return sessionOut(id);
-  }, { summary: 'Edit a session (note, times, kind; minutes for manual sessions)', body: '{ note?, started_at?, ended_at?, kind?, minutes? }', returns: 'the session, as GET /sessions/{id} (its unlocks follow its new times)' });
+    const name = sessionName(id);
+    const k = c.body.kind;
+    const label = k === 'baseline' ? `Counted ${name} in the lifetime total only` : k === 'play' ? `Counted ${name} in charts again` : `Edited ${name}`;
+    return fix(c, { kind: 'edit_session', label, scope: { sessions: [id] } }, () => { changeSession(id, c.body); return id; }, (sid, change) => ({ ...sessionOut(sid), change }));
+  }, { summary: 'Edit a session (note, times, kind; minutes for manual sessions)', body: '{ note?, started_at?, ended_at?, kind?, minutes? }', query: FIX_Q, returns: `the session, as GET /sessions/{id} (its unlocks follow its new times).${FIX_RET}` });
 
-  r.delete('/api/v1/sessions/:id', (c) => ({ ok: true, result: tx(db, () => removeSession(toInt(c.params.id))) }),
-    { summary: 'Delete a manual session, or drop a synced one from stats (becomes baseline)' });
+  r.delete('/api/v1/sessions/:id', (c) => {
+    const id = toInt(c.params.id);
+    const name = sessionName(id);
+    return fix(c, { kind: 'delete_session', label: (res) => (res === 'baseline' ? `Took ${name} out of charts` : `Deleted ${name}`), scope: { sessions: [id] } }, () => removeSession(id));
+  }, { summary: 'Delete a manual session, or drop a synced one from stats (becomes baseline)', query: FIX_Q, returns: `{ ok, result: deleted | baseline }.${FIX_RET}` });
 
   r.post('/api/v1/sessions/bulk', (c) => {
     const ids = [...new Set(arr(c.body.ids, 'ids').map(Number).filter(Boolean))]; // a repeated id acts once
     const action = c.body.action;
     if (!['baseline', 'play', 'delete'].includes(action)) throw new HttpError(400, 'action must be baseline, play or delete');
-    tx(db, () => { for (const id of ids) action === 'delete' ? removeSession(id) : changeSession(id, { kind: action }); });
-    return { ok: true, count: ids.length };
-  }, { summary: 'Bulk convert sessions to baseline/play or delete', body: '{ ids: number[], action: "baseline"|"play"|"delete" }' });
+    const n = `${ids.length} session${ids.length === 1 ? '' : 's'}`;
+    const label = action === 'delete' ? `Deleted or took ${n} out of charts` : action === 'baseline' ? `Counted ${n} in the lifetime total only` : `Counted ${n} in charts again`;
+    return fix(c, { kind: 'bulk_sessions', label, scope: { sessions: ids } }, () => { for (const id of ids) action === 'delete' ? removeSession(id) : changeSession(id, { kind: action }); return { ok: true, count: ids.length }; });
+  }, { summary: 'Bulk convert sessions to baseline/play or delete', body: '{ ids: number[], action: "baseline"|"play"|"delete" }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
 
   // ---------- stats ----------
   r.get('/api/v1/stats', (c) => {
@@ -1026,14 +1082,21 @@ export function registerRoutes(r, app) {
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
     const v = c.body.igdb_id;
     if (v !== null && !(Number.isInteger(v) && v > 0)) throw new HttpError(400, 'igdb_id must be an IGDB game id, or null for "no match"');
-    return igdbCall(async () => { await igdb().setMatch(id, v); return gameMeta(db, id); });
+    return igdbCall(async () => {
+      const out = await correctionAsync(db, { kind: 'match', label: (rec) => (rec ? `Matched ${gameTitle(id)} to ${rec.name || 'a game'} on IGDB` : `Marked ${gameTitle(id)} as not on IGDB`), scope: { games: [id] } }, () => igdb().setMatch(id, v));
+      return { ...gameMeta(db, id), change: out.change };
+    });
   }, { summary: 'Match a game to an IGDB game by hand (kept: never matched again on its own), or null: it has none', body: '{ igdb_id: number | null }' });
   r.delete('/api/v1/games/:id/meta', (c) => {
-    db.prepare('DELETE FROM game_meta WHERE game_id = ?').run(toInt(c.params.id));
-    db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(toInt(c.params.id));
-    app.igdb?.kick?.();
-    return { ok: true };
-  }, { summary: 'Forget a game\'s metadata: it is matched again automatically' });
+    const id = toInt(c.params.id);
+    const out = fix(c, { kind: 'unmatch', label: `Let Vestigo find ${gameTitle(id)} on IGDB again`, scope: { games: [id] } }, () => {
+      db.prepare('DELETE FROM game_meta WHERE game_id = ?').run(id);
+      db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(id);
+      return { ok: true };
+    });
+    if (!out.dry_run) app.igdb?.kick?.();
+    return out;
+  }, { summary: 'Forget a game\'s metadata: it is matched again automatically', query: FIX_Q, returns: `{ ok }.${FIX_RET}` });
 
   r.get('/api/v1/stats/records', (c) => records(db, { range: c.query.range || 'all', group: groupParam(c.query.group, ['month', 'year']), estimates: estimatesParam(c.query, settings), ...insightOpts(c) }), {
     summary: 'Records and highlights: longest session, biggest day, best week / month, longest streak, most played game per period, first tracked session',
@@ -1092,9 +1155,15 @@ export function registerRoutes(r, app) {
   }, { summary: 'Merge suggestions, double-counted entries, cross-platform games (each list capped; see counts)', query: { threshold: '0..1 (default 0.8)', limit: 'per list, default 300', summary: 'true = counts only' } });
   r.post('/api/v1/duplicates/dismiss', (c) => {
     if (!c.body.key) throw new HttpError(400, 'key is required');
-    db.prepare('INSERT OR IGNORE INTO dismissed_duplicates(key, created_at) VALUES (?, ?)').run(String(c.body.key), Date.now());
-    return { ok: true };
-  }, { summary: 'Dismiss a duplicate suggestion', body: '{ key }' });
+    const key = String(c.body.key);
+    const games = (key.match(/\d+/g) || []).map(Number);
+    const names = key.startsWith('merge:') ? games.map(gameTitle).join(' and ') : null;
+    const label = names ? `Kept ${names} as separate games` : 'Kept both copies counted';
+    return fix(c, { kind: 'dismiss', label, scope: { keys: [key], games: key.startsWith('merge:') ? games : [] } }, () => {
+      db.prepare('INSERT OR IGNORE INTO dismissed_duplicates(key, created_at) VALUES (?, ?)').run(key, Date.now());
+      return { ok: true };
+    });
+  }, { summary: 'Dismiss a duplicate suggestion', body: '{ key }', query: FIX_Q, returns: `{ ok }.${FIX_RET}` });
   r.post('/api/v1/duplicates/undismiss', (c) => {
     if (!c.body.key) throw new HttpError(400, 'key is required');
     db.prepare('DELETE FROM dismissed_duplicates WHERE key = ?').run(String(c.body.key));
@@ -1548,7 +1617,25 @@ export function registerRoutes(r, app) {
 
   // ---------- integrations ----------
   // ---------- history inference ----------
+  const HISTORY_DOC = {
+    summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
+    body: '{ first_played_at?, last_played_at?, coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
+      + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
+      + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
+  };
+  HISTORY_DOC.query = FIX_Q; HISTORY_DOC.returns = `the game.${FIX_RET}`;
   r.patch('/api/v1/entries/:id/history', (c) => {
+    const id = toInt(c.params.id);
+    const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
+    if (!e) throw new HttpError(404, 'Entry not found');
+    const b = c.body || {};
+    const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
+    const label = b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
+      : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
+        : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;
+    return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c));
+  }, HISTORY_DOC);
+  function historyPatch(c) {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
@@ -1609,12 +1696,7 @@ export function registerRoutes(r, app) {
       flushRollups(db);
     });
     return getGame(e.game_id);
-  }, {
-    summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
-    body: '{ first_played_at?, last_played_at?, coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
-      + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
-      + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
-  });
+  }
 
   r.get('/api/v1/entries/:id/history/context', (c) => {
     const id = toInt(c.params.id);

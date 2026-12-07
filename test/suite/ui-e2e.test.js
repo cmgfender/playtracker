@@ -227,7 +227,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(new URL(p.page.url()).pathname, '/library');
       await spa(p, p.page.locator('.topbar .top-more'), 'More');
       const links = (await p.page.locator('#view .more-feature .ttl, #view .more-row .ttl').allInnerTexts()).map((x) => x.trim());
-      assert.deepEqual(links, ['Duplicates', 'Improve history', 'Accounts', 'Settings', 'System', 'API']);
+      assert.deepEqual(links, ['Duplicates', 'Improve history', 'Recent fixes', 'Accounts', 'Settings', 'System', 'API']);
       assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['tidy up', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
       await spa(p, p.page.locator('#view .item', { hasText: 'Accounts' }), 'Accounts');
       assert.equal(await p.page.title(), 'Accounts · Vestigo');
@@ -670,11 +670,12 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.deepEqual([s.started_at, s.ended_at, s.minutes], [beforeBad.started_at, beforeBad.ended_at, beforeBad.minutes], 'times and minutes unchanged');
       await page.keyboard.press('Escape');
 
-      // "count in stats" off = history: leaves the play list, keeps lifetime
+      // "lifetime total only": leaves the play list, keeps lifetime; the sheet says what changes first
       await openEdit();
-      await modal.locator('label.switch:has([name=play]) span').click();
+      await modal.locator('label.fx-choice:has([value=baseline])').click();
+      await waitUntil(async () => /lifetime total stays the same|in charts/i.test(await modal.locator('.fx-preview').innerText()), { message: 'preview of the change' });
       await modal.locator('#s-save').click();
-      await toast(page, 'Session updated');
+      await toast(page, 'Kept in your lifetime total only');
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 0, { message: 'session left the play list' });
       assert.equal((await S.ok(`/sessions/${s0.id}`)).kind, 'baseline');
       assert.equal((await game(g0.id)).minutes, 60, 'still counts toward lifetime');
@@ -682,9 +683,9 @@ describe('Vestigo web UI (no password)', UI, () => {
       await page.locator('#s-chips [data-kind="baseline"]').click();
       await waitUntil(async () => (await page.locator(`[data-edit-session="${s0.id}"]`).count()) === 1, { message: 'listed under History' });
       await openEdit();
-      await modal.locator('label.switch:has([name=play]) span').click();
+      await modal.locator('label.fx-choice:has([value=play])').click();
       await modal.locator('#s-save').click();
-      await toast(page, 'Session updated');
+      await toast(page, 'Counts everywhere again');
       await page.locator('#s-chips [data-kind="baseline"]').click();
       await waitUntil(async () => (await page.locator(`[data-edit-session="${s0.id}"]`).count()) === 1, { message: 'back in the play list' });
 
@@ -692,7 +693,11 @@ describe('Vestigo web UI (no password)', UI, () => {
       await openEdit();
       assert.match(await modal.locator('#s-del').innerText(), /Delete/);
       await modal.locator('#s-del').click();
-      await toast(page, 'Session deleted');
+      // a review of the delete: its hours leave the game and the lifetime total
+      const sheet = page.locator('.modal', { hasText: 'Delete this' });
+      await waitUntil(async () => /Your lifetime total/.test(await sheet.locator('.fx-preview').innerText()), { message: 'delete preview' });
+      await sheet.locator('#fx-go').click();
+      await toast(page, /Deleted the 1h session of Edit Lab/);
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 0, { message: 'deleted session gone' });
       assert.equal((await S.api(`/sessions/${s0.id}`)).status, 404);
       assert.equal((await game(g0.id)).minutes, 0, 'lifetime drops by the deleted minutes');
@@ -711,12 +716,13 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(await page.locator('#s-bulk-n').innerText(), '2 selected');
       await markToasts(page);
       await page.locator('[data-bulk="delete"]').click();
-      // manual sessions come back with Undo, so there is no "Are you sure?" first
-      assert.equal(await page.locator('.modal').count(), 0, 'no confirm dialog for a reversible delete');
-      await toast(page, 'Deleted 2 sessions');
+      // a review first: what the delete does to the hours, then one press (and Undo after)
+      await waitUntil(async () => /Your lifetime total/.test(await page.locator('.modal .fx-preview').innerText()), { message: 'bulk delete preview' });
+      await page.locator('.modal #fx-go').click();
+      await toast(page, 'Deleted or took 2 sessions out of charts');
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 0, { message: 'bulk deleted' });
       assert.equal((await game(g0.id)).minutes, 0);
-      await page.locator('#toasts .toast', { hasText: 'Deleted 2 sessions' }).locator('.toast-act', { hasText: 'Undo' }).click();
+      await page.locator('#toasts .toast', { hasText: 'Deleted or took 2 sessions' }).locator('.toast-act', { hasText: 'Undo' }).click();
       await toast(page, 'Undone');
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 2, { message: 'both sessions back after Undo' });
       const back = (await S.ok(`/sessions?game_id=${g0.id}`)).items.map((x) => [x.minutes, x.started_at, x.ended_at]).sort((a, b) => a[0] - b[0]);
@@ -725,7 +731,8 @@ describe('Vestigo web UI (no password)', UI, () => {
       await page.locator('#s-list .item .check').first().check();
       await page.locator('#s-list .item .check').nth(1).check();
       await page.locator('[data-bulk="delete"]').click();
-      await toast(page, 'Deleted 2 sessions');
+      await page.locator('.modal #fx-go:not([disabled])').click();
+      await toast(page, 'Deleted or took 2 sessions out of charts');
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 0, { message: 'bulk deleted again' });
       assert.equal((await game(g0.id)).minutes, 0);
       clean(h, [400]);
@@ -770,10 +777,13 @@ describe('Vestigo web UI (no password)', UI, () => {
       const m = page.locator('.modal', { hasText: 'Zelda: TotK' });
       await m.waitFor();
       assert.equal(await m.locator('[name=minutes]').count(), 0, 'synced minutes cannot be edited');
-      assert.match(await m.innerText(), /Synced from/);
-      assert.match(await m.locator('#s-del').innerText(), /Remove from stats/);
+      assert.match(await m.innerText(), /The hours come from the platform/);
+      assert.match(await m.locator('#s-del').innerText(), /Take out of charts/);
       await m.locator('#s-del').click();
-      await toast(page, 'Removed from stats');
+      const sheet = page.locator('.modal', { hasText: 'out of charts?' });
+      await waitUntil(async () => /lifetime total stays the same/.test(await sheet.locator('.fx-preview').innerText()), { message: 'the preview says lifetime stays' });
+      await sheet.locator('#fx-go').click();
+      await toast(page, /Took the 12m session of Zelda: TotK out of charts/);
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 0, { message: 'removed from play list' });
       const s = await S.ok(`/sessions/${sid}`);
       assert.equal(s.kind, 'baseline');
@@ -806,8 +816,8 @@ describe('Vestigo web UI (no password)', UI, () => {
         await m.waitFor();
         await modalReady(page);
         assert.equal(await m.locator('[name=minutes]').count(), 0, 'its minutes are part of the platform total');
-        assert.equal(await m.locator('[name=play]').count(), 0, 'history can never be counted as tracked play');
-        assert.match(await m.locator('#s-del').innerText(), /Remove from stats/);
+        assert.equal(await m.locator('[name=count]').count(), 0, 'history can never be counted as tracked play');
+        assert.match(await m.locator('#s-del').innerText(), /Take out of charts/);
         await m.locator('[name=note]').fill('from the old console');
         await m.locator('#s-save').click();
         await toast(page, 'Session updated');
@@ -1521,16 +1531,16 @@ describe('Vestigo web UI (no password)', UI, () => {
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
       const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 11);
-      assert.equal(new Set(side.map((x) => x[0])).size, 11, 'eleven distinct sidebar icons');
+      assert.equal(side.length, 12);
+      assert.equal(new Set(side.map((x) => x[0])).size, 12, 'twelve distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
     const p = await visit('/more', { viewport: PHONE });
     try {
       const more = await p.page.locator('#view .mi svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width'), e.getBoundingClientRect().width]));
-      assert.equal(more.length, 6);
-      assert.equal(new Set(more.map((x) => x[0])).size, 6, 'six distinct icons');
+      assert.equal(more.length, 7);
+      assert.equal(new Set(more.map((x) => x[0])).size, 7, 'seven distinct icons');
       assert.ok(more.every((x) => x[1] === '2' && x[2] === 18), 'stroke 2 at 18px (.ic-18)');
       clean(p);
     } finally { await p.close(); }
@@ -1872,7 +1882,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} games`));
 
       await row('Mario Kart 8 Deluxe').locator('[data-confirm]').click();
-      await toast(page, 'Kept as guessed');
+      await toast(page, 'Kept Vestigo’s guess');
       await waitUntil(async () => row('Mario Kart 8 Deluxe').locator('[data-confirm]').isDisabled(), { message: 'row disabled after answering' });
       const hist = (await game(D.ids.mk8)).entries[0].history;
       assert.equal(hist.confidence, 'high', 'a confirmed estimate counts as high confidence');
@@ -1880,7 +1890,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.deepEqual(estimates(), estBefore, '"Looks right" keeps the estimate exactly as it was');
 
       await row('Hades').locator('[data-undated]').click();
-      await toast(page, 'Kept out of charts');
+      await toast(page, 'Left out of charts');
       const hades = await game(D.ids.hades);
       assert.equal(hades.minutes, D.minutes.hades, 'Hades lifetime unchanged');
       assert.equal(hades.entries[0].history.mode, 'undated');
@@ -2086,7 +2096,10 @@ describe('Vestigo web UI (no password)', UI, () => {
       const sugg = section('Merge suggestions');
       const pair = sugg.locator('.item', { hasText: 'Stardew Valley Expanded Edition' });
       await pair.locator('[data-merge]').click();
-      await toast(page, 'Merged');
+      // a review first: which game stays, and that the lifetime total does not move
+      await waitUntil(async () => /lifetime total stays the same/.test(await page.locator('.modal .fx-preview').innerText()), { message: 'merge preview' });
+      await page.locator('.modal #fx-go').click();
+      await toast(page, /Merged Stardew Valley Expanded Edition into Stardew Valley/);
       await waitUntil(async () => (await section('Merge suggestions').locator('.item', { hasText: 'Stardew Valley Expanded Edition' }).count()) === 0, { message: 'merged pair gone' });
       const sv = await S.ok('/games?q=Stardew&hidden=all');
       assert.equal(sv.total, 1, 'one Stardew game after merging');
@@ -2367,7 +2380,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         }));
         assert.deepEqual(groups, [
           ['group', 'Track', ['Today', 'Library', 'Trophies', 'Activity', 'You']],
-          ['group', 'Tidy up', ['Duplicates', 'Improve history']],
+          ['group', 'Tidy up', ['Duplicates', 'Improve history', 'Recent fixes']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);
@@ -2486,15 +2499,16 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await page.locator(`[data-edit-session="${s0.id}"]`).click();
       await modalReady(page);
       await page.locator('.modal #s-del').click();
-      await toast(page, 'Session deleted');
-      assert.equal(await page.locator('.modal').count(), 0, 'no confirm dialog for a reversible delete');
+      // a review of what the delete does, then one press; Undo brings it back as it was
+      await page.locator('.modal #fx-go:not([disabled])').click();
+      await toast(page, 'Deleted the 45m session');
       assert.equal((await S.api(`/sessions/${s0.id}`)).status, 404);
       // an action keeps the toast up 6s; pointing at it holds it
-      const t = page.locator('#toasts .toast', { hasText: 'Session deleted' }).last();
+      const t = page.locator('#toasts .toast', { hasText: 'Deleted the 45m session' }).last();
       await t.hover();
       await page.waitForTimeout(6500);
       assert.ok(await t.isVisible(), 'still there after 6.5s while the pointer is on it');
-      await undo('Session deleted');
+      await undo('Deleted the 45m session');
       const back = (await S.ok(`/sessions?game_id=${g0.id}`)).items;
       assert.equal(back.length, 1);
       assert.deepEqual([back[0].minutes, back[0].started_at, back[0].ended_at, back[0].note, back[0].source], [s0.minutes, s0.started_at, s0.ended_at, 'keep me', 'manual'], 'same start, end, minutes and note');
@@ -2529,11 +2543,12 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       if (await page.locator('#g-hidden').count()) assert.equal(await page.locator('#g-hidden').getAttribute('aria-checked'), 'false');
       await page.keyboard.press('Escape');
 
-      await page.locator('[data-entry-menu]').first().click();
+      await page.locator('[data-fx^="copy:"]').first().click();
       await modalReady(page);
-      await page.locator('.modal label.switch:has(#en-ex) span').click();
-      await toast(page, 'Excluded from totals');
-      await undo('Excluded from totals');
+      await page.locator('.modal [data-choice=nocount]').click();
+      await page.locator('.modal #fx-go:not([disabled])').click();
+      await toast(page, 'Stopped counting');
+      await undo('Stopped counting');
       await waitUntil(async () => !(await S.ok(`/games/${g0.id}`)).entries[0].excluded, { message: 'entry counted again' });
 
       await page.goto(`${S.origin}/accounts`);
@@ -2647,10 +2662,10 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       const dialogs = [
         ['/sessions', '#s-log', 'Log a session', async () => { await page.locator('#gp').fill('ce'); await page.locator('#gp-list [role=option]').first().waitFor(); }],
         ['/sessions', '[data-edit-session]', null], ['/library', '#lib-add', 'Add a game'], ['/', '#dash-custom', 'Customize home'],
-        [`/game/${D.ids.celeste}`, ['#g-more', '#g-edit'], 'Edit game'], [`/game/${D.ids.celeste}`, '[data-entry-menu]', null], [`/game/${D.ids.celeste}`, ['#g-more', '#g-merge'], 'Merge', () => h.settle()],
+        [`/game/${D.ids.celeste}`, ['#g-more', '#g-edit'], 'Name and cover'], [`/game/${D.ids.celeste}`, '[data-fx^="copy:"]', null, () => h.settle()], [`/game/${D.ids.celeste}`, ['#g-more', '#g-merge'], 'Same game as', () => h.settle()],
         ['/library', '#lib-add', 'Add a game'], ['/', '[data-action="palette"]', 'Search', async () => { await page.keyboard.type('ce'); await page.locator('#pal-list [role=option]').first().waitFor(); }],
         ['/insights', '[data-action="palette"]', 'Search'],
-        [`/game/${D.ids.zelda}`, '[data-hist-edit]', 'When did you play this?'], ['/accounts', '[data-edit]', 'Edit'], ['/settings', '#tok-new', 'New API token'],
+        [`/game/${D.ids.zelda}`, '[data-fx^="hist:"]', 'When did you play these', () => h.settle()], ['/accounts', '[data-edit]', 'Edit'], ['/settings', '#tok-new', 'New API token'],
         ['/accounts', '#acc-add', 'Connect', async () => { await page.locator('[data-p="custom"]').click(); await page.locator('.modal', { hasText: 'Connect Custom' }).waitFor(); }],
       ];
       for (const [path, sel, title, then] of dialogs) {

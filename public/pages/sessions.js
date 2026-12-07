@@ -1,5 +1,6 @@
 import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, toast, undoToast, fail, confirmBox, state, plural } from '../app.js';
-import { sessionItem, groupByDay, sessionStart, emptyState, logSessionModal, restoreSession, bindSessionEdits, D, dayKey } from './shared.js';
+import { sessionItem, groupByDay, sessionStart, emptyState, logSessionModal, bindSessionEdits, D, dayKey } from './shared.js';
+import { fixSheet, fixCall, changeToast } from './fix.js';
 
 // =====================================================================
 // Sessions
@@ -56,11 +57,11 @@ export async function sessions(view, stale) {
         ${lt.platforms.map((p) => `<button class="chip${f.platform === p.platform ? ' on' : ''}" data-p="${esc(p.platform)}">${platDot(p.platform)}${esc(plat(p.platform).label)}</button>`).join('')}
         <span class="chip-sep" aria-hidden="true"></span>
         ${SOURCES.map(([k, l]) => chip('data-src', k, l, f.source === k)).join('')}
-        ${chip('data-kind', 'baseline', 'Pre-tracking history', f.kind === 'baseline', 'Playtime filed as history: it counts toward lifetime, not in stats')}
+        ${chip('data-kind', 'baseline', 'Lifetime total only', f.kind === 'baseline', 'Play that counts in your lifetime total but is off the charts: undated history, and sessions you set this way')}
       </div>
     </div>
     <div id="s-bulk" class="card bulk-bar hide"><div class="row wrap"><b id="s-bulk-n">0 selected</b><span class="tiny muted desk-only">Shift-click to select a range</span><span class="grow"></span>
-      <button class="btn sm" data-bulk="baseline" title="Still counts toward lifetime">Exclude from stats</button><button class="btn sm" data-bulk="play" title="Counts toward lifetime either way">Include in stats</button><button class="btn sm danger" data-bulk="delete">${icon('trash')}Delete</button><button class="btn sm ghost" id="s-bulk-x">Done</button></div></div>
+      <button class="btn sm" data-bulk="baseline" title="Keeps the hours in your lifetime total, off days, weeks and streaks">Lifetime total only</button><button class="btn sm" data-bulk="play" title="In your lifetime total and on their days in charts">Count everywhere</button><button class="btn sm danger" data-bulk="delete">${icon('trash')}Delete</button><button class="btn sm ghost" id="s-bulk-x">Done</button></div></div>
     <div class="card" style="padding-top:0"><div class="list" id="s-list"></div><div id="s-more" class="center" style="padding:14px"></div></div>
     <button class="fab" id="fab-log" aria-label="Log session">${icon('plus')}</button>`;
   const list = $('#s-list');
@@ -88,7 +89,7 @@ export async function sessions(view, stale) {
     for (const grp of groups) dayMin.set(grp.day, grp.minutes);
     list.innerHTML = '';
     list.innerHTML = all.length ? html(groups)
-      : f.kind === 'baseline' ? emptyState('history', 'No pre-tracking history', 'Playtime from before tracking began, and sessions you exclude from stats, show up here.')
+      : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.')
         : f.period !== 'all' || f.q || f.platform || f.source ? emptyState('sessions', 'No sessions in this view', 'Nothing matches this period and these filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
           : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime — or log one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Log session</button>`);
     drawFoot();
@@ -227,28 +228,22 @@ export async function sessions(view, stale) {
     const ids = [...sel];
     const picked = all.filter((x) => sel.has(x.id));
     const n = plural(ids.length, 'session');
-    // undo: a move to or from history by the opposite move; a delete by logging manual sessions again
-    // and counting synced ones again. Imported sessions cannot come back the same, so deleting them asks first.
-    const restorable = picked.every((x) => x.source === 'manual' || (x.source === 'sync' && x.kind === 'play'));
-    if (action === 'delete' && !restorable && !(await confirmBox(`Delete ${n}? Synced sessions are moved to history instead, since their playtime comes from the platform. Imported sessions cannot be restored.`, { ok: 'Delete', danger: true, title: `Delete ${n}?` }))) return;
+    const done = () => { toggleSelect(false); load(); };
+    if (action === 'delete') {
+      // a preview first: deleted sessions leave your totals; synced ones only leave the charts
+      const synced = picked.filter((x) => x.source === 'sync' || x.source === 'inferred').length;
+      fixSheet({
+        title: `Delete ${n}?`,
+        lead: synced ? 'Sessions from a platform only leave the charts: the platform still reports their hours, so they stay in your lifetime total. Sessions you logged or imported leave your totals.' : 'Their minutes leave their games and your totals.',
+        choices: [{ id: 'del', danger: true, label: '', cta: `Delete ${n}`, request: fixCall('/sessions/bulk', { body: { ids, action } }) }],
+        onDone: done,
+      });
+      return;
+    }
     try {
-      await api('/sessions/bulk', { method: 'POST', body: { ids, action } });
-      toggleSelect(false); load();
-      if (action === 'delete') {
-        const msg = picked.some((x) => x.source !== 'manual') ? `Removed ${n}` : `Deleted ${n}`;
-        if (!restorable) return toast(msg);
-        undoToast(msg, async () => {
-          for (const x of picked) {
-            if (x.source === 'manual') await restoreSession(x);
-            else await api(`/sessions/${x.id}`, { method: 'PATCH', body: { kind: 'play', note: x.note || '' } });
-          }
-        }, () => load());
-      } else {
-        const from = action === 'baseline' ? 'play' : 'baseline';
-        const msg = action === 'baseline' ? `Excluded ${n} from stats` : `Included ${n} in stats`;
-        if (picked.every((x) => x.kind === from)) undoToast(msg, () => api('/sessions/bulk', { method: 'POST', body: { ids, action: from } }), () => load());
-        else toast(msg);
-      }
+      const r = await api('/sessions/bulk', { method: 'POST', body: { ids, action } });
+      done();
+      changeToast(r.change, () => load(), action === 'baseline' ? `${n}: lifetime total only` : `${n}: counted everywhere`);
     } catch (err) { fail(err); }
   });
   bindSessionEdits(view, () => load());

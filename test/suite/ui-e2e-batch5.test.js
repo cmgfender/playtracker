@@ -297,12 +297,12 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.deepEqual(await page.locator('#g-status-sel option').first().innerText(), 'No status');
       await page.locator('#g-more').click();
       assert.equal(await page.locator('#g-more').getAttribute('aria-expanded'), 'true');
-      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Edit title & cover', 'Merge with…', 'Hide from library', 'Block auto-merge', 'Delete…']);
+      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Name and cover', 'Same game as another…', 'Hide from library', 'Keep new copies apart', 'Recent fixes', 'Delete…']);
       assert.ok(await page.locator('#g-edit').evaluate((e) => e === document.activeElement), 'the first item has focus');
       await page.keyboard.press('ArrowDown');
       assert.ok(await page.locator('#g-merge').evaluate((e) => e === document.activeElement), 'arrow keys move along the menu');
       await page.locator('#g-lock').click();
-      await toast(page, 'Auto-merge blocked');
+      await toast(page, 'New copies with this title stay apart');
       await waitUntil(async () => (await S.ok(`/games/${D.ids.celeste}`)).merge_locked, { message: 'merge lock saved' });
       await page.locator('#g-lock').click();
       await waitUntil(async () => !(await S.ok(`/games/${D.ids.celeste}`)).merge_locked, { message: 'merge lock off' });
@@ -367,9 +367,9 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       await boxes.nth(0).click();
       await boxes.nth(3).click({ modifiers: ['Shift'] });
       assert.equal(await page.locator('#s-bulk-n').innerText(), '4 selected');
-      assert.deepEqual(await page.locator('#s-bulk [data-bulk="baseline"]').evaluate((b) => [b.textContent.trim(), b.title]), ['Exclude from stats', 'Still counts toward lifetime']);
-      assert.equal(await page.locator('#s-bulk [data-bulk="play"]').innerText(), 'Include in stats');
-      assert.deepEqual(await page.locator('#s-chips .chip').allInnerTexts().then((x) => x.slice(-4)), ['Logged by me', 'From platforms', 'Imported', 'Pre-tracking history']);
+      assert.deepEqual(await page.locator('#s-bulk [data-bulk="baseline"]').evaluate((b) => [b.textContent.trim(), b.title]), ['Lifetime total only', 'Keeps the hours in your lifetime total, off days, weeks and streaks']);
+      assert.equal(await page.locator('#s-bulk [data-bulk="play"]').innerText(), 'Count everywhere');
+      assert.deepEqual(await page.locator('#s-chips .chip').allInnerTexts().then((x) => x.slice(-4)), ['Logged by me', 'From platforms', 'Imported', 'Lifetime total only']);
       clean(h);
     } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { week_starts_on: 1 } }); }
   });

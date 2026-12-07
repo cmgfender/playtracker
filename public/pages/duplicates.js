@@ -1,4 +1,5 @@
-import { esc, fmtMin, plat, platDot, cover, icon, api, toast, undoToast, fail, confirmBox, rerender, plural } from '../app.js';
+import { esc, fmtMin, plat, platDot, cover, icon, api, toast, fail, confirmBox, rerender, plural } from '../app.js';
+import { fixSheet, fixCall, changeToast, changesToast } from './fix.js';
 
 // =====================================================================
 // Duplicates
@@ -71,32 +72,38 @@ export async function duplicates(view, stale) {
         const [a, c] = b.dataset.merge.split(':').map(Number);
         const ga = d.suggestions.flatMap((x) => x.games).find((g) => g.id === a);
         const gc = d.suggestions.flatMap((x) => x.games).find((g) => g.id === c);
-        const [target, src] = (gc.minutes > ga.minutes) ? [c, a] : [a, c];
-        await api(`/games/${target}/merge`, { method: 'POST', body: { source_ids: [src] } });
-        toast('Merged');
+        const [target, src] = (gc.minutes > ga.minutes) ? [gc, ga] : [ga, gc];
+        // a preview first: which game stays, and that no time is added or lost
+        fixSheet({
+          title: 'Merge these into one game?',
+          lead: `<b>${esc(src.title)}</b> joins <b>${esc(target.title)}</b>, with its copies, hours and sessions.`,
+          choices: [{ id: 'merge', label: '', cta: 'Merge', request: fixCall(`/games/${target.id}/merge`, { body: { source_ids: [src.id] } }) }],
+        });
+        return;
       } else if (b.dataset.dismiss) {
         const key = b.dataset.dismiss;
-        await api('/duplicates/dismiss', { method: 'POST', body: { key } });
-        undoToast(key.startsWith('double:') ? 'Both copies still count' : 'Kept as separate games', () => api('/duplicates/undismiss', { method: 'POST', body: { key } }), rerender);
+        const r = await api('/duplicates/dismiss', { method: 'POST', body: { key } });
+        changeToast(r.change, rerender, key.startsWith('double:') ? 'Both copies still count' : 'Kept as separate games');
       } else if (b.dataset.exclude) {
         const en = b.dataset.exclude;
-        await api(`/entries/${en}`, { method: 'PATCH', body: { excluded: true } });
-        undoToast(`Stopped counting ${b.dataset.what || 'that copy'}`, () => api(`/entries/${en}`, { method: 'PATCH', body: { excluded: false } }), rerender);
+        const r = await api(`/entries/${en}`, { method: 'PATCH', body: { excluded: true } });
+        changeToast(r.change, rerender, `Stopped counting ${b.dataset.what || 'that copy'}`);
       } else if (b.id === 'dupes-unhide') {
         await api('/duplicates/dismissed', { method: 'DELETE' });
       } else if (b.id === 'merge-all') {
         const strong = d.suggestions.filter((s) => s.score >= 0.95);
-        if (!(await confirmBox(`Merge the ${plural(strong.length, 'pair')} that match at 95% or more? Each pair becomes one game; this cannot be undone in one step.`, { ok: 'Merge all', title: `Merge ${plural(strong.length, 'pair')}?` }))) return;
+        if (!(await confirmBox(`Merge the ${plural(strong.length, 'pair')} that match at 95% or more? Each pair becomes one game, with the hours of both. Your lifetime total stays the same, and one Undo takes them all back.`, { ok: 'Merge all', title: `Merge ${plural(strong.length, 'pair')}?` }))) return;
         const done = new Set();
+        const made = [];
         let n = 0;
         for (const x of strong) {
           const [a, c] = x.games;
           if (done.has(a.id) || done.has(c.id)) continue;
           const [target, src] = c.minutes > a.minutes ? [c.id, a.id] : [a.id, c.id];
-          await api(`/games/${target}/merge`, { method: 'POST', body: { source_ids: [src] } });
+          made.push((await api(`/games/${target}/merge`, { method: 'POST', body: { source_ids: [src] } })).change);
           done.add(src); n++;
         }
-        toast(`Merged ${n} pair${n === 1 ? '' : 's'}`);
+        changesToast(made, `Merged ${n} pair${n === 1 ? '' : 's'}`);
       }
       rerender();
     } catch (err) { fail(err); }

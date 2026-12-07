@@ -185,7 +185,7 @@ describe('Vestigo web UI, polish', UI, () => {
       assert.equal(await page.locator('#toasts .toast', { hasText: /^Saved$/ }).count(), 0, 'no "Saved" for a save that failed');
 
       await page.locator('#ge-save').click();
-      await toast(page, 'Saved');
+      await toast(page, 'Renamed to Ori 2');
       await m.waitFor({ state: 'detached' });
       await waitUntil(async () => (await page.locator('#view h1').innerText()).trim() === 'Ori 2', { message: 'the page shows the new title' });
       assert.equal((await S.ok(`/games/${D.ids.ori}`)).cover_url, 'https://cdn.example.invalid/ori.jpg');
