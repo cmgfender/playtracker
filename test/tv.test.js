@@ -153,3 +153,28 @@ test('Xbox art is asked for over https, at TV size', async () => {
   assert.equal(secure('http://example.com/a.png'), 'http://example.com/a.png', 'unknown hosts are left alone');
   assert.equal(big('http://store-images.s-microsoft.com/image/apps.1'), 'https://store-images.s-microsoft.com/image/apps.1?w=1200');
 });
+
+test('showcase looks back at this month and season in years before, and has eras and legends', async () => {
+  const { lookback, legendsShowcase } = await import('../src/services/showcase.js');
+  const db = app.app.db;
+  const s = db.prepare('SELECT session_id, entry_id, game_id, platform FROM play_days LIMIT 1').get();
+  const put = db.prepare('INSERT INTO play_days (session_id, entry_id, game_id, platform, day, minutes) VALUES (?, ?, ?, ?, ?, ?)');
+  const now = new Date('2026-12-07T12:00').getTime();
+  put.run(s.session_id, s.entry_id, s.game_id, s.platform, '2024-12-10', 120);
+  const sid = s.session_id;
+  put.run(sid, s.entry_id, s.game_id, s.platform, '2025-01-15', 90); // the winter of 2024-25, not December
+  put.run(sid, s.entry_id, s.game_id, s.platform, '2022-12-01', 45);
+  put.run(sid, s.entry_id, s.game_id, s.platform, '2022-06-01', 300); // summer: in neither
+  const L = lookback(db, { now });
+  assert.equal(L.month.name, 'December');
+  assert.deepEqual(L.month.years.map((y) => [y.year, y.years_ago, y.minutes]), [[2024, 2, 120], [2022, 4, 45]]);
+  assert.equal(L.month.years[0].top[0].title, 'Hollow Knight');
+  assert.equal(L.season.name, 'Winter');
+  assert.deepEqual(L.season.years.map((y) => [y.label, y.years_ago, y.minutes]), [['Winter 2024–25', 2, 210], ['Winter 2022–23', 4, 45]]);
+  const LS = legendsShowcase(db, app.app.settings, { now });
+  assert.ok(Array.isArray(LS.eras) && Array.isArray(LS.legends));
+  assert.ok(LS.chapters.length >= 1, 'the career in chapters');
+  assert.equal(LS.chapters.find((c) => c.kind === 'game')?.title, 'Hollow Knight');
+  const r = await call('/showcase');
+  for (const k of ['lookback', 'eras', 'legends']) assert.ok(k in r.data, k);
+});
