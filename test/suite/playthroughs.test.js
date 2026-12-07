@@ -593,3 +593,26 @@ describe('history-only arrivals', () => {
     } finally { h.close(); }
   });
 });
+
+// =====================================================================
+// Found on Charles's library by the platform audit
+// =====================================================================
+describe('your dates cap every estimate', () => {
+  test('A-L1 Nintendo "recent play" minutes never land after the end date you set (Ocarina, entry 1830)', { todo: 'step 2: inference.js recent block ignores hist.manual.end' }, async () => {
+    clock.set(Date.parse('2026-11-25T15:00:00Z'));
+    const h = await startApp();
+    try {
+      const nin = account(h, 'nintendo');
+      // first sync: 871 min, last played Nov 13, and 119 of them "in the last 7 days"
+      await report(h, nin, [{ id: 'oot', title: 'The Legend of Zelda: Ocarina of Time', playtime_minutes: 871, last_played_at: Date.parse('2026-11-13T02:25:00Z'), recent_minutes: 119, recent_days: 7 }]);
+      const e = h.db.prepare('SELECT id FROM entries WHERE account_id = ?').get(nin);
+      const r = await h.patch(`/entries/${e.id}/history`, { first_played_at: '2026-11-05T13:00:00Z', last_played_at: '2026-11-13T05:00:00Z' });
+      assert.ok(r, 'dates set');
+      const after = h.db.prepare("SELECT day, ROUND(minutes) m FROM play_days WHERE entry_id = ? AND day > '2026-11-13' AND minutes > 0").all(e.id);
+      assert.deepEqual(after.map((x) => ({ ...x })), [], 'nothing placed after the end date you set');
+      const inside = h.db.prepare("SELECT ROUND(SUM(minutes)) m FROM play_days WHERE entry_id = ? AND day BETWEEN '2026-11-05' AND '2026-11-13'").get(e.id).m;
+      assert.equal(inside, 871, 'all 871 min inside Nov 5-13');
+      assertInvariants(h, 'A-L1');
+    } finally { h.close(); clock.set(NOW); }
+  });
+});
