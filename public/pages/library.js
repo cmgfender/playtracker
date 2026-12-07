@@ -52,6 +52,7 @@ export async function library(view, stale) {
         <span class="pills" id="lib-pills"></span>
       </div>
     </div>
+    <div id="lib-shelves"></div>
     <div id="lib-items"></div>
     <div id="lib-more" style="height:40px"></div>
     <button class="fab" id="fab-add" aria-label="Add game">${icon('plus')}</button>`;
@@ -117,6 +118,39 @@ export async function library(view, stale) {
     render(r.items);
     checkMore();
   };
+  // ---- shelves: the library as a person sees it (what you are playing, your favourites, your
+  // most played, what is waiting), shown above everything while no filter or search narrows it
+  const SHELVES = [
+    ['playing', 'Playing now', { status: 'playing', sort: 'recent' }, 1, () => { st.status = ['playing']; }],
+    ['favorite', 'Favorites', { favorite: 'true', sort: 'recent' }, 2, () => { st.favorite = true; }],
+    ['top', 'Most played', { sort: 'playtime', played: 'true' }, 4, () => { st.sort = 'playtime'; $('#lib-sort').value = 'playtime'; }],
+    ['backlog', 'Waiting in the backlog', { status: 'backlog', sort: 'added' }, 2, () => { st.status = ['backlog']; }],
+  ];
+  const plain = () => !st.q && !activeCount() && st.sort === (state.settings?.default_library_sort || 'recent');
+  let shelfSeq = 0;
+  const shelves = async () => {
+    const host = $('#lib-shelves');
+    const my = ++shelfSeq;
+    if (!host || !plain() || platforms.games < 8) { if (host) host.innerHTML = ''; return; }
+    const rows = await Promise.all(SHELVES.map(([, , q]) => api(`/games?${new URLSearchParams({ ...q, limit: '12', offset: '0' })}`).catch(() => null)));
+    if (my !== shelfSeq || stale() || !plain()) return;
+    const sub = (g) => (g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? ago(g.last_played_at) : 'Not played yet');
+    const html = SHELVES.map(([k, title, , min], i) => {
+      const items = rows[i]?.items || [];
+      if (items.length < min) return '';
+      return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
+        <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span><span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
+    }).join('');
+    host.innerHTML = html ? `${html}<h2 class="shelf-all-h">All games</h2>` : '';
+  };
+  $('#lib-shelves').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-shelf-all]');
+    if (!b) return;
+    SHELVES.find(([k]) => k === b.dataset.shelfAll)[4]();
+    sync();
+    window.scrollTo({ top: 0 });
+  });
+
   // keep loading while the sentinel is on screen (tall screens / fast scrolling)
   const checkMore = () => {
     const el = $('#lib-more');
@@ -132,6 +166,7 @@ export async function library(view, stale) {
     history.replaceState({}, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
     load();
+    shelves();
   };
 
   // ---- filter menus: Platform (platforms + one account), Status, More; pills for what is on
@@ -294,5 +329,6 @@ export async function library(view, stale) {
   $('#fab-add').addEventListener('click', addGame);
   const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) more(); }, { rootMargin: '800px' });
   io.observe($('#lib-more'));
+  shelves();
   await load();
 }

@@ -1495,3 +1495,25 @@ a.mrow.mlink:hover .ml, a.mrow.mlink:focus-visible .ml { color: var(--accent-ink
 .verdict { margin: 6px 0 10px; max-width: 62ch; font-size: 1.0625rem; line-height: 1.45; color: color-mix(in srgb, var(--text) 88%, var(--muted)); }
 .verdict b { color: var(--text); font-weight: 700; }
 @media (max-width: 560px) { .verdict { font-size: 1rem; } }
+
+/* ---------- library shelves: rows of covers above the whole library ---------- */
+.shelf { margin: 4px 0 22px; }
+.shelf-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.shelf-h h2, .shelf-all-h { font-size: 1.125rem; margin: 0; letter-spacing: -0.01em; }
+.shelf-all-h { margin: 6px 0 14px; }
+.shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 124px; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory; scroll-padding-inline: 2px; padding: 2px 2px 10px; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.shelf-row::-webkit-scrollbar { display: none; }
+.shelf-tile { display: flex; flex-direction: column; gap: 3px; min-width: 0; scroll-snap-align: start; color: inherit; text-decoration: none; }
+.shelf-tile .shelf-cover { width: 100%; border-radius: 12px; box-shadow: 0 12px 26px -16px rgb(0 0 0 / .7), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1), box-shadow .18s; }
+.shelf-tile:hover .shelf-cover { transform: translateY(-3px); box-shadow: 0 18px 30px -16px rgb(0 0 0 / .75), 0 0 0 1px var(--line-strong); }
+.shelf-tile:active .shelf-cover { transform: scale(.97); transition-duration: 0s; }
+.shelf-tile:focus-visible { outline: none; }
+.shelf-tile:focus-visible .shelf-cover { outline: 2px solid var(--accent); outline-offset: 3px; }
+.shelf-tile .t { margin-top: 6px; font-weight: 600; font-size: 0.875rem; }
+.shelf-tile .m { font-size: 0.8125rem; color: var(--muted); }
+.shelf[data-shelf="playing"] .shelf-row { grid-auto-columns: 150px; }
+@media (min-width: 861px) { .shelf-row { grid-auto-columns: 164px; } .shelf[data-shelf="playing"] .shelf-row { grid-auto-columns: 196px; } }
+@media (prefers-reduced-motion: reduce) { .shelf-tile .shelf-cover { transition: none; } .shelf-tile:hover .shelf-cover { transform: none; } }
