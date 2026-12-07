@@ -2051,11 +2051,11 @@ describe('Vestigo web UI (no password)', UI, () => {
     const section = (name) => page.locator('.card', { has: page.locator('h2', { hasText: name }) });
     try {
       assert.equal(await page.locator('#dupe-badge').innerText(), String(d0.counts.suggestions + d0.counts.double_counted), 'sidebar badge counts open items');
-      const dbl = section('Possible double counting');
+      const dbl = section('Possibly counted twice');
       assert.match(await dbl.innerText(), /Mario Kart 8 Deluxe/);
       await dbl.locator('[data-exclude]').click();
-      await toast(page, 'Excluded from totals');
-      await section('Possible double counting').locator('text=Nothing is counted twice.').waitFor();
+      await toast(page, 'Stopped counting the imported 10h');
+      await section('Possibly counted twice').locator('text=Nothing is counted twice.').waitFor();
       const mk = await game(D.ids.mk8);
       assert.equal(mk.minutes, D.minutes.mk8, 'Mario Kart counted once again');
       assert.equal(mk.entries.filter((e) => e.excluded).length, 1, 'exactly one copy excluded');

@@ -61,6 +61,9 @@ export function sameGame(a, b) {
 }
 import { memo } from './stats.js';
 
+const PLATFORM_NAMES = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
+const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
+
 // the least time each of two copies holds for them to count anything twice
 const DOUBLE_MIN = 10;
 
@@ -90,6 +93,7 @@ function compute(db, threshold, limit) {
   const WINDOW = 12;
   const suggestions = [];
   const seen = new Set();
+  let ignoredMerges = 0;
   const consider = (a, b) => {
     if (a.id === b.id) return;
     // scored first: the pair's key is only built for the few that match (a pair both passes
@@ -102,7 +106,8 @@ function compute(db, threshold, limit) {
     // (the same title is merged as it is added; titles that differ say it is another game)
     if ((wished(a) || wished(b)) && a.norm_title !== b.norm_title) return;
     const key = `merge:${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
-    if (seen.has(key) || dismissed.has(key)) return;
+    if (seen.has(key)) return;
+    if (dismissed.has(key)) { seen.add(key); ignoredMerges++; return; }
     seen.add(key);
     suggestions.push({ key, score: Math.round(score * 100) / 100, games: [a, b].map(slim) });
   };
@@ -127,6 +132,7 @@ function compute(db, threshold, limit) {
   }
 
   const doubleCounted = [];
+  let ignored = 0;
   const crossPlatform = [];
   for (const [gameId, list] of byGame) {
     // hours assumed for a copy its platform reports no time for are no second report of the same play
@@ -139,22 +145,38 @@ function compute(db, threshold, limit) {
         // a copy with no time (or a minute or two) adds nothing to the totals: it counts nothing twice
         // (Xbox keeps a 360 and a One title of one game, Steam a launcher and the game: 0m beside 19h)
         if (Math.min(a.playtime_min, b.playtime_min) < DOUBLE_MIN) continue;
-        let reason = null;
-        if (a.platform === b.platform) reason = `Tracked twice on ${a.platform}`;
-        else if (a.playtime_min >= 60 && Math.abs(a.playtime_min - b.playtime_min) <= Math.max(5, 0.02 * a.playtime_min)) reason = 'Near-identical playtime on two platforms (mirrored stats?)';
-        if (!reason) continue;
+        // Two copies on one platform are not by themselves one play counted twice: Xbox keeps a title
+        // per build (Xbox One, Series X|S, PC) and Steam an app per launcher or edition, each with its own
+        // playtime, and two people's accounts each hold their own. What does report the same play twice:
+        //  - an imported copy (a spreadsheet, GameTrack) beside another copy on that platform: the import
+        //    is older numbers for play the live account (or the other import) also counts
+        //  - two copies with near-identical totals: one source mirrors the other (one account linked
+        //    twice, a shared stat, a platform that reports another's play)
+        const imported = (e) => e.account_id == null;
+        const near = Math.min(a.playtime_min, b.playtime_min) >= 60
+          && Math.abs(a.playtime_min - b.playtime_min) <= Math.max(5, 0.02 * Math.max(a.playtime_min, b.playtime_min));
+        let kind = null;
+        if (a.platform === b.platform && (imported(a) || imported(b))) kind = 'import';
+        else if (near) kind = 'mirrored';
+        if (!kind) continue;
+        const where = a.platform === b.platform ? `on ${platformName(a.platform)}` : `on ${platformName(a.platform)} and ${platformName(b.platform)}`;
+        const reason = kind === 'import'
+          ? (imported(a) && imported(b) ? `Imported twice ${where}` : `An import and a synced account both count it ${where}`)
+          : `Almost the same playtime twice ${where}`;
         const key = `double:${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
-        if (dismissed.has(key)) continue;
+        if (dismissed.has(key)) { ignored++; continue; }
         // Suggest excluding the entry with less information (imports first, then lower playtime)
         const rank = (e) => (e.account_id ? 1 : 0) * 1e9 + e.playtime_min;
         const suggestExclude = rank(a) <= rank(b) ? a.id : b.id;
-        doubleCounted.push({ key, reason, game: g, entries: [a, b].map(slimEntry), suggest_exclude: suggestExclude });
+        doubleCounted.push({ key, kind, reason, game: g, entries: [a, b].map(slimEntry), suggest_exclude: suggestExclude });
       }
     }
   }
   crossPlatform.sort((a, b) => b.platforms.length - a.platforms.length || a.game.title.localeCompare(b.game.title));
   return {
     counts: { suggestions: suggestions.length, double_counted: doubleCounted.length, cross_platform: crossPlatform.length },
+    // pairs set aside with Ignore / Not the same that would still be listed (DELETE /duplicates/dismissed brings them back)
+    ignored: { suggestions: ignoredMerges, double_counted: ignored },
     suggestions: suggestions.slice(0, limit),
     double_counted: doubleCounted.slice(0, limit),
     cross_platform: crossPlatform.slice(0, limit),
@@ -162,4 +184,4 @@ function compute(db, threshold, limit) {
 }
 
 const slim = (g) => ({ id: g.id, title: g.title, cover_url: g.cover_url, minutes: g.minutes, platforms: (g.platforms || '').split(',').filter(Boolean), entries: g.entries });
-const slimEntry = (e) => ({ id: e.id, platform: e.platform, account_id: e.account_id, account_name: e.account_name, title: e.title, playtime_min: e.playtime_min, excluded: !!e.excluded, last_played_at: e.last_played_at });
+const slimEntry = (e) => ({ id: e.id, platform: e.platform, account_id: e.account_id, account_name: e.account_name, imported: e.account_id == null, title: e.title, playtime_min: e.playtime_min, excluded: !!e.excluded, last_played_at: e.last_played_at });

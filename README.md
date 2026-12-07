@@ -24,7 +24,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **Duplicate tracking:**
   - The same game on several platforms is grouped automatically. Platform tags and edition suffixes are ignored, e.g. *ELDEN RING (PS5)*, *Witcher 3 – GOTY Edition*.
   - Fuzzy **merge suggestions** catch the rest. Sequels are deliberately *not* matched (*Hades* vs *Hades II*).
-  - **Double-counting detection** flags the same game counted from two sources (e.g. an imported spreadsheet plus the live Steam account) so you can exclude one with one click.
+  - **Double-counting detection** flags the same game counted from two sources (e.g. an imported spreadsheet plus the live Steam account) so you can stop counting one with one click (undo it any time from the game page). Two copies on one platform are not flagged by themselves: Xbox keeps separate titles for the Xbox One, Series X|S and PC builds of a game, each with its own playtime, and those add up correctly.
   - Manual merge, split and move.
 - **Stats:**
   - Today, this week, 30 days, streaks.
