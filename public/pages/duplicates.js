@@ -50,6 +50,19 @@ export async function duplicates(view, stale) {
         <p class="small muted" style="margin-top:-6px">Games where the same play may be in your totals twice, such as a spreadsheet you imported plus the live account. Pick the copy to stop counting, or say both are real. Nothing is deleted, and you can undo either choice.</p>
         <div class="list">${d.double_counted.map(doubleRow).join('') || `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing is counted twice.</p>`}</div>
       </div>
+      ${d.counts.different_games ? `<div class="card"><div class="card-h"><h2>Different games? <span class="badge warn">${d.counts.different_games.toLocaleString()}</span></h2></div>
+        <p class="small muted" style="margin-top:-6px">A remaster or remake (a Definitive or Anniversary Edition) is a game of its own, but older versions of Vestigo grouped some with the original. Make it its own game, or keep them together. You see what changes first, and you can undo it.</p>
+        <div class="list">${d.different_games.map((x) => `<div class="item dc-item" style="align-items:flex-start">
+          <a href="/game/${x.game.id}" data-link>${cover(x.game)}</a>
+          <div class="grow" style="min-width:0">
+            <a class="ttl" href="/game/${x.game.id}" data-link>${esc(x.game.title)}</a>
+            ${x.copies.map((e) => `<div class="small row" style="gap:6px;min-width:0;margin-top:4px">${platDot(e.platform)}<span class="ellipsis" style="min-width:0">${esc(e.title)}</span><b style="margin-left:auto;white-space:nowrap">${fmtMin(e.playtime_min)}</b></div>`).join('')}
+            <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">
+              ${x.copies.map((e) => `<button class="btn sm primary" data-split="${e.id}" data-name="${esc(e.title)}">Make “${esc(e.title)}” its own game</button>`).join('')}
+              <button class="btn sm ghost" data-dismiss="${esc(x.key)}">Same game</button>
+            </div>
+          </div></div>`).join('')}</div>
+      </div>` : ''}
       <div class="card"><div class="card-h"><h2>Merge suggestions <span class="badge ${d.counts.suggestions ? 'accent' : ''}">${d.counts.suggestions.toLocaleString()}</span></h2>${d.suggestions.length > 1 ? '<button class="btn sm" id="merge-all">Merge all ≥ 95%</button>' : ''}</div>
         <p class="small muted" style="margin-top:-6px">Similar titles that weren’t grouped automatically (editions, subtitles, platform tags).${d.counts.suggestions > d.suggestions.length ? ` Showing the ${d.suggestions.length} strongest — resolve some and more appear.` : ''}</p>
         <div class="list">${capped(d.suggestions.map((x) => `<div class="item" style="flex-wrap:wrap;gap:14px">
@@ -63,7 +76,7 @@ export async function duplicates(view, stale) {
       ${ignoredN ? `<p class="small muted" style="text-align:center">${plural(ignoredN, 'pair')} you marked as fine ${ignoredN === 1 ? 'is' : 'are'} hidden. <button class="link linkbtn" id="dupes-unhide">Show ${ignoredN === 1 ? 'it' : 'them'} again</button></p>` : ''}
     </div>`;
   view.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-merge],[data-dismiss],[data-exclude],[data-open],#merge-all,#dupes-unhide');
+    const b = e.target.closest('[data-merge],[data-split],[data-dismiss],[data-exclude],[data-open],#merge-all,#dupes-unhide');
     if (!b) return;
     try {
       if (b.dataset.open) {
@@ -80,10 +93,17 @@ export async function duplicates(view, stale) {
           choices: [{ id: 'merge', label: '', cta: 'Merge', request: fixCall(`/games/${target.id}/merge`, { body: { source_ids: [src.id] } }) }],
         });
         return;
+      } else if (b.dataset.split) {
+        fixSheet({
+          title: 'Make it a game of its own?',
+          lead: `<b>${esc(b.dataset.name)}</b> becomes its own game, with its hours and sessions.`,
+          choices: [{ id: 'split', label: '', cta: 'Make it its own game', request: fixCall(`/entries/${b.dataset.split}/split`) }],
+        });
+        return;
       } else if (b.dataset.dismiss) {
         const key = b.dataset.dismiss;
         const r = await api('/duplicates/dismiss', { method: 'POST', body: { key } });
-        changeToast(r.change, rerender, key.startsWith('double:') ? 'Both copies still count' : 'Kept as separate games');
+        changeToast(r.change, rerender, key.startsWith('double:') ? 'Both copies still count' : key.startsWith('split:') ? 'Kept as one game' : 'Kept as separate games');
       } else if (b.dataset.exclude) {
         const en = b.dataset.exclude;
         const r = await api(`/entries/${en}`, { method: 'PATCH', body: { excluded: true } });

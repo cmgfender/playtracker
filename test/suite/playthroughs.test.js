@@ -335,7 +335,7 @@ describe('faults', () => {
     } finally { h.close(); }
   });
 
-  test('B3 "Definitive Edition" alone does not decide: without IGDB the copies stay one game (H8), and a word is not a remaster', async () => {
+  test('B3 an "Enhanced Edition" is the same game (patched), while a "Definitive Edition" (a remaster) is a game of its own', async () => {
     const h = await fresh();
     try {
       const steam = account(h, 'steam');
@@ -343,6 +343,9 @@ describe('faults', () => {
       const xbox = account(h, 'xbox');
       await report(h, xbox, [{ id: 'w2', title: 'The Witcher 2: Assassins of Kings', playtime_minutes: 0 }]);
       assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 1, 'an Enhanced Edition of the same game is the same game');
+      await report(h, steam, [{ id: '55', title: 'The Witcher 2: Assassins of Kings Enhanced Edition', playtime_minutes: 24 * H },
+        { id: '12100', title: 'Grand Theft Auto III', playtime_minutes: 0 }, { id: '1546970', title: 'Grand Theft Auto III - The Definitive Edition', playtime_minutes: 3 * H }]);
+      assert.notEqual(gameOf(h, 'Grand Theft Auto III'), gameOf(h, 'Grand Theft Auto III - The Definitive Edition'), 'the 2021 remaster is not the 2001 game');
     } finally { h.close(); }
   });
 
@@ -477,23 +480,23 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H8 no IGDB match: an edition stays with its game, and "It\'s a different game" splits it with a preview and undo', async () => {
+  test('H8 no IGDB match: a Definitive Edition (a remaster) is a game of its own, and "Same game as another" joins them with a preview and undo', async () => {
     const h = await fresh();
     try {
       const steam = account(h, 'steam');
       await report(h, steam, [{ id: '284', title: 'Sleeping Dogs: Definitive Edition', playtime_minutes: 3 * H }]);
       const xbox = account(h, 'xbox');
       await report(h, xbox, [{ id: 'sd', title: 'Sleeping Dogs', playtime_minutes: 5 * H }]);
-      const id = gameOf(h, 'Sleeping Dogs') ?? gameOf(h, 'Sleeping Dogs: Definitive Edition');
-      const g = await game(h, id);
-      assert.equal(g.entries.length, 2);
-      const de = g.entries.find((e) => /Definitive/.test(e.title));
-      const p = await h.call('POST', `/entries/${de.id}/split?dry_run=true`);
+      const de = gameOf(h, 'Sleeping Dogs: Definitive Edition');
+      const orig = gameOf(h, 'Sleeping Dogs');
+      assert.ok(de && orig && de !== orig, 'two games');
+      const p = await h.call('POST', `/games/${orig}/merge?dry_run=true`, { source_ids: [de] });
       assert.equal(p.status, 200);
-      const s = await h.post(`/entries/${de.id}/split`);
-      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 2);
-      await h.post(`/changes/${s.change.id}/undo`);
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 2, 'a preview changes nothing');
+      const m = await h.post(`/games/${orig}/merge`, { source_ids: [de] });
       assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 1);
+      await h.post(`/changes/${m.change.id}/undo`);
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 2);
     } finally { h.close(); }
   });
 });
@@ -646,5 +649,30 @@ describe('repair: libraries dated by the old rules are dated again once', () => 
       assert.equal(h.db.prepare("SELECT ROUND(SUM(minutes)) m FROM play_days WHERE entry_id = ? AND day BETWEEN '2026-11-05' AND '2026-11-13'").get(e.id).m, 871);
       assertInvariants(h, 'A-L1 repair');
     } finally { await h.close(); fs.rmSync(dir, { recursive: true, force: true }); clock.set(NOW); }
+  });
+});
+
+describe('repair: remasters the old title rules folded into their original', () => {
+  test('B3 repair: GTA III and its Definitive Edition, grouped by the old rules, are listed as "Different games?"; splitting makes two games, "Same game" hides the question', async () => {
+    const h = await fresh();
+    try {
+      const steam = account(h, 'steam');
+      await report(h, steam, [{ id: '12100', title: 'Grand Theft Auto III', playtime_minutes: 0 }, { id: '1546970', title: 'Grand Theft Auto III - The Definitive Edition', playtime_minutes: 3 * H }]);
+      // what the old rules did: one game
+      const orig = gameOf(h, 'Grand Theft Auto III');
+      h.db.prepare("UPDATE entries SET game_id = ? WHERE ext_id = '1546970'").run(orig);
+      h.db.prepare('DELETE FROM games WHERE id NOT IN (SELECT game_id FROM entries)').run();
+      const d = await h.get('/duplicates');
+      assert.deepEqual(d.different_games.map((x) => [x.game.id, x.copies.map((e) => e.title)]), [[orig, ['Grand Theft Auto III - The Definitive Edition']]]);
+      const de = d.different_games[0].copies[0].id;
+      const s = await h.post(`/entries/${de}/split`);
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 2);
+      assert.deepEqual((await h.get('/duplicates')).different_games, []);
+      await h.post(`/changes/${s.change.id}/undo`);
+      const again = await h.get('/duplicates');
+      assert.equal(again.different_games.length, 1);
+      await h.post('/duplicates/dismiss', { key: again.different_games[0].key });
+      assert.deepEqual((await h.get('/duplicates')).different_games, [], 'kept together: not asked again');
+    } finally { h.close(); }
   });
 });

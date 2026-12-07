@@ -290,5 +290,23 @@ describe('what an export must carry for a restore to be the same library', () =>
       assert.equal(fresh.db.prepare('SELECT COUNT(*) n FROM entries').get().n, 3);
     } finally { await fresh.close(); }
   });
+
+  test('a Steam row and a PC row of one game in one file stay two copies, the uncounted one staying uncounted', async () => {
+    // (found by seed 3: the PC row was taken for the Steam copy the same file had just made, so its hours
+    // landed on a copy you had set not to count)
+    const file = { games: [
+      { title: 'Celeste', platform: 'steam', playtime_minutes: 0, excluded: true },
+      { title: 'Celeste', platform: 'pc', playtime_minutes: 900 },
+    ] };
+    const fresh = await startApp();
+    try {
+      await fresh.post('/import', file);
+      assert.deepEqual(fresh.db.prepare("SELECT platform p, playtime_min m, excluded x FROM entries ORDER BY platform").all().map((r) => [r.p, r.m, r.x]), [['pc', 900, 0], ['steam', 0, 1]]);
+      assert.equal((await fresh.get('/stats/lifetime')).total_minutes, 900);
+      await fresh.post('/import', file);
+      assert.equal((await fresh.get('/stats/lifetime')).total_minutes, 900, 'imported again: the same two copies');
+      assert.equal(fresh.db.prepare('SELECT COUNT(*) n FROM entries').get().n, 2);
+    } finally { await fresh.close(); }
+  });
 });
 

@@ -273,21 +273,7 @@ const MIGRATIONS = [
   // 5: titles normalised again (trademark signs dropped, letters of every script kept), so
   //    existing games are found by the titles that now group with them, and imported copies by
   //    the ext_ids a re-import of the same file now gives them (import:<account>:<title>)
-  (db) => {
-    const upd = db.prepare('UPDATE games SET norm_title = ? WHERE id = ?');
-    for (const g of db.prepare('SELECT id, title, norm_title FROM games').all()) {
-      const norm = normalizeTitle(g.title);
-      if (norm !== g.norm_title) upd.run(norm, g.id);
-    }
-    const taken = db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
-    const updExt = db.prepare('UPDATE entries SET ext_id = ? WHERE id = ?');
-    for (const e of db.prepare("SELECT id, platform, ext_id, title FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%' ORDER BY id").all()) {
-      const acc = importedAccount(e.ext_id, e.title);
-      const ext = `import:${acc ? `${acc}:` : ''}${normalizeTitle(e.title)}`;
-      // two copies that now spell the same: the first keeps the key, the other its old one
-      if (ext !== e.ext_id && !taken.get(e.platform, ext)) updExt.run(ext, e.id);
-    }
-  },
+  (db) => renormalizeTitles(db),
   // 6: achievements / trophies of each entry, as the platform lists them (name, icon, rarity,
   //    gamerscore or trophy grade) with the player's unlock times. Kept apart from playtime: they
   //    never change sessions or totals, and the session an unlock belongs to is found by time when
@@ -480,7 +466,29 @@ const MIGRATIONS = [
     reverts INTEGER                -- an undo: the fix it took back
   );
   `,
+  // 20: titles normalised again: words that name a remaster or remake (Definitive, Anniversary,
+  //     Legendary) and an "X" are kept, so new copies of a remaster find the remaster, never the
+  //     original. Games already holding both stay as they are: the duplicates page lists them as
+  //     "Different games?" for you to split (nothing is split for you).
+  (db) => renormalizeTitles(db),
 ];
+
+/** Stored titles normalised by the current rules (games' norm_title, imported copies' ext_id). */
+function renormalizeTitles(db) {
+  const upd = db.prepare('UPDATE games SET norm_title = ? WHERE id = ?');
+  for (const g of db.prepare('SELECT id, title, norm_title FROM games').all()) {
+    const norm = normalizeTitle(g.title);
+    if (norm !== g.norm_title) upd.run(norm, g.id);
+  }
+  const taken = db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
+  const updExt = db.prepare('UPDATE entries SET ext_id = ? WHERE id = ?');
+  for (const e of db.prepare("SELECT id, platform, ext_id, title FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%' ORDER BY id").all()) {
+    const acc = importedAccount(e.ext_id, e.title);
+    const ext = `import:${acc ? `${acc}:` : ''}${normalizeTitle(e.title)}`;
+    // two copies that now spell the same: the first keeps the key, the other its old one
+    if (ext !== e.ext_id && !taken.get(e.platform, ext)) updExt.run(ext, e.id);
+  }
+}
 
 /** The schema version this build migrates a database to. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

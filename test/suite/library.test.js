@@ -1175,7 +1175,7 @@ describe('duplicates on an empty library', () => {
   after(() => t.close());
   test('nothing to suggest, nothing double counted, nothing cross-platform', async () => {
     const d = await t.dupes();
-    assert.deepEqual(d.counts, { suggestions: 0, double_counted: 0, cross_platform: 0 });
+    assert.deepEqual(d.counts, { suggestions: 0, double_counted: 0, cross_platform: 0, different_games: 0 });
     assert.deepEqual(d.suggestions, []);
     assert.deepEqual(d.double_counted, []);
     assert.deepEqual(d.cross_platform, []);

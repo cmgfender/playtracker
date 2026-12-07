@@ -62,6 +62,9 @@ export function sameGame(a, b) {
 import { memo } from './stats.js';
 import { familyOf } from './platforms.js';
 
+// words of a title that name a remaster or remake: a game of its own
+const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|reloaded|hd)\b/;
+
 const PLATFORM_NAMES = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
@@ -175,8 +178,30 @@ function compute(db, threshold, limit) {
     }
   }
   crossPlatform.sort((a, b) => b.platforms.length - a.platforms.length || a.game.title.localeCompare(b.game.title));
+
+  // "Different games?": copies grouped by the old title rules that the current ones keep apart - a
+  // remaster or remake beside its original (GTA III and its Definitive Edition), Mega Man X beside
+  // Mega Man 10. Never split for you: "It's a different game" on the copy does it, with a preview.
+  const differentGames = [];
+  for (const [gameId, list] of byGame) {
+    const groups = new Map();
+    for (const e of list) {
+      const k = normalizeTitle(e.title);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(e);
+    }
+    if (groups.size < 2) continue;
+    const keys = [...groups.keys()];
+    const apart = keys.filter((k) => keys.some((o) => o !== k && (REMASTER.test(k) !== REMASTER.test(o) || /(?:^| )x(?: |$)/.test(k) !== /(?:^| )x(?: |$)/.test(o))));
+    if (!apart.length) continue;
+    const key = `split:${gameId}:${apart.sort().join('|')}`;
+    if (dismissed.has(key)) continue;
+    const g = { id: gameId, title: list[0].game_title, cover_url: list[0].cover_url };
+    differentGames.push({ key, game: g, reason: 'Grouped by an older title rule: a remaster, remake or another game in the series may be a game of its own', copies: apart.flatMap((k) => groups.get(k)).filter((e) => REMASTER.test(normalizeTitle(e.title)) || /(?:^| )x(?: |$)/.test(normalizeTitle(e.title))).map(slimEntry) });
+  }
   return {
-    counts: { suggestions: suggestions.length, double_counted: doubleCounted.length, cross_platform: crossPlatform.length },
+    counts: { suggestions: suggestions.length, double_counted: doubleCounted.length, cross_platform: crossPlatform.length, different_games: differentGames.length },
+    different_games: differentGames.slice(0, limit),
     // pairs set aside with Ignore / Not the same that would still be listed (DELETE /duplicates/dismissed brings them back)
     ignored: { suggestions: ignoredMerges, double_counted: ignored },
     suggestions: suggestions.slice(0, limit),

@@ -125,6 +125,7 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
     }
   };
   const indexed = () => { if (!index) build(); return index; };
+  const usedHere = new Set(); // entries this file already filled: another row is another copy, never the same one
   const wholeGame = new Set(); // titles whose platform-less row stands for every synced copy together
   const syncedFor = (platform, acc, norm, minutes) => {
     if (!synced) build();
@@ -288,7 +289,7 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
       // (the copy an earlier file made of this title on this platform family: "Xbox One" then
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
-        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform)) ?? null);
+        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && !usedHere.has(e.id)) ?? null);
       const same = entry ? null : indexed().get(`${platform}|${acc}|${norm}`);
       const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
@@ -348,9 +349,11 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
       if (!entry && same) entry = st.getEntry.get(same.id);
       const details = fillGame(gameId, row);
       const existed = !!entry;
+      if (entry) usedHere.add(entry.id);
       if (!entry) {
         const r = st.insEntry.run(gameId, platform, extId, title, lastPlayed, now, now);
         entry = st.getEntry.get(r.lastInsertRowid);
+        usedHere.add(entry.id);
         index.set(`${platform}|${acc}|${norm}`, { id: entry.id, game_id: gameId, account_id: null });
         res.entries_created++;
         // your exclusions only apply to entries the file creates; existing ones keep yours

@@ -11,9 +11,15 @@ const PLATFORM_TAGS = [
   /\bplaystation\s*(?:4|5)\s*(?:edition|version)?\b/g,
 ];
 
-const EDITION_SUFFIX = /[\s:–—-]+(?:the\s+)?(?:game of the year|goty|deluxe|digital deluxe|standard|complete|ultimate|gold|premium|definitive|enhanced|anniversary|legendary|special|collector'?s|director'?s cut|launch|day one|cross-gen|bundle)(?:\s+(?:edition|version|bundle|cut))?\s*$/;
+// Words of a store listing, not of the game: dropped so editions of one game group. Words that
+// usually name a game of their own - a remaster or remake (Definitive, Anniversary, Legendary,
+// Remastered) - are never dropped: IGDB lists those as games of their own (an Enhanced Edition is
+// the same game, patched: it groups). Words that
+// can be part of a name ("Pokémon Gold", "Ultimate", "Special") only go with "edition"/"version".
+const EDITION_SUFFIX = /[\s:–—-]+(?:the\s+)?(?:(?:game of the year|goty|deluxe|digital deluxe|director'?s cut|day one|cross-gen)(?:\s+(?:edition|version|bundle|cut))?|(?:standard|complete|ultimate|gold|premium|special|enhanced|collector'?s|launch|bundle)\s+(?:edition|version|bundle))\s*$/;
 
-const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 };
+// (not "x": "Mega Man X" is not "Mega Man 10" - an X in a title is a letter more often than a ten)
+const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9 };
 // past ten a roman numeral is only read when two titles are compared (never rewritten: stored titles keep their form)
 const ROMAN_HIGH = { xi: 11, xii: 12, xiii: 13, xiv: 14, xv: 15, xvi: 16, xvii: 17, xviii: 18, xix: 19, xx: 20 };
 const ROMAN_HIGH_RE = /(?<![\p{L}\p{N}\p{M}])(?:xi|xii|xiii|xiv|xv|xvi|xvii|xviii|xix|xx)(?![\p{L}\p{N}\p{M}])/gu;
@@ -42,7 +48,7 @@ export function normalizeTitle(title) {
     .trim()
     .normalize('NFC');
   // Arabic/roman numeral equivalence for common sequels (whole words only, in any script)
-  t = t.replace(/(?<![\p{L}\p{N}\p{M}])(?:ii|iii|iv|v|vi|vii|viii|ix|x)(?![\p{L}\p{N}\p{M}])/gu, (m) => String(ROMAN[m]));
+  t = t.replace(/(?<![\p{L}\p{N}\p{M}])(?:ii|iii|iv|v|vi|vii|viii|ix)(?![\p{L}\p{N}\p{M}])/gu, (m) => String(ROMAN[m]));
   return t || String(title || '').toLowerCase().trim();
 }
 
