@@ -533,3 +533,63 @@ describe('real-library shapes', () => {
     } finally { h.close(); }
   });
 });
+
+// =====================================================================
+// Titles that arrive later as history only (Xbox's 1,000-title cap; 360 games read from achievements:
+// playtime 0, last played = the last unlock, meta.beyond_cap). From the "Fix mismatched achievement
+// data" work: these copies prove you played, but carry no hours.
+// =====================================================================
+describe('history-only arrivals', () => {
+  test('S16 a 0h history-only Xbox copy arriving after an imported 360 copy never wipes the imported hours (see A-S8)', { todo: 'step 3' }, async () => {
+    const h = await fresh();
+    try {
+      await h.post('/import', { games: [{ title: 'Grand Theft Auto IV', platform: 'xbox', playtime_minutes: 40 * H, last_played: iso(local(2008, 8, 1)) }] });
+      const xbox = account(h, 'xbox');
+      await report(h, xbox, [{ id: 'gta4-360', title: 'Grand Theft Auto IV', playtime_minutes: 0, last_played_at: local(2008, 7, 30, 21) }]);
+      assert.equal(counted(await game(h, gameOf(h, 'Grand Theft Auto IV'))), 40 * H);
+    } finally { h.close(); }
+  });
+
+  test('S17 a typed 360 playthrough and a 0h history-only 360 copy are one play: the typed hours stand, its unlocks date-check them, nothing is asked', { todo: 'step 3' }, async () => {
+    const h = await fresh();
+    try {
+      const g0 = await h.post('/games', { title: 'Grand Theft Auto IV', merge: false });
+      const t = await playthrough(h, g0.id, { platform: 'x360', first_played_at: iso(local(2008, 4, 29, 12)), last_played_at: iso(local(2008, 8, 1, 20)), minutes: 40 * H });
+      const facts = typedFacts(h, t.body.playthrough_id);
+      const xbox = account(h, 'xbox');
+      await report(h, xbox, [{ id: 'gta4-360', title: 'Grand Theft Auto IV', playtime_minutes: 0, last_played_at: local(2008, 7, 30, 21) }]);
+      const id = gameOf(h, 'Grand Theft Auto IV');
+      assert.equal(counted(await game(h, id)), 40 * H, 'a copy with no hours adds none');
+      assert.equal((await samePlay(h)).items.length, 0, 'no hours on the platform side: nothing to ask');
+      assert.deepEqual(typedFacts(h, t.body.playthrough_id), facts, 'I3');
+    } finally { h.close(); }
+  });
+
+  test('S18 a history-only 360 copy with no typed play shows as played, dated by its last unlock, adding no hours', { todo: 'step 5' }, async () => {
+    const h = await fresh();
+    try {
+      const xbox = account(h, 'xbox');
+      await report(h, xbox, [{ id: 'gta4-360', title: 'Grand Theft Auto IV', playtime_minutes: 0, last_played_at: local(2008, 7, 30, 21) }]);
+      h.db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.beyond_cap', json('true'))").run();
+      const g = await game(h, gameOf(h, 'Grand Theft Auto IV'));
+      assert.equal(counted(g), 0);
+      assert.ok(g.played === true || g.entries[0].played_on === 'Xbox 360' || g.entries[0].kind === 'synced', 'counts as played (games played, decades) without hours');
+      const r = await playthrough(h, g.id, { platform: 'x360', first_played_at: iso(local(2008, 4, 29, 12)), last_played_at: iso(local(2008, 8, 1, 20)), minutes: 40 * H });
+      assert.equal(r.status, 200, 'you can still add the hours the platform never reported: no 409, the copy has none');
+    } finally { h.close(); }
+  });
+
+  test('S19 a short 360 title ("GTA V") joins "Grand Theft Auto V" by IGDB id, not by title', { todo: 'step 4' }, async () => {
+    const h = await fresh();
+    try {
+      const xbox = account(h, 'xbox');
+      await report(h, xbox, [{ id: 'gta5-one', title: 'Grand Theft Auto V (Xbox One)', playtime_minutes: 50 * H }]);
+      await report(h, xbox, [{ id: 'gta5-360', title: 'GTA V', playtime_minutes: 0, last_played_at: local(2013, 10, 1) }]);
+      const one = gameOf(h, 'Grand Theft Auto V (Xbox One)') ?? gameOf(h, 'Grand Theft Auto V');
+      for (const e of h.db.prepare('SELECT game_id FROM entries').all()) h.db.prepare('INSERT OR REPLACE INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, 1020, \'title\', 0, 1, 0)').run(e.game_id);
+      await h.post('/igdb/regroup', {});
+      assert.equal(h.db.prepare('SELECT COUNT(DISTINCT game_id) n FROM entries').get().n, 1, 'one game: same IGDB id');
+      void one;
+    } finally { h.close(); }
+  });
+});
