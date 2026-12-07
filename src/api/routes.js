@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { pipeline } from 'node:stream';
 import os from 'node:os';
@@ -1322,8 +1323,54 @@ export function registerRoutes(r, app) {
       + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>, meta.assumed says how it was worked out) and history of basis "assumed".',
   });
 
-  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens' });
-  r.post('/api/v1/tokens', (c) => auth.createToken(c.body.name), { summary: 'Create an API token (shown once)', body: '{ name }' });
+  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read, created_at, last_used_at }]' });
+  r.post('/api/v1/tokens', (c) => auth.createToken(c.body.name, c.body.scope || 'full'), {
+    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard)', body: '{ name, scope?: full|read }', returns: '{ id, token, scope }',
+  });
+
+  // ---------- pairing a TV ----------
+  // A device with no keyboard (Vestigo on Apple TV) asks for a code, shows it, and polls; someone
+  // signed in to the web app types the code in Settings, which gives the device a read-only token.
+  // Pending pairings live in memory only, for ten minutes.
+  const PAIR_TTL = 10 * 60_000;
+  const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
+  const pairings = new Map(); // secret id -> { code, name, created, token }
+  const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL) pairings.delete(k); };
+  r.post('/api/v1/pair', (c) => {
+    prunePairings();
+    if (pairings.size >= 20) throw new HttpError(429, 'Too many devices are waiting to pair. Try again in a few minutes.');
+    const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
+    let code;
+    do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
+    while ([...pairings.values()].some((p) => p.code === code));
+    const id = crypto.randomBytes(24).toString('base64url');
+    pairings.set(id, { code, name, created: Date.now(), token: null });
+    return { id, code, expires_in: PAIR_TTL / 1000, poll_seconds: 2 };
+  }, {
+    summary: 'Start pairing a device (a TV): returns a code to show, and a secret id to poll GET /pair/{id} with until someone enters the code in Settings',
+    tag: 'auth', public: true, body: '{ name? (shown in the token list, e.g. "Living room Apple TV") }', returns: '{ id (secret), code (6 letters), expires_in (seconds), poll_seconds }',
+  });
+  r.get('/api/v1/pair/:id', (c) => {
+    prunePairings();
+    const p = pairings.get(c.params.id);
+    if (!p) throw new HttpError(404, 'This pairing code has expired. Start again for a new one.');
+    if (!p.token) return { status: 'pending', code: p.code };
+    pairings.delete(c.params.id); // the token is handed over once
+    return { status: 'paired', token: p.token, scope: 'read' };
+  }, {
+    summary: 'Poll a pairing: pending until the code is entered, then the read-only token, once', tag: 'auth', public: true,
+    returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or already handed over',
+  });
+  r.post('/api/v1/pair/approve', (c) => {
+    if (c.auth.via === 'token') throw new HttpError(403, 'Enter the code in Vestigo\'s Settings, signed in');
+    prunePairings();
+    const code = String(c.body.code || '').toUpperCase().replace(/[^A-Z]/g, '');
+    const p = [...pairings.values()].find((x) => x.code === code && !x.token);
+    if (!p) throw new HttpError(404, 'No device is showing that code. Check the code, or start pairing again on the device.');
+    const t = auth.createToken(p.name, 'read');
+    p.token = t.token;
+    return { ok: true, name: p.name, token_id: t.id };
+  }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code }', returns: '{ ok, name, token_id }' });
   r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(toInt(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
 
   // ---------- import / export / backup ----------
@@ -1682,6 +1729,38 @@ export function registerRoutes(r, app) {
     summary: 'Diagnostics: versions, storage, per-account health, API usage & rate limits, recent console output',
     returns: 'accounts[].achievements (Steam, Xbox, PlayStation; null elsewhere): { titles (played titles), done, pending (not read yet), pending_with_history (of those, read by the history enrichment; the rest by the one-time back-fill), '
       + 'refresh_due (played since last read: read after the next sync), achievements, unlocked, last_read_at, version }',
+  });
+
+  r.get('/api/v1/showcase', () => {
+    const weekStartsOn = settings.get('week_starts_on');
+    const year = new Date().getFullYear();
+    const estimates = estimatesParam({}, settings);
+    // like the dashboard: today and this week are tracked play only; the year and the heatmap
+    // follow the estimates setting
+    const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
+    const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
+    const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
+    const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const ms = milestones(db, { limit: 5 });
+    return {
+      generated_at: Date.now(), year,
+      lifetime: lifetime(db),
+      today: { total_minutes: today.total_minutes, sessions: today.sessions, games_played: today.games_played },
+      week, year_stats: thisYear,
+      heatmap: heatmap(db, { year, estimates }),
+      playing_now: sync.nowPlaying(),
+      recent_games: recent,
+      achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
+      facts: facts(db, { weekStartsOn, limit: 6 }),
+      milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
+    };
+  }, {
+    summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
+      + 'achievements of the last 30 days, facts for today, recent and coming milestones',
+    tag: 'stats',
+    returns: '{ generated_at, year, lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played }, week (as /stats?range=week&group=day&estimates=exclude), '
+      + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
+      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) } }',
   });
 
   r.get('/api/v1/widget', () => {

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { unmemoized } from './services/stats.js';
 
 const SESSION_DAYS = 30;
+export const TOKEN_SCOPES = ['full', 'read'];
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 export function hashPassword(pw) {
@@ -76,10 +77,12 @@ export class Auth {
   }
 
   // tokens are looked up by the hash of the whole token, so pt_ tokens from PlayTracker keep working
-  createToken(name) {
+  // scope: 'full' (the whole API) or 'read' (reading stats only: server.js READ_ONLY_PATHS)
+  createToken(name, scope = 'full') {
+    if (!TOKEN_SCOPES.includes(scope)) throw Object.assign(new Error(`scope must be ${TOKEN_SCOPES.join(' or ')}`), { status: 400 });
     const token = `vg_${crypto.randomBytes(24).toString('base64url')}`;
-    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at) VALUES (?, ?, ?, ?)').run(String(name || 'API token').slice(0, 80), sha(token), token.slice(0, 7), Date.now());
-    return { id: Number(r.lastInsertRowid), token };
+    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'API token').slice(0, 80), sha(token), token.slice(0, 7), Date.now(), scope);
+    return { id: Number(r.lastInsertRowid), token, scope };
   }
 
   /** Returns { ok, via } for a request. */
@@ -87,11 +90,11 @@ export class Auth {
     const header = req.headers.authorization || '';
     const bearer = /^Bearer\s+(.+)$/i.exec(header)?.[1] || req.headers['x-api-key'] || url.searchParams.get('api_key');
     if (bearer) {
-      const row = this.db.prepare('SELECT id FROM api_tokens WHERE token_hash = ?').get(sha(String(bearer).trim()));
+      const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash = ?').get(sha(String(bearer).trim()));
       if (row) {
         // (a dashboard widget polling with a token must not void the cached stats on every call)
         unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
-        return { ok: true, via: 'token' };
+        return { ok: true, via: 'token', scope: row.scope || 'full' };
       }
       if (this.enabled()) return { ok: false, via: 'token' };
     }

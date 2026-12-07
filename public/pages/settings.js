@@ -197,8 +197,8 @@ export async function settings(view, stale) {
             <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
             <div><button class="btn">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
         </div>`}
-        ${onDevice ? '' : `<div class="card" id="tokens"><div class="card-h"><h2>API tokens</h2><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span> · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
+        ${onDevice ? '' : `<div class="card" id="tokens"><div class="card-h"><h2>API tokens</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
         </div>`}
       </div>
     </div>`;
@@ -385,18 +385,36 @@ export async function settings(view, stale) {
   });
   $('#tok-new')?.addEventListener('click', () => modal({
     title: 'New API token',
-    body: '<div class="field"><label>Name</label><input class="input" id="tok-name" placeholder="Home Assistant"></div><div id="tok-out"></div>',
+    body: '<div class="field"><label>Name</label><input class="input" id="tok-name" placeholder="Home Assistant"></div><div class="setting"><div><div class="t">Read only</div><div class="d">Stats and the library only: no settings, accounts or changes. Right for dashboards and TVs.</div></div><label class="switch"><input type="checkbox" id="tok-read" aria-label="Read only"><span></span></label></div><div id="tok-out"></div>',
     foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="tok-go">Create</button>',
     onMount(el) {
       el.querySelector('#tok-go').addEventListener('click', async (ev) => {
         try {
-          const r = await api('/tokens', { method: 'POST', body: { name: el.querySelector('#tok-name').value || 'API token' } });
+          const r = await api('/tokens', { method: 'POST', body: { name: el.querySelector('#tok-name').value || 'API token', scope: el.querySelector('#tok-read').checked ? 'read' : 'full' } });
           ev.target.remove();
           el.querySelector('#tok-out').innerHTML = `<p class="small muted">Copy it now — it won’t be shown again.</p><pre class="code" style="white-space:pre-wrap;word-break:break-all">${esc(r.token)}</pre><button class="btn sm" id="tok-copy">Copy</button>`;
           el.querySelector('#tok-copy').addEventListener('click', () => navigator.clipboard?.writeText(r.token).then(() => toast('Copied')));
           el.querySelector('[data-close]').addEventListener('click', () => rerender(), { once: true });
         } catch (e) { fail(e); }
       });
+    },
+  }));
+  $('#tok-pair')?.addEventListener('click', () => modal({
+    title: 'Pair a TV',
+    body: '<p class="small muted">Open Vestigo on the TV and choose this server. Type the six letters it shows. The TV gets a read-only token, listed here, that you can revoke at any time.</p><div class="field"><label for="pair-code">Code</label><input class="input mono" id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="KXMRTA"></div>',
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="pair-go">Pair</button>',
+    onMount(el) {
+      const go = async () => {
+        try {
+          const r = await api('/pair/approve', { method: 'POST', body: { code: el.querySelector('#pair-code').value } });
+          toast(`${r.name} is paired`);
+          el.querySelector('[data-close]').click();
+          rerender();
+        } catch (e) { fail(e); }
+      };
+      el.querySelector('#pair-go').addEventListener('click', go);
+      el.querySelector('#pair-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      el.querySelector('#pair-code').focus();
     },
   }));
   view.querySelector('[data-app-settings]')?.addEventListener('click', () => window.vestigoApp?.openSettings?.());
