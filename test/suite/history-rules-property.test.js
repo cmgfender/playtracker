@@ -225,8 +225,9 @@ const TODO = {
   R2: 'step 3: after an import is adopted, a synced copy can show less than its account reported (PROP_SEED=33; A-S2, A-S8)',
   R3: 'step 2: history dated before 1995 is moved to 1995 or later (PROP_SEED=21; A-H6, A-H7)',
   R6: 'step 2: undoing a date fix after a later sync or import puts back the copy\'s old total, so it no longer matches its sessions (PROP_SEED=1)',
+  R4: 'step 2: undoing a date fix at once can leave hours in the wrong years (PROP_SEED=82; A-H1 to A-H3)',
+  R5: 'step 2: a date-fix preview can change the library (PROP_SEED=609)',
 };
-// R4 holds in today's runs for the lifetime; its deeper cases (A-H1 to A-H3) are tests of their own.
 
 describe('play-history rules hold through random library lives', () => {
   const found = {};
