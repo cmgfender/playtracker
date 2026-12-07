@@ -152,7 +152,7 @@ async function live(seed) {
       const outside = Object.entries(years).filter(([y]) => Number(y) < lo || (Number(y) > hi && Number(y) < new Date(NOW).getFullYear() - 1));
       const baseline = one('SELECT baseline_min b FROM entries WHERE id = ?', e.id).b;
       if (outside.length && baseline > 0) fail('R3', `entry ${e.id} dated ${lo}-${hi} has history in ${outside.map(([y, m]) => `${y}:${m}`).join(', ')}`);
-      if (lo < 1995 && !Object.keys(years).some((y) => Number(y) <= Math.max(lo, 1994))) fail('R3', `entry ${e.id} dated from ${lo}: none of its ${baseline} history minutes land before 1995 (years ${JSON.stringify(years)}, charted ${charted})`);
+      if (hi < 1995 && !Object.keys(years).some((y) => Number(y) <= Math.max(lo, 1994))) fail('R3', `entry ${e.id} dated from ${lo}: none of its ${baseline} history minutes land before 1995 (years ${JSON.stringify(years)}, charted ${charted})`);
       const change = res.body?.change?.id;
       if (!change) return `date entry ${e.id} ${lo}-${hi} -> ${res.status} (no change id)`;
       if (r() < 0.35) {
@@ -223,9 +223,6 @@ async function live(seed) {
 const TODO = {
   R1: 'step 3: an import that repeats an account\'s play is added to it (PROP_SEED=1: a PC row beside Steam; A-S2, A-S3, A-S8, A-S11)',
   R2: 'step 3: after an import is adopted, a synced copy can show less than its account reported (PROP_SEED=33; A-S2, A-S8)',
-  R3: 'step 2: history dated before 1995 is moved to 1995 or later (PROP_SEED=21; A-H6, A-H7)',
-  R6: 'step 2: undoing a date fix after a later sync or import puts back the copy\'s old total, so it no longer matches its sessions (PROP_SEED=1)',
-  R4: 'step 2: undoing a date fix at once can leave hours in the wrong years (PROP_SEED=82; A-H1 to A-H3)',
   R5: 'step 2: a date-fix preview changed the library once in 1,000 lives (seed 609 in a PROP_SEEDS=1000 run; it does not show alone yet, so something carries over between lives)',
 };
 

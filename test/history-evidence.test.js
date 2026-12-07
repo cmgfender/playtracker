@@ -115,7 +115,7 @@ test('dates you set before 1995 date history there (a game played on its own con
 });
 
 test('migration 11 removes placeholder last played times; re-dating then dates nothing in 1970', () => {
-  assert.equal(INFER_VERSION, 7);
+  assert.equal(INFER_VERSION, 8);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-1970-'));
   const file = path.join(dir, 'lib.db');
   let db = openDb(file);

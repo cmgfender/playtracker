@@ -17,6 +17,9 @@
 process.env.TZ = 'America/New_York';
 
 import { test, describe, before, after } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { DAY, clock, guardNetwork, restoreNetwork, local, startApp, assertInvariants } from './helpers/sessions-stats-harness.js';
 
@@ -598,7 +601,7 @@ describe('history-only arrivals', () => {
 // Found on Charles's library by the platform audit
 // =====================================================================
 describe('your dates cap every estimate', () => {
-  test('A-L1 Nintendo "recent play" minutes never land after the end date you set (Ocarina, entry 1830)', { todo: 'step 2: inference.js recent block ignores hist.manual.end' }, async () => {
+  test('A-L1 Nintendo "recent play" minutes never land after the end date you set (Ocarina, entry 1830)', async () => {
     clock.set(Date.parse('2026-11-25T15:00:00Z'));
     const h = await startApp();
     try {
@@ -614,5 +617,34 @@ describe('your dates cap every estimate', () => {
       assert.equal(inside, 871, 'all 871 min inside Nov 5-13');
       assertInvariants(h, 'A-L1');
     } finally { h.close(); clock.set(NOW); }
+  });
+});
+
+describe('repair: libraries dated by the old rules are dated again once', () => {
+  test('A-L1 repair: Ocarina\'s recent play left after your end date by the old rules moves inside your dates when the server starts', async () => {
+    clock.set(Date.parse('2026-11-25T15:00:00Z'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-repair-'));
+    const dbFile = path.join(dir, 'vestigo.db');
+    let h = await startApp({ dbFile });
+    try {
+      const nin = account(h, 'nintendo');
+      await report(h, nin, [{ id: 'oot', title: 'The Legend of Zelda: Ocarina of Time', playtime_minutes: 871, last_played_at: Date.parse('2026-11-13T02:25:00Z'), recent_minutes: 119, recent_days: 7 }]);
+      const e = h.db.prepare('SELECT id FROM entries WHERE account_id = ?').get(nin);
+      await h.patch(`/entries/${e.id}/history`, { first_played_at: '2026-11-05T13:00:00Z', last_played_at: '2026-11-13T05:00:00Z' });
+      // what the old rules left: 119 min of "recent play" on Nov 19-25, dated by version 7
+      const s = h.db.prepare("SELECT id, minutes FROM sessions WHERE entry_id = ? AND source = 'inferred' AND kind = 'estimate' ORDER BY window_start DESC LIMIT 1").get(e.id);
+      h.db.prepare('UPDATE sessions SET minutes = minutes - 119 WHERE id = ?').run(s.id);
+      h.db.prepare("INSERT INTO sessions(entry_id, kind, minutes, window_start, window_end, confidence, note, source, created_at) VALUES (?, 'estimate', 119, ?, ?, 'medium', 'Recent play before tracking', 'inferred', ?)")
+        .run(e.id, Date.parse('2026-11-19T05:00:00Z'), Date.parse('2026-11-25T04:59:00Z'), clock.now);
+      h.db.prepare('UPDATE entries SET inferred_v = 7 WHERE id = ?').run(e.id);
+      await h.close();
+      h = await startApp({ dbFile });
+      // (what the scheduler runs as it starts: history dated by an older version is dated again)
+      await h.post('/history/reinfer');
+      const after = h.db.prepare("SELECT day FROM play_days WHERE entry_id = ? AND day > '2026-11-13' AND minutes > 0").all(e.id);
+      assert.deepEqual(after.map((x) => x.day), [], 'nothing after your end date once the server has started');
+      assert.equal(h.db.prepare("SELECT ROUND(SUM(minutes)) m FROM play_days WHERE entry_id = ? AND day BETWEEN '2026-11-05' AND '2026-11-13'").get(e.id).m, 871);
+      assertInvariants(h, 'A-L1 repair');
+    } finally { await h.close(); fs.rmSync(dir, { recursive: true, force: true }); clock.set(NOW); }
   });
 });
