@@ -46,10 +46,13 @@ export const DEFAULT_SETTINGS = {
   time_format: 'hm',          // 'hm' (1h 5m) | 'decimal' (1.1h)
   start_page: 'home',         // 'home' | 'library' | 'sessions' | 'stats'
   // home sections in order; a leading '-' hides one
-  dashboard_layout: 'kpis,live,facts,jump,suggest,recap,chart,top,recent,accounts,-heatmap,-backlog',
+  dashboard_layout: 'live,suggest,almost,week,facts,jump,recap,top,recent,-kpis,-chart,-accounts,-heatmap,-backlog',
 };
 
-export const DASHBOARD_SECTIONS = ['kpis', 'live', 'facts', 'jump', 'suggest', 'recap', 'chart', 'top', 'recent', 'accounts', 'heatmap', 'backlog'];
+export const DASHBOARD_SECTIONS = ['kpis', 'live', 'facts', 'jump', 'suggest', 'recap', 'chart', 'top', 'recent', 'accounts', 'heatmap', 'backlog', 'almost', 'week'];
+// Home's layout before Today, as saved before the Today sections existed (Customize saved without
+// changes): a layout that is still exactly it follows the new default
+const OLD_DEFAULT_LAYOUT = 'kpis,live,facts,jump,suggest,recap,chart,top,recent,accounts,-heatmap,-backlog';
 const ENUMS = {
   theme: ['dark', 'black', 'light', 'auto'],
   ui_density: ['comfortable', 'compact'],
@@ -77,6 +80,7 @@ export class Settings {
       for (const row of this.db.prepare('SELECT key, value FROM settings').all()) {
         try { out[row.key] = JSON.parse(row.value); } catch { out[row.key] = row.value; }
       }
+      if (out.dashboard_layout === OLD_DEFAULT_LAYOUT) out.dashboard_layout = DEFAULT_SETTINGS.dashboard_layout;
       this.cache = out;
     }
     return { ...this.cache };

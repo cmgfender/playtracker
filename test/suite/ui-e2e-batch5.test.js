@@ -375,6 +375,8 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
   });
 
   test('Home at 1400px: the This week mini chart does not overlap its sessions line or its value', async () => {
+    const was = (await S.ok('/settings')).dashboard_layout;
+    await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: 'kpis,live,suggest' } }); // the stat cards are off by default since Today
     const h = await visit(S, '/');
     try {
       const r = await h.page.evaluate(() => {
@@ -387,7 +389,7 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       });
       assert.deepEqual(r, { sub: false, value: false, label: false });
       clean(h);
-    } finally { await h.close(); }
+    } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: was } }); }
   });
 
   test('pages with the new parts fit 360 and 390px phones (no horizontal overflow), Insights with every section loaded', async () => {
