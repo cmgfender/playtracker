@@ -35,7 +35,7 @@ export const DEFAULT_SETTINGS = {
   backup_keep: 7,             // scheduled backups kept (1..90); the oldest beyond this are removed
 
   // UI (stored server-side so every device gets the same look)
-  theme: 'dark',              // 'dark' | 'black' (OLED) | 'light' | 'auto'
+  theme: 'auto',              // 'auto' (follows the device's light or dark mode) | 'dark' | 'black' (OLED) | 'light'
   accent: '#7656ff',          // Vestigo Violet; the UI reads a stored #7c5cff (the old default) as this
   default_library_sort: 'recent',
   ui_density: 'comfortable',  // 'comfortable' | 'compact'

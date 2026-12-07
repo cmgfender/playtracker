@@ -223,6 +223,8 @@ const P = {
   play: '<path d="M7 4.5v15l12-7.5z"/>',
   shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  // Customize: sliders (the gear is Settings)
+  sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
 };
 export function icon(name, cls = '') {
@@ -541,7 +543,7 @@ function shell() {
     <div class="offline-bar" id="offline-bar" role="status"></div>
     <main class="main" id="view" tabindex="-1"></main>
     <nav class="tabbar" aria-label="Tabs">
-      ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}${n.label}`)).join('')}
+      ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}<span>${n.label}</span>`)).join('')}
     </nav>
   </div>`;
 }
@@ -958,7 +960,7 @@ const ACTIONS = () => [
   { label: 'Log session', icon: 'clock', keys: 'N', run: () => logSessionModal() },
   { label: 'What should I play?', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Sync all', icon: 'sync', run: () => syncAll() },
-  { label: 'Customize home', icon: 'settings', run: () => layoutModal() },
+  { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
   { label: 'Connect an account', icon: 'plus', run: () => navigate('/accounts?add=1') },
   { label: 'Toggle theme', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
