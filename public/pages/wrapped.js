@@ -29,7 +29,7 @@ export async function wrapped(view, year, stale) {
   const L = rec?.longest_session || null;
   const busyDay = pc?.busiest_weekday;
   const tod = rec?.highlights?.find((h) => h.id === 'time_of_day');
-  const parts = [w.tracked_minutes && `${fmtHours(w.tracked_minutes)}h tracked`, w.estimated_minutes && `${fmtHours(w.estimated_minutes)}h estimated history`].filter(Boolean);
+  const parts = [w.tracked_minutes && `${fmtHours(w.tracked_minutes)}h tracked`, w.estimated_minutes && `${fmtHours(w.estimated_minutes)}h from before tracking`].filter(Boolean);
   const rarest = ach?.rarest?.[0];
   const head = `<div class="wr-top"><a href="/stats" data-link class="btn ghost sm" onclick="if(history.length>1){event.preventDefault();event.stopPropagation();history.back()}">${icon('back')}Back</a></div>
     <div class="wr-head">
@@ -42,7 +42,7 @@ export async function wrapped(view, year, stale) {
       </div>
     </div>`;
   if (!w.total_minutes) {
-    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No tracks in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn estimated history on to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Improve history</a>`)}</div></div>`;
+    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No tracks in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Before tracking" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Improve history</a>`)}</div></div>`;
     bindWrapped();
     return;
   }

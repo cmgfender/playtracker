@@ -210,6 +210,7 @@ const P = {
   // Insights: a trend over an axis (Stats is plain bars)
   insights: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
   book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 8h6"/>',
+  user: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.4a7 7 0 0 1 11.6 0"/>',
   trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3a3 3 0 0 1-3 4M7 5H4a3 3 0 0 0 3 4"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
@@ -438,6 +439,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- state / routing ----------
+// inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
+if (window.vestigoApp) document.documentElement.classList.add('in-app');
 export const state = { needLogin: false, authEnabled: false, settings: null, syncing: false, syncNames: [], view: null, offline: null, badges: {}, latestYear: new Date().getFullYear(), installPrompt: null };
 
 /**
@@ -445,14 +448,11 @@ export const state = { needLogin: false, authEnabled: false, settings: null, syn
  * is current for every year); `href` can follow the data. Insights joins the Track group.
  */
 const NAV = [
-  { path: '/', label: 'Home', icon: 'home', tab: true, group: 'Track' },
-  { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track' },
-  { path: '/sessions', label: 'Sessions', icon: 'sessions', tab: true, group: 'Track' },
-  { path: '/stats', label: 'Stats', icon: 'stats', tab: true, group: 'Track' },
-  { path: '/insights', label: 'Insights', icon: 'insights', group: 'Track' },
-  { path: '/wrapped', href: () => `/wrapped/${state.latestYear}`, label: 'Year in review', icon: 'trail', group: 'Track' },
-  { path: '/milestones', label: 'Milestones', icon: 'trophy', group: 'Track' },
-  { path: '/legends', label: 'Legends', icon: 'book', group: 'Track' },
+  { path: '/', label: 'Today', icon: 'home', tab: true, group: 'Track' },
+  { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track', match: /^\/(library|game\/)/ },
+  { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/milestones/ },
+  { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
+  { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
   { path: '/duplicates', label: 'Duplicates', icon: 'dupes', group: 'Tidy up', badge: 'dupes' },
   { path: '/history', label: 'Improve history', icon: 'history', group: 'Tidy up' },
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
@@ -477,11 +477,32 @@ function current() {
   return location.pathname.replace(/\/+$/, '') || '/';
 }
 
-const navActive = (p, path) => (path === '/' ? p === '/' : path === '/more' ? !NAV.filter((n) => n.tab).some((n) => navActive(p, n.path)) : p.startsWith(path) || (path === '/library' && p.startsWith('/game')) || (path === '/legends' && (p.startsWith('/legend/') || p.startsWith('/franchise'))));
+const navActive = (p, path) => {
+  if (path === '/') return p === '/';
+  if (path === '/more') return !NAV.some((n) => n.tab && navActive(p, n.path));
+  const n = NAV.find((x) => x.path === path);
+  return n?.match ? n.match.test(p) : p.startsWith(path);
+};
+
+/**
+ * The sections with pages of their own, and the bar of links above each of their pages: Activity
+ * (the charts and the session log) and You (the overview, Insights, Legends, the year); Trophies is a tab of its own.
+ */
+const SECTIONS = [
+  { label: 'Activity', match: /^\/(stats|sessions)$/, items: () => [['/stats', 'Charts', /^\/stats$/], ['/sessions', 'Sessions', /^\/sessions$/]] },
+  { label: 'You', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/, items: () => [['/you', 'Overview', /^\/you$/], ['/insights', 'Insights', /^\/insights$/],
+    ['/legends', 'Legends', /^\/(legends|legend\/|franchise)/], [`/wrapped/${state.latestYear || new Date().getFullYear()}`, 'Year in review', /^\/wrapped/]] },
+];
+/** The section bar for path `p`, or ''. */
+function sectionBar(p) {
+  const sec = SECTIONS.find((x) => x.match.test(p));
+  if (!sec) return '';
+  return `<nav class="subnav" aria-label="${sec.label}"><div class="chips">${sec.items().map(([href, label, re]) => `<a class="chip${re.test(p) ? ' on' : ''}" href="${href}" data-link${re.test(p) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></nav>`;
+}
 
 /** Move the highlight in the sidebar and tab bar (the shell stays: rebuilding it would drop focus and the leaving view). */
 function markNav(p) {
-  $$('.side-nav a, .tabbar a').forEach((a) => {
+  $$('.side-nav a, .tabbar a, .topbar .top-more').forEach((a) => {
     const on = navActive(p, a.dataset.nav);
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -514,12 +535,12 @@ function shell() {
       ${brand({ cls: 'grow' })}
       <button class="btn icon ghost" data-action="palette" aria-label="Search" title="Search">${icon('search')}</button>
       <button class="btn icon ghost" data-action="sync-all" aria-label="Sync all" title="Sync all">${icon('sync')}</button>
+      <a class="btn icon ghost top-more${navActive(p, '/more') ? ' active' : ''}" href="/more" data-link data-nav="/more" aria-label="Settings and more" title="Settings and more"${navActive(p, '/more') ? ' aria-current="page"' : ''}>${icon('settings')}<span class="pip hide" aria-hidden="true"></span></a>
     </header>
     <div class="offline-bar" id="offline-bar" role="status"></div>
     <main class="main" id="view" tabindex="-1"></main>
     <nav class="tabbar" aria-label="Tabs">
       ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}${n.label}`)).join('')}
-      ${link({ path: '/more', href: '/more' }, 'tab-more', `${icon('more')}<span>More</span><span class="pip hide" aria-hidden="true"></span>`)}
     </nav>
   </div>`;
 }
@@ -538,7 +559,7 @@ function syncShell() {
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
   dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Stats', insights: 'Insights', milestones: 'Milestones', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Improve history',
-  accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More',
+  accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
 const ROUTES = [
@@ -562,6 +583,7 @@ const ROUTES = [
   [/^\/system$/, 'system'],
   [/^\/history$/, 'history'],
   [/^\/more$/, 'more'],
+  [/^\/you$/, 'you'],
 ];
 
 // Route skeletons, shaped like the page they stand in for; aria-hidden, and #view is aria-busy meanwhile.
@@ -649,6 +671,7 @@ export async function route({ focus = false } = {}) {
     }, 150);
     try {
       await pages[name](view, ...m.slice(1), stale);
+      if (!stale()) { const bar = sectionBar(p); if (bar) view.insertAdjacentHTML('afterbegin', bar); }
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
       view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
@@ -866,13 +889,13 @@ export function applyBadges() {
   for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors]]) {
     for (const el of $$(sel)) { el.textContent = show(n); el.classList.toggle('hide', !n); }
   }
-  const more = $('.tabbar [data-nav="/more"]');
+  const more = $('.topbar .top-more');
   if (!more) return;
   const parts = [b.errors && plural(b.errors, 'error'), b.dupes && plural(b.dupes, 'duplicate')].filter(Boolean);
   const pip = more.querySelector('.pip');
   pip.classList.toggle('hide', !parts.length);
   pip.classList.toggle('bad', !!b.errors);
-  if (parts.length) more.setAttribute('aria-label', `More, ${parts.join(', ')}`); else more.removeAttribute('aria-label');
+  if (parts.length) more.setAttribute('aria-label', `Settings and more, ${parts.join(', ')}`); else more.setAttribute('aria-label', 'Settings and more');
 }
 
 async function refreshDupeBadge() {
@@ -942,6 +965,9 @@ const ACTIONS = () => [
 ];
 const PAGES = () => [
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group })),
+  // the pages inside Activity and You
+  ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'You'],
+    ['Legends', 'book', '/legends', 'You'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You']].map(([label, ic, href, sub]) => ({ label, icon: ic, href, sub })),
   ...SETTINGS_SECTIONS.map(([label, id]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup' })),
 ];
 /** Does every word of the query start a word of `text` (or appear in it)? */

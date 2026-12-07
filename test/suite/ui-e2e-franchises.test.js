@@ -78,7 +78,8 @@ describe('Vestigo web UI: legends and series', UI, () => {
       assert.equal((await page.locator('#view h1').innerText()).trim(), 'Legends');
       assert.match(await page.locator('.lg-career').innerText(), /across 2 games/);
       assert.deepEqual(await page.locator('.lg-sec h2').allInnerTexts(), ['Your eras', 'Series', 'Console generations', 'Trends', 'Makers']);
-      assert.equal(await page.locator('.side-nav a.active').innerText(), 'Legends');
+      assert.equal(await page.locator('.side-nav a.active').innerText(), 'You');
+      assert.equal(await page.locator('#view .subnav a[aria-current="page"]').innerText(), 'Legends');
       await page.locator('#lg-series .fr-card', { hasText: 'Halo' }).click();
       await page.waitForURL(/\/legend\/series\/halo$/);
       await waitView(page);
