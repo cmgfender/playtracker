@@ -613,6 +613,13 @@ function fixPanel(g) {
     `${fmtMin(e.playtime_min)} · ${e.excluded ? '<b class="fx-off">not counted</b>' : 'counted'}${copies.length > 1 ? '' : ' · the only copy'}`))
     .concat(g.entries.filter(isAssumed).map((e) => row(`assumed:${e.id}`, '<span class="src-ic basis-assumed"></span>',
       `${fmtMin(e.playtime_min)} assumed for ${esc(plat(e.platform).label)}`, `A guess from its achievements · ${e.excluded ? '<b class="fx-off">not counted</b>' : 'counted'}`)))]);
+  // a file and an account gave different hours for one copy: the most counts until you say
+  const same = g.entries.filter((x) => x.same_play);
+  if (same.length) {
+    groups.unshift(['Same play?', same.map((e) => row(`same:${e.id}`, icon('merge'),
+      `${esc(entryName(e))}: ${fmtMin(e.same_play.platform_min)}, your file: ${fmtMin(e.same_play.imported_min)}`,
+      `Counting ${fmtMin(e.playtime_min)}, the most either says, until you answer`, { warn: true }))]);
+  }
   // when the hours from before tracking were played
   const hist = g.entries.filter((x) => x.history && !isAssumed(x));
   if (hist.length) {
@@ -671,6 +678,20 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
       if (past) whenDialog(en.id, { entry: en, game: g, onDone: rerender }); else openFix(g, `hist:${en.id}`);
     });
     return m;
+  }
+  if (kind === 'same') {
+    const sp = en.same_play;
+    const call = (answer) => fixCall('/same-play', { body: { entry_id: en.id, answer } });
+    const acct = esc(entryName(en));
+    return fixSheet({
+      title: 'Same play, or two?',
+      lead: `${platDot(en.platform)}<b>${acct}</b> says <b>${fmtMin(sp.platform_min)}</b>. A file you imported${sp.from ? ` (${esc(plat(sp.from).label)})` : ''} says <b>${fmtMin(sp.imported_min)}</b>. Vestigo counts the most, ${fmtMin(Math.max(sp.platform_min, sp.imported_min))}, until you say which is true.`,
+      choices: [
+        { id: 'account', label: `Same play: ${acct} is right`, desc: `Count ${fmtMin(sp.platform_min)}. The file’s extra hours were a mistake or rounding.`, cta: `Count ${fmtMin(sp.platform_min)}`, request: call('account') },
+        { id: 'most', label: 'Same play: the file is right', desc: `Keep counting ${fmtMin(Math.max(sp.platform_min, sp.imported_min))}. The account missed some of it.`, cta: 'Keep the most', request: call('most') },
+        { id: 'separate', label: 'Two different plays', desc: `Count both: ${fmtMin(sp.platform_min)} here and ${fmtMin(sp.imported_min)} as a copy of its own (another console, another account).`, cta: 'Count both', request: call('separate') },
+      ],
+    });
   }
   if (kind === 'hist') {
     const h = en.history;

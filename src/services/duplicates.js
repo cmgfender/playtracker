@@ -60,6 +60,7 @@ export function sameGame(a, b) {
   return sim >= 0.93 ? sim : 0;
 }
 import { memo } from './stats.js';
+import { familyOf } from './platforms.js';
 
 const PLATFORM_NAMES = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
@@ -156,7 +157,8 @@ function compute(db, threshold, limit) {
         const near = Math.min(a.playtime_min, b.playtime_min) >= 60
           && Math.abs(a.playtime_min - b.playtime_min) <= Math.max(5, 0.02 * Math.max(a.playtime_min, b.playtime_min));
         let kind = null;
-        if (a.platform === b.platform && (imported(a) || imported(b))) kind = 'import';
+        // (by platform family: a Switch row beside the Nintendo account, a PS5 row beside PSN)
+        if (familyOf(a.platform) === familyOf(b.platform) && (imported(a) || imported(b))) kind = 'import';
         else if (near) kind = 'mirrored';
         if (!kind) continue;
         const where = a.platform === b.platform ? `on ${platformName(a.platform)}` : `on ${platformName(a.platform)} and ${platformName(b.platform)}`;

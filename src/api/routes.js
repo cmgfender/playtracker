@@ -419,6 +419,8 @@ export function registerRoutes(r, app) {
           playtime_min: e.playtime_min, last_played_at: e.last_played_at, first_played_at: e.first_played_at, play_count: e.play_count,
           first_seen_at: e.first_seen_at, last_synced_at: e.last_synced_at, excluded: !!e.excluded, meta: JSON.parse(e.meta || '{}'),
           missing_since: e.missing_since || null, group_key: e.group_key || null,
+          // a file and the account gave different hours: the most counts until you answer
+          same_play: h.same_play && !h.same_play.answered ? { imported_min: h.same_play.imported_min, platform_min: h.same_play.platform_min, from: h.same_play.from ?? null } : null,
           history: e.baseline_min > 0 ? {
             minutes: e.baseline_min,
             tracking_start: h.tracking_start || e.first_seen_at,
@@ -1624,6 +1626,52 @@ export function registerRoutes(r, app) {
       + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
   };
   HISTORY_DOC.query = FIX_Q; HISTORY_DOC.returns = `the game.${FIX_RET}`;
+  // ---------- "Same play?": a file and an account gave different hours for one copy ----------
+  const lastReported = (id) => db.prepare('SELECT playtime_min m FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC, id DESC LIMIT 1').get(id)?.m;
+  r.get('/api/v1/same-play', () => {
+    const rows = db.prepare(`SELECT e.*, a.name account_name, g.title game_title FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
+      WHERE json_extract(e.hist, '$.same_play') IS NOT NULL AND json_extract(e.hist, '$.same_play.answered') IS NULL ORDER BY g.title`).all();
+    return { items: rows.map((e) => {
+      const sp = JSON.parse(e.hist).same_play;
+      return { entry_id: e.id, game_id: e.game_id, title: e.game_title, platform: e.platform, account_name: e.account_name, from: sp.from ?? null,
+        imported_min: sp.imported_min, platform_min: Math.max(sp.platform_min, lastReported(e.id) ?? 0), counted_min: e.playtime_min, at: sp.at ?? null };
+    }) };
+  }, { summary: '"Same play?" questions: copies where a file and the account gave different hours (the most is counted until you answer)', returns: '{ items: [{ entry_id, game_id, title, platform, account_name, from, imported_min, platform_min, counted_min, at }] }' });
+
+  r.post('/api/v1/same-play', (c) => {
+    const id = toInt(c.body.entry_id);
+    const answer = String(c.body.answer || '');
+    if (!['most', 'account', 'separate'].includes(answer)) throw new HttpError(400, 'answer must be most, account or separate');
+    const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
+    if (!e) throw new HttpError(404, 'Entry not found');
+    const h = JSON.parse(e.hist || '{}');
+    if (!h.same_play) throw new HttpError(409, 'There is no "Same play?" question for this copy');
+    const account = Math.max(h.same_play.platform_min || 0, lastReported(id) ?? 0);
+    const label = answer === 'most' ? `Kept the most hours for ${entryLabel(e)} of ${gameTitle(e.game_id)}`
+      : answer === 'account' ? `Counted ${entryLabel(e)}'s own hours for ${gameTitle(e.game_id)}`
+        : `Counted the imported hours of ${gameTitle(e.game_id)} as play of their own`;
+    return fix(c, { kind: 'same_play', label, scope: { games: [e.game_id] } }, () => {
+      let made = null;
+      // (the account's own number: only hours above it are taken off, and only from the history)
+      const drop = answer === 'most' ? 0 : Math.max(0, Math.min(e.playtime_min - account, e.baseline_min));
+      if (drop > 0) db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = baseline_min - ? WHERE id = ?').run(drop, drop, id);
+      if (answer === 'separate') {
+        // the file's hours were other play: a copy of their own, beside the account's
+        const now = Date.now();
+        const plat = String(h.same_play.from || 'import').toLowerCase();
+        const ext = `import:${normalizeTitle(e.title)}${db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?').get(plat, `import:${normalizeTitle(e.title)}`) ? `:${now}` : ''}`;
+        made = Number(db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(e.game_id, plat, ext, e.title, h.same_play.imported_min, h.same_play.imported_min, now, now).lastInsertRowid);
+        db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.tracking_start', ?) WHERE id = ?").run(JSON.parse(e.hist || '{}').tracking_start || e.first_seen_at, made);
+      }
+      h.same_play = { ...h.same_play, answered: answer, answered_at: Date.now() };
+      const cur = JSON.parse(db.prepare('SELECT hist FROM entries WHERE id = ?').get(id).hist || '{}');
+      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...cur, same_play: h.same_play }), id);
+      reinferMany(db, [id, ...(made ? [made] : [])], { settings: settings.all() });
+      return { entry_id: id, answer, ...(made ? { new_entry_id: made } : {}) };
+    });
+  }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
+
   r.patch('/api/v1/entries/:id/history', (c) => {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);

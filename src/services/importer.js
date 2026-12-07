@@ -4,6 +4,7 @@ import { normalizeTitle, importedAccount } from './titles.js';
 import { toTime } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { mergeEvidence, reinferMany } from './inference.js';
+import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -80,6 +81,8 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
     game: db.prepare('SELECT status, rating, notes, favorite FROM games WHERE id = ?'),
     setGame: db.prepare('UPDATE games SET status = ?, rating = ?, notes = ?, favorite = ?, updated_at = ? WHERE id = ?'),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
+    findImported: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id'),
+    raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
     insEntry: db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, 0, ?, ?, ?)'),
     getEntry: db.prepare('SELECT * FROM entries WHERE id = ?'),
     // same key the export writes (start, else the window), so re-imports are recognised
@@ -115,23 +118,35 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
       const keys = [`${e.platform}|${e.acc || ''}|${norm}`];
       if (e.account_id == null && e.ext_id?.startsWith('import:')) keys.push(`${e.platform}|${importedAccount(e.ext_id, e.title)}|${norm}`);
       for (const k of keys) if (!index.has(k)) index.set(k, e);
-      if (e.account_id != null) for (const sk of [`${e.platform}|${norm}`, `*|${norm}`]) {
+      if (e.account_id != null) for (const sk of [`${familyOf(e.platform)}|${norm}`, `*|${norm}`]) {
         if (!synced.has(sk)) synced.set(sk, []);
         synced.get(sk).push(e);
       }
     }
   };
   const indexed = () => { if (!index) build(); return index; };
+  const wholeGame = new Set(); // titles whose platform-less row stands for every synced copy together
   const syncedFor = (platform, acc, norm, minutes) => {
     if (!synced) build();
-    // (a file's Switch games are the Nintendo account's)
-    const same = synced.get(`${platform === 'switch' ? 'nintendo' : platform}|${norm}`) || [];
-    if (same.length) return same.find((e) => acc && e.acc === acc) || same[0];
+    // by platform family: a file's Switch games are the Nintendo account's, its PS4 and PS5 games
+    // the PlayStation account's, its Xbox 360 games the Xbox account's
+    const same = synced.get(`${familyOf(platform)}|${norm}`) || [];
+    // a row that names an account none of yours is (Bob's PS5, beside your PSN account) is a copy
+    // of its own: Bob's account takes it when it is linked
+    if (same.length) return acc ? (same.find((e) => e.acc === acc) || (same.some((e) => e.acc) ? null : same[0])) : same[0];
     // no platform in the file: the one synced copy of this title, when the file's hours fit it
     // (more hours than the platform reports means a different copy, e.g. another console)
     if (GENERIC.has(platform)) {
       const any = synced.get(`*|${norm}`) || [];
       if (any.length === 1 && (!minutes || minutes <= any[0].playtime_min * 1.05 + 60)) return any[0];
+      // a row for the whole game (Yamtrack and other trackers add up every platform): when the
+      // copies your accounts track already hold its hours, it is them, never another copy
+      const counted = any.filter((e) => !e.excluded);
+      const sum = counted.reduce((a, e) => a + e.playtime_min, 0);
+      if (counted.length > 1 && (!minutes || minutes <= sum * 1.05 + 60)) {
+        wholeGame.add(norm);
+        return counted.reduce((a, e) => (e.playtime_min > a.playtime_min ? e : a));
+      }
     }
     return null;
   };
@@ -270,11 +285,24 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
       // 1) one of your synced accounts already tracks this game: the platform's total stands; the
       //    file only adds evidence (dates, details) and exact past sessions in place of estimates
       const extId = acc ? `import:${acc}:${norm}` : `import:${norm}`;
-      let entry = st.findEntry.get(platform, extId);
+      // (the copy an earlier file made of this title on this platform family: "Xbox One" then
+      // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
+      let entry = st.findEntry.get(platform, extId) ?? (GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
+        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform)) ?? null);
       const same = entry ? null : indexed().get(`${platform}|${acc}|${norm}`);
       const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
-        const se = st.getEntry.get(syncedEntry.id);
+        let se = st.getEntry.get(syncedEntry.id);
+        // the same play, counted once: the most either says (until you answer "Same play?"). The
+        // platform's total stands; hours the file has beyond it are history from before tracking
+        const surplus = wholeGame.has(norm) || !beyondRounding(Math.round(reported || 0), se.playtime_min) ? 0 : Math.round(reported) - se.playtime_min;
+        if (reported > 0 && !wholeGame.has(norm)) markSame(db, se.id, { importedMin: reported, platformMin: se.playtime_min, from: platform, at: now });
+        if (surplus > 0 && !se.excluded) {
+          st.raiseTotal.run(surplus, surplus, se.id);
+          toInfer.add(se.id);
+          res.raised_synced = (res.raised_synced || 0) + 1;
+          se = st.getEntry.get(se.id);
+        }
         const details = fillGame(se.game_id, row);
         const filled = fillEvidence(se.id, { ...evidenceOf(row), last_played_at: undefined });
         // exact sessions from before tracking began replace that much estimated history
@@ -389,7 +417,8 @@ export function importRows(db, rows, { settings, now = Date.now() } = {}) {
 }
 
 // platforms that say nothing about where a game was played; UNNAMED ones not even the device
-const GENERIC = new Set(['import', 'imported', 'pc', 'other', 'unknown', '']);
+// ('pc' is not generic: it is the Steam account's family, see platforms.js)
+const GENERIC = new Set(['import', 'imported', 'other', 'unknown', '']);
 const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 
 // columns added later go at the end, so whatever reads the export by position keeps working
