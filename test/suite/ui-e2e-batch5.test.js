@@ -427,7 +427,8 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
     const { page } = h;
     try {
       assert.equal(await page.title(), 'Insights · Vestigo');
-      assert.equal(await page.locator('.side .nav-link.active').innerText(), 'Insights');
+      assert.equal(await page.locator('.side .nav-link.active').innerText(), 'You');
+      assert.equal(await page.locator('#view .subnav a[aria-current="page"]').innerText(), 'Insights');
       await loadAllSections(page);
       const sec = (id) => page.locator(`#ins-${id}`);
       const n = async (id, sel) => sec(id).locator(sel).count();

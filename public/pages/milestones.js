@@ -38,7 +38,7 @@ function words(x) {
   return x.game_id && x.title ? t.replace(esc(x.title), () => `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : t;
 }
 
-const HOW = { estimated: 'from estimated history', unlock: 'an achievement unlock', platform: 'the platform’s first played date', tracked: '', undated: 'from history with no date' };
+const HOW = { estimated: 'from play before tracking', unlock: 'an achievement unlock', platform: 'the platform’s first played date', tracked: '', undated: 'from history with no date' };
 
 export function badge(x) {
   const c = CAT[x.category] || CAT.playtime;
@@ -82,7 +82,7 @@ export async function milestonesPage(view, stale) {
         <div class="chips" role="group" aria-label="Category"><button class="chip${st.cat ? '' : ' on'}" data-cat="" aria-pressed="${!st.cat}">All <span class="dim">${m.total}</span></button>${CATS.filter(([k]) => m.categories[k]).map(([k, l]) => `<button class="chip${st.cat === k ? ' on' : ''}" data-cat="${k}" aria-pressed="${st.cat === k}">${l} <span class="dim">${m.categories[k]}</span></button>`).join('')}</div>
         <div class="seg" aria-label="Show"><button data-every="0" class="${st.every ? '' : 'on'}">Highlights</button><button data-every="1" class="${st.every ? 'on' : ''}">Everything</button></div></div>
       ${coming.length ? `<div class="card" id="ms-next"><div class="card-h"><h2>Coming up</h2><span class="tiny muted">nearest first</span></div><div class="ms-next-grid">${coming.map(comingTile).join('')}</div></div>` : ''}
-      ${list.length ? [...years].map(([y, xs]) => `<section class="ms-year" data-year="${y}"><div class="ms-yh"><h2>${y === 'unknown' ? 'Date unknown' : y}</h2><span class="tiny muted">${plural(xs.length, 'milestone')}${y !== 'unknown' && xs.every((x) => x.basis === 'estimated') ? ' · estimated history' : ''}</span></div>
+      ${list.length ? [...years].map(([y, xs]) => `<section class="ms-year" data-year="${y}"><div class="ms-yh"><h2>${y === 'unknown' ? 'Date unknown' : y}</h2><span class="tiny muted">${plural(xs.length, 'milestone')}${y !== 'unknown' && xs.every((x) => x.basis === 'estimated') ? ' · before tracking' : ''}</span></div>
           <div class="ms-grid">${xs.map(badge).join('')}</div></section>`).join('')
         : `<div class="card"><p class="muted" style="margin:0">Nothing here yet${st.every ? '' : ': the highlights are the highest rungs of each kind, and Everything shows the rest'}.</p></div>`}
       <p class="tiny muted">Dated from tracked play, achievement unlocks and the platforms’ dates to the day; from estimated history to the month or the year it most likely was (shown hatched). Streaks, days and sessions count tracked play only.</p>`;

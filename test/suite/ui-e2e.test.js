@@ -106,10 +106,10 @@ describe('Vestigo web UI (no password)', UI, () => {
   // ------------------------------------------------------------------ every route renders
   // [path, highlighted nav entry, browser tab title]
   const ROUTES = () => [
-    ['/', 'Home', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
-    [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Sessions', 'Sessions · Vestigo'], ['/stats', 'Stats', 'Stats · Vestigo'], ['/insights', 'Insights', 'Insights · Vestigo'],
-    [`/wrapped/${YEAR}`, null, `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, null, `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Milestones', 'Milestones · Vestigo'], ['/legends', 'Legends', 'Legends · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Improve history', 'Improve history · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
+    ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
+    [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Stats · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
+    [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
+    ['/milestones', 'Trophies', 'Milestones · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Improve history', 'Improve history · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
   ];
@@ -135,9 +135,11 @@ describe('Vestigo web UI (no password)', UI, () => {
           if (!(active.length === 1 && active[0].startsWith(nav))) problems.push(`${path}: sidebar highlights ${JSON.stringify(active)}, expected ${nav}`);
         }
         if (viewport.width < 600) {
-          const expected = ['Home', 'Library', 'Sessions', 'Stats'].includes(nav) ? nav : 'More';
+          const expected = ['Today', 'Library', 'Trophies', 'Activity', 'You'].includes(nav) ? [nav] : [];
           const active = (await h.page.locator('.tabbar a.active').allInnerTexts()).map((x) => x.trim());
-          if (JSON.stringify(active) !== JSON.stringify([expected])) problems.push(`${path}: tab bar highlights ${JSON.stringify(active)}, expected ${expected}`);
+          if (JSON.stringify(active) !== JSON.stringify(expected)) problems.push(`${path}: tab bar highlights ${JSON.stringify(active)}, expected ${JSON.stringify(expected)}`);
+          const gear = await h.page.locator('.topbar .top-more.active').count();
+          if (gear !== (expected.length ? 0 : 1)) problems.push(`${path}: the settings gear is ${gear ? '' : 'not '}highlighted`);
         }
       }
       clean(h);
@@ -196,9 +198,15 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.deepEqual((await side.locator('.brand-word').innerText()).split('\n').map((x) => x.trim()), ['Vestigo', 'Media tracker']);
       assert.equal((await side.locator('.brand-mark').boundingBox()).width, 30, 'sidebar logo tile is 30px');
       assert.equal(await d.page.title(), 'Vestigo');
-      await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Sessions' }), 'Sessions');
-      assert.equal(new URL(d.page.url()).pathname, '/sessions');
-      assert.equal(await d.page.title(), 'Sessions · Vestigo', 'the tab title follows SPA navigation');
+      await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Activity' }), 'Stats');
+      assert.equal(new URL(d.page.url()).pathname, '/stats');
+      assert.equal(await d.page.title(), 'Stats · Vestigo', 'the tab title follows SPA navigation');
+      // Activity's section bar: Charts and Sessions, the page shown marked
+      assert.deepEqual(await d.page.locator('#view .subnav a').evaluateAll((as) => as.map((a) => [a.textContent.trim(), a.getAttribute('aria-current')])), [['Charts', 'page'], ['Sessions', null]]);
+      await spa(d, d.page.locator('#view .subnav a', { hasText: 'Sessions' }), 'Sessions');
+      assert.equal(await d.page.locator('.side .nav-link.active').innerText(), 'Activity', 'Sessions is part of Activity');
+      await d.page.goBack();
+      await waitH1(d.page, 'Stats');
       await d.page.goBack();
       await waitH1(d.page, HOME_H1);
       assert.equal(await d.page.title(), 'Vestigo', 'and back');
@@ -217,10 +225,10 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal((await top.locator('.brand-mark').boundingBox()).width, 26, 'top bar logo tile is 26px');
       await spa(p, p.page.locator('.tabbar a', { hasText: 'Library' }), 'Library');
       assert.equal(new URL(p.page.url()).pathname, '/library');
-      await spa(p, p.page.locator('.tabbar a', { hasText: 'More' }), 'More');
+      await spa(p, p.page.locator('.topbar .top-more'), 'More');
       const links = (await p.page.locator('#view .more-feature .ttl, #view .more-row .ttl').allInnerTexts()).map((x) => x.trim());
-      assert.deepEqual(links, ['Year in review', 'Insights', 'Milestones', 'Legends', 'Duplicates', 'Improve history', 'Accounts', 'Settings', 'System', 'API']);
-      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['track', 'tidy up', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
+      assert.deepEqual(links, ['Duplicates', 'Improve history', 'Accounts', 'Settings', 'System', 'API']);
+      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['tidy up', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
       await spa(p, p.page.locator('#view .item', { hasText: 'Accounts' }), 'Accounts');
       assert.equal(await p.page.title(), 'Accounts · Vestigo');
       await p.page.goBack();
@@ -993,7 +1001,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await l.page.goto(`${S.origin}/`);
       await waitH1(l.page, 'Library');
       assert.equal(new URL(l.page.url()).pathname, '/library', 'launching at / opens the start page');
-      await spa(l, l.page.locator('.side a.nav-link', { hasText: 'Home' }), HOME_H1);
+      await spa(l, l.page.locator('.side a.nav-link', { hasText: 'Today' }), HOME_H1);
       assert.equal(new URL(l.page.url()).pathname, '/', 'Home stays reachable after launch');
       assert.ok((await l.page.locator('#view .card-h h2').allInnerTexts()).includes('Up next'), 'the section enabled in Settings shows on Home');
       await l.page.goto(`${S.origin}/sessions`);
@@ -1184,8 +1192,6 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['era title (phone)', '#ins-what .era-t a', 4.5, false],
         ],
         more: [
-          ['More: featured card title', '#view .more-feature .ttl', 4.5, true],
-          ['More: featured card line', '#view .more-feature .sub', 4.5, true],
           ['More: group label', '#view .more-sec .nav-group', 4.5, false],
           ['More: row description', '#view .more-row .sub', 4.5, false],
         ],
@@ -1356,7 +1362,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(f.inSide && /side-search/.test(f.cls), `then the search (${JSON.stringify(f)})`);
       await page.keyboard.press('Tab');
       f = await focused();
-      assert.ok(f.inNav && f.text === 'Home' && f.current === 'page', `then the Main navigation, at the current page (${JSON.stringify(f)})`);
+      assert.ok(f.inNav && f.text === 'Today' && f.current === 'page', `then the Main navigation, at the current page (${JSON.stringify(f)})`);
       assert.equal(await page.locator('nav[aria-label="Main"] [aria-current="page"]').count(), 1);
       clean(h);
     } finally { await h.close(); }
@@ -1514,16 +1520,16 @@ describe('Vestigo web UI (no password)', UI, () => {
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
       const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 14);
-      assert.equal(new Set(side.map((x) => x[0])).size, 14, 'fourteen distinct sidebar icons');
+      assert.equal(side.length, 11);
+      assert.equal(new Set(side.map((x) => x[0])).size, 11, 'eleven distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
     const p = await visit('/more', { viewport: PHONE });
     try {
       const more = await p.page.locator('#view .mi svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width'), e.getBoundingClientRect().width]));
-      assert.equal(more.length, 10);
-      assert.equal(new Set(more.map((x) => x[0])).size, 10, 'ten distinct icons');
+      assert.equal(more.length, 6);
+      assert.equal(new Set(more.map((x) => x[0])).size, 6, 'six distinct icons');
       assert.ok(more.every((x) => x[1] === '2' && x[2] === 18), 'stroke 2 at 18px (.ic-18)');
       clean(p);
     } finally { await p.close(); }
@@ -1625,8 +1631,8 @@ describe('Vestigo web UI (no password)', UI, () => {
       await page.setViewportSize(DESKTOP);
       await waitUntil(async () => { const f = await fit(); return fitted(f) && f[0][0] === wide[0][0]; }, { message: 'and back' });
       // around the app a few times: only the charts on screen are kept
-      for (let i = 0; i < 3; i++) for (const nav of ['Home', 'Stats', 'Sessions', 'Library']) await spa(h, page.locator('.side a.nav-link', { hasText: nav }));
-      await spa(h, page.locator('.side a.nav-link', { hasText: 'Stats' }));
+      for (let i = 0; i < 3; i++) for (const nav of ['Today', 'Activity', 'Library']) await spa(h, page.locator('.side a.nav-link', { hasText: nav }));
+      await spa(h, page.locator('.side a.nav-link', { hasText: 'Activity' }));
       const [live, onPage] = await page.evaluate(async () => [(await import('/charts.js')).liveCharts(), document.querySelectorAll('[data-chart]').length]);
       assert.ok(onPage >= 3, `Stats shows its charts (${onPage})`);
       assert.equal(live, onPage, 'no chart is kept after its page is gone');
@@ -2314,7 +2320,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await page.keyboard.press('Enter');
       await waitH1(page, 'Library');
       assert.equal(await activeH1(page), 'Library', 'focus moved to the new page\'s heading, not <body>');
-      await page.locator('.side a.nav-link', { hasText: 'Stats' }).focus();
+      await page.locator('.side a.nav-link', { hasText: 'Activity' }).focus();
       await page.keyboard.press('Enter');
       await waitH1(page, 'Stats');
       assert.equal(await activeH1(page), 'Stats');
@@ -2330,8 +2336,8 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       assert.equal(await page.locator('#sync-all-btn').getAttribute('aria-busy'), 'true');
       assert.equal((await page.locator('#sync-all-btn').innerText()).trim(), 'Syncing Switch…', 'the button names what is syncing');
       const t0 = await page.evaluate(() => { const svg = document.querySelector('#sync-all-btn svg'); window.__spin = svg.getAnimations()[0]; window.__svg = svg; return window.__spin.currentTime; });
-      await spa(h, page.locator('.side a.nav-link', { hasText: 'Sessions' }), 'Sessions');
-      await spa(h, page.locator('.side a.nav-link', { hasText: 'Home' }), HOME_H1);
+      await spa(h, page.locator('.side a.nav-link', { hasText: 'Activity' }), 'Stats');
+      await spa(h, page.locator('.side a.nav-link', { hasText: 'Today' }), HOME_H1);
       const spin = await page.evaluate(() => { const svg = document.querySelector('#sync-all-btn svg'); const a = svg.getAnimations()[0]; return { same: svg === window.__svg && a === window.__spin, state: a?.playState, t: a?.currentTime }; });
       assert.ok(spin.same && spin.state === 'running' && spin.t > t0, `the spinner kept turning (${JSON.stringify(spin)}, started at ${t0})`);
       // (Home's Accounts card, with its "Sync now", is off by default since Today)
@@ -2343,7 +2349,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('4.2 grouped navigation: Track (with Year in review), Tidy up, Setup, Advanced; the phone More tab shows a dot named with the counts, and More counts them per row', async () => {
+  test('4.2 grouped navigation: Track (Today, Library, Trophies, Activity, You), Tidy up, Setup, Advanced; Year in review in You; the phone settings gear shows a dot named with the counts, and More counts them per row', async () => {
     const extra = await S.ok('/games', { method: 'POST', body: { title: 'Hollow Knight Voidheart Edition', merge: false } });
     const log = S.db.prepare('INSERT INTO logs(time, level, source, message) VALUES (?, ?, ?, ?)').run(Date.now(), 'error', 'sync', 'e2e: Steam said no').lastInsertRowid;
     try {
@@ -2359,32 +2365,32 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
           return [g.getAttribute('role'), label?.textContent.trim(), [...g.querySelectorAll('a.nav-link')].map((a) => [...a.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim())];
         }));
         assert.deepEqual(groups, [
-          ['group', 'Track', ['Home', 'Library', 'Sessions', 'Stats', 'Insights', 'Year in review', 'Milestones', 'Legends']],
+          ['group', 'Track', ['Today', 'Library', 'Trophies', 'Activity', 'You']],
           ['group', 'Tidy up', ['Duplicates', 'Improve history']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);
         await waitUntil(async () => (await d.page.locator('#dupe-badge').textContent()) === String(dupes) && (await d.page.locator('#err-badge').textContent()) === String(errors), { message: 'sidebar badges' });
-        await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Year in review' }), `Your ${YEAR} trail`);
+        await spa(d, d.page.locator('.side a.nav-link', { hasText: 'You' }), 'You');
+        await spa(d, d.page.locator('#view .subnav a', { hasText: 'Year in review' }), `Your ${YEAR} trail`);
         assert.equal(new URL(d.page.url()).pathname, `/wrapped/${YEAR}`, 'Year in review opens the latest year');
-        assert.deepEqual((await d.page.locator('.side .nav-link.active').allTextContents()).map((x) => x.trim()), ['Year in review']);
+        assert.deepEqual((await d.page.locator('.side .nav-link.active').allTextContents()).map((x) => x.trim()), ['You']);
         clean(d);
       } finally { await d.close(); }
 
       const p = await visit('/', { viewport: PHONE });
       try {
-        const tab = p.page.locator('.tabbar [data-nav="/more"]');
+        const tab = p.page.locator('.topbar .top-more');
         await tab.locator('.pip:not(.hide)').waitFor();
         assert.ok(await tab.locator('.pip').evaluate((e) => e.classList.contains('bad')), 'errors make the dot the error colour');
-        assert.equal(await tab.getAttribute('aria-label'), `More, ${errors} error${errors === 1 ? '' : 's'}, ${dupes} duplicate${dupes === 1 ? '' : 's'}`, 'the tab says what the dot means');
-        assert.equal((await tab.innerText()).trim(), 'More');
+        assert.equal(await tab.getAttribute('aria-label'), `Settings and more, ${errors} error${errors === 1 ? '' : 's'}, ${dupes} duplicate${dupes === 1 ? '' : 's'}`, 'the tab says what the dot means');
+        assert.deepEqual((await p.page.locator('.tabbar a').allInnerTexts()).map((x) => x.trim()), ['Today', 'Library', 'Trophies', 'Activity', 'You'], 'five tabs, none of them a catch-all');
         await spa(p, tab, 'More');
         const row = (t) => p.page.locator('#view .more-row', { hasText: t });
         await waitUntil(async () => (await row('Duplicates').locator('[data-count="dupes"]').textContent()) === String(dupes), { message: 'More counts duplicates' });
         assert.equal(await row('System').locator('[data-count="errors"]').textContent(), String(errors));
         assert.match(await row('Accounts').innerText(), new RegExp(`${accounts} accounts?`));
         assert.equal(await row('Settings').locator('.badge').count(), 0, 'rows without anything to count show no number');
-        assert.equal(await p.page.locator('#view .more-feature').getAttribute('href'), `/wrapped/${YEAR}`, 'Year in review is the featured card on top');
         clean(p);
       } finally { await p.close(); }
     } finally {
@@ -2893,7 +2899,7 @@ describe('Offline: service worker cache and banner', UI, () => {
       assert.equal(await page.locator('#view h1').innerText(), shown, 'Home shows its last data');
       assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Retry$/);
       assert.equal(await page.locator('#offline-bar').getAttribute('role'), 'status');
-      await page.locator('.side a.nav-link', { hasText: 'Sessions' }).click();
+      await page.locator('.side a.nav-link', { hasText: 'Duplicates' }).click();
       await waitView(page);
       assert.match(await page.locator('#view').innerText(), /You’re offline/, 'a page never cached says so instead of failing');
       assert.deepEqual(h.rec.pageErrors, []);
@@ -3144,7 +3150,7 @@ describe('Vestigo web UI with a password', UI, () => {
       assert.ok(o.doc <= PHONE.width + 1, `login screen fits the phone (${o.doc}px)`);
       await login(p.page, PW);
       await waitH1(p.page, HOME_H1);
-      await p.page.locator('.tabbar a', { hasText: 'More' }).click();
+      await p.page.locator('.topbar .top-more').click();
       await waitH1(p.page, 'More');
       await p.page.locator('#view [data-action="logout"]').click();
       await loginForm(p.page).waitFor();
