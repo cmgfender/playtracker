@@ -133,6 +133,16 @@ export function unwrap(d) {
   return d && typeof d === 'object' && !Array.isArray(d) && 'content' in d && ('code' in d || Object.keys(d).length <= 2) ? d.content : d;
 }
 
+/** A title's wide key art and logo when Xbox sends its images, for the Apple TV's backdrops: { hero?, logo? }. */
+function xboxArt(images) {
+  if (!Array.isArray(images)) return {};
+  const of = (...types) => types.map((t) => images.find((i) => String(i?.type || '').toLowerCase() === t.toLowerCase() && typeof i.url === 'string')?.url).find(Boolean);
+  const fix = (u) => u && u.replace(/^http:\/\//, 'https://');
+  const hero = fix(of('SuperHeroArt', 'TitledHeroArt', 'BrandedKeyArt', 'Screenshot'));
+  const logo = fix(of('Logo'));
+  return { ...(hero ? { hero } : {}), ...(logo ? { logo } : {}) };
+}
+
 /** Find the signed-in player's xuid in a titleHistory / presence reply. */
 function xuidOf(d) {
   const b = unwrap(d);
@@ -233,7 +243,7 @@ export const xbox = {
         lastPlayedAt,
         iconUrl: t.displayImage || null,
         coverUrl: t.displayImage || null,
-        meta: { devices: t.devices, achievement: t.achievement, pfn: t.pfn },
+        meta: { devices: t.devices, achievement: t.achievement, pfn: t.pfn, ...xboxArt(t.images) },
       };
       const changed = !(existing && existing.last_played_at && lastPlayedAt && lastPlayedAt <= existing.last_played_at);
       // titles without a playtime stat are asked again once a week (the stat may appear, and a
