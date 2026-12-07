@@ -1,0 +1,265 @@
+// Yamtrack: its CSV in, a CSV it imports out, and the automatic send to a Yamtrack server (a fake
+// one here that checks what Django and allauth check: the CSRF token, the session, the form).
+import { test, before, after, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApp } from '../src/server.js';
+import { yamtrackMinutes, yamtrackDuration, yamtrackGames, isYamtrackCsv, manualId, YAMTRACK_COLS, baseUrl } from '../src/services/yamtrack.js';
+import { parseCsv } from '../src/services/importer.js';
+
+const quiet = { info() {}, warn() {}, error() {} };
+
+describe('reading Yamtrack', () => {
+  test('time played reads as Yamtrack reads it (a bare number is hours)', () => {
+    assert.equal(yamtrackMinutes('3h 00min'), 180);
+    assert.equal(yamtrackMinutes('45min'), 45);
+    assert.equal(yamtrackMinutes('5h'), 300);
+    assert.equal(yamtrackMinutes('5h30min'), 330);
+    assert.equal(yamtrackMinutes('5:30'), 330);
+    assert.equal(yamtrackMinutes('5'), 300);
+    assert.equal(yamtrackMinutes('1.5'), 90);
+    assert.equal(yamtrackMinutes(''), 0);
+    assert.equal(yamtrackMinutes('soon'), 0);
+    assert.equal(yamtrackDuration(185), '3h 05min');
+    assert.equal(yamtrackDuration(45), '45min');
+    assert.equal(yamtrackDuration(0), '0min');
+    for (const m of [0, 1, 59, 60, 61, 1234, 99999]) assert.equal(yamtrackMinutes(yamtrackDuration(m)), m);
+  });
+
+  test('a Yamtrack export is recognised; games add up across replays, other media are left out', () => {
+    const csv = `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes","created_at","progressed_at"
+"19562","igdb","game","Resident Evil 7: Biohazard","https://images.igdb.com/igdb/image/upload/t_original/co545w.jpg","","","8.5","3h 00min","Completed","2024-01-02 00:00:00+00:00","2024-02-09 00:00:00+00:00","Scary","2024-02-09 20:00:00+00:00","2024-02-09 20:00:00+00:00"
+"19562","igdb","game","Resident Evil 7: Biohazard","https://images.igdb.com/igdb/image/upload/t_original/co545w.jpg","","","","1h 30min","In progress","2025-01-02","","","",""
+"1396","tmdb","movie","Some Film","","","","7","","Completed","","2024-01-01","","",""
+"abc","manual","game","Homebrew","","","","","45min","Paused","","","","",""`;
+    assert.ok(isYamtrackCsv(csv));
+    assert.ok(!isYamtrackCsv('title,platform,playtime_hours\nHades,switch,4'));
+    const { games, otherMedia } = yamtrackGames(csv);
+    assert.equal(otherMedia, 1);
+    assert.equal(games.length, 2);
+    const re7 = games.find((g) => g.title.startsWith('Resident'));
+    assert.equal(re7.playtime_minutes, 270, 'two playthroughs add up');
+    assert.equal(re7.status, 'completed', 'the furthest along wins');
+    assert.equal(re7.rating, 8, '8.5 of 10 is 4 stars');
+    assert.equal(re7.igdb_id, 19562);
+    assert.equal(re7.platform, 'import');
+    assert.equal(re7.first_played.slice(0, 10), '2024-01-02');
+    assert.equal(re7.last_played.slice(0, 10), '2024-02-09');
+    const hb = games.find((g) => g.title === 'Homebrew');
+    assert.equal(hb.igdb_id, null);
+    assert.equal(hb.status, 'paused');
+  });
+
+  test('manual ids are UUIDs, stable per game and library', () => {
+    assert.match(manualId(7, 'a'), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.equal(manualId(7, 'a'), manualId(7, 'a'));
+    assert.notEqual(manualId(7, 'a'), manualId(8, 'a'));
+    assert.notEqual(manualId(7, 'a'), manualId(7, 'b'));
+    assert.equal(baseUrl('yamtrack.local:8000/'), 'http://yamtrack.local:8000');
+    assert.equal(baseUrl('https://x.example/yamtrack/'), 'https://x.example/yamtrack');
+  });
+});
+
+// ------------------------------------------------------------------ a fake Yamtrack server
+function fakeYamtrack({ username = 'charles', password = 'secret', prefix = '' } = {}) {
+  const sessions = new Set();
+  const uploads = [];
+  const logins = { ok: 0, bad: 0 };
+  let n = 0;
+  const cookiesOf = (req) => Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map((c) => c.split('=')));
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    const ck = cookiesOf(req);
+    const url = req.url.startsWith(prefix) ? req.url.slice(prefix.length) : null;
+    const csrfOk = (token) => ck.csrftoken && token === ck.csrftoken && req.headers.origin === `http://127.0.0.1:${server.address().port}`;
+    if (url === '/accounts/login/' && req.method === 'GET') {
+      const t = `tok${++n}`;
+      res.writeHead(200, { 'Set-Cookie': `csrftoken=${t}; Path=/; SameSite=Lax`, 'Content-Type': 'text/html' });
+      return res.end(`<form method="post"><input type="hidden" name="csrfmiddlewaretoken" value="${t}"><input name="login"><input name="password"></form>`);
+    }
+    if (url === '/accounts/login/' && req.method === 'POST') {
+      const f = new URLSearchParams(body.toString());
+      if (!csrfOk(f.get('csrfmiddlewaretoken'))) { res.writeHead(403); return res.end('CSRF verification failed'); }
+      if (f.get('login') !== username || f.get('password') !== password) { logins.bad++; res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<form><input name="csrfmiddlewaretoken" value="x">The username and/or password you specified are not correct.</form>'); }
+      logins.ok++;
+      const sid = `sid${++n}`;
+      sessions.add(sid);
+      // Django renews the CSRF token at sign-in
+      res.writeHead(302, { Location: `${prefix}/`, 'Set-Cookie': [`sessionid=${sid}; Path=/; HttpOnly`, `csrftoken=new${n}; Path=/`] });
+      return res.end();
+    }
+    if (url === '/import/yamtrack' && req.method === 'POST') {
+      if (!sessions.has(ck.sessionid)) { res.writeHead(302, { Location: `${prefix}/accounts/login/?next=/import/yamtrack` }); return res.end(); }
+      const form = await new Request('http://x', { method: 'POST', body, headers: { 'Content-Type': req.headers['content-type'] } }).formData();
+      if (!csrfOk(form.get('csrfmiddlewaretoken'))) { res.writeHead(403); return res.end('CSRF verification failed'); }
+      uploads.push({ mode: form.get('mode'), csv: await form.get('yamtrack_csv').text(), name: form.get('yamtrack_csv').name });
+      res.writeHead(302, { Location: `${prefix}/import` });
+      return res.end();
+    }
+    res.writeHead(404); res.end();
+  });
+  return {
+    server, uploads, logins, sessions,
+    listen: () => new Promise((r) => server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${server.address().port}${prefix}`))),
+    close: () => new Promise((r) => { server.close(r); server.closeAllConnections(); }),
+  };
+}
+
+describe('Vestigo and a Yamtrack server', () => {
+  let app; let base; let yt; let ytUrl;
+  const call = async (path, { method = 'GET', body, type } = {}) => {
+    const res = await fetch(base + path, { method, headers: body === undefined ? {} : { 'Content-Type': type || 'application/json' }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* CSV */ }
+    return { status: res.status, data, text, headers: res.headers };
+  };
+  before(async () => {
+    app = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${app.server.address().port}/api/v1`;
+    yt = fakeYamtrack({ prefix: '/yamtrack' });
+    ytUrl = await yt.listen();
+  });
+  after(async () => { app.close(); await yt.close(); });
+
+  test('importing a Yamtrack CSV: preview first, then games with their time, status and IGDB entry', async () => {
+    const csv = `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes","created_at","progressed_at"
+"1020","igdb","game","Grand Theft Auto V","","","","10","120h 00min","Completed","2020-01-01","2020-06-01","","",""
+"119133","igdb","game","Elden Ring","","","","","","Planning","","","","",""
+"1","tmdb","movie","A Film","","","","","","Completed","","","","",""`;
+    const dry = await call('/import/yamtrack?dry_run=true', { method: 'POST', body: csv, type: 'text/csv' });
+    assert.equal(dry.status, 200, dry.text);
+    assert.equal(dry.data.dry_run, true);
+    assert.equal(dry.data.yamtrack_games, 2);
+    assert.equal(dry.data.other_media, 1);
+    assert.equal(app.app.db.prepare('SELECT COUNT(*) n FROM games').get().n, 0, 'a preview changes nothing');
+    const r = await call('/import/yamtrack', { method: 'POST', body: csv, type: 'text/csv' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.data.entries_created, 2);
+    assert.equal(r.data.matches, 2);
+    const gta = app.app.db.prepare("SELECT g.id, g.status, g.rating, SUM(e.playtime_min) m, gm.igdb_id FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta gm ON gm.game_id = g.id WHERE g.title = 'Grand Theft Auto V' GROUP BY g.id").get();
+    assert.equal(gta.m, 7200);
+    assert.equal(gta.status, 'completed');
+    assert.equal(gta.rating, 10);
+    assert.equal(gta.igdb_id, 1020);
+    const er = app.app.db.prepare("SELECT status FROM games WHERE title = 'Elden Ring'").get();
+    assert.equal(er.status, 'backlog');
+    // the same file again changes nothing
+    const again = await call('/import/yamtrack', { method: 'POST', body: csv, type: 'text/csv' });
+    assert.equal(again.data.entries_created, 0);
+    assert.equal(again.data.baseline_minutes, 0);
+    // not a Yamtrack file
+    const bad = await call('/import/yamtrack', { method: 'POST', body: 'title,hours\nHades,4', type: 'text/csv' });
+    assert.equal(bad.status, 400);
+  });
+
+  test('the export is a CSV Yamtrack reads: its columns, its durations, IGDB or manual ids', async () => {
+    await call('/games', { method: 'POST', body: { title: 'Celeste' } });
+    const celeste = app.app.db.prepare("SELECT id FROM games WHERE title = 'Celeste'").get().id;
+    await call('/sessions', { method: 'POST', body: { game_id: celeste, minutes: 95 } });
+    const r = await call('/export/yamtrack');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /text\/csv/);
+    assert.equal(r.text.split('\r\n')[0], YAMTRACK_COLS.map((c) => `"${c}"`).join(','));
+    const rows = parseCsv(r.text, { commaOnly: true });
+    const gta = rows.find((x) => x.title === 'Grand Theft Auto V');
+    assert.deepEqual([gta.media_id, gta.source, gta.media_type, gta.progress, gta.status, gta.score, gta.end_date], ['1020', 'igdb', 'game', '120h 00min', 'Completed', '10', '']);
+    const c = rows.find((x) => x.title === 'Celeste');
+    assert.equal(c.source, 'manual');
+    assert.match(c.media_id, /^[0-9a-f-]{36}$/);
+    assert.equal(c.progress, '1h 35min');
+    assert.equal(c.status, 'In progress');
+    assert.ok(c.progressed_at, 'the last time played dates it');
+    const er = rows.find((x) => x.title === 'Elden Ring');
+    assert.equal(er.status, 'Planning');
+    assert.equal(er.progress, '');
+    assert.equal(yamtrackGames(r.text).games.length, rows.length, 'and Vestigo reads its own export back');
+  });
+
+  test('settings keep the password out of the browser; a wrong one is said plainly', async () => {
+    let r = await call('/settings', { method: 'PUT', body: { yamtrack_url: `${ytUrl}/`, yamtrack_username: 'charles', yamtrack_password: 'nope' } });
+    assert.equal(r.status, 200, r.text);
+    const s = (await call('/settings')).data;
+    assert.equal(s.yamtrack_password, undefined);
+    assert.equal(s.yamtrack_password_set, true);
+    assert.equal(s.yamtrack_url, ytUrl, 'the trailing slash is dropped');
+    r = await call('/yamtrack/test', { method: 'POST' });
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /username and password/);
+    await call('/settings', { method: 'PUT', body: { yamtrack_password: 'secret' } });
+    r = await call('/yamtrack/test', { method: 'POST' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.data.ok, true);
+    const bad = await call('/settings', { method: 'PUT', body: { yamtrack_url: 'http://exa mple' } });
+    assert.equal(bad.status, 400);
+  });
+
+  test('sending: everything the first time, then only what changed, merging ("new" mode)', async () => {
+    let st = (await call('/yamtrack/status')).data;
+    assert.equal(st.configured, true);
+    assert.equal(st.pending, 3);
+    const r = await call('/yamtrack/send', { method: 'POST' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.data.last.sent, 3);
+    assert.equal(r.data.pending, 0);
+    assert.equal(yt.uploads.length, 1);
+    assert.equal(yt.uploads[0].mode, 'new');
+    assert.equal(parseCsv(yt.uploads[0].csv, { commaOnly: true }).length, 3);
+    // nothing changed: nothing is uploaded
+    await call('/yamtrack/send', { method: 'POST' });
+    assert.equal(yt.uploads.length, 1);
+    // more play on one game: only it goes
+    const celeste = app.app.db.prepare("SELECT id FROM games WHERE title = 'Celeste'").get().id;
+    await call('/sessions', { method: 'POST', body: { game_id: celeste, minutes: 30 } });
+    st = (await call('/yamtrack/status')).data;
+    assert.equal(st.pending, 1);
+    await call('/yamtrack/send', { method: 'POST' });
+    assert.equal(yt.uploads.length, 2);
+    const rows = parseCsv(yt.uploads[1].csv, { commaOnly: true });
+    assert.deepEqual(rows.map((x) => [x.title, x.progress]), [['Celeste', '2h 05min']]);
+    // ?all=true sends everything again
+    await call('/yamtrack/send?all=true', { method: 'POST' });
+    assert.equal(parseCsv(yt.uploads[2].csv, { commaOnly: true }).length, 3);
+  });
+
+  test('a lapsed Yamtrack session is renewed once, without losing the send', async () => {
+    yt.sessions.clear();
+    const before = yt.logins.ok;
+    const celeste = app.app.db.prepare("SELECT id FROM games WHERE title = 'Celeste'").get().id;
+    await call(`/games/${celeste}`, { method: 'PATCH', body: { status: 'completed' } });
+    const r = await call('/yamtrack/send', { method: 'POST' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(yt.logins.ok, before + 1);
+    const rows = parseCsv(yt.uploads.at(-1).csv, { commaOnly: true });
+    assert.deepEqual(rows.map((x) => [x.title, x.status]), [['Celeste', 'Completed']]);
+  });
+
+  test('auto-send follows a sync that changed something; a failure is kept and shown', async () => {
+    await call('/settings', { method: 'PUT', body: { yamtrack_auto: true, max_overage_minutes: 600 } });
+    const acc = (await call('/accounts', { method: 'POST', body: { platform: 'custom', name: 'Deck', config: {} } })).data;
+    await call(`/accounts/${acc.id}/report`, { method: 'POST', body: { games: [{ id: 'hk', title: 'Hollow Knight', playtime_minutes: 600 }] } });
+    // the kick waits for the burst of syncs to end: run it now
+    await app.app.yamtrack.tick();
+    const last = yt.uploads.at(-1);
+    assert.ok(parseCsv(last.csv, { commaOnly: true }).some((x) => x.title === 'Hollow Knight' && x.progress === '10h 00min'));
+    // Yamtrack down: the error is kept for the settings card, and the next try waits
+    await yt.close();
+    await call(`/accounts/${acc.id}/report`, { method: 'POST', body: { games: [{ id: 'hk', title: 'Hollow Knight', playtime_minutes: 660 }] } });
+    assert.equal(await app.app.yamtrack.tick(), null);
+    const st = (await call('/yamtrack/status')).data;
+    assert.equal(st.last.ok, false);
+    assert.match(st.last.error, /Could not reach Yamtrack/);
+    assert.equal(st.pending, 1);
+    ytUrl = await yt.listen();
+  });
+
+  test('another server or user starts over: the next send carries every game', async () => {
+    await call('/settings', { method: 'PUT', body: { yamtrack_username: 'someone-else' } });
+    const st = (await call('/yamtrack/status')).data;
+    assert.equal(st.last, null);
+    assert.ok(st.pending >= 4);
+  });
+});

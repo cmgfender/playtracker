@@ -29,6 +29,12 @@ export const DEFAULT_SETTINGS = {
   igdb_client_secret: '',    // never sent to the browser (igdb_secret_set says whether there is one)
   igdb_enabled: true,
 
+  // Yamtrack (services/yamtrack.js): your server, and a send of your games to it after each sync
+  yamtrack_url: '',
+  yamtrack_username: '',
+  yamtrack_password: '',     // never sent to the browser (yamtrack_password_set says whether there is one)
+  yamtrack_auto: false,
+
   // Automatic backups to <data>/backups (or VESTIGO_BACKUP_DIR)
   backup_mode: 'daily',       // 'daily' | 'weekly' (on week_starts_on) | 'off'
   backup_time: '03:30',
@@ -106,6 +112,10 @@ export class Settings {
     delete s.weekly_summary_sent_at;
     s.igdb_secret_set = !!s.igdb_client_secret;
     delete s.igdb_client_secret;
+    s.yamtrack_password_set = !!s.yamtrack_password;
+    delete s.yamtrack_password;
+    delete s.yamtrack_last; // GET /yamtrack/status
+    delete s.yamtrack_salt;
     delete s.igdb_token;
     delete s.igdb_match_v;
     delete s.igdb_tags_v;
@@ -148,6 +158,11 @@ export function validateSettings(patch) {
   // per-day caps for dated history: a day has 1440 minutes, and 0 or less would leave no room at all
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
   if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
+  if (out.yamtrack_url) {
+    let u = out.yamtrack_url.trim();
+    if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
+    try { const x = new URL(u); out.yamtrack_url = `${x.origin}${x.pathname.replace(/\/+$/, '')}`; } catch { errors.push('yamtrack_url must be an address like http://yamtrack.local:8000'); }
+  }
   for (const [k, allowed] of Object.entries(ENUMS)) if (k in out && !allowed.includes(out[k])) errors.push(`${k} must be one of ${allowed.join(', ')}`);
   if ('accent' in out && !/^#[0-9a-f]{6}$/i.test(out.accent)) errors.push('accent must be a #rrggbb color');
   if ('dashboard_layout' in out) {

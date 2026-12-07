@@ -1580,3 +1580,12 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
   .seg { flex-wrap: wrap; max-width: 100%; }
   .hero-life, .ach-meta { flex-wrap: wrap; }
 }
+/* Settings › Yamtrack: the saved sign-in as one row that opens to change it */
+.yt-acct > summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; min-height: 44px; }
+.yt-acct > summary::-webkit-details-marker { display: none; }
+.yt-acct > summary .grow { display: flex; flex-direction: column; min-width: 0; }
+.yt-acct > summary .t { font-weight: 600; }
+.yt-acct > summary .d { color: var(--muted); font-size: .8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yt-acct > summary:active { transform: scale(.99); transition: transform 100ms ease-out; }
+.yt-acct[open] > summary .btn { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .yt-acct > summary:active { transform: none; } }

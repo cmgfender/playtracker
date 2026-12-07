@@ -1405,6 +1405,10 @@ export class SyncService {
   }
 
   notify(account, result, error) {
+    // the Yamtrack send (services/yamtrack.js) follows syncs that changed something
+    if (!error && this.onSynced && (result?.sessions_created > 0 || result?.games_changed > 0 || result?.games_new > 0)) {
+      try { this.onSynced(result, account); } catch (e) { this.log.warn(`After-sync hook failed: ${e.message}`); }
+    }
     const s = this.settings.all();
     if (!s.webhook_url) return;
     if (s.webhook_on === 'errors' && !error) return;
