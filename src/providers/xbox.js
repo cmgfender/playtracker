@@ -110,6 +110,60 @@ export function pagingOf(payload) {
 // where it stopped; past this the list is taken as read - its total still shows it is not all)
 export const ACH_PAGES = 10;
 
+/** An entry's stored meta (JSON text in a row, or an object), {} when unreadable. */
+function metaOf(e) {
+  if (e?.meta && typeof e.meta === 'object') return e.meta;
+  try { return JSON.parse(e?.meta || '{}') || {}; } catch { return {}; }
+}
+/** A title Xbox lists for the Xbox 360 (its titleHistory devices, or the achievement title list's platform). */
+export function isXbox360(e) {
+  const m = metaOf(e);
+  const devices = Array.isArray(m.devices) ? m.devices : [];
+  return devices.some((d) => /^xbox ?360$/i.test(String(d))) || /^xbox ?360$/i.test(String(m.platform || ''));
+}
+/** How many achievements Xbox's own title summary says are unlocked (titleHistory's achievement), or 0. */
+export function reportedUnlocks(e) {
+  const n = Number(metaOf(e).achievement?.currentAchievements);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Titles from the achievement title list (achievements: every title the player has earned in,
+ * Xbox 360 ones included, not capped like titleHistory), in the shape Xbox Live's
+ * history/titles gives (titleId, name, platform, lastUnlock, earnedAchievements,
+ * currentGamerscore, maxGamerscore) or the titlehub one (titleId, name, devices, achievement:
+ * { currentAchievements, currentGamerscore, totalGamerscore }, titleHistory.lastTimePlayed).
+ * Returns [{ id, name, last (ms | null), devices, earned, gamerscore, max_gamerscore, total }].
+ */
+export function parseAchievementTitles(payload) {
+  const body = unwrap(payload);
+  const list = Array.isArray(body?.titles) ? body.titles : Array.isArray(body) ? body : [];
+  const num = (v) => { const n = Number(v); return v != null && v !== '' && Number.isFinite(n) && n >= 0 ? n : null; };
+  const out = [];
+  for (const t of list) {
+    if (!t || typeof t !== 'object' || t.titleId == null || t.titleId === '') continue;
+    const a = t.achievement && typeof t.achievement === 'object' ? t.achievement : {};
+    const when = unlockTime(t.lastUnlock ?? a.lastUnlock ?? t.titleHistory?.lastTimePlayed);
+    const devices = Array.isArray(t.devices) && t.devices.length ? t.devices.map(String)
+      : t.platform ? [/360/.test(String(t.platform)) ? 'Xbox360' : String(t.platform)]
+      : Array.isArray(t.platforms) ? t.platforms.map(String) : [];
+    out.push({
+      id: String(t.titleId), name: text(t.name, 500), type: text(t.type ?? t.titleType, 50), last: when, devices,
+      earned: num(t.earnedAchievements ?? a.currentAchievements) ?? 0,
+      gamerscore: num(t.currentGamerscore ?? a.currentGamerscore) ?? 0,
+      max_gamerscore: num(t.maxGamerscore ?? a.totalGamerscore),
+      total: num(a.totalAchievements) || null,
+    });
+  }
+  return out;
+}
+
+// the achievement title list is read again at most this often (only while titleHistory is at its cap)
+export const ACH_TITLES_EVERY = 24 * 3_600_000;
+// pages of it read at most in one go, and titles kept from it at most
+const ACH_TITLES_PAGES = 10;
+const BEYOND_CAP_MAX = 3000;
+
 /** Capture (screenshot / game clip) times per title id, from either media API shape. */
 export function captureTimes(obj, out = new Map()) {
   if (!obj || typeof obj !== 'object') return out;
@@ -155,6 +209,8 @@ const DEFAULT_HOURLY = 150; // OpenXBL free tier
 export const xbox = {
   id: 'xbox',
   label: 'Xbox',
+  // how many titles titleHistory lists at most (tests lower it)
+  titleHistoryCap: TITLE_HISTORY_CAP,
   fields: [
     { key: 'api_key', label: 'OpenXBL API key', type: 'password', required: true, help: 'Sign in with your Microsoft account at https://xbl.io and create an API key.' },
     { key: 'hourly_limit', label: 'OpenXBL requests per hour', type: 'number', required: false, placeholder: '150', help: 'Your plan\'s hourly limit (free = 150). Vestigo budgets syncs, presence and enrichment to stay under it.' },
@@ -209,7 +265,7 @@ export const xbox = {
     const titles = unwrap(hist)?.titles || hist?.titles || [];
     // Xbox lists only the most recently played titles (1000 at most): at the cap, a title missing
     // from the list may just have dropped off its end, so the report can't show what was removed
-    const capped = titles.length >= TITLE_HISTORY_CAP;
+    const capped = titles.length >= (this.titleHistoryCap ?? TITLE_HISTORY_CAP);
     // keep ~15% of the hour for presence & retries
     let budget = Math.max(0, (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? this.hourlyLimit(account)) - Math.ceil(this.hourlyLimit(account) * 0.15));
     const items = [];
@@ -318,9 +374,83 @@ export const xbox = {
         playtimeMin: minutes ?? existing?.playtime_min ?? 0,
         // the first real total of a title so far tracked by presence includes what presence
         // already recorded; the rest is history, never new play
-        backfill: since === null || (minutes != null && wasUnmetered),
+        // (so is the first total of a title known only from the achievement list, past the cap)
+        backfill: since === null || (minutes != null && wasUnmetered) || (!!existing && !existing.playtime_min && !!metaOf(existing).beyond_cap),
         ...(since != null ? { windowFrom: since } : {}),
         ...(minutes == null && !failure ? fallback : {}),
+      });
+    }
+    // Titles past titleHistory's cap (it lists the 1000 most recently played): old Xbox 360 games
+    // drop off its end. The achievement title list is not capped, so while titleHistory is at the
+    // cap it is read once a day and each title with unlocks that titleHistory no longer shows is
+    // kept (state.beyond_cap) and reported every sync as a title without playtime, last played at
+    // its last unlock - only what you earned in is added, never every title you ever launched.
+    const listed = new Set(titles.map((t) => String(t.titleId)));
+    const beyond = { ...(account.state.beyond_cap || {}) };
+    let beyondAt = account.state.beyond_cap_at ?? null;
+    // the list is newest first and its oldest titles are the ones wanted: a read goes on from the
+    // page the last one stopped at (beyond_cap_token), so the whole list is walked over the days,
+    // then from the top again
+    let beyondToken = account.state.beyond_cap_token ?? null;
+    let beyondInfo = null;
+    if (capped && budget > 0 && !(beyondAt > Date.now() - ACH_TITLES_EVERY)) {
+      const found = [];
+      const tokens = new Set(beyondToken ? [beyondToken] : []);
+      let token = beyondToken;
+      let pages = 0;
+      let failure = null;
+      for (;;) {
+        budget--; pages++;
+        let r;
+        try {
+          r = await ctx.http(token ? `${API}/achievements?continuationToken=${encodeURIComponent(token)}` : `${API}/achievements`, { headers }, { retries: 1 });
+        } catch (err) {
+          // (titleHistory was just read with this key: a refusal here is about this list only)
+          failure = err;
+          break;
+        }
+        found.push(...parseAchievementTitles(r));
+        const next = pagingOf(r);
+        if (!next.token || tokens.has(next.token)) { token = null; break; }
+        tokens.add(next.token);
+        token = next.token;
+        if (pages >= ACH_TITLES_PAGES || budget <= 0) break;
+      }
+      // where the next read goes on from (a refused token: from the top)
+      const refused = !!failure && !failure.rateLimited && (failure.auth || (failure.status >= 400 && failure.status < 500));
+      beyondToken = refused ? null : token;
+      // read (in part or whole): again in a day. Failed at once: a refusal (4xx) waits a day too,
+      // anything else (5xx, network, the hourly limit) an hour - never every sync
+      if (!failure || found.length || refused) beyondAt = Date.now();
+      else beyondAt = Date.now() - ACH_TITLES_EVERY + 3_600_000;
+      let added = 0;
+      for (const f of found) {
+        if (listed.has(f.id) || HOME_TITLE_IDS.has(f.id) || !(f.earned > 0 || f.gamerscore > 0)) continue;
+        if (account.config.include_apps !== 'on' && String(f.type || '').toLowerCase() === 'app') continue;
+        if (!beyond[f.id]) added++;
+        beyond[f.id] = { name: f.name, last: f.last, devices: f.devices, earned: f.earned, gamerscore: f.gamerscore, max_gamerscore: f.max_gamerscore, total: f.total };
+      }
+      beyondInfo = { pages, titles: found.length, added, ...(failure ? { error: String(failure.message || failure).slice(0, 200) } : {}) };
+    }
+    for (const [id, b] of Object.entries(beyond)) {
+      // played again: titleHistory shows it, with its playtime
+      if (listed.has(id)) { delete beyond[id]; continue; }
+      const existing = ctx.getEntry(id);
+      items.push({
+        extId: id,
+        title: b.name || existing?.title || id,
+        // (a title that fell off titleHistory keeps the later last-played time it had there)
+        lastPlayedAt: Math.max(b.last ?? 0, existing?.last_played_at ?? 0) || null,
+        iconUrl: null,
+        coverUrl: null,
+        meta: {
+          ...metaOf(existing),
+          devices: b.devices?.length ? b.devices : metaOf(existing).devices,
+          achievement: { ...(metaOf(existing).achievement || {}), currentAchievements: b.earned, currentGamerscore: b.gamerscore, ...(b.max_gamerscore != null ? { totalGamerscore: b.max_gamerscore } : {}), ...(b.total ? { totalAchievements: b.total } : {}) },
+          beyond_cap: true,
+        },
+        playtimeMin: existing?.playtime_min ?? 0,
+        noAdopt: true,
       });
     }
     const state = { ...account.state, xuid: xuidOf(hist) || account.state.xuid };
@@ -332,9 +462,12 @@ export const xbox = {
     state.stat_failures = statFailures;
     state.unmetered = unmetered;
     if (samples.length) state.missing_minutes_samples = samples;
+    state.beyond_cap = Object.fromEntries(Object.entries(beyond).sort((a, b) => (b[1].last ?? 0) - (a[1].last ?? 0)).slice(0, BEYOND_CAP_MAX));
+    state.beyond_cap_at = beyondAt;
+    state.beyond_cap_token = beyondToken;
     const deferred = deferredIds.length;
     const warning = deferred ? `${deferred} titles deferred to stay within the OpenXBL hourly limit - fetched by hourly back-fill syncs` : null;
-    return { items, state, warning, complete: deferred === 0 && !capped, capped, info: { titles: titles.length, missing_minutes: missing, deferred, ...(capped ? { capped: true } : {}) } };
+    return { items, state, warning, complete: deferred === 0 && !capped, capped, info: { titles: titles.length, missing_minutes: missing, deferred, ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },
 
   async presence(account, ctx) {
@@ -386,7 +519,7 @@ export const xbox = {
       if (ctx.stopped?.()) break;
       if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) <= reserve) break;
       try {
-        const r = await this.readTitle(account, e, ctx, { headers, gap, reserve, pages });
+        const r = await this.readAny(account, e, ctx, { headers, gap, reserve, pages });
         // the same replies carry the achievements themselves: no extra request. A list the budget
         // cut short is enriched again later, from where it stopped (its history waits for it)
         const anchors = [...r.replies.flatMap((x) => findUnlockTimes(x)), ...(captures.get(String(e.ext_id)) || [])];
@@ -460,6 +593,129 @@ export const xbox = {
   },
 
   /**
+   * One title's achievements, whatever console it is for. achievements/player answers an Xbox 360
+   * title with an empty list (or 404) for many of them: then the Xbox 360 lists are read instead
+   * (read360). A list that still comes back empty while Xbox's own summary of the title says
+   * achievements were unlocked is a failed read (an error without a status: tried again, given
+   * up after 3 tries), never "this title has none" - that stored 0/0 for games with unlocks.
+   */
+  async readAny(account, e, ctx, opts) {
+    const budget = opts.budget ?? { calls: 0, max: Infinity };
+    const o = { ...opts, budget };
+    let r = null;
+    let none = null;
+    try {
+      r = await this.readTitle(account, e, ctx, o);
+    } catch (err) {
+      if (err.auth || err.rateLimited || err.blocked || !(err.status === 404 || err.status === 400) || !isXbox360(e)) throw err;
+      none = err;
+    }
+    if ((none || (!r.items.length && !r.resume)) && isXbox360(e)) {
+      const room = () => !ctx.stopped?.() && budget.calls < budget.max && (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) > o.reserve;
+      if (room()) {
+        const x = await this.read360(account, e, ctx, o);
+        x.calls += r?.calls ?? 1;
+        // (the full list without a single unlock, for a title Xbox says has some, is a failed read too)
+        if (x.items.some((a) => a.unlocked) || !reportedUnlocks(e)) return x;
+      }
+    }
+    if (none) {
+      if (reportedUnlocks(e)) throw new Error('Xbox says achievements were unlocked, but none could be read');
+      throw none;
+    }
+    if (!r.items.length && !r.resume && reportedUnlocks(e)) throw new Error('Xbox says achievements were unlocked, but the list came back empty');
+    return r;
+  },
+
+  /**
+   * An Xbox 360 title's achievements from OpenXBL's two Xbox 360 lists: achievements/x360 (what
+   * you earned, with unlock times) and achievements/player/{xuid}/title (every achievement of the
+   * title; its unlocked flags and times are placeholders), merged by id - the earned list decides
+   * what is unlocked. Each is read page by page (continuationToken), ACH_PAGES at most. The earned
+   * list must be read (a 404 = nothing earned); without the full list the title is what was
+   * earned, not whole (imported rows are kept) and its total is Xbox's own count when known.
+   * Returns readTitle's shape (replies: the earned list's only - the full list's times are not real).
+   */
+  async read360(account, e, ctx, { headers, gap, reserve, budget }) {
+    const xuid = encodeURIComponent(account.state.xuid);
+    const id = encodeURIComponent(e.ext_id);
+    const calls0 = budget.calls;
+    const room = () => !ctx.stopped?.() && budget.calls < budget.max && (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) > reserve;
+    const readAll = async (url) => {
+      const replies = [];
+      const items = [];
+      const seen = new Set();
+      let token = null;
+      let total = null;
+      let cut = false;
+      for (;;) {
+        await gap(); budget.calls++;
+        const r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0 });
+        replies.push(r);
+        const page = parseXboxAchievements(r, e.ext_id);
+        items.push(...page);
+        const next = pagingOf(r);
+        if (next.total != null) total = next.total;
+        if (!next.token || seen.has(next.token) || !page.length) break;
+        if (replies.length >= ACH_PAGES) { cut = true; break; }
+        seen.add(next.token);
+        token = next.token;
+        if (!room()) { cut = true; break; }
+      }
+      return { replies, items, total, cut };
+    };
+    // (the key was good for achievements/player a moment ago: a 401/403 here is about these lists,
+    // a failed read of this title - not a reason to stop reading every other title)
+    const own = (err) => (err.auth ? Object.assign(new Error(err.message), { status: err.status }) : err);
+    let earned;
+    try {
+      earned = await readAll(`${API}/achievements/x360/${xuid}/title/${id}`);
+    } catch (err) {
+      if (err.auth || err.rateLimited || err.blocked || !(err.status === 404 || err.status === 400)) throw own(err);
+      earned = { replies: [], items: [], total: null, cut: false };
+    }
+    // the full list: 404 = Xbox has none for the title (the earned list is all there is); any other
+    // failure fails the read (tried again, given up after 3); no budget left = read on later
+    let full = null;
+    let later = false;
+    if (room()) {
+      try {
+        full = await readAll(`${API}/achievements/player/${xuid}/title/${id}`);
+      } catch (err) {
+        if (err.auth || err.rateLimited || err.blocked || !(err.status === 404 || err.status === 400)) throw own(err);
+      }
+    } else later = true;
+    const won = new Map(earned.items.filter((a) => a.unlocked).map((a) => [a.id, a]));
+    const items = [];
+    const ids = new Set();
+    for (const a of full?.items || []) {
+      if (ids.has(a.id)) continue;
+      ids.add(a.id);
+      const w = won.get(a.id);
+      const fill = (k) => a[k] ?? w?.[k] ?? null;
+      items.push({
+        ...a, name: fill('name'), description: fill('description'), icon_url: fill('icon_url'), points: fill('points'), hidden: fill('hidden'),
+        unlocked: !!w, unlocked_at: w ? w.unlocked_at : null,
+      });
+    }
+    for (const a of earned.items) {
+      if (ids.has(a.id)) continue;
+      ids.add(a.id);
+      items.push(a);
+    }
+    items.forEach((a, i) => { a.sort = i; });
+    const whole = !!full && !full.cut && full.items.length > 0 && !earned.cut;
+    const reported = Number(metaOf(e).achievement?.totalAchievements) || null;
+    const total = whole ? items.length : Math.max(items.length, full?.total ?? 0, earned.total ?? 0, reported ?? 0) || null;
+    // the full list left for later (no budget): what was earned is kept, the title stays due
+    if (later) return { items, replies: earned.replies, total, calls: budget.calls - calls0, resume: true, whole: false };
+    // only part of the title known and no count of all of it: it would show as complete - a failed
+    // read instead (tried again, then shown as not read, never as 100%)
+    if (items.length && !whole && !(total > items.length)) throw new Error('only the earned part of this Xbox 360 list could be read, and Xbox gives no total');
+    return { items, replies: earned.replies, total, calls: budget.calls - calls0, resume: false, whole };
+  },
+
+  /**
    * Read titles' achievements again (played since they were read, or never read): one
    * achievements/player request per page of a title (most have one), only while more than 30%
    * of the hour's budget is left (like enrichment), at most `maxCalls` requests. A title the
@@ -479,7 +735,7 @@ export const xbox = {
       if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) <= reserve) break;
       const calls0 = budget.calls;
       try {
-        const r = await this.readTitle(account, e, ctx, { headers, gap, reserve, pages, budget });
+        const r = await this.readAny(account, e, ctx, { headers, gap, reserve, pages, budget });
         updates.push({ entryId: e.id, achievements: r.items, total: r.total, done: true, whole: r.whole, calls: r.calls, ...(r.resume ? { partial: true, resume: true } : {}) });
       } catch (err) {
         if (err.rateLimited || err.auth || err.blocked) break;
