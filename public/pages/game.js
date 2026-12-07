@@ -484,6 +484,7 @@ export async function game(view, id, stale) {
 // tracking, hours assumed). "Fix this game" below the columns holds every correction, and nothing else.
 // ---------------------------------------------------------------------
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
+const MONF = { year: 'numeric', month: 'short' };
 /** Hours assumed for a copy its platform reports no time for (services/assumed.js). */
 const isAssumed = (e) => e.account_id == null && String(e.ext_id || '').startsWith('assumed:');
 const byHandEntry = (e) => e.account_id == null && e.platform === 'manual';
@@ -531,6 +532,7 @@ function datedLine(e) {
   const from = mine?.start ?? h.window[0]; const to = mine?.end ?? h.window[1];
   const span = `<b>${fmtDate(from, DAYF)} – ${fmtDate(to, DAYF)}</b>`;
   const rest = h.undated ? ` · ${fmtMin(h.undated)} on no date` : '';
+  if (h.manual?.stretches?.length) return `You set ${h.manual.stretches.length} stretches: ${h.manual.stretches.map(([a, b, m]) => `<b>${fmtDate(a, MONF)}${fmtDate(a, MONF) === fmtDate(b, MONF) ? '' : ` – ${fmtDate(b, MONF)}`}</b> (${fmtMin(m, { short: m >= 600 })})`).join(', ')}`;
   if (h.manual?.confirmed) return `You confirmed ${span}${rest}`;
   if (h.manual) return `You set ${span}${rest}`;
   if (isAssumed(e)) return `Dated by your unlocks to ${span}${rest}`;
@@ -676,7 +678,7 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body });
     const choices = [];
     if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The guess is right', desc: 'Keep these dates. Vestigo stops re-guessing them.', cta: 'Keep these dates', request: call({ confirm: true }) });
-    choices.push({ id: 'set', label: 'I know when I played it', desc: 'Say when you started and stopped, with the clues beside you. The hours are spread across those dates.', cta: 'Set the dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
+    choices.push({ id: 'set', label: 'I know when I played it', desc: 'Say when you started and stopped, or split it into stretches (100 hours in 2024, then 1 in 2026). The clues are right beside you.', cta: 'Set the dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
     if (warn) choices.push({ id: 'ack', label: 'My dates are right', desc: 'The evidence disagrees, but you know better. It won’t be pointed out again.', cta: 'Keep my dates', request: call({ acknowledge: true }) });
     choices.push(h.mode === 'undated'
       ? { id: 'chart', label: 'Show it in charts', desc: 'Spread the hours across their dates again.', cta: 'Show in charts', request: call({ mode: 'auto' }) }

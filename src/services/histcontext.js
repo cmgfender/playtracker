@@ -93,7 +93,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
   const ctx = {
     entry_id: e.id, game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
-    manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack } : null,
+    manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: manual.stretches || null } : null,
     // achievement times are still to be read: an estimate made now may move once they are
     enrich_pending: !!(e.account_id && ['steam', 'xbox', 'psn'].includes(e.platform) && !e.enriched_at),
     marks,

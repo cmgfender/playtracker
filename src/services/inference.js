@@ -579,6 +579,12 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     const chunks = manual.chunks.map(([start, end, minutes, why]) => ({ start, end, minutes, confidence: 'high', why, basis: 'confirmed' }));
     const reasons = ['You confirmed this estimate', ...(h.inference?.reasons || []).filter((r) => r !== 'You confirmed this estimate')];
     res = { chunks, undated: manual.undated || 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
+  } else if (manual?.stretches?.length && ev.mode !== 'undated' && manual.stretches.reduce((a, c) => a + c[2], 0) === entry.baseline_min) {
+    // played in stretches you set ("100 hours in 2024, 1 in 2026"): each stretch's hours spread
+    // evenly over it, and nothing in the gaps between them
+    const chunks = manual.stretches.filter((c) => c[2] > 0).map(([start, end, minutes]) => ({ start, end, minutes, confidence: 'high', why: 'history', basis: 'confirmed' }));
+    const reasons = [`Played in ${manual.stretches.length} stretches you set`];
+    res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
   } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
   shared?.add(res.chunks);
   const now = Date.now();
