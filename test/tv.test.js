@@ -104,7 +104,8 @@ test('showcase with play in it', async () => {
 
 test('showcase has the TV extras: trophy case, records, series, comparisons, art', async () => {
   const r = await call('/showcase');
-  for (const k of ['trophy_case', 'records', 'series', 'comparisons', 'art']) assert.ok(k in r.data, k);
+  for (const k of ['trophy_case', 'records', 'series', 'comparisons', 'art', 'clock', 'unlocks']) assert.ok(k in r.data, k);
+  assert.ok(Array.isArray(r.data.unlocks));
   assert.equal(r.data.trophy_case.minutes, 650);
   assert.ok(Array.isArray(r.data.records.highlights));
   const id = r.data.recent_games[0].id;

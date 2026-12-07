@@ -9,7 +9,7 @@
 //   cover the cover at a size for a TV (Steam's 2x, IGDB's 1080p, Xbox and PlayStation scaled to 1200)
 // Every URL may still fail to load (Steam has no hero for some apps): the TV falls back in order.
 
-import { recordBasics } from './insights.js';
+import { recordBasics, punchcard } from './insights.js';
 import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { memo, dayKey } from './stats.js';
@@ -76,7 +76,15 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
       id: f.id, name: f.name, games: f.games, played: f.played, finished: f.finished, minutes: f.minutes,
       first_year: f.first_day ? Number(f.first_day.slice(0, 4)) : null, last_year: f.last_day ? Number(f.last_day.slice(0, 4)) : null, covers: f.covers.map(bigCover),
     }));
-    return { trophy_case: tc, records: rec, series: fr, comparisons: comparisons(tc.minutes) };
+    // when in the day play happens, over the last year (tracked play with times)
+    const pc = punchcard(db, { range: '365d', weekStartsOn, now });
+    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday } : null;
+    // the newest unlocks, every platform, with their icons
+    const unlocks = db.prepare(`SELECT a.name, a.icon_url, a.rarity, a.unlocked_at, a.grade, a.points, e.platform, e.game_id, g.title FROM achievements a
+      JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
+      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.unlocked_at IS NOT NULL AND a.unlocked_at <= ? ORDER BY a.unlocked_at DESC LIMIT 12`).all(now)
+      .map((u) => ({ ...u, icon_url: secure(u.icon_url), rarity: u.rarity != null ? Math.round(u.rarity * 10) / 10 : null }));
+    return { trophy_case: tc, records: rec, series: fr, comparisons: comparisons(tc.minutes), clock, unlocks };
   });
 }
 

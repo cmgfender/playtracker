@@ -1820,6 +1820,7 @@ export function registerRoutes(r, app) {
       + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) }, '
       + 'trophy_case (as /stats/trophy-case), records: { longest_session, biggest_day, best_week, highlights } (all time, tracked play), '
       + 'series: [{ id, name, games, played, finished, minutes, first_year, last_year, covers }] (3 most played), comparisons: [{ id, text, value }] (lifetime hours as things you can picture), '
+      + 'clock: { hours[24], weekday[7] } (minutes by hour of day and weekday, last 365 days) | null, unlocks: [{ name, icon_url, rarity, unlocked_at, grade, points, platform, game_id, title }] (12 newest), '
       + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
   });
 
