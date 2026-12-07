@@ -21,9 +21,12 @@ const UI = { skip: skipReason || false };
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'public');
 const NOW = Date.now();
 const YEAR = new Date(NOW).getFullYear();
-const DEFAULT_LAYOUT = 'kpis,live,facts,jump,suggest,recap,chart,top,recent,accounts,-heatmap,-backlog';
-// Home's heading: this week's playtime ("4h 27m this week"); the greeting is the eyebrow above it
-const HOME_H1 = /^(\d[\d,.]*h(?: \d+m)?|\d+m) this week$/;
+// Home before Today: the stat cards, the 30-day chart and Accounts on (tests of those sections set it)
+const CLASSIC_LAYOUT = 'kpis,live,facts,jump,suggest,recap,chart,top,recent,accounts,-heatmap,-backlog,-almost,-week';
+const DEFAULT_LAYOUT = 'live,suggest,almost,week,facts,jump,recap,top,recent,-kpis,-chart,-accounts,-heatmap,-backlog';
+// Home's heading: the brief ("21 hours in the last 7 days, about your usual. …"), or this week's
+// playtime ("4h 27m this week") before anything is tracked; the greeting is the eyebrow above it
+const HOME_H1 = /^((\d[\d,.]*h(?: \d+m)?|\d+m) this week|\S.* in the last 7 days[,.] .+|Nothing played .+)$/;
 
 let browser;
 let guard;
@@ -240,6 +243,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const lt = await S.ok('/stats/lifetime');
     const tracked = 90 + 45 + 120 + 12; // every tracked session seeded (manual + synced)
     assert.equal(lt.total_minutes, Object.values(D.minutes).reduce((a, b) => a + b, 0), 'API lifetime = sum of seeded totals');
+    await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: CLASSIC_LAYOUT } });
     const h = await visit('/');
     try {
       const kpi = (label) => h.page.locator('.kpi', { has: h.page.locator('.label', { hasText: label }) });
@@ -260,7 +264,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const plural = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
       assert.equal(await kpi('This week').locator('.sub').innerText(), `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, 'This week counts are pluralised correctly');
       clean(h);
-    } finally { await h.close(); }
+    } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: DEFAULT_LAYOUT } }); }
   });
 
   // ------------------------------------------------------------------ library
@@ -817,13 +821,14 @@ describe('Vestigo web UI (no password)', UI, () => {
     const row = (label) => page.locator('.modal .layout-row', { hasText: label });
     try {
       const h0 = await headings();
-      assert.ok(h0.includes('Recent sessions') && h0.includes('Accounts'), `default home: ${h0}`);
-      assert.ok(h0.indexOf('Last 30 days') < h0.indexOf('Accounts'));
+      assert.ok(h0.includes('Recent sessions') && !h0.includes('Accounts') && !h0.includes('Last 30 days'), `default home: ${h0}`);
+      assert.ok(h0.indexOf('Top this month') < h0.indexOf('Recent sessions'));
       assert.ok(!h0.some((x) => /at a glance/.test(x)), 'heatmap is off by default');
       await page.locator('#dash-custom').click();
       await page.locator('.modal', { hasText: 'Customize home' }).waitFor();
       await row('Recent sessions').locator('label.switch span').click();
-      for (let i = 0; i < 3; i++) await row('Accounts').locator('[data-up]').click();
+      await row('Accounts').locator('label.switch span').click();
+      for (let i = 0; i < 4; i++) await row('Accounts').locator('[data-up]').click();
       await row('Year heatmap').locator('label.switch span').click();
       await page.locator('#lay-save').click();
       await page.locator('.modal').waitFor({ state: 'detached' });
@@ -831,26 +836,26 @@ describe('Vestigo web UI (no password)', UI, () => {
       const check = async () => {
         const hs = await headings();
         assert.ok(!hs.includes('Recent sessions'), 'hidden section is gone');
-        assert.ok(hs.indexOf('Accounts') < hs.indexOf('Last 30 days'), `Accounts moved above the chart: ${hs}`);
+        assert.ok(hs.indexOf('Accounts') < hs.indexOf('Top this month'), `Accounts turned on and moved above Top this month: ${hs}`);
         assert.ok(hs.some((x) => x === `${YEAR} at a glance`), 'heatmap turned on');
       };
       await check();
       const saved = (await S.ok('/settings')).dashboard_layout;
-      assert.equal(saved, 'kpis,live,facts,jump,suggest,recap,accounts,chart,top,-recent,heatmap,-backlog');
+      assert.equal(saved, 'live,suggest,almost,week,facts,jump,recap,accounts,top,-recent,-kpis,-chart,heatmap,-backlog');
       await page.reload();
       await waitView(page);
       await h.settle();
       await waitUntil(async () => (await headings()).includes('Accounts'), { message: 'home rendered after reload' });
       await check();
       const fresh = await visit('/'); // another device / browser
-      try { const hs = (await fresh.page.locator('#view .dash .card-h h2').allInnerTexts()).map((x) => x.trim()); assert.ok(!hs.includes('Recent sessions') && hs.indexOf('Accounts') < hs.indexOf('Last 30 days')); } finally { await fresh.close(); }
+      try { const hs = (await fresh.page.locator('#view .dash .card-h h2').allInnerTexts()).map((x) => x.trim()); assert.ok(!hs.includes('Recent sessions') && hs.indexOf('Accounts') < hs.indexOf('Top this month')); } finally { await fresh.close(); }
 
       // hide everything -> explanatory message with a way back
       await page.locator('#dash-custom').click();
       await page.locator('.modal', { hasText: 'Customize home' }).waitFor();
       const rows = page.locator('.modal .layout-row');
       const n = await rows.count();
-      assert.equal(n, 12, 'all twelve home sections are listed');
+      assert.equal(n, 14, 'all fourteen home sections are listed');
       for (let i = 0; i < n; i++) if (await rows.nth(i).locator('input[data-on]').isChecked()) await rows.nth(i).locator('label.switch span').click();
       await page.locator('#lay-save').click();
       await page.locator('#view', { hasText: 'Every section is hidden' }).waitFor();
@@ -1054,12 +1059,11 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['body text (h1)', '#view h1', 4.5, false],
           ['muted text', '#view .page-h p', 4.5, false],
           ['card link', '#view .card-h a', 4.5, false],
-          ['KPI value', '#view .kpis .kpi:nth-child(2) .value', 4.5, false],
-          ['KPI sub', '#view .kpis .kpi:nth-child(2) .sub', 4.5, false],
-          ['feature KPI label', '#view .kpi.feature .label', 4.5, true],
-          ['feature KPI value', '#view .kpi.feature .value', 4.5, true],
-          ['feature KPI sub', '#view .kpi.feature .sub', 4.5, true],
-          ['platform chip', '#view .plat-ic', 4.5, false],
+          ['brief: game link', '#view h1.brief a', 4.5, false],
+          ['almost there: milestone', '#dash-almost .near-t', 4.5, false],
+          ['almost there: what is left', '#dash-almost .near-r .small', 4.5, false],
+          ['last 7 days: today', '#dash-week .wk7-c i.on', 3, true, { fill: true }],
+          ['last 7 days: day label', '#dash-week .wk7-d span', 4.5, false],
           ['badge.accent', '#dash-recent .badge.accent', 4.5, true],
           ['chart bar (top games)', '#view .hbar ~ .hbar .track i', 3, true, { fill: true }],
           ['active nav label', '.side .nav-link.active', 4.5, true],
@@ -1202,6 +1206,8 @@ describe('Vestigo web UI (no password)', UI, () => {
               await waitView(h.page);
               await h.settle();
               // the toast goes to the bottom right corner, clear of the controls measured on the page
+              // (on a phone, Today's pick sits right above the tab bar: brought clear of it)
+              if (key === 'home' && vp === 'phone') { await h.page.locator('#dash-suggest .sg-act .btn.primary').evaluate((e) => e.scrollIntoView({ block: 'center' })); await h.settle(); }
               if (key === 'eras') {
                 await h.page.evaluate(() => document.querySelector('#ins-what').scrollIntoView());
                 await h.page.locator('#ins-what .erastrip svg').waitFor();
@@ -1660,7 +1666,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       for (const n of fast) assert.deepEqual(during(n.t0, n.t1 + 50).filter((f) => f.shown.some((s) => s.skel)).length, 0, `no skeleton frame while ${n.p} loaded in ${Math.round(n.t1 - n.t0)}ms`);
       assert.deepEqual(res.frames.filter((f) => f.shown.length !== 1 || f.shown[0].empty).map((f) => JSON.stringify(f.shown)).slice(0, 3), [], 'every frame shows exactly one page with content');
       const burst = [...new Set(during(res.burst.t0, res.burst.t1).flatMap((f) => f.shown.map((s) => s.h1)))];
-      assert.ok(burst.every((t) => /this week$|Stats/.test(t)) && burst.includes('Stats'), `only the page being left and the last target are shown: ${burst}`);
+      assert.ok(burst.every((t) => HOME_H1.test(t) || t === 'Stats') && burst.includes('Stats'), `only the page being left and the last target are shown: ${burst}`);
       clean(h);
 
       // a slow server: the page being left stays (inert) for 150ms, then a skeleton in the new page's shape
@@ -1682,10 +1688,17 @@ describe('Vestigo web UI (no password)', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('phone 390px: the floating button never covers an edit pencil or tile once scrolled to the bottom; KPIs compact; "Jump back in" on the first screen', async () => {
+  test('phone 390px: the floating button never covers an edit pencil or tile once scrolled to the bottom; KPIs compact; Today\'s pick, and with the stat cards "Jump back in", on the first screen', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
     try {
+      // Today: the brief and the pick open the first screen
+      await page.goto(`${S.origin}/`);
+      await waitView(page);
+      await h.settle();
+      const pick = await page.locator('#dash-suggest').evaluate((e) => e.getBoundingClientRect().top + scrollY);
+      assert.ok(pick < PHONE.height * 0.6, `the pick starts at ${pick}px`);
+      await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: CLASSIC_LAYOUT } });
       const covered = [];
       let checked = 0;
       for (const path of ['/', '/library', '/sessions']) {
@@ -1722,7 +1735,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.deepEqual(covered, []);
       assert.ok(checked >= 8, `${checked} controls checked`);
       clean(h);
-    } finally { await h.close(); }
+    } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: DEFAULT_LAYOUT } }); }
   });
 
   test('chips and segments: every Library chip shows at 1400px; on a phone a row that scrolls fades its edge, Stats ranges fit 360px and all 8 statuses are one select away', async () => {
@@ -1775,6 +1788,7 @@ describe('Vestigo web UI (no password)', UI, () => {
   });
 
   test('home at 1400px: half-width cards are as tall as their content; the weekly sparkline is 7 mini bars', async () => {
+    await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: CLASSIC_LAYOUT } });
     const h = await visit('/');
     try {
       const m = await h.page.evaluate(() => {
@@ -1788,7 +1802,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(m.acc <= 1, `Accounts card slack: ${m.acc}px`);
       assert.deepEqual([m.bars, m.area], [7, 0]);
       clean(h);
-    } finally { await h.close(); }
+    } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: DEFAULT_LAYOUT } }); }
   });
 
   test('cover placeholders: a monogram plus the caption (each title once), light tints in the light theme, and "No art" differs from "Never"', async () => {
@@ -2320,7 +2334,8 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await spa(h, page.locator('.side a.nav-link', { hasText: 'Home' }), HOME_H1);
       const spin = await page.evaluate(() => { const svg = document.querySelector('#sync-all-btn svg'); const a = svg.getAnimations()[0]; return { same: svg === window.__svg && a === window.__spin, state: a?.playState, t: a?.currentTime }; });
       assert.ok(spin.same && spin.state === 'running' && spin.t > t0, `the spinner kept turning (${JSON.stringify(spin)}, started at ${t0})`);
-      assert.ok(await page.locator('#view [data-action="sync-all"].loading').count() >= 1, 'a sync button drawn meanwhile (Home\'s "Sync now") shows the sync too');
+      // (Home's Accounts card, with its "Sync now", is off by default since Today)
+      assert.equal(await page.locator('#view [data-action="sync-all"].loading').count(), await page.locator('#view [data-action="sync-all"]').count(), 'a sync button drawn meanwhile (Home\'s "Sync now") shows the sync too');
       fake.running = false;
       await toast(page, 'Sync complete');
       await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -2581,8 +2596,8 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     const p = await visit('/', { viewport: PHONE });
     try {
       const pencil = p.page.locator('#dash-recent [data-edit-session]').first();
-      await pencil.scrollIntoViewIfNeeded();
-      await p.page.evaluate(() => window.scrollBy(0, 120));
+      await pencil.evaluate((el) => el.scrollIntoView({ block: 'center' })); // (Recent sessions is near the end of Home: never scrolled to the very bottom)
+      await p.page.waitForTimeout(100);
       const y0 = await p.page.evaluate(() => scrollY);
       assert.ok(y0 > 200, `Home is scrolled (${y0}px)`);
       await pencil.click();
@@ -2765,50 +2780,44 @@ describe('Home: tracking health', UI, () => {
     return { h, page: h.page, pill, text: async () => (await pill.innerText()).replace(/\s+/g, ' ').trim(), level: () => pill.evaluate((e) => [...e.classList].find((c) => c.startsWith('h-'))) };
   }
 
-  test('healthy: a green "Up to date" pill with the last and next sync, no attention row; the week line compares like with like and follows the week start', async () => {
+  const fixes = async (page) => (await page.locator('#view .fixes .attn-card').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+
+  test('healthy: a green "Up to date" pill with the last and next sync, no quick fixes; the brief says when you last played', async () => {
     const { h, page, pill, text, level } = await home();
     try {
       assert.equal(await level(), 'h-good');
       assert.match(await text(), /^Up to date · synced 2 hours ago · next \d{1,2}:\d{2}\s?[AP]M$/);
       assert.equal(await pill.getAttribute('href'), '/accounts');
-      assert.equal(await page.locator('#view .attn').count(), 0, 'nothing needs attention');
+      assert.equal(await page.locator('#view .fixes').count(), 0, 'nothing needs fixing');
       assert.match(await page.locator('#view .dash-h .eyebrow').innerText(), /good (morning|afternoon|evening)|late night/i, 'the greeting is the eyebrow');
-      assert.equal((await page.locator('#view h1').innerText()).trim(), '0m this week');
-      // this week so far against the same days of last week (Monday weeks: today's weekday a week ago, back to Monday)
-      const dow = new Date(NOW).getDay();
-      const span = (ws) => ((dow - ws + 7) % 7) + 1;
-      const lastWeek = (ws) => 30 * (7 <= 7 + span(ws) - 1 ? 1 : 0) + 20 * (7 + dow <= 7 + span(ws) - 1 ? 1 : 0);
-      const line = async () => (await page.locator('#view .dash-h p').innerText()).replace(/\s+/g, ' ').trim();
-      assert.equal(await line(), `down ${lastWeek(1)}m vs last week · 0 games · 0 sessions`.replace(/^down 0m vs last week/, 'Same as last week'));
-      await S.ok('/settings', { method: 'PUT', body: { week_starts_on: 0 } });
-      await page.reload();
-      await waitView(page);
-      assert.equal(await line(), `down ${lastWeek(0)}m vs last week · 0 games · 0 sessions`, 'Sunday weeks reach back to last Sunday');
+      // the only play was a week ago and more: the brief says so, the game a link
+      assert.equal((await page.locator('#view h1').innerText()).replace(/\s+/g, ' ').trim(), 'Nothing played in the last 7 days. The last time was Celeste, 7 days ago.');
+      assert.match(await page.locator('#view h1 a').getAttribute('href'), /^\/game\/\d+$/);
+      assert.equal((await page.locator('#view .dash-h p').innerText()).trim(), 'Nothing played yet today');
       clean(h);
-    } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { week_starts_on: 1 } }); }
+    } finally { await h.close(); }
   });
 
-  test('stale: "Last sync 2 days ago (expected daily)" in amber when a sync is overdue by half its interval', async () => {
+  test('stale: "Last sync 2 days ago (expected daily)" is a quick fix when a sync is overdue by half its interval', async () => {
     set('last_sync_at = ?, next_sync_at = ?', NOW - 2 * DAY - HOUR, NOW - DAY);
-    const { h, text, level } = await home();
+    const { h, page, pill } = await home();
     try {
-      assert.equal(await level(), 'h-warn');
-      assert.equal(await text(), 'Last sync 2 days ago (expected daily)');
+      assert.equal(await pill.count(), 0, 'no green pill while something is wrong');
+      assert.deepEqual(await fixes(page), ['Last sync 2 days ago (expected daily) Check your accounts']);
       clean(h);
     } finally { await h.close(); set('last_sync_at = ?, next_sync_at = ?', NOW - 2 * HOUR, NOW + 22 * HOUR); }
   });
 
-  test('failing: "Steam sync failed · Fix" in red, linking to Accounts; a sync error in the log adds an attention card', async () => {
+  test('failing: "Steam couldn’t be checked" in red, linking to Accounts; a sync error in the log adds a second fix', async () => {
     set("last_status = 'error', last_error = 'Steam API key rejected'");
     const log = S.db.prepare('INSERT INTO logs(time, level, source, message) VALUES (?, ?, ?, ?)').run(Date.now(), 'error', 'sync', 'e2e: Steam API key rejected').lastInsertRowid;
-    const { h, page, pill, text, level } = await home();
+    const { h, page } = await home();
     try {
-      assert.equal(await level(), 'h-bad');
-      assert.equal(await text(), 'Steam sync failed · Fix');
-      const cards = (await page.locator('#view .attn .attn-card').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
-      assert.deepEqual(cards, ['1 sync error in 24 hours View log']);
-      assert.equal(await page.locator('#view .attn .attn-card').getAttribute('href'), '/system');
-      await pill.click();
+      assert.equal(await page.locator('#view .fixes.bad').count(), 1);
+      assert.equal(await page.locator('#view .fixes').getAttribute('open'), '', 'open on a desktop');
+      assert.deepEqual(await fixes(page), ['Steam couldn’t be checked See what went wrong', '1 problem checking your accounts today See the log']);
+      assert.deepEqual(await page.locator('#view .fixes .attn-card').evaluateAll((els) => els.map((e) => e.getAttribute('href'))), ['/accounts', '/system']);
+      await page.locator('#view .fixes .attn-card').first().click();
       await waitH1(page, 'Accounts');
       clean(h);
     } finally {
@@ -2818,20 +2827,18 @@ describe('Home: tracking health', UI, () => {
     }
   });
 
-  test('paused: "1 account paused · Resume" in amber, linking to Accounts; possible duplicates add a card', async () => {
+  test('paused: "Vestigo isn’t checking your accounts right now" as a quick fix; possible duplicates add one', async () => {
     set('enabled = 0');
     const extra = [];
     for (const title of ['Celeste', 'Celeste Deluxe Edition']) extra.push((await S.ok('/games', { method: 'POST', body: { title, merge: false } })).id);
     const dupes = await S.ok('/duplicates?summary=true');
     const n = dupes.counts.suggestions + dupes.counts.double_counted;
-    const { h, page, pill, text, level } = await home();
+    const { h, page } = await home();
     try {
-      assert.equal(await level(), 'h-warn');
-      assert.equal(await text(), '1 account paused · Resume');
-      assert.equal(await pill.getAttribute('href'), '/accounts');
       assert.ok(n > 0, 'the fixture has duplicates');
-      assert.deepEqual((await page.locator('#view .attn .attn-card').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim()), [`${n} possible duplicate${n === 1 ? '' : 's'} Merge or exclude`]);
-      await page.locator('#view .attn-card').click();
+      assert.equal((await page.locator('#view .fixes summary b').innerText()).trim(), '2 quick fixes');
+      assert.deepEqual(await fixes(page), ['Vestigo isn’t checking your accounts right now Turn it back on', `${n === 1 ? 'A game may be counted twice' : `${n} games may be counted twice`} Merge them or leave one out`]);
+      await page.locator('#view .fixes .attn-card').nth(1).click();
       await waitH1(page, 'Duplicates');
       clean(h);
     } finally {

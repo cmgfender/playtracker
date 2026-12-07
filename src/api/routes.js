@@ -34,6 +34,7 @@ import { franchiseList, franchiseDetail, gameFranchise } from '../services/franc
 import { gameStory } from '../services/gamestory.js';
 import { legends, legend, addEra, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../services/legends.js';
 import { findings } from '../services/findings.js';
+import { brief } from '../services/brief.js';
 import fsp from 'node:fs';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { HttpError, toInt, toTime } from '../util.js';
@@ -1413,6 +1414,12 @@ export function registerRoutes(r, app) {
   }, { summary: 'Download one kept backup' });
   r.delete('/api/v1/backups/:name', (c) => { fs.unlinkSync(backupFile(c.params.name)); return { ok: true }; }, { summary: 'Delete one kept backup' });
 
+  r.get('/api/v1/summary/brief', () => brief(db) || { minutes: 0, parts: [], text: null }, {
+    summary: "Home's opening line: the last 7 days (today included) set against your usual week, in words, with the games behind it (tracked play only)",
+    returns: '{ day, minutes, days: [{ day, minutes }] (the last 7, oldest first), usual_week_minutes | null (the average of up to 8 weeks before; null under 2 weeks of tracking), usual_day_minutes | null, '
+      + 'compare: far_below|below|usual|above|far_above|null, games_played, games: [{ game_id, title, minutes }] (top 5), today: { minutes, game_id?, title? }, last_played: { game_id, title, day } | null, '
+      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked) }',
+  });
   // ---------- weekly summary ----------
   r.get('/api/v1/summary/week', (c) => {
     const weeksAgo = c.query.weeks_ago == null || c.query.weeks_ago === '' ? 1 : toInt(c.query.weeks_ago);
