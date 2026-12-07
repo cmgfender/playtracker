@@ -9,9 +9,10 @@
 //   cover the cover at a size for a TV (Steam's 2x, IGDB's 1080p, Xbox and PlayStation scaled to 1200)
 // Every URL may still fail to load (Steam has no hero for some apps): the TV falls back in order.
 
-import { recordBasics } from './insights.js';
+import { recordBasics, punchcard, timeline } from './insights.js';
 import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
+import { legends } from './legends.js';
 import { memo, dayKey } from './stats.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
@@ -19,12 +20,20 @@ const IGDB = (size, id) => `https://images.igdb.com/igdb/image/upload/${size}/${
 const STEAM_APP = /\/steam\/apps\/(\d+)\//;
 
 const safeJson = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
+/** An image address a TV can load: Xbox and Microsoft Store art comes as http://, which tvOS refuses. */
+export function secure(url) {
+  if (!url) return url;
+  return String(url)
+    .replace(/^http:\/\/images-eds\.xboxlive\.com\//, 'https://images-eds-ssl.xboxlive.com/')
+    .replace(/^http:\/\/(store-images\.s-microsoft\.com|images-eds-ssl\.xboxlive\.com|image\.xboxlive\.com|image\.api\.playstation\.com|cdn\.cloudflare\.steamstatic\.com)\//, 'https://$1/');
+}
 const sized = (url, w) => (/^https?:\/\/(store-images\.s-microsoft\.com|images-eds(-ssl)?\.xboxlive\.com|image\.api\.playstation\.com)\//.test(url)
   && !/[?&]w=\d/.test(url) ? `${url}${url.includes('?') ? '&' : '?'}w=${w}` : url);
 
 /** A cover at a size for a TV: the same picture, asked for bigger where the host can. */
-export function bigCover(url) {
-  if (!url) return null;
+export function bigCover(raw) {
+  if (!raw) return null;
+  const url = secure(raw);
   if (STEAM_APP.test(url) && /library_600x900\.jpg$/.test(url)) return url.replace('library_600x900.jpg', 'library_600x900_2x.jpg');
   if (/images\.igdb\.com\/igdb\/image\/upload\/t_[a-z_0-9]+\//.test(url)) return url.replace(/\/t_[a-z_0-9]+\//, '/t_1080p/');
   return sized(url, 1200);
@@ -42,11 +51,12 @@ export function gameArt(db, ids) {
     const mine = entries.filter((e) => e.game_id === g.id);
     const steam = mine.find((e) => e.platform === 'steam' && /^\d+$/.test(e.ext_id))?.ext_id
       || mine.map((e) => e.cover_url).concat(g.cover_url).map((u) => STEAM_APP.exec(u || '')?.[1]).find(Boolean);
-    const psn = mine.filter((e) => e.platform === 'psn').map((e) => safeJson(e.meta)).find((m) => m.hero || m.logo) || {};
+    // key art a store sent with the game (PlayStation's concept images, Xbox's title images), kept at sync
+    const store = mine.map((e) => safeJson(e.meta)).find((m) => m.hero || m.logo) || {};
     const hero = steam ? `${STEAM}/${steam}/library_hero.jpg`
-      : psn.hero ? sized(psn.hero, 1920)
+      : store.hero ? sized(secure(store.hero), 1920)
         : g.art_image ? IGDB('t_1080p', g.art_image) : null;
-    const logo = steam ? `${STEAM}/${steam}/logo.png` : psn.logo ? sized(psn.logo, 800) : null;
+    const logo = steam ? `${STEAM}/${steam}/logo.png` : store.logo ? sized(secure(store.logo), 800) : null;
     const cover = bigCover(g.cover_url) || (g.cover_image ? IGDB('t_1080p', g.cover_image) : null);
     // a hero from another source than the cover too (Steam may have none): the TV tries them in turn
     const alt = steam && g.art_image ? IGDB('t_1080p', g.art_image) : null;
@@ -67,7 +77,15 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
       id: f.id, name: f.name, games: f.games, played: f.played, finished: f.finished, minutes: f.minutes,
       first_year: f.first_day ? Number(f.first_day.slice(0, 4)) : null, last_year: f.last_day ? Number(f.last_day.slice(0, 4)) : null, covers: f.covers.map(bigCover),
     }));
-    return { trophy_case: tc, records: rec, series: fr, comparisons: comparisons(tc.minutes) };
+    // when in the day play happens, over the last year (tracked play with times)
+    const pc = punchcard(db, { range: '365d', weekStartsOn, now });
+    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday } : null;
+    // the newest unlocks, every platform, with their icons
+    const unlocks = db.prepare(`SELECT a.name, a.icon_url, a.rarity, a.unlocked_at, a.grade, a.points, e.platform, e.game_id, g.title FROM achievements a
+      JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
+      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.unlocked_at IS NOT NULL AND a.unlocked_at <= ? ORDER BY a.unlocked_at DESC LIMIT 12`).all(now)
+      .map((u) => ({ ...u, icon_url: secure(u.icon_url), rarity: u.rarity != null ? Math.round(u.rarity * 10) / 10 : null }));
+    return { trophy_case: tc, records: rec, series: fr, comparisons: comparisons(tc.minutes), clock, unlocks };
   });
 }
 
@@ -88,4 +106,74 @@ export function comparisons(minutes) {
   ];
   return yard.map((y) => ({ id: y.id, value: Math.floor(h / y.per) })).filter((y) => y.value >= 1)
     .map((y) => ({ ...y, text: yard.find((x) => x.id === y.id).text(y.value.toLocaleString('en-US')) }));
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** Meteorological seasons (northern): a season's months, and the name. Winter starts in December. */
+const SEASONS = [{ name: 'Winter', months: [12, 1, 2] }, { name: 'Spring', months: [3, 4, 5] }, { name: 'Summer', months: [6, 7, 8] }, { name: 'Autumn', months: [9, 10, 11] }];
+
+/**
+ * This month and this season in the years before: what you played then, for a TV scene that looks back.
+ * { month: { name, years: [{ year, years_ago, minutes, games, top: [{ game_id, title, minutes, cover }] }] },
+ *   season: { name, years: [{ year (the year it started), label, years_ago, minutes, games, top }] } }
+ * Newest first; only years with play in them; at most 6 of each.
+ */
+export function lookback(db, { now = Date.now() } = {}) {
+  const today = dayKey(now);
+  return memo(db, `showcase-lookback:${today}`, () => {
+    const y0 = Number(today.slice(0, 4));
+    const m0 = Number(today.slice(5, 7));
+    const season = SEASONS.find((s) => s.months.includes(m0));
+    // a season's year is the year it started: December 2025 starts the winter of 2025-26
+    const seasonYear = (y, m) => (season.name === 'Winter' && m <= 2 ? y - 1 : y);
+    const thisSeason = seasonYear(y0, m0);
+    const rows = db.prepare(`SELECT substr(day, 1, 7) k, game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day < ? GROUP BY k, game_id`).all(`${y0}-${String(m0).padStart(2, '0')}-01`);
+    const month = new Map();
+    const seas = new Map();
+    const add = (map, key, id, m) => { if (!map.has(key)) map.set(key, new Map()); const g = map.get(key); g.set(id, (g.get(id) || 0) + m); };
+    for (const r of rows) {
+      const y = Number(r.k.slice(0, 4)); const m = Number(r.k.slice(5, 7));
+      if (m === m0 && y < y0) add(month, y, r.game_id, r.m);
+      if (season.months.includes(m)) { const sy = seasonYear(y, m); if (sy < thisSeason) add(seas, sy, r.game_id, r.m); }
+    }
+    const game = db.prepare('SELECT g.id, g.title, g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
+    const shape = (map, extra) => [...map].sort((a, b) => b[0] - a[0]).map(([y, g]) => {
+      const ranked = [...g].filter(([, m]) => m >= 1).sort((a, b) => b[1] - a[1]);
+      const minutes = Math.round(ranked.reduce((a, [, m]) => a + m, 0));
+      const top = ranked.slice(0, 3).map(([id, m]) => { const x = game.get(id); return x ? { game_id: id, title: x.title, minutes: Math.round(m), cover: bigCover(x.cover_url) || (x.cover_image ? IGDB('t_1080p', x.cover_image) : null) } : null; }).filter(Boolean);
+      return { year: y, ...extra(y), minutes, games: ranked.length, top };
+    }).filter((x) => x.minutes >= 10 && x.top.length).slice(0, 6);
+    return {
+      month: { name: MONTHS[m0 - 1], years: shape(month, (y) => ({ years_ago: y0 - y })) },
+      season: { name: season.name, years: shape(seas, (y) => ({ years_ago: thisSeason - y, label: season.name === 'Winter' ? `Winter ${y}–${String((y + 1) % 100).padStart(2, '0')}` : `${season.name} ${y}` })) },
+    };
+  });
+}
+
+/**
+ * Your eras and legends, for the TV: the eras you named (or, when you named none, the ones found in your play),
+ * then a few legends - the console generations you lived through and what you kept coming back to.
+ * { eras: [{ id, name, from_day, to_day, minutes, games, top, covers, why?, suggested }],
+ *   legends: [{ kind, id, name, tagline, minutes, games, from, to, top, covers, share }],
+ *   chapters: [{ kind: game | variety | break, game_id, title, cover, from, to (YYYY-MM), months, minutes, total_minutes, share, ordinal, games }] (the career's timeline eras, the last 12) }
+ */
+export function legendsShowcase(db, settings, { now = Date.now() } = {}) {
+  const L = legends(db, settings, { now });
+  const total = L.career?.minutes || 0;
+  const covers = (c) => (c || []).map(bigCover).filter(Boolean).slice(0, 3);
+  const named = L.eras.filter((e) => e.minutes > 0).map((e) => ({ id: e.id, name: e.name, from_day: e.from_day, to_day: e.to_day || null, minutes: e.minutes, games: e.played, top: e.top, covers: covers(e.covers), suggested: false }));
+  const found = L.suggested.map((s) => ({ id: s.key, name: s.name, from_day: s.from, to_day: s.to, minutes: s.minutes, games: null, top: s.game?.title || null, covers: covers(s.game ? [s.game.cover_url] : []), why: s.why, suggested: true }));
+  const eras = (named.length ? named : found).sort((a, b) => (a.from_day || '').localeCompare(b.from_day || '')).slice(0, 6);
+  const pick = (cards, n) => (cards || []).filter((c) => c.minutes > 0).slice(0, n);
+  const gens = pick([...(L.generations || [])].sort((a, b) => b.minutes - a.minutes), 2);
+  const out = [...gens, ...pick(L.trends, 1), ...pick(L.genres, 2), ...pick(L.makers, 1)]
+    .map((c) => ({ kind: c.kind, id: c.id, name: c.name, tagline: c.tagline || null, minutes: c.minutes, games: c.played, from: c.from, to: c.to, top: c.top, covers: covers(c.covers), share: total ? Math.round((c.minutes / total) * 1000) / 10 : null }));
+  // the career in chapters: the run of months a game led (or a varied stretch, or a break), oldest first
+  const t = timeline(db, { range: 'all', group: 'month', limit: 1, now });
+  const chapters = (t.eras || []).filter((e) => e.kind !== 'break' || e.months >= 3).slice(-12).map((e) => ({
+    kind: e.kind, game_id: e.game_id, title: e.title, cover: bigCover(e.cover_url), from: e.from, to: e.to, months: e.months,
+    minutes: e.minutes, total_minutes: e.total_minutes, share: e.share, ordinal: e.ordinal,
+    games: (e.kind === 'game' ? e.alongside : e.games).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes, cover: bigCover(g.cover_url) })),
+  }));
+  return { eras, legends: out, chapters };
 }
