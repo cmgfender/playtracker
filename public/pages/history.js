@@ -55,8 +55,8 @@ export async function historyPage(view, stale) {
           <button class="btn sm ghost" data-keep>Keep mine</button></div>
       </div></div>`;
   view.innerHTML = `
-    <div class="page-h"><div><h1>Improve history</h1><p>Platforms only report lifetime totals, so play from before tracking is dated from whatever evidence exists. Answer roughly when you played the least certain games — one click each.</p></div></div>
-    <div class="card"><div class="card-h"><h2>How well your history is dated</h2><b class="nowrap">${sure}% solid</b></div>
+    <div class="page-h"><div><h1>Improve history</h1><p>Your platforms only say how many hours you've played in total, not when. For play from before Vestigo, it guesses the dates from clues like achievements and release dates. Tell it roughly when you played the games it's least sure about, one click each.</p></div></div>
+    <div class="card"><div class="card-h"><h2>How sure Vestigo is of when you played</h2><b class="nowrap">${sure}% sure</b></div>
       <div class="meter" style="height:12px;display:flex">${seg.map(([k, c]) => (m[k] ? `<i style="width:${(m[k] / all) * 100}%;background:${c}" title="${k}"></i>` : '')).join('')}</div>
       <div class="row wrap" style="margin-top:10px;gap:14px">${seg.map(([k, c, l]) => `<span class="tiny"><span class="dot" style="background:${c}"></span> ${l} ${fmtHours(m[k], 0)}h</span>`).join('')}</div>
       <p class="tiny muted" style="margin-bottom:0">${rev.style ? `Dating uses your own play pattern, learned from ${rev.style.games} games tracked from start to finish.` : 'Once a few games have been tracked from first session to last, Vestigo learns how you spread play over a game and dates history the same way.'}</p></div>
@@ -69,7 +69,7 @@ export async function historyPage(view, stale) {
       <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let Vestigo date them from the evidence, or keep yours.</p>
       ${rev.check.map(checkRow).join('')}</div>` : ''}
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${rev.total} games · ${fmtHours(rev.uncertain_minutes, 0)}h uncertain</span></div>
-      <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>Nothing left to answer</h2><p>All pre-tracking history is dated from solid evidence or by you.</p></div>`}</div>
+      <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>Nothing left to answer</h2><p>All your play from before Vestigo is dated from good clues or by you.</p></div>`}</div>
       ${rev.total > rev.items.length ? '<button class="btn sm ghost" id="hist-more" style="margin-top:10px">Show more</button>' : ''}</div>`;
   let offset = rev.items.length;
   const done = (el, msg) => { el.style.opacity = '.45'; el.querySelectorAll('button,select,input').forEach((x) => { x.disabled = true; }); if (msg) toast(msg); };

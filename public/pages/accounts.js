@@ -125,18 +125,25 @@ export async function accountModal(platforms, existing = null) {
   });
 }
 
+/** The schedule as a sentence: "Checks every account daily at 04:00", "Checks only when you ask". */
+export function scheduleWords(label) {
+  if (!label) return '';
+  if (/^Manual/.test(label)) return 'Checks your accounts only when you ask';
+  return `Checks every account ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
+
 export async function accounts(view, stale) {
   const [accs, platforms, syncs] = await Promise.all([api('/accounts'), api('/platforms'), api('/syncs?limit=40')]);
   if (stale()) return;
   view.innerHTML = `
-    <div class="page-h"><div><h1>Accounts</h1><p>Global schedule: ${esc(state.settings?.schedule_label || '')} · <a href="/settings" data-link class="link">change</a></p></div>
+    <div class="page-h"><div><h1>Accounts</h1><p>${esc(scheduleWords(state.settings?.schedule_label))} · <a href="/settings" data-link class="link">change</a></p></div>
       <div class="row"><button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button><button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
         <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : esc(a.schedule_label)}${a.schedule ? ' <span class="badge">custom</span>' : ''}</div></div>
         ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
       ${a.last_error ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(a.last_error)}</div>` : ''}
-      ${a.history_model ? `<div class="small muted" title="How ${esc(plat(a.platform).label)} reports history and how Vestigo interprets it">Totals update ${esc(a.history_model.update)} · last played = ${esc(a.history_model.last_played)}${a.history_model.counters.length ? ` · ${esc(a.history_model.counters.join(', '))}` : ''}</div>` : ''}
+      ${a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
       ${a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(a.presence.error)}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>Live presence every ${Math.round(a.presence.interval_sec / 60) || 1} min${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
       <div class="meta"><div><b>${a.games ?? 0}</b><span>games</span></div><div><b>${fmtHours(a.minutes ?? 0)}h</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>

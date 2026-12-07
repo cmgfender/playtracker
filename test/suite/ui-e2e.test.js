@@ -1859,7 +1859,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     const row = (t) => page.locator('.hist-row', { has: page.locator('a.ttl', { hasText: t }) });
     try {
-      const solid = async () => Number((await page.locator('.card-h b', { hasText: 'solid' }).innerText()).match(/(\d+)%/)[1]);
+      const solid = async () => Number((await page.locator('.card-h b', { hasText: 'sure' }).innerText()).match(/(\d+)%/)[1]);
       const solid0 = await solid();
       assert.equal(await page.locator('.hist-row').count(), Math.min(30, rev.items.length), 'one row per uncertain game');
       assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} games`));

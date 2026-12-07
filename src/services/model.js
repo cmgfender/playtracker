@@ -147,8 +147,9 @@ export function modelFor(provider, account = null) {
 
     describe() {
       const upd = { 'on-exit': 'when a game closes', delayed: `after a session, with ~${h.lag_min} min delay`, periodic: `periodically during play (~${h.lag_min} min lag)`, 'on-report': 'whenever you push a report' }[h.update];
+      const plain = { 'on-exit': 'Hours update when you quit a game', delayed: `Hours update about ${h.lag_min} minutes after you stop playing`, periodic: `Hours update every ${h.lag_min} minutes or so while you play`, 'on-report': 'Hours update whenever a report is sent' }[h.update];
       return {
-        update: upd,
+        update: upd, plain,
         last_played: `${meaning === 'start' ? 'session start (launch)' : 'session end'}${calibrated ? ` — calibrated from ${(cal.start || 0) + (cal.end || 0)} observed sessions` : declared !== meaning ? '' : ' (declared)'}`,
         counters: [h.first_played && 'first played', h.play_count && 'launch count', h.recent && `last ${h.recent.days} days`, h.devices && `per device (${h.devices.join(', ')})`].filter(Boolean),
         grouping: h.grouping,
