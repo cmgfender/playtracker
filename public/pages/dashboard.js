@@ -149,6 +149,8 @@ export async function dashboard(view, stale) {
     api('/history/summary').catch(() => null),
     on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
     on.has('facts') ? api('/stats/facts?limit=4').catch(() => null) : null,
+    api('/summary/brief').catch(() => null),
+    on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
   ]);
   const early = lsGet(FIRSTRUN) === '1' ? null : sections();
   const d = await api('/summary');
@@ -178,7 +180,7 @@ export async function dashboard(view, stale) {
 
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
-  const [heat, upNext, dupes, hist, recap, facts] = await (early || sections());
+  const [heat, upNext, dupes, hist, recap, facts, brief, miles] = await (early || sections());
   // the first-run checklist stays on Home (on the device that saw it) until it is dismissed
   const ck = lsGet(FIRSTRUN) === '1' ? await checklistData(d.accounts, true, { dupes, hist }) : null;
   if (stale()) return;
@@ -187,9 +189,10 @@ export async function dashboard(view, stale) {
   const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
   const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
   const attention = [
-    nDupes && ['/duplicates', 'dupes', plural(nDupes, 'possible duplicate'), 'Merge or exclude'],
-    nRough && ['/history', 'history', `${plural(nRough, 'game')} with rough history dates`, 'Say when you played'],
-    d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'sync error')} in 24 hours`, 'View log', 'bad'],
+    health && health.level !== 'good' && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
+    nDupes && ['/duplicates', 'dupes', nDupes === 1 ? 'A game may be counted twice' : `${nDupes} games may be counted twice`, 'Merge them or leave one out'],
+    nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
+    d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);
   const noTracked = !wk.sessions && !mo.tracked_minutes;
   const html = {
@@ -219,6 +222,8 @@ export async function dashboard(view, stale) {
         <div class="row" style="margin-top:12px"><button class="btn sm" data-action="sync-all">${icon('sync')}<span class="lbl">Sync now</span></button><a class="btn sm ghost" href="/accounts?add=1" data-link>${icon('plus')}Add</a></div></div>`,
     heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Stats${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),
     recap: () => recapCard(recap),
+    almost: () => almostCard(miles),
+    week: () => weekCard(brief),
     // only while there is something to say: a day without facts shows no empty card
     facts: () => (facts?.facts?.length ? `<div class="card" id="dash-facts"><div class="card-h"><h2>Did you know</h2><a href="/insights" data-link>Insights${arrow()}</a></div><ul class="hl">${facts.facts.map((f) => `<li>${factLine(f)}</li>`).join('')}</ul></div>` : ''),
     backlog: () => (upNext ? `<div class="card"><div class="card-h"><h2>Up next</h2><a href="/library?status=playing" data-link>Library${arrow()}</a></div>
@@ -238,12 +243,13 @@ export async function dashboard(view, stale) {
     if (i < shown.length) blocks.push(shown[i].out);
   }
   view.innerHTML = `
-    <div class="page-h dash-h"><div><div class="eyebrow">${greeting}</div><h1>${fmtMin(wk.total_minutes)} this week</h1><p>${weekLine(d)}</p></div>
-      <div class="row wrap dash-act">${health ? `<a class="health h-${health.level}" href="/accounts" data-link><span class="hdot" aria-hidden="true"></span><span>${esc(health.text)}${health.action ? ` · <u>${health.action}</u>` : ''}</span></a>` : ''}
+    <div class="page-h dash-h"><div>${briefHead(brief, greeting, d, wk)}</div>
+      <div class="row wrap dash-act">${health?.level === 'good' ? `<a class="health h-${health.level}" href="/accounts" data-link><span class="hdot" aria-hidden="true"></span><span>${esc(health.text)}${health.action ? ` · <u>${health.action}</u>` : ''}</span></a>` : ''}
         <button class="btn ghost sm" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('settings')}<span class="desk-only">Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Log session</button></div></div>
     <div class="dash">
     ${ck ? `<div class="card checklist-card" id="checklist">${checklist(ck)}</div>` : ''}
-    ${attention.length ? `<div class="attn" role="group" aria-label="Needs attention">${attention.map(([href, ic, what, act, cls = '']) => `<a class="card attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`).join('')}</div>` : ''}
+    ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow">${attention.length === 1 ? '' : 'to keep your numbers right'}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
+      <div class="attn" role="group" aria-label="Quick fixes">${attention.map(([href, ic, what, act, cls = '']) => `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`).join('')}</div></details>` : ''}
     ${blocks.join('\n') || `<div class="card muted">Every section is hidden. <a href="#" id="dash-custom2" class="link">Customize</a> to bring some back.</div>`}
     </div>
     <button class="fab" id="fab-log" aria-label="Log session">${icon('plus')}</button>`;
@@ -284,6 +290,8 @@ const DASH_SECTIONS = {
   jump: { label: 'Jump back in', desc: 'Played in the last two weeks' },
   suggest: { label: 'What should I play?', desc: 'A pick for the time you have' },
   recap: { label: 'Last week', desc: 'Hours, top games, achievements and the change from the week before' },
+  almost: { label: 'Almost there', desc: 'The milestones you are closest to', half: true },
+  week: { label: 'Last 7 days', desc: 'Each day against your usual day', half: true },
   chart: { label: 'Last 30 days', desc: 'Daily chart', half: true },
   top: { label: 'Top this month', desc: 'Most played games', half: true },
   recent: { label: 'Recent sessions', desc: '', half: true },
@@ -291,7 +299,7 @@ const DASH_SECTIONS = {
   heatmap: { label: 'Year heatmap', desc: 'Every day of this year' },
   backlog: { label: 'Up next', desc: 'Games marked Playing or Backlog' },
 };
-const DEFAULT_LAYOUT = 'kpis,live,facts,jump,suggest,recap,chart,top,recent,accounts,-heatmap,-backlog';
+const DEFAULT_LAYOUT = 'live,suggest,almost,week,facts,jump,recap,top,recent,-kpis,-chart,-accounts,-heatmap,-backlog';
 
 export function parseLayout(str) {
   const out = String(str || DEFAULT_LAYOUT).split(',').map((x) => x.trim()).filter(Boolean)
@@ -381,4 +389,54 @@ function recapCard(w) {
       </div>${extra.length ? `<p class="small muted recap-x">${extra.join(' · ')}</p>` : ''}</div>
       <div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 3 })}</div>
     </div>` : `<p class="muted small" style="margin:0">No tracked play last week (${fmtMin(w.previous_minutes)} the week before).</p>`}</div>`;
+}
+
+// ---------- Today: the brief and its cards ----------
+/** The brief's parts (GET /summary/brief) as markup: figures bold, games linked. */
+function briefText(parts) {
+  return parts.map((p) => (typeof p === 'string' ? esc(p) : p.g ? `<a href="/game/${p.g}" data-link>${esc(p.t)}</a>` : `<b>${esc(p.b)}</b>`)).join('');
+}
+/** Home's heading: the brief as the title, today and the streak under it. Before any tracked play, this week's figure as before. */
+function briefHead(b, greeting, d, wk) {
+  const streak = d.month.streaks.current;
+  const t = d.today;
+  const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
+  const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
+  if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${fmtMin(wk.total_minutes)} this week</h1><p>${weekLine(d)}</p>`;
+  return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(b.parts)}</h1><p>${sub}</p>`;
+}
+/** A tracking problem as a quick fix, in plain words: [what, what to do]. */
+function healthFix(h, accounts) {
+  if (h.level === 'bad') return [esc(h.text.replace(/ sync failed/, ' couldn’t be checked')), 'See what went wrong'];
+  const paused = accounts.filter((a) => !a.enabled).length;
+  if (paused) return [paused === accounts.length ? 'Vestigo isn’t checking your accounts right now' : `${plural(paused, 'account')} ${paused === 1 ? 'isn’t' : 'aren’t'} being checked`, 'Turn it back on'];
+  return [esc(h.text), 'Check your accounts'];
+}
+/** The milestones nearest to being reached (GET /stats/milestones' coming), with what is left. */
+function almostCard(m) {
+  const near = (m?.coming || []).filter((x) => x.current > 0 && x.percent >= 50).slice(0, 3);
+  if (!near.length) return '';
+  const left = (x) => {
+    const n = x.target - x.current;
+    if (/hours$/.test(x.kind)) return n < 1 ? `${Math.max(1, Math.round(n * 60))}m to go` : `${Math.ceil(n)}h to go`;
+    return x.kind === 'streak' ? `${plural(Math.ceil(n), 'day')} to go` : `${Math.ceil(n).toLocaleString()} to go`;
+  };
+  const what = (x) => (x.game_id && x.title ? esc(x.text).replace(esc(x.title), `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : esc(x.text));
+  return `<div class="card" id="dash-almost"><div class="card-h"><h2>Almost there</h2><a href="/milestones" data-link>Milestones${arrow()}</a></div>
+    <div class="near">${near.map((x) => `<div class="near-r"><div class="row between"><span class="near-t">${what(x)}</span><span class="small muted nowrap">${left(x)}</span></div>
+      <div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div></div>`).join('')}</div></div>`;
+}
+/** The last 7 days, a bar each, against the usual day (a dashed line). */
+function weekCard(b) {
+  if (!b?.days?.length || !b.minutes) return '';
+  const usual = b.usual_day_minutes || 0;
+  const top = Math.max(usual, ...b.days.map((x) => x.minutes), 1);
+  const wd = (k) => new Date(`${k}T12:00`).toLocaleDateString(undefined, { weekday: 'short' });
+  return `<div class="card" id="dash-week"><div class="card-h"><h2>Last 7 days</h2><a href="/stats?range=7d" data-link>Stats${arrow()}</a></div>
+    <div class="wk7" role="img" aria-label="${esc(b.days.map((x) => `${wd(x.day)} ${fmtMin(x.minutes)}`).join(', '))}${usual ? `; your usual day ${fmtMin(usual)}` : ''}">
+      ${usual ? `<div class="wk7-u" style="bottom:${(usual / top) * 100}%"></div>` : ''}
+      ${b.days.map((x, i) => `<div class="wk7-c"><i class="${i === b.days.length - 1 ? 'on' : ''}" style="height:${x.minutes ? Math.max(3, (x.minutes / top) * 100) : 0}%"></i></div>`).join('')}
+    </div>
+    <div class="wk7-d">${b.days.map((x) => `<span>${wd(x.day).slice(0, 2)}</span>`).join('')}</div>
+    <p class="small muted" style="margin:10px 0 0">${usual ? `The dashed line is your usual day, about ${fmtMin(usual)}.` : 'After two weeks of play, a line shows your usual day.'}</p></div>`;
 }

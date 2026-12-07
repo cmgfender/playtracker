@@ -1356,3 +1356,30 @@ a.mrow.mlink:hover .ml, a.mrow.mlink:focus-visible .ml { color: var(--accent-ink
 
 .era-earlier { margin-bottom: 8px; }
 .era-earlier > summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
+
+/* ---------- Today (Home): the brief, quick fixes, almost there, the last 7 days ---------- */
+.dash-h h1.brief { font-size: clamp(22px, 2.6vw, 30px); line-height: 1.2; letter-spacing: -.015em; font-weight: 700; max-width: 34ch; text-wrap: balance; }
+.dash-h h1.brief b { font-weight: 800; }
+.dash-h h1.brief a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.dash-h h1.brief a:hover { color: var(--accent-ink); }
+.fixes { padding: 0; }
+.fixes > summary { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; min-height: 48px; }
+.fixes > summary::-webkit-details-marker { display: none; }
+.fixes .fx-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--warn); }
+.fixes.bad .fx-dot { background: var(--bad); }
+.fixes .fx-chev { color: var(--dim); transition: transform .15s; }
+.fixes[open] .fx-chev { transform: rotate(180deg); }
+.fixes .attn { padding: 0 8px 8px; gap: 4px 12px; }
+.fixes .attn-card { border-radius: 12px; border: 1px solid transparent; }
+.fixes .attn-card:hover { background: var(--bg2); border-color: var(--line); }
+.near { display: flex; flex-direction: column; gap: 14px; }
+.near-r { display: flex; flex-direction: column; gap: 6px; }
+.near-t { font-weight: 600; font-size: 14px; line-height: 1.3; min-width: 0; }
+.near .ms-bar i { background: var(--accent-ink); }
+.wk7 { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; height: 120px; align-items: end; }
+.wk7-c { height: 100%; display: flex; align-items: flex-end; }
+.wk7-c i { display: block; width: 100%; border-radius: 6px 6px 2px 2px; background: color-mix(in srgb, var(--accent) 45%, var(--bg2)); }
+.wk7-c i.on { background: var(--accent-ink); }
+.wk7-u { position: absolute; left: 0; right: 0; border-top: 2px dashed color-mix(in srgb, var(--text) 45%, transparent); z-index: 1; pointer-events: none; }
+.wk7-d { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); text-align: center; }
+@media (prefers-reduced-motion: reduce) { .fixes .fx-chev { transition: none; } }
