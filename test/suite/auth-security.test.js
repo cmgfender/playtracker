@@ -589,7 +589,9 @@ describe('API tokens', () => {
 // ---------------------------------------------------------------------------------------------
 describe('every non-public route rejects unauthenticated requests when a password is set', () => {
   let s; let cookie; let token; let revoked; let routes; let ids; let stale;
-  const PUBLIC = new Set(['GET /api/v1/health', 'GET /api/v1/auth/status', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout']);
+  const PUBLIC = new Set(['GET /api/v1/health', 'GET /api/v1/auth/status', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout',
+    // pairing a TV: the device has no credentials yet (approving the code needs them)
+    'POST /api/v1/pair', 'GET /api/v1/pair/{id}']);
   before(async () => {
     s = await startApp({ password: '' });
     // seed real data while open

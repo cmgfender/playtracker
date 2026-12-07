@@ -24,6 +24,10 @@ import os from 'node:os';
 import net from 'node:net';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// What a read-only API token may call: GET requests for stats, the library and what is being played.
+// Not settings, accounts, tokens, logs, exports or backups.
+const READ_ONLY_PATHS = /^\/api\/v1\/(health|auth\/status|summary|showcase|widget|now-playing|tags|stats(\/[\w:-]+)*|games(\/\d+(\/(achievements|stats|forecast))?)?|entries\/\d+\/snapshots|sessions(\/\d+)?|franchises(\/[^/]+)?|legends(\/[\w-]+\/[^/]+)?)\/?$/;
+export const readOnlyAllowed = (method, pathname) => (method === 'GET' || method === 'HEAD') && READ_ONLY_PATHS.test(pathname);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 // the commit the image was built from (CI sets it), so diagnostics say exactly which build runs
@@ -240,6 +244,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const cookies = parseCookies(req.headers.cookie);
     const who = auth.identify(req, cookies, url);
     if (!who.ok && !m.route.doc.public) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
+    if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
     if (wrongHost && who.via !== 'token' && pathname !== '/api/v1/health') return refuseHost(req, res, true);
     // CSRF: browser writes (cookie login, or an instance without a password) must come from our

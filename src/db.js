@@ -443,6 +443,11 @@ const MIGRATIONS = [
   `
   UPDATE entries SET last_played_at = NULL WHERE last_played_at IS NOT NULL AND last_played_at <= 0;
   `,
+  // 16: API tokens get a scope: full (everything, as before) or read (stats only: a TV, a dashboard)
+  //     (a function: a database whose version was set back to replay migrations may have it already)
+  (db) => {
+    if (!db.prepare('PRAGMA table_info(api_tokens)').all().some((c) => c.name === 'scope')) db.exec("ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'");
+  },
 ];
 
 /** The schema version this build migrates a database to. */

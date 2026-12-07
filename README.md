@@ -221,6 +221,8 @@ Totals not covered by sessions are filed as history and dated from those columns
 
 Create a token under **Settings → API tokens**. Browse the docs in the app at `/api`, or read the raw OpenAPI spec at `/api/openapi.json`.
 
+A token can be **read only**: it reads stats, the library and what is being played (`/summary`, `/showcase`, `/widget`, `/stats/*`, `/games`, `/sessions`, …) and gets a 403 for everything else. Use one for dashboards. A device with no keyboard, such as a TV, can pair instead: it calls `POST /api/v1/pair`, shows the six-letter code it gets, and polls `GET /api/v1/pair/{id}`; you type the code under **Settings → API tokens → Pair a TV**, and the device receives a read-only token.
+
 ```bash
 # dashboard numbers
 curl -H "Authorization: Bearer vg_…" http://host:7720/api/v1/widget

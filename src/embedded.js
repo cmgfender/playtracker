@@ -12,17 +12,24 @@ let instance = null;
 /** The database schema this build reads and writes (a newer one, from iCloud, needs a newer app). */
 export const schemaVersion = SCHEMA_VERSION;
 
-/** Open (migrating when needed) the library at `dbFile` and start the scheduler. */
-export function start({ dbFile, scheduler = true, platforms = null } = {}) {
+let readOnly = false;
+
+/**
+ * Open (migrating when needed) the library at `dbFile` and start the scheduler. readOnly: a viewer
+ * of a copy (Vestigo on Apple TV, showing the iCloud library): no scheduler, no syncs, and every
+ * request but a GET or HEAD is refused, so the copy is never changed and never uploaded back.
+ */
+export function start({ dbFile, scheduler = true, platforms = null, readOnly: ro = false } = {}) {
   if (instance) return info();
+  readOnly = !!ro;
   const log = { info: (m) => console.info(m), warn: (m) => console.warn(m), error: (m, e) => console.error(m, e || '') };
-  instance = createApp({ dbFile, password: '', log, scheduler, runtime: 'ios', platforms: Array.isArray(platforms) ? platforms.map(String) : null });
+  instance = createApp({ dbFile, password: '', log, scheduler: readOnly ? false : scheduler, runtime: 'ios', platforms: Array.isArray(platforms) ? platforms.map(String) : null });
   return info();
 }
 
 export function info() {
   if (!instance) return { running: false, schemaVersion };
-  return { running: true, version: instance.app.version, schemaVersion, dbFile: instance.app.dbFile };
+  return { running: true, version: instance.app.version, schemaVersion, dbFile: instance.app.dbFile, readOnly };
 }
 
 /** Stop the scheduler and close the database (before the file is replaced from iCloud, say). */
@@ -41,6 +48,7 @@ const lower = (h) => Object.fromEntries(Object.entries(h || {}).map(([k, v]) => 
  */
 export function handle({ method = 'GET', url, headers = {}, body = null }) {
   if (!instance) return Promise.resolve({ status: 503, headers: { 'content-type': 'application/json' }, body: Buffer.from('{"error":"The library is not open"}') });
+  if (readOnly && !['GET', 'HEAD'].includes(String(method).toUpperCase())) return Promise.resolve({ status: 403, headers: { 'content-type': 'application/json' }, body: Buffer.from('{"error":"This library is open read-only"}') });
   const h = lower(headers);
   delete h.host;
   delete h.origin;
@@ -102,7 +110,7 @@ export function handle({ method = 'GET', url, headers = {}, body = null }) {
  * return to the foreground. Resolves with how many ran.
  */
 export async function syncDue() {
-  if (!instance) return { ran: 0 };
+  if (!instance || readOnly) return { ran: 0 };
   return instance.app.sync.syncDue();
 }
 
