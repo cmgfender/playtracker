@@ -85,6 +85,7 @@ async function accessToken(account, ctx) {
   return { access: r.access_token, id: r.id_token || null, session: fresh ? token : null };
 }
 
+const DAY = 86_400_000;
 const time = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) && t > 0 ? t : null; };
 
 // What the play history service's refusals mean. A sign-in it does not take for its own app gets a
@@ -101,14 +102,20 @@ const refused = (err) => {
  * A title played on two consoles has an entry for each (Switch and Switch 2): they are one game here,
  * their minutes added. Titles you hid in the app (hiddenTitleList) stay out.
  */
-export function parsePlayHistory(data) {
+export function parsePlayHistory(data, now = Date.now()) {
   const key = (t) => String(t?.titleId || '').toUpperCase();
   const hidden = new Set((data?.hiddenTitleList || []).map((h) => key(typeof h === 'string' ? { titleId: h } : h)).filter(Boolean));
   const recent = new Map();
+  // the days each title was played on lately: Nintendo dates every day (playedDate, a bare date)
+  const days = new Map();
   for (const day of data?.recentPlayHistories || []) {
+    const on = time(day?.playedDate);
     for (const t of day?.dailyPlayHistories || []) {
       const id = key(t);
-      if (id) recent.set(id, (recent.get(id) || 0) + (Number(t.totalPlayedMinutes) || 0));
+      if (!id) continue;
+      const min = Number(t.totalPlayedMinutes) || 0;
+      recent.set(id, (recent.get(id) || 0) + min);
+      if (on != null && min > 0) days.set(id, [...(days.get(id) || []), on]);
     }
   }
   const out = new Map();
@@ -130,6 +137,20 @@ export function parsePlayHistory(data) {
     if (last && (!it.lastPlayedAt || last > it.lastPlayedAt)) it.lastPlayedAt = last;
     if (device && !String(it.meta.device || '').split('+').includes(device)) it.meta.device = it.meta.device ? `${it.meta.device}+${device}` : device;
     if (days != null) it.meta.played_days = (it.meta.played_days || 0) + days;
+  }
+  // Recent minutes come with their days: the window reaches back to the first of them (not a fixed
+  // 7 days before now, which put play from before the last played time after it). A playedDate is a
+  // bare date in the player's own time zone, so a day may begin as early as 14 hours before its UTC
+  // midnight (UTC+14): the window starts there, and only a last played time from before even that
+  // is stale (a day after it was played on): then it moves to the day. (The minutes of each day are
+  // not placed day by day; history spreads their total over the window.)
+  const EARLIEST = 14 * 3_600_000;
+  for (const it of out.values()) {
+    const on = days.get(it.extId);
+    if (!on?.length) continue;
+    const first = Math.min(...on) - EARLIEST; const last = Math.max(...on) - EARLIEST;
+    if (first <= now) it.recentWindowDays = Math.max(1, Math.ceil((now - first) / DAY));
+    if (last <= now && (!it.lastPlayedAt || it.lastPlayedAt < last)) it.lastPlayedAt = Math.min(now, last + EARLIEST + DAY / 2);
   }
   return [...out.values()];
 }
