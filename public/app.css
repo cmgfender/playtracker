@@ -1533,6 +1533,53 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 .page-h h1 { letter-spacing: -0.035em; }
 @media (prefers-reduced-motion: reduce) { a.card, a.card:hover { transition: none; transform: none; } }
 
+/* ---------- UI scan fixes (2026-12) ---------- */
+/* Customize home sits at the foot of Home on a phone: a gear beside the brief read as a second Settings */
+.dash-foot { display: flex; justify-content: center; padding: 8px 0 4px; }
+.dash-foot .btn { color: var(--muted); }
+/* the game page on a phone: the cover lines up with the title, not with the bottom of a tall column */
+@media (max-width: 600px) { .hero > .in { align-items: flex-start; } }
+/* records fill their rows: a lone last card grows across instead of leaving a hole beside it */
+.tc-recs { display: flex; flex-wrap: wrap; }
+.tc-recs > .tc-rec { flex: 1 1 190px; }
+.tc-recs > .tc-rec-hero { flex: 2 1 392px; }
+@media (max-width: 560px) {
+  .tc-recs > .tc-rec { flex-basis: 140px; }
+  .tc-recs > .tc-rec-hero { flex-basis: 100%; }
+}
+/* a day's total keeps its units in lower case under the upper-case day ("10h 7m", not "10H 7M") */
+.day-h > span:last-child { text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+/* the last controls under 44px on touch screens: fields, segmented controls, filter buttons, stars, disclosure rows */
+@media (pointer: coarse) {
+  .input, select.input { height: 44px; }
+  .seg button { min-height: 44px; }
+  .fbtn { min-height: 44px; }
+  .stars button { min-width: 40px; min-height: 44px; }
+  .ach-locked summary { min-height: 44px; }
+  summary.tiny { padding-block: 13px; }
+}
+/* the game page's actions on a phone: status and the ⋯ menu on one line, rating and favorite on the next */
+@media (max-width: 600px) { .hero-act #g-status-sel { order: -2; } .hero-act .pop-wrap { order: -1; margin-left: auto; } }
+/* Dynamic Type: page text grows with the reader's size, the chrome doesn't (as in iOS's own tab and
+   navigation bars), so at the largest sizes the tab labels stay apart and the wordmark stays clear of the buttons */
+@media (max-width: 860px) {
+  .tabbar a { font-size: min(0.6875rem, 13px); }
+  .tabbar a > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar .brand-word { font-size: min(1.0625rem, 22px); }
+}
+/* the brief was sized in px, so it stayed small while the line under it grew: rem, like the rest of the page */
+.dash-h h1.brief { font-size: clamp(1.375rem, 1.1rem + 1.2vw, 1.875rem); }
+/* at the largest Dynamic Type sizes nothing may push the page sideways (iOS then zooms the whole page
+   out): buttons and badges wrap their words, the pick's buttons wrap to a second row */
+@media (max-width: 860px) {
+  .btn, .badge { white-space: normal; text-align: center; }
+  .sg-act-go, .sg-act-more { flex-wrap: wrap; }
+  .ms-fig { overflow-wrap: anywhere; }
+  .fixes > summary { flex-wrap: wrap; }
+  .fixes > summary .grow { min-width: 12ch; }
+  .seg { flex-wrap: wrap; max-width: 100%; }
+  .hero-life, .ach-meta { flex-wrap: wrap; }
+}
 /* Settings › Yamtrack: the saved sign-in as one row that opens to change it */
 .yt-acct > summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; min-height: 44px; }
 .yt-acct > summary::-webkit-details-marker { display: none; }

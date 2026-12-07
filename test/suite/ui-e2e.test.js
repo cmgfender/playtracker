@@ -900,7 +900,8 @@ describe('Vestigo web UI (no password)', UI, () => {
       return n;
     };
     try {
-      assert.equal(await root('theme'), 'dark', 'default theme is dark');
+      // the default is 'auto': this browser asks for light, so the page opens light
+      assert.equal(await root('theme'), 'light', 'default theme follows the system (light here)');
       await seg('theme', 'black').click();
       await waitUntil(async () => (await root('theme')) === 'black', { message: 'black theme' });
       assert.equal(await bodyBg(), 'rgb(0, 0, 0)', 'black theme is pure black');
