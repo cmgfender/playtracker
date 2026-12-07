@@ -18,6 +18,15 @@ export function parseDuration(iso) {
   return Math.floor(Number(d) * 1440 + Number(h) * 60 + Number(min) + Number(s) / 60);
 }
 
+/** A PS5 game's key art and logo from its concept's images, for the Apple TV's backdrops: { hero?, logo? }. */
+function psnArt(images) {
+  if (!Array.isArray(images)) return {};
+  const of = (...types) => types.map((t) => images.find((i) => i?.type === t && typeof i.url === 'string')?.url).find(Boolean);
+  const hero = of('BACKGROUND', 'GAMEHUB_COVER_ART', 'FOUR_BY_THREE_BANNER');
+  const logo = of('LOGO');
+  return { ...(hero ? { hero } : {}), ...(logo ? { logo } : {}) };
+}
+
 function jwtClaims(token) {
   try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; }
 }
@@ -157,7 +166,7 @@ export const psn = {
           iconUrl: t.imageUrl || null,
           coverUrl: t.concept?.media?.images?.find((i) => i.type === 'MASTER')?.url || t.imageUrl || null,
           groupKey: t.concept?.id ? `psn-concept:${t.concept.id}` : null,
-          meta: { category: t.category, conceptId: t.concept?.id },
+          meta: { category: t.category, conceptId: t.concept?.id, ...psnArt(t.concept?.media?.images) },
         });
       }
       if (data?.nextOffset == null || !(data.titles || []).length) break;

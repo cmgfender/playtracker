@@ -38,7 +38,7 @@ const IDS_PER_REQUEST = 200;
 const PLATFORM_IDS = { steam: [6, 14, 3], xbox: [49, 169, 12, 11], psn: [48, 167, 9, 46, 8] };
 const COVER = (id) => `https://images.igdb.com/igdb/image/upload/t_cover_big/${id}.jpg`;
 
-const DETAIL_FIELDS = 'fields *, genres.name, themes.name, game_modes.name, player_perspectives.name, franchises.name, involved_companies.developer, involved_companies.publisher, involved_companies.company.name, game_engines.name, platforms.name, cover.image_id, alternative_names.name';
+const DETAIL_FIELDS = 'fields *, genres.name, themes.name, game_modes.name, player_perspectives.name, franchises.name, involved_companies.developer, involved_companies.publisher, involved_companies.company.name, game_engines.name, platforms.name, cover.image_id, alternative_names.name, artworks.image_id, screenshots.image_id';
 // (platform names and the cover: what the picker shows; matching reads the platform ids)
 const SEARCH_FIELDS = 'fields *, alternative_names.name, platforms.name, platforms.abbreviation, cover.image_id';
 
@@ -286,21 +286,24 @@ export class Igdb {
       if (!rec) {
         db.prepare(`INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, NULL, ?, ?, ?, 1)
           ON CONFLICT(game_id) DO UPDATE SET igdb_id = NULL, matched_by = excluded.matched_by, locked = excluded.locked, name = NULL, slug = NULL, url = NULL, summary = NULL,
-            release_date = NULL, rating = NULL, rating_count = NULL, ttb_main = NULL, ttb_extra = NULL, ttb_complete = NULL, cover_image = NULL, fetched_at = excluded.fetched_at, tries = game_meta.tries + 1`)
+            release_date = NULL, rating = NULL, rating_count = NULL, ttb_main = NULL, ttb_extra = NULL, ttb_complete = NULL, cover_image = NULL, art_image = NULL, fetched_at = excluded.fetched_at, tries = game_meta.tries + 1`)
           .run(gameId, matchedBy, locked ? 1 : 0, now);
         db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(gameId);
         return;
       }
       const cover = rec.cover && typeof rec.cover === 'object' ? rec.cover.image_id : null;
+      // a wide picture for the TV: the first artwork, else the first screenshot ('' = none)
+      const firstImage = (list) => (Array.isArray(list) ? list.find((x) => x && typeof x === 'object' && x.image_id)?.image_id : null);
+      const art = firstImage(rec.artworks) || firstImage(rec.screenshots) || '';
       const rating = rec.total_rating ?? rec.aggregated_rating ?? rec.rating ?? null;
-      db.prepare(`INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, name, slug, url, summary, release_date, rating, rating_count, ttb_main, ttb_extra, ttb_complete, cover_image, tries, fetched_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+      db.prepare(`INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, name, slug, url, summary, release_date, rating, rating_count, ttb_main, ttb_extra, ttb_complete, cover_image, art_image, tries, fetched_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
         ON CONFLICT(game_id) DO UPDATE SET igdb_id = excluded.igdb_id, matched_by = excluded.matched_by, locked = excluded.locked, name = excluded.name, slug = excluded.slug, url = excluded.url,
           summary = excluded.summary, release_date = excluded.release_date, rating = excluded.rating, rating_count = excluded.rating_count, ttb_main = excluded.ttb_main,
-          ttb_extra = excluded.ttb_extra, ttb_complete = excluded.ttb_complete, cover_image = excluded.cover_image, tries = 0, fetched_at = excluded.fetched_at`)
+          ttb_extra = excluded.ttb_extra, ttb_complete = excluded.ttb_complete, cover_image = excluded.cover_image, art_image = excluded.art_image, tries = 0, fetched_at = excluded.fetched_at`)
         .run(gameId, rec.id, matchedBy, locked ? 1 : 0, rec.name ?? null, rec.slug ?? null, rec.url ?? null, typeof rec.summary === 'string' ? rec.summary.slice(0, 4000) : null,
           Number(rec.first_release_date) > 0 ? Number(rec.first_release_date) * 1000 : null, rating != null ? Math.round(rating * 10) / 10 : null,
-          rec.total_rating_count ?? rec.rating_count ?? null, ttb.main, ttb.extra, ttb.complete, cover, now);
+          rec.total_rating_count ?? rec.rating_count ?? null, ttb.main, ttb.extra, ttb.complete, cover, art, now);
       db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(gameId);
       const ins = db.prepare('INSERT OR IGNORE INTO game_tags(game_id, kind, name) VALUES (?, ?, ?)');
       for (const [kind, list] of Object.entries(tagsOf(rec))) for (const n of list) ins.run(gameId, kind, n.slice(0, 120));
@@ -319,6 +322,7 @@ export class Igdb {
       WHERE m.game_id IS NULL
         OR (m.igdb_id IS NULL AND m.locked = 0 AND m.tries < ? AND m.fetched_at < ?)
         OR (m.igdb_id IS NOT NULL AND m.fetched_at < ?)
+        OR (m.igdb_id IS NOT NULL AND m.art_image IS NULL AND m.fetched_at > 0)
       ORDER BY m.game_id IS NOT NULL, minutes DESC, g.id LIMIT ?`).all(MAX_TRIES, now - RETRY_NONE_AFTER, now - REFRESH_AFTER, limit);
   }
 

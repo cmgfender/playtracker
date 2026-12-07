@@ -38,6 +38,7 @@ import { gameStory } from '../services/gamestory.js';
 import { legends, legend, addEra, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../services/legends.js';
 import { findings } from '../services/findings.js';
 import { brief } from '../services/brief.js';
+import { showcaseExtras, gameArt } from '../services/showcase.js';
 import fsp from 'node:fs';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { HttpError, toInt, toTime } from '../util.js';
@@ -1791,17 +1792,24 @@ export function registerRoutes(r, app) {
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
     const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
     const ms = milestones(db, { limit: 5 });
+    const playing = sync.nowPlaying();
+    const extras = showcaseExtras(db, { weekStartsOn });
+    const tc = extras.trophy_case;
+    const artFor = [...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
+      tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id];
     return {
       generated_at: Date.now(), year,
       lifetime: lifetime(db),
       today: { total_minutes: today.total_minutes, sessions: today.sessions, games_played: today.games_played },
       week, year_stats: thisYear,
       heatmap: heatmap(db, { year, estimates }),
-      playing_now: sync.nowPlaying(),
+      playing_now: playing,
       recent_games: recent,
       achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
       facts: facts(db, { weekStartsOn, limit: 6 }),
       milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
+      ...extras,
+      art: gameArt(db, artFor),
     };
   }, {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
@@ -1809,7 +1817,10 @@ export function registerRoutes(r, app) {
     tag: 'stats',
     returns: '{ generated_at, year, lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
-      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) } }',
+      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) }, '
+      + 'trophy_case (as /stats/trophy-case), records: { longest_session, biggest_day, best_week, highlights } (all time, tracked play), '
+      + 'series: [{ id, name, games, played, finished, minutes, first_year, last_year, covers }] (3 most played), comparisons: [{ id, text, value }] (lifetime hours as things you can picture), '
+      + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
   });
 
   r.get('/api/v1/widget', () => {

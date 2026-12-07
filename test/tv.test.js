@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.js';
 import * as V from '../src/embedded.js';
+import { comparisons, bigCover } from '../src/services/showcase.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 let app; let base;
@@ -99,6 +100,39 @@ test('showcase with play in it', async () => {
   assert.equal(r.data.today.total_minutes, 50);
   assert.equal(r.data.lifetime.total_minutes, 650);
   assert.equal(r.data.recent_games[0].title, 'Hollow Knight');
+});
+
+test('showcase has the TV extras: trophy case, records, series, comparisons, art', async () => {
+  const r = await call('/showcase');
+  for (const k of ['trophy_case', 'records', 'series', 'comparisons', 'art']) assert.ok(k in r.data, k);
+  assert.equal(r.data.trophy_case.minutes, 650);
+  assert.ok(Array.isArray(r.data.records.highlights));
+  const id = r.data.recent_games[0].id;
+  assert.deepEqual(Object.keys(r.data.art), [String(id)], 'art for the games the showcase names');
+  assert.equal(r.data.art[id].hero, null, 'no wide art for a game added by hand with no IGDB match');
+  // a Steam game gets Steam's library hero and logo, from the app id
+  app.app.db.prepare("UPDATE games SET cover_url = 'https://cdn.cloudflare.steamstatic.com/steam/apps/367520/library_600x900.jpg' WHERE id = ?").run(id);
+  const { gameArt } = await import('../src/services/showcase.js');
+  const a = gameArt(app.app.db, [id, null, 'x'])[id];
+  assert.equal(a.hero, 'https://cdn.cloudflare.steamstatic.com/steam/apps/367520/library_hero.jpg');
+  assert.equal(a.logo, 'https://cdn.cloudflare.steamstatic.com/steam/apps/367520/logo.png');
+  assert.equal(a.cover, 'https://cdn.cloudflare.steamstatic.com/steam/apps/367520/library_600x900_2x.jpg');
+});
+
+test('comparisons turn hours into things you can picture', () => {
+  assert.deepEqual(comparisons(0), []);
+  const c = comparisons(1629 * 60);
+  assert.equal(c.find((x) => x.id === 'days').text, '67 full days, around the clock');
+  assert.equal(c.find((x) => x.id === 'movies').value, 814);
+  assert.ok(!c.some((x) => x.id === 'work_years' && x.value < 1));
+  assert.equal(comparisons(150).length, 1, 'only what fits at least once');
+});
+
+test('covers are asked for at TV size where the host can scale', () => {
+  assert.equal(bigCover('https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg'), 'https://images.igdb.com/igdb/image/upload/t_1080p/co1.jpg');
+  assert.equal(bigCover('https://store-images.s-microsoft.com/image/apps.1'), 'https://store-images.s-microsoft.com/image/apps.1?w=1200');
+  assert.equal(bigCover('https://example.com/a.png'), 'https://example.com/a.png');
+  assert.equal(bigCover(null), null);
 });
 
 test('embedded engine read-only: reads, refuses writes, never syncs', async () => {
