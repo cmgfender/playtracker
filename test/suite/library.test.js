@@ -1139,16 +1139,11 @@ describe('a live Steam account (mocked Web API) next to other sources', () => {
     assert.ok(!d.double_counted.some((x) => x.game.id === er[0].id), 'different totals on two platforms are real, separate play');
   });
 
-  test('spreadsheet + live Steam account with the same hours is flagged, and the import is the one to exclude', async () => {
+  test('a spreadsheet row on PC with the live Steam account\'s hours joins it: counted once, nothing to flag', async () => {
+    // (PC is the Steam account's platform family: the file's row is that copy's play, never a second copy)
     const hades = (await t.list('q=hades')).items[0];
-    assert.equal(hades.entry_count, 2);
-    const d = await t.dupes();
-    const flag = d.double_counted.find((x) => x.game.id === hades.id);
-    assert.ok(flag, 'flagged as double counted');
-    const imp = flag.entries.find((e) => e.account_id == null);
-    const live = flag.entries.find((e) => e.account_id === steam1.id);
-    assert.ok(imp && live);
-    assert.equal(flag.suggest_exclude, imp.id, 'suggest excluding the spreadsheet, not the live account');
+    assert.equal(hades.entry_count, 1);
+    assert.ok(!(await t.dupes()).double_counted.some((x) => x.game.id === hades.id));
   });
 
   test('two Steam accounts reporting the same game are flagged as tracked twice', async () => {
@@ -1160,14 +1155,14 @@ describe('a live Steam account (mocked Web API) next to other sources', () => {
   });
 
   test('excluding each suggested entry counts every game once and clears the flags', async () => {
-    assert.equal((await t.lifetime()).total_minutes, 900 + 600 + 900 + 300 + 300 + 1200);
+    assert.equal((await t.lifetime()).total_minutes, 900 + 600 + 300 + 300 + 1200, 'Hades counted once from the start');
     for (const x of (await t.dupes()).double_counted) {
       assert.equal((await t.patch(`/entries/${x.suggest_exclude}`, { excluded: true })).status, 200);
     }
     const d = await t.dupes();
     assert.equal(d.counts.double_counted, 0);
     assert.equal((await t.lifetime()).total_minutes, 1800 + 900 + 300, 'ELDEN RING on two platforms + Hades once + Stardew once');
-    const cp = d.cross_platform.find((x) => x.game.title === 'Hades');
+    const cp = d.cross_platform.find((x) => x.game.title === 'Stardew Valley');
     assert.ok(cp.entries.some((e) => e.excluded), 'the excluded entry is still shown, marked excluded');
     assertConsistent(t);
   });

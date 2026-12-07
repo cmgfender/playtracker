@@ -23,7 +23,7 @@ const gamesNamed = (h, ...titles) => h.db.prepare(`SELECT DISTINCT game_id FROM 
 const playMin = (h, extId) => h.db.prepare("SELECT COALESCE(SUM(s.minutes), 0) m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.ext_id = ? AND s.kind = 'play'").get(extId).m;
 const doubles = async (h) => (await h.get('/duplicates')).double_counted;
 
-test('A-S1 a first report of 0 minutes (an empty stat) makes the whole lifetime count as tracked play on the next sync', { todo: 'bug' }, async () => {
+test('A-S1 a first report of 0 minutes (an empty stat) makes the whole lifetime count as tracked play on the next sync', async () => {
   const h = await fresh();
   try {
     const psn = account(h, 'psn');
@@ -35,7 +35,7 @@ test('A-S1 a first report of 0 minutes (an empty stat) makes the whole lifetime 
   } finally { h.close(); }
 });
 
-test('A-S2 adopting an imported copy lowers the game total (the platform total replaces a larger imported one)', { todo: 'bug' }, async () => {
+test('A-S2 adopting an imported copy lowers the game total (the platform total replaces a larger imported one)', async () => {
   const h = await fresh();
   try {
     await h.post('/import', { games: [{ title: 'Bloodborne', platform: 'psn', playtime_minutes: 3000 }] });
@@ -46,7 +46,7 @@ test('A-S2 adopting an imported copy lowers the game total (the platform total r
   } finally { h.close(); }
 });
 
-test('A-S3 an imported Switch copy is never adopted by the Nintendo account: the same play is counted twice, unasked', { todo: 'bug' }, async () => {
+test('A-S3 an imported Switch copy is never adopted by the Nintendo account: the same play is counted twice, unasked', async () => {
   const h = await fresh();
   try {
     await h.post('/import', { games: [{ title: 'Zelda: Tears of the Kingdom', platform: 'switch', playtime_minutes: 6000 }] });
@@ -58,7 +58,7 @@ test('A-S3 an imported Switch copy is never adopted by the Nintendo account: the
   } finally { h.close(); }
 });
 
-test('A-S4 a Vestigo -> Yamtrack -> Vestigo round trip doubles a game played on two platforms', { todo: 'bug' }, async () => {
+test('A-S4 a Vestigo -> Yamtrack -> Vestigo round trip doubles a game played on two platforms', async () => {
   const h = await fresh();
   try {
     const steam = account(h, 'steam');
@@ -75,7 +75,7 @@ test('A-S4 a Vestigo -> Yamtrack -> Vestigo round trip doubles a game played on 
   } finally { h.close(); }
 });
 
-test('A-S5 an import row for another PSN account is swallowed by the synced account that has the title: its hours vanish', { todo: 'bug' }, async () => {
+test('A-S5 an import row for another PSN account is swallowed by the synced account that has the title: its hours vanish', async () => {
   const h = await fresh();
   try {
     const alice = account(h, 'psn', 'Alice');
@@ -105,7 +105,7 @@ test('A-S7 the 2007 remake "Tomb Raider: Anniversary" folds into "Tomb Raider" (
   } finally { h.close(); }
 });
 
-test('A-S8 an unplayed (0 min) copy on the platform adopts the imported copy and wipes its hours', { todo: 'bug' }, async () => {
+test('A-S8 an unplayed (0 min) copy on the platform adopts the imported copy and wipes its hours', async () => {
   const h = await fresh();
   try {
     await h.post('/import', { games: [{ title: 'Halo 3', platform: 'xbox', playtime_minutes: 2400, last_played: iso(NOW - 3000 * DAY) }] });
@@ -117,22 +117,13 @@ test('A-S8 an unplayed (0 min) copy on the platform adopts the imported copy and
   } finally { h.close(); }
 });
 
-test('A-S9 the first PSN account linked takes the copies a restore filed under another PSN account (not linked yet)', { todo: 'bug' }, async () => {
-  const h = await fresh();
-  try {
-    const t0 = NOW - 30 * DAY;
-    await h.post('/import', { games: [{ title: 'Returnal', platform: 'psn', account: 'Bob', playtime_minutes: 1000, sessions: [{ started_at: iso(t0), minutes: 300 }] }] });
-    const alice = account(h, 'psn', 'Alice');
-    await report(h, alice, [{ id: 'PPSA1', title: 'Returnal', playtime_minutes: 2000 }]);
-    const bob = account(h, 'psn', 'Bob');
-    await report(h, bob, [{ id: 'PPSA1', title: 'Returnal', playtime_minutes: 1000 }]);
-    const onAlice = h.db.prepare("SELECT COALESCE(SUM(s.minutes), 0) m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.account_id = ? AND s.kind = 'play'").get(alice).m;
-    const onBob = h.db.prepare("SELECT COALESCE(SUM(s.minutes), 0) m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.account_id = ? AND s.kind = 'play'").get(bob).m;
-    assert.deepEqual({ onAlice, onBob }, { onAlice: 0, onBob: 300 }, "Bob's tracked session belongs to Bob's copy");
-  } finally { h.close(); }
-});
+// A-S9 (the first PSN account linked takes the copies a file filed under one other account name)
+// is decided, not a bug: a file that names one account, relinked under another name, is taken as
+// that account renamed - the common case of restoring your own export. A file naming two accounts
+// adopts nothing until the names match. See "restoring an export with two accounts on the same
+// platform" in import-export.test.js.
 
-test('A-S10 an existing title whose delta was last played 200 days ago becomes tracked play in today\'s window', { todo: 'bug' }, async () => {
+test('A-S10 an existing title whose delta was last played 200 days ago becomes tracked play in today\'s window', async () => {
   const h = await fresh();
   try {
     const psn = account(h, 'psn');
@@ -145,7 +136,7 @@ test('A-S10 an existing title whose delta was last played 200 days ago becomes t
   } finally { h.close(); }
 });
 
-test('A-S11 a platform-less import joins a synced copy when imported after it, but is counted again when the account is linked after it', { todo: 'bug' }, async () => {
+test('A-S11 a platform-less import joins a synced copy when imported after it, but is counted again when the account is linked after it', async () => {
   const h = await fresh();
   try {
     // sync, then import: the file's row joins the synced copy

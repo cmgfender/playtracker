@@ -715,7 +715,7 @@ describe('rows for games a synced Steam account tracks join it', () => {
     { started_at: iso(ago(300, 2)), minutes: 120, note: 'co-op' }, { started_at: iso(ago(200, 2)), minutes: 60 },
   ] }] };
 
-  test('the platform total stays, exact pre-tracking sessions and the first-played date are added, no second copy', async () => {
+  test('the most hours count (Steam 15 h, the file 16 h 40: the file\'s), exact pre-tracking sessions and the first-played date are added, no second copy', async () => {
     const life0 = await t.lifetime();
     const r = await t.importJson(portal);
     assert.equal(r.status, 200, r.text);
@@ -723,17 +723,18 @@ describe('rows for games a synced Steam account tracks join it', () => {
     assert.equal(entries.length, 1, 'no second copy');
     const [e] = entries;
     assert.equal(e.account_id, acc.id);
-    assert.equal(e.playtime_min, 900, "Steam's total stands (the file's 1000 is not used)");
+    assert.equal(e.playtime_min, 1000, 'the same play counts once, the most either says, until you answer "Same play?"');
+    assert.equal(JSON.parse(e.hist).same_play.imported_min, 1000, 'the question is kept');
     const play = t.sessionsOf(e.id, 'play');
     assert.deepEqual(play.map((s) => [s.minutes, s.started_at, s.source, s.note]), [[120, ago(300, 2), 'import', 'co-op'], [60, ago(200, 2), 'import', null]]);
-    assert.equal(historyMinutes(t, e.id), 720, 'the exact sessions replace that much estimated history');
+    assert.equal(historyMinutes(t, e.id), 820, 'the exact sessions replace that much estimated history');
     const g = await t.gameByTitle('Portal 2');
     assert.equal(g.entries.length, 1);
     assert.equal(dayOf(g.entries[0].history.evidence.first_played_at), dayOf(ago(400)));
     const days = historyDays(t, e.id);
     assert.ok(days[0].day >= dayOf(ago(400)) && days.at(-1).day <= dayOf(ago(100)), `history ${days[0].day}..${days.at(-1).day} within first played..last played`);
     const life = await t.lifetime();
-    assert.equal(life.total_minutes, life0.total_minutes, 'lifetime unchanged');
+    assert.equal(life.total_minutes, life0.total_minutes + 100, 'the file\'s extra 100 min count');
     assert.equal(life.tracked_minutes - life0.tracked_minutes, 180);
     consistent(t);
   });
@@ -745,7 +746,7 @@ describe('rows for games a synced Steam account tracks join it', () => {
     assert.deepEqual(t.snapshot(), snap);
   });
 
-  test('sessions that are already tracked, or more than the platform reports, are not added', async () => {
+  test('sessions that are already tracked, or more than the hours counted, are not added', async () => {
     // a real tracked Hades session, reported through the API
     const [h] = t.entriesOf('Hades');
     const at = Date.now() - 40 * MIN;
@@ -763,10 +764,10 @@ describe('rows for games a synced Steam account tracks join it', () => {
     assert.equal(hp.length, 1, 'the tracked session is not duplicated');
     assert.equal(t.entriesOf('Hades')[0].playtime_min, 1230);
     const [c] = t.entriesOf('Celeste');
-    assert.equal(c.playtime_min, 600, "Steam's total stands");
+    assert.equal(c.playtime_min, 700, 'the diary\'s 700 min (beyond rounding of Steam\'s 600) count');
     const cp = kindMinutes(t, c.id, 'play');
-    assert.ok(cp > 0 && cp <= 600, `restored ${cp} min, never more than the platform reports`);
-    assert.equal(cp + historyMinutes(t, c.id), 600);
+    assert.ok(cp > 0 && cp <= 700, `restored ${cp} min, never more than the hours counted`);
+    assert.equal(cp + historyMinutes(t, c.id), 700);
     assert.equal(t.entriesOf('Celeste').length, 1);
     consistent(t);
   });
@@ -845,7 +846,7 @@ describe('rows for games a synced Steam account tracks join it', () => {
     assert.equal(h.status, 'playing');
     assert.equal(h.rating, 4, 'an empty rating is filled');
     assert.equal(t.entriesOf('Portal 2').length, 1);
-    assert.equal(t.entriesOf('Portal 2')[0].playtime_min, 900);
+    assert.equal(t.entriesOf('Portal 2')[0].playtime_min, 1000, 'still the 1000 min counted since the first file');
     consistent(t);
   });
 });

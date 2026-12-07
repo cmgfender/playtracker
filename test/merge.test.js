@@ -65,7 +65,7 @@ test('a file never lowers a total; it only adds what is new', () => {
   assert.deepEqual(consistent(db), []);
 });
 
-test('rows for games a synced account tracks join it: totals stay, dates and exact past sessions are added', () => {
+test('rows for games a synced account tracks join it: the most hours count (and "Same play?" is asked), dates and exact past sessions are added', () => {
   const { db, settings } = setup();
   const steam = account(db, 'steam');
   sync(db, settings, steam, [{ extId: '620', title: 'Portal 2', playtimeMin: 900, lastPlayedAt: NOW - 30 * D }]);
@@ -80,11 +80,14 @@ test('rows for games a synced account tracks join it: totals stay, dates and exa
   assert.equal(r.entries_created, 0);
   assert.equal(r.sessions_restored, 2, 'only sessions from before tracking');
   const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(e0.id);
-  assert.equal(e.playtime_min, 900, "the platform's total stands");
-  assert.equal(e.baseline_min, 900 - 180, 'exact sessions replace estimated history');
+  // the file says 20 h, Steam 15 h: the same play counts once, the most either says, until you
+  // answer "Same play?" (never decided for you)
+  assert.equal(e.playtime_min, 1200, 'the most hours count');
+  assert.equal(e.baseline_min, 1200 - 180, 'exact sessions replace estimated history');
+  assert.deepEqual([JSON.parse(e.hist).same_play.imported_min, JSON.parse(e.hist).same_play.platform_min], [1200, 900], 'the question is kept');
   assert.equal(JSON.parse(e.hist).first_played_at, NOW - 500 * D);
   assert.equal(game(db, 'Portal 2').status, 'beaten');
-  assert.equal(lifetime(db).total_minutes, 900);
+  assert.equal(lifetime(db).total_minutes, 1200);
   assert.deepEqual(consistent(db), []);
   // re-import: nothing changes
   importRows(db, [{ title: 'Portal 2', platform: 'steam', playtime_hours: 20, sessions: [{ started_at: new Date(s1).toISOString(), minutes: 120 }] }], { settings: settings.all() });

@@ -4,6 +4,7 @@ import { PC_DEVICE } from '../providers/xbox.js';
 import { httpJson } from '../providers/http.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
+import { familyOf, markSamePlay, NO_PLATFORM, beyondRounding } from './platforms.js';
 import { nextRun } from './schedule.js';
 import { sendWebhook } from './webhook.js';
 import { flushRollups } from './rollup.js';
@@ -17,6 +18,7 @@ import { ACH_VERSION, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
 const DAY = 24 * HOUR;
 // bumped when Xbox titles read wrongly before must be read again once (rereadShortXbox)
 const XBOX_ACH_FIX = 1;
@@ -136,22 +138,30 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   let importedCopies = null;
   let renamed = false;
   const me = String(account.name || '').trim().toLowerCase();
-  const importedCopy = (title) => {
+  const importedCopy = (title, playtime = 0) => {
     if (!importedCopies) {
       importedCopies = new Map();
       const names = new Set();
-      for (const e of db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id LIKE 'import:%'").all(account.platform)) {
+      // the account's platform family: a PS4 or PS5 row is the PSN account's, a Switch row the
+      // Nintendo account's, an Xbox 360 row the Xbox account's
+      const fam = familyOf(account.platform);
+      for (const e of db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%'").all()) {
+        // (a row that named no platform is a copy of any: taken only when its hours fit, as an
+        // import made after the sync would join it - the order they arrive in changes nothing)
+        const generic = NO_PLATFORM.has(String(e.platform || '').toLowerCase());
+        if (!generic && familyOf(e.platform) !== fam) continue;
         const named = importedAccount(e.ext_id, e.title);
         const acc = named === 'gametrack' ? '' : named; // GameTrack names no account of yours
         if (acc) names.add(acc);
         const k = normalizeTitle(e.title);
         if (!importedCopies.has(k)) importedCopies.set(k, []);
-        importedCopies.get(k).push({ e, acc });
+        importedCopies.get(k).push({ e, acc, generic });
       }
       renamed = names.size === 1 && !names.has(me);
     }
     const copies = importedCopies.get(normalizeTitle(title)) || [];
-    const rank = (c) => (c.acc && c.acc === me ? 0 : !c.acc ? 1 : renamed ? 2 : Infinity);
+    const rank = (c) => (c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
+      : c.acc && c.acc === me ? 0 : !c.acc ? 1 : renamed ? 2 : Infinity);
     let best = -1;
     for (let i = 0; i < copies.length; i++) if (rank(copies[i]) < (best < 0 ? Infinity : rank(copies[best]))) best = i;
     return best < 0 ? null : copies.splice(best, 1)[0].e;
@@ -178,8 +188,10 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // achievements the copy brought (GameTrack): the synced entry's, joined with the platform's by its next read
     db.prepare('UPDATE OR IGNORE achievements SET entry_id = ? WHERE entry_id = ?').run(entry.id, old.id);
     db.prepare('DELETE FROM entries WHERE id = ?').run(old.id);
-    // the platform's total stands; your recorded play is part of it, the rest is history
-    const total = Math.max(playtime, playMin);
+    // the same play, counted once: the most the platform or the copy says (until you answer
+    // "Same play?"); your recorded play is part of it, the rest is history
+    const total = Math.max(playtime, playMin, beyondRounding(old.playtime_min || 0, playtime) ? old.playtime_min : 0);
+    if (old.playtime_min > 0) markSamePlay(db, entry.id, { importedMin: old.playtime_min, platformMin: playtime, from: old.platform, at: now });
     if (total !== playtime) db.prepare('UPDATE entries SET playtime_min = ? WHERE id = ?').run(total, entry.id);
     stats.adopted = (stats.adopted || 0) + 1;
     return { playMin, rest: total - playMin, firstPlay };
@@ -546,7 +558,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       insSnap.run(entry.id, syncId, now, playtime);
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
       // it must not take over an imported copy - that would drop the copy's hours)
-      const copy = it.noAdopt ? null : importedCopy(it.title || extId);
+      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime);
       if (copy) {
         const a = adopt(entry, copy, playtime);
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
@@ -638,6 +650,17 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
 
     stats.games_changed++;
     let [ws, we] = model.window(entry.last_synced_at || prevSync || entry.first_seen_at, now);
+    // more time, but the platform says the game was last played well before this window (days,
+    // not a platform's usual lag: an empty stat that came back, offline play uploaded late) and
+    // presence saw none of it: not play today. It is kept undated, as any late upload
+    if (lastPlayedAt && lastPlayedAt < ws - LATE_GAP && !account.state?.unmetered?.[extId]) {
+      const seenBy = watched(entry, extId, ws, we);
+      if (!seenBy.spans.length && !seenBy.pending.length) {
+        insSession.run(entry.id, syncId, source, 'baseline', delta, null, now, null, null, null, null, 'Played earlier and uploaded late (last played before this sync window) - undated', now);
+        stats.late_minutes += delta;
+        continue;
+      }
+    }
     // a rolling recent counter narrows long (weekly/monthly) windows ...
     if (model.recent && recent != null && recent >= delta && we - ws > recentDays * DAY) ws = now - recentDays * DAY;
     // ... and bounds how much of the delta can be recent at all (the rest was uploaded late)
