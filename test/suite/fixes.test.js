@@ -170,3 +170,52 @@ describe('fixes are previewed, kept and undone', () => {
     assert.ok((await h.get('/changes?limit=200')).items.some((x) => x.kind === 'undo' && x.reverts));
   });
 });
+
+describe('history played in stretches', () => {
+  let h; let entry;
+  before(async () => {
+    clock.set(NOW);
+    h = await startApp();
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'PC', config: {} });
+    // 101 hours from before tracking: 100 of them in 2024, 1 in January 2026
+    await report(h, acc.id, [{ id: 'p5', title: 'Persona 5 Royal', playtime_minutes: 6060, last_played_at: local(2026, 1, 20, 21, 0) }]);
+    entry = h.db.prepare("SELECT id FROM entries WHERE ext_id = 'p5'").get().id;
+  });
+  after(() => h.close());
+  const byYear = () => Object.fromEntries(h.db.prepare('SELECT substr(day, 1, 4) y, ROUND(SUM(minutes)) m FROM play_days WHERE entry_id = ? GROUP BY y').all(entry).map((r) => [r.y, r.m]));
+  const body = (a, b) => ({ stretches: [
+    { first_played_at: new Date(local(2024, 1, 1, 12, 0)).toISOString(), last_played_at: new Date(local(2024, 12, 31, 20, 0)).toISOString(), minutes: a },
+    { first_played_at: new Date(local(2026, 1, 2, 12, 0)).toISOString(), last_played_at: new Date(local(2026, 1, 20, 20, 0)).toISOString(), minutes: b },
+  ] });
+
+  test('each stretch keeps its own hours, nothing lands between them, and the preview says which years move', async () => {
+    const before0 = byYear();
+    const p = await h.call('PATCH', `/entries/${entry}/history?dry_run=true`, body(6000, null));
+    assert.equal(p.status, 200);
+    const g = p.body.effect.games[0];
+    assert.deepEqual(g.after.years, { 2024: 6000, 2026: 60 }, 'the preview: 100h in 2024, the rest (1h) in 2026');
+    assert.deepEqual(byYear(), before0, 'a preview changes nothing');
+    const r = await h.call('PATCH', `/entries/${entry}/history`, body(6000, null));
+    assert.equal(r.status, 200);
+    assert.deepEqual(byYear(), { 2024: 6000, 2026: 60 });
+    assert.equal(h.db.prepare("SELECT COUNT(*) n FROM play_days WHERE entry_id = ? AND day LIKE '2025%'").get(entry).n, 0, 'nothing in the gap');
+    assert.equal(h.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(entry).m, 6060, 'the hours stay the same');
+    // re-dating (new evidence, a new version of the algorithm) keeps the stretches
+    await h.post('/history/reinfer', {});
+    assert.deepEqual(byYear(), { 2024: 6000, 2026: 60 });
+    await undo(h, r.body.change);
+    assert.deepEqual(byYear(), before0, 'undo puts the old dates back');
+    assertInvariants(h, 'after stretches undone');
+  });
+
+  test('stretches that overlap, or do not add up to the history, are refused', async () => {
+    const bad = await h.call('PATCH', `/entries/${entry}/history`, body(6000, 100));
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /add up to/);
+    const two = body(null, null);
+    assert.equal((await h.call('PATCH', `/entries/${entry}/history`, two)).status, 400, 'only one stretch takes the rest');
+    const over = body(3000, null);
+    over.stretches[1].first_played_at = new Date(local(2024, 6, 1, 12, 0)).toISOString();
+    assert.equal((await h.call('PATCH', `/entries/${entry}/history`, over)).status, 400, 'overlapping');
+  });
+});

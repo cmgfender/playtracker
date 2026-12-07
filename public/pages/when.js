@@ -138,6 +138,7 @@ export function nowDated(h, { fmt = MONF } = {}) {
   const w = mine ? [mine.start, mine.end] : h.window;
   if (!w || (!w[0] && !w[1])) return 'No dates yet: the hours count, on no date';
   const span = `<b>${w[0] ? fmtDate(w[0], fmt) : '…'} – ${w[1] ? fmtDate(w[1], fmt) : '…'}</b>`;
+  if (h.manual?.stretches?.length) return `You set ${h.manual.stretches.length} stretches, from ${span}`;
   if (h.manual?.confirmed) return `You confirmed ${span}`;
   if (mine) return `You set ${span}`;
   return `Vestigo’s guess: ${span}, ${sureWord(h.confidence)}`;
@@ -175,6 +176,13 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
   };
   const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} ${fmtDate(o.window[0], MONF)} – ${fmtDate(o.window[1], MONF)}` : ''}</div>`).join('');
   const hrsShort = (x) => fmtMin(x, { short: x >= 600 });
+  // played in stretches ("100 hours in 2024, then 1 in 2026"): a row each, oldest first
+  const stretches0 = manual?.stretches?.length ? manual.stretches.map(([a, b, mins], i, all) => [a, b, i === all.length - 1 ? null : mins]) : null;
+  const strRow = ([a, b, mins], i) => `<div class="hx-str" data-str>
+      <div class="field"><label for="h-ss${i}">From</label><input class="input" id="h-ss${i}" type="date" data-s value="${dateValue(a)}" max="${dateValue(ctx.tracking_start)}"></div>
+      <div class="field"><label for="h-se${i}">To</label><input class="input" id="h-se${i}" type="date" data-e value="${dateValue(b)}" max="${dateValue(ctx.tracking_start)}"></div>
+      <div class="field"><label for="h-sh${i}">Hours</label><input class="input" id="h-sh${i}" type="number" min="0" step="0.5" inputmode="decimal" data-h value="${mins != null ? Math.round((mins / 60) * 10) / 10 : ''}" placeholder="the rest"></div>
+      <button type="button" class="btn ghost icon" data-str-del aria-label="Remove this stretch">${icon('x')}</button></div>`;
   const nowLine = nowDated({ ...ctx, confidence: ctx.confidence });
   const m = modal({
     title: byHand ? 'When did you play it before adding it?' : `When did you play these ${hrsShort(ctx.minutes)}?`,
@@ -186,9 +194,17 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       ${ctx.enrich_pending ? '<p class="small" style="color:var(--warn-ink)">Achievement times for this game are still being read: they may tell more in a few minutes.</p>' : ''}
       <form id="h-f" class="stack" style="margin-top:14px">
         ${byHand ? `<div class="field"><label for="h-hours">Hours played before you added it</label><input class="input" id="h-hours" name="hours" type="number" min="0" step="0.5" inputmode="decimal" value="${ctx.minutes ? Math.round((ctx.minutes / 60) * 10) / 10 : ''}" style="max-width:160px"></div>` : ''}
+        <div id="h-one" ${stretches0 ? 'hidden' : ''}>
         <div class="grid grid-2"><div class="field"><label for="h-s">Started playing</label><input class="input" id="h-s" type="date" name="s" value="${dateValue(cur[0])}"></div>
         <div class="field"><label for="h-e">Last played</label><input class="input" id="h-e" type="date" name="e" value="${dateValue(cur[1])}" max="${dateValue(ctx.tracking_start)}"></div></div>
         ${span ? `<div class="row wrap" style="gap:8px"><button type="button" class="btn sm" id="h-fit">${icon('check')}Use the evidence: ${fmtDate(span[0], MONF)} – ${fmtDate(span[1], MONF)}</button><span class="tiny muted">${esc(span[2])}</span></div>` : ''}
+        ${byHand ? '' : `<button type="button" class="link linkbtn fx-more" id="h-split">${icon('history', 'ic-inline')}Played it in more than one stretch?${icon('chevR', 'ic-inline')}</button>`}
+        </div>
+        ${byHand ? '' : `<fieldset class="hx-strs" id="h-strs" ${stretches0 ? '' : 'hidden'}><legend>Your stretches</legend>
+          <p class="tiny muted" style="margin:0 0 8px">Say when each stretch was and how many hours it had. Each one’s hours are spread evenly over it, and nothing lands in the gaps. Leave one stretch’s hours empty and it takes the rest of the ${fmtMin(ctx.minutes)}.</p>
+          <div id="h-str-list">${(stretches0 || [[cur[0], cur[1], null], [null, null, null]]).map((r, i) => strRow(r, i)).join('')}</div>
+          <div class="row wrap" style="gap:8px;margin-top:8px"><button type="button" class="btn sm ghost" id="h-str-add">${icon('plus')}Add a stretch</button>
+            <button type="button" class="link linkbtn tiny" id="h-one-back">Use one start and end instead</button></div></fieldset>`}
         <div id="h-conf" aria-live="polite">${conflictList(ctx.conflicts)}</div>
       </form>
       <section class="fx-preview" id="h-fx" aria-live="polite" aria-label="What changes" hidden><h3>What changes</h3><div class="fx-body"></div></section>
@@ -209,6 +225,15 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
         clearTimeout(timer);
         timer = setTimeout(async () => {
           const my = ++seq;
+          if (split()) {
+            const fx = el.querySelector('#h-fx');
+            el.querySelector('#h-conf').innerHTML = '';
+            const p = await preview();
+            if (my !== seq || !el.isConnected) return;
+            fx.hidden = !p;
+            if (p) fx.querySelector('.fx-body').innerHTML = p.error ? `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(p.error)}</p>` : effectHtml(p.effect, 'history');
+            return;
+          }
           const win = [t(s, false), t(e, true)];
           el.querySelector('#h-strip').innerHTML = evidenceStrip(ctx, win);
           if ((!ctx.minutes && !byHand) || (!win[0] && !win[1])) { el.querySelector('#h-conf').innerHTML = ''; el.querySelector('#h-fx').hidden = true; return; }
@@ -223,18 +248,47 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
         }, 220);
       };
       // "What changes": the server's preview of these dates (dry_run), as the fix sheets show it
+      const split = () => !!el.querySelector('#h-strs') && !el.querySelector('#h-strs').hidden;
+      const strBody = () => ({ stretches: [...el.querySelectorAll('[data-str]')].map((r) => {
+        const h = r.querySelector('[data-h]').value;
+        return { first_played_at: apiTime(r.querySelector('[data-s]').value), last_played_at: apiTime(r.querySelector('[data-e]').value, true), minutes: h === '' ? null : Math.round(Number(h) * 60) };
+      }) });
+      const strReady = () => [...el.querySelectorAll('[data-str]')].every((r) => r.querySelector('[data-s]').value && r.querySelector('[data-e]').value);
       const body = () => {
+        if (split()) return strBody();
         const b = { first_played_at: apiTime(s.value), last_played_at: apiTime(e.value, true), mode: 'auto' };
         if (byHand) { const h = Number(el.querySelector('[name=hours]').value || 0); if (h >= 0) b.minutes = Math.round(h * 60); }
         return b;
       };
       const preview = () => {
+        if (split()) return strReady() ? api(`/entries/${entryId}/history?dry_run=true`, { method: 'PATCH', body: strBody() }).catch((err) => ({ error: err.message })) : null;
         if (!s.value && !e.value) return null;
         if (s.value && e.value && e.value < s.value) return null;
         return api(`/entries/${entryId}/history?dry_run=true`, { method: 'PATCH', body: body() }).catch(() => null);
       };
       el.querySelector('[name=hours]')?.addEventListener('input', check);
       s.addEventListener('input', check); e.addEventListener('input', check);
+      el.querySelector('#h-strs')?.addEventListener('input', check);
+      const showSplit = (on) => {
+        el.querySelector('#h-one').hidden = on; el.querySelector('#h-strs').hidden = !on;
+        el.querySelector('#h-fx').hidden = true; check();
+        (on ? el.querySelector('#h-strs [data-s]') : s)?.focus();
+      };
+      el.querySelector('#h-split')?.addEventListener('click', () => showSplit(true));
+      el.querySelector('#h-one-back')?.addEventListener('click', () => showSplit(false));
+      el.querySelector('#h-str-add')?.addEventListener('click', () => {
+        const list = el.querySelector('#h-str-list');
+        if (list.children.length >= 12) return;
+        list.insertAdjacentHTML('beforeend', strRow([null, null, null], Date.now() % 1e6));
+        list.lastElementChild.querySelector('[data-s]').focus();
+      });
+      el.querySelector('#h-str-list')?.addEventListener('click', (ev) => {
+        const d = ev.target.closest('[data-str-del]');
+        if (!d) return;
+        const list = el.querySelector('#h-str-list');
+        if (list.children.length <= 2) return toast('Two stretches at least: for one, use one start and end', { bad: true });
+        d.closest('[data-str]').remove(); check();
+      });
       el.addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-use]');
         if (b) { (b.dataset.use === 's' ? s : e).value = dateValue(Number(b.dataset.at)); check(); }
@@ -248,7 +302,8 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       let saving = false;
       el.querySelector('#h-save').addEventListener('click', async () => {
         if (saving) return;
-        if (s.value && e.value && e.value < s.value) return toast('Last played is before the start', { bad: true });
+        if (!split() && s.value && e.value && e.value < s.value) return toast('Last played is before the start', { bad: true });
+        if (split() && !strReady()) return toast('Give every stretch a start and an end', { bad: true });
         const b = body();
         if (byHand) {
           if (!(Number(el.querySelector('[name=hours]').value || 0) >= 0)) return toast('Enter the hours as a number', { bad: true });
@@ -257,7 +312,7 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
         saving = true;
         let r;
         try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body: b }); } catch (err) { saving = false; return fail(err); }
-        close(); changeToast(r.change, onDone, b.minutes === 0 ? 'Hours before tracking removed' : 'Dates saved'); onDone();
+        close(); changeToast(r.change, onDone, b.minutes === 0 ? 'Hours before tracking removed' : b.stretches ? `Saved as ${b.stretches.length} stretches` : 'Dates saved'); onDone();
         return undefined;
       });
     },

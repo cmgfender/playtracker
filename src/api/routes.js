@@ -1619,7 +1619,7 @@ export function registerRoutes(r, app) {
   // ---------- history inference ----------
   const HISTORY_DOC = {
     summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
-    body: '{ first_played_at?, last_played_at?, coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
+    body: '{ first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
       + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
       + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
   };
@@ -1632,6 +1632,7 @@ export function registerRoutes(r, app) {
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
     const label = b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
+        : Array.isArray(b.stretches) ? `Split ${of} into ${b.stretches.length} stretches`
         : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;
     return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c));
   }, HISTORY_DOC);
@@ -1661,6 +1662,31 @@ export function registerRoutes(r, app) {
       // on, when the period began before the game came out
       const from = b.coarse === true ? periodStart(db, e, h, start, end) : start;
       h.manual = from || end ? { start: from || undefined, end: end || undefined, ...(b.coarse === true ? { coarse: true } : {}) } : null;
+    }
+    if ('stretches' in b) {
+      // played in stretches: [{ first_played_at, last_played_at, minutes? }], oldest first; a
+      // stretch without minutes takes the hours the others leave (one may, at most)
+      const list = Array.isArray(b.stretches) ? b.stretches : null;
+      if (!list || list.length < 2 || list.length > 12) throw new HttpError(400, 'stretches must be a list of 2 to 12 { first_played_at, last_played_at, minutes? }');
+      const total = minutes ?? e.baseline_min;
+      const ts = h.tracking_start || e.first_seen_at;
+      const rows = list.map((x, i) => {
+        const s0 = timeField(x || {}, 'first_played_at'); const e0 = timeField(x || {}, 'last_played_at');
+        if (!s0 || !e0) throw new HttpError(400, `stretch ${i + 1} needs first_played_at and last_played_at`);
+        if (e0 < s0) throw new HttpError(400, `stretch ${i + 1} ends before it starts`);
+        if (ts && s0 >= ts) throw new HttpError(400, `stretch ${i + 1} starts after tracking began`);
+        const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
+        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `stretch ${i + 1}: minutes must be a whole number, 0 or more`);
+        return [s0, ts ? Math.min(e0, ts - 1) : e0, m];
+      }).sort((x, y) => x[0] - y[0]);
+      for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'stretches overlap');
+      const open = rows.filter((r) => r[2] == null);
+      if (open.length > 1) throw new HttpError(400, 'only one stretch can leave its minutes out (it takes the rest)');
+      const given = rows.reduce((a, r) => a + (r[2] ?? 0), 0);
+      if (open.length) open[0][2] = total - given;
+      if (open.length ? given > total : given !== total) throw new HttpError(400, `the stretches add up to ${fmtMins(given)}, the history is ${fmtMins(total)}`);
+      h.manual = { start: rows[0][0], end: rows.at(-1)[1], stretches: rows };
+      h.mode = 'auto';
     }
     if (b.reset) { delete h.manual; h.mode = 'auto'; }
     if (b.acknowledge) {

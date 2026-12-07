@@ -1679,3 +1679,9 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .hx-clues > summary { cursor: pointer; font-weight: 600; font-size: 0.875rem; padding: 6px 0; }
 #h-fx { margin-top: 14px; }
 .fx-years-h { margin: 10px 0 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.hx-strs { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 12px; margin: 0; }
+.hx-strs legend { font-weight: 600; font-size: 0.875rem; padding: 0 4px; }
+.hx-str { display: grid; grid-template-columns: 1fr 1fr 6.5rem auto; gap: 8px; align-items: end; padding: 6px 0; }
+.hx-str + .hx-str { border-top: 1px solid var(--line); }
+.hx-str .field { margin: 0; min-width: 0; }
+@media (max-width: 560px) { .hx-str { grid-template-columns: 1fr 1fr; } .hx-str [data-str-del] { justify-self: end; } }
