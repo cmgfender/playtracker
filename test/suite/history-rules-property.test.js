@@ -226,7 +226,7 @@ const TODO = {
   R3: 'step 2: history dated before 1995 is moved to 1995 or later (PROP_SEED=21; A-H6, A-H7)',
   R6: 'step 2: undoing a date fix after a later sync or import puts back the copy\'s old total, so it no longer matches its sessions (PROP_SEED=1)',
   R4: 'step 2: undoing a date fix at once can leave hours in the wrong years (PROP_SEED=82; A-H1 to A-H3)',
-  R5: 'step 2: a date-fix preview can change the library (PROP_SEED=609)',
+  R5: 'step 2: a date-fix preview changed the library once in 1,000 lives (seed 609 in a PROP_SEEDS=1000 run; it does not show alone yet, so something carries over between lives)',
 };
 
 describe('play-history rules hold through random library lives', () => {
