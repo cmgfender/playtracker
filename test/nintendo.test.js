@@ -208,3 +208,55 @@ test('through the app: link an account, sync, new play becomes a session, an imp
     close();
   }
 });
+
+// Audit (2026-12-07): on a live library, Ocarina of Time's 119 "recent" minutes were dated Nov 19-25
+// while Nintendo said it was last played Nov 13. Nintendo dates each recent day (playedDate), but
+// only the minutes were kept, so they were spread over a guessed 7-day window ending today.
+test('recent play keeps the days Nintendo dates it on', () => {
+  const now = Date.parse('2026-11-25T14:16:05Z');
+  const [it] = parsePlayHistory({
+    playHistories: [{ titleId: '0100A', titleName: 'Ocarina', platform: 'BEE', firstPlayedAt: '2026-11-05T12:30:02Z', lastPlayedAt: '2026-11-13T02:25:30Z', totalPlayedMinutes: 871 }],
+    recentPlayHistories: [
+      { playedDate: '2026-11-10', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 70 }] },
+      { playedDate: '2026-11-12', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 49 }] },
+    ],
+  }, now);
+  assert.equal(it.recentMin, 119);
+  // the window reaches back to the first dated day (Nov 10), not a fixed 7 days (Nov 18)
+  assert.equal(it.recentWindowDays, 16);
+  assert.equal(it.lastPlayedAt, Date.parse('2026-11-13T02:25:30Z'), 'a later last played time stands');
+});
+
+test('a recent day after Nintendo\'s last played time moves it to that day', () => {
+  const now = Date.parse('2026-11-25T14:16:05Z');
+  const [it] = parsePlayHistory({
+    playHistories: [{ titleId: '0100A', titleName: 'Ocarina', platform: 'BEE', lastPlayedAt: '2026-11-13T02:25:30Z', totalPlayedMinutes: 871 }],
+    recentPlayHistories: [{ playedDate: '2026-11-21', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 40 }] }],
+  }, now);
+  assert.equal(it.recentWindowDays, 5);
+  assert.equal(it.lastPlayedAt, Date.parse('2026-11-21T12:00:00Z'), 'played that day');
+});
+
+test('recent days without dates keep the 7-day window', () => {
+  const [it] = parsePlayHistory({
+    playHistories: [{ titleId: '0100A', titleName: 'A', totalPlayedMinutes: 100 }],
+    recentPlayHistories: [{ dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 40 }] }],
+  });
+  assert.equal(it.recentMin, 40);
+  assert.equal(it.recentWindowDays, undefined);
+});
+
+test('a recent day in the inferred history lands on its own dates', async () => {
+  const { inferHistory } = await import('../src/services/inference.js');
+  const T = Date.parse('2026-11-25T14:16:05Z');
+  const [it] = parsePlayHistory({
+    playHistories: [{ titleId: '0100A', titleName: 'Ocarina', platform: 'BEE', firstPlayedAt: '2026-11-05T12:30:02Z', lastPlayedAt: '2026-11-13T02:25:30Z', totalPlayedMinutes: 871 }],
+    recentPlayHistories: [
+      { playedDate: '2026-11-10', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 70 }] },
+      { playedDate: '2026-11-12', dailyPlayHistories: [{ titleId: '0100A', totalPlayedMinutes: 49 }] },
+    ],
+  }, T);
+  const r = inferHistory({ minutes: 871, trackingStart: T, lastPlayedAt: it.lastPlayedAt, firstPlayedAt: it.firstPlayedAt, recent: { minutes: it.recentMin, days: it.recentWindowDays ?? nintendo.profile.history.recent.days } });
+  const latest = Math.max(...r.chunks.map((c) => c.end));
+  assert.ok(latest <= it.lastPlayedAt, `nothing after Nintendo's last played time (got ${new Date(latest).toISOString()})`);
+});
