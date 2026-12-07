@@ -14,6 +14,7 @@
 //  - the diary's play sessions are dated evidence too, for the platform they came from
 //  - status, rating and cover fill in only where Vestigo has none; wish-listed games are added
 //  - the achievements / trophies themselves join the platforms' lists (see gameTrackAchievements)
+import { importedStatus } from './status.js';
 import { tx } from '../db.js';
 import { normalizeTitle } from './titles.js';
 import { findOrCreateGame } from './library.js';
@@ -386,7 +387,9 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         if (!cur) continue;
         // (GameTrack keeps "Wanted" on games bought and played since: a game with time here, or one an
         // account of yours already holds - owned on Steam, played on Xbox - is no wish)
-        if (status && cur.status === 'unset' && !(status === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(status, now, id).changes) res.statuses++;
+        // (a "Now playing" from years ago is not playing now: taken only with play in the last 60 days)
+        const st = importedStatus(db, id, status, { now, lastPlayed });
+        if (st && cur.status === 'unset' && !(st === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(st, now, id).changes) res.statuses++;
         if (rating && cur.rating == null && setRating.run(rating, now, id).changes) res.ratings++;
         if (cover && !cur.cover_url && setCover.run(cover, id).changes) res.covers++;
         takeMatch(id, g.igdb_id);
@@ -415,7 +418,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
       if (!importedTitles.has(norm)) continue;
       const id = db.prepare('SELECT game_id FROM entries WHERE account_id IS NULL AND ext_id = ?').get(`import:gametrack:${norm}`)?.game_id;
       if (!id) continue;
-      const status = STATUS.find(([re]) => re.test(g.status || ''))?.[1];
+      const status = importedStatus(db, id, STATUS.find(([re]) => re.test(g.status || ''))?.[1], { now });
       if (status && status !== 'wishlist' && setStatus.run(status, now, id).changes) res.statuses++; // (imported with time: no wish)
       if (Number(g.user_rating) > 0 && setRating.run(Math.min(10, Number(g.user_rating)), now, id).changes) res.ratings++;
       if (/^https?:\/\//.test(g.poster_url || '') && setCover.run(g.poster_url, id).changes) res.covers++;

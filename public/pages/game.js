@@ -6,7 +6,7 @@ import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../chart
 import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, logSessionModal, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
-import { fixSheet, fixCall, gamePickInput, changeToast } from './fix.js';
+import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet } from './fix.js';
 
 // =====================================================================
 // Game detail
@@ -620,6 +620,11 @@ function fixPanel(g) {
       `${esc(entryName(e))}: ${fmtMin(e.same_play.platform_min)}, your file: ${fmtMin(e.same_play.imported_min)}`,
       `Counting ${fmtMin(e.playtime_min)}, the most either says, until you answer`, { warn: true }))]);
   }
+  // marked Playing, not played in 3 months
+  if (g.still_playing) {
+    const sp = g.still_playing;
+    groups.unshift(['Still playing?', [row('still', icon('clock'), 'Marked Playing', sp.last_played_at ? `Last played ${ago(sp.last_played_at)}` : 'No play recorded in 3 months', { warn: true })]]);
+  }
   // when the hours from before tracking were played
   const hist = g.entries.filter((x) => x.history && !isAssumed(x));
   if (hist.length) {
@@ -646,6 +651,7 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   const [kind, idStr] = what.split(':');
   const en = g.entries.find((x) => x.id === Number(idStr));
   const hrs = (m) => fmtMin(m, { short: m >= 600 });
+  if (kind === 'still') return stillPlayingSheet([g.still_playing]);
   if (kind === 'copy' || kind === 'assumed') {
     const many = g.entries.length > 1;
     const assumed = kind === 'assumed';

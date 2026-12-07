@@ -1,4 +1,4 @@
-import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot } from '../app.js';
+import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot, ago } from '../app.js';
 
 // =====================================================================
 // One way to fix anything. Every correction (a copy counted twice, two games that are one, a wrong
@@ -118,7 +118,7 @@ export function changesToast(changes, msg, after = rerender) {
  *  extra     html under the choices (a link to a related fix)
  *  onDone    after a fix is made (default: re-render the page)
  */
-export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, extra = '' }) {
+export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, extra = '', intro = '' }) {
   const live = choices.filter((c) => !c.current);
   const single = live.length === 1 && choices.length === 1;
   let sel = live.find((c) => c.id === pick) || (single ? live[0] : null);
@@ -131,7 +131,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
   return modal({
     title,
     cls: 'fx-sheet',
-    body: `${lead ? `<p class="fx-lead">${lead}</p>` : ''}${cards}
+    body: `${lead ? `<p class="fx-lead">${lead}</p>` : ''}${intro}${cards}
       <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body">${sel ? '<p class="fx-note pulse">Working it out…</p>' : '<p class="fx-note">Pick what is true to see what it changes.</p>'}</div></section>
       ${extra}
       <p class="fx-undo">${icon('undo', 'ic-inline')}<span>You can undo this right after, or later from <a class="link" href="/fixes" data-link data-close>Recent fixes</a>.</span></p>`,
@@ -187,6 +187,27 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       });
       if (sel) show();
     },
+  });
+}
+
+/** "Still playing?": games marked Playing with no play in 90 days. One answer for all of them; one Undo. */
+export function stillPlayingSheet(items, { onDone = rerender } = {}) {
+  const ids = items.map((x) => x.game_id);
+  const one = items.length === 1;
+  const call = (answer) => fixCall('/still-playing', { body: { game_ids: ids, answer } });
+  const them = one ? 'it' : 'them';
+  const list = `<ul class="fx-list">${items.slice(0, 8).map((x) => `<li class="fx-li">${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${x.last_played_at ? `last played ${ago(x.last_played_at)}` : 'no play recorded'}</span></span></li>`).join('')}${items.length > 8 ? `<li class="fx-li small muted">and ${items.length - 8} more</li>` : ''}</ul>`;
+  return fixSheet({
+    title: one ? `Still playing ${esc(items[0].title)}?` : `Still playing these ${items.length} games?`,
+    lead: `${one ? 'It is' : 'They are'} marked Playing, but Vestigo has seen no play for 3 months or more. A file you imported may have set it long ago.`,
+    intro: list,
+    choices: [
+      { id: 'unset', label: one ? 'Not playing it' : 'Not playing any of them', desc: `Clear the status. Your hours and dates stay as they are.`, cta: 'Clear the status', request: call('unset') },
+      { id: 'paused', label: 'On hold', desc: `Mark ${them} On hold, to come back to.`, cta: 'Put on hold', request: call('paused') },
+      { id: 'beaten', label: 'Finished', desc: `Mark ${them} Finished.`, cta: 'Mark finished', request: call('beaten') },
+      { id: 'playing', label: 'Still playing', desc: 'Keep Playing. Vestigo asks again only after 3 more months without play.', cta: 'Keep playing', request: call('playing') },
+    ],
+    onDone,
   });
 }
 

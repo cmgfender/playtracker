@@ -26,6 +26,7 @@ import { entrySummaries, combineSummaries, gameAchievements, withSessionAchievem
 import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, libraryOverview, yearOverYear, records, playStyle, tagStats, paceStats, TAG_KIND_NAMES } from '../services/insights.js';
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
+import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
 import { snapshotAsync, isBackupName } from '../services/backup.js';
 import { weeklySummary, summaryText } from '../services/digest.js';
@@ -441,6 +442,8 @@ export function registerRoutes(r, app) {
       ...gameRow(g),
       entries,
       meta: gameMeta(db, id),
+      // marked Playing, not played in 90 days: "Still playing?"
+      still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,
       // its franchise, its place in it (release order) and the entries either side
       franchise: gameFranchise(db, id),
       // the game's achievements: its counted entries together (completed when any of them is)
@@ -1171,7 +1174,7 @@ export function registerRoutes(r, app) {
     db.prepare('DELETE FROM dismissed_duplicates WHERE key = ?').run(String(c.body.key));
     return { ok: true };
   }, { summary: 'Bring back one dismissed duplicate (undo Ignore / Not the same)', body: '{ key }' });
-  r.delete('/api/v1/duplicates/dismissed', () => { db.prepare('DELETE FROM dismissed_duplicates').run(); return { ok: true }; }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
+  r.delete('/api/v1/duplicates/dismissed', () => { db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%'").run(); return { ok: true }; }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
 
   // ---------- accounts & syncs ----------
   r.get('/api/v1/accounts', () => db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
@@ -1466,7 +1469,7 @@ export function registerRoutes(r, app) {
     else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
     else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
     return preview(c, () => {
-      const res = importRows(db, rows, { settings: settings.all() });
+      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
@@ -1671,6 +1674,21 @@ export function registerRoutes(r, app) {
       return { entry_id: id, answer, ...(made ? { new_entry_id: made } : {}) };
     });
   }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
+
+  // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
+  r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
+    { summary: `Games marked Playing that have not been played in ${STILL_PLAYING_DAYS} days, oldest play first`, returns: '{ items: [{ game_id, title, cover_url, last_played_at, days_idle }], days }' });
+  r.post('/api/v1/still-playing', (c) => {
+    const ids = [...new Set((Array.isArray(c.body.game_ids) ? c.body.game_ids : [c.body.game_id]).map(toInt).filter((x) => x > 0))];
+    const answer = String(c.body.answer || '');
+    if (!ids.length) throw new HttpError(400, 'Send game_id or game_ids');
+    if (!STILL_ANSWERS[answer]) throw new HttpError(400, `answer must be one of ${Object.keys(STILL_ANSWERS).join(', ')}`);
+    const found = db.prepare(`SELECT id FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.id);
+    if (found.length !== ids.length) throw new HttpError(404, 'Game not found');
+    const what = { playing: 'Still playing', paused: 'On hold', beaten: 'Finished', completed: 'Completed', dropped: 'Stopped playing', unset: 'No status' }[answer];
+    const label = ids.length === 1 ? `${what}: ${gameTitle(ids[0])}` : `${what}: ${ids.length} games`;
+    return fix(c, { kind: 'still_playing', label, scope: { games: ids } }, () => answerStillPlaying(db, ids, answer));
+  }, { query: FIX_Q, summary: 'Answer "Still playing?" for one game or many: playing (keep it, stop asking for 90 days), or the status it has now (paused, beaten, completed, dropped, unset)', body: '{ game_id | game_ids: [...], answer }', returns: `{ game_ids, answer }.${FIX_RET}` });
 
   r.patch('/api/v1/entries/:id/history', (c) => {
     const id = toInt(c.params.id);
