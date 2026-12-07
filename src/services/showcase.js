@@ -19,12 +19,20 @@ const IGDB = (size, id) => `https://images.igdb.com/igdb/image/upload/${size}/${
 const STEAM_APP = /\/steam\/apps\/(\d+)\//;
 
 const safeJson = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
+/** An image address a TV can load: Xbox and Microsoft Store art comes as http://, which tvOS refuses. */
+export function secure(url) {
+  if (!url) return url;
+  return String(url)
+    .replace(/^http:\/\/images-eds\.xboxlive\.com\//, 'https://images-eds-ssl.xboxlive.com/')
+    .replace(/^http:\/\/(store-images\.s-microsoft\.com|images-eds-ssl\.xboxlive\.com|image\.xboxlive\.com|image\.api\.playstation\.com|cdn\.cloudflare\.steamstatic\.com)\//, 'https://$1/');
+}
 const sized = (url, w) => (/^https?:\/\/(store-images\.s-microsoft\.com|images-eds(-ssl)?\.xboxlive\.com|image\.api\.playstation\.com)\//.test(url)
   && !/[?&]w=\d/.test(url) ? `${url}${url.includes('?') ? '&' : '?'}w=${w}` : url);
 
 /** A cover at a size for a TV: the same picture, asked for bigger where the host can. */
-export function bigCover(url) {
-  if (!url) return null;
+export function bigCover(raw) {
+  if (!raw) return null;
+  const url = secure(raw);
   if (STEAM_APP.test(url) && /library_600x900\.jpg$/.test(url)) return url.replace('library_600x900.jpg', 'library_600x900_2x.jpg');
   if (/images\.igdb\.com\/igdb\/image\/upload\/t_[a-z_0-9]+\//.test(url)) return url.replace(/\/t_[a-z_0-9]+\//, '/t_1080p/');
   return sized(url, 1200);
@@ -42,11 +50,12 @@ export function gameArt(db, ids) {
     const mine = entries.filter((e) => e.game_id === g.id);
     const steam = mine.find((e) => e.platform === 'steam' && /^\d+$/.test(e.ext_id))?.ext_id
       || mine.map((e) => e.cover_url).concat(g.cover_url).map((u) => STEAM_APP.exec(u || '')?.[1]).find(Boolean);
-    const psn = mine.filter((e) => e.platform === 'psn').map((e) => safeJson(e.meta)).find((m) => m.hero || m.logo) || {};
+    // key art a store sent with the game (PlayStation's concept images, Xbox's title images), kept at sync
+    const store = mine.map((e) => safeJson(e.meta)).find((m) => m.hero || m.logo) || {};
     const hero = steam ? `${STEAM}/${steam}/library_hero.jpg`
-      : psn.hero ? sized(psn.hero, 1920)
+      : store.hero ? sized(secure(store.hero), 1920)
         : g.art_image ? IGDB('t_1080p', g.art_image) : null;
-    const logo = steam ? `${STEAM}/${steam}/logo.png` : psn.logo ? sized(psn.logo, 800) : null;
+    const logo = steam ? `${STEAM}/${steam}/logo.png` : store.logo ? sized(secure(store.logo), 800) : null;
     const cover = bigCover(g.cover_url) || (g.cover_image ? IGDB('t_1080p', g.cover_image) : null);
     // a hero from another source than the cover too (Steam may have none): the TV tries them in turn
     const alt = steam && g.art_image ? IGDB('t_1080p', g.art_image) : null;

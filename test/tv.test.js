@@ -144,3 +144,11 @@ test('embedded engine read-only: reads, refuses writes, never syncs', async () =
   assert.equal((await h('PUT', '/api/v1/settings')).status, 403);
   assert.deepEqual(await V.syncDue(), { ran: 0 });
 });
+
+test('Xbox art is asked for over https, at TV size', async () => {
+  const { secure, bigCover: big } = await import('../src/services/showcase.js');
+  assert.equal(secure('http://store-images.s-microsoft.com/image/apps.1'), 'https://store-images.s-microsoft.com/image/apps.1');
+  assert.equal(secure('http://images-eds.xboxlive.com/image?url=a'), 'https://images-eds-ssl.xboxlive.com/image?url=a');
+  assert.equal(secure('http://example.com/a.png'), 'http://example.com/a.png', 'unknown hosts are left alone');
+  assert.equal(big('http://store-images.s-microsoft.com/image/apps.1'), 'https://store-images.s-microsoft.com/image/apps.1?w=1200');
+});
