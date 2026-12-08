@@ -6,7 +6,7 @@ import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../chart
 import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, logSessionModal, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
-import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet } from './fix.js';
+import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
 
 // =====================================================================
 // Game detail
@@ -629,6 +629,9 @@ function fixPanel(g) {
     if (at >= 0) groups[at][1].push(...rows); else groups.unshift(['Same play?', rows]);
   }
   // marked Playing, not played in 3 months
+  if (g.which_days?.length) {
+    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, spread evenly. Say which days you played`, { warn: true }))]);
+  }
   if (g.still_playing) {
     const sp = g.still_playing;
     groups.unshift(['Still playing?', [row('still', icon('clock'), 'Marked Playing', sp.last_played_at ? `Last played ${ago(sp.last_played_at)}` : 'No play recorded in 3 months', { warn: true })]]);
@@ -658,6 +661,7 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   const en = g.entries.find((x) => x.id === Number(idStr));
   const hrs = (m) => fmtMin(m, { short: m >= 600 });
   if (kind === 'still') return stillPlayingSheet([g.still_playing]);
+  if (kind === 'days') return whichDaysSheet(g.which_days[Number(idStr)]);
   if (kind === 'addpt') return playthroughSheet(g);
   if (kind === 'samept') {
     const [, pid, eid] = what.split(':').map(Number);

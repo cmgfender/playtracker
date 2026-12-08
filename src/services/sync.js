@@ -10,6 +10,7 @@ import { sendWebhook } from './webhook.js';
 import { flushRollups } from './rollup.js';
 import { unmemoized } from './stats.js';
 import { allocate } from './inference.js';
+import { isGap, GAP_ASK_MIN } from './gaps.js';
 import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './inference.js';
 import { reconcileAssumed } from './assumed.js';
 import { asLogger } from '../logger.js';
@@ -230,9 +231,12 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   };
   const lastPlay = db.prepare("SELECT * FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time DESC, id DESC LIMIT 1");
   const pinnedAt = db.prepare("SELECT * FROM sessions WHERE entry_id = ? AND kind = 'play' AND started_at = ? AND confidence = 'pinned'");
+  // a lump over days without a sync, to be asked about (a session presence corroborated is exact: not a guess)
+  const markGap = db.prepare("UPDATE sessions SET basis = 'gap' WHERE id IN (SELECT value FROM json_each(?)) AND confidence IS NOT 'exact'");
   const unpin = db.prepare("UPDATE sessions SET started_at = NULL, ended_at = NULL, window_start = ?, window_end = ?, confidence = 'window', note = ? WHERE id = ?");
   const continueSession = db.prepare('UPDATE sessions SET minutes = ?, started_at = ?, ended_at = ?, window_start = MIN(window_start, ?), window_end = MAX(window_end, ?), confidence = ? WHERE id = ?');
   const toInfer = new Set();
+  const gapSpans = []; // [from, to] of lumps spread over days (their history neighbours are dated again)
   const seen = [];
   // only tracked play is certain enough to subtract (estimates are approximate -> never over-flag)
   const recentCounted = db.prepare(`SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play'
@@ -317,7 +321,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       const total = caps.reduce((a, x) => a + x, 0);
       let covered;
       if (!pending.length) {
-        covered = Math.min(remaining, Math.round(total * 1.25 + 5));
+        // (over days without a sync, minutes beyond what presence saw are other days' play: only
+        // a poll's worth of slack per sitting, the rest is spread over the gap below)
+        covered = Math.min(remaining, Math.round(isGap(ws, we) ? total + 5 * spans.length + 5 : total * 1.25 + 5));
         intSplit(covered, caps).forEach((m, i) => credit(spans[i], m, ws, we));
       } else {
         // what presence saw in this window, then the earlier sessions (newest first, each up to
@@ -430,6 +436,71 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         const end = it.lastPlayedAt - 5 * MIN;
         unpin.run(Math.max(clash.window_start ?? end - (clash.minutes + 120) * MIN, end - (clash.minutes + 120) * MIN), end, 'Re-placed: the launch time belonged to a later session', clash.id);
       }
+    }
+
+    // G) days without a sync (the iPhone app not opened, a server that was off): one lump for
+    //    several days. Never all on one day: spread evenly over days of the gap (the last-played
+    //    day always one of them, its share the sitting that ended then; not the days presence
+    //    watched), and the lump is asked about ("Which days did you play?", services/gaps.js).
+    //    One launch is one sitting.
+    if (isGap(ws, we) && !oneLaunch && remaining >= GAP_ASK_MIN) {
+      const ids = [];
+      const keep = (id) => { if (id) ids.push(id); };
+      const lp = it.lastPlayedAt;
+      const anchor = model.lastActivity(lp, remaining, ws, we);
+      const total = Math.round(remaining);
+      // the gap runs to the last play (the sync's own time without one)
+      const end = anchor ? (model.lastPlayed === 'start' ? Math.min(we, anchor + Math.min(total, typical.median) * MIN) : anchor) : we;
+      const d0 = startOfDay(ws);
+      const n = Math.max(1, Math.round((startOfDay(end - 1) - d0) / DAY) + 1);
+      const part = (i) => [Math.max(ws, addDays(d0, i)), Math.min(end, addDays(d0, i + 1))];
+      // a lump that fits one ordinary sitting is that sitting (the guess; it is still asked)
+      const one = anchor && total <= typical.median;
+      let alloc;
+      if (one) alloc = Array.from({ length: n }, (_, i) => (i === n - 1 ? total : 0));
+      else {
+        // How many days had play: about one a day for a sitting a little under this player's
+        // median (days with play outnumber long sittings), more when that would pass 10 h a day,
+        // never more than the gap has days. They are spaced evenly over the gap and always
+        // include the last-played day, the one day known to have play. Days presence watched
+        // already have what it saw.
+        const watchedDays = new Set(spans.map((sp) => startOfDay(sp.started_at)));
+        let room = Array.from({ length: n }, (_, i) => { const [ds, de] = part(i); return Math.max(0, Math.min(600, Math.floor((de - ds) / MIN))); });
+        const open = room.map((r, i) => (watchedDays.has(addDays(d0, i)) ? 0 : r));
+        if (open.reduce((a, x) => a + x, 0) >= total) room = open;
+        const avail = room.map((r, i) => (r > 0 ? i : -1)).filter((i) => i >= 0);
+        const sitting = Math.max(30, Math.round(typical.median * 0.75));
+        let k = Math.min(avail.length, Math.max(1, Math.ceil(total / 600), Math.round(total / sitting)));
+        let chosen;
+        for (;;) {
+          chosen = new Set(Array.from({ length: k }, (_, j) => avail[avail.length - 1 - (k === 1 ? 0 : Math.round((j * (avail.length - 1)) / (k - 1)))]));
+          if (k >= avail.length || [...chosen].reduce((a, i) => a + room[i], 0) >= total) break;
+          k++;
+        }
+        const cap = avail.length && room.reduce((a, x) => a + x, 0) >= total ? room : 1440;
+        const w = room.map((r, i) => (chosen.has(i) || !avail.length ? 1 : 0));
+        alloc = intSplit(total, allocate(total, w, { cap: Array.isArray(cap) ? cap.map((c, i) => (w[i] ? c : 0)) : cap, minDay: 1 }));
+        // (the odd minutes go to the last-played day: it is never below the others)
+        const lastRoom = Array.isArray(cap) ? cap[n - 1] : cap;
+        for (let guard = 0; anchor && guard < 50 && alloc[n - 1] < lastRoom; guard++) {
+          // (an even split stays even)
+          const uneven = alloc.some((m, j) => j < n - 1 && m > 0 && m < alloc[n - 1]);
+          const i = alloc.findIndex((m, j) => j < n - 1 && (m > alloc[n - 1] || (m === alloc[n - 1] && uneven)));
+          if (i < 0) break;
+          alloc[i]--; alloc[n - 1]++;
+        }
+      }
+      alloc.forEach((m, i) => {
+        if (m <= 0) return;
+        const [ds, de] = part(i);
+        if (de <= ds) return;
+        // the last-played day's share is the sitting that ended (or began) then
+        const pin = anchor && i === n - 1 ? model.pin(m, ds, we, lp) : null;
+        if (pin) keep(play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }));
+        else keep(play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? 'Spread over the days since the last sync' }));
+      });
+      if (ids.length) { markGap.run(JSON.stringify(ids)); gapSpans.push([ws, end]); }
+      return;
     }
 
     // 3) one continuous session, pinned by last played (start or end, per platform)
@@ -717,6 +788,17 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     for (const r of reinferMany(db, toInfer, { account, settings })) {
       if (r) { stats.estimated_minutes += r.chunks.reduce((a, c) => a + c.minutes, 0); stats.baseline_minutes += r.undated; }
     }
+  }
+  if (gapSpans.length) {
+    // play spread over a gap's days takes room an estimate of other history may have used: those
+    // entries are dated again against it (as a later re-dating would), so the library stays one
+    // consistent picture
+    flushRollups(db);
+    const keys = new Set();
+    for (const [a, b] of gapSpans) for (let d = startOfDay(a); d <= b; d = addDays(d, 1)) { const x = new Date(d); keys.add(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`); }
+    const others = db.prepare('SELECT DISTINCT entry_id id FROM play_days WHERE estimated = 1 AND day IN (SELECT value FROM json_each(?))').all(JSON.stringify([...keys]))
+      .map((r) => r.id).filter((id) => !toInfer.has(id));
+    if (others.length) reinferMany(db, others, { settings });
   }
   flushRollups(db);
   return stats;

@@ -219,3 +219,42 @@ test('play that live presence saw (app open on Tuesday) stays exact; the rest is
     assert.equal(q.items[0].minutes + tue, 360, 'only what presence did not see is asked about');
   } finally { await h.close(); }
 });
+
+test('random gaps (2-14 days, any evenings): sound guesses, and the true days once answered', async () => {
+  let seed = Number(process.env.GAP_SEED || 20261208);
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  for (let life = 0; life < 12; life++) {
+    const { h, x, acc } = await linked();
+    try {
+      const gapDays = 2 + Math.floor(rnd() * 13);
+      const truth = {};
+      let last = null;
+      for (let d = 0; d < gapDays; d++) {
+        if (rnd() < 0.45) continue;
+        const m = 15 * (1 + Math.floor(rnd() * 16)); // 15 min to 4 h
+        const start = at(MON + d, 18 + Math.floor(rnd() * 2));
+        x.play('1001', { end: start + m * MIN, minutes: m });
+        truth[key(start)] = (truth[key(start)] || 0) + m;
+        last = start + m * MIN;
+      }
+      clock.set(at(MON + gapDays, 8));
+      await h.sync(acc.id);
+      await invariants(h, `life ${life}`);
+      const total = Object.values(truth).reduce((a, b) => a + b, 0);
+      const d = await days(h);
+      const label = `life ${life}: truth ${JSON.stringify(truth)} guess ${JSON.stringify(d)}`;
+      assert.equal(Object.values(d).reduce((a, b) => a + b, 0), total, label);
+      if (!total) continue;
+      assert.ok(Object.keys(d).every((k) => k >= key(at(MON, 12)) && k <= key(last - 1)), `inside the gap, never after the last play: ${label}`);
+      assert.ok(d[key(last - 1)] > 0, `the last-played day has play: ${label}`);
+      assert.ok(Object.values(d).every((m) => m <= 600), `no day over 10 h: ${label}`);
+      const q = (await h.get('/which-days')).items;
+      if (total < 30) { assert.equal(q.length, 0, label); continue; }
+      assert.equal(q.length, 1, label);
+      const r = await h.post('/which-days', { key: q[0].key, days: truth });
+      assert.equal(r.status, 200, `${label} ${r.text}`);
+      await invariants(h, `life ${life} answered`);
+      assert.deepEqual(await days(h), truth, `answered: exactly the true days. ${label}`);
+    } finally { await h.close(); }
+  }
+});

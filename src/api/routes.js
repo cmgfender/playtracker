@@ -27,6 +27,7 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
+import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../services/gaps.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
 import { snapshotAsync, isBackupName } from '../services/backup.js';
@@ -447,6 +448,7 @@ export function registerRoutes(r, app) {
       meta: gameMeta(db, id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,
+      which_days: whichDays(db, { gameId: id }),
       // a playthrough you typed that an account here may count too: both count until you answer
       same_play_questions: playthroughQuestions(db, { gameId: id }),
       // its franchise, its place in it (release order) and the entries either side
@@ -1744,6 +1746,20 @@ export function registerRoutes(r, app) {
     const label = ids.length === 1 ? `${what}: ${gameTitle(ids[0])}` : `${what}: ${ids.length} games`;
     return fix(c, { kind: 'still_playing', label, scope: { games: ids } }, () => answerStillPlaying(db, ids, answer));
   }, { query: FIX_Q, summary: 'Answer "Still playing?" for one game or many: playing (keep it, stop asking for 90 days), or the status it has now (paused, beaten, completed, dropped, unset)', body: '{ game_id | game_ids: [...], answer }', returns: `{ game_ids, answer }.${FIX_RET}` });
+
+  // ---------- "Which days did you play?": minutes a platform reported for several days at once ----------
+  const asHttp = (fn) => { try { return fn(); } catch (e) { if (e instanceof AnswerError) throw new HttpError(e.status, e.message); throw e; } };
+  r.get('/api/v1/which-days', (c) => ({ items: whichDays(db, { gameId: toInt(c.query.game_id) || null }) }),
+    { summary: 'Playtime reported after several days without a sync (the app not opened, a server that was off), spread over those days as a guess until you say which days it was',
+      query: { game_id: 'only this game' },
+      returns: '{ items: [{ key, game_id, title, cover_url, platform, entry_id, minutes, from, to, last_played_at, days: [{ day: YYYY-MM-DD, minutes (the guess), max (what that day of the gap holds) }] }] }' });
+  r.post('/api/v1/which-days', (c) => {
+    const b = c.body || {};
+    const { lump } = asHttp(() => lumpFor(db, b.key));
+    if (b.answer != null && b.answer !== 'keep') throw new HttpError(400, 'answer must be "keep" (or send days)');
+    const label = b.answer === 'keep' ? `Kept the days guessed for ${fmtMins(lump.minutes)} of ${lump.title}` : `Put ${fmtMins(lump.minutes)} of ${lump.title} on the days you played`;
+    return fix(c, { kind: 'which_days', label, scope: { games: [lump.game_id] } }, () => asHttp(() => answerWhichDays(db, b.key, { days: b.days, answer: b.answer })));
+  }, { query: FIX_Q, summary: 'Answer "Which days did you play?" for one lump: the minutes of each day (they must add up to the lump), or "keep" for the guess', body: '{ key, days: { "YYYY-MM-DD": minutes } } | { key, answer: "keep" }', returns: `{ key, days | answer }.${FIX_RET}` });
 
   r.patch('/api/v1/entries/:id/history', (c) => {
     const id = toInt(c.params.id);

@@ -1,4 +1,4 @@
-import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot, ago } from '../app.js';
+import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat } from '../app.js';
 
 // =====================================================================
 // One way to fix anything. Every correction (a copy counted twice, two games that are one, a wrong
@@ -190,6 +190,55 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       });
       if (sel) show();
     },
+  });
+}
+
+/**
+ * "Which days did you play?": a platform reported one lump of minutes for several days (the app
+ * was not opened, the server was off). Vestigo spread it evenly; you can say the days. The last
+ * day takes what is left, so the days always add up to what the platform reported.
+ */
+export function whichDaysSheet(item, { onDone = rerender } = {}) {
+  const id = 'wd';
+  const day = (k) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const days = item.days;
+  const last = days.length - 1;
+  const rows = days.map((d, i) => `<div class="row wd-row" style="gap:10px;align-items:center;margin:6px 0">
+      <label class="grow" for="${id}-${i}">${esc(day(d.day))}${i === last && item.last_played_at ? ' <span class="small muted">· last played</span>' : ''}</label>
+      ${i === last ? `<output class="wd-rest" id="${id}-${i}" data-day="${d.day}" aria-live="polite">${fmtMin(d.minutes)}</output><span class="small muted" style="min-width:5.5em">the rest</span>`
+        : `<input class="input" style="width:6.5em" id="${id}-${i}" data-day="${d.day}" type="number" min="0" max="${d.max}" step="15" inputmode="numeric" value="${d.minutes}" aria-describedby="${id}-unit"><span class="small muted" style="min-width:5.5em">min</span>`}
+    </div>`).join('');
+  const read = (el) => {
+    const out = {}; let used = 0;
+    el.querySelectorAll(`[data-input="days"] input[data-day]`).forEach((x) => { const m = Math.max(0, Math.round(Number(x.value) || 0)); out[x.dataset.day] = m; used += m; });
+    const rest = item.minutes - used;
+    out[days[last].day] = rest;
+    return { out, rest };
+  };
+  const fits = (el) => { const { out, rest } = read(el); return rest >= 0 && rest <= days[last].max && days.every((d) => (out[d.day] ?? 0) <= d.max); };
+  return fixSheet({
+    title: `Which days did you play ${esc(item.title)}?`,
+    lead: `Your ${esc(plat(item.platform).label)} account reported <b>${fmtMin(item.minutes)}</b> at once, for ${days.length} days without a sync. Vestigo spread it evenly over those days. Say how much was each day if you remember.`,
+    choices: [
+      { id: 'days', label: 'I’ll say which days', desc: 'Minutes for each day. The last day gets what is left.', cta: 'Save these days',
+        input: `<p class="small muted" id="${id}-unit" style="margin:0 0 4px">Minutes played each day</p>${rows}`,
+        ready: fits, waiting: 'The days add up to more than the platform reported.',
+        mount(el, refresh) {
+          const box = el.querySelector('[data-input="days"]');
+          let t;
+          box.addEventListener('input', () => {
+            const { rest } = read(el);
+            const o = box.querySelector('.wd-rest');
+            o.textContent = rest < 0 ? `${fmtMin(-rest)} too many` : fmtMin(rest);
+            o.classList.toggle('bad', rest < 0);
+            clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
+          });
+        },
+        request: (dry, el) => fixCall('/which-days', { body: { key: item.key, days: read(el).out } })(dry) },
+      { id: 'keep', label: 'Spread evenly is fine', desc: 'Keep it as it is and stop asking.', cta: 'Keep it', request: fixCall('/which-days', { body: { key: item.key, answer: 'keep' } }) },
+    ],
+    pick: 'days',
+    onDone,
   });
 }
 
