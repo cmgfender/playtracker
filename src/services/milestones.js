@@ -16,7 +16,7 @@
 // is a milestone only at a hundred hours and up. What counts as notable is measured against the
 // career: of each kind, the three highest rungs this player has reached (and every career first).
 
-import { memo, dayKey, parseDay } from './stats.js';
+import { memo, dayKey, parseDay, streakDays } from './stats.js';
 import { franchiseIndex } from './franchises.js';
 
 // a time before 1971 is a placeholder (Steam reports 1 Jan 1970 + a day for games last played before it kept dates)
@@ -390,7 +390,8 @@ function career(db, now, today) {
     if (plats.length) ahead('platinums', plats.length);
 
     // ---- habits: real days and sessions only
-    const tracked = db.prepare("SELECT day, SUM(minutes) m FROM play_days WHERE excluded = 0 AND estimated = 0 GROUP BY day HAVING m >= 1 ORDER BY day").all();
+    // (a day you are known to have played on: see streakDays)
+    const tracked = [...streakDays(db)].filter(([, m]) => m >= 1).map(([day]) => ({ day })).sort((a, b) => (a.day < b.day ? -1 : 1));
     let run = 0; let best = 0; let prev = null;
     tracked.forEach(({ day }, i) => {
       const w = at(day, 'day', 'tracked');
@@ -399,10 +400,13 @@ function career(db, now, today) {
       if (run > best) { best = run; if (MARKS.streak.includes(run)) hit('streak', run, w); }
       prev = day;
     });
-    ahead('days', tracked.length);
     const live = prev && Math.round((parseDay(today) - parseDay(prev)) / DAY) <= 1 ? run : 0;
     const streakTarget = nextMark(MARKS.streak, best);
-    if (live >= 3 && streakTarget && live / streakTarget >= 0.25) coming.push({ id: `streak:${streakTarget}`, kind: 'streak', category: 'habits', text: TEXT.streak(streakTarget), target: streakTarget, current: live, percent: Math.min(99, Math.floor((live / streakTarget) * 100)) });
+    const streakAhead = live >= 3 && streakTarget && live / streakTarget >= 0.25;
+    if (streakAhead) coming.push({ id: `streak:${streakTarget}`, kind: 'streak', category: 'habits', text: TEXT.streak(streakTarget), target: streakTarget, current: live, percent: Math.min(99, Math.floor((live / streakTarget) * 100)) });
+    // every day with play is in the streak (tracking began on its first day): "50 days in a row" says
+    // all "50 days with play" would, on the same day, so the one coming up is not listed twice
+    if (!(streakAhead && live === tracked.length && streakTarget === nextMark(MARKS.days, tracked.length))) ahead('days', tracked.length);
     const sessions = db.prepare(`SELECT s.minutes, s.started_at, s.ended_at, s.sort_time t FROM sessions s JOIN entries e ON e.id = s.entry_id
       WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0 ORDER BY s.sort_time, s.id`).all();
     let longest = 0; let nights = 0;

@@ -194,7 +194,10 @@ function bindTip(ch) {
 // ---------- shared drawing helpers ----------
 const r1 = (v) => Math.round(v * 10) / 10;
 /** Width of 11px axis text (system UI font), estimated: digits and short words average ~6.2px. */
-export const textWidth = (s) => String(s).length * 6.3;
+// axis text is sized in rem (0.6875rem): with larger text (Dynamic Type on an iPhone) each label is
+// wider, so the room labels need grows with the root font size, or months overlap ("NovDec")
+const remScale = () => { try { return (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16; } catch { return 1; } };
+export const textWidth = (s) => String(s).length * 6.3 * remScale();
 
 // tick steps in minutes: 5-30m, then 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80, 100…h
 const HOUR_STEPS = [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80];

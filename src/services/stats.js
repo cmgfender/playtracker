@@ -172,6 +172,33 @@ export function dailyTotals(db, { gameId, platform } = {}) {
   });
 }
 
+/**
+ * Days that count toward streaks and "days with play": a day you are known to have played on.
+ * A sitting with real times counts every day it covers; one known only by a window (a sync saw the
+ * minutes, not when) counts the one day most of its window lies on, so a window across midnight is
+ * not two days; minutes spread over days without a sync (sessions.basis 'gap', still asked "Which
+ * days?") count on no day until they are answered. Map day -> minutes.
+ */
+export function streakDays(db, { gameId, platform } = {}) {
+  return memo(db, `streakdays:${gameId}:${platform}`, () => {
+    const where = ["s.kind = 'play'", 's.minutes > 0', 'e.excluded = 0', "(s.basis IS NULL OR s.basis != 'gap')"];
+    const args = [];
+    if (gameId != null) { where.push('e.game_id = ?'); args.push(gameId); }
+    if (platform) { where.push('e.platform = ?'); args.push(platform); }
+    const out = new Map();
+    const add = (k, m) => out.set(k, (out.get(k) || 0) + m);
+    for (const s of db.prepare(`SELECT s.minutes, s.started_at, s.ended_at, s.window_start, s.window_end, s.created_at FROM sessions s
+        JOIN entries e ON e.id = s.entry_id WHERE ${where.join(' AND ')}`).iterate(...args)) {
+      const parts = spreadByDay(s);
+      if (s.started_at && s.ended_at) { for (const [k, m] of parts) add(k, m); continue; }
+      let top = parts[0];
+      for (const x of parts) if (x[1] > top[1]) top = x;
+      if (top) add(top[0], s.minutes);
+    }
+    return out;
+  });
+}
+
 export function computeStreaks(dayMinutes, now = Date.now()) {
   const days = [...dayMinutes.entries()].filter(([, m]) => m >= 1).map(([k]) => k).sort();
   let longest = 0; let longestEnd = null; let run = 0; let prev = null;
@@ -302,7 +329,7 @@ export function computeStats(db, opts = {}) {
       platforms: platforms.map((p) => ({ platform: p.platform, minutes: r(p.minutes) })),
       weekday: weekday.map(r),
       hours: hours.map(r),
-      streaks: computeStreaks(dailyTotals(db, { gameId, platform }), now),
+      streaks: computeStreaks(streakDays(db, { gameId, platform }), now),
     };
   });
 }
