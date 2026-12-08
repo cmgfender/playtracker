@@ -19,6 +19,8 @@ import { ACH_VERSION, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+// a lifetime total above a hundred years is a bad reading (a value in seconds or ms), not play
+const MAX_READING_MIN = 100 * 366 * 1440;
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
 const DAY = 24 * HOUR;
 // bumped when Xbox titles read wrongly before must be read again once (rereadShortXbox)
@@ -97,6 +99,29 @@ function addDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); retu
  */
 // a span unseen for longer than this ended: three poll intervals, and never less than two hours,
 // as polls back off up to tenfold while an API is failing (a hiccup must not split a session)
+/**
+ * How long the scheduler waits after `failures` failed syncs in a row: 30 minutes after one,
+ * doubling, at most 6 hours. An expired sign-in or a platform down for a day is tried a few times
+ * a day, not 48 times; a manual sync always runs.
+ */
+export const retryDelay = (failures) => (failures > 0 ? Math.min(6 * HOUR, 30 * MIN * 2 ** (failures - 1)) : 0);
+
+// a sync a restart cut off (a container update mid-sync) is no failure of the account
+const INTERRUPTED = 'Interrupted by a restart';
+
+/** The account's failed syncs in a row, newest first: { failures, last (started_at of the newest) }. */
+export function failureStreak(db, accountId) {
+  let failures = 0;
+  let last = null;
+  for (const s of db.prepare("SELECT started_at, status, error FROM syncs WHERE account_id = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 12").all(accountId)) {
+    if (s.status === 'error' && s.error === INTERRUPTED) continue;
+    if (s.status !== 'error') break;
+    failures++;
+    last ??= s.started_at;
+  }
+  return { failures, last };
+}
+
 export const lapseAfter = (intervalSec) => Math.max(intervalSec * 3000, 2 * 3600_000);
 
 export function closeLapsedSpans(db, account, now = Date.now()) {
@@ -609,12 +634,17 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
-    let playtime = Math.max(0, Math.floor(Number(it.playtimeMin) || 0));
+    // an unreadable or impossible total (Infinity, a value in the wrong unit) is no reading
+    const reading = Number(it.playtimeMin);
+    const readable = Number.isFinite(reading) && reading <= MAX_READING_MIN;
+    if (!readable && it.playtimeMin != null) stats.bad_readings = (stats.bad_readings || 0) + 1;
+    let playtime = readable ? Math.max(0, Math.floor(reading || 0)) : null;
     const lastPlayedAt = it.lastPlayedAt || null;
     const meta = { ...(it.meta || {}), ...(it.devices ? { devices: it.devices } : {}) };
     const metaJson = JSON.stringify(meta);
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
     let entry = getEntry.get(account.id, extId);
+    if (playtime == null) playtime = entry?.playtime_min || 0;
 
     if (!entry) {
       stats.games_new++;
@@ -950,6 +980,11 @@ export class SyncService {
       },
       warn: (m) => { warnings?.push(m); this.log.warn(m, { account: `${account.platform}/${account.name}` }); },
       stopped: () => this.stopping || !live(),
+      // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
+      keepState: (fields) => {
+        if (!live() || !fields || typeof fields !== 'object') return;
+        try { this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify(fields), account.id); } catch (e) { this.log.warn(`Could not store renewed sign-in for ${account.platform}/${account.name}: ${e.message}`); }
+      },
       // achievements already stored for an entry (providers skip details they have)
       knownAchievements: (entryId) => knownAchievements(this.db, entryId),
       cache: this.platformCache,
@@ -1054,7 +1089,9 @@ export class SyncService {
         .run(Date.now(), msg, Date.now() - startedAt, JSON.stringify({ api: counters, warnings, auth: !!err?.auth, stack: err?.stack?.split('\n').slice(0, 6).join('\n') }), syncId);
       db.prepare('UPDATE accounts SET last_status = ?, last_error = ? WHERE id = ?').run(status === 'auth' ? 'error' : 'error', err?.auth ? `${msg} - update the credentials for this account` : msg, account.id);
       this.log.error(`${label} failed: ${msg}`, { account_id: account.id, trigger, auth: !!err?.auth, api_calls: counters.calls, ...(err?.auth || err?.name === 'ProviderError' ? {} : { error: err }) });
-      this.notify(account, null, msg);
+      // the same failure as last time is no news: one message when it starts, not one per retry
+      const prev = db.prepare("SELECT status, error FROM syncs WHERE account_id = ? AND id < ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(account.id, syncId, INTERRUPTED);
+      if (!(prev?.status === 'error' && prev.error === msg)) this.notify(account, null, msg);
       throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: 502 });
     }
   }
@@ -1583,7 +1620,7 @@ export class SyncService {
   start() {
     // syncs cut off by a restart (a container update mid-sync) would otherwise show as running forever
     try {
-      const n = this.db.prepare("UPDATE syncs SET status = 'error', error = 'Interrupted by a restart', finished_at = COALESCE(finished_at, started_at) WHERE status = 'running'").run().changes;
+      const n = this.db.prepare("UPDATE syncs SET status = 'error', error = ?, finished_at = COALESCE(finished_at, started_at) WHERE status = 'running'").run(INTERRUPTED).changes;
       if (n) this.log.info(`Marked ${n} sync${n > 1 ? 's' : ''} interrupted by the restart`);
     } catch (e) { this.log.warn(`Could not tidy interrupted syncs: ${e.message}`); }
     // History inferred by an older algorithm version (or migrated installs) is redone once.
@@ -1605,9 +1642,9 @@ export class SyncService {
         const next = this.computeNext(a);
         if (a.next_sync_at !== next) this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id);
         if (next != null && next <= now && !this.running.has(a.id)) {
-          // back off 30 minutes after a failed attempt
-          const last = this.db.prepare('SELECT started_at, status FROM syncs WHERE account_id = ? ORDER BY id DESC LIMIT 1').get(a.id);
-          if (!(last?.status === 'error' && now - last.started_at < 30 * MIN)) {
+          // back off after failed attempts: longer with each one in a row (see retryDelay)
+          const streak = failureStreak(this.db, a.id);
+          if (!(streak.failures && now - streak.last < retryDelay(streak.failures))) {
             const soon = this.soonFor(a, now);
             const trigger = soon != null && soon <= now ? 'session-end' : a.state?.deferred_titles?.length ? 'backfill' : 'schedule';
             this.sync(a.id, trigger).catch(() => {});

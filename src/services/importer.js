@@ -7,6 +7,7 @@ import { flushRollups } from './rollup.js';
 import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
+import { playedOn, PLAYED_ON } from './playedon.js';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -314,7 +315,13 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // (the copy an earlier file made of this title on this platform family: "Xbox One" then
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
-        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && !usedHere.has(e.id)) ?? null);
+        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && (!usedHere.has(e.id) || samePlatform(e.platform, platform) || !e.excluded)) ?? null);
+      // a second row of this title on another platform of the family ("PC" and "Steam", "PS4" and
+      // "PS5"): the same play, counted once - the most either row says - until you answer "Same
+      // play?" (separate: a copy of its own). A copy you set not to count is left apart above.
+      if (entry && usedHere.has(entry.id) && !samePlatform(entry.platform, platform) && reported > 0) {
+        markSame(db, entry.id, { importedMin: reported, platformMin: entry.playtime_min, from: platform, at: now });
+      }
       const same = entry ? null : indexed().get(`${platform}|${acc}|${norm}`);
       const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
@@ -443,6 +450,11 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     return res;
   });
 }
+
+// one platform spelled two ways ("Nintendo Switch" and "switch", "PS5" and "PlayStation 5"): the same
+// copy, as when a file spells it the same way twice. Names Vestigo does not know compare as written.
+const canonical = (p) => { const k = playedOn(p).platform; return PLAYED_ON[k] && k !== 'other' ? k : String(p || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); };
+const samePlatform = (a, b) => canonical(a) === canonical(b);
 
 // platforms that say nothing about where a game was played; UNNAMED ones not even the device
 // ('pc' is not generic: it is the Steam account's family, see platforms.js)
