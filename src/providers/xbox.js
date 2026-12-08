@@ -480,8 +480,9 @@ export const xbox = {
           achievement: { ...(metaOf(existing).achievement || {}), currentAchievements: b.earned, currentGamerscore: b.gamerscore, ...(b.max_gamerscore != null ? { totalGamerscore: b.max_gamerscore } : {}), ...(b.total ? { totalAchievements: b.total } : {}) },
           beyond_cap: true,
         },
+        // (it takes over an imported copy of the title - GameTrack's, TrueAchievements' - like any
+        // title: the copy's hours are kept, see adopt in sync.js)
         playtimeMin: existing?.playtime_min ?? 0,
-        noAdopt: true,
       });
     }
     const state = { ...account.state, xuid: xuidOf(hist) || account.state.xuid };

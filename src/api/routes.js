@@ -21,6 +21,7 @@ import { applyLicenses } from '../services/licenses.js';
 import { readZip, isZip } from '../services/zip.js';
 import { gameTrackTables, importGameTrack } from '../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../services/yamtrack.js';
+import { importTrueAchievements, isTrueAchievements } from '../services/trueachievements.js';
 import { modelFor } from '../services/model.js';
 import { entrySummaries, combineSummaries, gameAchievements, withSessionAchievements, achievementStats, achievementProgress } from '../services/achievements.js';
 import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, libraryOverview, yearOverYear, records, playStyle, tagStats, paceStats, TAG_KIND_NAMES } from '../services/insights.js';
@@ -1507,6 +1508,22 @@ export function registerRoutes(r, app) {
     summary: 'Import a Yamtrack CSV export (Settings › Import / Export in Yamtrack). Its games join the library like any import (time only grows, empty status / rating / notes filled, untracked hours become dated history); Yamtrack\'s IGDB ids match games IGDB has not. Other media are skipped. A copy of the library is saved first.',
     body: 'the CSV text (Content-Type: text/csv)',
     returns: 'the import summary plus { yamtrack_rows, yamtrack_games, other_media, matches, backup? }',
+  });
+
+  r.post('/api/v1/import/trueachievements', async (c) => {
+    if (!isTrueAchievements(c.body)) throw new HttpError(400, 'Send the TrueAchievements collection the TrueAchievements tool copied ({ source: "trueachievements", games: [...] })');
+    const backup = await copyBeforeImport(c);
+    const out = preview(c, () => {
+      const res = importTrueAchievements(db, c.body, { settings: settings.all() });
+      if (res.import) res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
+      return res;
+    });
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, {
+    query: { dry_run: 'true = preview only' }, bigBody: true,
+    summary: 'Import your TrueAchievements game collection (copied with public/tools/trueachievements.js). Xbox titles your account syncs gain unlock times and achievements the platform has not listed; played games Xbox no longer lists (its 1000-title limit) become imported Xbox copies with their achievements and time played. A copy of the library is saved first.',
+    body: '{ source: "trueachievements", games: [{ title, platform, achievements_won, gamerscore_won, minutes, started, last_win, achievements: [{ ta_id, name, points, unlocked, unlocked_at }] }] }',
+    returns: '{ games, matched, matched_by_title, matched_by_score, joined_imported?, created, joined, skipped, achievements_imported, achievements_matched, achievements_updated, history_minutes, created_titles, import, backup? }',
   });
 
   r.get('/api/v1/export/yamtrack', (c) => {

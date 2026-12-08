@@ -1371,7 +1371,7 @@ describe('Xbox: titles past titleHistory\'s cap come from the achievement title 
     } finally { await t.close(); }
   });
 
-  test('a title added from the list never takes over an imported copy: its imported hours stay', async () => {
+  test('a title added from the list takes over an imported copy of it, and keeps its hours and achievements', async () => {
     clock.t = T0 + 250 * HOUR;
     xboxWorld();
     net.length = 0;
@@ -1381,14 +1381,25 @@ describe('Xbox: titles past titleHistory\'s cap come from the achievement title 
     const t = await startApp();
     try {
       await t.post('/import', { games: [{ title: 'GTA IV', platform: 'xbox', account: 'GameTrack', playtime_minutes: 2400, last_played: '2008-06-01' }] });
-      const copy = () => t.db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%'").get();
-      assert.equal(copy().playtime_min, 2400);
+      const copies = () => t.db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%'").all();
+      assert.equal(copies()[0].playtime_min, 2400);
+      const gid = copies()[0].game_id;
+      t.db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, sort, first_seen_at, updated_at, source) VALUES (?, 'ta:1', 'Easy Come Easy Go', 1, ?, 0, ?, ?, 'trueachievements')")
+        .run(copies()[0].id, Date.UTC(2008, 4, 1), clock.t, clock.t);
       const acc = (await t.link('xbox', { api_key: 'xbl-adopt' })).id;
       await t.sync(acc);
-      assert.equal(t.entry(acc, '5410').playtime_min, 0);
-      assert.ok(copy(), 'the imported copy is still there');
-      assert.equal(copy().playtime_min, 2400, 'with its hours');
-      assert.equal(t.db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ?').get(copy().id).m, 2400);
+      const e = t.entry(acc, '5410');
+      assert.equal(copies().length, 0, 'the copy is now the Xbox title');
+      assert.equal(e.playtime_min, 2400, 'with its hours');
+      assert.equal(e.game_id, gid, 'on the same game');
+      assert.equal(t.db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ?').get(e.id).m, 2400);
+      assert.equal(t.db.prepare('SELECT COUNT(*) n FROM achievements WHERE entry_id = ?').get(e.id).n, 1, 'and its achievements');
+      assert.equal(t.db.prepare('SELECT SUM(playtime_min) m FROM entries WHERE game_id = ?').get(gid).m, 2400, 'counted once');
+      assert.deepEqual(t.unbalanced(), []);
+      // the next syncs keep the hours (the list still names no playtime)
+      clock.t += 25 * HOUR;
+      await t.sync(acc);
+      assert.equal(t.entry(acc, '5410').playtime_min, 2400);
       assert.deepEqual(t.unbalanced(), []);
     } finally { await t.close(); }
   });

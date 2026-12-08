@@ -557,7 +557,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       fillCover.run(it.coverUrl || null, gameId);
       insSnap.run(entry.id, syncId, now, playtime);
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
-      // it must not take over an imported copy - that would drop the copy's hours)
+      // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
       const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime);
       if (copy) {
         const a = adopt(entry, copy, playtime);
