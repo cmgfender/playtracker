@@ -1,0 +1,344 @@
+// "Say it in your words": the phrase reader (public/playtext.js) on the sentences people type,
+// pinned one by one. Today is fixed; Banjo-Kazooie (IGDB: Nintendo 64 1998, Xbox 360, Xbox One)
+// is the game unless a test says otherwise.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readPlayText, playBody, playWords } from '../public/playtext.js';
+import { playedOnList } from '../src/services/playedon.js';
+
+const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
+const read = (text, ctx = {}) => readPlayText(text, { ...BANJO, ...ctx });
+/** The plays as [console, from, to, hours] (hours rounded to 0.1). */
+const plays = (r) => r.plays.map((p) => [p.on?.label ?? null, p.from, p.to, p.minutes == null ? null : Math.round(p.minutes / 6) / 10]);
+const one = (text, ctx) => { const r = read(text, ctx); assert.equal(r.plays.length, 1, JSON.stringify(r)); return { r, p: r.plays[0], row: plays(r)[0] }; };
+const asks = (r) => r.asks.map((a) => a.kind);
+
+describe('the example: Banjo-Kazooie, "played at release during the summer for 100 hours"', () => {
+  test('Nintendo 64, 29 Jun – 31 Aug 1998, 100 hours, the console a guess', () => {
+    const { r, p, row } = one('played at release during the summer for 100 hours');
+    assert.deepEqual(row, ['Nintendo 64', '1998-06-29', '1998-08-31', 100]);
+    assert.equal(p.on.by, 'launch', 'the only console it was out on in 1998: a guess, not something you said');
+    assert.equal(p.minutes_by, 'said');
+    assert.deepEqual(r.asks, []);
+    assert.deepEqual(r.unused, []);
+    assert.deepEqual(r.marks.map((m) => m.kind).sort(), ['hours', 'when', 'when']);
+    assert.deepEqual(playWords(p), { on: 'Nintendo 64', when: '29 Jun – 31 Aug 1998', hours: '100 hours', perDay: 1.6 });
+  });
+  test('as the request the sheet sends: local noon to evening, spread evenly, what you typed kept', () => {
+    process.env.TZ = 'America/New_York';
+    const { p } = one('played at release during the summer for 100 hours');
+    const b = playBody(p, 'played at release during the summer for 100 hours');
+    assert.equal(b.platform, 'n64');
+    assert.equal(b.minutes, 6000);
+    assert.equal(b.coarse, true);
+    assert.equal(new Date(b.first_played_at).getDate(), 29);
+    assert.equal(new Date(b.last_played_at).getMonth(), 7);
+    assert.equal(b.said, 'played at release during the summer for 100 hours');
+  });
+});
+
+describe('when, tied to the game', () => {
+  const cases = [
+    ['at release, about 40 hours', ['Nintendo 64', '1998-06-29', '1998-09-29', 40]],
+    ['beat it at release', ['Nintendo 64', '1998-06-29', '1998-09-29', null]],
+    ['the year it came out', ['Nintendo 64', '1998-06-29', '1998-12-31', null]],
+    ['launch day, 12 hours', ['Nintendo 64', '1998-06-29', '1998-07-05', 12]],
+    ['day one', ['Nintendo 64', '1998-06-29', '1998-07-05', null]],
+    ['two years after it came out', ['Nintendo 64', '2000-01-01', '2000-12-31', null]],
+    ['a year after release', ['Nintendo 64', '1999-01-01', '1999-12-31', null]],
+    ['in the winter at release', ['Nintendo 64', '1998-12-01', '1999-02-28', null]],
+    ['right when it came out, in the summer', ['Nintendo 64', '1998-06-29', '1998-08-31', null]],
+  ];
+  for (const [t, want] of cases) test(t, () => assert.deepEqual(one(t).row, want));
+  test('a release Vestigo does not know: asked, not guessed', () => {
+    const r = read('at release', { release: null });
+    assert.ok(asks(r).includes('release'));
+  });
+});
+
+describe('when, on the calendar', () => {
+  const cases = [
+    ['Christmas 1999, 15 hours', ['Nintendo 64', '1999-12-20', '2000-01-05', 15]],
+    ['summer 1999', ['Nintendo 64', '1999-06-01', '1999-08-31', null]],
+    ["summer of '99", ['Nintendo 64', '1999-06-01', '1999-08-31', null]],
+    ['N64 summer 99', ['Nintendo 64', '1999-06-01', '1999-08-31', null]],
+    ['late summer 1999', ['Nintendo 64', '1999-08-01', '1999-08-31', null]],
+    ['winter 1999', ['Nintendo 64', '1999-12-01', '2000-02-29', null]],
+    ['spring break 1999', ['Nintendo 64', '1999-03-08', '1999-03-22', null]],
+    ['thanksgiving 1999', ['Nintendo 64', '1999-11-25', '1999-11-28', null]],
+    ['March to June 2000', ['Nintendo 64', '2000-03-01', '2000-06-30', null]],
+    ['from Nov 1999 to Feb 2000', ['Nintendo 64', '1999-11-01', '2000-02-29', null]],
+    ['Nov - Feb 2000', ['Nintendo 64', '1999-11-01', '2000-02-29', null]],
+    ['in March 2000', ['Nintendo 64', '2000-03-01', '2000-03-31', null]],
+    ['June 29, 1998 to July 4, 1998', ['Nintendo 64', '1998-06-29', '1998-07-04', null]],
+    ['in 1999', ['Nintendo 64', '1999-01-01', '1999-12-31', null]],
+    ["back in '99", ['Nintendo 64', '1999-01-01', '1999-12-31', null]],
+    ['in 99', ['Nintendo 64', '1999-01-01', '1999-12-31', null]],
+    ['1999 to 2001', ['Nintendo 64', '1999-01-01', '2001-12-31', null]],
+    ['between 1999 and 2000', ['Nintendo 64', '1999-01-01', '2000-12-31', null]],
+    ['first played it in 1999, beat it in 2000', ['Nintendo 64', '1999-01-01', '2000-12-31', null]],
+    ['late 90s', ['Nintendo 64', '1998-06-29', '1999-12-31', null]],
+    ['the nineties', ['Nintendo 64', '1998-06-29', '1999-12-31', null]],
+    ['hundreds of hours in the late 90s', ['Nintendo 64', '1998-06-29', '1999-12-31', 200]],
+  ];
+  for (const [t, want] of cases) test(t, () => assert.deepEqual(one(t).row, want));
+  test('before it came out: never moved silently into the release, said', () => {
+    const r = read('summer 1995 on N64');
+    assert.deepEqual(plays(r), [['Nintendo 64', '1995-06-01', '1995-08-31', null]]);
+    assert.ok(r.warn.some((w) => /before it came out/.test(w)));
+  });
+  test('a year that has not happened: said, never saved as play', () => {
+    const r = read('in 2030 on N64');
+    assert.ok(r.warn.some((w) => /future/.test(w)));
+  });
+  test('ending after today: ends today', () => {
+    const r = read('this year on Switch', { release: Date.UTC(2017, 2, 3), releasedOn: ['Nintendo Switch'] });
+    assert.deepEqual(plays(r), [['Switch', '2026-01-01', '2026-12-08', null]]);
+  });
+  test('relative: last year, three years ago, since', () => {
+    assert.deepEqual(one('last year on PS4').row, ['PlayStation 4', '2025-01-01', '2025-12-31', null]);
+    assert.deepEqual(one('three years ago on PS4').row, ['PlayStation 4', '2023-01-01', '2023-12-31', null]);
+    assert.deepEqual(one('since 2019 on PS4').row, ['PlayStation 4', '2019-01-01', '2026-12-08', null]);
+  });
+  test('below the equator, summer is December to February', () => {
+    assert.deepEqual(one('summer 1999', { south: true }).row, ['Nintendo 64', '1999-12-01', '2000-02-29', null]);
+  });
+});
+
+describe('a season with no year', () => {
+  test('nothing else said: asked which one, from the release year on', () => {
+    const r = read('summer');
+    assert.deepEqual(asks(r), ['year']);
+    assert.equal(r.asks[0].options[0], 1998);
+    assert.deepEqual(plays(read('summer', { answers: { year: 2003 } })), [['Nintendo 64', '2003-06-01', '2003-08-31', null]]);
+  });
+  test('inside a range with one of them: that one', () => {
+    assert.deepEqual(one('the summer of 2001').row, ['Nintendo 64', '2001-06-01', '2001-08-31', null]);
+  });
+  test('inside a range with several, said once: asked which', () => {
+    const r = read('summer between 1999 and 2001');
+    assert.deepEqual(asks(r), ['year']);
+    assert.deepEqual(r.asks[0].options, [1999, 2000, 2001]);
+  });
+  test('"every summer from 1999 to 2001, 150 hours": three plays, the hours split evenly', () => {
+    const r = read('every summer from 1999 to 2001, 150 hours');
+    assert.deepEqual(plays(r), [['Nintendo 64', '1999-06-01', '1999-08-31', 50], ['Nintendo 64', '2000-06-01', '2000-08-31', 50], ['Nintendo 64', '2001-06-01', '2001-08-31', 50]]);
+    assert.equal(r.plays.reduce((a, p) => a + p.minutes, 0), 150 * 60, 'every minute lands somewhere');
+  });
+  test('uneven splits keep every minute: 100 hours over 3 Christmases', () => {
+    const r = read('every christmas from 1998 to 2000, 100 hours');
+    assert.equal(r.plays.length, 3);
+    assert.equal(r.plays.reduce((a, p) => a + p.minutes, 0), 6000);
+    assert.equal(r.plays[0].from, '1998-12-20', 'not the Christmas that ends 5 Jan 1998');
+  });
+});
+
+describe('how long', () => {
+  const hours = (t) => one(`${t} on N64 in 1999`).p.minutes;
+  test('numbers and units', () => {
+    assert.equal(hours('100 hours'), 6000);
+    assert.equal(hours('100h'), 6000);
+    assert.equal(hours('100 hrs'), 6000);
+    assert.equal(hours('about 1,200 hours'), 72000);
+    assert.equal(hours('12.5 hours'), 750);
+    assert.equal(hours('90 minutes'), 90);
+    assert.equal(hours('30-40 hours'), 2100);
+    assert.equal(hours('forty hours'), 2400);
+    assert.equal(hours('half an hour'), 30);
+    assert.equal(hours('3 days of play'), 3 * 24 * 60);
+  });
+  test('vague amounts: a number, marked as a guess', () => {
+    for (const [t, h] of [['a few hours', 3], ['a couple of hours', 2], ['several hours', 5], ['dozens of hours', 30], ['hundreds of hours', 200]]) {
+      const { p } = one(`${t} on N64 in 1999`);
+      assert.equal(p.minutes, h * 60, t);
+      assert.equal(p.minutes_by, 'vague', t);
+    }
+  });
+  test('a rate over the stretch: "2 hours a day all summer 1999"', () => {
+    assert.deepEqual(one('2 hours a day all summer 1999').row, ['Nintendo 64', '1999-06-01', '1999-08-31', 184]);
+    assert.deepEqual(one('10 hours a week in March 2000').row, ['Nintendo 64', '2000-03-01', '2000-03-31', 44.3]);
+  });
+  test('"for 4 days": play time or calendar time is asked', () => {
+    const r = read('summer 1999 for 4 days');
+    assert.deepEqual(asks(r), ['days']);
+    assert.equal(read('summer 1999 for 4 days', { answers: { days: 'play' } }).plays[0].minutes, 96 * 60);
+    assert.deepEqual(plays(read('summer 1999 for 4 days', { answers: { days: 'span' } })), [['Nintendo 64', '1999-06-01', '1999-06-04', null]]);
+  });
+  test('more than fits: said, and you can still save it', () => {
+    const r = read('300 hours on launch day');
+    assert.equal(r.plays[0].minutes, 18000);
+    assert.ok(r.warn.some((w) => /hours a day/.test(w)), JSON.stringify(r.warn));
+  });
+  test('no hours: played, no hours', () => assert.equal(one('in 1999 on N64').p.minutes, null));
+});
+
+describe('where', () => {
+  const on = (t, ctx) => one(t, ctx).p.on;
+  test('names and nicknames', () => {
+    for (const [t, label] of [['on N64', 'Nintendo 64'], ['on my PS2', 'PlayStation 2'], ['on the Xbox 360 version', 'Xbox 360'], ['on x360', 'Xbox 360'], ['on GameCube', 'GameCube'], ['on my old Game Boy Color', 'Game Boy Color'], ['on PC', 'PC'], ['on Switch', 'Switch'], ['on the original Xbox', 'Xbox (original)'], ['on Sega Genesis', 'Genesis / Mega Drive'], ['N64', 'Nintendo 64'], ['PS2', 'PlayStation 2']]) {
+      const o = on(`${t} in 2004`);
+      assert.equal(o.label, label, t);
+      assert.equal(o.by, 'said', t);
+    }
+  });
+  test('a console Vestigo does not know, with capitals: kept as you wrote it', () => {
+    assert.deepEqual(on("on my Atari Lynx in '93").label, 'Atari Lynx');
+    assert.equal(on('played on Nintendo Switch Online in 2022').label, 'Nintendo Switch Online');
+  });
+  test('common words are never a console without "on"', () => {
+    const r = read('switch to summer 1999');
+    assert.notEqual(r.plays[0]?.on?.by, 'said');
+  });
+  test('not said: the only console it was out on then, else your copy, else asked', () => {
+    assert.equal(on('in 1999').by, 'launch');
+    assert.equal(on('in 1999', { releasedOn: ['Nintendo 64'] }).by, 'only');
+    const r = read('in 2010');
+    assert.deepEqual(asks(r), ['on'], 'N64 and Xbox 360 both existed in 2010');
+    assert.deepEqual(r.asks[0].options, ['Nintendo 64', 'Xbox 360']);
+    assert.equal(on('in 2010', { copyOn: 'Xbox 360' }).by, 'copy');
+    assert.equal(on('in 2010', { answers: { on: 'N64' } }).label, 'Nintendo 64');
+  });
+  test("someone else's console, or again: another play", () => {
+    assert.equal(one("on my brother's N64 in 1999").p.separate, true);
+    assert.equal(one("at a friend's house in 1999 on N64").p.separate, true, 'not in any account of yours');
+    assert.equal(one('played it again in 2001 on N64').p.separate, true);
+    assert.equal(one('in 1999 on N64').p.separate, false);
+  });
+});
+
+describe('how it went', () => {
+  const st = (t) => one(`${t} on N64 in 1999`).p.status;
+  test('beaten, completed, dropped', () => {
+    assert.equal(st('beat it'), 'beaten');
+    assert.equal(st('finished it'), 'beaten');
+    assert.equal(st('100%'), 'completed');
+    assert.equal(st('100% completed it'), 'completed');
+    assert.equal(st('got all the achievements'), 'completed');
+    assert.equal(st('gave up'), 'dropped');
+    assert.equal(st("never finished it"), 'dropped');
+    assert.equal(st("didn't beat it"), 'dropped');
+  });
+});
+
+describe('your own eras', () => {
+  const COLLEGE = [{ name: 'College', from: '2004-09-01', to: '2008-05-31' }];
+  test('"in college" with a College era: its dates', () => {
+    assert.deepEqual(one('in college on Xbox 360', { eras: COLLEGE }).row, ['Xbox 360', '2004-09-01', '2008-05-31', null]);
+  });
+  test('"in uni" finds an era named University', () => {
+    assert.equal(one('in uni on Xbox 360', { eras: [{ name: 'University', from: '2004-09-01', to: '2008-05-31' }] }).p.from, '2004-09-01');
+  });
+  test('an era by its own name ("the Denver years")', () => {
+    assert.deepEqual(one('during the Denver years on PS4', { eras: [{ name: 'Denver years', from: '2014-01-01', to: '2016-12-31' }] }).row, ['PlayStation 4', '2014-01-01', '2016-12-31', null]);
+  });
+  test('no such era yet: asked once, then read with your answer', () => {
+    const r = read('in college on N64');
+    assert.deepEqual(r.asks, [{ kind: 'era', name: 'College' }]);
+    assert.equal(r.plays[0].from, null);
+    const a = read('in college on N64', { answers: { eras: { College: { from: '2001-09-01', to: '2005-05-31' } } } });
+    assert.deepEqual(plays(a), [['Nintendo 64', '2001-09-01', '2005-05-31', null]]);
+  });
+  test('"every summer in college": the summers inside it', () => {
+    const r = read('every summer in college on Xbox 360, 90 hours', { eras: COLLEGE });
+    assert.deepEqual(plays(r), [['Xbox 360', '2005-06-01', '2005-08-31', 30], ['Xbox 360', '2006-06-01', '2006-08-31', 30], ['Xbox 360', '2007-06-01', '2007-08-31', 30]]);
+  });
+  test('"summers in college" with no College era: only the era is asked', () => {
+    assert.deepEqual(asks(read('summers in college on N64')), ['era']);
+  });
+  test('an era still going ends today', () => {
+    assert.equal(one('in grad school on PS5', { eras: [{ name: 'Grad school', from: '2025-09-01', to: null }], release: Date.UTC(2020, 10, 12), releasedOn: ['PlayStation 5'] }).p.to, '2026-12-08');
+  });
+});
+
+describe('times tied to your own play ("a little after beating it")', () => {
+  const BEAT = { anchors: { beat: '1998-08-31', first: '1998-07-04' } };
+  test('"a little after beating it": a week to three months after the day you beat it', () => {
+    const { p, row } = one('a little after beating it, 20 hours on N64', BEAT);
+    assert.deepEqual(row, ['Nintendo 64', '1998-09-07', '1998-11-29', 20]);
+    assert.equal(p.status, null, '"beating it" is the time here, not how this play went');
+    assert.match(p.why[0], /A little after you beat it \(31 Aug 1998/);
+  });
+  test('the amounts', () => {
+    const w = (t) => one(`${t} on N64`, BEAT).row.slice(1, 3);
+    assert.deepEqual(w('right after I beat it'), ['1998-08-31', '1998-09-30']);
+    assert.deepEqual(w('a while after finishing it'), ['1998-11-29', '1999-08-31']);
+    assert.deepEqual(w('3 weeks after I finished it'), ['1998-09-21', '1998-09-27']);
+    assert.deepEqual(w('two months after the first time'), ['1998-08-18', '1998-09-17']);
+    assert.deepEqual(w('right before I beat it'), ['1998-08-01', '1998-08-30']);
+    assert.deepEqual(w('shortly after release'), ['1998-07-06', '1998-09-27']);
+  });
+  test('"two years after it came out" stays that calendar year', () => {
+    assert.deepEqual(one('two years after it came out').row, ['Nintendo 64', '2000-01-01', '2000-12-31', null]);
+  });
+  test('when you beat it is not known: asked, then read with your month', () => {
+    const r = read('a little after beating it on N64');
+    assert.deepEqual(r.asks, [{ kind: 'anchor', anchor: 'beat', words: 'When did you beat it?' }]);
+    assert.deepEqual(one('a little after beating it on N64', { answers: { anchors: { beat: '1998-09' } } }).row.slice(1, 3), ['1998-10-07', '1998-12-29']);
+  });
+  test('beaten earlier in the same sentence: that is when', () => {
+    const r = read('beat it at release, then again a little after beating it for 10 hours');
+    assert.deepEqual(plays(r), [['Nintendo 64', '1998-06-29', '1998-09-29', null], ['Nintendo 64', '1998-10-06', '1998-12-28', 10]]);
+    assert.equal(r.plays[0].status, 'beaten');
+    assert.deepEqual(r.asks, []);
+  });
+});
+
+describe('several plays in one sentence', () => {
+  test('"summer 1998 and again in 2008 on Xbox 360 for 20 hours"', () => {
+    const r = read('summer 1998 and again in 2008 on Xbox 360 for 20 hours');
+    assert.deepEqual(plays(r), [['Nintendo 64', '1998-06-29', '1998-08-31', null], ['Xbox 360', '2008-01-01', '2008-12-31', 20]]);
+    assert.equal(r.plays[1].separate, true, '"again" is another play');
+  });
+  test('"back then" is not two plays', () => {
+    assert.equal(read('back then on N64 in 1999').plays.length, 1);
+  });
+  test('"on N64 in 1999, then in 2001": the console carries on', () => {
+    const r = read('on N64 in 1999, then in 2001');
+    assert.deepEqual(plays(r), [['Nintendo 64', '1999-01-01', '1999-12-31', null], ['Nintendo 64', '2001-01-01', '2001-12-31', null]]);
+  });
+});
+
+describe('what it did not use', () => {
+  test('left-over words are shown, filler is not', () => {
+    assert.deepEqual(read('launch day, 12 hours, with my cousin').unused, ['with my cousin']);
+    assert.deepEqual(read('I played it for about 100 hours in 1999').unused, []);
+  });
+  test('nothing understood: no plays, no questions', () => {
+    const r = read('played the hell out of it');
+    assert.deepEqual([r.plays, r.asks], [[], []]);
+  });
+  test('empty and odd input never throws', () => {
+    for (const t of ['', '   ', '!!!', 'on', 'in', 'for hours', '1999-13-45', '99999 hours', "'", 'summer summer summer', 'x'.repeat(2000), 'on on on N64 N64', '0 hours in 1999 on N64']) {
+      assert.doesNotThrow(() => read(t), t);
+    }
+  });
+  test('the highlights are inside the text and never overlap', () => {
+    for (const t of ['played at release during the summer for 100 hours', 'every summer from 1999 to 2001, 150 hours', "on my brother's N64 in 1999, beat it", 'summer 1998 and again in 2008 on Xbox 360 for 20 hours']) {
+      const r = read(t);
+      let at = 0;
+      for (const m of r.marks) { assert.ok(m.start >= at && m.end > m.start && m.end <= t.length, `${t}: ${JSON.stringify(r.marks)}`); at = m.end; }
+    }
+  });
+});
+
+describe('random sentences from the pieces it knows', () => {
+  test('never throws; dates in order and never after today; hours never lost; highlights never overlap', () => {
+    const P = ['a little after beating it', 'right before I beat it', 'at release', 'in the summer', 'summer 1999', 'every summer', 'Christmas 2001', 'in college', 'in 2003', 'late 90s', 'March to June 2000', '100 hours', 'a few hours', '2 hours a day', 'for 4 days', 'on N64', "on my brother's PS2", 'on Xbox 360', 'beat it', 'gave up', 'and again in 2008', 'then', 'the year it came out', 'two years after it came out', 'last year', 'from 1999 to 2001', 'with my cousin', '', 'in 99', 'since 2019', 'launch day'];
+    let seed = 7;
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    for (let i = 0; i < 3000; i++) {
+      const t = Array.from({ length: 1 + rnd(5) }, () => P[rnd(P.length)]).join(rnd(2) ? ' ' : ', ');
+      const ctx = { anchors: rnd(2) ? { beat: '2000-05-01' } : {}, eras: rnd(2) ? [{ name: 'College', from: '2004-09-01', to: '2008-05-31' }] : [], answers: rnd(3) ? {} : { year: 2003, on: 'N64', days: 'play', eras: { College: { from: '2001-09-01', to: '2005-05-31' } } }, south: !rnd(5) };
+      let r;
+      assert.doesNotThrow(() => { r = read(t, ctx); }, t);
+      let at = 0;
+      for (const m of r.marks) { assert.ok(m.start >= at && m.end > m.start && m.end <= t.length, `${t}: marks ${JSON.stringify(r.marks)}`); at = m.end; }
+      for (const p of r.plays) {
+        if (p.from) assert.ok(p.from <= p.to && p.to <= '2026-12-08', `${t}: ${p.from} – ${p.to}`);
+        assert.ok(p.minutes == null || (Number.isInteger(p.minutes) && p.minutes >= 0), `${t}: minutes ${p.minutes}`);
+      }
+      const said = /100 hours/.test(t) && !/a few hours|2 hours a day|for 4 days/.test(t) && (t.match(/100 hours/g) || []).length === 1 && !/then|and again/.test(t);
+      if (said && r.plays.length) assert.equal(r.plays.reduce((a, p) => a + (p.minutes || 0), 0), 6000, `${t}: the 100 hours, split or not, all land`);
+    }
+  });
+});

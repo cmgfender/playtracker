@@ -20,7 +20,17 @@ const ALIAS = {
   psvita: 'vita', playstationvita: 'vita', playstationportable: 'psp',
   originalxbox: 'xbox_og', xboxog: 'xbox_og', xboxoriginal: 'xbox_og', xbox360: 'x360', xboxone: 'xone', xb1: 'xone', xboxseries: 'xsx', xboxseriesx: 'xsx', xboxseriesxs: 'xsx', xboxseriess: 'xsx',
   elsewhere: 'other', unknown: 'other', emulator: 'other',
+  // as IGDB names them
+  pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', supernintendoentertainmentsystem: 'snes', segamegadrivegenesis: 'genesis',
+  nintendogamecube: 'gamecube', segamastersystem: 'sms', nintendoswitch2: 'switch2', ns2: 'switch2', n3ds: '3ds',
 };
+
+/** Every name a playthrough's platform knows: [{ platform, label, aliases }] (the phrase reader matches what you typed against them). */
+export function playedOnList() {
+  const aliases = {};
+  for (const [a, k] of Object.entries(ALIAS)) (aliases[k] ||= []).push(a);
+  return Object.entries(PLAYED_ON).map(([platform, label]) => ({ platform, label, aliases: aliases[platform] || [] }));
+}
 /** A platform you typed ("PS2", "Nintendo 64", "x360") as a copy's platform key, and its name. */
 export function playedOn(text) {
   const raw = String(text ?? '').trim();

@@ -1,0 +1,600 @@
+// "Played at release during the summer for 100 hours": a time you played a game, said in your own
+// words, read into the plays the "Add a time you played it" sheet adds. Rules, not a model: the
+// words are few (consoles, seasons, years, hours, a dozen game words), so every phrase it knows is
+// pinned by a test, the answer is the same every time, and it runs wherever Vestigo does (the web
+// page, the iPhone app's own engine) with nothing leaving the device.
+//
+// No imports: the page loads it as it is, and the tests read it from Node.
+//
+// readPlayText(text, ctx) -> {
+//   plays: [{ on: { platform, label, by } | null, from, to (YYYY-MM-DD) | null, minutes | null,
+//             minutes_by, status | null, separate, why: [text] }],
+//   asks: [{ kind: 'on' | 'year' | 'era' | 'days', ... }]  (questions to answer before saving),
+//   warn: [text], marks: [{ start, end, kind }] (the words used), unused: [word],
+// }
+// `by` says where a value came from: 'said' (you typed it) or a guess ('only', 'copy', 'launch',
+// 'vague', 'answer'). A guess is never saved as if you said it: the sheet shows which parts are its.
+//
+// ctx = { today: 'YYYY-MM-DD', release: ms | ISO | null (IGDB's first release), releasedOn:
+//   [IGDB platform names], copyOn: a console name (your copy's) | null, platforms: [{ platform,
+//   label, aliases }] (GET /playthroughs/platforms), eras: [{ name, from, to }] (your own),
+//   south: true below the equator (seasons flip), anchors: { beat, first, last, sequel } (days you
+//   played it, beat it, the sequel came out: "a little after beating it"), answers: { on, year, days,
+//   eras: { name: { from, to } }, anchors: { beat: 'YYYY-MM' } } }
+
+const DAYMS = 86400000;
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (y, m, d) => { const t = new Date(Date.UTC(y, m - 1, d)); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`; };
+const parts = (s) => s.split('-').map(Number);
+const addDays = (s, n) => { const [y, m, d] = parts(s); return ymd(y, m, d + n); };
+const addMonths = (s, n) => { const [y, m, d] = parts(s); const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate(); return ymd(y, m + n, Math.min(d, last)); };
+const lastOf = (y, m) => ymd(y, m + 1, 0);
+const yearOf = (s) => Number(s.slice(0, 4));
+const days = (a, b) => Math.round((Date.UTC(...ymdArgs(b)) - Date.UTC(...ymdArgs(a))) / DAYMS) + 1;
+function ymdArgs(s) { const [y, m, d] = parts(s); return [y, m - 1, d]; }
+const maxS = (a, b) => (a > b ? a : b);
+const minS = (a, b) => (a < b ? a : b);
+const dayOf = (v) => {
+  if (v == null || v === '') return null;
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const t = typeof v === 'number' ? v : Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+};
+const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** "29 Jun 1998" */
+export const dayWords = (s) => { const [y, m, d] = parts(s); return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`; };
+
+// ---------------------------------------------------------------------------------------------
+// words
+// ---------------------------------------------------------------------------------------------
+const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, eighty: 80, hundred: 100, 'a hundred': 100, 'a couple': 2, 'a couple of': 2, couple: 2, 'a few': 3, few: 3, several: 5, dozens: 30, 'dozens of': 30, hundreds: 200, 'hundreds of': 200, 'a dozen': 12, dozen: 12 };
+const VAGUE = new Set(['a couple', 'a couple of', 'couple', 'a few', 'few', 'several', 'dozens', 'dozens of', 'hundreds', 'hundreds of']);
+const NUMRE = '(\\d[\\d,]*(?:\\.\\d+)?|a hundred|a couple of|a couple|couple|a few|few|several|dozens of|dozens|hundreds of|hundreds|a dozen|dozen|an|a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|eighty|hundred)';
+const num = (w) => (/^\d/.test(w) ? Number(w.replace(/,/g, '')) : NUMW[w]);
+const MONRE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const monOf = (w) => MON.indexOf(w.slice(0, 3)) + 1;
+const YRE = "(\\d{4}|'\\d{2})";
+// a year right after a month, season or holiday may be bare: "summer 98", "March 04"
+const YRE2 = "(\\d{4}|'?\\d{2})";
+const yr = (w, today) => {
+  if (!w) return null;
+  if (w[0] === "'" || w.length === 2) { const n = Number(w.replace("'", '')); const now = yearOf(today) % 100; return n <= now ? 2000 + n : 1900 + n; }
+  return Number(w);
+};
+const FILLER = new Set(('i ive i\'ve id i\'d we me my mine it its it\'s the a an and or of for to in on at during about around roughly approximately approx maybe probably like ' +
+  'played play playing plays was were is when back then over game this that whole all mostly just got had did do spent put into total altogether time times ' +
+  'think guess some lot lots really so very least once first really pretty much basically straight solid good easily well over under than more less ' +
+  'started start finished-up up through thru from til till until while also too ~ + , . ! ? - – —').split(/\s+/));
+
+// life stretches: a phrase, the era name it is asked as, and the names an era of yours may have for it
+const LIFE = [
+  { re: /\b(?:in|during|at|through|while in|when i was in|back in)?\s*(?:college|university|uni)\b/, name: 'College', names: ['college', 'university', 'uni'] },
+  { re: /\b(?:in|during|through|while in|when i was in|back in)?\s*grad(?:uate)? school\b/, name: 'Grad school', names: ['grad school', 'graduate school'] },
+  { re: /\b(?:in|during|through|while in|when i was in|back in)?\s*(?:high ?school)\b/, name: 'High school', names: ['high school', 'highschool'] },
+  { re: /\b(?:in|during|through|while in|when i was in|back in)?\s*(?:middle school|junior high)\b/, name: 'Middle school', names: ['middle school', 'junior high'] },
+  { re: /\b(?:in|during|through|while in|when i was in|back in)?\s*(?:elementary school|grade school|primary school)\b/, name: 'Elementary school', names: ['elementary school', 'grade school', 'primary school'] },
+  { re: /\b(?:as a (?:kid|child)|when i was (?:a )?(?:kid|little|young|a child)|growing up|in my childhood)\b/, name: 'Childhood', names: ['childhood', 'kid', 'growing up'] },
+  { re: /\b(?:as a teen(?:ager)?|in my teens|when i was a teen(?:ager)?)\b/, name: 'Teens', names: ['teens', 'teenager'] },
+  { re: /\bin my (twenties|thirties|forties)\b/, name: null, names: [] },
+];
+
+// consoles: launch years (a console that did not exist yet is never guessed) and IGDB's names
+const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
+const IGDB = { xbox: 'xbox_og', pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', familycomputer: 'nes', supernintendoentertainmentsystem: 'snes', supernesclassicedition: 'snes', segamegadrivegenesis: 'genesis', nintendogamecube: 'gamecube', segamastersystemmarkiii: 'sms', segasaturn: 'saturn', dreamcast: 'dreamcast', xboxseriesxs: 'xsx', playstationvita: 'vita', playstationportable: 'psp', nintendoswitch2: 'switch2', ios: 'mobile', android: 'mobile' };
+// names never taken for a console without "on" before them (they are common words, or too broad)
+const BARE_NO = new Set(['switch', 'phone', 'mobile', 'arcade', 'other', 'unknown', 'elsewhere', 'computer', 'emulator', 'nintendo', 'mac', 'ds', 'gc', 'ns', 'pc', 'steam', 'xbox', 'playstation', 'ios', 'atari', 'windows']);
+// a capitalised word after a console that is not part of its name ("on N64 In 1998")
+const NOT_NAME = /^(?:in|for|at|on|during|from|and|with|back|the|then|about|around|over|until|til|till|when|while|as|after|before|since|every|each|summer|spring|fall|autumn|winter|christmas|xmas|thanksgiving|halloween|easter|jan\w*|feb\w*|mar\w*|apr\w*|may|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|\d{1,3}h?|\d{4}|version|console|edition|copy|I)$/i;
+const norm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, (x) => (x.includes('windows') ? 'microsoftwindows' : '')).replace(/[^a-z0-9]+/g, '');
+
+function consoleIndex(platforms) {
+  const idx = new Map();
+  for (const p of platforms || []) {
+    const v = { platform: p.platform, label: p.label };
+    for (const k of [p.platform, p.label, ...(p.aliases || [])]) { const n = norm(k); if (n && !idx.has(n)) idx.set(n, v); }
+  }
+  return idx;
+}
+const byKey = (idx, key) => { for (const v of idx.values()) if (v.platform === key) return v; return null; };
+/** An IGDB platform name (or a console you typed) as { platform, label }, or null. */
+function consoleOf(idx, name) {
+  const n = norm(name);
+  if (!n) return null;
+  if (IGDB[n]) return byKey(idx, IGDB[n]) || { platform: IGDB[n], label: name };
+  return idx.get(n) || idx.get(norm(String(name).replace(/\([^)]*\)/g, ''))) || null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// the year's recurring stretches: seasons, holidays, a month with no year
+// ---------------------------------------------------------------------------------------------
+const SEASON = { spring: [3, 5], summer: [6, 8], fall: [9, 11], autumn: [9, 11], winter: [12, 2] };
+const FLIP = { spring: 'fall', summer: 'winter', fall: 'spring', autumn: 'spring', winter: 'summer' };
+function seasonIn(name, y, part, south) {
+  const [a, b] = SEASON[south ? FLIP[name] : name];
+  let from = ymd(y, a, 1); let to = b < a ? lastOf(y + 1, b) : lastOf(y, b);
+  if (part === 'early') to = lastOf(...parts(from).slice(0, 2));
+  if (part === 'late') from = ymd(...parts(to).slice(0, 2), 1);
+  if (part === 'mid') { const m = parts(addMonths(from, 1)); from = ymd(m[0], m[1], 1); to = lastOf(m[0], m[1]); }
+  return { from, to };
+}
+const thanksgiving = (y) => { const first = new Date(Date.UTC(y, 10, 1)).getUTCDay(); const d = 1 + ((4 - first + 7) % 7) + 21; return { from: ymd(y, 11, d), to: ymd(y, 11, d + 3) }; };
+const HOLIDAY = {
+  christmas: (y) => ({ from: ymd(y, 12, 20), to: ymd(y + 1, 1, 5) }),
+  newyear: (y) => ({ from: ymd(y, 12, 31), to: ymd(y + 1, 1, 1) }),
+  thanksgiving,
+  springbreak: (y) => ({ from: ymd(y, 3, 8), to: ymd(y, 3, 22) }),
+  halloween: (y) => ({ from: ymd(y, 10, 31), to: ymd(y, 10, 31) }),
+};
+const HOLIDAY_WORDS = { christmas: 'Christmas', newyear: 'New Year', thanksgiving: 'Thanksgiving', springbreak: 'spring break', halloween: 'Halloween' };
+
+// ---------------------------------------------------------------------------------------------
+// reading one part of the text ("summer 1998", "and again in 2008 on Xbox 360 for 20 hours")
+// ---------------------------------------------------------------------------------------------
+function readPart(seg, base, ctx, idx) {
+  let w = seg.toLowerCase().replace(/[’‘]/g, "'");
+  const marks = [];
+  // a mark that takes in others ("on my brother's N64" around "my brother's") replaces them
+  const mark = (start, end, kind) => { for (let i = marks.length - 1; i >= 0; i--) if (marks[i].start >= start && marks[i].end <= end) marks.splice(i, 1); marks.push({ start, end, kind }); };
+  const take = (re, kind, fn) => {
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    let m;
+    const found = [];
+    while ((m = g.exec(w))) { if (!m[0].trim()) { g.lastIndex++; continue; } found.push({ m, i: m.index }); }
+    for (const { m, i } of found) {
+      if (fn(m, i) === false) continue;
+      // the words it used: never the spaces round them, nor words an earlier match took
+      // ("in the summer late 90s": "late 90s", not across "the summer")
+      let a = i; const b = i + m[0].length;
+      for (const x of marks) if (x.start - base < b && x.end - base > a) a = Math.max(a, x.end - base);
+      while (a < b && /\s/.test(w[a])) a++;
+      let z = b; while (z > a && /\s/.test(w[z - 1])) z--;
+      if (z > a) marks.push({ start: base + a, end: base + z, kind });
+      w = w.slice(0, i) + ' '.repeat(m[0].length) + w.slice(i + m[0].length);
+    }
+  };
+  const out = { rel: null, future: false, on: null, separate: false, status: null, minutes: null, minutes_by: null, rate: null, daysAsk: null, release: null, ranges: [], rec: [], every: false, eras: [], asks: [] };
+  const today = ctx.today;
+  const ty = yearOf(today);
+
+  // when, tied to something you did: "a little after beating it", "right before I beat it",
+  // "two months after the first time", "a while after it came out" (before the status words: here
+  // "beating it" is a time, not how it went)
+  {
+    const AMT = `(right|just|shortly|soon|a little|a little bit|a bit|not long|a while|some time|sometime|a few months|a couple (?:of )?months|a few weeks|a couple (?:of )?weeks|(?:${NUMRE.slice(1, -1)})\\s+(?:days?|weeks?|months?|years?))`;
+    const ANCHOR = '((?:i\\s+)?(?:first\\s+)?(?:beat(?:ing)?|finish(?:ed|ing)?|complet(?:ed|ing)|rolled the credits|rolling the credits|platinum(?:ed|ing)?|100%(?:ed|ing)?)(?:\\s+it)?(?:\\s+the first time)?'
+      + '|(?:my\\s+|the\\s+)?first (?:play(?:through)?|time(?: i played(?: it)?)?|run)|i first played(?: it)?|i started(?: it)?|(?:the\\s+)?last time(?: i played(?: it)?)?'
+      + '|(?:the\\s+)?sequel (?:came out|launched|was released)|the sequel'
+      + '|(?:it|the game)\\s+(?:first\\s+)?(?:came out|launched|was released)|(?:its\\s+)?(?:release|launch))';
+    take(new RegExp(`\\b(?:${AMT}\\s+)?(after|before|following)\\s+${ANCHOR}\\b`), 'when', (m) => {
+      const amt = (m[1] || 'a little').trim();
+      const a = m[3];
+      const anchor = /sequel/.test(a) ? 'sequel' : /first (?:play|time|run)|first played|started/.test(a) ? 'first' : /last time/.test(a) ? 'last' : /came out|launched|released|release|launch/.test(a) ? 'release' : 'beat';
+      // the stretch after (or before) it, in days
+      let span;
+      const n = /^(\S+(?:\s+\S+)??)\s+(days?|weeks?|months?|years?)$/.exec(amt);
+      if (/^(right|just)$/.test(amt)) span = [0, 30];
+      else if (/^(a while|some time|sometime)$/.test(amt)) span = [90, 365];
+      else if (/few months/.test(amt)) span = [60, 180];
+      else if (/couple (?:of )?months/.test(amt)) span = [45, 90];
+      else if (/few weeks/.test(amt)) span = [14, 35];
+      else if (/couple (?:of )?weeks/.test(amt)) span = [10, 21];
+      else if (n && num(n[1]) && anchor === 'release') return false; // "two years after it came out": that calendar year (below)
+      else if (n && num(n[1])) {
+        const k = num(n[1]); const u = n[2][0];
+        span = u === 'd' ? [k, k] : u === 'w' ? [7 * k, 7 * k + 6] : u === 'm' ? [30 * k - 15, 30 * k + 15] : [365 * k - 182, 365 * k + 182];
+      } else span = [7, 90];
+      if (m[2] === 'before') span = [-span[1], -Math.max(1, span[0])];
+      out.rel = { anchor, span, words: `${m[1] ? `${amt} ` : ''}${m[2]} ${{ beat: 'you beat it', first: 'you first played it', last: 'the last time you played it', sequel: 'the sequel came out', release: 'it came out' }[anchor]}` };
+    });
+  }
+
+  // status (before the hours: "100%")
+  take(/\b(?:never|didn'?t|did not|couldn'?t|could not)\s+(?:finish(?:ed)?|beat|complete)(?:\s+it)?\b|\b(?:gave up(?: on it)?|dropped it|quit(?: it)?|stopped playing(?: it)?)\b/, 'status', () => { out.status = 'dropped'; });
+  take(/\b100\s?%|\b100 percent\b|\bplatinum(?:ed)?(?: it)?\b|\bgot (?:all|every) (?:the )?(?:achievements|trophies)\b|\bcompleted? it\b|\bcompleted\b/, 'status', () => { out.status = 'completed'; });
+  take(/\b(?:beat|beaten|finished|finish|rolled credits on|saw the credits of)(?: it| the game)?\b/, 'status', () => { if (!out.status) out.status = 'beaten'; });
+
+  // hours: a rate first ("2 hours a day"), then an amount ("about 100 hours", "100h", "4 days of play")
+  take(new RegExp(`${NUMRE}\\s*(?:\\+\\s*)?(hours?|hrs?|h|minutes?|mins?)\\s*(?:a|per|each|every)\\s*(day|night|week(?:end)?)\\b`), 'hours', (m) => {
+    const n = num(m[1]); if (!n) return false;
+    const perDay = (/^m/.test(m[2]) ? n : n * 60) / (/^week/.test(m[3]) ? 7 : 1);
+    out.rate = perDay; out.minutes_by = VAGUE.has(m[1]) ? 'vague' : 'said';
+  });
+  take(/\bhalf an hour\b/, 'hours', () => { out.minutes = 30; out.minutes_by = 'said'; });
+  take(new RegExp(`\\b${NUMRE}\\s*(?:\\+\\s*)?(?:(?:-|to)\\s*(\\d[\\d,]*)\\s*)?(hours?|hrs?|hr|h|minutes?|mins?)\\b`), 'hours', (m) => {
+    let n = num(m[1]); if (!n) return false;
+    if (m[2]) n = (n + num(m[2])) / 2;
+    out.minutes = Math.round(/^m/.test(m[3]) ? n : n * 60);
+    out.minutes_by = VAGUE.has(m[1]) ? 'vague' : 'said';
+  });
+  take(new RegExp(`\\b${NUMRE}\\s+(days?|weeks?)\\s+(of\\s+(?:play(?:\\s?time)?|game\\s?time|in-?game(?: time)?)|played|straight)\\b`), 'hours', (m) => {
+    const n = num(m[1]); if (!n) return false;
+    out.minutes = Math.round(n * (/^week/.test(m[2]) ? 7 : 1) * 24 * 60); out.minutes_by = 'said';
+  });
+  take(new RegExp(`\\b(?:for|over)\\s+${NUMRE}\\s+(days?)\\b`), 'hours', (m) => { const n = num(m[1]); if (!n) return false; out.daysAsk = n; });
+
+  // someone else's console, or another time through: a play of its own (not in any account's hours)
+  take(/\b(?:my|a|his|her|their|our)\s+(?:best\s+)?(friend|buddy|brother|sister|cousin|roommate|room-mate|dad|mom|mum|father|mother|uncle|aunt|neighbou?r|kid|son|daughter|grandparents|grandma|grandpa|parents|girlfriend|boyfriend|wife|husband)(?:'s|s'|s)\b/, 'on', () => { out.separate = true; });
+  take(/\b(?:again|second time|third time|replayed(?: it)?|played it again|another copy|rented(?: it)?|borrowed(?: it)?)\b/, 'other', () => { out.separate = true; });
+
+  // where: "on N64", "on my PS2", "on the Xbox 360 version", or a console named bare ("N64, summer 1998")
+  {
+    const re = /\b(?:on|using|with)\s+(?:(?:my|the|a|an|our|his|her|their)\s+)?(?:(?:old|original|first|launch|own)\s+)?([a-z0-9|+/.' -]{1,40})/g;
+    let m;
+    while (!out.on && (m = re.exec(w))) {
+      const words = m[1].trim().split(/\s+/).slice(0, 5);
+      for (let n = words.length; n >= 1; n--) {
+        const raw = words.slice(0, n).join(' ').replace(/\s+(?:version|console|cartridge|cart|disc|edition)$/, '');
+        const hit = consoleOf(idx, raw);
+        if (!hit) continue;
+        const next = seg.slice(m.index).match(/[^\s]+/g)?.slice(1)[(m[0].slice(0, m[0].indexOf(m[1])).trim().split(/\s+/).length - 1) + n];
+        if (next && /^[A-Z0-9]/.test(next) && !NOT_NAME.test(next.replace(/[^\w]/g, '')) && !consoleOf(idx, `${raw} ${next}`)) break;
+        const len = m[0].indexOf(m[1]) + m[1].indexOf(words[0]) + words.slice(0, n).join(' ').length;
+        const end = /\s+(?:version|console|cartridge|cart|disc|edition)\b/.exec(w.slice(m.index + len))?.index === 0 ? len + /\s+(?:version|console|cartridge|cart|disc|edition)\b/.exec(w.slice(m.index + len))[0].length : len;
+        out.on = { ...hit, by: 'said' };
+        mark(base + m.index, base + m.index + end, 'on');
+        w = w.slice(0, m.index) + ' '.repeat(end) + w.slice(m.index + end);
+        break;
+      }
+      if (!out.on && /^on\b/.test(m[0])) {
+        // a console Vestigo does not know, written with capitals or numbers ("on my Atari Lynx"): kept as typed
+        const orig = seg.slice(m.index + m[0].indexOf(m[1]));
+        const mm = /^((?:[A-Z][\w-]*|\d[\w-]*)(?:\s+(?:[A-Z][\w-]*|\d[\w-]*)){0,2})/.exec(orig);
+        if (mm && !/^(?:Christmas|Thanksgiving|Halloween|Easter|January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Steam\s+Deck)$/.test(mm[1]) && !/^\d+$/.test(mm[1])) {
+          const len = m[0].indexOf(m[1]) + mm[1].length;
+          out.on = { platform: null, label: mm[1], by: 'said' };
+          mark(base + m.index, base + m.index + len, 'on');
+          w = w.slice(0, m.index) + ' '.repeat(len) + w.slice(m.index + len);
+        }
+      }
+      if (!out.on) re.lastIndex = m.index + 2;
+    }
+    if (!out.on) {
+      const ws = [...w.matchAll(/[a-z0-9|+'-]+/g)];
+      for (let i = 0; i < ws.length && !out.on; i++) {
+        for (let n = Math.min(4, ws.length - i); n >= 1; n--) {
+          const s = ws[i].index; const e = ws[i + n - 1].index + ws[i + n - 1][0].length;
+          const raw = w.slice(s, e);
+          if (BARE_NO.has(norm(raw)) || /^\d+$/.test(raw.trim())) continue;
+          const hit = consoleOf(idx, raw);
+          if (!hit || norm(raw).length < 2) continue;
+          out.on = { ...hit, by: 'said' };
+          mark(base + s, base + e, 'on');
+          w = w.slice(0, s) + ' '.repeat(e - s) + w.slice(e);
+          break;
+        }
+      }
+    }
+  }
+
+  // when, tied to the game: "at release", "the year it came out", "two years after it came out"
+  const ITCAME = "(?:it|the game)\\s+(?:first\\s+)?(?:came out|launched|was released|released|dropped|hit shelves)|(?:its\\s+)?(?:release|launch)";
+  take(new RegExp(`\\b(?:the\\s+)?(?:first\\s+)?(day|week|month|year)\\s+(?:that\\s+)?(?:${ITCAME})\\b`), 'when', (m) => { out.release = { kind: m[1] }; });
+  take(new RegExp(`\\b${NUMRE}\\s+(years?|months?)\\s+(?:after|later than|since)\\s+(?:${ITCAME})\\b`), 'when', (m) => { const n = num(m[1]); if (!n) return false; out.release = { kind: 'after', n, unit: m[2][0] === 'y' ? 'y' : 'm', vague: VAGUE.has(m[1]) }; });
+  take(/\b(?:on\s+)?(?:day one|day 1|launch day|release day|the day it came out|launch night|midnight launch)\b/, 'when', () => { out.release = { kind: 'day' }; });
+  take(new RegExp(`\\b(?:(?:right|just|soon)\\s+)?(?:at|on|around|near|after|when|from|since)\\s+(?:its\\s+|the\\s+)?(?:release|launch)\\b|\\b(?:(?:right|just)\\s+)?when\\s+(?:${ITCAME})\\b|\\bnew\\b(?=.*\\b(?:came out|release|launch))`), 'when', () => { if (!out.release) out.release = { kind: 'release' }; });
+
+  // your own eras ("in college"), and the life stretches that may become one
+  const eras = (ctx.eras || []).filter((e) => e && e.name && e.from).sort((a, b) => b.name.length - a.name.length);
+  for (const e of eras) {
+    const n = e.name.toLowerCase().trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    take(new RegExp(`\\b(?:(?:in|during|at|through|while in|when i was in|when i was at|back in|my)\\s+)?(?:the\\s+)?${n}(?:\\s+(?:years|days))?\\b`), 'when', () => { out.eras.push({ name: e.name, from: dayOf(e.from), to: dayOf(e.to) || today, by: 'era' }); });
+  }
+  for (const L of LIFE) {
+    take(L.re, 'when', (m) => {
+      const name = L.name || `My ${m[1]}`;
+      const mine = eras.find((e) => [name.toLowerCase(), ...L.names].includes(e.name.toLowerCase().trim()));
+      const ans = ctx.answers?.eras?.[name];
+      if (mine) out.eras.push({ name: mine.name, from: dayOf(mine.from), to: dayOf(mine.to) || today, by: 'era' });
+      else if (ans?.from) out.eras.push({ name, from: dayOf(ans.from), to: dayOf(ans.to) || today, by: 'answer', made: true });
+      else out.asks.push({ kind: 'era', name });
+    });
+  }
+
+  // when, on the calendar
+  const range = (from, to, by = 'said', words = null) => out.ranges.push({ from, to, by, words });
+  // exact days: "June 29, 1998", "29 June 1998", "1998-06-29"
+  const dayFrom = (mon, d, y) => { const mo = monOf(mon); const dd = Number(d); return mo && dd >= 1 && dd <= 31 ? ymd(y, mo, dd) : null; };
+  const exact = [];
+  take(/\b(\d{4})-(\d{2})-(\d{2})\b/, 'when', (m) => { exact.push(ymd(+m[1], +m[2], +m[3])); });
+  take(new RegExp(`\\b${MONRE}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`), 'when', (m) => { const d = dayFrom(m[1], m[2], +m[3]); if (!d) return false; exact.push(d); });
+  take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONRE}\\s+(\\d{4})\\b`), 'when', (m) => { const d = dayFrom(m[2], m[1], +m[3]); if (!d) return false; exact.push(d); });
+  if (exact.length) { exact.sort(); range(exact[0], exact.length > 1 ? exact[exact.length - 1] : exact[0]); }
+
+  // month ranges: "March to June 2010", "from Nov 2009 to Feb 2010", "March-June"
+  take(new RegExp(`\\b(?:from\\s+|between\\s+)?${MONRE}(?:\\s+(?:of\\s+)?${YRE})?\\s*(?:-|–|to|through|thru|until|till|and)\\s*${MONRE}(?:\\s+(?:of\\s+)?${YRE})?\\b`), 'when', (m) => {
+    const a = monOf(m[1]); const b = monOf(m[3]);
+    let ya = yr(m[2], today); let yb = yr(m[4], today);
+    if (!ya && !yb) { out.rec.push({ kind: 'months', a, b, words: `${MONTHS[a - 1]} to ${MONTHS[b - 1]}` }); return; }
+    if (!ya) ya = a > b ? yb - 1 : yb;
+    if (!yb) yb = a > b ? ya + 1 : ya;
+    range(ymd(ya, a, 1), lastOf(yb, b));
+  });
+  // a month and year: "March 2010", "march of '10"
+  take(new RegExp(`\\b${MONRE}\\s+(?:of\\s+)?${YRE2}\\b`), 'when', (m) => { const a = monOf(m[1]); const y = yr(m[2], today); range(ymd(y, a, 1), lastOf(y, a)); });
+
+  // seasons and holidays, with a year or without ("summer of '98", "every summer", "Christmas 1999")
+  const yearAfter = `(?:\\s+(?:of\\s+)?${YRE2})?`;
+  take(new RegExp(`\\b(?:(every|each|all the|those|that|the)\\s+)?(?:(early|mid|late)[- ]?)?(spring|summer|fall|autumn|winter)(s)?(?:\\s+(?:break|vacation|holidays?))?${yearAfter}\\b`), 'when', (m) => {
+    const name = m[3]; const y = yr(m[5], today);
+    const every = m[1] === 'every' || m[1] === 'each' || m[1] === 'all the' || m[1] === 'those' || !!m[4];
+    if (name === 'spring' && /break/.test(m[0])) { if (y) range(...Object.values(HOLIDAY.springbreak(y)), 'said', `spring break ${y}`); else out.rec.push({ kind: 'holiday', key: 'springbreak', words: 'spring break' }); return; }
+    if (y) { const s = seasonIn(name, y, m[2], ctx.south); range(s.from, s.to, 'said', `${m[2] ? `${m[2]} ` : ''}${name} ${y}`); return; }
+    out.rec.push({ kind: 'season', name, part: m[2] || null, words: `${m[2] ? `${m[2]} ` : ''}${name}` });
+    if (every) out.every = true;
+  });
+  take(new RegExp(`\\b(?:(every|each)\\s+)?(?:over\\s+)?(?:the\\s+)?(christmas|xmas|holidays|holiday break|winter break|christmas break|new year'?s?(?: eve)?|thanksgiving|halloween)(?:\\s+(?:break|vacation|holidays?|weekend))?${yearAfter}\\b`), 'when', (m) => {
+    const key = /christmas|xmas|holiday|winter/.test(m[2]) ? 'christmas' : /new/.test(m[2]) ? 'newyear' : m[2];
+    const y = yr(m[3], today);
+    if (y) { const s = HOLIDAY[key](y); range(s.from, s.to, 'said', `${HOLIDAY_WORDS[key]} ${y}`); return; }
+    out.rec.push({ kind: 'holiday', key, words: HOLIDAY_WORDS[key] });
+    if (m[1]) out.every = true;
+  });
+
+  // decades: "the 90s", "late '90s", "the early 2000s", "the nineties"
+  const DEC = { seventies: 1970, eighties: 1980, nineties: 1990, 'two thousands': 2000, noughties: 2000, aughts: 2000 };
+  take(/\b(?:(?:in|during)\s+)?(?:the\s+)?(?:(early|mid|late)[- ]?)?(?:the\s+)?('?\d0s|\d{2}0s|\d{3}0s|seventies|eighties|nineties|two thousands|noughties|aughts)\b/, 'when', (m) => {
+    let d = m[2];
+    let y0 = DEC[d];
+    if (!y0) { d = d.replace(/^'|s$/g, ''); y0 = d.length === 4 ? Number(d) : d.length === 3 ? Number(`1${d}`) : (Number(d) <= ty % 100 ? 2000 : 1900) + Number(d); }
+    if (!(y0 >= 1950 && y0 <= ty)) return false;
+    const [a, b] = m[1] === 'early' ? [0, 3] : m[1] === 'mid' ? [3, 6] : m[1] === 'late' ? [6, 9] : [0, 9];
+    range(ymd(y0 + a, 1, 1), ymd(y0 + b, 12, 31), 'said', `${m[1] ? `${m[1]} ` : ''}${y0}s`);
+  });
+
+  // relative: "last year", "this summer" (with the seasons above), "three years ago", "since 2019"
+  take(/\blast year\b/, 'when', () => range(ymd(ty - 1, 1, 1), ymd(ty - 1, 12, 31)));
+  take(/\bthis year\b/, 'when', () => range(ymd(ty, 1, 1), today));
+  take(/\blast month\b/, 'when', () => { const [y, mo] = parts(addMonths(today.slice(0, 8) + '01', -1)); range(ymd(y, mo, 1), lastOf(y, mo)); });
+  take(new RegExp(`\\b${NUMRE}\\s+(years?|months?|weeks?)\\s+ago\\b`), 'when', (m) => {
+    const n = num(m[1]); if (!n) return false;
+    const by = VAGUE.has(m[1]) ? 'vague' : 'said';
+    if (m[2][0] === 'y') { const y = ty - n; range(ymd(y, 1, 1), ymd(y, 12, 31), by); }
+    else if (m[2][0] === 'm') { const s = addMonths(today, -n); const [y, mo] = parts(s); range(ymd(y, mo, 1), lastOf(y, mo), by); }
+    else { const s = addDays(today, -7 * n); range(s, addDays(s, 6), by); }
+  });
+  take(new RegExp(`\\b(since|from|starting in|starting)\\s+${YRE}(?!\\s*(?:-|–|to|through|thru|until|till|and)\\s*${YRE})\\b`), 'when', (m) => { const y = yr(m[2], today); if (!(y >= 1950 && y <= ty)) return false; range(ymd(y, 1, 1), today); });
+  // years: "1998 to 2001", "between '98 and 2000", "in 1998", "in 98"
+  take(new RegExp(`\\b(?:from\\s+|between\\s+)?${YRE}\\s*(?:-|–|to|through|thru|until|till|and)\\s*${YRE}\\b`), 'when', (m) => {
+    const a = yr(m[1], today); const b = yr(m[2], today);
+    if (!(a >= 1950 && b >= a && b <= ty)) return false;
+    range(ymd(a, 1, 1), ymd(b, 12, 31));
+  });
+  take(new RegExp(`(?:^|[^\\w'])${YRE}\\b`), 'when', (m) => {
+    const y = yr(m[1], today);
+    if (y > ty && y < ty + 50) { out.future = true; return; }
+    if (!(y >= 1950 && y <= ty)) return false;
+    range(ymd(y, 1, 1), ymd(y, 12, 31));
+  });
+  take(/\b(?:in|of|during|around|back in|circa)\s+(\d{2})\b(?!\s*(?:hours?|hrs?|h|minutes?|mins?|days?|%))/, 'when', (m) => {
+    const y = yr(`'${m[1]}`, today);
+    if (!(y >= 1950 && y <= ty)) return false;
+    range(ymd(y, 1, 1), ymd(y, 12, 31));
+  });
+  // a month with no year: "in March"
+  take(new RegExp(`\\b(?:in|during|over|through|that|one)\\s+${MONRE}\\b`), 'when', (m) => { const a = monOf(m[1]); if (m[1] === 'may' && !/\b(?:in|during)\s+may\b/.test(m[0])) return false; out.rec.push({ kind: 'months', a, b: a, words: MONTHS[a - 1] }); });
+
+  // what was left over
+  const unused = [];
+  for (const m of w.matchAll(/[^\s,;.!?()]+(?: [^\s,;.!?()]+)*/g)) {
+    const ws = m[0].split(' ');
+    if (ws.every((x) => FILLER.has(x))) continue;
+    let a = 0; let b = ws.length;
+    while (a < b && FILLER.has(ws[a]) && !/^(?:with|my)$/.test(ws[a])) a++;
+    while (b > a && FILLER.has(ws[b - 1])) b--;
+    const start = m.index + ws.slice(0, a).join(' ').length + (a ? 1 : 0);
+    unused.push(seg.slice(start, start + ws.slice(a, b).join(' ').length));
+  }
+  return { ...out, marks, unused };
+}
+
+// ---------------------------------------------------------------------------------------------
+// windows: what the parts mean together
+// ---------------------------------------------------------------------------------------------
+function recIn(r, y, south) {
+  if (r.kind === 'season') return seasonIn(r.name, y, r.part, south);
+  if (r.kind === 'holiday') return HOLIDAY[r.key](y);
+  return r.b >= r.a ? { from: ymd(y, r.a, 1), to: lastOf(y, r.b) } : { from: ymd(y, r.a, 1), to: lastOf(y + 1, r.b) };
+}
+const recName = (r, from) => (r.kind === 'season' && r.name === 'winter' ? `winter ${yearOf(from)}–${String(yearOf(from) + 1).slice(2)}` : `${r.words} ${yearOf(from)}`);
+
+function windowsOf(p, ctx, why, asks, warn) {
+  const today = ctx.today;
+  const rel = dayOf(ctx.release);
+  const ranges = [...p.ranges, ...p.eras];
+  for (const e of p.eras) why.push(`${e.name}: ${dayWords(e.from)} – ${e.to === today ? 'today' : dayWords(e.to)}${e.made ? ', saved as an era of yours when you add this' : ', an era of yours'}`);
+  // tied to the release
+  if (p.release) {
+    if (!rel) {
+      asks.push({ kind: 'release' });
+    } else {
+      const k = p.release.kind;
+      const [y, mo] = parts(rel);
+      if (k === 'day') { ranges.push({ from: rel, to: addDays(rel, 6), by: 'release' }); why.push(`Start: its release, ${dayWords(rel)}`); }
+      else if (k === 'week') ranges.push({ from: rel, to: addDays(rel, 6), by: 'release' });
+      else if (k === 'month') ranges.push({ from: rel, to: addDays(addMonths(rel, 1), -1), by: 'release' });
+      else if (k === 'year') { ranges.push({ from: rel, to: ymd(y, 12, 31), by: 'release' }); why.push(`From its release, ${dayWords(rel)}, to the end of ${y}`); }
+      else if (k === 'after') {
+        if (p.release.unit === 'y') { const yy = y + p.release.n; ranges.push({ from: ymd(yy, 1, 1), to: ymd(yy, 12, 31), by: p.release.vague ? 'vague' : 'release' }); why.push(`${yy}: ${p.release.n} year${p.release.n === 1 ? '' : 's'} after it came out`); }
+        else { const s = addMonths(ymd(y, mo, 1), p.release.n); const [sy, sm] = parts(s); ranges.push({ from: s, to: lastOf(sy, sm), by: 'release' }); }
+      }
+    }
+  }
+  // tied to something you did: the anchor's day, then the stretch after (or before) it
+  if (p.rel) {
+    const ans = ctx.answers?.anchors?.[p.rel.anchor];
+    const prevBeat = p.rel.anchor === 'beat' ? ctx.beatInSentence : null;
+    const at = p.rel.anchor === 'release' ? rel
+      : ans ? (/^\d{4}-\d{2}$/.test(ans) ? lastOf(...parts(`${ans}-01`).slice(0, 2)) : dayOf(ans))
+      : prevBeat || dayOf(ctx.anchors?.[p.rel.anchor]);
+    if (!at) asks.push({ kind: 'anchor', anchor: p.rel.anchor, words: { beat: 'When did you beat it?', first: 'When did you first play it?', last: 'When did you last play it?', sequel: 'When did the sequel come out?', release: 'When did it come out?' }[p.rel.anchor] });
+    else {
+      const from = addDays(at, p.rel.span[0]); const to = addDays(at, p.rel.span[1]);
+      ranges.push({ from, to, by: ans ? 'answer' : 'said' });
+      const src = ans ? 'your answer' : prevBeat ? 'as you said' : p.rel.anchor === 'release' ? 'its release' : { beat: 'your last play of it', first: 'your first play of it', last: 'your last play of it', sequel: 'the sequel’s release' }[p.rel.anchor];
+      why.push(`${p.rel.words[0].toUpperCase()}${p.rel.words.slice(1)} (${dayWords(at)}, ${src}): ${dayWords(from)} – ${dayWords(to)}`);
+    }
+  }
+  // all the stretches with dates must hold together
+  let R = null;
+  for (const r of ranges) {
+    if (!R) { R = { from: r.from, to: r.to }; continue; }
+    const from = maxS(R.from, r.from); const to = minS(R.to, r.to);
+    // two times that don't overlap ("started in 1999, beat it in 2000"): from the first to the last
+    if (from > to) { R = { from: minS(R.from, r.from), to: maxS(R.to, r.to) }; why.push(`From ${dayWords(R.from)} to ${dayWords(R.to)}`); continue; }
+    R = { from, to };
+  }
+  let wins = [];
+  const rec = p.rec[0] || null;
+  if (rec) {
+    if (p.release && p.release.kind === 'release' && rel) {
+      // "at release during the summer": the part of the first summer that ends after it came out
+      for (let y = yearOf(rel) - 1; y <= yearOf(rel) + 2; y++) {
+        const s = recIn(rec, y, ctx.south);
+        if (s.to < rel || (R && (s.to < R.from || s.from > R.to))) continue;
+        const from = maxS(s.from, rel);
+        wins.push({ from: R ? maxS(from, R.from) : from, to: R ? minS(s.to, R.to) : s.to });
+        why.push(s.from <= rel ? `Start: its release, ${dayWords(rel)}. End: the end of ${rec.words}` : `The ${rec.words} after it came out (${dayWords(rel)})`);
+        break;
+      }
+    } else if (R) {
+      const inR = [];
+      for (let y = yearOf(R.from) - 1; y <= yearOf(R.to); y++) {
+        const s = recIn(rec, y, ctx.south);
+        // an instance counts when most of it is inside ("every Christmas from 1998": not the one ending 5 Jan 1998)
+        const inside = days(maxS(s.from, R.from), minS(s.to, R.to));
+        if (s.to < R.from || s.from > R.to || inside * 2 < days(s.from, s.to)) continue;
+        inR.push({ from: maxS(s.from, R.from), to: minS(s.to, R.to), y: yearOf(s.from), name: recName(rec, s.from) });
+      }
+      const pick = ctx.answers?.year && inR.find((x) => x.y === Number(ctx.answers.year));
+      if (pick) wins = [pick];
+      else if (p.every || inR.length <= 1) wins = inR;
+      else { wins = []; asks.push({ kind: 'year', words: rec.words, options: inR.slice(0, 16).map((x) => x.y) }); }
+      if (wins.length > 1) why.push(`Every ${rec.words}: ${wins.length} of them, the hours split evenly`);
+    } else if (p.asks.some((a) => a.kind === 'era')) {
+      // "summers in college": asked when college was first
+    } else {
+      // "summer", nothing else: which one?
+      const y = Number(ctx.answers?.year) || null;
+      if (y) { const s = recIn(rec, y, ctx.south); wins = [{ from: s.from, to: s.to }]; }
+      else {
+        const from = rel ? yearOf(rel) : yearOf(today) - 9;
+        const opts = []; for (let i = from; i <= yearOf(today) && opts.length < 16; i++) opts.push(i);
+        asks.push({ kind: 'year', words: rec.words, options: opts });
+      }
+    }
+  } else if (R) wins = [R];
+  else if (p.release && p.release.kind === 'release' && rel) {
+    // the sheet's "At release": the first 3 months from the release date
+    wins = [{ from: rel, to: addMonths(rel, 3) }];
+    why.push(`At release: the 3 months from ${dayWords(rel)}`);
+  }
+
+  // never before it came out (unless all of it is: then say so), never after today
+  const out = [];
+  for (const x of wins) {
+    let { from, to } = x;
+    if (rel && to < rel) warn.push(`That is before it came out (${dayWords(rel)}).`);
+    else if (rel && from < rel) { from = rel; if (!p.release) why.push(`Start: its release, ${dayWords(rel)} (it wasn’t out before)`); }
+    if (from > today) { warn.push('That is in the future: a time you played is play you did.'); continue; }
+    if (to > today) to = today;
+    out.push({ ...x, from, to });
+  }
+  return out;
+}
+
+/** The console of a play you did not name: your answer, the only one it was out on then, your copy's. */
+function guessOn(p, win, ctx, idx, asks, why, prev) {
+  if (p.on) return p.on;
+  if (ctx.answers?.on) { const hit = consoleOf(idx, ctx.answers.on) || { platform: null, label: String(ctx.answers.on) }; return { ...hit, by: 'answer' }; }
+  if (prev?.by === 'said') return { ...prev, by: 'before' };
+  // when is still asked: the console is worked out from the answer
+  if (!win && asks.some((a) => a.kind === 'year' || a.kind === 'era')) return null;
+  const startYear = win ? yearOf(win.from) : null;
+  const seen = new Set();
+  const all = (ctx.releasedOn || []).map((n) => consoleOf(idx, n)).filter((c) => c && c.platform && !seen.has(c.platform) && seen.add(c.platform));
+  const then = all.filter((c) => !startYear || !LAUNCH[c.platform] || LAUNCH[c.platform] <= startYear);
+  const copy = ctx.copyOn ? consoleOf(idx, ctx.copyOn) || { platform: null, label: ctx.copyOn } : null;
+  if (copy && (!then.length || then.some((c) => c.platform === copy.platform))) { why.push(`Console: your copy’s, ${copy.label}`); return { ...copy, by: 'copy' }; }
+  if (then.length === 1) {
+    why.push(all.length === 1 ? `Console: the only one it came out on` : `Console: the only one it was out on in ${startYear}`);
+    return { ...then[0], by: all.length === 1 ? 'only' : 'launch' };
+  }
+  asks.push({ kind: 'on', options: (then.length ? then : all).map((c) => c.label).concat(copy && !then.some((c) => c.platform === copy.platform) ? [copy.label] : []).slice(0, 8) });
+  return null;
+}
+
+/** Read what you typed into the plays it describes. */
+export function readPlayText(text, ctx = {}) {
+  const c = { ...ctx, today: dayOf(ctx.today) || new Date().toISOString().slice(0, 10) };
+  const idx = consoleIndex(c.platforms);
+  const src = String(text || '').slice(0, 500);
+  const res = { plays: [], asks: [], warn: [], marks: [], unused: [] };
+  if (!src.trim()) return res;
+  // separate plays: "summer 1998 and again in 2008 on Xbox 360", "…; then 2010", "…, then…"
+  const cuts = [0];
+  for (const m of src.toLowerCase().matchAll(/;|\bthen\b|\band\s+(?=(?:again|later|also|another time|once more)\b)|,\s*(?=(?:again|later)\b)|\band\s+(?=(?:in|on|during)\s+(?:\d{4}|'\d{2})\b)/g)) cuts.push(m.index);
+  cuts.push(src.length);
+  let prevOn = null;
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const seg = src.slice(cuts[i], cuts[i + 1]);
+    if (!seg.trim()) continue;
+    const p = readPart(seg, cuts[i], c, idx);
+    res.unused.push(...p.unused);
+    // a part with nothing in it ("back then" cut at "then") makes no play
+    if (!p.marks.length) continue;
+    res.marks.push(...p.marks);
+    const why = []; const asks = [...p.asks]; const warn = [];
+    if (p.daysAsk && !p.minutes) {
+      const a = c.answers?.days;
+      if (a === 'play') { p.minutes = p.daysAsk * 24 * 60; p.minutes_by = 'answer'; }
+      else if (a !== 'span') asks.push({ kind: 'days', n: p.daysAsk });
+    }
+    if (p.future) warn.push('That is in the future: a time you played is play you did.');
+    let wins = windowsOf(p, c, why, asks, warn);
+    if (p.daysAsk && c.answers?.days === 'span' && wins.length === 1) wins = [{ from: wins[0].from, to: minS(wins[0].to, addDays(wins[0].from, p.daysAsk - 1)) }];
+    const on = guessOn(p, wins[0], c, idx, asks, why, prevOn);
+    if (p.on) prevOn = p.on;
+    // the hours: said, or a rate over the days ("2 hours a day" all summer), split over the stretches
+    let minutes = p.minutes;
+    let by = p.minutes_by;
+    if (minutes == null && p.rate) {
+      if (wins.length) { minutes = Math.round(p.rate * wins.reduce((a, x) => a + days(x.from, x.to), 0)); why.push(`${Math.round((p.rate / 60) * 10) / 10} hours a day over ${wins.reduce((a, x) => a + days(x.from, x.to), 0)} days`); }
+      else warn.push('Say when too, so the hours a day can be added up.');
+    }
+    if (by === 'vague' && minutes != null) why.push(`Hours: about ${Math.round(minutes / 60)}, from “${p.marks.find((x) => x.kind === 'hours') ? src.slice(p.marks.find((x) => x.kind === 'hours').start, p.marks.find((x) => x.kind === 'hours').end).trim() : ''}”`);
+    const n = Math.max(1, wins.length);
+    const each = minutes != null ? Math.floor(minutes / n) : null;
+    const list = wins.length ? wins : [null];
+    list.forEach((x, j) => {
+      const m = each == null ? null : j === n - 1 ? minutes - each * (n - 1) : each;
+      if (x && m && m / days(x.from, x.to) > 14 * 60) warn.push(`That is about ${Math.round(m / days(x.from, x.to))} minutes a day (${Math.round(m / 60 / days(x.from, x.to))} hours): more than fits, but you can save it.`.replace(/about (\d+) minutes a day \((\d+) hours\)/, 'about $2 hours a day'));
+      if (j === n - 1 && x && (p.status === 'beaten' || p.status === 'completed')) c.beatInSentence = x.to;
+      res.plays.push({ on, from: x?.from || null, to: x?.to || null, minutes: m, minutes_by: m == null ? null : by, status: j === n - 1 ? p.status : null, separate: p.separate, why: j === 0 ? why : [] });
+    });
+    for (const a of asks) if (!res.asks.some((b) => JSON.stringify(b) === JSON.stringify(a))) res.asks.push(a);
+    for (const x of warn) if (!res.warn.includes(x)) res.warn.push(x);
+  }
+  // nothing you said made a play: no plays at all (the sheet's fields stay as they are)
+  if (!res.marks.length) { res.plays = []; res.asks = []; res.warn = []; }
+  res.marks.sort((a, b) => a.start - b.start);
+  return res;
+}
+
+/** A play read from text as the body of POST /games/:id/playthroughs (dates at local noon / evening). */
+export function playBody(p, said) {
+  const at = (s, h) => { const [y, m, d] = parts(s); return new Date(y, m - 1, d, h).toISOString(); };
+  const b = { platform: p.on?.platform || p.on?.label || 'other', separate: !!p.separate };
+  if (p.from) { b.first_played_at = at(p.from, 12); b.last_played_at = at(p.to || p.from, 20); b.coarse = true; }
+  if (p.minutes) b.minutes = Math.round(p.minutes);
+  if (p.status) b.status = p.status;
+  if (said) b.said = String(said).slice(0, 300);
+  return b;
+}
+
+/** One play in a sentence: "Nintendo 64, 29 Jun – 31 Aug 1998, 100 hours". */
+export function playWords(p) {
+  const when = !p.from ? 'no dates' : p.from === p.to ? dayWords(p.from) : yearOf(p.from) === yearOf(p.to) ? `${dayWords(p.from).replace(/ \d{4}$/, '')} – ${dayWords(p.to)}` : `${dayWords(p.from)} – ${dayWords(p.to)}`;
+  const hrs = p.minutes == null ? 'no hours' : p.minutes < 60 ? `${p.minutes} minutes` : `${Math.round((p.minutes / 60) * 10) / 10} hours`;
+  return { on: p.on?.label || 'Somewhere', when, hours: hrs, perDay: p.from && p.minutes ? Math.round((p.minutes / 60 / days(p.from, p.to)) * 10) / 10 : null };
+}

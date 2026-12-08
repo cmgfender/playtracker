@@ -14,7 +14,7 @@ const DAY = 86400000;
 export const PLAYTHROUGH = 'playthrough:';
 export const isPlaythrough = (e) => e && e.account_id == null && String(e.ext_id || '').startsWith(PLAYTHROUGH);
 
-export { PLAYED_ON, playedOn } from './playedon.js';
+export { PLAYED_ON, playedOn, playedOnList } from './playedon.js';
 import { playedOn } from './playedon.js';
 
 const tracked = (e) => { const h = JSON.parse(e.hist || '{}'); return Math.min(h.tracking_start || e.first_seen_at, e.account_created_at || Infinity); };
@@ -69,7 +69,9 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   const minutes = b.minutes == null || b.minutes === '' ? 0 : Number(b.minutes);
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number, 0 or more');
   const on = playedOn(b.platform ?? b.played_on);
-  return { ...on, start, end, coarse, minutes, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null, keep_assumed: b.keep_assumed === true };
+  // what you typed, when the play came from your own words ("at release during the summer for 100 hours")
+  const said = typeof b.said === 'string' && b.said.trim() ? b.said.trim().slice(0, 300) : null;
+  return { ...on, start, end, coarse, minutes, said, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null, keep_assumed: b.keep_assumed === true };
 }
 
 /** Add a checked playthrough as a copy of the game; returns its entry id. */
@@ -82,7 +84,7 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   if (!p.start && !p.end) delete hist.manual;
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}) }), JSON.stringify(hist)).lastInsertRowid);
+    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}) }), JSON.stringify(hist)).lastInsertRowid);
   if (p.status && statuses.includes(p.status)) db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'").run(p.status, now, gameId);
   // hours you give replace the hours assumed from achievements (planAssumed skips a game with
   // hours by hand from now on): removed here, so they never count twice until the next sync.
