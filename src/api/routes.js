@@ -27,7 +27,7 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
-import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON } from '../services/playthroughs.js';
+import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
 import { snapshotAsync, isBackupName } from '../services/backup.js';
 import { weeklySummary, summaryText } from '../services/digest.js';
@@ -447,6 +447,8 @@ export function registerRoutes(r, app) {
       meta: gameMeta(db, id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,
+      // a playthrough you typed that an account here may count too: both count until you answer
+      same_play_questions: playthroughQuestions(db, { gameId: id }),
       // its franchise, its place in it (release order) and the entries either side
       franchise: gameFranchise(db, id),
       // the game's achievements: its counted entries together (completed when any of them is)
@@ -1641,10 +1643,21 @@ export function registerRoutes(r, app) {
       const sp = JSON.parse(e.hist).same_play;
       return { entry_id: e.id, game_id: e.game_id, title: e.game_title, platform: e.platform, account_name: e.account_name, from: sp.from ?? null,
         imported_min: sp.imported_min, platform_min: Math.max(sp.platform_min, lastReported(e.id) ?? 0), counted_min: e.playtime_min, at: sp.at ?? null };
-    }) };
+    }).concat(playthroughQuestions(db)) };
   }, { summary: '"Same play?" questions: copies where a file and the account gave different hours (the most is counted until you answer)', returns: '{ items: [{ entry_id, game_id, title, platform, account_name, from, imported_min, platform_min, counted_min, at }] }' });
 
   r.post('/api/v1/same-play', (c) => {
+    if (c.body.playthrough_id != null) {
+      // a playthrough you typed and an account that may count the same play
+      const pt = toInt(c.body.playthrough_id); const en = toInt(c.body.entry_id);
+      if (typeof c.body.same !== 'boolean') throw new HttpError(400, 'same must be true (the account counts this play) or false (two different plays)');
+      const p = db.prepare('SELECT game_id, meta FROM entries WHERE id = ?').get(pt);
+      if (!p) throw new HttpError(404, 'Playthrough not found');
+      const acct = db.prepare('SELECT a.name FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.id = ?').get(en)?.name || 'the account';
+      const on = JSON.parse(p.meta || '{}').played_on || 'that platform';
+      const label = c.body.same ? `Same play: ${acct} already counts the ${on} play of ${gameTitle(p.game_id)}` : `Two different plays of ${gameTitle(p.game_id)}: ${on} and ${acct}`;
+      return fix(c, { kind: 'same_play', label, scope: { games: [p.game_id] } }, () => tx(db, () => answerPlaythrough(db, pt, en, c.body.same, { settings: settings.all() })));
+    }
     const id = toInt(c.body.entry_id);
     const answer = String(c.body.answer || '');
     if (!['most', 'account', 'separate'].includes(answer)) throw new HttpError(400, 'answer must be most, account or separate');

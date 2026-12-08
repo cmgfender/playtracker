@@ -87,3 +87,62 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   flushRollups(db);
   return id;
 }
+
+// ---------------------------------------------------------------------
+// "Same play?" for a playthrough: an account here may count the same play in its hours from before
+// tracking (a PS4 play you typed, then PSN connected with 52h). Both count until you answer, and
+// you are asked once per account that could hold it. "Same": the account's total stands and your
+// dates hold your hours of it (the playthrough keeps where and when, with no hours of its own).
+// "Different plays": both keep counting, and you are not asked again about that account.
+// ---------------------------------------------------------------------
+const answersOf = (p) => JSON.parse(p.hist || '{}').same_play_answers || {};
+
+/** Open questions: { playthrough_id, entry_id, game_id, title, played_on, account_name, typed_minutes, reported_minutes }. */
+export function playthroughQuestions(db, { gameId = null } = {}) {
+  const pts = db.prepare(`SELECT e.*, g.title game_title FROM entries e JOIN games g ON g.id = e.game_id
+      WHERE e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%' AND e.excluded = 0 AND e.playtime_min > 0 ${gameId ? 'AND e.game_id = ?' : ''} ORDER BY g.title, e.id`).all(...(gameId ? [gameId] : []));
+  const accs = db.prepare('SELECT e.id, e.platform, e.baseline_min, a.name account_name FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.excluded = 0 AND e.baseline_min > 0');
+  const out = [];
+  for (const p of pts) {
+    const answered = answersOf(p);
+    for (const a of accs.all(p.game_id)) {
+      if (familyOf(a.platform) !== familyOf(p.platform) || answered[a.id]) continue;
+      out.push({ playthrough_id: p.id, entry_id: a.id, game_id: p.game_id, title: p.game_title, played_on: JSON.parse(p.meta || '{}').played_on || p.platform,
+        account_name: a.account_name, typed_minutes: p.playtime_min, reported_minutes: a.baseline_min });
+    }
+  }
+  return out;
+}
+
+/** Answer one: same (the account counts it) or not. Returns { left_over_minutes } for "same". */
+export function answerPlaythrough(db, ptId, entryId, same, { settings } = {}) {
+  const p = db.prepare('SELECT * FROM entries WHERE id = ?').get(ptId);
+  const a = db.prepare('SELECT * FROM entries WHERE id = ?').get(entryId);
+  if (!isPlaythrough(p)) throw new HttpError(404, 'Playthrough not found');
+  if (!a || a.account_id == null || a.game_id !== p.game_id) throw new HttpError(404, 'That account copy is not this game\'s');
+  const ph = JSON.parse(p.hist || '{}');
+  ph.same_play_answers = { ...(ph.same_play_answers || {}), [a.id]: same ? 'same' : 'separate' };
+  if (!same) {
+    db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(ph), p.id);
+    return { answer: 'separate', left_over_minutes: 0 };
+  }
+  const typed = p.playtime_min; const base = a.baseline_min;
+  const kept = Math.min(typed, base);
+  const m = ph.manual || {};
+  // your dates hold your hours of the account's history; the rest runs from your end to tracking
+  const ah = JSON.parse(a.hist || '{}');
+  const ts = ah.tracking_start || a.first_seen_at;
+  if (m.start && m.end && kept > 0 && m.end < ts) {
+    const rest = base - kept;
+    const restFrom = m.end + 86400000;
+    ah.manual = { ...(ah.manual || {}), stretches: restFrom < ts - 86400000 ? [[m.start, m.end, kept], ...(rest > 0 ? [[restFrom, ts, rest]] : [])] : [[m.start, m.end, base]] };
+  }
+  db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(ah), a.id);
+  ph.same_as = { entry_id: a.id, minutes: typed };
+  db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = 0, hist = ? WHERE id = ?').run(typed, JSON.stringify(ph), p.id);
+  db.prepare("DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(p.id);
+  flushRollups(db);
+  reinferMany(db, [a.id], { settings });
+  flushRollups(db);
+  return { answer: 'same', left_over_minutes: Math.max(0, typed - base) };
+}

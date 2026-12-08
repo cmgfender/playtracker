@@ -620,6 +620,14 @@ function fixPanel(g) {
       `${esc(entryName(e))}: ${fmtMin(e.same_play.platform_min)}, your file: ${fmtMin(e.same_play.imported_min)}`,
       `Counting ${fmtMin(e.playtime_min)}, the most either says, until you answer`, { warn: true }))]);
   }
+  // a playthrough you typed that an account may count too
+  if (g.same_play_questions?.length) {
+    const rows = g.same_play_questions.map((q) => row(`samept:${q.playthrough_id}:${q.entry_id}`, icon('merge'),
+      `${esc(q.played_on)}, ${fmtMin(q.typed_minutes)} · ${esc(q.account_name)}: ${fmtMin(q.reported_minutes)} from before tracking`,
+      'Both count until you say whether they are the same play', { warn: true }));
+    const at = groups.findIndex((x) => x[0] === 'Same play?');
+    if (at >= 0) groups[at][1].push(...rows); else groups.unshift(['Same play?', rows]);
+  }
   // marked Playing, not played in 3 months
   if (g.still_playing) {
     const sp = g.still_playing;
@@ -651,6 +659,20 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   const hrs = (m) => fmtMin(m, { short: m >= 600 });
   if (kind === 'still') return stillPlayingSheet([g.still_playing]);
   if (kind === 'addpt') return playthroughSheet(g);
+  if (kind === 'samept') {
+    const [, pid, eid] = what.split(':').map(Number);
+    const q = g.same_play_questions.find((x) => x.playthrough_id === pid && x.entry_id === eid);
+    const call = (same) => fixCall('/same-play', { body: { playthrough_id: pid, entry_id: eid, same } });
+    const acct = esc(q.account_name);
+    return fixSheet({
+      title: 'Same play, or two?',
+      lead: `You added <b>${fmtMin(q.typed_minutes)}</b> on ${esc(q.played_on)}. <b>${acct}</b> counts <b>${fmtMin(q.reported_minutes)}</b> from before Vestigo was tracking it, and that may be the same play. Both count until you say.`,
+      choices: [
+        { id: 'same', label: `Same play: ${acct} already counts it`, desc: `Count ${acct}’s ${fmtMin(q.reported_minutes)}. Your dates hold ${fmtMin(Math.min(q.typed_minutes, q.reported_minutes))} of them.`, cta: 'Count it once', request: call(true) },
+        { id: 'two', label: 'Two different plays', desc: `Keep counting both: ${fmtMin(q.typed_minutes)} on ${esc(q.played_on)} and ${acct}’s own hours.`, cta: 'Count both', request: call(false) },
+      ],
+    });
+  }
   if (kind === 'copy' || kind === 'assumed') {
     const many = g.entries.length > 1;
     const assumed = kind === 'assumed';
