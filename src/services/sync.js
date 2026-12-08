@@ -18,6 +18,8 @@ import { ACH_VERSION, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+// a lifetime total above a hundred years is a bad reading (a value in seconds or ms), not play
+const MAX_READING_MIN = 100 * 366 * 1440;
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
 const DAY = 24 * HOUR;
 // bumped when Xbox titles read wrongly before must be read again once (rereadShortXbox)
@@ -561,12 +563,17 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
-    let playtime = Math.max(0, Math.floor(Number(it.playtimeMin) || 0));
+    // an unreadable or impossible total (Infinity, a value in the wrong unit) is no reading
+    const reading = Number(it.playtimeMin);
+    const readable = Number.isFinite(reading) && reading <= MAX_READING_MIN;
+    if (!readable && it.playtimeMin != null) stats.bad_readings = (stats.bad_readings || 0) + 1;
+    let playtime = readable ? Math.max(0, Math.floor(reading || 0)) : null;
     const lastPlayedAt = it.lastPlayedAt || null;
     const meta = { ...(it.meta || {}), ...(it.devices ? { devices: it.devices } : {}) };
     const metaJson = JSON.stringify(meta);
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
     let entry = getEntry.get(account.id, extId);
+    if (playtime == null) playtime = entry?.playtime_min || 0;
 
     if (!entry) {
       stats.games_new++;
