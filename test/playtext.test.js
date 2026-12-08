@@ -250,6 +250,39 @@ describe('your own eras', () => {
   });
 });
 
+describe('times tied to your own play ("a little after beating it")', () => {
+  const BEAT = { anchors: { beat: '1998-08-31', first: '1998-07-04' } };
+  test('"a little after beating it": a week to three months after the day you beat it', () => {
+    const { p, row } = one('a little after beating it, 20 hours on N64', BEAT);
+    assert.deepEqual(row, ['Nintendo 64', '1998-09-07', '1998-11-29', 20]);
+    assert.equal(p.status, null, '"beating it" is the time here, not how this play went');
+    assert.match(p.why[0], /A little after you beat it \(31 Aug 1998/);
+  });
+  test('the amounts', () => {
+    const w = (t) => one(`${t} on N64`, BEAT).row.slice(1, 3);
+    assert.deepEqual(w('right after I beat it'), ['1998-08-31', '1998-09-30']);
+    assert.deepEqual(w('a while after finishing it'), ['1998-11-29', '1999-08-31']);
+    assert.deepEqual(w('3 weeks after I finished it'), ['1998-09-21', '1998-09-27']);
+    assert.deepEqual(w('two months after the first time'), ['1998-08-18', '1998-09-17']);
+    assert.deepEqual(w('right before I beat it'), ['1998-08-01', '1998-08-30']);
+    assert.deepEqual(w('shortly after release'), ['1998-07-06', '1998-09-27']);
+  });
+  test('"two years after it came out" stays that calendar year', () => {
+    assert.deepEqual(one('two years after it came out').row, ['Nintendo 64', '2000-01-01', '2000-12-31', null]);
+  });
+  test('when you beat it is not known: asked, then read with your month', () => {
+    const r = read('a little after beating it on N64');
+    assert.deepEqual(r.asks, [{ kind: 'anchor', anchor: 'beat', words: 'When did you beat it?' }]);
+    assert.deepEqual(one('a little after beating it on N64', { answers: { anchors: { beat: '1998-09' } } }).row.slice(1, 3), ['1998-10-07', '1998-12-29']);
+  });
+  test('beaten earlier in the same sentence: that is when', () => {
+    const r = read('beat it at release, then again a little after beating it for 10 hours');
+    assert.deepEqual(plays(r), [['Nintendo 64', '1998-06-29', '1998-09-29', null], ['Nintendo 64', '1998-10-06', '1998-12-28', 10]]);
+    assert.equal(r.plays[0].status, 'beaten');
+    assert.deepEqual(r.asks, []);
+  });
+});
+
 describe('several plays in one sentence', () => {
   test('"summer 1998 and again in 2008 on Xbox 360 for 20 hours"', () => {
     const r = read('summer 1998 and again in 2008 on Xbox 360 for 20 hours');
@@ -290,12 +323,12 @@ describe('what it did not use', () => {
 
 describe('random sentences from the pieces it knows', () => {
   test('never throws; dates in order and never after today; hours never lost; highlights never overlap', () => {
-    const P = ['at release', 'in the summer', 'summer 1999', 'every summer', 'Christmas 2001', 'in college', 'in 2003', 'late 90s', 'March to June 2000', '100 hours', 'a few hours', '2 hours a day', 'for 4 days', 'on N64', "on my brother's PS2", 'on Xbox 360', 'beat it', 'gave up', 'and again in 2008', 'then', 'the year it came out', 'two years after it came out', 'last year', 'from 1999 to 2001', 'with my cousin', '', 'in 99', 'since 2019', 'launch day'];
+    const P = ['a little after beating it', 'right before I beat it', 'at release', 'in the summer', 'summer 1999', 'every summer', 'Christmas 2001', 'in college', 'in 2003', 'late 90s', 'March to June 2000', '100 hours', 'a few hours', '2 hours a day', 'for 4 days', 'on N64', "on my brother's PS2", 'on Xbox 360', 'beat it', 'gave up', 'and again in 2008', 'then', 'the year it came out', 'two years after it came out', 'last year', 'from 1999 to 2001', 'with my cousin', '', 'in 99', 'since 2019', 'launch day'];
     let seed = 7;
     const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
     for (let i = 0; i < 3000; i++) {
       const t = Array.from({ length: 1 + rnd(5) }, () => P[rnd(P.length)]).join(rnd(2) ? ' ' : ', ');
-      const ctx = { eras: rnd(2) ? [{ name: 'College', from: '2004-09-01', to: '2008-05-31' }] : [], answers: rnd(3) ? {} : { year: 2003, on: 'N64', days: 'play', eras: { College: { from: '2001-09-01', to: '2005-05-31' } } }, south: !rnd(5) };
+      const ctx = { anchors: rnd(2) ? { beat: '2000-05-01' } : {}, eras: rnd(2) ? [{ name: 'College', from: '2004-09-01', to: '2008-05-31' }] : [], answers: rnd(3) ? {} : { year: 2003, on: 'N64', days: 'play', eras: { College: { from: '2001-09-01', to: '2005-05-31' } } }, south: !rnd(5) };
       let r;
       assert.doesNotThrow(() => { r = read(t, ctx); }, t);
       let at = 0;

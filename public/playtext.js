@@ -18,7 +18,9 @@
 // ctx = { today: 'YYYY-MM-DD', release: ms | ISO | null (IGDB's first release), releasedOn:
 //   [IGDB platform names], copyOn: a console name (your copy's) | null, platforms: [{ platform,
 //   label, aliases }] (GET /playthroughs/platforms), eras: [{ name, from, to }] (your own),
-//   south: true below the equator (seasons flip), answers: { on, year, days, eras: { name: { from, to } } } }
+//   south: true below the equator (seasons flip), anchors: { beat, first, last, sequel } (days you
+//   played it, beat it, the sequel came out: "a little after beating it"), answers: { on, year, days,
+//   eras: { name: { from, to } }, anchors: { beat: 'YYYY-MM' } } }
 
 const DAYMS = 86400000;
 const pad = (n) => String(n).padStart(2, '0');
@@ -141,13 +143,51 @@ function readPart(seg, base, ctx, idx) {
     while ((m = g.exec(w))) { if (!m[0].trim()) { g.lastIndex++; continue; } found.push({ m, i: m.index }); }
     for (const { m, i } of found) {
       if (fn(m, i) === false) continue;
-      marks.push({ start: base + i, end: base + i + m[0].length, kind });
+      // the words it used: never the spaces round them, nor words an earlier match took
+      // ("in the summer late 90s": "late 90s", not across "the summer")
+      let a = i; const b = i + m[0].length;
+      for (const x of marks) if (x.start - base < b && x.end - base > a) a = Math.max(a, x.end - base);
+      while (a < b && /\s/.test(w[a])) a++;
+      let z = b; while (z > a && /\s/.test(w[z - 1])) z--;
+      if (z > a) marks.push({ start: base + a, end: base + z, kind });
       w = w.slice(0, i) + ' '.repeat(m[0].length) + w.slice(i + m[0].length);
     }
   };
-  const out = { future: false, on: null, separate: false, status: null, minutes: null, minutes_by: null, rate: null, daysAsk: null, release: null, ranges: [], rec: [], every: false, eras: [], asks: [] };
+  const out = { rel: null, future: false, on: null, separate: false, status: null, minutes: null, minutes_by: null, rate: null, daysAsk: null, release: null, ranges: [], rec: [], every: false, eras: [], asks: [] };
   const today = ctx.today;
   const ty = yearOf(today);
+
+  // when, tied to something you did: "a little after beating it", "right before I beat it",
+  // "two months after the first time", "a while after it came out" (before the status words: here
+  // "beating it" is a time, not how it went)
+  {
+    const AMT = `(right|just|shortly|soon|a little|a little bit|a bit|not long|a while|some time|sometime|a few months|a couple (?:of )?months|a few weeks|a couple (?:of )?weeks|(?:${NUMRE.slice(1, -1)})\\s+(?:days?|weeks?|months?|years?))`;
+    const ANCHOR = '((?:i\\s+)?(?:first\\s+)?(?:beat(?:ing)?|finish(?:ed|ing)?|complet(?:ed|ing)|rolled the credits|rolling the credits|platinum(?:ed|ing)?|100%(?:ed|ing)?)(?:\\s+it)?(?:\\s+the first time)?'
+      + '|(?:my\\s+|the\\s+)?first (?:play(?:through)?|time(?: i played(?: it)?)?|run)|i first played(?: it)?|i started(?: it)?|(?:the\\s+)?last time(?: i played(?: it)?)?'
+      + '|(?:the\\s+)?sequel (?:came out|launched|was released)|the sequel'
+      + '|(?:it|the game)\\s+(?:first\\s+)?(?:came out|launched|was released)|(?:its\\s+)?(?:release|launch))';
+    take(new RegExp(`\\b(?:${AMT}\\s+)?(after|before|following)\\s+${ANCHOR}\\b`), 'when', (m) => {
+      const amt = (m[1] || 'a little').trim();
+      const a = m[3];
+      const anchor = /sequel/.test(a) ? 'sequel' : /first (?:play|time|run)|first played|started/.test(a) ? 'first' : /last time/.test(a) ? 'last' : /came out|launched|released|release|launch/.test(a) ? 'release' : 'beat';
+      // the stretch after (or before) it, in days
+      let span;
+      const n = /^(\S+(?:\s+\S+)??)\s+(days?|weeks?|months?|years?)$/.exec(amt);
+      if (/^(right|just)$/.test(amt)) span = [0, 30];
+      else if (/^(a while|some time|sometime)$/.test(amt)) span = [90, 365];
+      else if (/few months/.test(amt)) span = [60, 180];
+      else if (/couple (?:of )?months/.test(amt)) span = [45, 90];
+      else if (/few weeks/.test(amt)) span = [14, 35];
+      else if (/couple (?:of )?weeks/.test(amt)) span = [10, 21];
+      else if (n && num(n[1]) && anchor === 'release') return false; // "two years after it came out": that calendar year (below)
+      else if (n && num(n[1])) {
+        const k = num(n[1]); const u = n[2][0];
+        span = u === 'd' ? [k, k] : u === 'w' ? [7 * k, 7 * k + 6] : u === 'm' ? [30 * k - 15, 30 * k + 15] : [365 * k - 182, 365 * k + 182];
+      } else span = [7, 90];
+      if (m[2] === 'before') span = [-span[1], -Math.max(1, span[0])];
+      out.rel = { anchor, span, words: `${m[1] ? `${amt} ` : ''}${m[2]} ${{ beat: 'you beat it', first: 'you first played it', last: 'the last time you played it', sequel: 'the sequel came out', release: 'it came out' }[anchor]}` };
+    });
+  }
 
   // status (before the hours: "100%")
   take(/\b(?:never|didn'?t|did not|couldn'?t|could not)\s+(?:finish(?:ed)?|beat|complete)(?:\s+it)?\b|\b(?:gave up(?: on it)?|dropped it|quit(?: it)?|stopped playing(?: it)?)\b/, 'status', () => { out.status = 'dropped'; });
@@ -380,6 +420,21 @@ function windowsOf(p, ctx, why, asks, warn) {
       }
     }
   }
+  // tied to something you did: the anchor's day, then the stretch after (or before) it
+  if (p.rel) {
+    const ans = ctx.answers?.anchors?.[p.rel.anchor];
+    const prevBeat = p.rel.anchor === 'beat' ? ctx.beatInSentence : null;
+    const at = p.rel.anchor === 'release' ? rel
+      : ans ? (/^\d{4}-\d{2}$/.test(ans) ? lastOf(...parts(`${ans}-01`).slice(0, 2)) : dayOf(ans))
+      : prevBeat || dayOf(ctx.anchors?.[p.rel.anchor]);
+    if (!at) asks.push({ kind: 'anchor', anchor: p.rel.anchor, words: { beat: 'When did you beat it?', first: 'When did you first play it?', last: 'When did you last play it?', sequel: 'When did the sequel come out?', release: 'When did it come out?' }[p.rel.anchor] });
+    else {
+      const from = addDays(at, p.rel.span[0]); const to = addDays(at, p.rel.span[1]);
+      ranges.push({ from, to, by: ans ? 'answer' : 'said' });
+      const src = ans ? 'your answer' : prevBeat ? 'as you said' : p.rel.anchor === 'release' ? 'its release' : { beat: 'your last play of it', first: 'your first play of it', last: 'your last play of it', sequel: 'the sequel’s release' }[p.rel.anchor];
+      why.push(`${p.rel.words[0].toUpperCase()}${p.rel.words.slice(1)} (${dayWords(at)}, ${src}): ${dayWords(from)} – ${dayWords(to)}`);
+    }
+  }
   // all the stretches with dates must hold together
   let R = null;
   for (const r of ranges) {
@@ -514,6 +569,7 @@ export function readPlayText(text, ctx = {}) {
     list.forEach((x, j) => {
       const m = each == null ? null : j === n - 1 ? minutes - each * (n - 1) : each;
       if (x && m && m / days(x.from, x.to) > 14 * 60) warn.push(`That is about ${Math.round(m / days(x.from, x.to))} minutes a day (${Math.round(m / 60 / days(x.from, x.to))} hours): more than fits, but you can save it.`.replace(/about (\d+) minutes a day \((\d+) hours\)/, 'about $2 hours a day'));
+      if (j === n - 1 && x && (p.status === 'beaten' || p.status === 'completed')) c.beatInSentence = x.to;
       res.plays.push({ on, from: x?.from || null, to: x?.to || null, minutes: m, minutes_by: m == null ? null : by, status: j === n - 1 ? p.status : null, separate: p.separate, why: j === 0 ? why : [] });
     });
     for (const a of asks) if (!res.asks.some((b) => JSON.stringify(b) === JSON.stringify(a))) res.asks.push(a);

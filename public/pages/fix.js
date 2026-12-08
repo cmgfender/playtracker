@@ -372,10 +372,23 @@ const SOUTH = new Set(['AU', 'NZ', 'ZA', 'AR', 'BR', 'CL', 'UY', 'PY', 'BO', 'PE
 const southern = () => { try { return SOUTH.has(new Intl.Locale(navigator.language).maximize().region); } catch { return false; } };
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
+// what you can say, grouped: a tap adds the words to the box
+const SAY_HELP = [
+  ['Where', ['on N64', 'on my brother’s PS2', 'on the Xbox 360 version']],
+  ['When', ['at release', 'summer 1999', 'Christmas 2001', 'late 90s', 'March to June 2004', 'in college', 'a little after beating it', 'two years after it came out', 'last year']],
+  ['How long', ['100 hours', 'a few hours', '2 hours a day']],
+  ['How it went', ['beat it', '100%', 'gave up']],
+  ['More than once', ['every summer from 1999 to 2001', 'and again in 2008 on Xbox 360']],
+];
 export const sayField = (id) => `<div class="field say-field">
     <label for="${id}-say">Say it in your words</label>
-    <textarea class="input say-input" id="${id}-say" rows="2" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="at release during the summer, about 100 hours" aria-describedby="${id}-say-read"></textarea>
-    <div class="say-read" id="${id}-say-read" aria-live="polite"><p class="tiny muted">For example: “on PS2 in 2004, 40 hours”, “every summer in college”, “Christmas 1999, beat it”. You see what Vestigo makes of it before anything is saved.</p></div>
+    <p class="tiny muted say-how" id="${id}-say-how">Say where, when and roughly how long, in any order, like you’d tell a friend. Vestigo shows what it made of it below, and you can change any part before saving.</p>
+    <textarea class="input say-input" id="${id}-say" rows="2" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="at release during the summer, about 100 hours" aria-describedby="${id}-say-how ${id}-say-read"></textarea>
+    <details class="say-help"><summary class="small">What you can say</summary>
+      <div class="say-help-body">${SAY_HELP.map(([h, xs]) => `<div class="say-help-row"><span class="tiny muted">${h}</span><div class="chips">${xs.map((x) => `<button type="button" class="chip" data-say-add="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>`).join('')}
+      <p class="tiny muted">A tap adds it to what you typed. Times can be tied to the game (at release, after the sequel came out), to you (in college: an era of yours) or to your play (after beating it).</p></div>
+    </details>
+    <div class="say-read" id="${id}-say-read" aria-live="polite"></div>
   </div>`;
 
 /** The say box of a sheet: read on every keystroke, its questions answered with a tap. */
@@ -383,11 +396,16 @@ function mountSay(el, id, g, hint, refresh) {
   const box = el.querySelector(`#${id}-say`);
   const read = el.querySelector(`#${id}-say-read`);
   const fields = el.querySelector(`[data-say-fields="${id}"]`);
-  const state = { text: '', res: null, answers: { eras: {} }, made: {}, ctx: null };
+  const state = { text: '', res: null, answers: { eras: {}, anchors: {} }, made: {}, ctx: null, edits: [] };
   const help = read.innerHTML;
+  // days of your own play that times can be tied to ("a little after beating it")
+  const sp = g.story?.span || {};
+  const done = ['beaten', 'completed'].includes(g.status);
+  const lastDay = sp.last_day || sp.unlock_last_day || null;
+  const anchors = { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null };
   const ctx = () => ({ ...state.ctx, today: todayKey(), answers: state.answers });
   Promise.all([playedOnList(), myEras()]).then(([platforms, eras]) => {
-    state.ctx = { release: g.meta?.release_date || null, releasedOn: g.meta?.released_on || [], copyOn: hint.on || null, platforms, eras, south: southern() };
+    state.ctx = { release: g.meta?.release_date || null, releasedOn: g.meta?.released_on || [], copyOn: hint.on || null, platforms, eras, south: southern(), anchors };
     if (state.text) render(true);
   });
   const chip = (attrs, text, on = false) => `<button type="button" class="chip${on ? ' on' : ''}" ${attrs}>${esc(text)}</button>`;
@@ -402,11 +420,23 @@ function mountSay(el, id, g, hint, refresh) {
     if (!state.text.trim()) { state.res = null; read.innerHTML = help; return; }
     if (!state.ctx) { read.innerHTML = '<p class="tiny muted pulse">Reading…</p>'; return; }
     const r = (state.res = readPlayText(state.text, ctx()));
+    state.edits = [];
     if (!r.marks.length) { read.innerHTML = `<p class="small muted">Vestigo didn’t catch a console, a time or hours in that. Try “on N64 in summer 1998, 30 hours”, or fill in the fields below.</p>`; return; }
-    const plays = r.plays.map((p) => {
+    // Vestigo's reading, as fields you can change (a guess is marked; your change wins)
+    const dayIn = (v) => (v ? `${v}` : '');
+    const plays = r.plays.map((p, i) => {
       const w = playWords(p);
-      const g1 = (txt, by) => (by && by !== 'said' ? `<b class="say-guess" title="Vestigo’s guess: ${esc(GUESS[by] || 'a guess')}">${esc(txt)}</b>` : `<b>${esc(txt)}</b>`);
-      return `<li><span>${p.on ? g1(w.on, p.on.by) : '<span class="muted">where?</span>'}</span><span>${p.from ? `<b>${esc(w.when)}</b>` : '<span class="muted">no dates</span>'}</span><span>${p.minutes != null ? g1(w.hours, p.minutes_by) : '<span class="muted">no hours</span>'}${w.perDay && w.perDay >= 0.1 ? ` <span class="muted">(about ${w.perDay} a day)</span>` : ''}</span>${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}${p.separate ? '<span class="badge">Another play</span>' : ''}</li>`;
+      const tag = (by) => (by && by !== 'said' ? ` <span class="say-tag" title="${esc(GUESS[by] || 'a guess')}">guess</span>` : '');
+      const f = (name, label, input, by) => `<label class="say-f${by && by !== 'said' ? ' guess' : ''}"><span class="tiny muted">${label}${tag(by)}</span>${input}</label>`;
+      return `<li class="say-play" data-i="${i}">
+        <div class="say-grid">
+          ${f('on', 'Played on', `<input class="input" data-f="on" list="${id}-plats" value="${esc(p.on?.label || '')}" placeholder="Where?" autocomplete="off">`, p.on?.by)}
+          ${f('from', 'From', `<input class="input" data-f="from" type="date" value="${dayIn(p.from)}" max="${todayKey()}">`)}
+          ${f('to', 'To', `<input class="input" data-f="to" type="date" value="${dayIn(p.to)}" max="${todayKey()}">`)}
+          ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" value="${p.minutes != null ? Math.round((p.minutes / 60) * 10) / 10 : ''}" placeholder="None">`, p.minutes_by)}
+        </div>
+        <div class="say-meta tiny muted">${w.perDay && w.perDay >= 0.1 ? `<span data-perday>About ${w.perDay} hours a day</span>` : '<span data-perday></span>'}${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}${p.separate ? '<span class="badge">Another play</span>' : ''}</div>
+      </li>`;
     }).join('');
     const why = r.plays.flatMap((p) => p.why);
     const asks = r.asks.map((a) => {
@@ -415,6 +445,7 @@ function mountSay(el, id, g, hint, refresh) {
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
       if (a.kind === 'era') return `<div class="say-ask"><span class="small">When was ${esc(a.name.toLowerCase())}? <span class="muted">Saved as an era of yours, for next time.</span></span><div class="row" style="gap:8px;align-items:center"><input class="input say-era" data-era="${esc(a.name)}" data-end="0" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="From (year)" aria-label="${esc(a.name)} began (year)" style="width:9em"><span class="muted">to</span><input class="input say-era" data-era="${esc(a.name)}" data-end="1" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="To (year)" aria-label="${esc(a.name)} ended (year)" style="width:9em"></div></div>`;
       if (a.kind === 'release') return '<p class="small muted">Vestigo doesn’t know when this game came out. Say a year instead, like “in 1998”.</p>';
+      if (a.kind === 'anchor') return `<div class="say-ask"><label class="small" for="${id}-anchor-${a.anchor}">${esc(a.words)}</label><input class="input say-anchor" id="${id}-anchor-${a.anchor}" data-anchor="${a.anchor}" type="month" max="${todayKey().slice(0, 7)}" style="width:12em"><span class="tiny muted">Or say it, like “a little after beating it in 1999”.</span></div>`;
       return '';
     }).join('');
     // a guessed console can be changed with a tap
@@ -431,7 +462,7 @@ function mountSay(el, id, g, hint, refresh) {
   let t;
   box.addEventListener('input', () => {
     // a new sentence: old answers no longer apply (an era you gave stays)
-    state.answers = { eras: state.answers.eras };
+    state.answers = { eras: state.answers.eras, anchors: state.answers.anchors };
     if (box.value.trim() && fields?.open) fields.open = false;
     render(false);
     clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
@@ -444,7 +475,31 @@ function mountSay(el, id, g, hint, refresh) {
     if (b.dataset.sayDays) state.answers.days = b.dataset.sayDays;
     render(true);
   });
+  el.querySelector('.say-help')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-say-add]');
+    if (!b) return;
+    const add = b.dataset.sayAdd.replace(/’/g, "'");
+    box.value = box.value.trim() ? `${box.value.trim().replace(/[,.]$/, '')}, ${add}` : add;
+    box.dispatchEvent(new Event('input'));
+    box.focus();
+  });
+  // your changes to Vestigo's reading: kept beside it, the preview follows (the fields are not redrawn under you)
+  let te;
+  read.addEventListener('input', (e) => {
+    const x = e.target.closest('[data-f]');
+    if (!x) return;
+    const i = Number(x.closest('[data-i]').dataset.i);
+    (state.edits[i] ||= {})[x.dataset.f] = x.value;
+    x.closest('.say-f')?.classList.remove('guess');
+    x.closest('.say-f')?.querySelector('.say-tag')?.remove();
+    const p = playOf(i);
+    const per = x.closest('.say-play').querySelector('[data-perday]');
+    if (per) per.textContent = p.from && p.to && p.minutes ? `About ${Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10} hours a day` : '';
+    clearTimeout(te); te = setTimeout(() => refresh?.(), 350);
+  });
   read.addEventListener('change', (e) => {
+    const an = e.target.closest('.say-anchor');
+    if (an) { if (/^\d{4}-\d{2}$/.test(an.value)) { state.answers.anchors[an.dataset.anchor] = an.value; render(true); } return; }
     const x = e.target.closest('.say-era');
     if (!x) return;
     const name = x.dataset.era;
@@ -461,12 +516,34 @@ function mountSay(el, id, g, hint, refresh) {
   // typing in the fields below: they take over from the sentence
   fields?.addEventListener('input', (e) => { if (box.value && !e.target.matches('[name=keep_assumed]')) { box.value = ''; render(false); } });
   fields?.addEventListener('click', (e) => { if (e.target.closest('[data-sug]') && box.value) { box.value = ''; render(false); } });
+  /** A play as read, with your changes to it. */
+  function playOf(i) {
+    const p = state.res.plays[i]; const e = state.edits[i] || {};
+    const q = { ...p };
+    if ('on' in e) q.on = e.on.trim() ? { platform: null, label: e.on.trim(), by: 'said' } : null;
+    if ('from' in e) q.from = e.from || null;
+    if ('to' in e) q.to = e.to || null;
+    if (q.from && !q.to) q.to = q.from;
+    if (q.to && !q.from) q.from = q.to;
+    if ('hours' in e) { const h = Number(e.hours); q.minutes = e.hours !== '' && Number.isFinite(h) && h > 0 ? Math.round(h * 60) : null; }
+    return q;
+  }
+  const edited = () => state.res.plays.map((_, i) => playOf(i));
+  const problem = () => {
+    if (!state.res) return null;
+    if (state.res.asks.length) return 'Answer the question under what you typed.';
+    const ps = edited();
+    if (ps.some((p) => !p.on)) return 'Say where you played it.';
+    if (ps.some((p) => p.from && p.to && p.from > p.to)) return '“From” is after “To”.';
+    if (ps.some((p) => p.to && p.to > todayKey())) return 'A time you played is play you did: no dates after today.';
+    return null;
+  };
   return {
     active: () => !!(state.res && state.res.marks.length),
-    ready: () => !!(state.res && state.res.plays.length && !state.res.asks.length),
-    waiting: () => (state.res?.asks.length ? 'Answer the question under what you typed.' : 'Say a bit more: where, when or how long.'),
+    ready: () => !!(state.res && state.res.plays.length && !problem()),
+    waiting: () => problem() || 'Say a bit more: where, when or how long.',
     body: (keep) => {
-      const ps = state.res.plays.map((p) => playBody(p, state.text));
+      const ps = edited().map((p) => playBody(p, state.text));
       if (keep) ps.forEach((b) => { b.keep_assumed = true; });
       return ps.length === 1 ? ps[0] : { plays: ps, said: state.text.slice(0, 300) };
     },

@@ -1753,9 +1753,21 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .say-echo mark.say-hours { background: color-mix(in srgb, var(--good, #2e9d6a) 22%, transparent); }
 .say-echo mark.say-status, .say-echo mark.say-other { background: color-mix(in srgb, var(--muted) 18%, transparent); }
 .say-plays { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.say-plays li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-.say-plays li > span + span::before { content: "·"; color: var(--muted); margin-right: 10px; }
-.say-plays li > .badge::before { content: none; }
+.say-plays li { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.say-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "on hours" "from to"; gap: 8px 10px; }
+.say-grid > :nth-child(1) { grid-area: on; } .say-grid > :nth-child(2) { grid-area: from; } .say-grid > :nth-child(3) { grid-area: to; } .say-grid > :nth-child(4) { grid-area: hours; }
+@media (max-width: 560px) { .say-grid { grid-template-areas: "on on" "from to" "hours ."; } }
+.say-f { display: grid; gap: 4px; min-width: 0; }
+.say-f .input { width: 100%; min-width: 0; }
+.say-f.guess .input { border-style: dashed; }
+.say-tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); font-weight: 600; }
+.say-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.say-meta:empty, .say-meta:has(> [data-perday]:empty:only-child) { display: none; }
+.say-how { margin: 0 0 6px; }
+.say-help > summary { cursor: pointer; color: var(--accent-ink, var(--accent)); margin: 6px 0 0; min-height: 32px; display: flex; align-items: center; list-style: none; }
+.say-help > summary::-webkit-details-marker { display: none; }
+.say-help-body { display: grid; gap: 8px; padding: 8px 0 4px; }
+.say-help-row { display: grid; gap: 4px; }
 .say-guess { text-decoration: underline dashed; text-decoration-color: var(--muted); text-underline-offset: 3px; }
 .say-ask { display: grid; gap: 6px; }
 .say-fields > summary { cursor: pointer; color: var(--muted); margin: 4px 0 8px; min-height: 32px; display: flex; align-items: center; }
