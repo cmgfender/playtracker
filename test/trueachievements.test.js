@@ -11,6 +11,7 @@ import { taTime, isTrueAchievements, importTrueAchievements } from '../src/servi
 import { importRows } from '../src/services/importer.js';
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const NOW = Date.now();
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 let app; let base; let db; let acc;
@@ -204,11 +205,22 @@ describe('importing a TrueAchievements collection', () => {
     assert.deepEqual(res.created_titles, ['Red Dead Redemption']);
     assert.equal(res.left_out, 1);
     assert.deepEqual(res.left_out_titles, ['NHL 15']);
-    assert.equal(res.history_minutes, 0, 'no hours counted twice');
+    // MGS V: Xbox's own 4264 minutes (TrueAchievements shows them, Xbox's list here had 5 across both
+    // builds) - the game rises to them, once; Hitman (same minutes) and Netflix (an app) add nothing
+    assert.equal(res.hours_raised, 1);
+    assert.equal(res.history_minutes, 4264 - 5);
     const after = counts();
     assert.equal(after.e, before.e + 1);
-    assert.equal(after.m, before.m, 'total time unchanged');
+    assert.equal(after.m, before.m + 4264 - 5, 'only the time Xbox no longer reports');
+    assert.equal(entryOf('2003').playtime_min, 5 + 4264 - 5);
+    assert.equal(db.prepare("SELECT SUM(playtime_min) m FROM entries WHERE game_id = ? AND platform = 'xbox'").get(entryOf('2003').game_id).m, 4264);
     assert.deepEqual(unbalanced(), []);
+    // the same file again: nothing more
+    const again = importTrueAchievements(db, { source: 'trueachievements', games: [
+      { title: 'Metal Gear Solid V: The Phantom Pain', platform: 'Xbox One', achievements_won: 23, gamerscore_won: 375, minutes: 4264, achievements: [ach('m1', 'Phantom Limbs', true, '2015-09-02')] },
+    ] }, { settings, now: NOW + 3 * DAY });
+    assert.equal(again.hours_raised || 0, 0);
+    assert.equal(counts().m, after.m);
   });
 
   test('two builds share a title and neither shows the score: the game is found, its list is not guessed onto either', () => {
@@ -375,5 +387,66 @@ test('TrueAchievements: a list with more unlocks than the collection counts, or 
     assert.equal(res.created, 2);
     assert.equal(res.lists_refused, 2);
     assert.equal(a.app.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 0);
+  } finally { a.close(); }
+});
+
+test('TrueAchievements: an Xbox 360 game it brings back gets assumed hours like a synced 360 game (setting on), and loses them when Xbox takes it over', async () => {
+  const { reconcileAssumed } = await import('../src/services/assumed.js');
+  const a = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+  try {
+    const d = a.app.db;
+    const set = a.app.settings;
+    set.set({ assumed_hours: true });
+    d.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Xbox', '{}', 1, ?)").run(NOW - 400 * DAY);
+    const ac = parseAccount(d.prepare('SELECT * FROM accounts WHERE id = 1').get());
+    tx(d, () => applyItems(d, ac, [{ extId: '1', title: 'Halo 2', playtimeMin: 6000, lastPlayedAt: NOW - 9 * DAY, meta: { devices: ['XboxOne'] } }], { settings: set.all(), now: NOW - DAY, initial: true }));
+    const res = importTrueAchievements(d, { source: 'trueachievements', games: [
+      { title: 'Halo 3', platform: 'Xbox 360', achievements_won: 2, gamerscore_won: 30, minutes: null, achievements: [ach('1', 'Landfall', true, '2007-09-26'), ach('2', 'Finish', true, '2007-10-01'), ach('3', 'Not Yet', false, null), ach('4', 'Nor This', false, null)] },
+    ] }, { settings: set.all(), now: NOW });
+    assert.equal(res.created, 1);
+    const copy = d.prepare("SELECT * FROM entries WHERE ext_id LIKE 'import:trueachievements%'").get();
+    d.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, ttb_main, ttb_extra, ttb_complete, fetched_at) VALUES (?, 7, 'title', 'Halo 3', 600, 900, 1200, 1)").run(copy.game_id);
+    reconcileAssumed(d, set);
+    const assumed = d.prepare("SELECT * FROM entries WHERE ext_id = ?").get(`assumed:${copy.id}`);
+    assert.ok(assumed, 'the copy gets assumed hours');
+    assert.equal(assumed.playtime_min, 600, 'half its achievements of a 20-hour completion');
+    assert.equal(assumed.game_id, copy.game_id);
+    // Xbox lists the title later: the copy becomes the Xbox title, and the estimate follows it (one, not two)
+    tx(d, () => applyItems(d, ac, [{ extId: '2', title: 'Halo 3', playtimeMin: 0, lastPlayedAt: NOW - DAY, meta: { devices: ['Xbox360'], beyond_cap: true } }], { settings: set.all(), now: NOW + DAY }));
+    reconcileAssumed(d, set);
+    const all = d.prepare("SELECT ext_id, playtime_min FROM entries WHERE ext_id LIKE 'assumed:%'").all();
+    assert.equal(all.length, 1);
+    assert.equal(all[0].playtime_min, 600);
+    // the setting off: nothing assumed
+    set.set({ assumed_hours: false });
+    reconcileAssumed(d, set);
+    assert.equal(d.prepare("SELECT COUNT(*) n FROM entries WHERE ext_id LIKE 'assumed:%'").get().n, 0);
+  } finally { a.close(); }
+});
+
+test('TrueAchievements: Xbox time Xbox no longer reports (Witcher 3: 173 h there, 0 here) becomes history, never play today; a later real reading adds only what is new', () => {
+  const a = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+  try {
+    const d = a.app.db;
+    const settings = a.app.settings.all();
+    d.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at, last_sync_at) VALUES ('xbox', 'Xbox', '{}', 1, ?, ?)").run(NOW - 400 * DAY, NOW - DAY);
+    const ac = () => parseAccount(d.prepare('SELECT * FROM accounts WHERE id = 1').get());
+    tx(d, () => applyItems(d, ac(), [{ extId: '1', title: 'The Witcher 3: Wild Hunt', playtimeMin: 0, lastPlayedAt: Date.UTC(2017, 2, 1), meta: { devices: ['XboxOne'], achievement: { currentAchievements: 35, currentGamerscore: 600 } } }], { settings, now: NOW - DAY, initial: true }));
+    const res = importTrueAchievements(d, { source: 'trueachievements', games: [
+      { title: 'The Witcher 3: Wild Hunt', platform: 'Xbox One', achievements_won: 35, gamerscore_won: 600, minutes: 10357, started: '2016-01-02', last_win: '2017-03-01', achievements: [] },
+    ] }, { settings, now: NOW });
+    assert.equal(res.hours_raised, 1);
+    const e = d.prepare("SELECT * FROM entries WHERE ext_id = '1'").get();
+    assert.equal(e.playtime_min, 10357);
+    const today = d.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) > ?").get(e.id, NOW - 7 * DAY).m;
+    assert.equal(today, 0, 'none of it is play this week');
+    assert.equal(d.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ?').get(e.id).m, 10357);
+    // Xbox still gives no time: the provider reports what is here, nothing changes
+    tx(d, () => applyItems(d, ac(), [{ extId: '1', title: 'The Witcher 3: Wild Hunt', playtimeMin: 10357, lastPlayedAt: Date.UTC(2017, 2, 1), meta: { devices: ['XboxOne'] } }], { settings, now: NOW + HOUR }));
+    assert.equal(d.prepare("SELECT playtime_min FROM entries WHERE ext_id = '1'").get().playtime_min, 10357);
+    // you play 90 minutes and Xbox reports its real total: 90 new minutes, not 173 hours
+    tx(d, () => applyItems(d, ac(), [{ extId: '1', title: 'The Witcher 3: Wild Hunt', playtimeMin: 10447, lastPlayedAt: NOW + 2 * HOUR, meta: { devices: ['XboxOne'] } }], { settings, now: NOW + 3 * HOUR }));
+    const recent = d.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND COALESCE(started_at, window_start) > ?").get(e.id, NOW - DAY).m;
+    assert.equal(recent, 90);
   } finally { a.close(); }
 });
