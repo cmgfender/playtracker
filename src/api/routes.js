@@ -1518,8 +1518,12 @@ export function registerRoutes(r, app) {
     const out = preview(c, () => {
       const res = importTrueAchievements(db, c.body, { settings: settings.all() });
       if (res.import) res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
+      // (the games it brought back have no time: with "Assume their hours" on they get an estimate,
+      // now for those IGDB already knows, after the next IGDB lookup for the rest)
+      res.assumed = reconcileAssumed(db, settings, { log: app.log });
       return res;
     });
+    if (out.created && !out.dry_run) app.igdb?.kick?.();
     return { ...out, ...(backup ? { backup: backup.name } : {}) };
   }, {
     query: { dry_run: 'true = preview only' }, bigBody: true,

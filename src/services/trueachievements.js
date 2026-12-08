@@ -24,6 +24,7 @@ import { importRows } from './importer.js';
 import { importAchievements, ACH_VERSION } from './achievements.js';
 import { normalizeTitle } from './titles.js';
 import { familyOf } from './platforms.js';
+import { applyItems, parseAccount } from './sync.js';
 
 // (the copies' account: TrueAchievements names no account of yours, it says where the copy came
 // from and which console generation it was played on)
@@ -67,13 +68,13 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
     // the Xbox titles your accounts sync, with the console generation each was played on (Xbox
     // keeps one title per build: GTA V on 360 and on One are two titles, Civilization VI on PC and
     // on console too) and what was earned on it (Xbox's own title summary)
-    const synced = db.prepare(`SELECT e.id, e.title, e.meta, e.playtime_min FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.platform = 'xbox'`).all().map((e) => {
+    const synced = db.prepare(`SELECT e.id, e.game_id, e.title, e.meta, e.playtime_min FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.platform = 'xbox'`).all().map((e) => {
       let m = {};
       try { m = JSON.parse(e.meta || '{}') || {}; } catch { /* none */ }
       const devices = Array.isArray(m.devices) ? m.devices.map(String) : [];
       const won = count(m.achievement?.currentAchievements);
       const gs = count(m.achievement?.currentGamerscore);
-      return { id: e.id, title: e.title, minutes: e.playtime_min || 0, devices, score: won > 0 && gs != null ? `${won}:${gs}` : null, norm: normalizeTitle(e.title) };
+      return { id: e.id, game_id: e.game_id, title: e.title, minutes: e.playtime_min || 0, devices, score: won > 0 && gs != null ? `${won}:${gs}` : null, norm: normalizeTitle(e.title) };
     });
     // (a title with no devices listed could be either)
     const onGen = (e, is360) => !e.devices.length || (is360 ? e.devices.includes('Xbox360') : e.devices.some((d) => d !== 'Xbox360'));
@@ -172,6 +173,7 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
       if (c.length === 1) take(x, c[0], 'matched_by_time', false);
     }
 
+    const raise = [];
     const rows = [];
     const later = []; // [copy key, items]: achievements of the copies the rows create
     for (const x of list) {
@@ -183,6 +185,11 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
       if (x.match) {
         res.matched++;
         if (x.sure) { merge(x.match.id, items); fold(norm, is360); }
+        // Xbox's own time for the title, which TrueAchievements shows and Xbox's title list no
+        // longer gives for older titles (Witcher 3: 173 h there, 0 here): the game's Xbox titles
+        // rise to it, the rest being history from before tracking - as a sync that finally reads
+        // the total would do
+        if (minutes > 0) raise.push({ entry: x.match, minutes });
         continue;
       }
       // 2) a copy another file made of it (one only): it keeps its hours and gains the list
@@ -215,6 +222,7 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
       later.push([copyKey(normalizeTitle(clean), is360), items]);
       res.history_minutes += minutes;
     }
+    if (raise.length) raiseHours(db, raise, res, { settings, now });
     if (rows.length) {
       const before = new Set(db.prepare("SELECT id FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:trueachievements%'").all().map((r) => r.id));
       res.import = importRows(db, rows, { settings, now });
@@ -229,4 +237,41 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
     }
     return res;
   });
+}
+
+/**
+ * Xbox titles whose time Xbox no longer reports gain TrueAchievements' (Xbox's own count): the
+ * difference between it and every Xbox title of the game here becomes history on the matched
+ * title, through the sync engine (a total read late: never new play today). Never lowers a
+ * total; a game whose Xbox titles already hold that much gains nothing.
+ */
+function raiseHours(db, raise, res, { settings, now }) {
+  const gameXbox = db.prepare("SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE game_id = ? AND platform = 'xbox' AND account_id IS NOT NULL AND excluded = 0");
+  const entry = db.prepare('SELECT * FROM entries WHERE id = ?');
+  const account = db.prepare('SELECT * FROM accounts WHERE id = ?');
+  const byAccount = new Map();
+  const seen = new Set();
+  for (const { entry: m, minutes } of raise) {
+    const e = entry.get(m.id);
+    if (!e || e.excluded || seen.has(e.game_id)) continue;
+    const have = gameXbox.get(e.game_id).m;
+    // (a few minutes either way is rounding between the two counts)
+    if (minutes - have < Math.max(10, have * 0.02)) continue;
+    seen.add(e.game_id);
+    let meta = {};
+    try { meta = JSON.parse(e.meta || '{}') || {}; } catch { /* none */ }
+    if (!byAccount.has(e.account_id)) byAccount.set(e.account_id, []);
+    byAccount.get(e.account_id).push({
+      extId: e.ext_id, title: e.title, playtimeMin: e.playtime_min + (minutes - have), lastPlayedAt: e.last_played_at,
+      iconUrl: e.icon_url, coverUrl: e.cover_url, meta, backfill: true,
+    });
+    res.hours_raised = (res.hours_raised || 0) + 1;
+    res.history_minutes += minutes - have;
+    if (!res.raised_titles) res.raised_titles = [];
+    if (res.raised_titles.length < 200) res.raised_titles.push({ title: e.title, from: have, to: minutes });
+  }
+  for (const [accountId, items] of byAccount) {
+    const acc = account.get(accountId);
+    if (acc) applyItems(db, parseAccount(acc), items, { settings: settings || {}, now, source: 'trueachievements', complete: false });
+  }
 }

@@ -47,7 +47,9 @@ export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_
 
 /**
  * What the library calls for: one assumption for every counted platform entry with unlocks and no
- * playtime, in a game no one gave hours by hand. Returns { items, no_typical (entries IGDB has no time for) }.
+ * playtime, in a game no one gave hours by hand. A copy TrueAchievements brought back (an Xbox 360
+ * game past Xbox's 1000-title list) is a platform entry here: it has the platform's achievements
+ * and, like the platform, no time. Returns { items, no_typical (entries IGDB has no time for) }.
  */
 export function planAssumed(db) {
   const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.title, e.icon_url, e.cover_url, e.last_played_at, e.first_seen_at, g.status,
@@ -57,7 +59,7 @@ export function planAssumed(db) {
       (SELECT COALESCE(SUM(x.playtime_min), 0) FROM entries x WHERE x.game_id = e.game_id AND x.excluded = 0 AND NOT ${assumedSql('x')}) game_minutes,
       (SELECT COUNT(*) FROM entries x WHERE x.game_id = e.game_id AND x.account_id IS NULL AND x.playtime_min > 0 AND NOT ${assumedSql('x')}) by_hand
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL
-    WHERE e.account_id IS NOT NULL AND e.excluded = 0 AND e.playtime_min = 0
+    WHERE (e.account_id IS NOT NULL OR e.ext_id LIKE 'import:trueachievements%') AND e.excluded = 0 AND e.playtime_min = 0
       AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
     ORDER BY e.id`).all();
   const times = db.prepare('SELECT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at');
