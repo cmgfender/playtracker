@@ -121,7 +121,7 @@ test('migration 11 removes placeholder last played times; re-dating then dates n
   let db = openDb(file);
   const game = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('World of Goo', 'world of goo', 0, 0)").run().lastInsertRowid);
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_played_at, hist)
-    VALUES (NULL, ?, 'manual', 'x', 'World of Goo', 14, 14, ?, ?, ?)`).run(game, T, 86_400_000, JSON.stringify({ tracking_start: T, last_played_at: 86_400_000, release_at: at(2008, 10, 13) })).lastInsertRowid);
+    VALUES (NULL, ?, 'import', 'import:world of goo', 'World of Goo', 14, 14, ?, ?, ?)`).run(game, T, 86_400_000, JSON.stringify({ tracking_start: T, last_played_at: 86_400_000, release_at: at(2008, 10, 13) })).lastInsertRowid);
   db.exec('PRAGMA user_version = 10');
   db.close();
   db = openDb(file);

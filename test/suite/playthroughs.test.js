@@ -51,7 +51,7 @@ const PS2_2001 = { platform: 'ps2', first_played_at: iso(local(2001, 10, 22, 12)
 // Scenarios (S1-S15)
 // =====================================================================
 describe('scenarios', () => {
-  test('S1 played on a platform nothing syncs (PS2 at release), beside 0h Steam copies: a playthrough of its own that adds its hours', { todo: 'step 5: POST /games/:id/playthroughs' }, async () => {
+  test('S1 played on a platform nothing syncs (PS2 at release), beside 0h Steam copies: a playthrough of its own that adds its hours', async () => {
     const h = await fresh();
     try {
       const steam = account(h, 'steam');
@@ -77,7 +77,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S2 played at release on a platform synced now: the hours are already there; adding them again is refused with an offer to date them', { todo: 'step 3/5: same-play offer on add' }, async () => {
+  test('S2 played at release on a platform synced now: the hours are already there; adding them again is refused with an offer to date them', async () => {
     const h = await fresh();
     try {
       const steam = account(h, 'steam');
@@ -101,7 +101,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S3 played on 360 in 2008, replayed on PC and tracked now: two plays, both count', { todo: 'step 5' }, async () => {
+  test('S3 played on 360 in 2008, replayed on PC and tracked now: two plays, both count', async () => {
     const h = await fresh();
     try {
       const steam = account(h, 'steam');
@@ -141,7 +141,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S6 typed first, the platform connected later: both count and the game is flagged until you answer "Same play?"', { todo: 'step 3: same-play queue' }, async () => {
+  test('S6 typed first, the platform connected later: both count and the game is flagged until you answer "Same play?"', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Bloodborne', merge: false });
@@ -161,7 +161,8 @@ describe('scenarios', () => {
       const a = await answer(h, { playthrough_id: it.playthrough_id, entry_id: it.entry_id, same: true });
       assert.equal(a.status, 200);
       assert.equal(counted(await game(h, id)), 52 * H);
-      assert.equal(byYear(h, id)['2016'], 40 * H, 'your 2016 dates hold your 40h of PSN\'s 52h');
+      const inside = h.db.prepare("SELECT ROUND(SUM(minutes)) m FROM play_days WHERE game_id = ? AND excluded = 0 AND day BETWEEN '2016-01-01' AND '2016-06-30'").get(id).m;
+      assert.equal(inside, 40 * H, 'your dates (Jan - Jun 2016) hold your 40h of PSN\'s 52h; the other 12h come after, up to tracking');
       assert.equal((await samePlay(h)).items.length, 0);
       // undo puts both back, and the question again
       await h.post(`/changes/${a.body.change.id}/undo`);
@@ -269,7 +270,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S9 a playthrough with no hours counts as played, adds no time', { todo: 'step 5' }, async () => {
+  test('S9 a playthrough with no hours counts as played, adds no time', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Super Mario Bros.', merge: false });
@@ -282,7 +283,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S10 "at release": the first 3 months from the IGDB release date', { todo: 'step 5' }, async () => {
+  test('S10 "at release": the first 3 months from the IGDB release date', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Halo 2', merge: false });
@@ -295,7 +296,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S11 achievement times that arrive later never move typed dates; those outside are pointed out', { todo: 'step 5' }, async () => {
+  test('S11 achievement times that arrive later never move typed dates; those outside are pointed out', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Mass Effect', merge: false });
@@ -310,7 +311,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S12 a platform starts reporting older time (a backfill) after you typed it: asked, not doubled silently', { todo: 'step 3' }, async () => {
+  test('S12 a platform starts reporting older time (a backfill) after you typed it: asked, not doubled silently', async () => {
     const h = await fresh();
     try {
       const xbox = account(h, 'xbox');
@@ -323,7 +324,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S13 bulk entry: many playthroughs in one fix, one Undo takes the batch back', { todo: 'step 6: POST /playthroughs/bulk' }, async () => {
+  test('S13 bulk entry: many playthroughs in one fix, one Undo takes the batch back', async () => {
     const h = await fresh();
     try {
       const rows = [
@@ -341,7 +342,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S14 the same game on two old platforms: two playthroughs, each with its own dates', { todo: 'step 2/5 (B1)' }, async () => {
+  test('S14 the same game on two old platforms: two playthroughs, each with its own dates', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Metroid Fusion', merge: false });
@@ -354,7 +355,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S15 delete a game with a typed playthrough: Undo brings it back exactly', { todo: 'step 5' }, async () => {
+  test('S15 delete a game with a typed playthrough: Undo brings it back exactly', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Okami', merge: false });
@@ -372,7 +373,7 @@ describe('scenarios', () => {
 // Faults in today's code (B1-B6): each test fails while the fault is there
 // =====================================================================
 describe('faults', () => {
-  test('B1 hours "played before" added twice to one game must not re-date the first ones', { todo: 'step 2: one copy per playthrough' }, async () => {
+  test('B1 hours "played before" added twice to one game must not re-date the first ones', async () => {
     const h = await fresh();
     try {
       await h.post('/games', { title: 'Metroid Fusion', played_on: 'GBA', history: { minutes: 10 * H, first_played_at: iso(local(2002, 11, 18, 12)), last_played_at: iso(local(2002, 12, 31, 20)) } });
@@ -383,7 +384,7 @@ describe('faults', () => {
     } finally { h.close(); }
   });
 
-  test('B2 typed PS4 hours, then PSN connected: never counted twice without a question', { todo: 'step 3' }, async () => {
+  test('B2 typed PS4 hours, then PSN connected: never counted twice without a question', async () => {
     const h = await fresh();
     try {
       await h.post('/games', { title: 'Bloodborne', played_on: 'PS4', history: { minutes: 40 * H, first_played_at: iso(local(2016, 1, 1, 12)), last_played_at: iso(local(2016, 6, 30, 20)) } });
@@ -419,11 +420,12 @@ describe('faults', () => {
     } finally { h.close(); }
   });
 
-  test('B5 a session logged by hand never lands in a typed playthrough', { todo: 'step 2' }, async () => {
+  test('B5 a session logged by hand never lands in a typed playthrough', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Tetris', played_on: 'Game Boy', history: { minutes: 50 * H, first_played_at: iso(local(1990, 1, 1, 12)), last_played_at: iso(local(1991, 12, 31, 20)) } });
-      const typed = g0.entries.find((e) => e.platform === 'manual');
+      const typed = g0.entries.find((e) => e.kind === 'playthrough');
+      assert.equal(typed.platform, 'gb', 'where you played it: Game Boy');
       const facts = typedFacts(h, typed.id);
       await h.post('/sessions', { game_id: g0.id, minutes: 30, started_at: NOW - 2 * DAY });
       assert.deepEqual(typedFacts(h, typed.id), facts, 'today: the logged session joins the Game Boy copy');
@@ -454,7 +456,7 @@ describe('holes', () => {
     return { psn, id: gameOf(h, 'Bloodborne') };
   };
 
-  test('H1 typed more than the platform reports (60h vs 52h): still asked; "same" keeps 52h and shows the 8h difference', { todo: 'step 3' }, async () => {
+  test('H1 typed more than the platform reports (60h vs 52h): still asked; "same" keeps 52h and shows the 8h difference', async () => {
     const h = await fresh();
     try {
       const { id } = await typedThenPsn(h, 60 * H, 52 * H);
@@ -466,7 +468,7 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H2 a PS2 playthrough never matches a PSN account (PSN cannot report PS2 time)', { todo: 'step 3/5' }, async () => {
+  test('H2 a PS2 playthrough never matches a PSN account (PSN cannot report PS2 time)', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Okami', merge: false });
@@ -478,7 +480,7 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H3 a playthrough dated after tracking began on a synced platform is refused with the reason', { todo: 'step 5' }, async () => {
+  test('H3 a playthrough dated after tracking began on a synced platform is refused with the reason', async () => {
     const h = await fresh();
     try {
       const steam = account(h, 'steam');
@@ -490,7 +492,7 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H4 two Steam accounts: one question per account that could hold the play, never a pick', { todo: 'step 3' }, async () => {
+  test('H4 two Steam accounts: one question per account that could hold the play, never a pick', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Half-Life 2', merge: false });
@@ -503,7 +505,7 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H5 a re-import after you corrected the imported hours asks, never overwrites', { todo: 'step 3' }, async () => {
+  test('H5 a re-import after you corrected the imported hours asks, never overwrites', { todo: 'needs a way to lower an imported copy\'s hours (PATCH /entries takes only excluded)' }, async () => {
     const h = await fresh();
     try {
       await h.post('/import', { games: [{ title: 'Celeste', platform: 'switch', playtime_minutes: 30 * H }] });
@@ -514,7 +516,7 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H6 more play syncs while "Same play?" waits: tracked as usual, the question updates, the flag stays', { todo: 'step 3' }, async () => {
+  test('H6 more play syncs while "Same play?" waits: tracked as usual, the question updates, the flag stays', async () => {
     const h = await fresh();
     try {
       const { psn } = await typedThenPsn(h, 40 * H, 52 * H);
@@ -526,7 +528,7 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H7 undo of "same play" after more syncs keeps the play synced since', { todo: 'step 3' }, async () => {
+  test('H7 undo of "same play" after more syncs keeps the play synced since', async () => {
     const h = await fresh();
     try {
       const { psn, id } = await typedThenPsn(h, 40 * H, 52 * H);
@@ -565,7 +567,7 @@ describe('holes', () => {
 // Real-library shapes (from a read-only check of a real library, 7 Dec 2026; made-up data)
 // =====================================================================
 describe('real-library shapes', () => {
-  test('Ocarina of Time typed on N64 (100h, 1998-2000) beside a Nintendo account copy: two plays, no question', { todo: 'step 3 (the question API)' }, async () => {
+  test('Ocarina of Time typed on N64 (100h, 1998-2000) beside a Nintendo account copy: two plays, no question', async () => {
     const h = await fresh();
     try {
       await h.post('/games', { title: 'The Legend of Zelda: Ocarina of Time', played_on: 'N64', status: 'completed', history: { minutes: 100 * H, first_played_at: iso(local(1998, 12, 25, 12)), last_played_at: iso(local(2000, 1, 1, 20)) } });
@@ -606,7 +608,7 @@ describe('real-library shapes', () => {
 // data" work: these copies prove you played, but carry no hours.
 // =====================================================================
 describe('history-only arrivals', () => {
-  test('S16 a 0h history-only Xbox copy arriving after an imported 360 copy never wipes the imported hours (see A-S8)', { todo: 'step 3' }, async () => {
+  test('S16 a 0h history-only Xbox copy arriving after an imported 360 copy never wipes the imported hours (see A-S8)', async () => {
     const h = await fresh();
     try {
       await h.post('/import', { games: [{ title: 'Grand Theft Auto IV', platform: 'xbox', playtime_minutes: 40 * H, last_played: iso(local(2008, 8, 1)) }] });
@@ -616,7 +618,7 @@ describe('history-only arrivals', () => {
     } finally { h.close(); }
   });
 
-  test('S17 a typed 360 playthrough and a 0h history-only 360 copy are one play: the typed hours stand, its unlocks date-check them, nothing is asked', { todo: 'step 3' }, async () => {
+  test('S17 a typed 360 playthrough and a 0h history-only 360 copy are one play: the typed hours stand, its unlocks date-check them, nothing is asked', async () => {
     const h = await fresh();
     try {
       const g0 = await h.post('/games', { title: 'Grand Theft Auto IV', merge: false });
@@ -631,7 +633,7 @@ describe('history-only arrivals', () => {
     } finally { h.close(); }
   });
 
-  test('S18 a history-only 360 copy with no typed play shows as played, dated by its last unlock, adding no hours', { todo: 'step 5' }, async () => {
+  test('S18 a history-only 360 copy with no typed play shows as played, dated by its last unlock, adding no hours', async () => {
     const h = await fresh();
     try {
       const xbox = account(h, 'xbox');
@@ -734,5 +736,37 @@ describe('repair: remasters the old title rules folded into their original', () 
       await h.post('/duplicates/dismiss', { key: again.different_games[0].key });
       assert.deepEqual((await h.get('/duplicates')).different_games, [], 'kept together: not asked again');
     } finally { h.close(); }
+  });
+});
+
+describe('repair: hours typed as played before, kept with the sessions you log by the old rules', () => {
+  test('B1/B5 repair: the typed hours move to a playthrough of their own when the server starts, dates and totals unchanged', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-repair-'));
+    const dbFile = path.join(dir, 'vestigo.db');
+    let h = await startApp({ dbFile });
+    try {
+      // the old shape: one by-hand copy holding the N64 hours (dated 1999) and a session logged since
+      const g0 = await h.post('/games', { title: 'Super Mario 64', played_on: 'Nintendo 64', merge: false });
+      const byHand = g0.entries[0].id;
+      await h.patch(`/entries/${byHand}/history`, { minutes: 40 * H, first_played_at: iso(local(1999, 1, 1, 12)), last_played_at: iso(local(1999, 12, 31, 20)), coarse: true });
+      await h.post('/sessions', { game_id: g0.id, minutes: 45, started_at: NOW - 2 * DAY });
+      const years = byYear(h, g0.id);
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ?').get(g0.id).n, 1, 'the old shape: one copy');
+      h.db.exec('PRAGMA user_version = 20');
+      await h.close();
+      h = await startApp({ dbFile });
+      const g = await game(h, g0.id);
+      const pt = g.entries.find((e) => e.kind === 'playthrough');
+      assert.ok(pt, 'the typed hours are a playthrough');
+      assert.deepEqual([pt.platform, pt.meta.played_on, pt.playtime_min, pt.history.minutes], ['n64', 'Nintendo 64', 40 * H, 40 * H]);
+      assert.equal(g.entries.find((e) => e.kind === 'by_hand').playtime_min, 45, 'what you logged stays where it was');
+      assert.equal(counted(g), 40 * H + 45, 'the game\'s total is the same');
+      assert.deepEqual(byYear(h, g0.id), years, 'and so are the years its hours land in');
+      // a second time you played it never re-dates the first
+      const b = await playthrough(h, g0.id, { platform: 'wiiu', first_played_at: iso(local(2015, 4, 1, 12)), last_played_at: iso(local(2015, 5, 1, 20)), minutes: 5 * H });
+      assert.equal(b.status, 200);
+      assert.deepEqual(byYear(h, g0.id), { ...years, 2015: 5 * H });
+      assertInvariants(h, 'B1 repair');
+    } finally { await h.close(); fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

@@ -1,0 +1,148 @@
+// Playthroughs: a time you played a game, typed by you ("PS2, at release, about 40 hours"). Each is
+// a copy of its own (ext_id playthrough:...), so two of them never share dates (B1) and a session
+// you log by hand never lands in one (B5). Its hours count like any copy's; its dates are yours and
+// only you (or Undo) change them. When an account here could already hold the same play (the
+// platform family reports it and has hours from before tracking), adding it is refused with an
+// offer to date those hours instead, unless you say it was another play (separate).
+import { familyOf } from './platforms.js';
+import { HttpError } from '../util.js';
+import { reinferMany } from './inference.js';
+import { flushRollups } from './rollup.js';
+
+const DAY = 86400000;
+export const PLAYTHROUGH = 'playthrough:';
+export const isPlaythrough = (e) => e && e.account_id == null && String(e.ext_id || '').startsWith(PLAYTHROUGH);
+
+export { PLAYED_ON, playedOn } from './playedon.js';
+import { playedOn } from './playedon.js';
+
+const tracked = (e) => { const h = JSON.parse(e.hist || '{}'); return Math.min(h.tracking_start || e.first_seen_at, e.account_created_at || Infinity); };
+
+/**
+ * Check a playthrough against the accounts of the game; throws an HttpError when it cannot be added
+ * as it is. `p` = { platform, start, end, minutes, separate }.
+ */
+export function checkPlaythrough(db, gameId, p) {
+  const fam = familyOf(p.platform);
+  const synced = db.prepare('SELECT e.*, a.name account_name, a.created_at account_created_at FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.excluded = 0').all(gameId)
+    .filter((e) => familyOf(e.platform) === fam);
+  // play after an account began tracking it is tracked (or was missed: a session, not a playthrough)
+  const after = synced.find((e) => (p.end || p.start) && (p.end || p.start) > tracked(e));
+  if (after) {
+    throw new HttpError(400, `Vestigo has tracked ${after.account_name} since ${new Date(tracked(after)).toISOString().slice(0, 10)}, so play after that is already counted. Log a session for any it missed.`);
+  }
+  // the account's hours from before tracking may be this very play
+  const holds = !p.separate && p.minutes > 0 ? synced.filter((e) => e.baseline_min > 0) : [];
+  if (holds.length) {
+    const e = holds.sort((a, b) => b.baseline_min - a.baseline_min)[0];
+    const err = new HttpError(409, `${e.account_name} already counts ${Math.round(e.baseline_min / 60)}h from before tracking. If that is this play, date those hours instead; if it was another play, add it as a separate one.`);
+    err.body = { code: 'same_play_possible', offer: { entry_id: e.id, account_name: e.account_name, minutes: e.baseline_min } };
+    throw err;
+  }
+}
+
+/** Read a playthrough from a request body (or a bulk row). Throws HttpError 400 on a bad one. */
+export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
+  const t = (v, name) => {
+    if (v == null || v === '') return null;
+    const x = typeof v === 'number' ? v : Date.parse(v);
+    if (!Number.isFinite(x)) throw new HttpError(400, `${name} must be a date`);
+    return x;
+  };
+  let start = t(b.first_played_at, 'first_played_at');
+  let end = t(b.last_played_at, 'last_played_at');
+  let coarse = b.coarse === true;
+  if (b.year != null && !start && !end) {
+    const y = Number(b.year);
+    if (!Number.isInteger(y) || y < 1950 || y > new Date(now).getFullYear()) throw new HttpError(400, 'year must be a year, 1950 or later');
+    start = new Date(y, 0, 1, 12).getTime(); end = Math.min(now, new Date(y, 11, 31, 20).getTime()); coarse = true;
+  }
+  if (b.at_release) {
+    const rel = gameId ? db.prepare('SELECT release_date FROM game_meta WHERE game_id = ?').get(gameId)?.release_date : null;
+    if (!rel) throw new HttpError(400, 'Vestigo does not know when this game came out: give the dates instead');
+    const d = new Date(rel); d.setUTCMonth(d.getUTCMonth() + 3);
+    start = rel; end = Math.min(now, d.getTime());
+  }
+  if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');
+  if ((start && start > now + DAY) || (end && end > now + DAY)) throw new HttpError(400, 'A playthrough is play you did: its dates cannot be in the future');
+  const minutes = b.minutes == null || b.minutes === '' ? 0 : Number(b.minutes);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number, 0 or more');
+  const on = playedOn(b.platform ?? b.played_on);
+  return { ...on, start, end, coarse, minutes, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null };
+}
+
+/** Add a checked playthrough as a copy of the game; returns its entry id. */
+export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [] } = {}) {
+  const title = db.prepare('SELECT title FROM games WHERE id = ?').get(gameId)?.title || 'Playthrough';
+  const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ?');
+  let ext = `${PLAYTHROUGH}${gameId}:${now}`;
+  for (let i = 2; taken.get(p.platform, ext); i++) ext = `${PLAYTHROUGH}${gameId}:${now}:${i}`;
+  const hist = { tracking_start: now, manual: { ...(p.start ? { start: p.start } : {}), ...(p.end ? { end: p.end } : {}), ...(p.coarse ? { coarse: true } : {}) } };
+  if (!p.start && !p.end) delete hist.manual;
+  const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
+      VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label }), JSON.stringify(hist)).lastInsertRowid);
+  if (p.status && statuses.includes(p.status)) db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'").run(p.status, now, gameId);
+  if (p.minutes > 0) { flushRollups(db); reinferMany(db, [id], { settings }); }
+  flushRollups(db);
+  return id;
+}
+
+// ---------------------------------------------------------------------
+// "Same play?" for a playthrough: an account here may count the same play in its hours from before
+// tracking (a PS4 play you typed, then PSN connected with 52h). Both count until you answer, and
+// you are asked once per account that could hold it. "Same": the account's total stands and your
+// dates hold your hours of it (the playthrough keeps where and when, with no hours of its own).
+// "Different plays": both keep counting, and you are not asked again about that account.
+// ---------------------------------------------------------------------
+const answersOf = (p) => JSON.parse(p.hist || '{}').same_play_answers || {};
+
+/** Open questions: { playthrough_id, entry_id, game_id, title, played_on, account_name, typed_minutes, reported_minutes }. */
+export function playthroughQuestions(db, { gameId = null } = {}) {
+  const pts = db.prepare(`SELECT e.*, g.title game_title FROM entries e JOIN games g ON g.id = e.game_id
+      WHERE e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%' AND e.excluded = 0 AND e.playtime_min > 0 ${gameId ? 'AND e.game_id = ?' : ''} ORDER BY g.title, e.id`).all(...(gameId ? [gameId] : []));
+  const accs = db.prepare('SELECT e.id, e.platform, e.baseline_min, a.name account_name FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.excluded = 0 AND e.baseline_min > 0');
+  const out = [];
+  for (const p of pts) {
+    const answered = answersOf(p);
+    for (const a of accs.all(p.game_id)) {
+      if (familyOf(a.platform) !== familyOf(p.platform) || answered[a.id]) continue;
+      out.push({ playthrough_id: p.id, entry_id: a.id, game_id: p.game_id, title: p.game_title, played_on: JSON.parse(p.meta || '{}').played_on || p.platform,
+        account_name: a.account_name, typed_minutes: p.playtime_min, reported_minutes: a.baseline_min });
+    }
+  }
+  return out;
+}
+
+/** Answer one: same (the account counts it) or not. Returns { left_over_minutes } for "same". */
+export function answerPlaythrough(db, ptId, entryId, same, { settings } = {}) {
+  const p = db.prepare('SELECT * FROM entries WHERE id = ?').get(ptId);
+  const a = db.prepare('SELECT * FROM entries WHERE id = ?').get(entryId);
+  if (!isPlaythrough(p)) throw new HttpError(404, 'Playthrough not found');
+  if (!a || a.account_id == null || a.game_id !== p.game_id) throw new HttpError(404, 'That account copy is not this game\'s');
+  const ph = JSON.parse(p.hist || '{}');
+  ph.same_play_answers = { ...(ph.same_play_answers || {}), [a.id]: same ? 'same' : 'separate' };
+  if (!same) {
+    db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(ph), p.id);
+    return { answer: 'separate', left_over_minutes: 0 };
+  }
+  const typed = p.playtime_min; const base = a.baseline_min;
+  const kept = Math.min(typed, base);
+  const m = ph.manual || {};
+  // your dates hold your hours of the account's history; the rest runs from your end to tracking
+  const ah = JSON.parse(a.hist || '{}');
+  const ts = ah.tracking_start || a.first_seen_at;
+  if (m.start && m.end && kept > 0 && m.end < ts) {
+    const rest = base - kept;
+    const restFrom = m.end + 86400000;
+    ah.manual = { ...(ah.manual || {}), stretches: restFrom < ts - 86400000 ? [[m.start, m.end, kept], ...(rest > 0 ? [[restFrom, ts, rest]] : [])] : [[m.start, m.end, base]] };
+  }
+  db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(ah), a.id);
+  ph.same_as = { entry_id: a.id, minutes: typed };
+  db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = 0, hist = ? WHERE id = ?').run(typed, JSON.stringify(ph), p.id);
+  db.prepare("DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(p.id);
+  flushRollups(db);
+  reinferMany(db, [a.id], { settings });
+  flushRollups(db);
+  return { answer: 'same', left_over_minutes: Math.max(0, typed - base) };
+}

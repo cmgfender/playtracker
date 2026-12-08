@@ -152,6 +152,7 @@ export async function dashboard(view, stale) {
     on.has('facts') ? api('/stats/facts?limit=4').catch(() => null) : null,
     api('/summary/brief').catch(() => null),
     api('/still-playing').catch(() => null),
+    api('/same-play').catch(() => null),
     on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
   ]);
   const early = lsGet(FIRSTRUN) === '1' ? null : sections();
@@ -182,7 +183,7 @@ export async function dashboard(view, stale) {
 
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
-  const [heat, upNext, dupes, hist, recap, facts, brief, still, miles] = await (early || sections());
+  const [heat, upNext, dupes, hist, recap, facts, brief, still, same, miles] = await (early || sections());
   // the first-run checklist stays on Home (on the device that saw it) until it is dismissed
   const ck = lsGet(FIRSTRUN) === '1' ? await checklistData(d.accounts, true, { dupes, hist }) : null;
   if (stale()) return;
@@ -194,6 +195,7 @@ export async function dashboard(view, stale) {
     health && health.level !== 'good' && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
     nDupes && ['/duplicates', 'dupes', nDupes === 1 ? 'A game may be counted twice' : `${nDupes} games may be counted twice`, 'Merge them or leave one out'],
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
+    same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);

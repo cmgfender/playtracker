@@ -6,6 +6,7 @@ import { toTime } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
+import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -109,6 +110,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const build = () => {
     index = new Map(); synced = new Map(); byHand = new Map();
     for (const e of db.prepare("SELECT e.id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id").iterate()) {
+      // (a playthrough you typed is never a file's or an account's copy)
+      if (e.account_id == null && e.ext_id?.startsWith('playthrough:')) continue;
       const norm = normalizeTitle(e.title);
       if (e.account_id == null && e.platform === 'manual') {
         if (!byHand.has(norm)) byHand.set(norm, []);
@@ -286,6 +289,25 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const sessions = Array.isArray(row.sessions) ? row.sessions.filter((x) => x && typeof x === 'object') : [];
       res.games++;
 
+      // a playthrough you typed (Vestigo's own export): a copy of its own again, once
+      if (row.kind === 'playthrough') {
+        let p;
+        try {
+          p = readPlaythrough(db, null, { platform: row.played_on || row.platform, first_played_at: row.history?.start, last_played_at: row.history?.end, coarse: row.history?.coarse === true, minutes: Math.round(reported || 0) }, { now });
+        } catch { res.skipped++; res.games--; continue; }
+        const gid = findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null }, { autoMerge: settings?.auto_merge_titles !== false, now });
+        const had = db.prepare("SELECT id FROM entries WHERE game_id = ? AND account_id IS NULL AND ext_id LIKE 'playthrough:%' AND platform = ? AND playtime_min = ? AND COALESCE(first_played_at, 0) = ?")
+          .get(gid, p.platform, p.minutes, p.start || 0);
+        if (!had) {
+          const id = insertPlaythrough(db, gid, p, { now, settings });
+          if (flag(row.excluded)) { st.exclude.run(id); res.excluded = (res.excluded || 0) + 1; }
+          res.entries_created++; res.playthroughs = (res.playthroughs || 0) + 1;
+          if (p.minutes) res.baseline_minutes += p.minutes;
+        } else res.unchanged++;
+        if (fillGame(gid, row)) res.details_filled++;
+        continue;
+      }
+
       // 1) one of your synced accounts already tracks this game: the platform's total stands; the
       //    file only adds evidence (dates, details) and exact past sessions in place of estimates
       const extId = acc ? `import:${acc}:${norm}` : `import:${norm}`;
@@ -441,7 +463,7 @@ const iso = (t) => (Number.isFinite(t) && t && Math.abs(t) <= 8.64e15 ? new Date
  * histories never have to be built in memory. Yields string chunks.
  */
 export function* exportChunks(db, format = 'json') {
-  const rows = db.prepare(`SELECT e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, a.name account_name,
+  const rows = db.prepare(`SELECT e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name,
       g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
@@ -463,6 +485,12 @@ export function* exportChunks(db, format = 'json') {
       : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}) }
         : null;
     return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice };
+  };
+  // a playthrough you typed: where, and its dates as you set them (an import makes it a playthrough again)
+  const playthroughOf = (r) => {
+    if (r.account_id != null || !String(r.ext_id || '').startsWith('playthrough:')) return {};
+    const m = JSON.parse(r.hist || '{}').manual || {};
+    return { kind: 'playthrough', played_on: JSON.parse(r.meta || '{}').played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
@@ -493,7 +521,7 @@ export function* exportChunks(db, format = 'json') {
     const rec = {
       title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
-      excluded: !!r.excluded, cover_url: r.cover_url, ...historyOf(r),
+      excluded: !!r.excluded, cover_url: r.cover_url, ...historyOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({
         started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end),
         minutes: s.minutes, source: s.source, note: s.note,

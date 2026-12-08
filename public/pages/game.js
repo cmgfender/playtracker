@@ -6,7 +6,7 @@ import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../chart
 import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, logSessionModal, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
-import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet } from './fix.js';
+import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet } from './fix.js';
 
 // =====================================================================
 // Game detail
@@ -488,7 +488,7 @@ const MONF = { year: 'numeric', month: 'short' };
 /** Hours assumed for a copy its platform reports no time for (services/assumed.js). */
 const isAssumed = (e) => e.account_id == null && String(e.ext_id || '').startsWith('assumed:');
 const byHandEntry = (e) => e.account_id == null && e.platform === 'manual';
-const entryName = (e) => (isAssumed(e) ? `Assumed hours · ${plat(e.platform).label}` : e.account_name || (byHandEntry(e) ? e.meta?.played_on || 'Added by hand' : plat(e.platform).label));
+const entryName = (e) => (isAssumed(e) ? `Assumed hours · ${plat(e.platform).label}` : e.account_name || (e.kind === 'playthrough' ? `Played on ${e.platform_label}` : byHandEntry(e) ? e.meta?.played_on || 'Added by hand' : plat(e.platform).label));
 const RELEASE = { main: 'The original', remake: 'The remake', remaster: 'The remaster', rerelease: 'A re-release', collection: 'A collection', spinoff: 'A spin-off' };
 const TYPICAL = { complete: 'to complete it', extra: 'with extras', main: 'for the main story' };
 
@@ -620,6 +620,14 @@ function fixPanel(g) {
       `${esc(entryName(e))}: ${fmtMin(e.same_play.platform_min)}, your file: ${fmtMin(e.same_play.imported_min)}`,
       `Counting ${fmtMin(e.playtime_min)}, the most either says, until you answer`, { warn: true }))]);
   }
+  // a playthrough you typed that an account may count too
+  if (g.same_play_questions?.length) {
+    const rows = g.same_play_questions.map((q) => row(`samept:${q.playthrough_id}:${q.entry_id}`, icon('merge'),
+      `${esc(q.played_on)}, ${fmtMin(q.typed_minutes)} · ${esc(q.account_name)}: ${fmtMin(q.reported_minutes)} from before tracking`,
+      'Both count until you say whether they are the same play', { warn: true }));
+    const at = groups.findIndex((x) => x[0] === 'Same play?');
+    if (at >= 0) groups[at][1].push(...rows); else groups.unshift(['Same play?', rows]);
+  }
   // marked Playing, not played in 3 months
   if (g.still_playing) {
     const sp = g.still_playing;
@@ -627,13 +635,11 @@ function fixPanel(g) {
   }
   // when the hours from before tracking were played
   const hist = g.entries.filter((x) => x.history && !isAssumed(x));
-  if (hist.length) {
-    groups.push(['When you played it', hist.map((e) => {
-      const h = e.history;
-      const warn = !!(h.conflicts?.length && !h.acknowledged && h.mode !== 'undated');
-      return row(`hist:${e.id}`, icon('history'), `${fmtMin(h.minutes, { short: h.minutes >= 600 })} from before tracking · ${esc(entryName(e))}`, datedLine(e), { warn });
-    })]);
-  }
+  groups.push(['When you played it', hist.map((e) => {
+    const h = e.history;
+    const warn = !!(h.conflicts?.length && !h.acknowledged && h.mode !== 'undated');
+    return row(`hist:${e.id}`, icon('history'), `${fmtMin(h.minutes, { short: h.minutes >= 600 })} ${e.kind === 'playthrough' ? '' : 'from before tracking '}· ${esc(entryName(e))}`, datedLine(e), { warn });
+  }).concat(row('addpt', icon('plus'), 'Add a time you played it', 'On another console, at release, years ago: where, when, roughly how long'))]);
   // the game itself
   groups.push(['The game itself', [
     row('name', icon('edit'), 'Name and cover', esc(g.title)),
@@ -652,6 +658,21 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   const en = g.entries.find((x) => x.id === Number(idStr));
   const hrs = (m) => fmtMin(m, { short: m >= 600 });
   if (kind === 'still') return stillPlayingSheet([g.still_playing]);
+  if (kind === 'addpt') return playthroughSheet(g);
+  if (kind === 'samept') {
+    const [, pid, eid] = what.split(':').map(Number);
+    const q = g.same_play_questions.find((x) => x.playthrough_id === pid && x.entry_id === eid);
+    const call = (same) => fixCall('/same-play', { body: { playthrough_id: pid, entry_id: eid, same } });
+    const acct = esc(q.account_name);
+    return fixSheet({
+      title: 'Same play, or two?',
+      lead: `You added <b>${fmtMin(q.typed_minutes)}</b> on ${esc(q.played_on)}. <b>${acct}</b> counts <b>${fmtMin(q.reported_minutes)}</b> from before Vestigo was tracking it, and that may be the same play. Both count until you say.`,
+      choices: [
+        { id: 'same', label: `Same play: ${acct} already counts it`, desc: `Count ${acct}’s ${fmtMin(q.reported_minutes)}. Your dates hold ${fmtMin(Math.min(q.typed_minutes, q.reported_minutes))} of them.`, cta: 'Count it once', request: call(true) },
+        { id: 'two', label: 'Two different plays', desc: `Keep counting both: ${fmtMin(q.typed_minutes)} on ${esc(q.played_on)} and ${acct}’s own hours.`, cta: 'Count both', request: call(false) },
+      ],
+    });
+  }
   if (kind === 'copy' || kind === 'assumed') {
     const many = g.entries.length > 1;
     const assumed = kind === 'assumed';

@@ -119,7 +119,8 @@ test('a game added by hand takes the hours played before, dated over the years y
   });
   assert.equal(add.status, 200);
   const e = add.data.entries[0];
-  assert.equal(e.platform, 'manual');
+  assert.equal(e.platform, 'n64', 'a playthrough on the N64: a copy of its own');
+  assert.equal(e.kind, 'playthrough');
   assert.equal(e.meta.played_on, 'Nintendo 64');
   assert.equal(e.playtime_min, 2400);
   assert.equal(add.data.minutes, 2400, 'counts in the lifetime total');
@@ -137,12 +138,13 @@ test('a game added by hand takes the hours played before, dated over the years y
   assert.equal(e2.playtime_min, 3000);
   assert.equal(e2.history.minutes, 3000);
   assert.ok(e2.history.window[0] >= at(1997, 1, 1, 0) && e2.history.window[1] <= at(1998, 1, 1, 0));
-  // a session logged since adds to it; taking the hours away leaves the session
+  // a session logged since goes to a copy of its own (never into the N64 play); taking the hours away leaves it
   await call('/sessions', { method: 'POST', body: { game_id: add.data.id, minutes: 45 } });
   const none = await call(`/entries/${e.id}/history`, { method: 'PATCH', body: { minutes: 0 } });
   assert.equal(none.status, 200);
-  assert.equal(none.data.entries[0].playtime_min, 45);
-  assert.equal(none.data.entries[0].history, null);
+  assert.equal(none.data.minutes, 45);
+  assert.equal(none.data.entries.find((x) => x.id === e.id).history, null);
+  assert.equal(none.data.entries.find((x) => x.kind === 'by_hand').playtime_min, 45);
   // a synced entry's history comes from its platform
   const { entry } = fortnite();
   assert.equal((await call(`/entries/${entry}/history`, { method: 'PATCH', body: { minutes: 10 } })).status, 400);

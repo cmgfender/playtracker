@@ -318,7 +318,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (!sent && !res.headersSent) {
         // the rest of an oversized upload is left unread: the connection cannot be reused
         if (status === 413) res.setHeader('Connection', 'close');
-        sendJson(req, res, status, { error: err.message || 'Internal error', details: err.details });
+        sendJson(req, res, status, { error: err.message || 'Internal error', details: err.details, ...(err.body || {}) });
       } else if (!res.writableEnded) res.destroy(); // a stream cut short must not look complete
     }
   };
