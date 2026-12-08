@@ -123,3 +123,58 @@ describe('assumed hours in a library', () => {
     assert.equal((await h.get('/stats/lifetime')).total_minutes, 300);
   });
 });
+
+// Xbox keeps one title per build, and its count of time can sit on another build of the same
+// console generation than its achievements: MGS V on Charles's server had 27 unlocks on the Xbox
+// One title (no time) and 71 h on the PC ("Win32") title - the 71 h TrueAchievements shows for the
+// Xbox One game. An estimate beside it counted that play twice (59 h more). A 360 build beside a
+// modern one with time is another play (a 360 game played again on a One), and keeps its estimate.
+describe('assumed hours beside another build of the same game', () => {
+  let h; let play; const entry = {};
+  before(async () => {
+    guardNetwork();
+    clock.install(NOW);
+    h = await startApp();
+    const { db } = h;
+    const acc = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('xbox', 'Xbox', 0, 0)").run().lastInsertRowid);
+    const game = db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)');
+    const ins = db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, last_played_at, meta) VALUES (?, ?, 'xbox', ?, ?, ?, ?, ?, ?)");
+    const ach = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0)');
+    const meta = db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, ttb_main, ttb_extra, ttb_complete, fetched_at) VALUES (?, ?, 'title', ?, ?, ?, ?, ?, 1)");
+    const seen = local(2026, 1, 1);
+    play = (e, minutes) => db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', ?, ?, ?, ?)").run(e, minutes, NOW - minutes * 60000, NOW, NOW);
+    const g = (title) => { const id = Number(game.run(title, title.toLowerCase(), seen, seen).lastInsertRowid); meta.run(id, id, title, Date.UTC(2015, 8, 1), 2800, 5000, 9000); return id; };
+    const build = (key, gid, devices, minutes, unlocked, total, last) => {
+      const e = Number(ins.run(acc, gid, key, key, minutes, seen, last, JSON.stringify({ devices })).lastInsertRowid);
+      for (let i = 0; i < total; i++) ach.run(e, `a${i}`, `A${i}`, i < unlocked ? 1 : 0, i < unlocked ? local(2015, 9, 1 + (i % 28), 21) : null);
+      if (minutes) play(e, minutes);
+      entry[key] = e;
+    };
+    const mgs = g('Metal Gear Solid V: The Phantom Pain');
+    build('mgs-one', mgs, ['XboxOne', 'XboxSeries'], 0, 27, 46, local(2018, 5, 18));
+    build('mgs-pc', mgs, ['Win32'], 4264, 0, 0, local(2025, 10, 30));
+    const re = g('Resident Evil 5');
+    build('re-360', re, ['Xbox360', 'XboxOne', 'XboxSeries'], 0, 12, 50, local(2012, 3, 1));
+    build('re-one', re, ['XboxOne', 'XboxSeries'], 1200, 31, 50, local(2016, 7, 1));
+    await h.put('/settings', { assumed_hours: true });
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+  const sources = () => h.db.prepare("SELECT ext_id FROM entries WHERE account_id IS NULL AND ext_id LIKE 'assumed:%' ORDER BY ext_id").all().map((r) => r.ext_id);
+
+  test('no estimate where another build of the same generation already counts time; a 360 build beside a One build keeps its own', () => {
+    assert.deepEqual(sources(), [`assumed:${entry['re-360']}`]);
+    assertInvariants(h);
+  });
+
+  test('an estimate made before goes once the other build reports time (the repair on the next sync)', () => {
+    h.db.prepare('DELETE FROM sessions WHERE entry_id = ?').run(entry['mgs-pc']);
+    h.db.prepare('UPDATE entries SET playtime_min = 0 WHERE id = ?').run(entry['mgs-pc']);
+    h.inst.app.sync.assume();
+    assert.deepEqual(sources(), [`assumed:${entry['mgs-one']}`, `assumed:${entry['re-360']}`]);
+    h.db.prepare('UPDATE entries SET playtime_min = 4264 WHERE id = ?').run(entry['mgs-pc']);
+    play(entry['mgs-pc'], 4264);
+    h.inst.app.sync.assume();
+    assert.deepEqual(sources(), [`assumed:${entry['re-360']}`]);
+    assertInvariants(h);
+  });
+});
