@@ -1614,8 +1614,19 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 .fx-sheet .mb { display: flex; flex-direction: column; gap: 14px; }
 .fx-lead { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
 .fx-lead b { color: var(--text); }
+.ptb-row .input { min-width: 0; width: 100%; }
+.ptb-row { display: grid; grid-template-columns: minmax(140px, 3fr) minmax(110px, 2fr) 90px 90px minmax(110px, 1.4fr) auto; gap: 6px; align-items: center; }
+@media (max-width: 720px) {
+  .ptb-row { grid-template-columns: repeat(3, minmax(0, 1fr)) 36px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .ptb-row [name=title] { grid-column: 1 / 4; }
+  .ptb-row [data-ptb-del] { grid-column: 4; grid-row: 1; }
+  .ptb-row [name=status] { grid-column: 1 / 4; }
+}
 .fx-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .fx-li { display: flex; align-items: center; gap: 10px; }
+.fx-li .cover { width: 28px; height: 38px; flex: none; }
+.fx-li .cover .full { display: none; }
+.fx-li .cover .ini { font-size: 10px; }
 .fx-lead .dot { margin-right: 6px; }
 .fx-choices { display: flex; flex-direction: column; gap: 8px; }
 .fx-choice { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 56px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg2); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .12s, background .12s, transform .1s; }

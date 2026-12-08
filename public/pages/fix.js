@@ -150,12 +150,15 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         if (!sel) return;
         if (sel.open) { out.innerHTML = `<p class="fx-note">${sel.openNote || 'Next, you pick the dates. You see the change there before saving it.'}</p>`; return; }
         if (!ready) { out.innerHTML = `<p class="fx-note">${sel.waiting || 'One more step above.'}</p>`; return; }
+        // (the sheet keeps its height while the preview is worked out: the button never jumps)
+        out.style.minHeight = `${out.offsetHeight}px`;
         out.innerHTML = '<p class="fx-note pulse">Working it out…</p>';
         try {
           const p = await sel.request(true, el);
           if (my !== seq || !el.isConnected) return;
           out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${effectHtml(p.effect, p.kind)}`;
-        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; }
+          out.style.minHeight = '';
+        } catch (e) { if (my === seq && el.isConnected) { out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; out.style.minHeight = ''; } }
       };
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-choice]');
@@ -207,6 +210,72 @@ export function stillPlayingSheet(items, { onDone = rerender } = {}) {
       { id: 'beaten', label: 'Finished', desc: `Mark ${them} Finished.`, cta: 'Mark finished', request: call('beaten') },
       { id: 'playing', label: 'Still playing', desc: 'Keep Playing. Vestigo asks again only after 3 more months without play.', cta: 'Keep playing', request: call('playing') },
     ],
+    onDone,
+  });
+}
+
+/** The fields of one playthrough: where, when, how long. Read back with readPlaythroughForm. */
+let platformsP = null;
+export const playedOnList = () => (platformsP ||= api('/playthroughs/platforms').then((r) => r.items).catch(() => []));
+export function playthroughFields(id, { release = null } = {}) {
+  const yr = new Date().getFullYear();
+  return `<div class="play-form stack" data-pt="${id}">
+    <div class="grid grid-2">
+      <div class="field"><label for="${id}-on">Played on</label><input class="input" id="${id}-on" name="on" list="${id}-plats" placeholder="PlayStation 2, Game Boy, PC…" autocomplete="off"><datalist id="${id}-plats"></datalist></div>
+      <div class="field"><label for="${id}-h">Hours, roughly <span class="dim">(optional)</span></label><input class="input" id="${id}-h" name="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" placeholder="None: played, no hours"></div>
+    </div>
+    <div class="field"><label for="${id}-when">When</label><select class="input" id="${id}-when" name="when">
+      <option value="months">From a month to a month</option><option value="year">During one year</option>${release ? `<option value="release">At release (${new Date(release).getFullYear()}, the first 3 months)</option>` : ''}<option value="none">I don’t remember</option></select></div>
+    <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" max="${yr}-12"></div>
+      <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" max="${yr}-12"></div></div>
+    <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
+    <label class="row small" style="gap:8px"><input type="checkbox" name="separate"> Another play, not in any account’s hours (a second copy, another console)</label>
+  </div>`;
+}
+export function mountPlaythroughFields(el, id, refresh) {
+  const f = el.querySelector(`[data-pt="${id}"]`);
+  playedOnList().then((items) => { const dl = el.querySelector(`#${id}-plats`); if (dl) dl.innerHTML = items.map((x) => `<option value="${esc(x.label)}">`).join(''); });
+  const sync = () => { const w = f.querySelector('[name=when]').value; f.querySelectorAll('[data-when]').forEach((x) => { x.hidden = x.dataset.when !== w; }); };
+  // (typing is previewed as you go; a blur's change would preview again and move the button under the pointer)
+  f.addEventListener('change', (e) => { sync(); if (e.target.matches('select, [type=checkbox]')) refresh?.(); });
+  let t; f.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => refresh?.(), 350); });
+  sync();
+}
+export function readPlaythroughForm(el, id) {
+  const f = el.querySelector(`[data-pt="${id}"]`);
+  const v = (n) => f.querySelector(`[name=${n}]`).value.trim();
+  const body = { platform: v('on') || 'other', separate: f.querySelector('[name=separate]').checked };
+  const hrs = Number(v('hours'));
+  if (v('hours') && Number.isFinite(hrs) && hrs > 0) body.minutes = Math.round(hrs * 60);
+  const w = v('when');
+  if (w === 'release') body.at_release = true;
+  else if (w === 'year' && v('year')) body.year = Number(v('year'));
+  else if (w === 'months') {
+    const [a, b] = [v('from'), v('to') || v('from')];
+    if (a) {
+      const [ya, ma] = a.split('-').map(Number); const [yb, mb] = b.split('-').map(Number);
+      body.first_played_at = new Date(ya, ma - 1, 1, 12).toISOString();
+      body.last_played_at = new Date(Math.min(Date.now(), new Date(yb, mb, 0, 20).getTime())).toISOString();
+      body.coarse = true;
+    }
+  }
+  return body;
+}
+
+/** Add a time you played this game: one sheet, its preview, Undo. Refused with the reason when an account here may already count it. */
+export function playthroughSheet(g, { onDone = rerender } = {}) {
+  const id = 'play';
+  return fixSheet({
+    title: `Add a time you played ${esc(g.title)}`,
+    lead: 'Where, when and roughly how long. It counts as a play of its own: its hours add to the game, on the dates you give.',
+    choices: [{
+      id: 'add', label: 'Add it', cta: 'Add this play',
+      input: playthroughFields(id, { release: g.meta?.release_date || null }),
+      ready: (el) => !!el.querySelector(`#${id}-on`)?.value.trim(),
+      waiting: 'Say where you played it.',
+      mount: (el, show) => mountPlaythroughFields(el, id, show),
+      request: (dry, el) => fixCall(`/games/${g.id}/playthroughs`, { body: readPlaythroughForm(el, id) })(dry),
+    }],
     onDone,
   });
 }
