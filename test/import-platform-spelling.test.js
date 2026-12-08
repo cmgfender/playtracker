@@ -74,3 +74,28 @@ test('a row you set not to count, after a counted row of its family, stays apart
     assert.deepEqual([r.copies, r.total], [2, 3720], JSON.stringify(rows.map((x) => x.platform)));
   }
 });
+
+test("Vestigo's own export: a Steam row and a PC row are two copies the library counted apart, and a restore keeps both", async () => {
+  const { exportChunks } = await import('../src/services/importer.js');
+  const db = openDb(':memory:');
+  const settings = new Settings(db).all();
+  importRows(db, [{ title: 'Outer Wilds', platform: 'steam', playtime_minutes: 7491 }], { settings });
+  // a second copy on PC the library counts apart (a merged game's, or "Same play?" answered separate)
+  importRows(db, [{ title: 'Portal 2', platform: 'pc', playtime_minutes: 13500 }], { settings });
+  const [keep, gone] = db.prepare('SELECT id, game_id FROM entries ORDER BY id').all();
+  db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(keep.game_id, gone.id);
+  db.prepare('DELETE FROM games WHERE id NOT IN (SELECT game_id FROM entries)').run();
+  const before = lifetime(db).total_minutes;
+  assert.equal(before, 7491 + 13500);
+  let json = '';
+  for (const chunk of exportChunks(db, 'json')) json += chunk;
+  const file = JSON.parse(json);
+  assert.deepEqual(file.games.map((g) => g.platform).sort(), ['pc', 'steam']);
+  const fresh = openDb(':memory:');
+  importRows(fresh, file.games, { settings: new Settings(fresh).all(), ownExport: true });
+  assert.equal(lifetime(fresh).total_minutes, before, 'the restore counts what the library counted');
+  assert.equal(fresh.prepare('SELECT COUNT(*) n FROM entries').get().n, 2);
+  // the same rows in any other file are one play, counted once (the rule above)
+  const other = load(file.games.map(({ title, platform, playtime_minutes }) => ({ title, platform, playtime_minutes })));
+  assert.deepEqual([other.copies, other.total], [1, 13500]);
+});

@@ -111,13 +111,23 @@ function eraCompare(l) {
   if (!c || c.eras.length < 2) return '';
   const max = Math.max(...c.eras.map((e) => e.weekly), c.career.weekly, 0.1);
   const bar = (w) => `<span class="lg-bar"><i style="width:${Math.max(2, Math.round((w / max) * 100))}%"></i></span>`;
-  const when = (e) => `${e.from.slice(0, 4)}–${e.to ? e.to.slice(0, 4) : 'now'}`;
+  const when = (e) => (e.to && e.to.slice(0, 4) === e.from.slice(0, 4) ? e.from.slice(0, 4) : `${e.from.slice(0, 4)}–${e.to ? e.to.slice(0, 4) : 'now'}`);
   return `<div class="card" style="margin-top:16px" id="lg-compare"><div class="card-h"><h2>Your eras, side by side</h2><span class="tiny muted">hours a week sets a long era against a short one</span></div>
-    <div class="scroll-x"><table class="tbl lg-cmp"><thead><tr><th>Era</th><th>Hours a week</th><th class="num">Played</th><th class="num">Games</th><th class="num">New to you</th><th class="num">Achievements</th><th>Most played</th></tr></thead><tbody>
+    <div class="scroll-x lg-cmp-wrap"><table class="tbl lg-cmp"><thead><tr><th>Era</th><th>Hours a week</th><th class="num">Played</th><th class="num">Games</th><th class="num">New to you</th><th class="num">Achievements</th><th>Most played</th></tr></thead><tbody>
     ${c.eras.map((e) => `<tr class="${e.id === l.id ? 'here' : ''}"><td>${e.id === l.id ? `<b>${esc(e.name)}</b>` : `<a href="/legend/era/${e.id}" data-link class="link">${esc(e.name)}</a>`}<div class="tiny muted">${when(e)}</div></td>
       <td><div class="lg-wk"><b>${e.weekly.toLocaleString(undefined, { maximumFractionDigits: 1 })}</b>${bar(e.weekly)}</div></td><td class="num">${e.minutes ? hours(e.minutes) : '—'}</td><td class="num">${e.games.toLocaleString()}</td><td class="num">${e.fresh.toLocaleString()}</td><td class="num">${e.achievements.toLocaleString()}</td><td class="muted">${esc(e.top || '—')}</td></tr>`).join('')}
     <tr class="all"><td class="muted">The whole record</td><td><div class="lg-wk"><b>${c.career.weekly.toLocaleString(undefined, { maximumFractionDigits: 1 })}</b>${bar(c.career.weekly)}</div></td><td class="num">${hours(c.career.minutes)}</td><td colspan="4"></td></tr>
-    </tbody></table></div></div>`;
+    </tbody></table></div>
+    <div class="lg-cmp-list">${c.eras.map((e) => {
+      const facts = [e.minutes ? `${hours(e.minutes)} played` : '', `${e.games.toLocaleString()} ${e.games === 1 ? 'game' : 'games'}`, e.fresh ? `${e.fresh.toLocaleString()} new to you` : '', e.achievements ? `${e.achievements.toLocaleString()} achievements` : ''].filter(Boolean).join(' · ');
+      const inner = `<div class="lg-ce-h"><span class="lg-ce-name">${esc(e.name)}</span><span class="tiny muted">${when(e)}</span></div>
+        <div class="lg-wk"><b>${e.weekly.toLocaleString(undefined, { maximumFractionDigits: 1 })}</b><span class="tiny muted lg-ce-unit">h a week</span>${bar(e.weekly)}</div>
+        <div class="tiny muted">${facts}</div>${e.top ? `<div class="tiny muted ellipsis">Most played: ${esc(e.top)}</div>` : ''}`;
+      return e.id === l.id ? `<div class="lg-ce here">${inner}</div>` : `<a class="lg-ce" href="/legend/era/${e.id}" data-link>${inner}</a>`;
+    }).join('')}
+      <div class="lg-ce all"><div class="lg-ce-h"><span class="lg-ce-name muted">The whole record</span><span class="tiny muted">${hours(c.career.minutes)}</span></div>
+        <div class="lg-wk"><b>${c.career.weekly.toLocaleString(undefined, { maximumFractionDigits: 1 })}</b><span class="tiny muted lg-ce-unit">h a week</span>${bar(c.career.weekly)}</div></div>
+    </div></div>`;
 }
 
 /** Hours by year (or by month, for a short era): estimated history hatched, the game that led in the tip. */

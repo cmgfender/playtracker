@@ -13,7 +13,7 @@
 // session lengths or day totals. Excluded entries never count.
 
 import { HttpError, fmtMinutes } from '../util.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks } from './stats.js';
+import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -775,8 +775,7 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
     for (const row of db.prepare(`SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`).all(...fh.args)) hours[row.hour] = row.m;
     return {
       p, all, inRange, weekday, hours,
-      streak: computeStreaks(inRange, now),
-      current: computeStreaks(all, now).current,
+      ...(() => { const h = streakDays(db, { gameId: gameId || undefined, platform: platform || undefined }); return { streak: computeStreaks(new Map([...h].filter(([d]) => d >= p.fromDay && d <= p.toDay)), now), current: computeStreaks(h, now).current }; })(),
       tracked: [...inRange.values()].reduce((a, b) => a + b, 0),
       longest_session: longestSession(db, p, { gameId, platform }),
       biggest_day: day && { day: day[0], minutes: r(day[1]) },

@@ -13,7 +13,7 @@
 // Each fact comes from a fixed template with the numbers behind it, and carries a score: the most
 // notable come first. Tracked play only: estimated history has no days of its own.
 
-import { memo, filter, dayKey, parseDay, dailyTotals, computeStreaks } from './stats.js';
+import { memo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays } from './stats.js';
 import { recordBasics } from './insights.js';
 import { backlogReality, spanText } from './forecast.js';
 import { fmtMinutes } from '../util.js';
@@ -190,8 +190,9 @@ function ranking(db, { now, today, weekStartsOn }) {
         if (weeks >= BIG_WEEK_MIN) add('big_week', 62 + Math.min(14, weeks / 4), `${fmtMinutes(thisWeek)} in the last seven days: your biggest week ${bigger < 0 ? 'yet' : `in ${stretch(weeks * 7)}`}.`, fmtMinutes(thisWeek), { minutes: Math.round(thisWeek), weeks, record: bigger < 0 });
       }
     }
-    const streak = computeStreaks(all, now);
-    const playedToday = (all.get(today) || 0) >= 1;
+    const habit = streakDays(db);
+    const streak = computeStreaks(habit, now);
+    const playedToday = (habit.get(today) || 0) >= 1;
     if (streak.current >= 3) {
       // said when it happens: a record equalled or beaten, a record a day or two away, a round number reached today
       const record = streak.current >= streak.longest && streak.longest >= 7;

@@ -382,7 +382,14 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .sess .sub { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
   .sess .sub > * { flex: none; }
   .sess .sub .when, .sess .sub .note { display: none; }
-  .sess .sub .when-c { display: inline; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+  /* the time is what the row is for: it keeps its room, and a badge gives way (shrinks to its end) */
+  .sess .sub .when-c { display: inline; flex: none; }
+  .sess .sub .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .sess .sub .badge.good { flex: none; }
+  /* a game's sessions have no title line: the day and time get line 1 whole, the badges wrap under it */
+  .list.dated > .sess .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
+  .list.dated > .sess .sub .badge { flex: none; }
+  .list.dated > .sess .sub .when-c { flex: 0 1 auto; min-width: 0; white-space: normal; }
   /* the "~" in front of the time already says it is spread over a sync window: the time keeps the room */
   .sess .sub .badge[title^="Exact time unknown"] { display: none; }
 }
@@ -1267,6 +1274,18 @@ a.mrow.mlink:hover .ml, a.mrow.mlink:focus-visible .ml { color: var(--accent-ink
 .lg-cmp .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lg-cmp tr.here td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .lg-cmp tr.all td { border-bottom: 0; }
+/* the eras on a phone: one block each, the name never squeezed by six columns */
+.lg-cmp-list { display: none; }
+.lg-ce { display: block; padding: 12px 2px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; min-width: 0; }
+.lg-ce:last-child { border-bottom: 0; }
+.lg-ce.here { background: color-mix(in srgb, var(--accent) 9%, transparent); border-radius: 10px; padding-inline: 10px; }
+.lg-ce-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.lg-ce-name { font-weight: 700; overflow-wrap: anywhere; }
+a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+.lg-ce .lg-wk { min-width: 0; margin-bottom: 4px; gap: 6px; }
+.lg-ce .lg-wk b { min-width: 0; }
+.lg-ce-unit { white-space: nowrap; }
+@media (max-width: 600px) { .lg-cmp-wrap { display: none; } .lg-cmp-list { display: block; } }
 .lg-wk { display: flex; align-items: center; gap: 8px; min-width: 130px; }
 .lg-wk b { min-width: 34px; font-variant-numeric: tabular-nums; }
 .lg-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--panel2); overflow: hidden; }
