@@ -181,20 +181,23 @@ export function dailyTotals(db, { gameId, platform } = {}) {
  */
 export function streakDays(db, { gameId, platform } = {}) {
   return memo(db, `streakdays:${gameId}:${platform}`, () => {
-    const where = ["s.kind = 'play'", 's.minutes > 0', 'e.excluded = 0', "(s.basis IS NULL OR s.basis != 'gap')"];
-    const args = [];
-    if (gameId != null) { where.push('e.game_id = ?'); args.push(gameId); }
-    if (platform) { where.push('e.platform = ?'); args.push(platform); }
-    const out = new Map();
-    const add = (k, m) => out.set(k, (out.get(k) || 0) + m);
-    for (const s of db.prepare(`SELECT s.minutes, s.started_at, s.ended_at, s.window_start, s.window_end, s.created_at FROM sessions s
-        JOIN entries e ON e.id = s.entry_id WHERE ${where.join(' AND ')}`).iterate(...args)) {
-      const parts = spreadByDay(s);
-      if (s.started_at && s.ended_at) { for (const [k, m] of parts) add(k, m); continue; }
-      let top = parts[0];
-      for (const x of parts) if (x[1] > top[1]) top = x;
-      if (top) add(top[0], s.minutes);
+    // the tracked days (indexed, already spread), then only the few sittings without real times
+    // re-placed: a gap's spread taken off, a window's minutes moved onto its largest day
+    const out = new Map(dailyTotals(db, { gameId, platform }));
+    const f = filter('p', { gameId, platform, estimates: 'exclude' });
+    const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.basis = 'gap' gap
+      ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p ON p.session_id = s.id')}
+        -- (+kind: a scan of the table beats the kind index, which would look up every play row)
+        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`).all(...f.args);
+    const top = new Map(); // window sitting -> [day, its share there, all its minutes]
+    for (const r of rows) {
+      out.set(r.day, (out.get(r.day) || 0) - r.minutes);
+      if (r.gap) continue;
+      const t = top.get(r.sid);
+      if (!t || r.minutes > t[1]) top.set(r.sid, [r.day, r.minutes, r.total]);
     }
+    for (const [day, , total] of top.values()) out.set(day, (out.get(day) || 0) + total);
+    for (const [d, m] of out) if (m < 1e-6) out.delete(d);
     return out;
   });
 }
