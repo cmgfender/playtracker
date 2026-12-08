@@ -57,10 +57,20 @@ export const steam = {
   id: 'steam',
   label: 'Steam',
   fields: [
-    { key: 'api_key', label: 'Steam Web API key', type: 'password', required: true, help: 'Get one at https://steamcommunity.com/dev/apikey' },
-    { key: 'steam_id', label: 'SteamID64, vanity name or profile URL', type: 'text', required: true, help: 'Profile → Edit Profile → Privacy: "My profile" and "Game details" must be Public.' },
+    { key: 'api_key', label: 'Steam Web API key', type: 'password', required: true,
+      steps: [
+        'Open https://steamcommunity.com/dev/apikey and sign in to Steam.',
+        'For the domain name, type anything (for example vestigo), agree, and choose Register.',
+        'Copy the key it shows and paste it here.',
+      ],
+      help: 'Steam only gives keys to accounts that have spent at least $5 in the Steam store.' },
+    { key: 'steam_id', label: 'Your Steam profile (link, custom name or SteamID64)', type: 'text', required: true, placeholder: 'https://steamcommunity.com/id/yourname',
+      help: 'Paste your profile link (in Steam: your name › Profile, then copy the address), your custom name, or your SteamID64. In Edit Profile › Privacy Settings, "My profile" and "Game details" must be Public.' },
     { key: 'presence', label: 'Live presence tracking', type: 'select', options: ['on', 'off'], required: false, help: 'Polls "currently playing" every 2 minutes for exact session start/end times (720 calls/day of your 100k).' },
   ],
+  need: 'A free Steam Web API key and a public profile',
+  minutes: 2,
+  about: 'Every game you own and how long you played it, what you are playing right now, and your achievements.',
   notes: 'Lifetime + last-2-weeks minutes per game, last played time, per-device minutes (Windows/Mac/Linux/Steam Deck), live "currently playing", and your achievements (names, icons, rarity and unlock times, which also date your history).',
   profile: {
     history: {

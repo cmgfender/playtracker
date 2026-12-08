@@ -60,11 +60,27 @@ async function checklistData(accounts, hasData, pre = {}) {
     'dupes' in pre ? pre.dupes : hasData ? api('/duplicates?summary=true').catch(() => null) : null,
     'hist' in pre ? pre.hist : hasData ? api('/history/summary').catch(() => null) : null,
   ]);
-  return { accounts, hasData, syncs, dupes, hist };
+  return { accounts, hasData, syncs, dupes, hist, platNames: pre.platNames || knownPlatNames };
+}
+
+let knownPlatNames = []; // the platforms this server or iPhone can read, kept for the checklist's live updates
+
+/** "Steam, Xbox, PlayStation or Nintendo" */
+const platList = (names, last = 'or') => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${last} ${names.at(-1)}` : names[0] || '');
+
+/** First run: what Vestigo does, in three steps, with a worked example of the third. */
+function howItWorks(platNames) {
+  const step = (n, title, text) => `<li><span class="hiw-n" aria-hidden="true">${n}</span><div><b>${title}</b><div class="small muted">${text}</div></div></li>`;
+  return `<section class="hiw" aria-labelledby="hiw-h"><h2 id="hiw-h" class="hiw-h">How Vestigo works</h2><ol>
+    ${step(1, 'Connect your accounts', `${esc(platList(platNames, 'and') || 'Your platforms')}. Vestigo only reads your own play.`)}
+    ${step(2, 'Your history comes in', 'Every game and every hour you’ve played so far, dated as closely as each platform allows.')}
+    ${step(3, 'New play becomes sessions', `Platforms only keep a running total. When it grows, Vestigo records the difference as a session.
+      <span class="hiw-ex"><span>Hades</span><span>41h 20m</span>${icon('arrowR', 'ic-inline')}<span>43h 00m</span><span class="hiw-eq">= 1h 40m session</span></span>`)}
+  </ol></section>`;
 }
 
 /** The steps, each done or not from the data: connect, first import (per account, live), duplicates, history dating, a password. */
-function checklist({ accounts, hasData, syncs, dupes, hist }, { first = false } = {}) {
+function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { first = false } = {}) {
   const connected = accounts.length > 0;
   const status = (a) => {
     const s = syncs.find((x) => x.account_id === a.id);
@@ -80,7 +96,7 @@ function checklist({ accounts, hasData, syncs, dupes, hist }, { first = false } 
   const pctSolid = histMin ? Math.round((solid / histMin) * 100) : 100;
   const steps = [
     { title: 'Connect an account', done: connected,
-      text: connected ? esc(accounts.map((a) => a.name).join(', ')) : 'Steam, Xbox or PlayStation, or a custom account you push totals to.',
+      text: connected ? esc(accounts.map((a) => a.name).join(', ')) : `${esc(platList(platNames) || 'Your game platforms')}. Each takes a minute or two, and Connect shows you how.`,
       act: `<button class="btn sm primary" data-ck="connect">${icon('plus')}Connect an account</button>` },
     { title: 'First import', done: connected && hasData,
       text: connected ? `<ul class="ck-acc">${accounts.map((a) => { const [cls, t] = status(a); return `<li class="${cls}">${platDot(a.platform)}<b>${esc(a.name)}</b><span>${esc(t)}</span></li>`; }).join('')}</ul>` : 'Your library and lifetime hours arrive with the first sync, dated as history.' },
@@ -164,14 +180,18 @@ export async function dashboard(view, stale) {
 
   if (!hasData) {
     lsSet(FIRSTRUN, lsGet(FIRSTRUN) === 'done' ? 'done' : '1');
-    const ck = await checklistData(d.accounts, false);
+    const plats = await api('/platforms').catch(() => []);
+    const platNames = plats.filter((p) => !p.push).map((p) => p.label);
+    knownPlatNames = platNames;
+    const ck = await checklistData(d.accounts, false, { platNames });
     if (stale()) return;
     view.innerHTML = `<div class="page-h"><div><h1>${greeting}</h1><p>Let’s get your play history in.</p></div></div>
       <div class="card onboard fade-in">
         <div class="onboard-head"><div class="brand brand-stack"><span class="brand-mark">${MARK}</span><h2 class="brand-word">Welcome to Vestigo</h2></div>${tagline()}</div>
-        <p class="muted" style="margin:16px auto 0;max-width:720px;text-align:center">Platforms only report lifetime totals. Vestigo snapshots them on a schedule and turns each difference into a session — and dates the hours you played before, so your charts don’t open with a 500-hour spike.</p>
+        ${howItWorks(platNames)}
         <div id="checklist">${checklist(ck, { first: true })}</div>
-        <div class="row wrap" style="margin-top:18px;justify-content:center">
+        <p class="small muted" style="margin:18px 0 0;text-align:center">Played somewhere Vestigo can’t read, like Epic, GOG or an emulator? Bring it in from a file, or log it yourself.</p>
+        <div class="row wrap" style="margin-top:10px;justify-content:center">
           <a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>
           <button class="btn" id="dash-log">${icon('clock')}Log a session</button>
         </div>

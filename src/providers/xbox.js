@@ -212,11 +212,20 @@ export const xbox = {
   // how many titles titleHistory lists at most (tests lower it)
   titleHistoryCap: TITLE_HISTORY_CAP,
   fields: [
-    { key: 'api_key', label: 'OpenXBL API key', type: 'password', required: true, help: 'Sign in with your Microsoft account at https://xbl.io and create an API key.' },
+    { key: 'api_key', label: 'OpenXBL API key', type: 'password', required: true,
+      steps: [
+        'Open https://xbl.io and sign in with the Microsoft account you use on Xbox.',
+        'On your OpenXBL profile page, create an API key (the free plan is enough).',
+        'Copy the key and paste it here.',
+      ],
+      help: 'OpenXBL is a free service that reads Xbox Live for apps like Vestigo. Microsoft has no public API for your playtime.' },
     { key: 'hourly_limit', label: 'OpenXBL requests per hour', type: 'number', required: false, placeholder: '150', help: 'Your plan\'s hourly limit (free = 150). Vestigo budgets syncs, presence and enrichment to stay under it.' },
     { key: 'presence', label: 'Live presence tracking', type: 'select', options: ['on', 'off'], required: false, help: 'Polls presence every 5 minutes (12 requests/hour).' },
     { key: 'include_apps', label: 'Track apps', type: 'select', options: ['off', 'on'], required: false, help: 'Title history also lists apps (Netflix, YouTube, …). Off = games only.' },
   ],
+  need: 'A free OpenXBL key, made by signing in with Microsoft',
+  minutes: 2,
+  about: 'Your Xbox console and PC games, how long you played each, what you are playing right now, and your achievements.',
   notes: 'Per-title MinutesPlayed and last played time (console + PC/Game Pass), live presence, and your achievements (gamerscore, rarity and unlock times, which also date your history). Budgeted to the OpenXBL hourly limit.',
   profile: {
     history: {

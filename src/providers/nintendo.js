@@ -169,6 +169,9 @@ export const nintendo = {
       help: `Clicking "Select this account" does nothing in Chrome, and Safari says the address is invalid: the link opens Nintendo's phone app, which a browser cannot do. That is expected. The link you copy starts with ${REDIRECT} and works once.` },
     { key: 'session_token', label: 'Session token', type: 'password', required: false, help: 'Instead of a sign-in link: a Nintendo Account session token for the Nintendo Store app (My Nintendo), from another tool. One for the Nintendo Switch Online app does not work here.' },
   ],
+  need: 'Your Nintendo Account sign-in',
+  minutes: 1,
+  about: 'Your Nintendo Switch play history: time per game, first and last played, and the last week day by day.',
   notes: 'Your Nintendo Switch play history, as the Nintendo Store app shows it under Play Activity: total play time, first and last played per title, and the last 7 days day by day. One sign-in, kept for about two years.',
   profile: {
     history: {

@@ -110,9 +110,18 @@ export const psn = {
   id: 'psn',
   label: 'PlayStation',
   fields: [
-    { key: 'npsso', label: 'NPSSO token', type: 'password', required: true, help: 'Sign in at playstation.com, then open https://ca.account.sony.com/api/v1/ssocookie and copy the "npsso" value. It is exchanged for a refresh token (valid ~2 months).' },
+    { key: 'npsso', label: 'NPSSO token', type: 'password', required: true,
+      steps: [
+        'Sign in at https://www.playstation.com with your PlayStation account.',
+        'In the same browser, open https://ca.account.sony.com/api/v1/ssocookie',
+        'It shows {"npsso":"…"}: copy the 64 letters and numbers between the quotes after npsso and paste them here.',
+      ],
+      help: 'The token signs Vestigo in to read your own play. It is swapped for a sign-in that lasts about two months. When that runs out, the account shows a sign-in problem and you paste a fresh token the same way.' },
     { key: 'presence', label: 'Live presence tracking', type: 'select', options: ['on', 'off'], required: false, help: 'Polls your online status every 3 minutes for exact session times.' },
   ],
+  need: 'A sign-in token, copied from playstation.com',
+  minutes: 1,
+  about: 'Your PS4 and PS5 games with when you first and last played them, what you are playing right now, and your trophies.',
   notes: 'The richest data of any platform: total play duration, first AND last played time and launch count per PS4/PS5 title - pre-tracking history is dated with high confidence. Live presence pins sessions to exact times. Your trophies (grade, rarity, earned times) are kept too.',
   profile: {
     history: {
