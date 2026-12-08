@@ -536,8 +536,27 @@ export function openDb(file) {
   return db;
 }
 
+/**
+ * A library a newer Vestigo has upgraded (a container rolled back to an older image, an old copy of
+ * the app opening a newer iCloud library). This build does not know what the newer schema means:
+ * writing to it can damage data the newer version keeps. Refused, unless VESTIGO_ALLOW_NEWER_DB=1.
+ */
+export class NewerDatabaseError extends Error {
+  constructor(found, known) {
+    super(`This library was upgraded by a newer Vestigo (database schema ${found}; this version knows up to ${known}). Update Vestigo, or restore the copy saved before that upgrade (backups/vestigo-before-v${found}-*.db or earlier). To open it anyway, set VESTIGO_ALLOW_NEWER_DB=1.`);
+    this.name = 'NewerDatabaseError';
+    this.found = found;
+    this.known = known;
+  }
+}
+
 function migrate(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
+  const allow = /^(1|true|yes)$/i.test(process.env.VESTIGO_ALLOW_NEWER_DB || process.env.PLAYTRACKER_ALLOW_NEWER_DB || '');
+  if (version > MIGRATIONS.length && !allow) {
+    db.close();
+    throw new NewerDatabaseError(version, MIGRATIONS.length);
+  }
   for (let v = version; v < MIGRATIONS.length; v++) {
     db.exec('BEGIN');
     try {

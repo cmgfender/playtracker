@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { clock, local, startApp, guardNetwork, restoreNetwork, totalsMismatch, rollupMismatch, DAY, HOUR, MIN } from './suite/helpers/sessions-stats-harness.js';
+import { violations } from './helpers/tv-contract.js';
 
 const SEEDS = process.env.FUZZ_SEED ? [Number(process.env.FUZZ_SEED)] : [1, 2, 3, 4, 5, 6];
 const STEPS = Number(process.env.FUZZ_STEPS || 140);
@@ -228,6 +229,8 @@ for (const seed of SEEDS) {
         const leg = (await call('GET', '/legends')).body;
         // (a game on the wish list that was played is part of the career; one never played has no minutes to count)
         assert.equal(leg.career.minutes, sum, `the career is the lifetime; ${where}`);
+        // what the Apple TV decodes: one field it cannot read fails its whole showcase
+        assert.deepEqual(violations((await call('GET', '/showcase')).body), [], `the TV can read /showcase; ${where}`);
         for (const path of ['/summary', '/stats/milestones', '/franchises', '/stats/library', '/stats/findings?range=all', '/duplicates', '/history/review?limit=20', '/suggest', '/stats/facts', '/stats/years', '/sessions?limit=50']) await call('GET', path);
         const g = rows[Math.floor(r() * rows.length)];
         if (g) {
