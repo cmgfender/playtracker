@@ -1,0 +1,142 @@
+// "Say it in your words" end to end: a sentence read by public/playtext.js, sent as the sheet sends
+// it (one play, or { plays } for several), saved as playthroughs with what you typed beside them.
+// One fix, one Undo, whatever the sentence made; the same rules as a play added field by field.
+process.env.TZ = 'America/New_York';
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { clock, guardNetwork, restoreNetwork, local, startApp, assertInvariants, DAY } from './helpers/sessions-stats-harness.js';
+import { readPlayText, playBody } from '../../public/playtext.js';
+
+const NOW = local(2026, 12, 8, 15, 0);
+const H = 60;
+before(() => { guardNetwork(); clock.install(NOW); });
+after(() => { clock.uninstall(); restoreNetwork(); });
+
+const fresh = async () => { clock.set(NOW); return startApp(); };
+const byYear = (h, gameId) => Object.fromEntries(h.db.prepare('SELECT substr(day, 1, 4) y, ROUND(SUM(minutes)) m FROM play_days WHERE game_id = ? AND excluded = 0 GROUP BY y').all(gameId).map((r) => [r.y, r.m]));
+const days = (h, gameId) => h.db.prepare('SELECT MIN(day) a, MAX(day) z, ROUND(SUM(minutes)) m FROM play_days WHERE game_id = ? AND excluded = 0').get(gameId);
+/** Banjo-Kazooie as IGDB has it: released 29 June 1998, on N64, Xbox 360 and Xbox One. */
+async function banjo(h) {
+  const g = await h.post('/games', { title: 'Banjo-Kazooie', merge: false });
+  h.db.prepare('INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, 1092, \'manual\', \'Banjo-Kazooie\', ?, ?)').run(g.id, Date.UTC(1998, 5, 29), NOW);
+  for (const p of ['Nintendo 64', 'Xbox 360', 'Xbox One']) h.db.prepare('INSERT INTO game_tags(game_id, kind, name) VALUES (?, \'platform\', ?)').run(g.id, p);
+  return g.id;
+}
+/** What the sheet does: read the sentence with the game's facts, then send it. */
+async function say(h, gameId, text, { dry = false, answers = {} } = {}) {
+  const g = await h.get(`/games/${gameId}`);
+  const platforms = (await h.get('/playthroughs/platforms')).items;
+  const eras = (await h.get('/legends/eras')).items;
+  const r = readPlayText(text, { today: '2026-12-08', release: g.meta?.release_date, releasedOn: g.meta?.released_on, platforms, eras, answers });
+  assert.deepEqual(r.asks, [], `${text}: nothing left to ask (${JSON.stringify(r.asks)})`);
+  const ps = r.plays.map((p) => playBody(p, text));
+  const body = ps.length === 1 ? ps[0] : { plays: ps, said: text };
+  return { read: r, res: await h.call('POST', `/games/${gameId}/playthroughs${dry ? '?dry_run=true' : ''}`, body) };
+}
+
+describe('the example', () => {
+  test('"played at release during the summer for 100 hours" on Banjo-Kazooie: 100 h between 29 Jun and 31 Aug 1998 on N64', async () => {
+    const h = await fresh();
+    try {
+      const id = await banjo(h);
+      const text = 'played at release during the summer for 100 hours';
+      const pre = await say(h, id, text, { dry: true });
+      assert.equal(pre.res.status, 200, JSON.stringify(pre.res.body));
+      assert.equal(pre.res.body.effect.games[0].after.minutes - pre.res.body.effect.games[0].before.minutes, 100 * H, 'the preview shows the 100 hours');
+      assert.deepEqual(byYear(h, id), {}, 'the preview changed nothing');
+      const { res } = await say(h, id, text);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const g = await h.get(`/games/${id}`);
+      const pt = g.entries.find((e) => e.kind === 'playthrough');
+      assert.equal(pt.played_on, 'Nintendo 64');
+      assert.equal(pt.platform, 'n64');
+      assert.equal(pt.meta.said, text, 'what you typed is kept with the play');
+      const d = days(h, id);
+      assert.deepEqual([d.a, d.z, d.m], ['1998-06-29', '1998-08-31', 100 * H], 'every minute inside the summer after release');
+      assertInvariants(h, 'example');
+    } finally { h.close(); }
+  });
+});
+
+describe('several plays from one sentence', () => {
+  test('"every summer from 1999 to 2001, 150 hours": three plays, one fix, one Undo', async () => {
+    const h = await fresh();
+    try {
+      const id = await banjo(h);
+      const { read, res } = await say(h, id, 'every summer from 1999 to 2001, 150 hours');
+      assert.equal(read.plays.length, 3);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.playthrough_ids.length, 3);
+      assert.match(res.body.change.label, /Added 3 plays of Banjo-Kazooie/);
+      assert.deepEqual(byYear(h, id), { 1999: 50 * H, 2000: 50 * H, 2001: 50 * H });
+      const metas = h.db.prepare("SELECT meta FROM entries WHERE game_id = ? AND ext_id LIKE 'playthrough:%'").all(id).map((r) => JSON.parse(r.meta).said);
+      assert.deepEqual(metas, Array(3).fill('every summer from 1999 to 2001, 150 hours'));
+      await h.post(`/changes/${res.body.change.id}/undo`);
+      assert.deepEqual(byYear(h, id), {}, 'one Undo takes back all three');
+      assert.equal(h.db.prepare("SELECT COUNT(*) n FROM entries WHERE game_id = ? AND ext_id LIKE 'playthrough:%'").get(id).n, 0);
+      assertInvariants(h, 'every summer');
+    } finally { h.close(); }
+  });
+  test('"summer 1998 and again in 2008 on Xbox 360 for 20 hours": two plays on two consoles', async () => {
+    const h = await fresh();
+    try {
+      const id = await banjo(h);
+      const { res } = await say(h, id, 'summer 1998 and again in 2008 on Xbox 360 for 20 hours');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const pts = (await h.get(`/games/${id}`)).entries.filter((e) => e.kind === 'playthrough').map((e) => [e.platform, e.playtime_min]).sort();
+      assert.deepEqual(pts, [['n64', 0], ['x360', 20 * H]]);
+      assert.deepEqual(byYear(h, id), { 2008: 20 * H });
+    } finally { h.close(); }
+  });
+  test('one bad play refuses them all, saying which', async () => {
+    const h = await fresh();
+    try {
+      const id = await banjo(h);
+      const ok = { platform: 'n64', first_played_at: new Date(local(1999, 6, 1, 12)).toISOString(), last_played_at: new Date(local(1999, 8, 31, 20)).toISOString(), minutes: 60 };
+      const bad = { ...ok, first_played_at: new Date(local(2030, 1, 1, 12)).toISOString(), last_played_at: new Date(local(2030, 2, 1, 12)).toISOString() };
+      const r = await h.call('POST', `/games/${id}/playthroughs`, { plays: [ok, bad] });
+      assert.equal(r.status, 400);
+      assert.match(r.body.error, /^Play 2: /);
+      assert.equal(h.db.prepare("SELECT COUNT(*) n FROM entries WHERE game_id = ? AND ext_id LIKE 'playthrough:%'").get(id).n, 0, 'nothing added');
+      for (const body of [{ plays: [] }, { plays: 'x' }, { plays: Array(41).fill(ok) }]) assert.equal((await h.call('POST', `/games/${id}/playthroughs`, body)).status, 400, JSON.stringify(body).slice(0, 40));
+    } finally { h.close(); }
+  });
+  test('an account that may hold the same play: still asked, as field by field', async () => {
+    const h = await fresh();
+    try {
+      const acc = Number(h.db.prepare("INSERT INTO accounts(platform, name, created_at, enabled) VALUES ('steam', 'Steam', ?, 0)").run(NOW - 400 * DAY).lastInsertRowid);
+      await h.post(`/accounts/${acc}/report`, { games: [{ id: '400', title: 'Portal', playtime_minutes: 12 * H }] });
+      const id = h.db.prepare('SELECT id FROM games WHERE title = ?').get('Portal').id;
+      h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, 72, 'manual', 'Portal', ?, ?)").run(id, Date.UTC(2007, 9, 10), NOW);
+      const { res } = await say(h, id, 'on PC in 2008, 12 hours');
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, 'same_play_possible');
+      const two = await h.call('POST', `/games/${id}/playthroughs`, { plays: [playBody(readPlayText('on PC in 2008, 12 hours', { today: '2026-12-08', platforms: (await h.get('/playthroughs/platforms')).items }).plays[0])] });
+      assert.equal(two.status, 409, 'the list form asks too');
+      assert.equal(two.body.code, 'same_play_possible');
+    } finally { h.close(); }
+  });
+});
+
+describe('what the reader needs from the server', () => {
+  test('platforms carry their other names; eras list cheaply; "said" is kept short', async () => {
+    const h = await fresh();
+    try {
+      const n64 = (await h.get('/playthroughs/platforms')).items.find((x) => x.platform === 'n64');
+      assert.equal(n64.label, 'Nintendo 64');
+      assert.ok(n64.aliases.includes('nintendo64'));
+      assert.deepEqual((await h.get('/legends/eras')).items, []);
+      await h.post('/legends/eras', { name: 'College', from: '2004-09', to: '2008-05' });
+      assert.deepEqual((await h.get('/legends/eras')).items.map((e) => [e.name, e.from, e.to]), [['College', '2004-09-01', '2008-05-31']]);
+      const id = await banjo(h);
+      const { res } = await say(h, id, 'in college on Xbox 360, 30 hours');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const d = days(h, id);
+      assert.ok(d.a >= '2004-09-01' && d.z <= '2008-05-31' && d.m === 30 * H, JSON.stringify(d));
+      const long = await h.call('POST', `/games/${id}/playthroughs`, { platform: 'n64', said: 'x'.repeat(900) });
+      assert.equal(long.status, 200);
+      assert.equal(JSON.parse(h.db.prepare('SELECT meta FROM entries WHERE id = ?').get(long.body.playthrough_id).meta).said.length, 300);
+    } finally { h.close(); }
+  });
+});

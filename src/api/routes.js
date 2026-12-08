@@ -29,7 +29,7 @@ import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../services/gaps.js';
-import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
+import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playedOnList, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
 import { snapshotAsync, isBackupName } from '../services/backup.js';
 import { weeklySummary, summaryText } from '../services/digest.js';
@@ -40,7 +40,7 @@ import { milestones, MARKS, CATEGORIES } from '../services/milestones.js';
 import { trophyCase } from '../services/trophies.js';
 import { franchiseList, franchiseDetail, gameFranchise } from '../services/franchises.js';
 import { gameStory } from '../services/gamestory.js';
-import { legends, legend, addEra, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../services/legends.js';
+import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../services/legends.js';
 import { findings } from '../services/findings.js';
 import { brief } from '../services/brief.js';
 import { showcaseExtras, gameArt, lookback, legendsShowcase } from '../services/showcase.js';
@@ -1049,6 +1049,7 @@ export function registerRoutes(r, app) {
       + 'series_detail (a series: as GET /franchises/:key), generation: { short, from_day, to_day }, peak: { from, to } (a trend), era, milestones (an era of your own: the badges earned in it) '
       + 'and compare: { eras: [{ id, name, from, to, minutes, weekly, games, fresh (games first played in it), achievements, top }], career: { minutes, weekly } } (every era of yours by the same measures) }',
   });
+  r.get('/api/v1/legends/eras', () => ({ items: listEras(settings) }), { summary: 'Your own eras, oldest first (no stats: GET /legends has those)', tag: 'stats', returns: '{ items: [{ id, name, from, to (null: still going), note }] }' });
   r.post('/api/v1/legends/eras', (c) => addEra(settings, c.body), {
     summary: 'Add an era of your own (college, a job, a city): a legend of what you played between two dates',
     tag: 'stats',
@@ -1715,19 +1716,38 @@ export function registerRoutes(r, app) {
   }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
 
   // ---------- playthroughs: a time you played a game, typed ----------
-  r.get('/api/v1/playthroughs/platforms', () => ({ items: Object.entries(PLAYED_ON).map(([platform, label]) => ({ platform, label })) }),
-    { summary: 'The platforms a playthrough can name (any other name is kept as you write it)' });
+  r.get('/api/v1/playthroughs/platforms', () => ({ items: playedOnList() }),
+    { summary: 'The platforms a playthrough can name (any other name is kept as you write it), with the other names each is known by', returns: '{ items: [{ platform, label, aliases: [normalised names: "n64", "nintendo64"] }] }' });
   r.post('/api/v1/games/:id/playthroughs', (c) => {
     const gid = toInt(c.params.id);
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
     const now = Date.now();
-    const p = readPlaythrough(db, gid, c.body || {}, { now });
+    const b = c.body || {};
+    // several plays from one sentence ("every summer from 1998 to 2001"): one fix, one Undo
+    if (b.plays != null) {
+      if (!Array.isArray(b.plays) || !b.plays.length) throw new HttpError(400, 'plays must be a list of plays');
+      if (b.plays.length > 40) throw new HttpError(400, 'At most 40 plays at a time');
+      const ps = b.plays.map((x, i) => {
+        try {
+          const p = readPlaythrough(db, gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, { now });
+          checkPlaythrough(db, gid, p);
+          return p;
+        } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
+      });
+      const mins = ps.reduce((a, p) => a + p.minutes, 0);
+      const label = ps.length === 1 ? `Added a playthrough of ${gameTitle(gid)} on ${ps[0].label}${mins ? ` (${fmtMins(mins)})` : ''}` : `Added ${ps.length} plays of ${gameTitle(gid)}${mins ? ` (${fmtMins(mins)})` : ''}`;
+      return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => {
+        const ids = ps.map((p, i) => insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
+        return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid };
+      }));
+    }
+    const p = readPlaythrough(db, gid, b, { now });
     checkPlaythrough(db, gid, p);
     const label = `Added a playthrough of ${gameTitle(gid)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
     return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: gid })));
   }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
-    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count) }',
-    returns: `{ playthrough_id, game_id }.${FIX_RET}` });
+    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
+    returns: `{ playthrough_id, playthrough_ids? (plays), game_id }.${FIX_RET}` });
   r.post('/api/v1/playthroughs/bulk', (c) => {
     const rows = Array.isArray(c.body?.rows) ? c.body.rows : null;
     if (!rows || !rows.length) throw new HttpError(400, 'Send { rows: [{ title, platform, year | first_played_at/last_played_at, minutes?, status? }] }');

@@ -1742,3 +1742,25 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .play-sugs .chip { min-height: 30px; font-weight: 600; color: var(--text); }
 .play-sugs .chip .dim { font-weight: 500; }
 .play-when-sug { margin-top: -6px; }
+
+/* "Say it in your words" (Add a time you played it): the sentence, read back before saving */
+.say-field textarea.say-input { resize: vertical; min-height: 64px; font-size: 1rem; line-height: 1.4; }
+.say-read { display: grid; gap: 8px; margin-top: 8px; }
+.say-read p { margin: 0; }
+.say-echo { color: var(--muted); line-height: 1.6; }
+.say-echo mark { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); border-radius: 4px; padding: 1px 3px; }
+.say-echo mark.say-on { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.say-echo mark.say-hours { background: color-mix(in srgb, var(--good, #2e9d6a) 22%, transparent); }
+.say-echo mark.say-status, .say-echo mark.say-other { background: color-mix(in srgb, var(--muted) 18%, transparent); }
+.say-plays { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.say-plays li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.say-plays li > span + span::before { content: "·"; color: var(--muted); margin-right: 10px; }
+.say-plays li > .badge::before { content: none; }
+.say-guess { text-decoration: underline dashed; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+.say-ask { display: grid; gap: 6px; }
+.say-fields > summary { cursor: pointer; color: var(--muted); margin: 4px 0 8px; min-height: 32px; display: flex; align-items: center; }
+.say-fields[open] > summary { margin-bottom: 10px; }
+.say-fields > summary { list-style: none; gap: 6px; }
+.say-fields > summary::-webkit-details-marker { display: none; }
+.say-fields > summary::before { content: "›"; display: inline-block; transition: transform .15s; font-size: 1.1em; }
+.say-fields[open] > summary::before { transform: rotate(90deg); }
