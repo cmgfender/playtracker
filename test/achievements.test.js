@@ -297,7 +297,7 @@ const sent = (re) => net.filter((c) => re.test(c.path)).length;
 
 const fake = {
   steam: { games: new Map(), player: new Map(), schema: new Map(), rarity: new Map() },
-  xbox: { limit: 150, spent: new Map(), titles: new Map(), ach: new Map(), x360: new Map(), catalog: new Map(), achTitles: null },
+  xbox: { limit: 150, spent: new Map(), titles: new Map(), ach: new Map(), x360: new Map(), catalog: new Map(), achTitles: null, playerTitles: null },
   psn: { titles: [], sets: new Map(), earned: new Map(), lists: new Map() },
 };
 const xboxHour = () => Math.floor(clock.t / HOUR);
@@ -344,6 +344,11 @@ async function platforms(url, opts = {}) {
     // the achievement title list (every title earned in), page by page
     if (p === '/api/v2/achievements') {
       const v = typeof x.achTitles === 'function' ? x.achTitles(q) : x.achTitles;
+      return typeof v === 'number' ? jsonRes({ error: 'x' }, v, h) : jsonRes(v ?? { titles: [], pagingInfo: { continuationToken: null } }, 200, h);
+    }
+    // the player's achievement title list
+    if (p === `/api/v2/achievements/player/${XUID}`) {
+      const v = typeof x.playerTitles === 'function' ? x.playerTitles(q) : x.playerTitles;
       return typeof v === 'number' ? jsonRes({ error: 'x' }, v, h) : jsonRes(v ?? { titles: [], pagingInfo: { continuationToken: null } }, 200, h);
     }
     // Xbox 360 lists: what was earned, and every achievement of the title
@@ -627,6 +632,7 @@ function xboxWorld(limit = 150) {
   x.limit = limit;
   for (const m of [x.spent, x.titles, x.ach, x.x360, x.catalog]) m.clear();
   x.achTitles = null;
+  x.playerTitles = null;
 }
 const usedThisHour = (t, acc, calls) => {
   const hour = Math.floor(clock.t / HOUR);
@@ -1239,6 +1245,37 @@ describe('Xbox: titles past titleHistory\'s cap come from the achievement title 
       assert.equal(play, 0, 'the lifetime total is history');
       assert.equal(t.db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND note LIKE 'Reported late%'").get(e.id).n, 0);
       assert.deepEqual(t.unbalanced(), []);
+    } finally { await t.close(); }
+  });
+
+  test('the achievement list capped too (only what titleHistory shows): the player\'s title list is read for what is past it, with the shapes of both kept', async () => {
+    clock.t = T0 + 650 * HOUR;
+    xboxWorld();
+    net.length = 0;
+    const x = fake.xbox;
+    for (const [id, d] of [['5701', 1], ['5702', 2], ['5703', 3]]) x.titles.set(id, { id, name: `Cap ${id}`, minutes: 60 * d, lastPlayed: ago(d) });
+    // titlehub's shape, the same titles titleHistory has
+    x.achTitles = { titles: ['5701', '5702', '5703'].map((id) => ({ titleId: id, name: `Cap ${id}`, type: 'Game', devices: ['XboxSeries'], achievement: { currentAchievements: 1, currentGamerscore: 10, totalGamerscore: 1000 } })) };
+    x.playerTitles = { titles: [achTitle('5701', 'Cap 5701', { platform: 'Durango', last: ago(1), earned: 1, gs: 10 }), achTitle('5799', 'Halo 3: ODST', { last: Date.UTC(2009, 9, 1), earned: 12, gs: 230 })], pagingInfo: { continuationToken: null, totalRecords: 2 } };
+    const t = await startApp();
+    try {
+      const acc = (await t.link('xbox', { api_key: 'xbl-player' })).id;
+      await t.sync(acc);
+      const e = t.entry(acc, '5799');
+      assert.ok(e, 'found in the player list');
+      assert.deepEqual([e.title, e.playtime_min, e.last_played_at], ['Halo 3: ODST', 0, Date.UTC(2009, 9, 1)]);
+      const info = JSON.parse(t.db.prepare('SELECT details FROM syncs WHERE account_id = ? ORDER BY id DESC LIMIT 1').get(acc).details).info.achievement_titles;
+      assert.deepEqual([info.added, info.sources.achievements.added, info.sources.player.added], [1, 0, 1]);
+      assert.deepEqual(info.sources.achievements.shape.item_keys, ['titleId', 'name', 'type', 'devices', 'achievement']);
+      assert.deepEqual(info.sources.player.shape.item_keys, ['titleId', 'name', 'platform', 'titleType', 'lastUnlock', 'earnedAchievements', 'currentGamerscore', 'maxGamerscore']);
+      assert.equal(JSON.stringify(info).includes('Halo'), false, 'the shapes carry no values');
+      // the first list bringing something: the second is not asked that day
+      clock.t += 25 * HOUR;
+      x.achTitles = { titles: [achTitle('5798', 'Fable II', { last: Date.UTC(2008, 10, 1), earned: 5, gs: 50 })] };
+      const n = net.filter((c) => c.path === `/api/v2/achievements/player/${XUID}`).length;
+      await t.sync(acc);
+      assert.ok(t.entry(acc, '5798'));
+      assert.equal(net.filter((c) => c.path === `/api/v2/achievements/player/${XUID}`).length, n);
     } finally { await t.close(); }
   });
 

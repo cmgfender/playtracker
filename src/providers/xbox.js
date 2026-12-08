@@ -391,46 +391,77 @@ export const xbox = {
     // the list is newest first and its oldest titles are the ones wanted: a read goes on from the
     // page the last one stopped at (beyond_cap_token), so the whole list is walked over the days,
     // then from the top again
-    let beyondToken = account.state.beyond_cap_token ?? null;
+    let beyondTokens = { ...(account.state.beyond_cap_tokens || {}) };
+    if (account.state.beyond_cap_token && !('achievements' in beyondTokens)) beyondTokens.achievements = account.state.beyond_cap_token;
     let beyondInfo = null;
     if (capped && budget > 0 && !(beyondAt > Date.now() - ACH_TITLES_EVERY)) {
-      const found = [];
-      const tokens = new Set(beyondToken ? [beyondToken] : []);
-      let token = beyondToken;
-      let pages = 0;
-      let failure = null;
-      for (;;) {
-        budget--; pages++;
-        let r;
-        try {
-          r = await ctx.http(token ? `${API}/achievements?continuationToken=${encodeURIComponent(token)}` : `${API}/achievements`, { headers }, { retries: 1 });
-        } catch (err) {
-          // (titleHistory was just read with this key: a refusal here is about this list only)
-          failure = err;
-          break;
+      // Two lists: achievements (on OpenXBL, titlehub's - it too stops at the 1000 most recent) and
+      // achievements/player/{xuid} (the player's achievement title list). The second is asked only
+      // when the first brings nothing past titleHistory. Each is walked from where it stopped.
+      const xuid = xuidOf(hist) || account.state.xuid;
+      const sources = [['achievements', `${API}/achievements`], ...(xuid ? [['player', `${API}/achievements/player/${encodeURIComponent(xuid)}`]] : [])];
+      const readList = async (key, url) => {
+        const found = [];
+        const tokens = new Set(beyondTokens[key] ? [beyondTokens[key]] : []);
+        let token = beyondTokens[key] ?? null;
+        let pages = 0;
+        let failure = null;
+        let shape = null;
+        for (;;) {
+          budget--; pages++;
+          let r;
+          try {
+            r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 1 });
+          } catch (err) {
+            // (titleHistory was just read with this key: a refusal here is about this list only)
+            failure = err;
+            break;
+          }
+          const page = parseAchievementTitles(r);
+          // how the reply looks (keys and counts only, no values), to see what the list gives
+          if (!shape) {
+            const body = unwrap(r);
+            const first = Array.isArray(body?.titles) ? body.titles[0] : null;
+            shape = { ...outline(r), items: page.length, ...(first && typeof first === 'object' ? { item_keys: Object.keys(first).slice(0, 25) } : {}), paging: !!pagingOf(r).token };
+            delete shape.stat_names;
+          }
+          found.push(...page);
+          const next = pagingOf(r);
+          if (!next.token || tokens.has(next.token) || !page.length) { token = null; break; }
+          tokens.add(next.token);
+          token = next.token;
+          if (pages >= ACH_TITLES_PAGES || budget <= 0) break;
         }
-        found.push(...parseAchievementTitles(r));
-        const next = pagingOf(r);
-        if (!next.token || tokens.has(next.token)) { token = null; break; }
-        tokens.add(next.token);
-        token = next.token;
-        if (pages >= ACH_TITLES_PAGES || budget <= 0) break;
+        const refused = !!failure && !failure.rateLimited && (failure.auth || (failure.status >= 400 && failure.status < 500));
+        // where the next read goes on from (a refused token: from the top)
+        beyondTokens[key] = refused ? null : token;
+        return { found, pages, failure, refused, shape };
+      };
+      const tries = {};
+      let read = false;
+      let failedOnly = true;
+      for (const [key, url] of sources) {
+        if (budget <= 0) break;
+        const r = await readList(key, url);
+        let added = 0;
+        for (const f of r.found) {
+          if (listed.has(f.id) || HOME_TITLE_IDS.has(f.id) || !(f.earned > 0 || f.gamerscore > 0)) continue;
+          if (account.config.include_apps !== 'on' && String(f.type || '').toLowerCase() === 'app') continue;
+          if (!beyond[f.id]) added++;
+          beyond[f.id] = { name: f.name, last: f.last, devices: f.devices, earned: f.earned, gamerscore: f.gamerscore, max_gamerscore: f.max_gamerscore, total: f.total };
+        }
+        tries[key] = { pages: r.pages, titles: r.found.length, added, ...(r.shape ? { shape: r.shape } : {}), ...(r.failure ? { error: String(r.failure.message || r.failure).slice(0, 200) } : {}) };
+        // (the day's wait follows the first list: one that failed at once is asked again in an hour)
+        if (key === 'achievements') { if (!r.failure || r.found.length) { read = true; failedOnly = false; } else if (r.refused) failedOnly = false; }
+        // something past titleHistory came from this list: the other is not needed today
+        if (added || r.found.some((f) => !listed.has(f.id))) break;
       }
-      // where the next read goes on from (a refused token: from the top)
-      const refused = !!failure && !failure.rateLimited && (failure.auth || (failure.status >= 400 && failure.status < 500));
-      beyondToken = refused ? null : token;
       // read (in part or whole): again in a day. Failed at once: a refusal (4xx) waits a day too,
       // anything else (5xx, network, the hourly limit) an hour - never every sync
-      if (!failure || found.length || refused) beyondAt = Date.now();
+      if (read || !failedOnly) beyondAt = Date.now();
       else beyondAt = Date.now() - ACH_TITLES_EVERY + 3_600_000;
-      let added = 0;
-      for (const f of found) {
-        if (listed.has(f.id) || HOME_TITLE_IDS.has(f.id) || !(f.earned > 0 || f.gamerscore > 0)) continue;
-        if (account.config.include_apps !== 'on' && String(f.type || '').toLowerCase() === 'app') continue;
-        if (!beyond[f.id]) added++;
-        beyond[f.id] = { name: f.name, last: f.last, devices: f.devices, earned: f.earned, gamerscore: f.gamerscore, max_gamerscore: f.max_gamerscore, total: f.total };
-      }
-      beyondInfo = { pages, titles: found.length, added, ...(failure ? { error: String(failure.message || failure).slice(0, 200) } : {}) };
+      const first = tries.achievements || {};
+      beyondInfo = { pages: first.pages ?? 0, titles: first.titles ?? 0, added: Object.values(tries).reduce((a, x) => a + x.added, 0), ...(first.error ? { error: first.error } : {}), sources: tries };
     }
     for (const [id, b] of Object.entries(beyond)) {
       // played again: titleHistory shows it, with its playtime
@@ -464,7 +495,8 @@ export const xbox = {
     if (samples.length) state.missing_minutes_samples = samples;
     state.beyond_cap = Object.fromEntries(Object.entries(beyond).sort((a, b) => (b[1].last ?? 0) - (a[1].last ?? 0)).slice(0, BEYOND_CAP_MAX));
     state.beyond_cap_at = beyondAt;
-    state.beyond_cap_token = beyondToken;
+    state.beyond_cap_tokens = beyondTokens;
+    delete state.beyond_cap_token;
     const deferred = deferredIds.length;
     const warning = deferred ? `${deferred} titles deferred to stay within the OpenXBL hourly limit - fetched by hourly back-fill syncs` : null;
     return { items, state, warning, complete: deferred === 0 && !capped, capped, info: { titles: titles.length, missing_minutes: missing, deferred, ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
