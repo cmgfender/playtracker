@@ -97,7 +97,11 @@ test('showcase with play in it', async () => {
   await call(`/accounts/${acc.data.id}/report`, { method: 'POST', body: { games: [{ id: 'g', title: 'Hollow Knight', playtime_minutes: 600 }] } });
   await call(`/accounts/${acc.data.id}/report`, { method: 'POST', body: { games: [{ id: 'g', title: 'Hollow Knight', playtime_minutes: 650 }] } });
   const r = await call('/showcase');
-  assert.equal(r.data.today.total_minutes, 50);
+  // the 50 minutes end now; in the first 50 minutes after midnight part of them fell yesterday
+  // (this ran on the real clock and failed every night from 00:00 to 00:50)
+  const sinceMidnight = (Date.now() - new Date().setHours(0, 0, 0, 0)) / 60000;
+  if (sinceMidnight >= 52) assert.equal(r.data.today.total_minutes, 50);
+  else assert.ok(Math.abs(r.data.today.total_minutes - Math.min(50, sinceMidnight)) <= 2, `today ${r.data.today.total_minutes} min, ${Math.round(sinceMidnight)} min after midnight`);
   assert.equal(r.data.lifetime.total_minutes, 650);
   assert.equal(r.data.recent_games[0].title, 'Hollow Knight');
 });
