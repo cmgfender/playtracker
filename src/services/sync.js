@@ -891,6 +891,11 @@ export class SyncService {
       },
       warn: (m) => { warnings?.push(m); this.log.warn(m, { account: `${account.platform}/${account.name}` }); },
       stopped: () => this.stopping || !live(),
+      // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
+      keepState: (fields) => {
+        if (!live() || !fields || typeof fields !== 'object') return;
+        try { this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify(fields), account.id); } catch (e) { this.log.warn(`Could not store renewed sign-in for ${account.platform}/${account.name}: ${e.message}`); }
+      },
       // achievements already stored for an entry (providers skip details they have)
       knownAchievements: (entryId) => knownAchievements(this.db, entryId),
       cache: this.platformCache,

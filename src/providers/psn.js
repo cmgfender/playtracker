@@ -61,13 +61,17 @@ async function getToken(account, ctx) {
   // the token fields only: callers return them as the account's new state, and the rest of it may
   // have changed meanwhile (a long enrichment) - handing the whole old state back would undo that
   if (s.access_token && s.access_expires_at > now) return { access_token: s.access_token, access_expires_at: s.access_expires_at, refresh_token: s.refresh_token, refresh_expires_at: s.refresh_expires_at };
+  // a renewed token is stored at once: Sony issues a new refresh token with it, and a sync that
+  // fails after renewing (a game list answering 500) must not lose it - once the NPSSO has
+  // expired too, it is the only way back in
+  const keep = (tok) => { ctx.keepState?.(tok); return tok; };
   if (s.refresh_token && s.refresh_expires_at > now) {
     try {
-      return await tokenRequest(ctx, { refresh_token: s.refresh_token, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE });
+      return keep(await tokenRequest(ctx, { refresh_token: s.refresh_token, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE }));
     } catch (err) { ctx.warn?.(`PSN token refresh failed, falling back to NPSSO: ${err.message}`); }
   }
   if (!account.config.npsso) throw new ProviderError('An NPSSO token is required', { auth: true });
-  return exchangeNpsso(ctx, account.config.npsso.trim());
+  return keep(await exchangeNpsso(ctx, account.config.npsso.trim()));
 }
 
 /** Earned-trophy timestamps from a trophies payload. */

@@ -79,3 +79,25 @@ test('the scheduler waits longer after each failure in a row, and a restart that
     assert.equal(await due(), true, 'a sync a restart cut off is run again right away');
   } finally { w.svc.stop(); }
 });
+
+test('PlayStation: tokens renewed at the start of a sync are kept even when the rest of the sync fails', async () => {
+  // Sony hands out a new refresh token with each renewal. A sync that renewed it and then failed
+  // (the game list answering 500) used to drop the new one; once the NPSSO has also expired, the
+  // account could no longer sign in at all.
+  const db = openDb(':memory:');
+  const settings = new Settings(db);
+  const old = { access_token: 'A1', access_expires_at: Date.now() - MIN, refresh_token: 'R1', refresh_expires_at: Date.now() + 30 * 24 * HOUR, account_id: '42' };
+  const id = Number(db.prepare(`INSERT INTO accounts(platform, name, created_at, enabled, config, state, last_sync_at)
+    VALUES ('psn', 'me', 0, 1, '{"npsso":"expired"}', ?, ?)`).run(JSON.stringify(old), Date.now() - 30 * HOUR).lastInsertRowid);
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith('/oauth/token')) return Response.json({ access_token: 'A2', expires_in: 3600, refresh_token: 'R2', refresh_token_expires_in: 5_184_000 });
+    return new Response('{"error":"Service Unavailable"}', { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '0' } });
+  };
+  const svc = new SyncService({ db, settings, log: quiet });
+  await assert.rejects(svc.sync(id));
+  const state = JSON.parse(db.prepare('SELECT state FROM accounts WHERE id = ?').get(id).state);
+  assert.equal(state.refresh_token, 'R2', 'the renewed refresh token is stored');
+  assert.equal(state.access_token, 'A2');
+  assert.equal(state.account_id, '42', 'the rest of the state stays');
+});
