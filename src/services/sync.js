@@ -96,6 +96,29 @@ function addDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); retu
  */
 // a span unseen for longer than this ended: three poll intervals, and never less than two hours,
 // as polls back off up to tenfold while an API is failing (a hiccup must not split a session)
+/**
+ * How long the scheduler waits after `failures` failed syncs in a row: 30 minutes after one,
+ * doubling, at most 6 hours. An expired sign-in or a platform down for a day is tried a few times
+ * a day, not 48 times; a manual sync always runs.
+ */
+export const retryDelay = (failures) => (failures > 0 ? Math.min(6 * HOUR, 30 * MIN * 2 ** (failures - 1)) : 0);
+
+// a sync a restart cut off (a container update mid-sync) is no failure of the account
+const INTERRUPTED = 'Interrupted by a restart';
+
+/** The account's failed syncs in a row, newest first: { failures, last (started_at of the newest) }. */
+export function failureStreak(db, accountId) {
+  let failures = 0;
+  let last = null;
+  for (const s of db.prepare("SELECT started_at, status, error FROM syncs WHERE account_id = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 12").all(accountId)) {
+    if (s.status === 'error' && s.error === INTERRUPTED) continue;
+    if (s.status !== 'error') break;
+    failures++;
+    last ??= s.started_at;
+  }
+  return { failures, last };
+}
+
 export const lapseAfter = (intervalSec) => Math.max(intervalSec * 3000, 2 * 3600_000);
 
 export function closeLapsedSpans(db, account, now = Date.now()) {
@@ -972,7 +995,9 @@ export class SyncService {
         .run(Date.now(), msg, Date.now() - startedAt, JSON.stringify({ api: counters, warnings, auth: !!err?.auth, stack: err?.stack?.split('\n').slice(0, 6).join('\n') }), syncId);
       db.prepare('UPDATE accounts SET last_status = ?, last_error = ? WHERE id = ?').run(status === 'auth' ? 'error' : 'error', err?.auth ? `${msg} - update the credentials for this account` : msg, account.id);
       this.log.error(`${label} failed: ${msg}`, { account_id: account.id, trigger, auth: !!err?.auth, api_calls: counters.calls, ...(err?.auth || err?.name === 'ProviderError' ? {} : { error: err }) });
-      this.notify(account, null, msg);
+      // the same failure as last time is no news: one message when it starts, not one per retry
+      const prev = db.prepare("SELECT status, error FROM syncs WHERE account_id = ? AND id < ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(account.id, syncId, INTERRUPTED);
+      if (!(prev?.status === 'error' && prev.error === msg)) this.notify(account, null, msg);
       throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: 502 });
     }
   }
@@ -1501,7 +1526,7 @@ export class SyncService {
   start() {
     // syncs cut off by a restart (a container update mid-sync) would otherwise show as running forever
     try {
-      const n = this.db.prepare("UPDATE syncs SET status = 'error', error = 'Interrupted by a restart', finished_at = COALESCE(finished_at, started_at) WHERE status = 'running'").run().changes;
+      const n = this.db.prepare("UPDATE syncs SET status = 'error', error = ?, finished_at = COALESCE(finished_at, started_at) WHERE status = 'running'").run(INTERRUPTED).changes;
       if (n) this.log.info(`Marked ${n} sync${n > 1 ? 's' : ''} interrupted by the restart`);
     } catch (e) { this.log.warn(`Could not tidy interrupted syncs: ${e.message}`); }
     // History inferred by an older algorithm version (or migrated installs) is redone once.
@@ -1523,9 +1548,9 @@ export class SyncService {
         const next = this.computeNext(a);
         if (a.next_sync_at !== next) this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id);
         if (next != null && next <= now && !this.running.has(a.id)) {
-          // back off 30 minutes after a failed attempt
-          const last = this.db.prepare('SELECT started_at, status FROM syncs WHERE account_id = ? ORDER BY id DESC LIMIT 1').get(a.id);
-          if (!(last?.status === 'error' && now - last.started_at < 30 * MIN)) {
+          // back off after failed attempts: longer with each one in a row (see retryDelay)
+          const streak = failureStreak(this.db, a.id);
+          if (!(streak.failures && now - streak.last < retryDelay(streak.failures))) {
             const soon = this.soonFor(a, now);
             const trigger = soon != null && soon <= now ? 'session-end' : a.state?.deferred_titles?.length ? 'backfill' : 'schedule';
             this.sync(a.id, trigger).catch(() => {});
