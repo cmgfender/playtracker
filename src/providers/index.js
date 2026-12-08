@@ -13,6 +13,8 @@ const custom = {
     { key: 'platform_label', label: 'Platform label', type: 'text', required: false, placeholder: 'Switch, Epic, GOG, Emulator…' },
     { key: 'last_played_meaning', label: 'Your last_played_at marks the session…', type: 'select', options: ['end', 'start'], required: false, help: 'Whether the last_played_at you push is when a session ended (default) or started.' },
   ],
+  need: 'A script or tool that sends your totals',
+  about: 'For Epic, GOG, emulators and anything else: send totals from a script or tool (Playnite, Home Assistant) and they become sessions too.',
   notes: 'Push lifetime playtime totals to this account via the API. Deltas between reports become sessions exactly like Steam/Xbox/PlayStation syncs. Include first/last played dates and play counts if your source has them - they are used to date history.',
   push: true,
   profile: {
@@ -48,7 +50,7 @@ export const providers = { steam, xbox, psn, nintendo, custom };
 /** Every platform, or only those in `only` (the iPhone app can offer a subset; custom is always there). */
 export function providerInfo(only = null) {
   return Object.values(providers).filter((p) => !only || p.id === 'custom' || only.includes(p.id)).map((p) => ({
-    id: p.id, label: p.label, fields: p.fields, notes: p.notes, push: !!p.push, capabilities: p.capabilities,
+    id: p.id, label: p.label, fields: p.fields, notes: p.notes, need: p.need || null, minutes: p.minutes || null, about: p.about || null, push: !!p.push, capabilities: p.capabilities,
     history_model: modelFor(p).describe(), history: p.profile?.history || null,
     presence_interval_sec: p.profile?.presence?.interval_sec || null, sync_after_session_sec: p.profile?.presence?.sync_after_sec || null,
     can_enrich: !!p.enrich,
