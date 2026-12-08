@@ -26,3 +26,39 @@ for (const [a, b] of [['switch', 'switch'], ['Nintendo Switch', 'switch'], ['PS5
   });
 }
 
+
+// Charles, 2026-12-08: a Steam row and a PC row of one game in one file count once ("Count once,
+// ask Same play?"), as an import and a synced account do: the most either row says, and "Same
+// play?" can make them two (found by the history-rules property test, seed 21: Portal 2 PC 2450 +
+// steam 1073). A row on a copy you set not to count stays apart.
+test('two platforms of one family in one file count once, the most either says, and ask "Same play?"', () => {
+  for (const [a, b] of [['PC', 'steam'], ['steam', 'PC'], ['PS4', 'PlayStation 5'], ['Xbox One', 'xbox']]) {
+    const r = load([{ title: 'Portal 2', platform: a, playtime_minutes: 2450 }, { title: 'Portal 2', platform: b, playtime_minutes: 1073 }]);
+    assert.deepEqual([r.copies, r.total], [1, 2450], `${a} + ${b}`);
+    const sp = JSON.parse(r.db.prepare('SELECT hist FROM entries').get().hist).same_play;
+    assert.deepEqual([sp?.imported_min, sp?.platform_min], [1073, 2450], `${a} + ${b}: Same play? asked`);
+  }
+});
+
+test('"Same play?" answered "separate" makes them two copies, and the same file again changes nothing', async () => {
+  const { createApp } = await import('../src/server.js');
+  const inst = createApp({ dbFile: ':memory:', password: '', log: { info() {}, warn() {}, error() {} }, scheduler: false });
+  await new Promise((res) => inst.server.listen(0, '127.0.0.1', res));
+  const base = `http://127.0.0.1:${inst.server.address().port}/api/v1`;
+  const call = async (m, p, body) => (await fetch(base + p, { method: m, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) })).json();
+  try {
+    const file = { games: [{ title: 'Portal 2', platform: 'PC', playtime_minutes: 2450 }, { title: 'Portal 2', platform: 'steam', playtime_minutes: 1073 }] };
+    await call('POST', '/import', file);
+    const id = inst.app.db.prepare('SELECT id FROM entries').get().id;
+    await call('POST', '/same-play', { entry_id: id, answer: 'separate' });
+    assert.equal((await call('GET', '/stats/lifetime')).total_minutes, 3523);
+    await call('POST', '/import', file);
+    assert.equal((await call('GET', '/stats/lifetime')).total_minutes, 3523, 'the same file again: still two copies, counted once each');
+    assert.equal(inst.app.db.prepare('SELECT COUNT(*) n FROM entries').get().n, 2);
+  } finally { inst.close(); }
+});
+
+test('a row on a copy you set not to count stays apart (its hours still count)', () => {
+  const r = load([{ title: 'Celeste', platform: 'steam', playtime_minutes: 0, excluded: true }, { title: 'Celeste', platform: 'pc', playtime_minutes: 900 }]);
+  assert.deepEqual([r.copies, r.total], [2, 900]);
+});

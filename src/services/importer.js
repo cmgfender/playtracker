@@ -315,7 +315,13 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // (the copy an earlier file made of this title on this platform family: "Xbox One" then
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
-        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && (!usedHere.has(e.id) || samePlatform(e.platform, platform))) ?? null);
+        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && (!usedHere.has(e.id) || samePlatform(e.platform, platform) || !e.excluded)) ?? null);
+      // a second row of this title on another platform of the family ("PC" and "Steam", "PS4" and
+      // "PS5"): the same play, counted once - the most either row says - until you answer "Same
+      // play?" (separate: a copy of its own). A copy you set not to count is left apart above.
+      if (entry && usedHere.has(entry.id) && !samePlatform(entry.platform, platform) && reported > 0) {
+        markSame(db, entry.id, { importedMin: reported, platformMin: entry.playtime_min, from: platform, at: now });
+      }
       const same = entry ? null : indexed().get(`${platform}|${acc}|${norm}`);
       const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
