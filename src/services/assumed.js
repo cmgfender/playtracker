@@ -57,7 +57,8 @@ export function planAssumed(db) {
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1) unlocked,
       (SELECT COALESCE(SUM(x.playtime_min), 0) FROM entries x WHERE x.game_id = e.game_id AND x.excluded = 0 AND NOT ${assumedSql('x')}) game_minutes,
-      (SELECT COUNT(*) FROM entries x WHERE x.game_id = e.game_id AND x.account_id IS NULL AND x.playtime_min > 0 AND NOT ${assumedSql('x')}) by_hand
+      (SELECT COUNT(*) FROM entries x WHERE x.game_id = e.game_id AND x.account_id IS NULL AND x.playtime_min > 0 AND NOT ${assumedSql('x')}
+        AND NOT (json_valid(x.meta) AND COALESCE(json_extract(x.meta, '$.keep_assumed'), 0) = 1)) by_hand
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL
     WHERE (e.account_id IS NOT NULL OR e.ext_id LIKE 'import:trueachievements%') AND e.excluded = 0 AND e.playtime_min = 0
       AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)

@@ -1718,3 +1718,8 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .hx-str + .hx-str { border-top: 1px solid var(--line); }
 .hx-str .field { margin: 0; min-width: 0; }
 @media (max-width: 560px) { .hx-str { grid-template-columns: 1fr 1fr; } .hx-str [data-str-del] { justify-self: end; } }
+/* "Add a time you played it": what Vestigo already knows, a tap away under each field */
+.play-sugs { margin-top: 8px; gap: 6px; }
+.play-sugs .chip { min-height: 30px; font-weight: 600; color: var(--text); }
+.play-sugs .chip .dim { font-weight: 500; }
+.play-when-sug { margin-top: -6px; }

@@ -3,6 +3,7 @@ import {
   undoToast, fail, modal, confirmBox, navigate, rerender, state, plural, setTitle, coverHue, tagHref, sized, imgSrc,
 } from '../app.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
+import { monthColumns, spanWords } from '../curve-spans.js';
 import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, logSessionModal, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
@@ -62,8 +63,17 @@ function gameCurve(series, mode, g) {
   if (mode === 'month') {
     // tracked live solid; imported sessions and each kind of history in its own pattern
     const parts = (x) => (x.by_basis ? BASIS.map(([k, l]) => [k, l, x.by_basis[k] || 0]) : [['estimated', 'Before tracking', x.estimated || 0]]).filter(([, , m]) => m > 0);
-    return barChart(series.slice(-36).map((x) => ({ label: x.label, name: x.name, value: x.minutes, tip: `${x.name}: ${x.minutes ? fmtMin(x.minutes) : 'no play'}${parts(x).length ? ` (${parts(x).map(([, l, m]) => `${fmtMin(m)} ${l.toLowerCase()}`).join(', ')})` : ''}${x.sessions ? ` · ${plural(x.sessions, 'session')}` : ''}${x.unlocked ? ` · ${x.unlocked} unlocked` : ''}`,
-      stack: [{ key: 'tracked', value: x.by_basis ? x.by_basis.tracked : x.tracked, color: 'var(--accent-mark)' }, ...parts(x).map(([k, , m]) => ({ key: k, value: m, color: BASIS_FILL[k] }))] })), { size: 'page', title: `${g.title}, playtime by month` });
+    // up to its last play, a long pause as one empty column ("4 yrs"): a game played in 2011 shows 2011
+    const cols = monthColumns(series);
+    const short = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
+    const long = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    return barChart(cols.map((c, i) => {
+      if (c.kind === 'gap') return { label: spanWords(c.months, { short: true }), name: `${long(c.from)} to ${long(c.to)}`, value: 0, tip: `${long(c.from)} to ${long(c.to)}: no play for ${spanWords(c.months)}`, stack: [] };
+      const x = c.s;
+      const first = i === 0 || cols[i - 1].kind === 'gap' || x.key.endsWith('-01');
+      return { label: cols.length > 12 ? (first ? x.key.slice(0, 4) : '') : first ? `${short(x.key)} ’${x.key.slice(2, 4)}` : short(x.key), name: x.name, value: x.minutes, tip: `${x.name}: ${x.minutes ? fmtMin(x.minutes) : 'no play'}${parts(x).length ? ` (${parts(x).map(([, l, m]) => `${fmtMin(m)} ${l.toLowerCase()}`).join(', ')})` : ''}${x.sessions ? ` · ${plural(x.sessions, 'session')}` : ''}${x.unlocked ? ` · ${x.unlocked} unlocked` : ''}`,
+        stack: [{ key: 'tracked', value: x.by_basis ? x.by_basis.tracked : x.tracked, color: 'var(--accent-mark)' }, ...parts(x).map(([k, , m]) => ({ key: k, value: m, color: BASIS_FILL[k] }))] };
+    }), { size: 'page', title: `${g.title}, playtime by month`, labelEvery: 1 });
   }
   return curveChart({ series }, { title: `${g.title}, playtime over time`, keys: `${g.title} over time; arrow keys read each month` });
 }
@@ -306,7 +316,7 @@ export async function game(view, id, stale) {
   function columns() {
     const curveCard = series.length ? `<div class="card"><div class="card-h"><h2>Playtime over time</h2><div class="seg" id="g-curve-mode" aria-label="Show"><button data-cm="total" class="on">Running total</button><button data-cm="month">By month</button></div></div>
           <div id="g-curve">${gameCurve(series, 'total', g)}</div>
-          <div class="legend"><span><i class="dot" style="background:var(--accent-mark)"></i>Tracked</span>${curveKinds(series)}${series.some((x) => x.sessions) ? '<span><i class="dot" style="background:var(--accent2)"></i>Sessions</span>' : ''}${series.some((x) => x.unlocked) ? '<span><i class="dot" style="background:var(--star)"></i>Unlocks</span>' : ''}</div>
+          <div class="legend">${series.some((x) => x.tracked > 0) ? '<span><i class="dot" style="background:var(--accent-mark)"></i>Tracked</span>' : ''}${curveKinds(series)}${series.some((x) => x.sessions) ? '<span><i class="dot" style="background:var(--accent2)"></i>Sessions</span>' : ''}${series.some((x) => x.unlocked) ? '<span><i class="dot" style="background:var(--star)"></i>Unlocks</span>' : ''}</div>
           ${curve.totals.baseline_minutes ? `<p class="tiny muted" style="margin:8px 0 0">${fmtMin(curve.totals.baseline_minutes)} has no date: it counts toward lifetime, not on the curve.</p>` : ''}</div>` : '';
     const heatCard = years.length ? `<div class="card" data-either><div class="card-h"><h2>Activity</h2>${years.length > 1 ? `<div class="seg" id="g-hm-year" aria-label="Activity year">${years.map((y, i) => `<button data-y="${y}" class="${i ? '' : 'on'}">${y}</button>`).join('')}</div>` : `<span class="tiny muted">${years[0]}</span>`}</div><div id="g-heat"><div class="ins-ph short" aria-hidden="true"></div></div></div>` : '';
     const baselines = g.sessions.filter((x) => x.kind === 'baseline' && x.source !== 'inferred');
@@ -781,23 +791,36 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   const total = s?.total_minutes || 0;
   const yrs = (a, b) => (a && b && a.slice(0, 4) !== b.slice(0, 4) ? ` from ${a.slice(0, 4)} to ${b.slice(0, 4)}` : a ? ` in ${a.slice(0, 4)}` : '');
   const out = [];
+  // how long it has been quiet: its last day with play (history too), or what a platform says
+  const lastDay = [fc?.last_played_day, sp?.last_day, g.last_played_at ? new Date(g.last_played_at).toISOString().slice(0, 10) : null].filter(Boolean).sort().at(-1) || null;
+  const idle = lastDay ? Math.round((Date.now() - new Date(`${lastDay}T12:00`).getTime()) / 86_400_000) : null;
+  // a year and more: said once, with the years it was played ("Played in 2013, not since.")
+  const long = idle != null && idle >= 365;
+  let saidSince = false;
   // where it stands
   // (the hours themselves are the big figure just below: not said twice)
   if (st?.rank === 1 && st.of > 1) out.push(`<b>Your most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
   else if (st?.rank && st.rank <= 10 && st.of >= 10) out.push(`<b>Your ${ORD(st.rank)} most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
-  else if (total && sp?.first_day && !['completed', 'beaten'].includes(g.status)) out.push(`${g.status === 'playing' ? 'Playing now, since' : 'Played'}${g.status === 'playing' ? ` ${sp.first_day.slice(0, 4)}` : yrs(sp.first_day, sp.last_day)}.`);
+  else if (total && sp?.first_day && !['completed', 'beaten'].includes(g.status)) {
+    if (g.status === 'playing') out.push(`Playing now, since ${sp.first_day.slice(0, 4)}.`);
+    else { out.push(`Played${yrs(sp.first_day, sp.last_day)}${long ? ', not since' : ''}.`); saidSince = long; }
+  }
   // where you are with it
   if (g.status === 'completed' || (ach?.completed && ach.total)) out.push(ach?.completed ? 'Completed, every achievement.' : 'Completed.');
   else if (g.status === 'beaten') out.push(typical && total ? `Finished, in ${(Math.round((total / typical) * 10) / 10).toLocaleString()}× its typical length.` : 'Finished.');
   else if (fc?.available && fc.state === 'playing') {
     const span = fc.text.match(/^(.*?) to finish/)?.[1];
     out.push(`About <b>${esc(span)}</b> to finish at your pace, around ${fmtDate(new Date(`${fc.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`);
-  } else if (fc?.available && fc.state === 'idle') out.push(`${fmtMin(fc.remaining_minutes)} from the end, and not played in four weeks.`);
-  else if (g.status === 'dropped') out.push('Set aside.');
+  } else if (fc?.available && fc.state === 'idle' && !long) {
+    // how far from the end, and how long it has been quiet ("about": the hours played are mostly assumed)
+    const about = fc.assumed_minutes * 2 >= fc.played_minutes && fc.played_minutes > 0;
+    const quiet = idle != null && idle > 35 ? `, not played for ${idle < 61 ? `${Math.round(idle / 7)} weeks` : `${Math.round(idle / 30.44)} months`}` : ', and not played in four weeks';
+    out.push(`${about ? 'About ' : ''}${fmtMin(fc.remaining_minutes, { short: about })} from the end${quiet}.`);
+  } else if (g.status === 'dropped') out.push('Set aside.');
   else if (!total && typical) out.push(`Not started. It usually takes about ${fmtMin(typical, { short: true })}.`);
-  else if (g.last_played_at && Date.now() - g.last_played_at > 365 * 86_400_000) {
-    const y = Math.floor((Date.now() - g.last_played_at) / (365.25 * 86_400_000));
-    out.push(`Last played ${y === 1 ? 'a year' : `${y} years`} ago.`);
+  else if (long && !saidSince) {
+    const y = Math.floor(idle / 365.25);
+    out.push(`Last played ${y <= 1 ? 'a year' : `${y} years`} ago.`);
   }
   // one more figure, when there is room
   if (out.length < 2 && ach?.total && ach.unlocked && !ach.completed) out.push(`${Math.round(ach.percent || 0)}% of its achievements unlocked.`);
@@ -808,13 +831,13 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
 function forecastCard(f) {
   const span = f.text.match(/^(.*?) to finish/)?.[1];
   const lead = f.state === 'playing' ? `<b>${esc(span)}</b> to finish at this pace, around ${fmtDate(new Date(`${f.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`
-    : f.state === 'idle' ? `<b>${fmtMin(f.remaining_minutes)}</b> left. Not played in the last four weeks.`
+    : f.state === 'idle' ? `<b>${f.assumed_minutes * 2 >= f.played_minutes ? 'About ' : ''}${fmtMin(f.remaining_minutes)}</b> left. ${esc(f.quiet || 'Not played in the last four weeks.')}`
       : `<b>Past</b> the ${f.personal_pace ? 'length expected at your pace' : 'typical length'}.`;
   const length = f.personal_pace ? `${fmtMin(f.expected_minutes)} at your pace (${f.pace_ratio}× the typical ${fmtMin(f.typical_minutes)})` : `the typical ${fmtMin(f.typical_minutes)}`;
   return `<div class="card" id="g-forecast"><div class="card-h"><h2>Finish forecast</h2><span class="tiny muted">${f.basis === 'main' ? 'main story' : 'main + extras'}</span></div>
     <p class="ins-lead">${lead}</p>
     <div class="split-bar" role="img" aria-label="${f.percent}% of the expected length played"><i style="width:${f.percent}%;background:var(--accent-mark)"></i></div>
-    <p class="small muted" style="margin:8px 0 0">${fmtMin(f.played_minutes)} of ${length}${f.state === 'playing' ? ` · ${fmtMin(f.weekly_minutes)} a week lately` : ''}</p></div>`;
+    <p class="small muted" style="margin:8px 0 0">${fmtMin(f.played_minutes)} of ${length}${f.state === 'playing' ? ` · ${fmtMin(f.weekly_minutes)} a week lately` : ''}${f.assumed_minutes > 0 ? ` · ${f.assumed_minutes >= f.played_minutes ? 'all' : fmtMin(f.assumed_minutes)} of it assumed from achievements` : ''}</p></div>`;
 }
 
 // ---------- IGDB metadata ----------
