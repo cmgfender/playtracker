@@ -869,7 +869,9 @@ describe('observability: provider failures, presence and secrets', () => {
     assert.equal((await report(100)).status, 200);
     assert.equal((await S.put('/api/v1/settings', { webhook_url: 'https://hooks.example.test/pt', webhook_on: 'errors' })).status, 200);
     let n = hooks.received.length;
-    await S.post(`/api/v1/accounts/${ids.revoked}/sync?wait=true`);
+    // (an account that has not failed yet: the same failure again is posted only once)
+    const revoked = await steamAccount('Revoked for hooks', KEYS.revoked);
+    await S.post(`/api/v1/accounts/${revoked}/sync?wait=true`);
     await waitFor(() => hooks.received.length > n, { timeout: 3000, what: 'error webhook' });
     const sent = hooks.received.at(-1).body;
     assert.equal(sent.event, 'sync.failed');
