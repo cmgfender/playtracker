@@ -188,14 +188,16 @@ describe('finish forecast and backlog', () => {
       available: true, game_id: rpg, typical_minutes: 1800, basis: 'main', pace_ratio: 1, personal_pace: false,
       expected_minutes: 1800, played_minutes: 480, remaining_minutes: 1320, percent: 27,
       weekly_minutes: 153, weeks: 8.6, finish_day: '2026-05-17', state: 'playing', text: null,
+      last_played_day: '2026-03-18', idle_days: 0, assumed_minutes: 0, quiet: null,
     }); // 480 minutes in 22 days are 153 a week; 1320 left are 8.6 weeks
     assert.equal(f.text, 'About 9 weeks to finish: 22h left of 30h typical, at 2h 33m a week.');
   });
 
-  test('not played lately: what is left, without a date; past the typical length: said so', async () => {
+  test('not played lately: what is left, without a date, and for how long it has been quiet; past the typical length: said so', async () => {
     const i = await h.get(`/games/${idle}/forecast`);
     assert.deepEqual([i.state, i.remaining_minutes, i.weekly_minutes, i.weeks, i.finish_day], ['idle', 510, 0, null, null]);
-    assert.equal(i.text, 'About 8h 30m left of 10h typical. Not played in the last four weeks.');
+    // last played on November 2: four months, not "the last four weeks"
+    assert.equal(i.text, 'About 8h 30m left of 10h typical. Not played for about 4 months.');
     const o = await h.get(`/games/${over}/forecast`);
     assert.deepEqual([o.state, o.remaining_minutes, o.percent, o.weeks], ['past', 0, 100, null]);
     assert.equal(o.text, 'Past the 2h typical: 3h 20m played.');

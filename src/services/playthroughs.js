@@ -8,6 +8,7 @@ import { familyOf } from './platforms.js';
 import { HttpError } from '../util.js';
 import { reinferMany } from './inference.js';
 import { flushRollups } from './rollup.js';
+import { assumedSql } from './assumed.js';
 
 const DAY = 86400000;
 export const PLAYTHROUGH = 'playthrough:';
@@ -68,7 +69,7 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   const minutes = b.minutes == null || b.minutes === '' ? 0 : Number(b.minutes);
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number, 0 or more');
   const on = playedOn(b.platform ?? b.played_on);
-  return { ...on, start, end, coarse, minutes, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null };
+  return { ...on, start, end, coarse, minutes, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null, keep_assumed: b.keep_assumed === true };
 }
 
 /** Add a checked playthrough as a copy of the game; returns its entry id. */
@@ -81,8 +82,12 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   if (!p.start && !p.end) delete hist.manual;
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label }), JSON.stringify(hist)).lastInsertRowid);
+    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}) }), JSON.stringify(hist)).lastInsertRowid);
   if (p.status && statuses.includes(p.status)) db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'").run(p.status, now, gameId);
+  // hours you give replace the hours assumed from achievements (planAssumed skips a game with
+  // hours by hand from now on): removed here, so they never count twice until the next sync.
+  // keep_assumed: you say they were other play, and both count (planAssumed does not skip for it)
+  if (p.minutes > 0 && !p.keep_assumed) db.prepare(`DELETE FROM entries WHERE game_id = ? AND ${assumedSql('entries')}`).run(gameId);
   if (p.minutes > 0) { flushRollups(db); reinferMany(db, [id], { settings }); }
   flushRollups(db);
   return id;

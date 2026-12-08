@@ -1726,7 +1726,7 @@ export function registerRoutes(r, app) {
     const label = `Added a playthrough of ${gameTitle(gid)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
     return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: gid })));
   }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
-    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate? }',
+    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count) }',
     returns: `{ playthrough_id, game_id }.${FIX_RET}` });
   r.post('/api/v1/playthroughs/bulk', (c) => {
     const rows = Array.isArray(c.body?.rows) ? c.body.rows : null;

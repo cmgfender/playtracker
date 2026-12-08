@@ -5,6 +5,7 @@
 import { memo, filter, dayKey } from './stats.js';
 import { paceStats } from './insights.js';
 import { fmtMinutes } from '../util.js';
+import { assumedSql } from './assumed.js';
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -14,6 +15,8 @@ const MIN_WEEKLY = 15;      // minutes a week below which a game is not being pl
 const MIN_PACE_GAMES = 3;   // finished games needed before the player's own ratio is trusted
 const RATE_DAYS = 90;       // games added and finished are counted over this many days
 const DONE = new Set(['completed', 'beaten']);
+const RECENT_DAYS = 35;     // up to this long since the last play, "not played in the last four weeks"
+const LONG_DAYS = 365;      // from this long on, the year it was last played: "not played since 2013"
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const round1 = (x) => Math.round(x * 10) / 10;
@@ -41,6 +44,16 @@ export function spanText(weeks) {
 }
 
 /**
+ * How long a game has been quiet, in words: "Not played in the last four weeks.", "Not played for
+ * about 3 months.", "Not played since 2013." (lastDay: 'YYYY-MM-DD' of the last play, or null).
+ */
+export function quietText(lastDay, idleDays) {
+  if (!lastDay || idleDays == null || idleDays <= RECENT_DAYS) return 'Not played in the last four weeks.';
+  if (idleDays < LONG_DAYS) return `Not played for ${spanText(idleDays / 7)}.`;
+  return `Not played since ${lastDay.slice(0, 4)}.`;
+}
+
+/**
  * When a game will be finished at the pace it is played. null for an unknown game; otherwise
  * { available: false, reason } when there is nothing to forecast (no typical time, already
  * finished or dropped), or the forecast: what is left of the expected length and, when the game
@@ -49,7 +62,9 @@ export function spanText(weeks) {
 export function finishForecast(db, gameId, { now = Date.now() } = {}) {
   return memo(db, `forecast:${gameId}:${dayKey(now)}`, () => {
     const g = db.prepare(`SELECT g.id, g.title, g.status, m.ttb_main, m.ttb_extra,
-        (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
+        (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes,
+        (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND ${assumedSql('e')}) assumed,
+        (SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND e.last_played_at <= ${Number(now)}) last_at
       FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?`).get(gameId);
     if (!g) return null;
     const typical = g.ttb_main || g.ttb_extra || 0;
@@ -67,6 +82,13 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
     const since = first ? Math.round((Date.parse(`${dayKey(now)}T12:00:00`) - Date.parse(`${first}T12:00:00`)) / DAY) + 1 : PACE_DAYS;
     const span = Math.min(PACE_DAYS, Math.max(7, since));
     const weekly = trackedSince(db, dayKey(now - (span - 1) * DAY), g.id) / (span / 7);
+    // when it was last played: its last day with play of any kind (history too), or what a platform
+    // says, whichever is later; never after today
+    const fa = filter('p', { gameId: g.id, estimates: 'include' });
+    const lastPlay = db.prepare(`SELECT MAX(p.day) d ${fa.sql}`).get(...fa.args).d;
+    const today = dayKey(now);
+    const lastDay = [lastPlay, g.last_at ? dayKey(g.last_at) : null].filter((d) => d && d <= today).sort().at(-1) || null;
+    const idleDays = lastDay ? Math.round((Date.parse(`${today}T12:00:00`) - Date.parse(`${lastDay}T12:00:00`)) / DAY) : null;
     const out = {
       available: true, game_id: g.id,
       typical_minutes: typical, basis: g.ttb_main ? 'main' : 'extra',
@@ -75,15 +97,21 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
       percent: Math.min(100, Math.round((played / expected) * 100)),
       weekly_minutes: Math.round(weekly), weeks: null, finish_day: null,
       state: !remaining ? 'past' : weekly < MIN_WEEKLY ? 'idle' : 'playing',
+      // the last play and the days since; how much of the time played is assumed from achievements
+      last_played_day: lastDay, idle_days: idleDays, assumed_minutes: Math.round(g.assumed),
+      quiet: null,
     };
+    if (out.state === 'idle') out.quiet = quietText(lastDay, idleDays);
     if (out.state === 'playing') {
       out.weeks = round1(remaining / weekly);
       out.finish_day = dayKey(now + out.weeks * WEEK);
     }
     const length = `${fmtMinutes(expected)}${pace.personal ? ' at your pace' : ' typical'}`;
-    out.text = out.state === 'past' ? `Past the ${length}: ${fmtMinutes(played)} played.`
-      : out.state === 'idle' ? `About ${fmtMinutes(remaining)} left of ${length}. Not played in the last four weeks.`
-        : `${spanText(out.weeks).replace(/^./, (c) => c.toUpperCase())} to finish: ${fmtMinutes(remaining)} left of ${length}, at ${fmtMinutes(out.weekly_minutes)} a week.`;
+    // (hours assumed from achievements are a guess: a forecast resting mostly on them says so)
+    const guess = played > 0 && g.assumed * 2 >= played ? (g.assumed >= played ? ' The time played is assumed from its achievements.' : ' Most of the time played is assumed from its achievements.') : '';
+    out.text = (out.state === 'past' ? `Past the ${length}: ${fmtMinutes(played)} played.`
+      : out.state === 'idle' ? `About ${fmtMinutes(remaining)} left of ${length}. ${out.quiet}`
+        : `${spanText(out.weeks).replace(/^./, (c) => c.toUpperCase())} to finish: ${fmtMinutes(remaining)} left of ${length}, at ${fmtMinutes(out.weekly_minutes)} a week.`) + guess;
     return out;
   });
 }

@@ -266,19 +266,27 @@ export function stillPlayingSheet(items, { onDone = rerender } = {}) {
 /** The fields of one playthrough: where, when, how long. Read back with readPlaythroughForm. */
 let platformsP = null;
 export const playedOnList = () => (platformsP ||= api('/playthroughs/platforms').then((r) => r.items).catch(() => []));
-export function playthroughFields(id, { release = null } = {}) {
+export function playthroughFields(id, { release = null, hint = null } = {}) {
   const yr = new Date().getFullYear();
+  // suggestions from what Vestigo knows: a tap fills the field (nothing is filled in unasked)
+  const sug = (field, value, text, why = '') => `<button type="button" class="chip play-sug" data-sug="${field}" data-v="${esc(value)}"${why ? ` title="${esc(why)}"` : ''}>${esc(text)}${why ? ` <span class="dim">${esc(why)}</span>` : ''}</button>`;
+  const row = (items) => (items.length ? `<div class="chips play-sugs">${items.join('')}</div>` : '');
+  const onSug = hint?.on ? row([sug('on', hint.on, hint.on, hint.assumed ? 'its achievements' : 'your copy')]) : '';
+  const hSug = row((hint?.hours || []).map(([m, why]) => sug('hours', String(Math.round((m / 60) * 2) / 2), fmtMin(m, { short: m >= 600 }), why)));
+  const whenSug = hint?.from ? row([sug('months', `${hint.from}|${hint.to}`, hint.from === hint.to ? monthWords(hint.from) : `${monthWords(hint.from)} to ${monthWords(hint.to)}`, hint.assumed || hint.on ? 'its unlocks' : 'your play')]) : '';
   return `<div class="play-form stack" data-pt="${id}">
     <div class="grid grid-2">
-      <div class="field"><label for="${id}-on">Played on</label><input class="input" id="${id}-on" name="on" list="${id}-plats" placeholder="PlayStation 2, Game Boy, PC…" autocomplete="off"><datalist id="${id}-plats"></datalist></div>
-      <div class="field"><label for="${id}-h">Hours, roughly <span class="dim">(optional)</span></label><input class="input" id="${id}-h" name="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" placeholder="None: played, no hours"></div>
+      <div class="field"><label for="${id}-on">Played on</label><input class="input" id="${id}-on" name="on" list="${id}-plats" placeholder="PlayStation 2, Game Boy, PC…" autocomplete="off"><datalist id="${id}-plats"></datalist>${onSug}</div>
+      <div class="field"><label for="${id}-h">Hours, roughly <span class="dim">(optional)</span></label><input class="input" id="${id}-h" name="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" placeholder="None: played, no hours">${hSug}</div>
     </div>
     <div class="field"><label for="${id}-when">When</label><select class="input" id="${id}-when" name="when">
       <option value="months">From a month to a month</option><option value="year">During one year</option>${release ? `<option value="release">At release (${new Date(release).getFullYear()}, the first 3 months)</option>` : ''}<option value="none">I don’t remember</option></select></div>
     <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" max="${yr}-12"></div>
       <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" max="${yr}-12"></div></div>
+    ${whenSug ? `<div data-when="months" class="play-when-sug">${whenSug}</div>` : ''}
     <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
     <label class="row small" style="gap:8px"><input type="checkbox" name="separate"> Another play, not in any account’s hours (a second copy, another console)</label>
+    ${hint?.assumed ? `<label class="row small" style="gap:8px"><input type="checkbox" name="keep_assumed"> Keep the ${fmtMin(hint.assumed, { short: hint.assumed >= 600 })} assumed from its achievements too: this was other play</label>` : ''}
   </div>`;
 }
 export function mountPlaythroughFields(el, id, refresh) {
@@ -288,12 +296,27 @@ export function mountPlaythroughFields(el, id, refresh) {
   // (typing is previewed as you go; a blur's change would preview again and move the button under the pointer)
   f.addEventListener('change', (e) => { sync(); if (e.target.matches('select, [type=checkbox]')) refresh?.(); });
   let t; f.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => refresh?.(), 350); });
+  // a suggestion fills its field, is marked as chosen, and the preview follows
+  f.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sug]');
+    if (!b) return;
+    const v = b.dataset.v;
+    if (b.dataset.sug === 'months') {
+      const [a, z] = v.split('|');
+      f.querySelector('[name=when]').value = 'months';
+      f.querySelector('[name=from]').value = a; f.querySelector('[name=to]').value = z;
+      sync();
+    } else f.querySelector(`[name=${b.dataset.sug === 'on' ? 'on' : 'hours'}]`).value = v;
+    b.closest('.play-sugs').querySelectorAll('.chip').forEach((x) => x.classList.toggle('on', x === b));
+    refresh?.();
+  });
   sync();
 }
 export function readPlaythroughForm(el, id) {
   const f = el.querySelector(`[data-pt="${id}"]`);
   const v = (n) => f.querySelector(`[name=${n}]`).value.trim();
   const body = { platform: v('on') || 'other', separate: f.querySelector('[name=separate]').checked };
+  if (f.querySelector('[name=keep_assumed]')?.checked) body.keep_assumed = true;
   const hrs = Number(v('hours'));
   if (v('hours') && Number.isFinite(hrs) && hrs > 0) body.minutes = Math.round(hrs * 60);
   const w = v('when');
@@ -311,19 +334,55 @@ export function readPlaythroughForm(el, id) {
   return body;
 }
 
+// an older console reports achievements and no playtime: a guess for one names the console it was
+const NO_TIME_CONSOLE = { xbox: 'Xbox 360', psn: 'PlayStation 3' };
+const monthKey = (day) => (day ? day.slice(0, 7) : null);
+const monthWords = (key) => new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+
+/**
+ * What Vestigo already knows that helps fill in a time you played a game: the console (its copies;
+ * Xbox 360 for an Xbox copy with hours assumed from achievements), the months (its unlocks, else
+ * its play) and the hours (the assumed ones, IGDB's typical times). { on, from, to, hours: [[minutes, why]], assumed }.
+ */
+export function playthroughHints(g) {
+  const es = (g.entries || []).filter((e) => !e.excluded);
+  const guesses = es.filter((e) => e.account_id == null && String(e.ext_id || '').startsWith('assumed:'));
+  const assumed = guesses.reduce((a, e) => a + (e.playtime_min || 0), 0);
+  const copy = es.find((e) => e.account_id != null);
+  const on = (guesses[0] && NO_TIME_CONSOLE[guesses[0].platform]) || (copy ? plat(copy.platform).label : null);
+  const sp = g.story?.span || {};
+  const from = monthKey(sp.unlock_first_day || sp.first_day);
+  const to = monthKey(sp.unlock_last_day || sp.last_day) || from;
+  const ttb = g.meta?.time_to_beat || {};
+  const hours = [];
+  if (assumed) hours.push([assumed, 'assumed from its achievements']);
+  if (ttb.main) hours.push([ttb.main, 'IGDB: main story']);
+  if (ttb.extra && ttb.extra !== ttb.main) hours.push([ttb.extra, 'IGDB: main + extras']);
+  return { on, from, to, hours: hours.slice(0, 3), assumed };
+}
+
 /** Add a time you played this game: one sheet, its preview, Undo. Refused with the reason when an account here may already count it. */
 export function playthroughSheet(g, { onDone = rerender } = {}) {
   const id = 'play';
+  const hint = playthroughHints(g);
+  const replaces = hint.assumed ? ` Hours you give <b>replace</b> the ${hrs(hint.assumed)} assumed from its achievements, unless you say to keep both.` : '';
   return fixSheet({
     title: `Add a time you played ${esc(g.title)}`,
-    lead: 'Where, when and roughly how long. It counts as a play of its own: its hours add to the game, on the dates you give.',
+    lead: `Where, when and roughly how long. It counts as a play of its own: its hours add to the game, on the dates you give.${replaces}`,
     choices: [{
       id: 'add', label: 'Add it', cta: 'Add this play',
-      input: playthroughFields(id, { release: g.meta?.release_date || null }),
+      input: playthroughFields(id, { release: g.meta?.release_date || null, hint }),
       ready: (el) => !!el.querySelector(`#${id}-on`)?.value.trim(),
-      waiting: 'Say where you played it.',
+      waiting: hint.on ? `Say where you played it. Tap a suggestion to fill it in.` : 'Say where you played it.',
       mount: (el, show) => mountPlaythroughFields(el, id, show),
-      request: (dry, el) => fixCall(`/games/${g.id}/playthroughs`, { body: readPlaythroughForm(el, id) })(dry),
+      request: async (dry, el) => {
+        const body = readPlaythroughForm(el, id);
+        const r = await fixCall(`/games/${g.id}/playthroughs`, { body })(dry);
+        // what happens to the guess, said where the change is previewed
+        if (!dry || !hint.assumed) return r;
+        return { ...r, warn: body.minutes > 0 && !body.keep_assumed ? `The ${hrs(hint.assumed)} assumed from its achievements go: the game counts your ${hrs(body.minutes)} instead.`
+          : body.minutes > 0 ? `Your ${hrs(body.minutes)} count beside the ${hrs(hint.assumed)} assumed from its achievements.` : `With no hours, the ${hrs(hint.assumed)} assumed from its achievements stay.` };
+      },
     }],
     onDone,
   });
