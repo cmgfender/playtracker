@@ -62,3 +62,15 @@ test('a row on a copy you set not to count stays apart (its hours still count)',
   const r = load([{ title: 'Celeste', platform: 'steam', playtime_minutes: 0, excluded: true }, { title: 'Celeste', platform: 'pc', playtime_minutes: 900 }]);
   assert.deepEqual([r.copies, r.total], [2, 900]);
 });
+
+// Found by fuzz-ops seed 4 (an export imported again): a counted PC copy, then the Steam copy you
+// set not to count, in that order. The excluded row joined the PC copy and its hours counted.
+test('a row you set not to count, after a counted row of its family, stays apart and is not counted', () => {
+  for (const rows of [
+    [{ title: 'Portal 2', platform: 'pc', playtime_minutes: 3720 }, { title: 'Portal 2', platform: 'steam', playtime_minutes: 5220, excluded: true }],
+    [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 5220, excluded: true }, { title: 'Portal 2', platform: 'pc', playtime_minutes: 3720 }],
+  ]) {
+    const r = load(rows);
+    assert.deepEqual([r.copies, r.total], [2, 3720], JSON.stringify(rows.map((x) => x.platform)));
+  }
+});

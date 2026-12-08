@@ -6,7 +6,7 @@ import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } fr
 import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionItem, groupByDay, logSessionModal, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal } from './accounts.js';
-import { stillPlayingSheet } from './fix.js';
+import { stillPlayingSheet, whichDaysSheet } from './fix.js';
 
 // =====================================================================
 // Dashboard
@@ -168,6 +168,7 @@ export async function dashboard(view, stale) {
     on.has('facts') ? api('/stats/facts?limit=4').catch(() => null) : null,
     api('/summary/brief').catch(() => null),
     api('/still-playing').catch(() => null),
+    api('/which-days').catch(() => null),
     api('/same-play').catch(() => null),
     on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
   ]);
@@ -203,7 +204,7 @@ export async function dashboard(view, stale) {
 
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
-  const [heat, upNext, dupes, hist, recap, facts, brief, still, same, miles] = await (early || sections());
+  const [heat, upNext, dupes, hist, recap, facts, brief, still, gaps, same, miles] = await (early || sections());
   // the first-run checklist stays on Home (on the device that saw it) until it is dismissed
   const ck = lsGet(FIRSTRUN) === '1' ? await checklistData(d.accounts, true, { dupes, hist }) : null;
   if (stale()) return;
@@ -216,6 +217,7 @@ export async function dashboard(view, stale) {
     nDupes && ['/duplicates', 'dupes', nDupes === 1 ? 'A game may be counted twice' : `${nDupes} games may be counted twice`, 'Merge them or leave one out'],
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
+    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread evenly until you say`],
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);
@@ -283,6 +285,7 @@ export async function dashboard(view, stale) {
     <button class="fab" id="fab-log" aria-label="Log session">${icon('plus')}</button>`;
   mountCharts(view);
   view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
+  view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => logSessionModal());
   $('#fab-log').addEventListener('click', () => logSessionModal());
