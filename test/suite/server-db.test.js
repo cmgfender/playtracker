@@ -1542,6 +1542,9 @@ describe('scale: 20k games and 200k sessions seeded directly', () => {
     const before = { all: (await app.api('/api/v1/stats?range=all')).json, heat: (await app.api('/api/v1/stats/heatmap?year=2025')).json, life: (await app.api('/api/v1/stats/lifetime')).json, games: (await app.api('/api/v1/games?limit=1')).json };
     const t = Date.now();
     ok(await app.api('/api/v1/sessions', { method: 'POST', body: { game_id: gid, minutes: 60, started_at: '2025-06-15T10:00:00Z' } }), 'add session');
+    // (the library now holds it: the tests after this one count on it even if a check below fails)
+    const was = exp.byGame.get(gid).minutes;
+    exp.total += 60; exp.sessions += 1; exp.byGame.get(gid).minutes += 60;
     assert.ok(Date.now() - t < LIMIT, 'a write stays fast at scale');
     const all = fast(await timed('/api/v1/stats?range=all'), 'stats after write');
     assert.equal(all.total_minutes, before.all.total_minutes + 60);
@@ -1550,8 +1553,7 @@ describe('scale: 20k games and 200k sessions seeded directly', () => {
     assert.equal(heat.days['2025-06-15'], (before.heat.days['2025-06-15'] || 0) + 60);
     assert.equal(fast(await timed('/api/v1/stats/lifetime'), 'life').total_minutes, before.life.total_minutes + 60);
     assert.equal(fast(await timed('/api/v1/games?limit=1'), 'games').total_minutes, before.games.total_minutes + 60);
-    assert.equal(fast(await timed(`/api/v1/games/${gid}`), 'game').minutes, exp.byGame.get(gid).minutes + 60);
-    exp.total += 60; exp.sessions += 1; exp.byGame.get(gid).minutes += 60;
+    assert.equal(fast(await timed(`/api/v1/games/${gid}`), 'game').minutes, was + 60);
     H.assertHealthy(assert, app.db, 'scale db');
   });
 

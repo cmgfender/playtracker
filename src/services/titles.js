@@ -24,7 +24,22 @@ const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9 };
 const ROMAN_HIGH = { xi: 11, xii: 12, xiii: 13, xiv: 14, xv: 15, xvi: 16, xvii: 17, xviii: 18, xix: 19, xx: 20 };
 const ROMAN_HIGH_RE = /(?<![\p{L}\p{N}\p{M}])(?:xi|xii|xiii|xiv|xv|xvi|xvii|xviii|xix|xx)(?![\p{L}\p{N}\p{M}])/gu;
 
+// the library-wide views (series, franchises, a game's standing) normalise every title again after
+// each write: a pure function of the title, so its answers are kept (cleared past a bound)
+const NORM_CACHE = new Map();
+const NORM_CACHE_MAX = 100_000;
+
 export function normalizeTitle(title) {
+  const key = typeof title === 'string' ? title : String(title || '');
+  const hit = NORM_CACHE.get(key);
+  if (hit !== undefined) return hit;
+  const out = normalizeUncached(key);
+  if (NORM_CACHE.size >= NORM_CACHE_MAX) NORM_CACHE.clear();
+  NORM_CACHE.set(key, out);
+  return out;
+}
+
+function normalizeUncached(title) {
   let t = String(title || '')
     .replace(/[™®©℠]/g, '') // before NFKD, which spells ™ as "TM"
     .normalize('NFKD')

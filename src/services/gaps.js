@@ -30,13 +30,16 @@ export const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function lumpRows(db, { gameId = null, entryId = null, syncId = null } = {}) {
-  const where = ["s.basis = 'gap'", "s.kind = 'play'"];
+  // (all of them: a scan of the table, cheaper than the kind index looking up every play row)
+  const where = ["s.basis = 'gap'", gameId || entryId ? "s.kind = 'play'" : "+s.kind = 'play'"];
   const args = [];
   if (gameId) { where.push('e.game_id = ?'); args.push(gameId); }
-  if (entryId) { where.push('s.entry_id = ?'); args.push(entryId); }
+  if (entryId) { where.push('e.id = ?'); args.push(entryId); }
   if (syncId != null) { where.push('s.sync_id IS ?'); args.push(syncId); }
-  return db.prepare(`SELECT s.*, e.game_id, e.platform, e.account_id, g.title, g.cover_url FROM sessions s
-      JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
+  // one game or copy: from its entries to their sessions (indexed), never through every play session
+  const from = gameId || entryId ? 'entries e CROSS JOIN sessions s ON s.entry_id = e.id' : 'sessions s JOIN entries e ON e.id = s.entry_id';
+  return db.prepare(`SELECT s.*, e.game_id, e.platform, e.account_id, g.title, g.cover_url FROM ${from}
+      JOIN games g ON g.id = e.game_id
       WHERE ${where.join(' AND ')} ORDER BY s.entry_id, s.sync_id, COALESCE(s.started_at, s.window_start)`).all(...args);
 }
 
