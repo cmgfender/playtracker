@@ -1,7 +1,8 @@
 // Vestigo: copy your TrueAchievements game collection, for Settings -> Import.
 //
 // Run it on your TrueAchievements game collection page (trueachievements.com/gamer/<you>/gamecollection),
-// e.g. as a bookmarklet. It reads the collection page by page, then each game's achievement list
+// e.g. as a bookmarklet, signed in to TrueAchievements as yourself (a game's achievement page
+// shows the signed-in gamer's unlocks). It reads the collection page by page, then each game's achievement list
 // (yours: what you won, when, its Gamerscore), and copies the result to the clipboard as JSON -
 // paste it into Vestigo's import box. It only reads pages you can see; nothing is sent anywhere.
 //
@@ -31,7 +32,8 @@
   const minutes = (s) => {
     s = clean(s);
     if (!s) return null;
-    const h = /(\d+)\s*hr/.exec(s); const mi = /(\d+)\s*min/.exec(s);
+    s = s.replace(/(\d),(\d)/g, '$1$2'); // "1,234 hrs"
+    const h = /(\d+)\s*(?:hrs?|hours?)\b/i.exec(s); const mi = /(\d+)\s*(?:mins?|minutes?)\b/i.exec(s);
     return h || mi ? (h ? Number(h[1]) * 60 : 0) + (mi ? Number(mi[1]) : 0) : null;
   };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -66,24 +68,41 @@
   /** Every page of the collection (TrueAchievements pages it with AJAXList). */
   async function collection(onProgress) {
     const all = new Map();
+    const missed = [];
     const sig = () => rows().map((r) => r.url).join('|');
-    const last = Math.max(1, ...[...document.querySelectorAll('.pagination a, .pager a, .pagination li, .pager li')].map((a) => Number(clean(a.innerText))).filter(Number.isFinite));
+    // the highest page number the pager shows now (it may show only the next few: read again each page)
+    const lastShown = () => Math.max(1, ...[...document.querySelectorAll('.pagination a, .pager a, .pagination li, .pager li')].map((a) => Number(clean(a.innerText))).filter(Number.isFinite));
+    let last = lastShown();
     for (let p = 1; p <= last; p++) {
-      if (p > 1 || last > 1) {
+      if (last > 1 && window.AJAXList?.Buttons) {
         const before = sig();
-        window.AJAXList?.Buttons?.('oGameCollectionP', String(p));
-        for (let i = 0; i < 80 && sig() === before && p > 1; i++) await sleep(250);
+        window.AJAXList.Buttons('oGameCollectionP', String(p));
+        // (page 1 may be the one shown already: then nothing changes, and a short wait is enough)
+        let changed = false;
+        for (let i = 0; i < (p === 1 ? 8 : 80); i++) { await sleep(250); if (sig() !== before) { changed = true; break; } }
+        if (!changed && p > 1) { missed.push(p); onProgress?.(`Collection page ${p} did not load: skipped`); continue; }
         await sleep(400);
       }
       for (const r of rows()) all.set(r.url, r);
+      last = Math.max(last, lastShown());
       onProgress?.(`Collection page ${p} of ${last}: ${all.size} games`);
     }
-    return [...all.values()];
+    const games = [...all.values()];
+    if (missed.length) games.missed_pages = missed;
+    return games;
   }
 
   /** One game's achievements for the gamer whose collection this is. */
   async function achievements(url) {
-    const html = await (await fetch(url, { credentials: 'include' })).text();
+    let res;
+    for (let tries = 0; ; tries++) {
+      res = await fetch(url, { credentials: 'include' });
+      // too many requests: wait and try again (at most 3 times), never keep asking
+      if (res.status === 429 && tries < 3) { await sleep(30_000 * (tries + 1)); continue; }
+      break;
+    }
+    if (!res.ok) throw new Error(`TrueAchievements answered ${res.status}`);
+    const html = await res.text();
     const doc = new DOMParser().parseFromString(html, 'text/html');
     return [...doc.querySelectorAll('li.w, li.nw')].map((li, i) => {
       const a = li.querySelector('a.title');
@@ -111,12 +130,20 @@
       for (const g of games) {
         n++;
         if (!g.achievements_won) continue; // nothing won: the counts say it all
-        try { g.achievements = await achievements(g.url); } catch (e) { g.error = String(e.message || e); }
+        try {
+          g.achievements = await achievements(g.url);
+          // (the list shows the signed-in gamer's unlocks: on someone else's collection it would not be theirs)
+          const won = g.achievements.filter((a) => a.unlocked).length;
+          if (!g.achievements.length) g.error = 'No achievement list on the game page';
+          else if (g.achievements_won != null && won !== g.achievements_won) g.mismatch = { listed: won, collection: g.achievements_won };
+        } catch (e) { g.error = String(e.message || e); }
         onProgress(`Achievements ${n} of ${games.length}: ${g.title}`);
         await sleep(pause);
       }
     }
-    return { source: 'trueachievements', version: 1, gamer, read_at: new Date().toISOString(), games };
+    const out = { source: 'trueachievements', version: 1, gamer, read_at: new Date().toISOString(), games };
+    if (games.missed_pages) out.missed_pages = games.missed_pages;
+    return out;
   };
 
   // run as a bookmarklet: read everything, copy it

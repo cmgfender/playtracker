@@ -138,7 +138,10 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   let importedCopies = null;
   let renamed = false;
   const me = String(account.name || '').trim().toLowerCase();
-  const importedCopy = (title, playtime = 0) => {
+  // (a copy TrueAchievements made says which console generation it was played on: an Xbox 360
+  // copy is never taken by the One / Series build of the title, nor the other way round)
+  const genOf = (devices) => (!Array.isArray(devices) || !devices.length ? null : devices.includes('Xbox360') ? (devices.some((d) => d !== 'Xbox360') ? null : '360') : 'modern');
+  const importedCopy = (title, playtime = 0, devices = null) => {
     if (!importedCopies) {
       importedCopies = new Map();
       const names = new Set();
@@ -151,23 +154,26 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         const generic = NO_PLATFORM.has(String(e.platform || '').toLowerCase());
         if (!generic && familyOf(e.platform) !== fam) continue;
         const named = importedAccount(e.ext_id, e.title);
-        const acc = named === 'gametrack' ? '' : named; // GameTrack names no account of yours
+        // GameTrack and TrueAchievements name no account of yours: they are where the copy came from
+        const ta = /^trueachievements(?: 360)?$/.test(named);
+        const acc = named === 'gametrack' || ta ? '' : named;
         if (acc) names.add(acc);
         const k = normalizeTitle(e.title);
         if (!importedCopies.has(k)) importedCopies.set(k, []);
-        importedCopies.get(k).push({ e, acc, generic });
+        importedCopies.get(k).push({ e, acc, generic, gen: ta ? (named === 'trueachievements 360' ? '360' : 'modern') : null });
       }
       renamed = names.size === 1 && !names.has(me);
     }
     const copies = importedCopies.get(normalizeTitle(title)) || [];
-    const rank = (c) => (c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
+    const gen = genOf(devices);
+    const rank = (c) => (c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
       : c.acc && c.acc === me ? 0 : !c.acc ? 1 : renamed ? 2 : Infinity);
     let best = -1;
     for (let i = 0; i < copies.length; i++) if (rank(copies[i]) < (best < 0 ? Infinity : rank(copies[best]))) best = i;
     return best < 0 ? null : copies.splice(best, 1)[0].e;
   };
   /** Move an imported copy's real sessions, evidence and your decisions onto the synced entry. */
-  const adopt = (entry, old, playtime) => {
+  const adopt = (entry, old, playtime, { unknown = false } = {}) => {
     const playMin = db.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play'").get(old.id).m;
     const firstPlay = db.prepare("SELECT MIN(COALESCE(started_at, window_start)) t FROM sessions WHERE entry_id = ? AND kind = 'play'").get(old.id).t;
     db.prepare("UPDATE sessions SET entry_id = ? WHERE entry_id = ? AND kind = 'play'").run(entry.id, old.id);
@@ -191,7 +197,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // the same play, counted once: the most the platform or the copy says (until you answer
     // "Same play?"); your recorded play is part of it, the rest is history
     const total = Math.max(playtime, playMin, beyondRounding(old.playtime_min || 0, playtime) ? old.playtime_min : 0);
-    if (old.playtime_min > 0) markSamePlay(db, entry.id, { importedMin: old.playtime_min, platformMin: playtime, from: old.platform, at: now });
+    // (a title known only from its achievements, past the cap, reports no time: 0 is "unknown",
+    // not a different count, so there is no "Same play?" to ask)
+    if (old.playtime_min > 0 && !(unknown && !playtime)) markSamePlay(db, entry.id, { importedMin: old.playtime_min, platformMin: playtime, from: old.platform, at: now });
     if (total !== playtime) db.prepare('UPDATE entries SET playtime_min = ? WHERE id = ?').run(total, entry.id);
     stats.adopted = (stats.adopted || 0) + 1;
     return { playMin, rest: total - playMin, firstPlay };
@@ -558,9 +566,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       insSnap.run(entry.id, syncId, now, playtime);
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
       // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
-      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime);
+      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices);
       if (copy) {
-        const a = adopt(entry, copy, playtime);
+        const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
         continue;
       }

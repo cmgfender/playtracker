@@ -8,6 +8,7 @@ import { tx } from '../src/db.js';
 import { applyItems, parseAccount } from '../src/services/sync.js';
 import { storeAchievements, ACH_VERSION } from '../src/services/achievements.js';
 import { taTime, isTrueAchievements, importTrueAchievements } from '../src/services/trueachievements.js';
+import { importRows } from '../src/services/importer.js';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -125,7 +126,7 @@ describe('importing a TrueAchievements collection', () => {
     assert.equal(gears[0].playtime_min, 900);
     assert.equal(achOf(gears[0].id).length, 1);
     // GTA IV: an Xbox copy, no hours, its list and dates
-    const gta4 = db.prepare("SELECT * FROM entries WHERE ext_id LIKE 'import:trueachievements:%' AND title = 'Grand Theft Auto IV'").get();
+    const gta4 = db.prepare("SELECT * FROM entries WHERE ext_id LIKE 'import:trueachievements%' AND title = 'Grand Theft Auto IV'").get();
     assert.ok(gta4, 'created');
     assert.equal(gta4.platform, 'xbox');
     assert.equal(gta4.account_id, null);
@@ -136,7 +137,7 @@ describe('importing a TrueAchievements collection', () => {
     assert.equal(g4.filter((a) => a.unlocked).length, 2);
     assert.ok(g4.every((a) => a.source === 'trueachievements'));
     // Forza: 600 minutes of history
-    const forza = db.prepare("SELECT * FROM entries WHERE ext_id LIKE 'import:trueachievements:%' AND title = 'Forza Motorsport 4'").get();
+    const forza = db.prepare("SELECT * FROM entries WHERE ext_id LIKE 'import:trueachievements%' AND title = 'Forza Motorsport 4'").get();
     assert.equal(forza.playtime_min, 600);
     assert.ok(!db.prepare("SELECT 1 FROM games WHERE title = 'Shelf Game'").get(), 'never played: left out');
     assert.deepEqual(unbalanced(), []);
@@ -162,12 +163,12 @@ describe('importing a TrueAchievements collection', () => {
     assert.equal(r.status, 200);
     assert.equal(r.json.achievements_updated, 1);
     assert.equal(r.json.achievements_imported, 0);
-    const gta4 = db.prepare("SELECT id FROM entries WHERE ext_id LIKE 'import:trueachievements:%' AND title = 'Grand Theft Auto IV'").get();
+    const gta4 = db.prepare("SELECT id FROM entries WHERE ext_id LIKE 'import:trueachievements%' AND title = 'Grand Theft Auto IV'").get();
     assert.equal(achOf(gta4.id).filter((a) => a.unlocked).length, 3);
   });
 
   test('when the Xbox account lists the title later, it takes the copy over: one entry, its achievements, nothing counted twice', () => {
-    const gta4 = db.prepare("SELECT * FROM entries WHERE ext_id LIKE 'import:trueachievements:%' AND title = 'Grand Theft Auto IV'").get();
+    const gta4 = db.prepare("SELECT * FROM entries WHERE ext_id LIKE 'import:trueachievements%' AND title = 'Grand Theft Auto IV'").get();
     tx(db, () => applyItems(db, acc, [{ extId: '1004', title: 'Grand Theft Auto IV', playtimeMin: 0, lastPlayedAt: NOW - 5 * DAY, meta: { devices: ['Xbox360'], beyond_cap: true } }],
       { settings: app.app.settings.all(), now: NOW + DAY }));
     const e = entryOf('1004');
@@ -178,14 +179,63 @@ describe('importing a TrueAchievements collection', () => {
     assert.deepEqual(unbalanced(), []);
   });
 
-  test('a score two titles share finds neither; a title two copies share joins neither', () => {
+  test('apps are left out; a title is found by its time played; several builds of a title are never doubled; a modern title not found is listed, not added', () => {
+    const settings = app.app.settings.all();
+    tx(db, () => applyItems(db, acc, [
+      { extId: '2001', title: 'Hitman 3', playtimeMin: 3307, lastPlayedAt: NOW - 50 * DAY, meta: { devices: ['XboxOne'], achievement: { currentAchievements: 30, currentGamerscore: 600 } } },
+      { extId: '2002', title: 'METAL GEAR SOLID V: THE PHANTOM PAIN', playtimeMin: 0, lastPlayedAt: NOW - 60 * DAY, meta: { devices: ['PC'] } },
+      { extId: '2003', title: 'METAL GEAR SOLID V: THE PHANTOM PAIN', playtimeMin: 5, lastPlayedAt: NOW - 60 * DAY, meta: { devices: ['XboxOne'], achievement: { currentAchievements: 23, currentGamerscore: 375 } } },
+      { extId: '2004', title: 'Red Dead Redemption', playtimeMin: 300, lastPlayedAt: NOW - 70 * DAY, meta: { devices: ['XboxOne'], achievement: { currentAchievements: 9, currentGamerscore: 90 } } },
+    ], { settings, now: NOW + 2 * DAY }));
     const before = counts();
     const res = importTrueAchievements(db, { source: 'trueachievements', games: [
-      { title: 'Mystery (Xbox One)', platform: 'Xbox One', achievements_won: 13, gamerscore_won: 215, minutes: 0, achievements: [] },
-    ] }, { settings: app.app.settings.all(), now: NOW });
-    assert.equal(res.matched, 0, 'GTA V (360) and Starfield both have 13 for 215: no guess');
-    assert.equal(res.created, 1);
-    assert.ok(counts().e === before.e + 1);
+      { title: 'Netflix', platform: 'Xbox One', achievements_won: 6, gamerscore_won: 0, gamerscore_total: 0, minutes: 116284, achievements: [ach('n1', 'Binge', true, '2016-01-01', 0)] },
+      { title: 'HITMAN World of Assassination', platform: 'Xbox One', achievements_won: 28, gamerscore_won: 515, minutes: 3307, achievements: [] },
+      { title: 'Metal Gear Solid V: The Phantom Pain', platform: 'Xbox One', achievements_won: 23, gamerscore_won: 375, minutes: 4264, achievements: [ach('m1', 'Phantom Limbs', true, '2015-09-02')] },
+      { title: 'Red Dead Redemption (Xbox 360)', platform: 'Xbox 360', achievements_won: 12, gamerscore_won: 150, minutes: 0, achievements: [ach('r1', 'Riding Shotgun', true, '2010-05-20')] },
+      { title: 'NHL 15', platform: 'Xbox One', achievements_won: 1, gamerscore_won: 15, minutes: 354, achievements: [] },
+    ] }, { settings, now: NOW + 3 * DAY });
+    assert.equal(res.skipped_apps, 1, 'Netflix');
+    assert.equal(res.matched_by_time, 1, 'Hitman 3 by its 3307 minutes');
+    assert.equal(res.matched_by_title, 1, 'MGS V: the One build, by its score');
+    assert.equal(achOf(entryOf('2003').id).length, 1);
+    assert.equal(achOf(entryOf('2002').id).length, 0);
+    assert.equal(res.created, 1, 'Red Dead on 360 is not the One build of the same name');
+    assert.deepEqual(res.created_titles, ['Red Dead Redemption']);
+    assert.equal(res.left_out, 1);
+    assert.deepEqual(res.left_out_titles, ['NHL 15']);
+    assert.equal(res.history_minutes, 0, 'no hours counted twice');
+    const after = counts();
+    assert.equal(after.e, before.e + 1);
+    assert.equal(after.m, before.m, 'total time unchanged');
+    assert.deepEqual(unbalanced(), []);
+  });
+
+  test('two builds share a title and neither shows the score: the game is found, its list is not guessed onto either', () => {
+    const settings = app.app.settings.all();
+    tx(db, () => applyItems(db, acc, [
+      { extId: '2101', title: 'Civilization VI', playtimeMin: 1750, lastPlayedAt: NOW - 50 * DAY, meta: { devices: ['PC'] } },
+      { extId: '2102', title: 'Civilization VI', playtimeMin: 20, lastPlayedAt: NOW - 50 * DAY, meta: { devices: ['XboxOne'] } },
+    ], { settings, now: NOW + 4 * DAY }));
+    const before = counts();
+    const res = importTrueAchievements(db, { source: 'trueachievements', games: [
+      { title: 'Civilization VI', platform: 'Xbox One', achievements_won: 6, gamerscore_won: 90, minutes: 1750, achievements: [ach('c1', 'Wonder', true, '2020-01-01')] },
+    ] }, { settings, now: NOW + 5 * DAY });
+    assert.equal(res.created + (res.left_out || 0), 0);
+    assert.equal(res.achievements_imported, 0);
+    assert.deepEqual(counts(), before);
+  });
+
+  test('with no Xbox account here, every played game comes in', () => {
+    const fresh = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+    try {
+      const res = importTrueAchievements(fresh.app.db, { source: 'trueachievements', games: [
+        { title: 'Halo 5: Guardians', platform: 'Xbox One', achievements_won: 10, gamerscore_won: 200, minutes: 900, achievements: [] },
+        { title: 'Halo 3', platform: 'Xbox 360', achievements_won: 5, gamerscore_won: 50, minutes: 0, achievements: [] },
+      ] }, { settings: fresh.app.settings.all(), now: NOW });
+      assert.equal(res.created, 2);
+      assert.equal(res.history_minutes, 900);
+    } finally { fresh.close(); }
   });
 
   test('odd rows are skipped, not fatal', () => {
@@ -195,4 +245,135 @@ describe('importing a TrueAchievements collection', () => {
     assert.equal(res.skipped, 1);
     assert.equal(res.created, 0);
   });
+});
+
+describe('TrueAchievements: what the adversarial review found', () => {
+  const fresh = () => {
+    const a = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+    const d = a.app.db;
+    d.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Xbox', '{}', 1, ?)").run(NOW - 400 * DAY);
+    const ac = parseAccount(d.prepare('SELECT * FROM accounts WHERE id = 1').get());
+    const sync = (items, at = NOW) => tx(d, () => applyItems(d, ac, items, { settings: a.app.settings.all(), now: at }));
+    const imp = (games, at = NOW) => importTrueAchievements(d, { source: 'trueachievements', games }, { settings: a.app.settings.all(), now: at });
+    const rows = () => d.prepare('SELECT e.id, e.account_id, e.ext_id, e.title, e.playtime_min m, e.game_id, (SELECT COUNT(*) FROM achievements x WHERE x.entry_id = e.id) ach FROM entries e ORDER BY e.id').all();
+    return { a, d, ac, sync, imp, rows };
+  };
+
+  test('a weak score (1 for 10) never puts another game\'s list on a title; an exact title is never lost to an earlier loose match', () => {
+    const w = fresh();
+    try {
+      w.sync([{ extId: '1', title: 'Zuma', playtimeMin: 0, lastPlayedAt: NOW - 900 * DAY, meta: { devices: ['Xbox360'], achievement: { currentAchievements: 1, currentGamerscore: 10 } } },
+        { extId: '2', title: 'GTA V', playtimeMin: 0, lastPlayedAt: NOW - 900 * DAY, meta: { devices: ['Xbox360'], achievement: { currentAchievements: 13, currentGamerscore: 215 } } }], NOW - DAY);
+      const res = w.imp([
+        { title: 'Gears of War 2', platform: 'Xbox 360', achievements_won: 1, gamerscore_won: 10, achievements: [ach('g', 'Gears Ach', true, '2008-11-07')] },
+        // a strong score, but GTA V is... no: "Grand Theft Auto V" names no synced title, GTA V is free
+        { title: 'Grand Theft Auto V (Xbox 360)', platform: 'Xbox 360', achievements_won: 13, gamerscore_won: 215, achievements: [ach('v', 'Welcome', true, '2013-09-17')] },
+        { title: 'Zuma', platform: 'Xbox 360', achievements_won: 1, gamerscore_won: 10, achievements: [ach('z', 'Zuma Ach', true, '2007-01-01')] },
+      ]);
+      assert.equal(res.matched_by_title, 1);
+      assert.equal(res.matched_by_score, 1);
+      assert.deepEqual(res.created_titles, ['Gears of War 2']);
+      const r = w.rows();
+      assert.equal(r.find((x) => x.title === 'Zuma').ach, 1);
+      assert.equal(r.filter((x) => /zuma/i.test(x.title)).length, 1, 'no second Zuma');
+      assert.equal(w.d.prepare("SELECT COUNT(*) n FROM achievements WHERE name = 'Gears Ach'").get().n, 1);
+      assert.equal(w.d.prepare("SELECT entry_id FROM achievements WHERE name = 'Gears Ach'").get().entry_id, r.find((x) => x.title === 'Gears of War 2').id);
+    } finally { w.a.close(); }
+  });
+
+  test('the 360 and One builds of a title are two copies; the One build Xbox lists later takes only its own', () => {
+    const w = fresh();
+    try {
+      w.d.prepare('DELETE FROM accounts').run(); // no Xbox account yet: everything comes in
+      const res = w.imp([
+        { title: 'Grand Theft Auto V (Xbox 360)', platform: 'Xbox 360', achievements_won: 13, gamerscore_won: 215, minutes: 0, achievements: [ach('a', 'A 360', true, '2013-09-17')] },
+        { title: 'Grand Theft Auto V (Xbox One)', platform: 'Xbox One', achievements_won: 2, gamerscore_won: 40, minutes: 6000, achievements: [ach('b', 'B One', true, '2014-11-23')] },
+      ]);
+      assert.equal(res.created, 2);
+      const copies = w.rows();
+      assert.equal(copies.length, 2);
+      assert.deepEqual(copies.map((x) => [x.m, x.ach]).sort(), [[0, 1], [6000, 1]]);
+      w.d.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Xbox', '{}', 1, ?)").run(NOW);
+      const ac = parseAccount(w.d.prepare("SELECT * FROM accounts WHERE platform = 'xbox'").get());
+      tx(w.d, () => applyItems(w.d, ac, [{ extId: '10', title: 'Grand Theft Auto V', playtimeMin: 6000, lastPlayedAt: NOW - DAY, meta: { devices: ['XboxOne'] } }], { settings: w.a.app.settings.all(), now: NOW + DAY, initial: true }));
+      const r = w.rows();
+      const one = r.find((x) => x.ext_id === '10');
+      assert.equal(one.ach, 1, 'the One list only');
+      assert.equal(one.m, 6000);
+      assert.ok(r.find((x) => x.ext_id.startsWith('import:trueachievements 360:')), 'the 360 copy waits for the 360 title');
+      assert.equal(w.d.prepare("SELECT name FROM achievements WHERE entry_id = ?").get(one.id).name, 'B One');
+      tx(w.d, () => applyItems(w.d, ac, [{ extId: '11', title: 'GTA V', playtimeMin: 0, lastPlayedAt: NOW - DAY, meta: { devices: ['Xbox360'], beyond_cap: true } }], { settings: w.a.app.settings.all(), now: NOW + 2 * DAY }));
+      assert.equal(w.d.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, 6000, 'nothing counted twice');
+    } finally { w.a.close(); }
+  });
+
+  test('a copy TrueAchievements made is taken over even when another named copy is in the library', () => {
+    const w = fresh();
+    try {
+      w.d.prepare('DELETE FROM accounts').run();
+      const r0 = importRows(w.d, [{ title: 'Some Old Game', platform: 'xbox', account: "Bob's Xbox", playtime_minutes: 60 }], { settings: w.a.app.settings.all(), now: NOW });
+      assert.equal(r0.entries_created, 1);
+      w.imp([{ title: 'Forza Motorsport 4', platform: 'Xbox 360', achievements_won: 4, gamerscore_won: 60, minutes: 600, achievements: [ach('f', 'Starter', true, '2011-10-11')] }]);
+      w.d.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Xbox', '{}', 1, ?)").run(NOW);
+      const ac = parseAccount(w.d.prepare("SELECT * FROM accounts WHERE platform = 'xbox'").get());
+      tx(w.d, () => applyItems(w.d, ac, [{ extId: '20', title: 'Forza Motorsport 4', playtimeMin: 600, lastPlayedAt: NOW - DAY, meta: { devices: ['Xbox360'] } }], { settings: w.a.app.settings.all(), now: NOW + DAY, initial: true }));
+      const r = w.rows().filter((x) => /forza/i.test(x.title));
+      assert.equal(r.length, 1, 'one Forza');
+      assert.equal(r[0].m, 600);
+      assert.equal(r[0].ach, 1);
+    } finally { w.a.close(); }
+  });
+
+  test('a copy with no time, made before Xbox listed the title under its short name, folds into it on the next import', () => {
+    const w = fresh();
+    try {
+      const games = [{ title: 'Grand Theft Auto IV', platform: 'Xbox 360', achievements_won: 16, gamerscore_won: 150, minutes: 0, achievements: [ach('1', 'Off The Boat', true, '2008-04-29'), ach('2', 'Key To The City', false, null)] }];
+      w.imp(games);
+      w.sync([{ extId: '30', title: 'GTA IV', playtimeMin: 0, lastPlayedAt: NOW - DAY, meta: { devices: ['Xbox360'], beyond_cap: true, achievement: { currentAchievements: 16, currentGamerscore: 150 } } }], NOW + DAY);
+      const res = w.imp(games, NOW + 2 * DAY);
+      assert.equal(res.matched_by_score, 1);
+      assert.equal(res.folded, 1);
+      const r = w.rows();
+      assert.equal(r.length, 1);
+      assert.equal(r[0].ext_id, '30');
+      assert.equal(r[0].ach, 2);
+      assert.equal(w.d.prepare('SELECT COUNT(*) n FROM games').get().n, 1);
+      assert.deepEqual(w.imp(games, NOW + 3 * DAY).achievements_imported, 0, 'and the same file again changes nothing');
+    } finally { w.a.close(); }
+  });
+
+  test('time alone finds a game (2 hours or more) but never moves a list onto it; a 360 game played on a One is found by title and score', () => {
+    const w = fresh();
+    try {
+      w.sync([{ extId: '40', title: 'Ori', playtimeMin: 45, lastPlayedAt: NOW - 9 * DAY, meta: { devices: ['XboxOne'] } },
+        { extId: '41', title: 'Hitman 3', playtimeMin: 3307, lastPlayedAt: NOW - 9 * DAY, meta: { devices: ['XboxOne'] } },
+        { extId: '42', title: 'Fable II', playtimeMin: 600, lastPlayedAt: NOW - 9 * DAY, meta: { devices: ['XboxOne'], achievement: { currentAchievements: 3, currentGamerscore: 40 } } }], NOW - DAY);
+      const res = w.imp([
+        { title: 'Some Demo', platform: 'Xbox One', achievements_won: 1, gamerscore_won: 5, minutes: 46, achievements: [ach('d', 'Demo Ach', true, '2019-01-01')] },
+        { title: 'HITMAN World of Assassination', platform: 'Xbox One', achievements_won: 28, gamerscore_won: 515, minutes: 3307, achievements: [ach('h', 'Hit', true, '2021-01-20')] },
+        { title: 'Fable II', platform: 'Xbox 360', achievements_won: 3, gamerscore_won: 40, minutes: 600, achievements: [ach('f', 'Fable Ach', true, '2008-10-21')] },
+      ]);
+      assert.equal(res.matched_by_time, 1);
+      assert.equal(res.matched_by_title, 1);
+      assert.equal(res.left_out, 1, 'Some Demo: listed, not added');
+      assert.equal(res.created, 0);
+      assert.equal(w.d.prepare("SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.ext_id = '40'").get().n, 0);
+      assert.equal(w.d.prepare("SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.ext_id = '41'").get().n, 0, 'found by time: list not guessed');
+      assert.equal(w.d.prepare("SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.ext_id = '42'").get().n, 1);
+      assert.equal(w.d.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, 45 + 3307 + 600);
+    } finally { w.a.close(); }
+  });
+});
+
+test('TrueAchievements: a list with more unlocks than the collection counts, or one the tool flagged, is not taken (another gamer\'s)', () => {
+  const a = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+  try {
+    const res = importTrueAchievements(a.app.db, { source: 'trueachievements', games: [
+      { title: 'Halo 3', platform: 'Xbox 360', achievements_won: 1, gamerscore_won: 50, achievements: [ach('1', 'One', true, '2007-09-26'), ach('2', 'Two', true, '2007-09-27')] },
+      { title: 'Halo Wars', platform: 'Xbox 360', achievements_won: 1, gamerscore_won: 10, mismatch: { listed: 1, collection: 2 }, achievements: [ach('3', 'Three', true, '2009-03-01')] },
+    ] }, { settings: a.app.settings.all(), now: NOW });
+    assert.equal(res.created, 2);
+    assert.equal(res.lists_refused, 2);
+    assert.equal(a.app.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 0);
+  } finally { a.close(); }
 });

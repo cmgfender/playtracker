@@ -374,8 +374,9 @@ export const xbox = {
         playtimeMin: minutes ?? existing?.playtime_min ?? 0,
         // the first real total of a title so far tracked by presence includes what presence
         // already recorded; the rest is history, never new play
-        // (so is the first total of a title known only from the achievement list, past the cap)
-        backfill: since === null || (minutes != null && wasUnmetered) || (!!existing && !existing.playtime_min && !!metaOf(existing).beyond_cap),
+        // (so is the first total of a title known only from the achievement list, past the cap,
+        // even when it took over an imported copy's hours: Xbox's total includes them)
+        backfill: since === null || (minutes != null && wasUnmetered) || (!!existing && !!metaOf(existing).beyond_cap),
         ...(since != null ? { windowFrom: since } : {}),
         ...(minutes == null && !failure ? fallback : {}),
       });
