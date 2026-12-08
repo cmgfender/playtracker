@@ -51,8 +51,20 @@ export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_
  * game past Xbox's 1000-title list) is a platform entry here: it has the platform's achievements
  * and, like the platform, no time. Returns { items, no_typical (entries IGDB has no time for) }.
  */
+// An Xbox title's console generation: '360' (an Xbox 360 title, which a One or Series plays too),
+// 'modern' (One, Series, PC), null when unknown. A TrueAchievements copy says it in its account.
+function xboxGen(e) {
+  const ext = String(e.ext_id || '');
+  if (ext.startsWith('import:trueachievements 360:')) return '360';
+  if (ext.startsWith('import:trueachievements:')) return 'modern';
+  let devices = [];
+  try { devices = JSON.parse(e.meta || '{}')?.devices; } catch { /* none */ }
+  if (!Array.isArray(devices) || !devices.length) return null;
+  return devices.map(String).includes('Xbox360') ? '360' : 'modern';
+}
+
 export function planAssumed(db) {
-  const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.title, e.icon_url, e.cover_url, e.last_played_at, e.first_seen_at, g.status,
+  const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.last_played_at, e.first_seen_at, g.status,
       m.ttb_main, m.ttb_extra, m.ttb_complete, m.release_date,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1) unlocked,
@@ -64,12 +76,21 @@ export function planAssumed(db) {
       AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
     ORDER BY e.id`).all();
   const times = db.prepare('SELECT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at');
+  const timed = db.prepare(`SELECT id, ext_id, meta FROM entries WHERE game_id = ? AND platform = ? AND id != ? AND account_id IS NOT NULL
+    AND excluded = 0 AND playtime_min > 0`);
   const items = [];
   let noTypical = 0;
   const now = Date.now();
   for (const r of rows) {
     // hours you entered yourself, or imported, already say how long the game took
     if (r.by_hand) continue;
+    // another Xbox build of the game on the same console generation already counts the time (Xbox
+    // keeps a title per build, and its count can sit on one while the achievements sit on another:
+    // MGS V's 71 h on the PC title, its unlocks on the One title - one play, not two)
+    if (r.platform === 'xbox') {
+      const gen = xboxGen(r);
+      if (gen && timed.all(r.game_id, r.platform, r.id).some((x) => xboxGen(x) === gen)) continue;
+    }
     const a = assume({ ...r, finished: FINISHED.has(r.status) && r.game_minutes === 0 });
     if (!a) { noTypical++; continue; }
     const anchors = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now).slice(-500);
