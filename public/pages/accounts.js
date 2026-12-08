@@ -4,6 +4,9 @@ import {
 } from '../app.js';
 import { WD, emptyState } from './shared.js';
 
+/** Escaped text with its web addresses as links (a trailing full stop stays outside the link). */
+const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s)]+?)(?=[.,]?(?:\s|$))/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+
 // =====================================================================
 // Accounts
 // =====================================================================
@@ -49,19 +52,25 @@ export async function accountModal(platforms, existing = null) {
     modal({
       title: existing ? `Edit ${esc(a.name)}` : `Connect ${esc(info.label)}`,
       body: `<form class="stack" id="acc-f" autocomplete="off">
-        <p class="small muted" style="margin:0">${esc(info.notes)}</p>
+        ${info.about ? `<p class="small" style="margin:0"><b>What Vestigo reads:</b> ${esc(info.about)}</p>` : `<p class="small muted" style="margin:0">${esc(info.notes)}</p>`}
+        ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.charAt(0).toLowerCase() + info.need.slice(1))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
         <div class="field"><label>Display name</label><input class="input" name="name" value="${esc(a.name)}"></div>
         ${info.fields.map((f) => `<div class="field"><label>${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
-          ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>` : ''}
+          ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
           ${f.type === 'select' ? `<select class="input" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
             : `<input class="input" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${esc(a.config[f.key] ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
-          ${f.help ? `<div class="help">${esc(f.help).replace(/(https?:\/\/[^\s)]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</div>` : ''}</div>`).join('')}
+          ${f.help ? `<div class="help">${linkify(f.help)}</div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         <div class="setting" style="padding:0;border:0"><div><div class="t">Custom schedule</div><div class="d">Override the global sync schedule for this account</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
         <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}
         <div id="acc-test-r" class="small"></div>
-        <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${capabilityTable(info)}</details>
+        ${existing || info.push ? '' : `<div class="acc-next small"><b>What happens next</b><ol>
+          <li>Vestigo checks the details, then brings in your library and every hour you’ve played. That takes a minute or two.</li>
+          <li>Hours from before today are dated from what ${esc(info.label)} reports, so your charts don’t start with one huge day.</li>
+          <li>${state.runtime === 'ios' ? 'From then on, each time a total grows, that’s a session. Vestigo watches what you play while it’s open, and checks again in the background when iOS lets it.' : 'From then on, each time a total grows, that’s a session. Your server checks on its schedule, around the clock.'}</li>
+        </ol></div>`}
+        <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${info.about ? `<p class="small muted">${esc(info.notes)}</p>` : ''}${capabilityTable(info)}</details>
       </form>`,
       foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Unlink account" title="Unlink account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : 'Connect & import'}</button>`,
       onMount(el, close) {
@@ -119,8 +128,9 @@ export async function accountModal(platforms, existing = null) {
   if (existing) return pick(existing.platform);
   modal({
     title: 'Connect an account',
-    body: `<div class="plat-pick">${platforms.map((p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${p.push ? 'Push via API' : 'Automatic sync'}</div></div></button>`).join('')}</div>
-      <p class="small muted">Nintendo, Epic, GOG, emulators? Use a <b>Custom</b> account with the push API, or add games manually and log sessions.</p>`,
+    body: `<p class="small muted" style="margin:0 0 12px">Vestigo reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like.</p>
+      <div class="plat-pick">${platforms.filter((p) => !p.push).map((p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${esc(p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`).join('')}</div>
+      ${platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games by hand and log sessions.</p>`).join('')}`,
     onMount(el, close) { el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { close(); pick(b.dataset.p); })); },
   });
 }
