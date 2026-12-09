@@ -1,6 +1,6 @@
 import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref } from '../app.js';
 import { barChart, sparkline, donut, heatmap, topList, platformLegend, mountCharts, dayName } from '../charts.js';
-import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, emptyState, logSessionModal, dayKey, D, rarityText } from './shared.js';
+import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, emptyState, addPlaySheet, dayKey, D, rarityText } from './shared.js';
 
 const ymdAdd = (k, n) => { const d = new Date(`${k}T12:00`); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
 const monthEnd = (k) => { const [y, m] = k.split('-').map(Number); return `${k}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
@@ -56,8 +56,8 @@ export async function stats(view, stale) {
   if (!lt.total_minutes) {
     // nothing played at all: no zero KPIs or blank charts
     view.innerHTML = `<div class="page-h"><div><h1>Stats</h1><p>Playtime, sessions and streaks, once there is play to count.</p></div></div>
-      <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect Steam, Xbox or PlayStation and Vestigo picks up your library — and every hour you’ve already played.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('clock')}Log a session</button>`)}</div>`;
-    $('#st-log').addEventListener('click', () => logSessionModal());
+      <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect Steam, Xbox or PlayStation and Vestigo picks up your library — and every hour you’ve already played.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
+    $('#st-log').addEventListener('click', () => addPlaySheet());
     return;
   }
   view.innerHTML = `
@@ -97,9 +97,9 @@ export async function stats(view, stale) {
     const tracked = !!pv?.before_tracking;
     const hasHours = s.hours.some((h) => h > 0);
     if (!s.total_minutes) {
-      body.innerHTML = `<div class="card">${emptyState('stats', 'Nothing played in this range', `${esc(s.range.label)}${platform ? ` on ${esc(plat(platform).label)}` : ''}${estimates === 'exclude' ? ', tracked play only' : ''}: no sessions and no dated history.`, `<button class="btn" data-r-all>Show all time</button><button class="btn" data-st-log>${icon('clock')}Log a session</button>`)}</div>`;
+      body.innerHTML = `<div class="card">${emptyState('stats', 'Nothing played in this range', `${esc(s.range.label)}${platform ? ` on ${esc(plat(platform).label)}` : ''}${estimates === 'exclude' ? ', tracked play only' : ''}: no sessions and no dated history.`, `<button class="btn" data-r-all>Show all time</button><button class="btn" data-st-log>${icon('plus')}Add play</button>`)}</div>`;
       body.querySelector('[data-r-all]').addEventListener('click', () => { range = 'all'; $$('#st-range button').forEach((x) => x.classList.remove('on')); $('#st-year').value = 'all'; load(); });
-      body.querySelector('[data-st-log]').addEventListener('click', () => logSessionModal());
+      body.querySelector('[data-st-log]').addEventListener('click', () => addPlaySheet());
       return;
     }
     body.innerHTML = `

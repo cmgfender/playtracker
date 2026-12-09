@@ -1,4 +1,4 @@
-import { pages, logSessionModal, layoutModal } from './pages.js';
+import { pages, addPlaySheet, layoutModal } from './pages.js';
 import { suggestModal } from './suggest.js';
 
 // ---------- tiny helpers ----------
@@ -962,7 +962,7 @@ function download(href) {
   document.body.append(a); a.click(); a.remove();
 }
 const ACTIONS = () => [
-  { label: 'Log session', icon: 'clock', keys: 'N', run: () => logSessionModal() },
+  { label: 'Add play', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
   { label: 'What should I play?', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Sync all', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
@@ -1037,7 +1037,7 @@ export function palette() {
         if (!o) return;
         close();
         if (o.game) {
-          if (shift) logSessionModal(await api(`/games/${o.game.id}`).catch(() => o.game));
+          if (shift) addPlaySheet(await api(`/games/${o.game.id}`).catch(() => o.game));
           else navigate(`/game/${o.game.id}`);
         } else if (o.href) navigate(o.href);
         else o.run();
@@ -1068,7 +1068,7 @@ export function palette() {
 /** The keyboard shortcuts, as a dialog (?). */
 function shortcutSheet() {
   const rows = [
-    [`${kbd(MOD.trim())} ${kbd('K')}`, 'Search games, pages and actions'], [kbd('/'), 'Search this page (or everything)'], [kbd('N'), 'Log a session'], [kbd('P'), 'What should I play?'],
+    [`${kbd(MOD.trim())} ${kbd('K')}`, 'Search games, pages and actions'], [kbd('/'), 'Search this page (or everything)'], [kbd('N'), 'Add play'], [kbd('P'), 'What should I play?'],
     [`${kbd('G')} ${kbd('H')}`, 'Go to Home'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Stats'],
     [`${kbd('G')} ${kbd('I')}`, 'Go to Insights'], [`${kbd('G')} ${kbd('A')}`, 'Go to Accounts'], [kbd('?'), 'This list'],
   ];
@@ -1099,7 +1099,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     const s = $('#view input[type=search]');
     if (s && visible(s)) s.focus(); else palette();
-  } else if (k === 'n') { e.preventDefault(); logSessionModal(); } else if (k === 'p') { e.preventDefault(); suggestModal(); } else if (k === '?') { e.preventDefault(); shortcutSheet(); }
+  } else if (k === 'n') { e.preventDefault(); addPlaySheet(); } else if (k === 'p') { e.preventDefault(); suggestModal(); } else if (k === '?') { e.preventDefault(); shortcutSheet(); }
 });
 // install: the browser's prompt is kept for the Install button in Settings
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installPrompt = e; });

@@ -4,7 +4,7 @@ import {
 } from '../app.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
-import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, logSessionModal, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
+import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
@@ -262,7 +262,7 @@ export async function game(view, id, stale) {
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <span class="grow"></span>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
-        <button class="btn primary" id="g-log">${icon('plus')}Log session</button>
+        <button class="btn primary" id="g-log">${icon('plus')}Add play</button>
       </div>
     </div>
     ${strip}
@@ -405,7 +405,7 @@ export async function game(view, id, stale) {
     try { await api(`/games/${id}`, { method: 'PATCH', body: { notes: e.target.value } }); } catch (err) { ok = false; fail(err); }
     const st = $('#g-notes-st'); if (st) st.textContent = ok ? 'Saved' : 'Not saved';
   }, 600); });
-  $('#g-log').addEventListener('click', () => logSessionModal(g));
+  $('#g-log').addEventListener('click', () => addPlaySheet(g));
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
   const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
   $('#g-more').addEventListener('click', (e) => popover(e.currentTarget, {

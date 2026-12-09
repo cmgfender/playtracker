@@ -19,7 +19,7 @@ import { legendsPage, legendPage } from './pages/legends.js';
 import { you } from './pages/you.js';
 import { fixesPage } from './pages/fixes.js';
 
-export { hourLabel, seriesLabel, seriesName, kpi, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal } from './pages/shared.js';
+export { hourLabel, seriesLabel, seriesName, kpi, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal, addPlaySheet } from './pages/shared.js';
 export { layoutModal } from './pages/dashboard.js';
 export const pages = { dashboard, library, game, sessions, stats, insights, wrapped, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
   // (before Legends a series had a page of its own: it is its legend now)

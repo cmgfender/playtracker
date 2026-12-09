@@ -308,6 +308,11 @@ export function registerRoutes(r, app) {
   }, { summary: 'Everything the dashboard needs in one call' });
 
   // ---------- games ----------
+  // every title, small: the Add play sheet finds the game a sentence names ("2 hours of Hades last night")
+  r.get('/api/v1/games/names', () => ({
+    items: db.prepare('SELECT g.id, g.title FROM games g WHERE g.hidden = 0 ORDER BY COALESCE((SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id), 0) DESC, g.id').all(),
+  }), { summary: 'Every game’s id and title, most recently played first (for naming a game in a sentence)', returns: '{ items: [{ id, title }] }' });
+
   r.get('/api/v1/games', (c) => {
     const q = c.query;
     const where = [];

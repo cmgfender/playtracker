@@ -1776,3 +1776,12 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .say-fields > summary::-webkit-details-marker { display: none; }
 .say-fields > summary::before { content: "›"; display: inline-block; transition: transform .15s; font-size: 1.1em; }
 .say-fields[open] > summary::before { transform: rotate(90deg); }
+.say-echo mark.say-game { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+.say-session .say-grid { grid-template-areas: "from hours"; }
+.say-session .say-grid > :nth-child(1) { grid-area: from; } .say-session .say-grid > :nth-child(2) { grid-area: hours; }
+@media (max-width: 560px) { .say-session .say-grid { grid-template-areas: "from hours"; } }
+.say-quick { margin: 6px 0 0; }
+.add-game { margin-top: 4px; }
+.add-game .add-found { margin: 4px 0 0; }
+.add-alt { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.add-alt .link { min-height: 32px; }

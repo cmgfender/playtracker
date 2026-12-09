@@ -277,6 +277,19 @@ export async function modalReady(page) {
     return !first || document.activeElement === first;
   }, null, { timeout: 3000 });
 }
+/**
+ * Every + opens Add play (say it in a sentence); the Log a session form is one link away. From the
+ * open Add play sheet, follow that link by keyboard (Enter on it) and wait for the form to take focus.
+ */
+export async function toLogForm(page) {
+  const add = page.locator('.modal', { hasText: 'What did you play?' });
+  await add.waitFor();
+  await add.locator('.add-alt [data-alt="0"]').focus();
+  await page.keyboard.press('Enter');
+  await add.waitFor({ state: 'detached' });
+  await page.locator('.modal', { hasText: 'Log a session' }).waitFor();
+  await modalReady(page);
+}
 /** Mark every toast currently on screen as seen (call before an action whose toast text repeats). */
 export const markToasts = (page) => page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((x) => x.setAttribute('data-e2e-seen', ''))).catch(() => {});
 

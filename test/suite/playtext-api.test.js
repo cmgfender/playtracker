@@ -6,7 +6,7 @@ process.env.TZ = 'America/New_York';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, guardNetwork, restoreNetwork, local, startApp, assertInvariants, DAY } from './helpers/sessions-stats-harness.js';
-import { readPlayText, playBody } from '../../public/playtext.js';
+import { readPlayText, playBody, findGame } from '../../public/playtext.js';
 
 const NOW = local(2026, 12, 8, 15, 0);
 const H = 60;
@@ -137,6 +137,61 @@ describe('what the reader needs from the server', () => {
       const long = await h.call('POST', `/games/${id}/playthroughs`, { platform: 'n64', said: 'x'.repeat(900) });
       assert.equal(long.status, 200);
       assert.equal(JSON.parse(h.db.prepare('SELECT meta FROM entries WHERE id = ?').get(long.body.playthrough_id).meta).said.length, 300);
+    } finally { h.close(); }
+  });
+});
+
+describe('Add play (every +): the game named in the sentence, a day with hours logged as a session', () => {
+  test('GET /games/names: every shown game, id and title, most recently played first; hidden games left out', async () => {
+    const h = await fresh();
+    try {
+      const a = await h.post('/games', { title: 'Hades', merge: false });
+      const b = await h.post('/games', { title: 'Celeste', merge: false });
+      const c = await h.post('/games', { title: 'Secret Game', merge: false });
+      await h.patch(`/games/${c.id}`, { hidden: true });
+      await h.post('/sessions', { game_id: b.id, minutes: 30, ended_at: NOW - DAY });
+      await h.post('/sessions', { game_id: a.id, minutes: 30, ended_at: NOW - 2 * DAY });
+      const r = await h.get('/games/names');
+      assert.deepEqual(r.items, [{ id: b.id, title: 'Celeste' }, { id: a.id, title: 'Hades' }]);
+    } finally { h.close(); }
+  });
+  test('"2 hours of Hades last night": Hades, 2 hours ending 11 PM on 7 Dec, one Undo', async () => {
+    const h = await fresh();
+    try {
+      const g = await h.post('/games', { title: 'Hades', merge: false });
+      const text = '2 hours of Hades last night';
+      const hit = findGame(text, (await h.get('/games/names')).items);
+      assert.equal(hit.id, g.id);
+      // the sheet blanks the name out, then reads the rest
+      const r = readPlayText(text.slice(0, hit.start) + ' '.repeat(hit.end - hit.start) + text.slice(hit.end), { today: '2026-12-08', nowDefault: true, platforms: (await h.get('/playthroughs/platforms')).items, eras: [] });
+      assert.deepEqual(r.asks, []);
+      assert.equal(r.unused.length, 0, JSON.stringify(r.unused));
+      const [p] = r.plays;
+      assert.deepEqual([p.session, p.from, p.minutes, p.end_at], [true, '2026-12-07', 120, '23:00']);
+      // as the sheet sends it (sessionEnd: that day at 11 PM, never after now)
+      const ended = Math.min(local(2026, 12, 7, 23, 0), NOW);
+      const dry = await h.post('/sessions?dry_run=true', { game_id: g.id, minutes: p.minutes, ended_at: ended });
+      assert.equal(dry.effect.total.after - dry.effect.total.before, 120, JSON.stringify(dry.effect));
+      assert.equal((await h.get(`/games/${g.id}`)).minutes, 0, 'a preview saves nothing');
+      const s = await h.post('/sessions', { game_id: g.id, minutes: p.minutes, ended_at: ended });
+      assert.equal(s.ended_at, local(2026, 12, 7, 23, 0));
+      assert.equal(s.started_at, local(2026, 12, 7, 21, 0));
+      assert.equal((await h.get(`/games/${g.id}`)).minutes, 120);
+      await h.post(`/changes/${s.change.id}/undo`);
+      assert.equal((await h.get(`/games/${g.id}`)).minutes, 0, 'Undo takes it back');
+      assertInvariants(h, 'session from a sentence');
+    } finally { h.close(); }
+  });
+  test('a day with hours and a status: the session sets it ("yesterday 90 minutes, beat it")', async () => {
+    const h = await fresh();
+    try {
+      const g = await h.post('/games', { title: 'Celeste', merge: false });
+      const [p] = readPlayText('yesterday 90 minutes, beat it', { today: '2026-12-08', nowDefault: true, platforms: (await h.get('/playthroughs/platforms')).items, eras: [] }).plays;
+      assert.equal(p.session, true);
+      await h.post('/sessions', { game_id: g.id, minutes: p.minutes, date: p.from, status: p.status });
+      const after = await h.get(`/games/${g.id}`);
+      assert.deepEqual([after.minutes, after.status], [90, 'beaten']);
+      assert.deepEqual({ ...days(h, g.id) }, { a: '2026-12-07', z: '2026-12-07', m: 90 });
     } finally { h.close(); }
   });
 });

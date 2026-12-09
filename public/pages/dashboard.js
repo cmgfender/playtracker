@@ -4,7 +4,7 @@ import {
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
-import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionItem, groupByDay, logSessionModal, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
+import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionItem, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet } from './fix.js';
 
@@ -194,10 +194,10 @@ export async function dashboard(view, stale) {
         <p class="small muted" style="margin:18px 0 0;text-align:center">Played somewhere Vestigo can’t read, like Epic, GOG or an emulator? Bring it in from a file, or log it yourself.</p>
         <div class="row wrap" style="margin-top:10px;justify-content:center">
           <a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>
-          <button class="btn" id="dash-log">${icon('clock')}Log a session</button>
+          <button class="btn" id="dash-log">${icon('plus')}Add play</button>
         </div>
       </div>`;
-    $('#dash-log').addEventListener('click', () => logSessionModal());
+    $('#dash-log').addEventListener('click', () => addPlaySheet());
     bindChecklist(view, false, syncing);
     return;
   }
@@ -272,7 +272,7 @@ export async function dashboard(view, stale) {
   view.innerHTML = `
     <div class="page-h dash-h"><div>${briefHead(brief, greeting, d, wk)}</div>
       <div class="row wrap dash-act">${health?.level === 'good' ? `<a class="health h-${health.level}" href="/accounts" data-link><span class="hdot" aria-hidden="true"></span><span>${esc(health.text)}${health.action ? ` · <u>${health.action}</u>` : ''}</span></a>` : ''}
-        <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Log session</button></div></div>
+        <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Add play</button></div></div>
     <div class="dash">
     ${ck ? `<div class="card checklist-card" id="checklist">${checklist(ck)}</div>` : ''}
     ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow">${attention.length === 1 ? '' : 'to keep your numbers right'}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
@@ -282,13 +282,13 @@ export async function dashboard(view, stale) {
     ${blocks.join('\n') || `<div class="card muted">Every section is hidden. <a href="#" id="dash-custom2" class="link">Customize</a> to bring some back.</div>`}
     </div>
     <div class="dash-foot mob-only"><button class="btn ghost sm" id="dash-custom3">${icon('sliders')}Customize home</button></div>
-    <button class="fab" id="fab-log" aria-label="Log session">${icon('plus')}</button>`;
+    <button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`;
   mountCharts(view);
   view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
   view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
-  $('#dash-log')?.addEventListener('click', () => logSessionModal());
-  $('#fab-log').addEventListener('click', () => logSessionModal());
+  $('#dash-log')?.addEventListener('click', () => addPlaySheet());
+  $('#fab-log').addEventListener('click', () => addPlaySheet());
   const custom = (e) => { e?.preventDefault(); layoutModal(); };
   $('#dash-custom').addEventListener('click', custom);
   $('#dash-custom3').addEventListener('click', custom);

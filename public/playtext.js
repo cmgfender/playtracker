@@ -153,7 +153,7 @@ function readPart(seg, base, ctx, idx) {
       w = w.slice(0, i) + ' '.repeat(m[0].length) + w.slice(i + m[0].length);
     }
   };
-  const out = { rel: null, future: false, on: null, separate: false, status: null, minutes: null, minutes_by: null, rate: null, daysAsk: null, release: null, ranges: [], rec: [], every: false, eras: [], asks: [] };
+  const out = { endAt: null, rel: null, future: false, on: null, separate: false, status: null, minutes: null, minutes_by: null, rate: null, daysAsk: null, release: null, ranges: [], rec: [], every: false, eras: [], asks: [] };
   const today = ctx.today;
   const ty = yearOf(today);
 
@@ -343,6 +343,24 @@ function readPart(seg, base, ctx, idx) {
   });
 
   // relative: "last year", "this summer" (with the seasons above), "three years ago", "since 2019"
+  // recent days: "today", "last night", "yesterday", "on Saturday", "3 days ago" (a session, when it has hours)
+  const DOW = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const dayRange = (d, end, words) => { out.ranges.push({ from: d, to: d, by: 'said', words }); if (end) out.endAt = end; };
+  take(/\b(?:just now|right now|earlier today|today|this evening|tonight)\b/, 'when', (m) => dayRange(today, 'now'));
+  take(/\bthis morning\b/, 'when', () => dayRange(today, '11:00'));
+  take(/\bthis afternoon\b/, 'when', () => dayRange(today, '16:00'));
+  take(/\b(?:last night|yesterday (?:evening|night))\b/, 'when', () => dayRange(addDays(today, -1), '23:00'));
+  take(/\byesterday morning\b/, 'when', () => dayRange(addDays(today, -1), '11:00'));
+  take(/\byesterday afternoon\b/, 'when', () => dayRange(addDays(today, -1), '16:00'));
+  take(/\b(?:the day before yesterday)\b/, 'when', () => dayRange(addDays(today, -2)));
+  take(/\byesterday\b/, 'when', () => dayRange(addDays(today, -1)));
+  take(new RegExp(`\\b${NUMRE}\\s+days?\\s+ago\\b`), 'when', (m) => { const n = num(m[1]); if (!n || n > 400) return false; dayRange(addDays(today, -n)); });
+  take(/\b(?:(?:on|last|this past|this)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)(?:\s+(morning|afternoon|evening|night))?\b/, 'when', (m) => {
+    // the most recent one before today
+    const back = ((new Date(`${today}T12:00:00Z`).getUTCDay() - DOW.indexOf(m[1]) + 7) % 7) || 7;
+    dayRange(addDays(today, -back), { morning: '11:00', afternoon: '16:00', evening: '22:00', night: '23:00' }[m[2]] || null);
+  });
+
   take(/\blast year\b/, 'when', () => range(ymd(ty - 1, 1, 1), ymd(ty - 1, 12, 31)));
   take(/\bthis year\b/, 'when', () => range(ymd(ty, 1, 1), today));
   take(/\blast month\b/, 'when', () => { const [y, mo] = parts(addMonths(today.slice(0, 8) + '01', -1)); range(ymd(y, mo, 1), lastOf(y, mo)); });
@@ -551,9 +569,15 @@ export function readPlayText(text, ctx = {}) {
       else if (a !== 'span') asks.push({ kind: 'days', n: p.daysAsk });
     }
     if (p.future) warn.push('That is in the future: a time you played is play you did.');
+    // hours and nothing about when, where you log play (the + buttons): today, ending now
+    if (c.nowDefault && (p.minutes != null || p.rate) && !p.ranges.length && !p.rec.length && !p.eras.length && !p.release && !p.rel && !p.asks.length) {
+      p.ranges.push({ from: c.today, to: c.today, by: 'now' }); p.endAt = 'now';
+      why.push('When: today, ending now');
+    }
     let wins = windowsOf(p, c, why, asks, warn);
     if (p.daysAsk && c.answers?.days === 'span' && wins.length === 1) wins = [{ from: wins[0].from, to: minS(wins[0].to, addDays(wins[0].from, p.daysAsk - 1)) }];
-    const on = guessOn(p, wins[0], c, idx, asks, why, prevOn);
+    const oneDay = wins.length === 1 && wins[0].from === wins[0].to && (p.minutes > 0 || p.rate) && c.sessions !== false;
+    const on = oneDay && !p.on ? null : guessOn(p, wins[0], c, idx, asks, why, prevOn);
     if (p.on) prevOn = p.on;
     // the hours: said, or a rate over the days ("2 hours a day" all summer), split over the stretches
     let minutes = p.minutes;
@@ -570,7 +594,9 @@ export function readPlayText(text, ctx = {}) {
       const m = each == null ? null : j === n - 1 ? minutes - each * (n - 1) : each;
       if (x && m && m / days(x.from, x.to) > 14 * 60) warn.push(`That is about ${Math.round(m / days(x.from, x.to))} minutes a day (${Math.round(m / 60 / days(x.from, x.to))} hours): more than fits, but you can save it.`.replace(/about (\d+) minutes a day \((\d+) hours\)/, 'about $2 hours a day'));
       if (j === n - 1 && x && (p.status === 'beaten' || p.status === 'completed')) c.beatInSentence = x.to;
-      res.plays.push({ on, from: x?.from || null, to: x?.to || null, minutes: m, minutes_by: m == null ? null : by, status: j === n - 1 ? p.status : null, separate: p.separate, why: j === 0 ? why : [] });
+      // one day with hours, where sessions can be logged: a session of that day, not a playthrough
+      const session = c.sessions !== false && !!x && x.from === x.to && m > 0 && m <= 24 * 60;
+      res.plays.push({ on, from: x?.from || null, to: x?.to || null, minutes: m, minutes_by: m == null ? null : by, status: j === n - 1 ? p.status : null, separate: p.separate, why: j === 0 ? why : [], ...(session ? { session: true, end_at: p.endAt || null } : {}) });
     });
     for (const a of asks) if (!res.asks.some((b) => JSON.stringify(b) === JSON.stringify(a))) res.asks.push(a);
     for (const x of warn) if (!res.warn.includes(x)) res.warn.push(x);
@@ -595,6 +621,51 @@ export function playBody(p, said) {
 /** One play in a sentence: "Nintendo 64, 29 Jun – 31 Aug 1998, 100 hours". */
 export function playWords(p) {
   const when = !p.from ? 'no dates' : p.from === p.to ? dayWords(p.from) : yearOf(p.from) === yearOf(p.to) ? `${dayWords(p.from).replace(/ \d{4}$/, '')} – ${dayWords(p.to)}` : `${dayWords(p.from)} – ${dayWords(p.to)}`;
-  const hrs = p.minutes == null ? 'no hours' : p.minutes < 60 ? `${p.minutes} minutes` : `${Math.round((p.minutes / 60) * 10) / 10} hours`;
+  const h = Math.round((p.minutes / 60) * 10) / 10;
+  const hrs = p.minutes == null ? 'no hours' : p.minutes < 60 ? `${p.minutes} minutes` : `${h} hour${h === 1 ? '' : 's'}`;
   return { on: p.on?.label || 'Somewhere', when, hours: hrs, perDay: p.from && p.minutes ? Math.round((p.minutes / 60 / days(p.from, p.to)) * 10) / 10 : null };
+}
+
+// ---------------------------------------------------------------------------------------------
+// a game named in the sentence ("Banjo-Kazooie at release, 100 hours"), from the titles you have
+// ---------------------------------------------------------------------------------------------
+const gnorm = (t) => String(t || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[™®©]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9']+/g, ' ').replace(/'/g, '').trim();
+/**
+ * The game a sentence names: { id, title, start, end } (the words in the text) or null. The longest
+ * name wins; a one-word name counts only when you wrote it with a capital or began with it
+ * ("Control in 2019", not "in control"). Titles answer to their subtitle too ("Ocarina of Time").
+ */
+export function findGame(text, games) {
+  const src = String(text || '');
+  // the text, normalised, with each character's place in what you typed
+  let n = ''; const at = [];
+  for (let i = 0; i < src.length; i++) {
+    let ch = src[i].toLowerCase();
+    if (ch === '’' || ch === '‘' || ch === "'" || '™®©'.includes(ch)) continue;
+    if (!/[a-z0-9]/.test(ch)) ch = ' ';
+    if (ch === ' ' && (n.endsWith(' ') || !n)) continue;
+    n += ch; at.push(i);
+  }
+  let best = null;
+  for (const g of games || []) {
+    const full = gnorm(g.title);
+    if (!full) continue;
+    const names = new Set([full, full.replace(/^the /, '')]);
+    const [head, ...rest] = String(g.title).split(/\s*[:–—]\s+|\s+-\s+/);
+    if (rest.length) { const sub = gnorm(rest.join(' ')); if (sub.split(' ').length >= 2 || sub.length >= 8) names.add(sub); const h = gnorm(head); if (h.split(' ').length >= 2) names.add(h); }
+    for (const name of names) {
+      if (name.length < 3 || (best && name.length <= best.len)) continue;
+      let i = n.indexOf(name);
+      while (i >= 0) {
+        const okL = i === 0 || n[i - 1] === ' '; const okR = i + name.length === n.length || n[i + name.length] === ' ';
+        const one = !name.includes(' ');
+        const start = at[i]; const end = at[i + name.length - 1] + 1;
+        if (okL && okR && (!one || (name.length >= 4 && (i === 0 || /[A-Z0-9]/.test(src[start]))))) { best = { id: g.id, title: g.title, start, end, len: name.length }; break; }
+        i = n.indexOf(name, i + 1);
+      }
+    }
+  }
+  if (!best) return null;
+  const { len, ...hit } = best;
+  return hit;
 }

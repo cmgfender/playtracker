@@ -3,7 +3,8 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, undoToast, fail, modal,
   confirmBox, rerender, state, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, changeToast, fixSheet, fixCall } from './fix.js';
+import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
 export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
@@ -359,6 +360,127 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         } catch (e) { fail(e); } finally { saving = false; b.removeAttribute('aria-busy'); }
       });
     },
+  });
+}
+
+/**
+ * Add play: the sheet behind every +. One sentence ("2 hours of Hades last night", "Banjo-Kazooie
+ * at release, summer, 100 hours") names the game, or you pick it; hours on one day are a session
+ * (POST /sessions), play over a stretch of time is a playthrough (POST /games/:id/playthroughs).
+ * The form (Log a session) stays one tap away. `alt`: more links under it ([{ label, run }]).
+ */
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+/** When a session read from a sentence ended: now, a time on its day (never after now), or none (its day). */
+export function sessionEnd(p, now = Date.now()) {
+  if (!p.end_at || !p.from) return null;
+  const [y, m, d] = p.from.split('-').map(Number);
+  if (p.end_at === 'now') return p.from === todayStr() ? now : null;
+  const [h, mi] = p.end_at.split(':').map(Number);
+  return Math.min(new Date(y, m - 1, d, h, mi).getTime(), now);
+}
+let namesP = null;
+const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return []; }));
+
+export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) {
+  const id = 'add';
+  let picked = game; let hint = game ? playthroughHints(game) : {};
+  let byHand = !!game; // a game you picked (or this page's) is not changed by the sentence
+  let names = []; let found = null; let loading = 0;
+  let say = null;
+  const sessionBody = (p) => {
+    const b = { game_id: picked.id, minutes: Math.round(p.minutes) };
+    const end = sessionEnd(p);
+    if (end) b.ended_at = end; else b.date = p.from;
+    if (p.status) b.status = p.status;
+    return b;
+  };
+  const assumedWords = (mins) => (!hint.assumed || !mins ? '' : `The ${fmtMin(hint.assumed)} assumed from its achievements go: the game counts your ${fmtMin(mins)} instead.`);
+  const links = [{ label: 'Fill in a form instead', form: true }, ...alt];
+  return fixSheet({
+    title: game ? `Add play: ${esc(game.title)}` : 'Add play',
+    choices: [{
+      id: 'add', label: '', cta: 'Add play',
+      input: `${addSayField(id)}
+        ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" hidden></p></div>`}
+        <p class="add-alt small">${links.map((l, i) => `<button type="button" class="link" data-alt="${i}">${esc(l.label)}</button>`).join('<span class="dim" aria-hidden="true"> · </span>')}</p>`,
+      ready: () => !!picked && !!say?.ready(),
+      get waiting() {
+        if (!say?.active()) return 'Say what you played: the game, how long and when.';
+        if (!picked) return loading ? 'Finding the game…' : 'Which game? Name it in what you typed, or search for it below.';
+        return say.waiting();
+      },
+      mount(el, show) {
+        const gp = el.querySelector('#add-gp');
+        const note = el.querySelector('.add-found');
+        const box = el.querySelector(`#${id}-say`);
+        const take = (g, how) => {
+          picked = g; hint = g ? playthroughHints(g) : {};
+          if (gp) gp.value = g ? g.title : '';
+          if (note) { note.hidden = how !== 'said'; note.textContent = 'Found in what you typed. Not it? Search for the game here.'; }
+          say.setGame(g, hint);
+          show();
+        };
+        say = mountSay(el, id, game, hint, show, {
+          ctx: { nowDefault: true },
+          nothing: 'how long or when in that. Try “2 hours last night” or “30 minutes today”, or use the form.',
+          // the game the sentence names: highlighted, and its words not read as when or where
+          pre: (text) => {
+            found = findGame(text, names);
+            const use = found && (!byHand || found.id === picked?.id);
+            if (!use) return null;
+            return { text: text.slice(0, found.start) + ' '.repeat(found.end - found.start) + text.slice(found.end), marks: [{ start: found.start, end: found.end, kind: 'game' }] };
+          },
+        });
+        const follow = async () => {
+          if (byHand) return;
+          if (!found) { if (picked) take(null); return; }
+          if (found.id === picked?.id) return;
+          const my = ++loading;
+          try { const g = await api(`/games/${found.id}`); if (my === loading && el.isConnected && !byHand) take(g, 'said'); } catch (e) { fail(e); } finally { if (my === loading) loading = 0; }
+        };
+        box.addEventListener('input', follow);
+        gameNames().then((xs) => { names = xs; if (box.value.trim()) { say.redo(); follow(); } });
+        if (gp) {
+          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); });
+          // clearing the search lets the sentence name the game again
+          gp.addEventListener('input', () => { if (!gp.value.trim() && byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
+        }
+        el.querySelector('.add-alt').addEventListener('click', (e) => {
+          const b = e.target.closest('[data-alt]');
+          if (!b) return;
+          const l = links[Number(b.dataset.alt)];
+          el.querySelector('.mh [data-close]').click();
+          setTimeout(() => (l.form ? logSessionModal(picked, onDone) : l.run()), 0);
+        });
+      },
+      request: async (dry) => {
+        const { sessions, plays } = say.split();
+        const ptMins = plays.reduce((a, p) => a + (p.minutes || 0), 0);
+        const sWords = (xs) => xs.map((p) => { const l = dayLabel(new Date(`${p.from}T12:00`)); return `${fmtMin(p.minutes)} ${/^(Today|Yesterday)$/.test(l) ? l.toLowerCase() : `on ${l}`}`; }).join(', ');
+        if (dry) {
+          if (plays.length) {
+            const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: say.body(false) })(true);
+            const warn = [say.warn(), sessions.length ? `Also logged as ${sessions.length === 1 ? 'a session' : 'sessions'}: ${sWords(sessions)}.` : '', assumedWords(ptMins)].filter(Boolean).join(' ');
+            return warn ? { ...r, warn: esc(warn) } : r;
+          }
+          const r = await fixCall('/sessions', { body: sessionBody(sessions[0]) })(true);
+          const warn = [say.warn(), sessions.length > 1 ? `And ${sessions.length - 1} more: ${sWords(sessions.slice(1))}.` : ''].filter(Boolean).join(' ');
+          return warn ? { ...r, warn: esc(warn) } : r;
+        }
+        await say.saveEras();
+        const done = [];
+        if (plays.length) done.push(await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: say.body(false) }));
+        for (const p of sessions) done.push(await api('/sessions', { method: 'POST', body: sessionBody(p) }));
+        const changes = done.map((r) => r.change).filter(Boolean);
+        return { change: changes.length === 1 ? changes[0] : null, changes, title: picked.title, minutes: ptMins + sessions.reduce((a, p) => a + p.minutes, 0) };
+      },
+      done: (res) => {
+        if (res.changes.length > 1) changesToast(res.changes, `Added ${fmtMin(res.minutes)} of ${res.title}`, onDone);
+        onDone(res);
+      },
+    }],
+    onDone,
+    autofocus: true, // the sentence is what you came for, phone keyboard and all
   });
 }
 

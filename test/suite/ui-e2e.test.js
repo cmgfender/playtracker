@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  chromium, installFetchGuard, startApp, seed, openPage, waitView, overflow, waitUntil, toast, markToasts, modalReady, contrast,
+  chromium, installFetchGuard, startApp, seed, openPage, waitView, overflow, waitUntil, toast, markToasts, modalReady, toLogForm, contrast,
   srgb, sampleContrasts, seedAchievements, chartReport, chartProblems, ringContrast, invariantViolations, viewReady, labelViolations, axeLoaded, DESKTOP, PHONE, PHONE_SMALL, MIN, HOUR, DAY, skipReason,
 } from './helpers/ui-e2e-harness.js';
 const UI = { skip: skipReason || false };
@@ -493,7 +493,11 @@ describe('Vestigo web UI (no password)', UI, () => {
     try {
       assert.ok(!(await p.page.locator('#lib-add').isVisible()), 'desktop Add button hidden on phone');
       assert.ok(!(await p.page.locator('[data-view="list"]').isVisible()), 'view switch hidden on phone');
+      // the + adds play, as everywhere; adding a game alone is the link under it
       await p.page.locator('#fab-add').click();
+      await p.page.locator('.modal', { hasText: 'What did you play?' }).waitFor();
+      await p.page.locator('.modal .add-alt [data-alt="1"]').click();
+      await p.page.locator('.modal', { hasText: 'Add a game' }).waitFor();
       await modalReady(p.page);
       const evil = '<img src=x onerror="window.__xss=1"> Bad "Title" & Co';
       await p.page.locator('.modal [name=title]').fill(evil);
@@ -521,7 +525,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const h = await visit(`/game/${g0.id}`);
     const { page } = h;
     try {
-      await page.locator('#g-log').click();
+      await page.locator('#g-log').click(); await toLogForm(page);
       const m = page.locator('.modal', { hasText: 'Log a session' });
       await m.waitFor();
       await modalReady(page);
@@ -548,7 +552,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(await page.locator('#g-sessions').innerText(), /Boss rush/);
 
       // zero duration is refused
-      await page.locator('#g-log').click();
+      await page.locator('#g-log').click(); await toLogForm(page);
       await m.waitFor();
       await modalReady(page);
       await m.locator('[name=h]').fill('0');
@@ -582,7 +586,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const count = async () => Number((await page.locator('#s-count').innerText()).match(/ · ([\d,]+) sessions? · /)[1].replace(/,/g, ''));
       const n0 = (await S.ok('/sessions')).total;
       assert.equal(await count(), n0, 'session count matches the API');
-      await page.locator('#s-log').click();
+      await page.locator('#s-log').click(); await toLogForm(page);
       const m = page.locator('.modal', { hasText: 'Log a session' });
       await m.waitFor();
       await modalReady(page);
@@ -597,7 +601,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await waitUntil(async () => (await count()) === n0 + 1, { message: 'list reloaded with the new session' });
       assert.equal((await game(target.id)).minutes, 30);
 
-      await page.locator('#s-log').click();
+      await page.locator('#s-log').click(); await toLogForm(page);
       await m.waitFor();
       await modalReady(page);
       await m.locator('#gp').fill('Brand New From Picker');
@@ -618,7 +622,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const p = await visit('/sessions', { viewport: PHONE });
     try {
       assert.ok(!(await p.page.locator('#s-log').isVisible()), 'desktop button hidden on phone');
-      await p.page.locator('#fab-log').click();
+      await p.page.locator('#fab-log').click(); await toLogForm(p.page);
       await p.page.locator('.modal', { hasText: 'Log a session' }).waitFor();
       const o = await overflow(p.page, PHONE.width);
       assert.ok(o.doc <= PHONE.width + 1, `log dialog fits the phone (${o.doc}px)`);
@@ -2581,7 +2585,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     const focus = () => page.evaluate(() => { const a = document.activeElement; return a.id || a.getAttribute('data-close') !== null && 'close' || a.tagName; });
     try {
       await page.locator('#s-log').focus();
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter'); await toLogForm(page);
       await modalReady(page);
       const m = page.locator('.modal', { hasText: 'Log a session' });
       assert.equal(await page.evaluate(() => { const m = document.querySelector('.modal'); return document.getElementById(m.getAttribute('aria-labelledby'))?.textContent; }), 'Log a session', 'aria-labelledby names it by its heading');
@@ -2638,7 +2642,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await sheet.waitFor({ state: 'detached' });
       await p.page.locator('#fab-log').click();
       await modalReady(p.page);
-      assert.equal(await p.page.evaluate(() => document.activeElement.id), 'gp', 'Log session opts in: its search takes focus');
+      assert.equal(await p.page.evaluate(() => document.activeElement.id), 'add-say', 'Add play opts in: its sentence box takes focus');
       clean(p);
     } finally { await p.close(); }
   });
@@ -2660,7 +2664,8 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         await check(path);
       }
       const dialogs = [
-        ['/sessions', '#s-log', 'Log a session', async () => { await page.locator('#gp').fill('ce'); await page.locator('#gp-list [role=option]').first().waitFor(); }],
+        ['/sessions', '#s-log', 'What did you play?', async () => { await toLogForm(page); await page.locator('#gp').fill('ce'); await page.locator('#gp-list [role=option]').first().waitFor(); }],
+        ['/sessions', '#s-log', 'What did you play?', async () => { await page.locator('#add-say').fill('2 hours of Celeste'); await page.locator('.say-play').first().waitFor(); }],
         ['/sessions', '[data-edit-session]', null], ['/library', '#lib-add', 'Add a game'], ['/', '#dash-custom', 'Customize home'],
         [`/game/${D.ids.celeste}`, ['#g-more', '#g-edit'], 'Name and cover'], [`/game/${D.ids.celeste}`, '[data-fx^="copy:"]', null, () => h.settle()], [`/game/${D.ids.celeste}`, ['#g-more', '#g-merge'], 'Same game as', () => h.settle()],
         ['/library', '#lib-add', 'Add a game'], ['/', '[data-action="palette"]', 'Search', async () => { await page.keyboard.type('ce'); await page.locator('#pal-list [role=option]').first().waitFor(); }],
@@ -2738,7 +2743,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     try {
       const n0 = (await S.ok(`/games/${D.ids.hades}`)).summary.sessions;
       await page.locator('#s-log').focus();
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter'); await toLogForm(page);
       await modalReady(page);
       const gp = page.locator('#gp');
       assert.ok(await gp.evaluate((e) => e === document.activeElement));
