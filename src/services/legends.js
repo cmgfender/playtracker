@@ -81,7 +81,7 @@ export function legends(db, settings, { now = Date.now() } = {}) {
         const plays = windowPlays(db, m.games, w.from, w.to);
         return card('era', String(e.id), e.name, plays, { from_day: e.from, to_day: e.to, note: e.note, unlocks: u.n, unlock_games: u.games, weekly: round1(minutesOf(plays) / 60 / weeksOf(w)) });
       }),
-      suggested: suggestEras(db, settings, { today, platformName, places: m.places }),
+      suggested: suggestEras(db, settings, { today, platformName, places: m.places, genEnds: m.genEnds }),
       series: fr.items.map((f) => ({ kind: 'series', id: f.id, name: f.name, games: f.games, played: f.played, minutes: f.minutes, from: f.first_day ? Number(f.first_day.slice(0, 4)) : null, to: f.last_day ? Number(f.last_day.slice(0, 4)) : null,
         covers: f.covers.slice(0, 3), mainline: f.mainline, your_era: f.your_era?.name || null })),
       series_total: fr.total,
@@ -119,8 +119,10 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
     } else if (kind === 'generation') {
       const g = GEN_BY_ID.get(id);
       if (!g) return null;
-      Object.assign(L, { name: g.name, tagline: g.note, gen: g, plays: playsOf(m, m.sets.generation.get(id)) });
-      own = { generation: { short: g.short, from_day: g.fromDay, to_day: g.toDay } };
+      // (yourTo: when it ended for you - your play moved to the next consoles; see legends/members.js)
+      const yourTo = m.genEnds?.get(id) ?? null;
+      Object.assign(L, { name: g.name, tagline: g.note, gen: { ...g, yourTo }, plays: playsOf(m, m.sets.generation.get(id)) });
+      own = { generation: { short: g.short, from_day: g.fromDay, to_day: g.toDay, your_to_day: yourTo } };
     } else if (kind === 'trend') {
       const t = TREND_BY_ID.get(id);
       if (!t) return null;

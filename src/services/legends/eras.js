@@ -98,11 +98,11 @@ export function dismissEra(settings, key) {
  * Stretches of a career that stand out by themselves, each one an era to adopt: the months one game
  * kept coming back and was played more than any other ("The Fortnite years"), and the years one console
  * held nearly all the play ("The Xbox 360 years", when another had its own) or, between them, one
- * generation's consoles ("The PlayStation and Nintendo 64 years"). `places`: membership's play by month
+ * generation's consoles in its years ("The PlayStation and Nintendo 64 years"). `places`, `genEnds`: membership's play by month
  * and console (legends/members.js); without it, by the platform each copy is on. Not the ones an era of yours already covers, nor those set aside.
  * [{ key, name, from (YYYY-MM-DD), to (YYYY-MM-DD | null: still going), minutes, why, game?: { id, title, cover_url } }]
  */
-export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, limit = 4 } = {}) {
+export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, genEnds = null, limit = 4 } = {}) {
   const months = new Map(); // ym -> { total, games: Map id -> minutes, plats: Map }
   for (const r of db.prepare(`SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform`).all(today)) {
     if (!months.has(r.k)) months.set(r.k, { total: 0, games: new Map(), plats: new Map() });
@@ -168,7 +168,7 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
     if (top && top.m >= x.total * PLATFORM_SHARE && top.m >= 20 * 60) return { y, p: `platform:${top.p}`, m: top.m, plats: new Map([[top.p, top.m]]) };
     // a generation's consoles together
     const gens = new Map();
-    for (const [p, m] of x.plats) { const g = generationOf(p); if (g) { const v = gens.get(g.id) || { m: 0, plats: new Map() }; v.m += m; v.plats.set(p, m); gens.set(g.id, v); } }
+    for (const [p, m] of x.plats) { const g = generationOf(p); const end = genEnds?.get(g?.id) ?? g?.toDay; if (g && g.fromDay.slice(0, 4) <= String(y) && (!end || end.slice(0, 4) >= String(y))) { const v = gens.get(g.id) || { m: 0, plats: new Map() }; v.m += m; v.plats.set(p, m); gens.set(g.id, v); } }
     let gt = null; for (const [id, v] of gens) if (!gt || v.m > gt.v.m) gt = { id, v };
     if (gt && gt.v.plats.size > 1 && gt.v.m >= x.total * PLATFORM_SHARE && gt.v.m >= 20 * 60) return { y, p: `generation:${gt.id}`, m: gt.v.m, plats: gt.v.plats };
     return { y, p: null, m: 0 };

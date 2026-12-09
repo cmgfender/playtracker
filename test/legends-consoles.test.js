@@ -1,9 +1,11 @@
-// Console generations hold what was played on their consoles: a typed playthrough's console, the
+// Console generations hold what was played on their consoles in their own years (until the next
+// generation began): a typed playthrough's console, the
 // devices Xbox lists, PlayStation's format, Nintendo's console; play on a PC is no generation's,
 // and play logged by hand goes where the game's own copies (or IGDB's consoles) say. Found eras
 // follow the console too: "The Nintendo 64 years", "The PlayStation and Nintendo 64 years".
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { generationEnds } from '../src/services/legends/members.js';
 import { copyConsoles, gameConsoles, playConsole, playGeneration, playPlace } from '../src/services/legends/consoles.js';
 import { GENERATIONS } from '../src/data/legends/generations.js';
 import { PLAYED_ON } from '../src/services/playedon.js';
@@ -59,6 +61,21 @@ describe('the console a play was on', () => {
   });
 });
 
+describe('when a generation ended for you', () => {
+  const at = (pairs) => new Map(pairs.map(([ym, by]) => [ym, new Map(Object.entries(by).map(([k, v]) => [GENERATIONS.findIndex((g) => g.id === k), v]))]));
+  const end = (monthly, id) => generationEnds(monthly)[GENERATIONS.findIndex((g) => g.id === id)];
+  test('when your play moved to newer consoles, never before they came out, at most two years after', () => {
+    // the PS2 all through 2006 (the 360 was out), then the 360 from March 2007
+    const kept = at([['2006-06', { gen6: 600 }], ['2007-01', { gen6: 300 }], ['2007-03', { gen6: 100, gen7: 900 }]]);
+    assert.equal(end(kept, 'gen6'), '2007-03-01');
+    // a 360 bought before the PS3 era began cannot end the PS2's before its day
+    assert.equal(end(at([['2005-11', { gen6: 10, gen7: 600 }]]), 'gen6'), '2005-11-22');
+    // never moved on: two years after the next consoles came out
+    assert.equal(end(at([['2006-06', { gen6: 600 }]]), 'gen6'), '2007-11-22');
+    assert.equal(end(at([]), 'gen9'), null, 'the current one is still going');
+  });
+});
+
 describe('generations and found eras in a library', () => {
   let h; const id = {};
   const NOW = local(2026, 3, 18, 15);
@@ -77,15 +94,21 @@ describe('generations and found eras in a library', () => {
     };
     const play = (g, platform, from, to, hours) => h.post(`/games/${g}/playthroughs`, { platform, first_played_at: from, last_played_at: to, minutes: hours * 60 });
     id.banjo = await add('Banjo-Kazooie', 1998, ['Nintendo 64', 'Xbox 360']);
-    id.oot = await add('The Legend of Zelda: Ocarina of Time', 1998, ['Nintendo 64']);
-    id.crash = await add('Crash Bandicoot: Warped', 1998, ['PlayStation']);
+    id.mario = await add('Super Mario 64', 1996, ['Nintendo 64']);
+    id.golden = await add('GoldenEye 007', 1997, ['Nintendo 64']);
+    id.crash = await add('Crash Bandicoot', 1996, ['PlayStation']);
     id.ff7 = await add('Final Fantasy VII', 1997, ['PlayStation', 'PC (Microsoft Windows)']);
     id.halo = await add('Halo 3', 2007, ['Xbox 360']);
     id.forza = await add('Forza Horizon 5', 2021, ['Xbox One', 'Xbox Series X|S', 'PC (Microsoft Windows)']);
-    // the N64 years; then the N64 and the PlayStation half and half; the Xbox 360 years
+    // the N64 and the PlayStation half and half; then the N64 years; the Xbox 360 years
+    await play(id.mario, 'n64', '1996-01-01T12:00', '1997-12-31T12:00', 50);
+    await play(id.crash, 'PS1', '1996-01-01T12:00', '1997-12-31T12:00', 50);
     await play(id.banjo, 'n64', '1998-01-01T12:00', '1999-12-31T12:00', 100);
-    await play(id.oot, 'n64', '2000-01-01T12:00', '2001-12-31T12:00', 50);
-    await play(id.crash, 'PS1', '2000-01-01T12:00', '2001-12-31T12:00', 50);
+    // Shadow of the Colossus on a PS2 in 2006, after the 360 came out but before you had one: still the PS2's era
+    id.sotc = await add('Shadow of the Colossus', 2005, ['PlayStation 2']);
+    await play(id.sotc, 'ps2', '2006-02-01T12:00', '2006-05-31T12:00', 20);
+    // GoldenEye on the N64 in 2005, years after you moved on: in no era
+    await play(id.golden, 'n64', '2005-01-01T12:00', '2005-03-31T12:00', 20);
     await play(id.halo, 'Xbox 360', '2008-01-01T12:00', '2009-12-31T12:00', 100);
     await play(id.banjo, 'x360', '2009-03-01T12:00', '2009-03-31T12:00', 10);
     // Final Fantasy VII from 1997, played on Steam in 2015: no part of the PlayStation's era
@@ -99,10 +122,15 @@ describe('generations and found eras in a library', () => {
   test('a generation holds what was played on its consoles', async () => {
     const l = await h.get('/legends');
     const g = Object.fromEntries(l.generations.map((x) => [x.id, [x.games, x.minutes]]));
-    assert.deepEqual(g, { gen5: [3, 12000], gen7: [2, 6600], gen9: [1, 300] });
+    assert.deepEqual(g, { gen5: [3, 12000], gen6: [1, 1200], gen7: [2, 6600], gen9: [1, 300] });
+    const ps2 = await h.get('/legends/generation/gen6');
+    assert.equal(ps2.chapters.find((c) => c.id === 'began').parts.map((p) => (typeof p === 'string' ? p : p.t ?? `<${p.d}>`)).join(''),
+      'It ran from <2000-03-04> to <2005-11-22>. You stayed with it until <2006-05-31>. You played 1 game on its consoles in its day. The first on record: Shadow of the Colossus, around <2006-02-01>.');
     const ps = await h.get('/legends/generation/gen5');
-    assert.deepEqual(ps.games.map((x) => [x.title, x.minutes]).sort(), [['Banjo-Kazooie', 6000], ['Crash Bandicoot: Warped', 3000], ['The Legend of Zelda: Ocarina of Time', 3000]]);
+    assert.deepEqual(ps.games.map((x) => [x.title, x.minutes]).sort(), [['Banjo-Kazooie', 6000], ['Crash Bandicoot', 3000], ['Super Mario 64', 3000]]);
     assert.ok(!ps.games.some((x) => x.title === 'Final Fantasy VII'), 'played on Steam: not the PlayStation\'s');
+    assert.ok(!ps.games.some((x) => x.title === 'GoldenEye 007'), 'the N64 in 2005: long after its era');
+    assert.ok(!ps.chapters.some((c) => c.id === 'after'), 'nothing in an era comes after it');
     const x360 = await h.get('/legends/generation/gen7');
     assert.deepEqual(x360.games.map((x) => [x.title, x.minutes]), [['Halo 3', 6000], ['Banjo-Kazooie', 600]], 'the Banjo-Kazooie port, on the 360');
   });
@@ -111,11 +139,11 @@ describe('generations and found eras in a library', () => {
     const l = await h.get('/legends');
     const s = l.suggested.filter((x) => !x.key.startsWith('game:')).map((x) => [x.key, x.name, x.from, x.to]).sort();
     assert.deepEqual(s, [
-      ['generation:gen5:2000', 'The Nintendo 64 and PlayStation years', '2000-01-01', '2001-12-31'],
+      ['generation:gen5:1996', 'The Nintendo 64 and PlayStation years', '1996-01-01', '1997-12-31'],
       ['platform:n64:1998', 'The Nintendo 64 years', '1998-01-01', '1999-12-31'],
       ['platform:x360:2008', 'The Xbox 360 years', '2008-01-01', '2009-12-31'],
     ].sort());
-    assert.deepEqual(await h.post('/legends/eras/suggestions/dismiss', { key: 'generation:gen5:2000' }), { ok: true });
-    assert.ok(!(await h.get('/legends')).suggested.some((x) => x.key === 'generation:gen5:2000'));
+    assert.deepEqual(await h.post('/legends/eras/suggestions/dismiss', { key: 'generation:gen5:1996' }), { ok: true });
+    assert.ok(!(await h.get('/legends')).suggested.some((x) => x.key === 'generation:gen5:1996'));
   });
 });
