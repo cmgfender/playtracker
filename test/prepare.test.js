@@ -1,0 +1,175 @@
+// Speed without changed answers: slow reads prepared again once a change settles (services/prepare.js),
+// the planner's table statistics (db.js plannerStats), and the library rows read once per data version.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createApp } from '../src/server.js';
+import { openDb, plannerStats } from '../src/db.js';
+import { memo, dayKey, dataVersion } from '../src/services/stats.js';
+import { libraryGames } from '../src/services/franchises/library.js';
+import { historyContext } from '../src/services/histcontext.js';
+
+const MIN = 60_000;
+const DAY = 86_400_000;
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+
+async function fixture() {
+  const { app, server, close } = createApp({ dbFile: ':memory:', password: '', scheduler: false, log: quiet });
+  const { db } = app;
+  const acc = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('steam', 'Me', 0, 0)").run().lastInsertRowid);
+  const game = (title) => Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(title, title.toLowerCase()).lastInsertRowid);
+  const entry = (g, ext) => Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, 'steam', ?, 'x', 0, 0)").run(acc, g, ext).lastInsertRowid);
+  const play = (e, end, m) => {
+    db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'manual', 'play', ?, ?, ?, ?)").run(e, m, end - m * MIN, end, end);
+    db.prepare('UPDATE entries SET playtime_min = playtime_min + ? WHERE id = ?').run(m, e);
+  };
+  const hades = entry(game('Hades'), '1');
+  for (let d = 20; d >= 1; d--) play(hades, Date.now() - d * DAY, 90);
+  app.rebuildRollups();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = async (p) => { const res = await fetch(base + p); return { status: res.status, body: await res.json() }; };
+  return { app, db, close, get, play, hades, game, entry };
+}
+
+describe('slow reads are prepared again after a change', () => {
+  test('a read asked for is answered from the cache after a write, once prepared', async () => {
+    const f = await fixture();
+    try {
+      f.app.prepare.minMs = 0; // every read counts as slow in a small library
+      const first = await f.get('/api/v1/stats/milestones?limit=1');
+      assert.equal(first.status, 200);
+      assert.ok(f.app.prepare.reads.has('/api/v1/stats/milestones?limit=1'), 'kept');
+      const before = dataVersion(f.db);
+      f.play(f.hades, Date.now() - 2 * 3600_000, 30); // a sync's new session
+      f.app.rebuildRollups();
+      assert.notEqual(dataVersion(f.db), before, 'the write dropped every cached answer');
+      const today = dayKey(Date.now());
+      assert.equal(await f.app.prepare.run(), true);
+      let computed = false;
+      const kept = memo(f.db, `milestones2:${today}`, () => { computed = true; return null; });
+      assert.equal(computed, false, 'prepared: the next visit finds it ready');
+      assert.ok(kept.reached.length > 0);
+      // the prepared answer is the one a client gets
+      const again = await f.get('/api/v1/stats/milestones?limit=1');
+      assert.deepEqual(again.body.coming, (await f.get('/api/v1/stats/milestones?limit=1')).body.coming);
+      assert.equal(f.app.prepare.stats.answers, 1);
+    } finally { f.close(); }
+  });
+
+  test('only plain reads are kept: no exports, backups, sign-ins, accounts or outside lookups', async () => {
+    const f = await fixture();
+    try {
+      const p = f.app.prepare;
+      p.minMs = 40;
+      for (const u of ['/api/v1/export', '/api/v1/backups', '/api/v1/logs', '/api/v1/system', '/api/v1/igdb/search?q=x', '/api/v1/platforms/psn/sign-in', '/api/v1/accounts', '/api/v1/syncs', '/api/v1/settings', '/metrics', '/app.js']) p.note(u, 5000);
+      assert.equal(p.reads.size, 0);
+      p.note('/api/v1/showcase', 5000);
+      p.note('/api/v1/summary', 1); // fast: not worth it
+      assert.deepEqual([...p.reads.keys()], ['/api/v1/showcase']);
+    } finally { f.close(); }
+  });
+
+  test('a fast read is kept only once it has been slow; the list keeps the newest few', async () => {
+    const f = await fixture();
+    try {
+      const p = f.app.prepare;
+      p.minMs = 100; p.keep = 3;
+      p.note('/api/v1/a', 10);
+      assert.equal(p.reads.size, 0);
+      p.note('/api/v1/a', 500);
+      p.note('/api/v1/a', 2); // asked again, answered from the cache: stays
+      for (const x of ['b', 'c', 'd']) p.note(`/api/v1/${x}`, 500);
+      assert.deepEqual([...p.reads.keys()], ['/api/v1/b', '/api/v1/c', '/api/v1/d']);
+    } finally { f.close(); }
+  });
+
+  test('waits until the data holds still and nobody is waiting; gives way to a request', async () => {
+    const f = await fixture();
+    try {
+      const p = f.app.prepare;
+      p.minMs = 0;
+      await f.get('/api/v1/stats/milestones?limit=1');
+      p.prepared = 'old';
+      const now = Date.now() + 10_000;
+      assert.equal(await p.tick(now), false, 'a change just seen: not yet');
+      p.lastRequest = 0;
+      assert.equal(await p.tick(now + 1000), false, 'still settling');
+      assert.equal(await p.tick(now + 2500), true, 'settled and idle: prepared');
+      assert.equal(await p.tick(now + 6000), false, 'nothing changed since');
+      p.prepared = 'old';
+      p.begin();
+      assert.equal(await p.run(), false, 'a request is being answered: preparing waits');
+      p.end();
+    } finally { f.close(); }
+  });
+
+  test('a read that now fails is dropped, and stops nothing else', async () => {
+    const f = await fixture();
+    try {
+      const p = f.app.prepare;
+      p.minMs = 0;
+      await f.get(`/api/v1/games/${f.db.prepare('SELECT game_id FROM entries').get().game_id}`);
+      await f.get('/api/v1/stats?range=30d');
+      p.note('/api/v1/games/999999', 500); // a game since deleted (404)
+      assert.equal(p.reads.size, 3);
+      assert.equal(await p.run(), true);
+      assert.equal(p.reads.has('/api/v1/games/999999'), false);
+      assert.equal(p.reads.size, 2);
+    } finally { f.close(); }
+  });
+
+  test('the server prepares on its own when the scheduler runs, and stops with it', async () => {
+    const { app, close } = createApp({ dbFile: ':memory:', password: '', scheduler: true, log: quiet });
+    try { assert.ok(app.prepare.timer, 'running'); } finally { close(); }
+    assert.equal(app.prepare.timer, null);
+  });
+});
+
+describe('planner statistics', () => {
+  test('a library gets table statistics when opened, and a read-only copy opens without them', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vestigo-stat-'));
+    const file = path.join(dir, 'v.db');
+    try {
+      const db = openDb(file);
+      assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").get(), 'ANALYZE ran');
+      db.close();
+      const ro = new DatabaseSync(file, { readOnly: true });
+      assert.doesNotThrow(() => plannerStats(ro));
+      ro.close();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("a game's first tracked session is found through its entries, with or without statistics", async () => {
+    const f = await fixture();
+    try {
+      f.db.exec('DROP TABLE IF EXISTS sqlite_stat1');
+      const plan = f.db.prepare(`EXPLAIN QUERY PLAN SELECT MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, COUNT(*) n FROM sessions s
+        WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind = 'play'`).all(1).map((r) => r.detail).join(' | ');
+      assert.match(plan, /sessions_entry/, plan);
+      f.db.prepare("UPDATE entries SET baseline_min = 600, hist = '{}' WHERE id = ?").run(f.hades);
+      const ctx = historyContext(f.db, f.hades);
+      assert.ok(ctx.marks.some((m) => m.key === 'first_tracked'), 'the first tracked session is still a mark');
+    } finally { f.close(); }
+  });
+});
+
+describe('library rows read once per data version', () => {
+  test('every caller gets its own objects, and a write is seen at once', async () => {
+    const f = await fixture();
+    try {
+      const a = libraryGames(f.db, Date.now());
+      a[0].title = 'Changed'; a[0].ids.push('x'); a[0].franchises.push('y');
+      const b = libraryGames(f.db, Date.now());
+      assert.equal(b[0].title, 'Hades');
+      assert.deepEqual(b[0].ids, ['steam:1']);
+      assert.deepEqual(b[0].franchises, []);
+      const g2 = f.game('Celeste');
+      f.entry(g2, '2');
+      assert.equal(libraryGames(f.db, Date.now()).length, 2, 'a new game is seen');
+    } finally { f.close(); }
+  });
+});

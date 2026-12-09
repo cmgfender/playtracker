@@ -13,6 +13,7 @@ import { YamtrackSync } from './services/yamtrack.js';
 import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
 import { SyncService } from './services/sync.js';
+import { Prepare } from './services/prepare.js';
 import { lifetime } from './services/stats.js';
 import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
@@ -216,7 +217,14 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     res.end(msg);
   };
 
+  // the slow reads asked for lately, asked again once a change has settled (see services/prepare.js)
+  const prepare = new Prepare({ db, router, log: log.scoped('api') });
+  app.prepare = prepare;
   const handler = async (req, res) => {
+    prepare.begin();
+    try { return await answer(req, res); } finally { prepare.end(); }
+  };
+  const answer = async (req, res) => {
     let url;
     // a request target that is not a URL ("//[") is the client's error, not a server one
     try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
@@ -301,6 +309,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (req.method !== 'GET') flushRollups(db);
       if (!sent) sendJson(req, res, 200, out ?? { ok: true });
       const ms = Date.now() - t;
+      if (req.method === 'GET' && !sent) prepare.note(pathname + url.search, ms);
       if (ms > 3000) {
         http_.slow++;
         const q = new URLSearchParams(url.search);
@@ -357,7 +366,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); igdb.start(); if (runtime === 'server') yamtrack.start(); }
+  if (scheduler) { sync.start(); backups.start(); weekly.start(); igdb.start(); prepare.start(); if (runtime === 'server') yamtrack.start(); }
   let closed = false;
   return {
     server, app,
@@ -366,6 +375,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (closed) return;
       closed = true;
       sync.stop();
+      prepare.stop();
       backups.stop();
       weekly.stop();
       igdb.stop();

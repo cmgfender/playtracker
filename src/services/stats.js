@@ -73,9 +73,15 @@ function cacheOf(db) {
   if (!c) caches.set(db, c = { changes: db.prepare('SELECT total_changes() v'), ignored: 0, ver: null, map: new Map() });
   return c;
 }
+/** The data version cached answers belong to: it changes with every write they may read, and every day. */
+export function dataVersion(db) {
+  const c = cacheOf(db);
+  return `${c.changes.get().v - c.ignored}|${dayKey(Date.now())}`;
+}
+
 export function memo(db, key, fn) {
   const c = cacheOf(db);
-  const ver = `${c.changes.get().v - c.ignored}|${dayKey(Date.now())}`;
+  const ver = dataVersion(db);
   if (ver !== c.ver) { c.ver = ver; c.map = new Map(); }
   const cache = c.map;
   if (cache.has(key)) return cache.get(key);

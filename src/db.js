@@ -533,7 +533,24 @@ export function openDb(file) {
   // keeping the size a big import or index rebuild once grew it to
   db.exec('PRAGMA cache_size = -8192; PRAGMA journal_size_limit = 33554432;');
   migrate(db);
+  plannerStats(db);
   return db;
+}
+
+/**
+ * Keep SQLite's table statistics (sqlite_stat1) current, so its planner picks the right index. With
+ * none, a game's sessions were found by walking every play session (sessions_kind_time) instead of
+ * the game's few entries: 90 ms a game, 1.5 s for the Improve history page. ANALYZE reads a sample
+ * of each index (analysis_limit), a few milliseconds on a large library; later calls (after syncs)
+ * only re-analyze tables that have grown or shrunk a lot. Statistics change plans, never answers.
+ * A read-only copy (Apple TV's iCloud library) keeps the statistics the iPhone stored in it.
+ */
+export function plannerStats(db) {
+  try {
+    db.exec('PRAGMA analysis_limit = 1000');
+    const known = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get();
+    db.exec(known ? 'PRAGMA optimize' : 'ANALYZE');
+  } catch { /* read-only, or busy: the plans stay as they were */ }
 }
 
 /**

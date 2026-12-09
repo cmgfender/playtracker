@@ -90,7 +90,13 @@ const ordinal = (x) => { const t = x % 100; return `${n(x)}${t >= 11 && t <= 13 
 /** "the 90s", "the 2000s", "the 2010s" */
 const decadeName = (y) => { const d = Math.floor(y / 10) * 10; return d >= 2000 ? `the ${d}s` : `the ${String(d).slice(2)}s`; };
 /** The highest mark of `kind` above `from` that `value` reaches (one event, one milestone: a 30-year-old game is not also 10, 20 and 25 years old that day). */
-const topMark = (kind, from, value) => MARKS[kind].filter((m) => m > from && value >= m).at(-1) ?? null;
+/** The highest mark of `kind` above `from` that `value` reaches (asked once a row: no list is made). */
+const topMark = (kind, from, value) => {
+  const ms = MARKS[kind];
+  for (let i = ms.length - 1; i >= 0; i--) if (ms[i] > from && value >= ms[i]) return ms[i];
+  return null;
+};
+const NONE = Object.freeze([]);
 const nextMark = (marks, value) => marks.find((m) => m > value) ?? null;
 
 /** How each kind is said, for a mark `v` and its subject. */
@@ -179,13 +185,24 @@ function career(db, now, today) {
     };
     /** Marks of `kind` passed when a running total goes from `before` to `after`. */
     // (estimated history comes in fractions of minutes: 6,000 of them can add up to 99.999... hours)
-    const crossed = (kind, before, after) => MARKS[kind].filter((m) => before < m - 1e-6 && after >= m - 1e-6);
+    // (asked several times a row, and almost always crossing nothing: the marks rise, so the first one
+    // `after` falls short of ends the look, and no list is made for none)
+    const crossed = (kind, before, after) => {
+      const ms = MARKS[kind];
+      let out = NONE;
+      for (let i = 0; i < ms.length; i++) {
+        const m = ms[i] - 1e-6;
+        if (after < m) break;
+        if (before < m) { if (out === NONE) out = []; out.push(ms[i]); }
+      }
+      return out;
+    };
     const titles = new Map(db.prepare('SELECT id, title FROM games').all().map((g) => [g.id, g.title]));
     const gameRef = (id) => ({ game_id: id, title: titles.get(id) });
 
     // ---- every dated day of play (tracked, imported, estimated), per game and platform, oldest first
     const rows = db.prepare(`SELECT day, game_id, platform, basis, SUM(minutes) m FROM play_days WHERE excluded = 0
-      GROUP BY day, game_id, platform, basis HAVING m > 0 ORDER BY day, basis, game_id, platform`).all().filter((r) => titles.has(r.game_id));
+      GROUP BY day, basis, game_id, platform HAVING m > 0 ORDER BY day, basis, game_id, platform`).all().filter((r) => titles.has(r.game_id));
     const when = (r) => at(r.day, PRECISION[r.basis] ?? 'year', BASIS(r.basis));
     // what each game, platform and the whole library hold in all (undated history included)
     const life = db.prepare("SELECT game_id, platform, SUM(playtime_min) m FROM entries WHERE excluded = 0 GROUP BY game_id, platform").all();
@@ -298,10 +315,10 @@ function career(db, now, today) {
     const genres = new Map();
     for (const t of db.prepare("SELECT game_id, name FROM game_tags WHERE kind = 'genre' ORDER BY game_id, name").all()) { if (!genres.has(t.game_id)) genres.set(t.game_id, []); genres.get(t.game_id).push(t.name); }
     const groups = { genre: new Map(), series: new Map() }; // name -> { games, minutes, last, first }
-    const of = (id) => ({ genre: genres.get(id) || [], series: series.get(id) || [] });
+    const of = { genre: genres, series };
     for (const [id, f] of played) {
       for (const k of ['genre', 'series']) {
-        for (const name of of(id)[k]) {
+        for (const name of of[k].get(id) || NONE) {
           let s = groups[k].get(name);
           if (!s) {
             groups[k].set(name, s = { games: 0, minutes: 0, last: f.day, first: f });
@@ -317,7 +334,7 @@ function career(db, now, today) {
     }
     for (const r of rows) {
       for (const k of ['genre', 'series']) {
-        for (const name of of(r.game_id)[k]) {
+        for (const name of of[k].get(r.game_id) || NONE) {
           const s = groups[k].get(name);
           if (!s) continue;
           for (const h of crossed(`${k}_hours`, s.minutes / 60, (s.minutes + r.m) / 60)) hit(`${k}_hours`, h, when(r), name);

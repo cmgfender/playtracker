@@ -64,8 +64,10 @@ export function historyContext(db, entryId, { window = null } = {}) {
   const counts = db.prepare('SELECT COUNT(*) n, SUM(unlocked) u FROM achievements WHERE entry_id = ?').get(entryId);
   const byMonth = new Map();
   for (const a of pre) byMonth.set(monthKey(a.t), (byMonth.get(monthKey(a.t)) || 0) + 1);
-  const tracked = db.prepare(`SELECT MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, COUNT(*) n FROM sessions s JOIN entries x ON x.id = s.entry_id
-    WHERE x.game_id = ? AND s.kind = 'play'`).get(e.game_id);
+  // (the game's entries first, then each one's play sessions by index: without table statistics
+  // SQLite would walk every play session in the library instead)
+  const tracked = db.prepare(`SELECT MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, COUNT(*) n FROM sessions s
+    WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind = 'play'`).get(e.game_id);
   const others = db.prepare('SELECT e.id, e.platform, e.baseline_min, e.hist, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.id <> ? AND e.baseline_min > 0 AND e.excluded = 0')
     .all(e.game_id, entryId).map((o) => {
       const oh = JSON.parse(o.hist || '{}');
