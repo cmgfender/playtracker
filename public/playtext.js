@@ -81,6 +81,13 @@ const LIFE = [
 
 // consoles: launch years (a console that did not exist yet is never guessed) and IGDB's names
 const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
+// the last year a console had new games (a game can't have come out on it after): a remaster's
+// IGDB release (Banjo-Kazooie on Xbox 360, 2008) is not when it came out on the N64
+const END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017 };
+/** The family a console's play is tracked in (an account syncs its family: Xbox, PlayStation, Switch, Steam). */
+const FAM = (k) => (/^(?:x360|xone|xsx|xbox|xbox_og)$/.test(k) ? 'xbox' : /^(?:ps[1-5]|psp|vita|psn)$/.test(k) ? 'psn' : /^(?:switch2?|nintendo)$/.test(k) ? 'nintendo' : /^(?:steam|pc)$/.test(k) ? 'steam' : k);
+/** Consoles that had games in a year, newest first (what you may have played it on then). */
+const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => LAUNCH[b] - LAUNCH[a]);
 const IGDB = { xbox: 'xbox_og', pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', familycomputer: 'nes', supernintendoentertainmentsystem: 'snes', supernesclassicedition: 'snes', segamegadrivegenesis: 'genesis', nintendogamecube: 'gamecube', segamastersystemmarkiii: 'sms', segasaturn: 'saturn', dreamcast: 'dreamcast', xboxseriesxs: 'xsx', playstationvita: 'vita', playstationportable: 'psp', nintendoswitch2: 'switch2', ios: 'mobile', android: 'mobile' };
 // names never taken for a console without "on" before them (they are common words, or too broad)
 const BARE_NO = new Set(['switch', 'phone', 'mobile', 'arcade', 'other', 'unknown', 'elsewhere', 'computer', 'emulator', 'nintendo', 'mac', 'ds', 'gc', 'ns', 'pc', 'steam', 'xbox', 'playstation', 'ios', 'atari', 'windows']);
@@ -90,6 +97,8 @@ const norm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, (x) => (
 
 function consoleIndex(platforms) {
   const idx = new Map();
+  // a console's own key first: "xbox" is any Xbox, not "Xbox (original)" (whose label, less the brackets, reads "xbox")
+  for (const p of platforms || []) idx.set(norm(p.platform), { platform: p.platform, label: p.label });
   for (const p of platforms || []) {
     const v = { platform: p.platform, label: p.label };
     for (const k of [p.platform, p.label, ...(p.aliases || [])]) { const n = norm(k); if (n && !idx.has(n)) idx.set(n, v); }
@@ -97,12 +106,16 @@ function consoleIndex(platforms) {
   return idx;
 }
 const byKey = (idx, key) => { for (const v of idx.values()) if (v.platform === key) return v; return null; };
-/** An IGDB platform name (or a console you typed) as { platform, label }, or null. */
-function consoleOf(idx, name) {
+/**
+ * A console you typed, or an IGDB platform name (igdb: IGDB's own names win, so its "Xbox" is the
+ * original Xbox; a typed "Xbox" is any Xbox), as { platform, label }, or null.
+ */
+function consoleOf(idx, name, igdb = false) {
   const n = norm(name);
   if (!n) return null;
-  if (IGDB[n]) return byKey(idx, IGDB[n]) || { platform: IGDB[n], label: name };
-  return idx.get(n) || idx.get(norm(String(name).replace(/\([^)]*\)/g, ''))) || null;
+  const fromIgdb = () => (IGDB[n] ? byKey(idx, IGDB[n]) || { platform: IGDB[n], label: name } : null);
+  if (igdb && IGDB[n]) return fromIgdb();
+  return idx.get(n) || idx.get(norm(String(name).replace(/\([^)]*\)/g, ''))) || fromIgdb();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -231,7 +244,8 @@ function readPart(seg, base, ctx, idx) {
         if (next && /^[A-Z0-9]/.test(next) && !NOT_NAME.test(next.replace(/[^\w]/g, '')) && !consoleOf(idx, `${raw} ${next}`)) break;
         const len = m[0].indexOf(m[1]) + m[1].indexOf(words[0]) + words.slice(0, n).join(' ').length;
         const end = /\s+(?:version|console|cartridge|cart|disc|edition)\b/.exec(w.slice(m.index + len))?.index === 0 ? len + /\s+(?:version|console|cartridge|cart|disc|edition)\b/.exec(w.slice(m.index + len))[0].length : len;
-        out.on = { ...hit, by: 'said' };
+        // "the original Xbox", "my OG Xbox": the first one, not any Xbox
+        out.on = hit.platform === 'xbox' && /\b(?:original|og|first|old)\s+(?:\w+\s+)?$/.test(m[0].slice(0, m[0].indexOf(m[1]) + m[1].indexOf(words[0]))) ? { ...(byKey(idx, 'xbox_og') || hit), by: 'said' } : { ...hit, by: 'said' };
         mark(base + m.index, base + m.index + end, 'on');
         w = w.slice(0, m.index) + ' '.repeat(end) + w.slice(m.index + end);
         break;
@@ -416,15 +430,31 @@ function recIn(r, y, south) {
 }
 const recName = (r, from) => (r.kind === 'season' && r.name === 'winter' ? `winter ${yearOf(from)}–${String(yearOf(from) + 1).slice(2)}` : `${r.words} ${yearOf(from)}`);
 
-function windowsOf(p, ctx, why, asks, warn) {
+function windowsOf(p, ctx, why, asks, warn, onSaid = null, idx = null) {
   const today = ctx.today;
-  const rel = dayOf(ctx.release);
+  let rel = dayOf(ctx.release);
+  // a console you named that this release can't be on (it launched after, or had stopped by then):
+  // another version of the game, so its own release is not known. Play on it starts no earlier than
+  // the console; "at release" asks the year it came out there, unless you said one.
+  const k = onSaid?.platform;
+  let floor = null; let portAnswer = false;
+  if (rel && k && LAUNCH[k] && (yearOf(rel) < LAUNCH[k] || (END[k] && yearOf(rel) > END[k]))) {
+    rel = null;
+    floor = { day: ymd(LAUNCH[k], 1, 1), words: `${onSaid.label} came out in ${LAUNCH[k]}` };
+    const said = [...p.ranges, ...p.eras].find((r) => r.by === 'said' || r.by === 'answer');
+    const y = Number(ctx.answers?.release_year) || (said ? yearOf(said.from) : null);
+    if (y) { rel = ymd(y, 1, 1); portAnswer = true; } else if (p.release || p.rel?.anchor === 'release') {
+      const ys = []; for (let i = LAUNCH[k]; i <= Math.min(END[k] || yearOf(today), yearOf(today)) && ys.length < 16; i++) ys.push(i);
+      asks.push({ kind: 'release_year', on: onSaid.label, options: ys });
+    }
+    if (p.release && y) why.push(`Came out on ${onSaid.label} in ${y}, as you said (Vestigo’s date is another version’s)`);
+  }
   const ranges = [...p.ranges, ...p.eras];
   for (const e of p.eras) why.push(`${e.name}: ${dayWords(e.from)} – ${e.to === today ? 'today' : dayWords(e.to)}${e.made ? ', saved as an era of yours when you add this' : ', an era of yours'}`);
   // tied to the release
   if (p.release) {
     if (!rel) {
-      asks.push({ kind: 'release' });
+      if (!floor) asks.push({ kind: 'release' });
     } else {
       const k = p.release.kind;
       const [y, mo] = parts(rel);
@@ -472,7 +502,7 @@ function windowsOf(p, ctx, why, asks, warn) {
         if (s.to < rel || (R && (s.to < R.from || s.from > R.to))) continue;
         const from = maxS(s.from, rel);
         wins.push({ from: R ? maxS(from, R.from) : from, to: R ? minS(s.to, R.to) : s.to });
-        why.push(s.from <= rel ? `Start: its release, ${dayWords(rel)}. End: the end of ${rec.words}` : `The ${rec.words} after it came out (${dayWords(rel)})`);
+        if (!portAnswer) why.push(s.from <= rel ? `Start: its release, ${dayWords(rel)}. End: the end of ${rec.words}` : `The ${rec.words} after it came out (${dayWords(rel)})`);
         break;
       }
     } else if (R) {
@@ -489,7 +519,8 @@ function windowsOf(p, ctx, why, asks, warn) {
       else if (p.every || inR.length <= 1) wins = inR;
       else { wins = []; asks.push({ kind: 'year', words: rec.words, options: inR.slice(0, 16).map((x) => x.y) }); }
       if (wins.length > 1) why.push(`Every ${rec.words}: ${wins.length} of them, the hours split evenly`);
-    } else if (p.asks.some((a) => a.kind === 'era')) {
+    } else if (p.asks.some((a) => a.kind === 'era') || (floor && p.release)) {
+      // "summers in college": asked when college was first; "at release on N64": the year it came out there
       // "summers in college": asked when college was first
     } else {
       // "summer", nothing else: which one?
@@ -502,7 +533,10 @@ function windowsOf(p, ctx, why, asks, warn) {
       }
     }
   } else if (R) wins = [R];
-  else if (p.release && p.release.kind === 'release' && rel) {
+  else if (p.release && p.release.kind === 'release' && rel && portAnswer) {
+    // released on that console in a year you gave: that year
+    wins = [{ from: rel, to: ymd(yearOf(rel), 12, 31) }];
+  } else if (p.release && p.release.kind === 'release' && rel) {
     // the sheet's "At release": the first 3 months from the release date
     wins = [{ from: rel, to: addMonths(rel, 3) }];
     why.push(`At release: the 3 months from ${dayWords(rel)}`);
@@ -512,8 +546,13 @@ function windowsOf(p, ctx, why, asks, warn) {
   const out = [];
   for (const x of wins) {
     let { from, to } = x;
-    if (rel && to < rel) warn.push(`That is before it came out (${dayWords(rel)}).`);
-    else if (rel && from < rel) { from = rel; if (!p.release) why.push(`Start: its release, ${dayWords(rel)} (it wasn’t out before)`); }
+    // no console named, and none it came out on existed then: another version (a remake, a port), not too early
+    const rels = !onSaid && idx ? (ctx.releasedOn || []).map((n) => consoleOf(idx, n, true)).filter((x) => x && LAUNCH[x.platform]) : [];
+    const older = rels.length && rels.every((x) => LAUNCH[x.platform] > yearOf(to));
+    if (floor && to < floor.day) warn.push(`That is before ${floor.words}.`);
+    else if (older) { /* another version's play: its dates stand */ }
+    else if (!portAnswer && rel && to < rel) warn.push(`That is before it came out (${dayWords(rel)}).`);
+    else if (!portAnswer && rel && from < rel) { from = rel; if (!p.release) why.push(`Start: its release, ${dayWords(rel)} (it wasn’t out before)`); }
     if (from > today) { warn.push('That is in the future: a time you played is play you did.'); continue; }
     if (to > today) to = today;
     out.push({ ...x, from, to });
@@ -530,15 +569,19 @@ function guessOn(p, win, ctx, idx, asks, why, prev) {
   if (!win && asks.some((a) => a.kind === 'year' || a.kind === 'era')) return null;
   const startYear = win ? yearOf(win.from) : null;
   const seen = new Set();
-  const all = (ctx.releasedOn || []).map((n) => consoleOf(idx, n)).filter((c) => c && c.platform && !seen.has(c.platform) && seen.add(c.platform));
+  const all = (ctx.releasedOn || []).map((n) => consoleOf(idx, n, true)).filter((c) => c && c.platform && !seen.has(c.platform) && seen.add(c.platform));
   const then = all.filter((c) => !startYear || !LAUNCH[c.platform] || LAUNCH[c.platform] <= startYear);
-  const copy = ctx.copyOn ? consoleOf(idx, ctx.copyOn) || { platform: null, label: ctx.copyOn } : null;
+  const copy0 = ctx.copyOn ? consoleOf(idx, ctx.copyOn) || { platform: null, label: ctx.copyOn } : null;
+  // your copy's console, if it existed then (an Xbox 360 copy of a game you played in 1998 was not that play)
+  const copy = copy0 && (!startYear || !LAUNCH[copy0.platform] || LAUNCH[copy0.platform] <= startYear) ? copy0 : null;
   if (copy && (!then.length || then.some((c) => c.platform === copy.platform))) { why.push(`Console: your copy’s, ${copy.label}`); return { ...copy, by: 'copy' }; }
   if (then.length === 1) {
     why.push(all.length === 1 ? `Console: the only one it came out on` : `Console: the only one it was out on in ${startYear}`);
     return { ...then[0], by: all.length === 1 ? 'only' : 'launch' };
   }
-  asks.push({ kind: 'on', options: (then.length ? then : all).map((c) => c.label).concat(copy && !then.some((c) => c.platform === copy.platform) ? [copy.label] : []).slice(0, 8) });
+  // nothing it was out on then (a remake, a port): the consoles of that year
+  const alive = !then.length && startYear ? aliveIn(startYear).map((k2) => byKey(idx, k2)).filter(Boolean) : [];
+  asks.push({ kind: 'on', options: (then.length ? then : alive.length ? alive : all).map((c) => c.label).concat(copy && !then.some((c) => c.platform === copy.platform) ? [copy.label] : []).slice(0, 8) });
   return null;
 }
 
@@ -570,11 +613,12 @@ export function readPlayText(text, ctx = {}) {
     }
     if (p.future) warn.push('That is in the future: a time you played is play you did.');
     // hours and nothing about when, where you log play (the + buttons): today, ending now
-    if (c.nowDefault && (p.minutes != null || p.rate) && !p.ranges.length && !p.rec.length && !p.eras.length && !p.release && !p.rel && !p.asks.length) {
+    if (c.nowDefault && ((p.minutes != null && p.minutes <= 24 * 60) || p.rate) && !p.ranges.length && !p.rec.length && !p.eras.length && !p.release && !p.rel && !p.asks.length) {
       p.ranges.push({ from: c.today, to: c.today, by: 'now' }); p.endAt = 'now';
       why.push('When: today, ending now');
     }
-    let wins = windowsOf(p, c, why, asks, warn);
+    const ans = c.answers?.on ? consoleOf(idx, c.answers.on) : null;
+    let wins = windowsOf(p, c, why, asks, warn, p.on || ans || (prevOn?.by === 'said' ? prevOn : null), idx);
     if (p.daysAsk && c.answers?.days === 'span' && wins.length === 1) wins = [{ from: wins[0].from, to: minS(wins[0].to, addDays(wins[0].from, p.daysAsk - 1)) }];
     const oneDay = wins.length === 1 && wins[0].from === wins[0].to && (p.minutes > 0 || p.rate) && c.sessions !== false;
     const on = oneDay && !p.on ? null : guessOn(p, wins[0], c, idx, asks, why, prevOn);
@@ -595,7 +639,10 @@ export function readPlayText(text, ctx = {}) {
       if (x && m && m / days(x.from, x.to) > 14 * 60) warn.push(`That is about ${Math.round(m / days(x.from, x.to))} minutes a day (${Math.round(m / 60 / days(x.from, x.to))} hours): more than fits, but you can save it.`.replace(/about (\d+) minutes a day \((\d+) hours\)/, 'about $2 hours a day'));
       if (j === n - 1 && x && (p.status === 'beaten' || p.status === 'completed')) c.beatInSentence = x.to;
       // one day with hours, where sessions can be logged: a session of that day, not a playthrough
-      const session = c.sessions !== false && !!x && x.from === x.to && m > 0 && m <= 24 * 60;
+      // a console you named that none of your copies is on (N64, with an Xbox copy): a play on that
+      // console of its own, not a session (sessions go to the game's copy, whatever its console)
+      const own = !p.on || (c.copies || []).some((k2) => k2 === p.on.platform || FAM(k2) === FAM(p.on.platform));
+      const session = c.sessions !== false && own && !!x && x.from === x.to && m > 0 && m <= 24 * 60;
       res.plays.push({ on, from: x?.from || null, to: x?.to || null, minutes: m, minutes_by: m == null ? null : by, status: j === n - 1 ? p.status : null, separate: p.separate, why: j === 0 ? why : [], ...(session ? { session: true, end_at: p.endAt || null } : {}) });
     });
     for (const a of asks) if (!res.asks.some((b) => JSON.stringify(b) === JSON.stringify(a))) res.asks.push(a);
