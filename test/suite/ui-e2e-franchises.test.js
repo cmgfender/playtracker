@@ -53,6 +53,15 @@ describe('Vestigo web UI: legends and series', UI, () => {
         const rows = page.locator('#fr-items .fr-item');
         assert.deepEqual((await rows.locator('.fr-year').allInnerTexts()).slice(0, 3), ['2001', '2004', '2007']);
         assert.match(await rows.filter({ hasText: 'Halo 3:' }).first().innerText(), /Not in your library/, 'ODST: not owned');
+        // a game not in your library is one tap from it: Add opens Add a game with its title and year
+        const odst = rows.filter({ hasText: 'Halo 3: ODST' }).first();
+        await odst.locator('[data-add-game]').click();
+        const ag = page.locator('.modal', { hasText: 'Add a game' });
+        await ag.waitFor();
+        assert.match(await ag.locator('#ag-title').inputValue(), /^Halo 3: ODST \(2009\)$/);
+        await page.keyboard.press('Escape');
+        await ag.waitFor({ state: 'detached' });
+        assert.equal(await rows.filter({ hasText: 'Halo 5: Guardians' }).locator('[data-add-game]').count(), 0, 'a game you own has no Add');
         assert.equal(await rows.filter({ hasText: 'Halo 5: Guardians' }).locator('a').getAttribute('href'), `/game/${id.h5}`);
         assert.match(await page.locator('.fr-next').innerText(), /Halo Infinite/, 'after Halo 5: Infinite');
         // eras: a card of them, and each one heading its games in release order

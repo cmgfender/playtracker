@@ -317,7 +317,12 @@ export function registerRoutes(r, app) {
     const q = c.query;
     const where = [];
     const args = [recentFromDay()];
-    if (q.q) { where.push("(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\')"); args.push(likeText(q.q), likeText(normalizeTitle(q.q))); }
+    if (q.q) {
+      // also with spaces and marks left out on both sides: "majoras" finds "Majora’s Mask", "nier automata" finds "NieR:Automata"
+      const squashed = normalizeTitle(q.q).replace(/ /g, '');
+      where.push(`(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\'${squashed.length >= 3 ? " OR REPLACE(g.norm_title, ' ', '') LIKE ? ESCAPE '\\'" : ''})`);
+      args.push(likeText(q.q), likeText(normalizeTitle(q.q)), ...(squashed.length >= 3 ? [likeText(squashed)] : []));
+    }
     if (q.status) { where.push(`g.status IN (${q.status.split(',').map(() => '?').join(',')})`); args.push(...q.status.split(',')); }
     if (q.favorite === 'true' || q.favorite === '1') where.push('g.favorite = 1');
     if (q.hidden === 'only') where.push('g.hidden = 1');

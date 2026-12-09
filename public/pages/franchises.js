@@ -118,7 +118,9 @@ function item(it, i, { showYear = true } = {}) {
       <div class="sub">${g?.platforms?.length ? `${g.platforms.map(platDot).join('')} ` : ''}${g?.first_day ? `played ${years(fmtDate(new Date(`${g.first_day}T12:00`).getTime(), MON), g.last_day && g.last_day.slice(0, 7) !== g.first_day.slice(0, 7) ? fmtDate(new Date(`${g.last_day}T12:00`).getTime(), MON) : '')}` : ''}${!showYear && it.year ? `${g?.first_day ? ' · ' : ''}released ${it.year}` : ''}${it.note ? `${g?.first_day ? ' · ' : ''}${esc(it.note)}` : ''}</div>
       ${versionsLine(it)}
     </div>
-    <div class="fr-right">${g?.minutes ? `<b>${fmtMin(g.minutes, { short: g.minutes >= 600 })}</b>` : ''}${it.state === 'missing' && !it.via ? `<span class="sr-only">${esc(label)}</span>` : `<span class="badge ${cls}">${esc(label)}</span>`}</div></li>`;
+    <div class="fr-right">${g?.minutes ? `<b>${fmtMin(g.minutes, { short: g.minutes >= 600 })}</b>` : ''}${it.state === 'missing' && !it.via
+    // not in your library: one tap adds it (looked up on IGDB by its title and year)
+    ? `<span class="sr-only">${esc(label)}</span><button type="button" class="btn sm fr-add" data-add-game="${esc(`${it.title}${yr(it)}`)}" aria-label="Add ${esc(it.title)} to your library">${icon('plus', 'ic-inline')}Add</button>` : `<span class="badge ${cls}">${esc(label)}</span>`}</div></li>`;
 }
 
 /** An era: its years, what defines it, how much of it you have played. */
@@ -173,7 +175,7 @@ export function franchiseBody(view, f) {
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>${st.order === 'story' ? 'In story order' : st.order === 'yours' ? 'In the order you played them' : 'In release order'}</h2>
       <div class="row wrap" style="gap:8px">${f.curated ? `<div class="seg" aria-label="Which games"><button data-main="0" class="${st.main ? '' : 'on'}">Everything</button><button data-main="1" class="${st.main ? 'on' : ''}">Main games</button></div>` : ''}
         <div class="seg" aria-label="Order"><button data-order="release" class="${st.order === 'release' ? 'on' : ''}">Release</button>${f.story ? `<button data-order="story" class="${st.order === 'story' ? 'on' : ''}">Story</button>` : ''}${order.games.length > 1 ? `<button data-order="yours" class="${st.order === 'yours' ? 'on' : ''}">Yours</button>` : ''}</div></div></div>
-      <div id="fr-note"></div>${f.curated ? '<p class="tiny muted fr-key">Faded: not in your library. Remakes, remasters and collections sit in the year they came out, each linked to its original.</p>' : ''}<ol class="fr-list" id="fr-items"></ol></div>`;
+      <div id="fr-note"></div>${f.curated ? '<p class="tiny muted fr-key">Faded: not in your library (Add puts one in it). Remakes, remasters and collections sit in the year they came out, each linked to its original.</p>' : ''}<ol class="fr-list" id="fr-items"></ol></div>`;
   const eraHead = (x) => `<li class="fr-era-h" id="fr-era-${x.index}"><div><b>${esc(x.name)}</b> <span class="muted small">${years(x.from, x.to)}</span></div><div class="small muted">${eraLine(x)}</div><div class="fr-era-n small muted">${esc(x.note || '')}</div></li>`;
   const paint = () => {
     let list = f.items;
