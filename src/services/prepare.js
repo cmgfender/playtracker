@@ -1,0 +1,116 @@
+// Pages prepared again after a change. Every cached answer is dropped by a write (a sync, an edit),
+// so the first visit after one computes the page afresh: a second or more for the Apple TV's
+// showcase or Home's milestones on a big library. This keeps a short list of the reads that were
+// slow to compute and were asked for lately, and once the data has settled and nobody is waiting on
+// the server, asks them again itself, one at a time, so the next visit finds them ready.
+//
+// Only GETs are replayed, only ones a client really made, and only their JSON answers (no exports,
+// backups, sign-ins or outside lookups). A replay is the same call the client would make: same
+// handler, same query, same cache keys.
+
+import { dataVersion } from './stats.js';
+import { flushRollups } from './rollup.js';
+import { plannerStats } from '../db.js';
+
+/** Reads never replayed: streams and files, credentials, the server's own state, lookups elsewhere. */
+const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|syncs|accounts|settings|now-playing|changes)(\/|$)/;
+
+export class Prepare {
+  /**
+   * minMs: a read is worth preparing when it took at least this long to answer (cold).
+   * keep: how many reads are kept (the most recently asked). maxAge: forgotten when not asked for this long.
+   * settle: the data must hold still, and the server be idle, this long before preparing starts.
+   */
+  constructor({ db, router, log, minMs = 40, keep = 16, maxAge = 2 * 86_400_000, settle = 2000, every = 3000 }) {
+    Object.assign(this, { db, router, log, minMs, keep, maxAge, settle, every });
+    this.reads = new Map(); // path + query -> last asked (ms)
+    this.busy = 0; // requests being answered right now
+    this.lastRequest = 0;
+    this.prepared = null; // the data version the list was last prepared for
+    this.seen = null; // the data version last seen, and when it changed
+    this.seenAt = 0;
+    this.running = false;
+    this.stats = { runs: 0, answers: 0, ms: 0 };
+  }
+
+  start() {
+    if (this.timer) return;
+    this.prepared = dataVersion(this.db);
+    this.timer = setInterval(() => { this.tick().catch((e) => this.log?.warn?.(`Preparing pages failed: ${e.message}`)); }, this.every);
+    this.timer.unref?.();
+  }
+
+  stop() { clearInterval(this.timer); this.timer = null; }
+
+  /** A request began (busy) or ended. */
+  begin() { this.busy++; this.lastRequest = Date.now(); }
+  end() { this.busy = Math.max(0, this.busy - 1); this.lastRequest = Date.now(); }
+
+  /** A GET answered with JSON in `ms`: kept when it was slow to make, or is already kept (asked again). */
+  note(pathAndQuery, ms) {
+    const path = pathAndQuery.split('?')[0];
+    if (NEVER.test(path) || !path.startsWith('/api/v1/')) return;
+    if (ms < this.minMs && !this.reads.has(pathAndQuery)) return;
+    this.reads.delete(pathAndQuery); // re-inserted: the map is kept in the order they were last asked
+    this.reads.set(pathAndQuery, Date.now());
+    while (this.reads.size > this.keep) this.reads.delete(this.reads.keys().next().value);
+  }
+
+  /** Every few seconds: prepare when the data changed, has since held still, and nothing is being asked. */
+  async tick(now = Date.now()) {
+    if (this.running) return false;
+    const ver = dataVersion(this.db);
+    if (ver !== this.seen) { this.seen = ver; this.seenAt = now; }
+    if (ver === this.prepared) return false;
+    if (now - this.seenAt < this.settle || this.busy || now - this.lastRequest < this.settle) return false;
+    return this.run();
+  }
+
+  /** Ask every kept read again (newest first). Stops early when a request or a write comes in. */
+  async run() {
+    if (this.running) return false;
+    this.running = true;
+    const t0 = Date.now();
+    let n = 0;
+    try {
+      flushRollups(this.db);
+      // the planner's statistics, refreshed where the change grew or shrank a table a lot
+      plannerStats(this.db);
+      const start = dataVersion(this.db);
+      const cutoff = Date.now() - this.maxAge;
+      for (const [url, at] of [...this.reads].reverse()) {
+        if (at < cutoff) { this.reads.delete(url); continue; }
+        // let a request that arrived meanwhile go first: it is answered, and preparing waits for quiet again
+        await new Promise((r) => setImmediate(r));
+        if (this.busy || dataVersion(this.db) !== start) return false;
+        if (await this.ask(url)) n++;
+      }
+      // (a read that wrote something would change the version: it is what was prepared for, not a new change)
+      this.prepared = dataVersion(this.db);
+      return true;
+    } finally {
+      this.running = false;
+      if (n) { this.stats.runs++; this.stats.answers += n; this.stats.ms += Date.now() - t0; }
+    }
+  }
+
+  async ask(url) {
+    const u = new URL(url, 'http://localhost');
+    let m;
+    try { m = this.router.match('GET', u.pathname); } catch { m = null; }
+    if (!m?.route || m.methodNotAllowed) { this.reads.delete(url); return false; }
+    const refuse = () => { throw new Error('not a JSON read'); };
+    const ctx = {
+      req: { method: 'GET', url, headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res: null,
+      params: m.params, query: Object.fromEntries(u.searchParams), cookies: {}, auth: { ok: true, via: 'prepare' }, body: {}, rawBody: '', rawType: null,
+      setCookie: refuse, stream: refuse, sendRaw: refuse,
+    };
+    try {
+      await m.route.handler(ctx);
+      return true;
+    } catch {
+      this.reads.delete(url); // it failed (or was not a plain read): not asked again
+      return false;
+    }
+  }
+}

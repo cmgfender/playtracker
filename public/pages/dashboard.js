@@ -158,22 +158,29 @@ export async function dashboard(view, stale) {
   const year = new Date().getFullYear();
   // What the sections need is asked for with the summary, not after it has answered. A device
   // still showing the first-run checklist may have an empty library, which draws none of it:
-  // there it waits for the summary to say so.
-  const sections = () => Promise.all([
+  // there it waits for the summary to say so. The server works out one answer at a time, and of
+  // requests that reach it together it may take a slow one first: so the slow sections (Last week,
+  // Did you know, the Trophy case: a second or more on a big library right after a sync) are asked
+  // for only once the rest has answered, and the page is drawn without waiting for them; they fill
+  // their places as they come in.
+  const fast = () => Promise.all([
     on.has('heatmap') ? api(`/stats/heatmap?year=${year}`).catch(() => null) : null,
     on.has('backlog') ? api('/games?status=playing,backlog&sort=recent&limit=16').catch(() => null) : null,
     api('/duplicates?summary=true').catch(() => null),
     api('/history/summary').catch(() => null),
-    on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
-    on.has('facts') ? api('/stats/facts?limit=4').catch(() => null) : null,
     api('/summary/brief').catch(() => null),
     api('/still-playing').catch(() => null),
     api('/which-days').catch(() => null),
     api('/same-play').catch(() => null),
-    on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
   ]);
-  const early = lsGet(FIRSTRUN) === '1' ? null : sections();
-  const d = await api('/summary');
+  const slow = () => ({
+    recap: on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
+    facts: on.has('facts') ? api('/stats/facts?limit=4').catch(() => null) : null,
+    almost: on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
+  });
+  const summary = api('/summary');
+  const early = lsGet(FIRSTRUN) === '1' ? null : fast();
+  const d = await summary;
   if (stale()) return;
   const hasData = d.lifetime.games > 0;
   const greeting = (() => { const h = new Date().getHours(); return h < 5 ? 'Late night session?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; })();
@@ -204,7 +211,14 @@ export async function dashboard(view, stale) {
 
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
-  const [heat, upNext, dupes, hist, recap, facts, brief, still, gaps, same, miles] = await (early || sections());
+  const [heat, upNext, dupes, hist, brief, still, gaps, same] = await (early || fast());
+  if (stale()) return;
+  const asked = { slow: slow() };
+  // a slow section that answers within a moment is drawn with the page (no card popping in when
+  // the answers were ready); the others get a place, filled when they come
+  const ready = {};
+  const pending = Object.entries(asked.slow).filter(([, p]) => p).map(([k, p]) => p.then((v) => { ready[k] = { v }; }));
+  await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, 150))]);
   // the first-run checklist stays on Home (on the device that saw it) until it is dismissed
   const ck = lsGet(FIRSTRUN) === '1' ? await checklistData(d.accounts, true, { dupes, hist }) : null;
   if (stale()) return;
@@ -248,11 +262,11 @@ export async function dashboard(view, stale) {
         </div>
         <div class="row" style="margin-top:12px"><button class="btn sm" data-action="sync-all">${icon('sync')}<span class="lbl">Sync now</span></button><a class="btn sm ghost" href="/accounts?add=1" data-link>${icon('plus')}Add</a></div></div>`,
     heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Stats${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),
-    recap: () => recapCard(recap),
-    almost: () => almostCard(miles),
+    recap: () => (ready.recap ? recapCard(ready.recap.v) : slot('recap')),
+    almost: () => (ready.almost ? almostCard(ready.almost.v) : slot('almost')),
     week: () => weekCard(brief),
     // only while there is something to say: a day without facts shows no empty card
-    facts: () => (facts?.facts?.length ? `<div class="card" id="dash-facts"><div class="card-h"><h2>Did you know</h2><a href="/insights" data-link>Insights${arrow()}</a></div><ul class="hl">${facts.facts.map((f) => `<li>${factLine(f)}</li>`).join('')}</ul></div>` : ''),
+    facts: () => (!ready.facts ? slot('facts') : factsCard(ready.facts.v)),
     backlog: () => (upNext ? `<div class="card"><div class="card-h"><h2>Up next</h2><a href="/library?status=playing" data-link>Library${arrow()}</a></div>
       ${upNext.items.length ? `<div class="carousel">${upNext.items.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${STATUSES[g.status]?.label || ''}</div></a>`).join('')}</div>`
         : '<p class="muted small" style="margin:0">Mark games as <b>Playing</b> or <b>Backlog</b> on their page and they show up here.</p>'}</div>` : ''),
@@ -284,6 +298,17 @@ export async function dashboard(view, stale) {
     <div class="dash-foot mob-only"><button class="btn ghost sm" id="dash-custom3">${icon('sliders')}Customize home</button></div>
     <button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`;
   mountCharts(view);
+  // the slow sections not drawn yet: each fills its place when it answers (or leaves none)
+  const cards = { recap: recapCard, facts: factsCard, almost: almostCard };
+  for (const [k, p] of Object.entries(asked.slow)) {
+    if (!p || ready[k]) continue;
+    p.then((v) => {
+      const el = !stale() && view.querySelector(`[data-dash-slot="${k}"]`);
+      if (!el) return;
+      const out = cards[k](v);
+      if (out) el.outerHTML = out.replace('class="card', 'class="card fade-in'); else el.remove();
+    });
+  }
   view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
   view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
@@ -398,6 +423,11 @@ export function layoutModal() {
   });
 }
 
+/** Did you know (GET /stats/facts): only while there is something to say, so a day without facts shows no empty card. */
+function factsCard(facts) {
+  return facts?.facts?.length ? `<div class="card" id="dash-facts"><div class="card-h"><h2>Did you know</h2><a href="/insights" data-link>Insights${arrow()}</a></div><ul class="hl">${facts.facts.map((f) => `<li>${factLine(f)}</li>`).join('')}</ul></div>` : '';
+}
+
 /** Last week in numbers (GET /summary/week): what the weekly webhook summary sends, on Home. */
 function recapCard(w) {
   if (!w || (!w.minutes && !w.previous_minutes)) return '';
@@ -423,6 +453,9 @@ function recapCard(w) {
       <div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 3 })}</div>
     </div>` : `<p class="muted small" style="margin:0">No tracked play last week (${fmtMin(w.previous_minutes)} the week before).</p>`}</div>`;
 }
+
+/** The place a slow section fills when it answers: as tall as a short card, so the page does not jump far. */
+const slot = (k) => `<div class="card dash-slot" data-dash-slot="${k}" aria-busy="true"><div class="card-h"><h2>${DASH_SECTIONS[k].label}</h2></div><div class="skel"></div></div>`;
 
 // ---------- Today: the brief and its cards ----------
 /** The brief's parts (GET /summary/brief) as markup: figures bold, games linked. */

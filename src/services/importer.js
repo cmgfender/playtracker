@@ -482,7 +482,10 @@ export function* exportChunks(db, format = 'json') {
       g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
-    ORDER BY g.title COLLATE NOCASE, e.id`);
+    ORDER BY (+g.title) COLLATE NOCASE, e.id`);
+  // ((+title): sorted whole before the first row goes out, never walked along games_title as it
+  // streams - a game renamed during a slow download would move ahead in that index and come twice;
+  // with table statistics SQLite would otherwise pick the index)
   const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
   // achievements / trophies, compact (empty fields left out). For the record: an import reads

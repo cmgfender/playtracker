@@ -521,6 +521,8 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 .empty .em-ic svg { width: 30px; height: 30px; }
 .empty h2 { color: var(--text); margin-bottom: 6px; }
 .skel { background: linear-gradient(90deg, var(--panel) 0%, color-mix(in srgb, var(--panel2) 94%, var(--text)) 50%, var(--panel) 100%); background-size: 200% 100%; animation: shimmer 1.2s infinite; border-radius: 12px; }
+/* Home: the place of a section still being worked out on the server */
+.dash-slot .skel { height: 96px; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .onboard { background: radial-gradient(100% 120% at 100% 0%, color-mix(in srgb, var(--accent2) 22%, var(--panel)) 0%, var(--panel) 55%); }
 /* black (OLED): no glow, a flat panel with an accent edge */
