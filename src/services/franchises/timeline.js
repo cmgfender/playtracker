@@ -89,6 +89,9 @@ export function build(r, now) {
       if (best && RANK[best.s] > RANK[it.own]) {
         it.state = best.s;
         it.via = { game_id: best.v.game?.id ?? null, title: best.v.title, kind: best.v.kind, year: best.v.year, key: best.v.key };
+        // a collection you played: which of its games it does not say, so they stay unplayed - but
+        // they are no game to start next, and the pages say where they are
+        if (best.v.kind === 'collection' && PLAYED.has(best.v.own)) it.via.played = true;
       }
     }
   }
@@ -104,6 +107,9 @@ export function build(r, now) {
   const lasts = [...list, ...copies].map((g) => g.last_day).filter(Boolean).sort();
   const main = items.filter((it) => it.kind === 'main');
   const isPlayed = (it) => PLAYED.has(it.state);
+  // in a collection you played (the Master Chief Collection holds Halo 3): not counted as played, and
+  // still a game to play next (in the collection: which of its games you played, it does not say)
+  const inPlayed = (it) => !isPlayed(it) && !!it.via?.played;
   // next: in release order, the first main game (or part of a remake told in parts) not played
   // yet - played in any version - after the last one you played; with none after it, the closest
   // one before it (Final Fantasy VII Remake for a Rebirth player, Halo 5 for an Infinite one);
@@ -130,7 +136,9 @@ export function build(r, now) {
     const m = its.filter((it) => it.kind === 'main');
     const fd = gs.map((g) => g.first_day).filter(Boolean).sort(); const ld = gs.map((g) => g.last_day).filter(Boolean).sort();
     return { index: j, name: x.name, note: x.note, from: ys.length ? Math.min(...ys) : x.from, to: ys.length ? Math.max(...ys) : x.from,
-      main: { total: m.length, owned: m.filter((it) => HAVE(it.state)).length, played: m.filter(isPlayed).length, finished: m.filter((it) => it.state === 'finished').length },
+      main: { total: m.length, owned: m.filter((it) => HAVE(it.state)).length, played: m.filter(isPlayed).length, in_played: m.filter(inPlayed).length, finished: m.filter((it) => it.state === 'finished').length },
+      // the kinds of what you played in it that is no main game (the RE Engine era's remakes)
+      other_kinds: [...new Set(its.filter((it) => it.kind !== 'main' && it.game?.minutes > 0).map((it) => it.kind))],
       games: gs.length, minutes: gs.reduce((a, g) => a + g.minutes, 0) + its.reduce((a, it) => a + it.addons.reduce((b, t) => b + t.minutes, 0) + (it.others || []).reduce((b, o) => b + (o.minutes || 0), 0), 0), first_day: fd[0] || null, last_day: ld.at(-1) || null };
   });
   const top = r.eras.reduce((a, x) => (x.minutes > (a?.minutes || 0) ? x : a), null);
@@ -141,7 +149,10 @@ export function build(r, now) {
     minutes: list.reduce((a, g) => a + g.minutes, 0) + addonMinutes, first_day: firsts[0] || null, last_day: lasts.at(-1) || null,
     released: items.length ? { from: items.find((it) => it.year)?.year ?? null, to: [...items].reverse().find((it) => it.year)?.year ?? null } : null,
   };
-  r.mainline = r.curated ? { total: main.length, owned: main.filter((it) => HAVE(it.state)).length, played: main.filter(isPlayed).length, finished: main.filter((it) => it.state === 'finished').length } : null;
+  // in_played: main games in a collection you played, not counted as played (which of them, it does not say)
+  const playedIn = [...new Set(main.filter(inPlayed).map((it) => it.via.title))];
+  r.mainline = r.curated ? { total: main.length, owned: main.filter((it) => HAVE(it.state)).length, played: main.filter(isPlayed).length, in_played: main.filter(inPlayed).length, played_in: playedIn,
+    finished: main.filter((it) => it.state === 'finished').length } : null;
   // what to play it as: the copy you have, else the version you own, else its newest version
   const playAs = (it) => {
     if (!it || HAVE(it.own)) return null;
@@ -151,7 +162,7 @@ export function build(r, now) {
   };
   const pa = playAs(nextItem);
   r.next = nextItem ? { title: nextItem.title, year: nextItem.year, kind: nextItem.kind, game_id: nextItem.game?.id ?? nextItem.via?.game_id ?? null, owned: HAVE(nextItem.state),
-    via: nextItem.via?.title || null, play_as: pa && !nextItem.via ? { title: pa.title, year: pa.year, kind: pa.kind } : null, earlier: !!before } : null;
+    via: nextItem.via?.title || null, ...(nextItem.via?.played ? { via_played: true } : {}), play_as: pa && !nextItem.via ? { title: pa.title, year: pa.year, kind: pa.kind } : null, earlier: !!before } : null;
   r.your_order = { games: yours.map((g) => ({ id: g.id, title: g.title, first_day: g.first_day, year: rel.get(g.uid) === 9999 ? null : rel.get(g.uid) })), in_release_order: yours.length > 1 ? inOrder : null, pairs: Math.max(0, yours.length - 1) };
   r.story = r.def?.story ? r.def.story.map((t) => r.items.find((it) => it.curated && it.title === t)).filter(Boolean).map((it) => it.key) : null;
 }

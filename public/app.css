@@ -1382,6 +1382,8 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 
 /* Game page: what Vestigo knows (Where your time comes from) and where it is corrected (Fix this game) */
 .hero-rel { margin: -2px 0 8px; color: var(--muted); }
+.hero-rel .rel-add { display: flex; align-items: center; gap: 4px; margin-top: 6px; min-height: 32px; text-align: left; }
+.fr-key { margin: 0 0 6px; }
 .item.src { align-items: flex-start; content-visibility: visible; }
 .item.src .src-line { display: block; }
 .item.src .src-line .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }

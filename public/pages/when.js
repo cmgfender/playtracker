@@ -323,7 +323,8 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
 // ---------------------------------------------------------------------
 // Add a game: your library and IGDB as you type, where it was played, the hours played before
 // ---------------------------------------------------------------------
-export async function addGameModal() {
+/** `title`: filled in for you (an original you played, from its remake's page); `note`: a line above it. */
+export async function addGameModal({ title: preset = '', note = '' } = {}) {
   const ig = await api('/igdb/status').catch(() => null);
   const igdbOn = !!(ig?.configured && ig?.enabled !== false);
   const thisYear = new Date().getFullYear();
@@ -333,7 +334,8 @@ export async function addGameModal() {
     title: 'Add a game',
     wide: true,
     body: `<form class="stack" id="ag" autocomplete="off">
-      <div class="field"><label for="ag-title">Title</label><input class="input" id="ag-title" name="title" maxlength="300" required placeholder="Super Mario 64" aria-describedby="ag-hint">
+      ${note ? `<p class="small muted" style="margin:0">${esc(note)}</p>` : ''}
+      <div class="field"><label for="ag-title">Title</label><input class="input" id="ag-title" name="title" maxlength="300" required placeholder="Super Mario 64" aria-describedby="ag-hint" value="${esc(preset)}">
         <div id="ag-sugg" class="list ag-sugg" hidden></div>
         <p class="tiny muted" id="ag-hint" style="margin:6px 0 0">${igdbOn ? 'Type to look it up on IGDB (cover, release date, platforms) and in your library.' : 'Type to find it in your library. With IGDB set up (under Game metadata in Settings) it is looked up as you type, with its cover and release date.'}</p></div>
       <div id="ag-picked"></div>
@@ -462,6 +464,7 @@ export async function addGameModal() {
         sugg.hidden = !mine.length && !theirs.length;
       };
       f.title.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => search().catch(() => {}), 350); });
+      if (preset) search().catch(() => {});
       sugg.addEventListener('click', (e) => {
         const mine = e.target.closest('[data-mine]');
         if (mine) { e.preventDefault(); close(); navigate(`/game/${mine.dataset.mine}`); return; }

@@ -145,7 +145,7 @@ describe('legends in a library', () => {
     assert.equal(chapter(l, 'began'), 'The series began in 2001. You arrived on <2011-10-01:day> with Halo 3, 10 years in.');
     assert.equal(chapter(l, 'peak'), 'Your biggest year was 2011: 600 minutes'.replace('600 minutes', '10 hours') + ', 50% of the time that has a date. Halo 3 led it.');
     assert.equal(chapter(l, 'defined'), 'Halo 3 is the heart of it: 1,000 minutes'.replace('1,000 minutes', '17 hours') + ', 83% of the total. Then Halo Infinite (3.3 hours).');
-    assert.match(chapter(l, 'place'), /^You have played 2 of its 8 main games, in one version or another\. The era you know best: Bungie \(17 hours\)\. Next in line: /);
+    assert.match(chapter(l, 'place'), /^You have played 2 of its 8 main games, counting remakes and remasters\. The era you know best: Bungie \(17 hours\)\. Next in line: /);
     assert.equal(chapter(l, 'break'), '7 years without it, from 2012 to 2020. Then you came back.');
     assert.equal(chapter(l, 'now'), 'It is still going: you last played Halo Infinite on <2026-03-10:day>.');
     // every year from the first to the last, the game that led each

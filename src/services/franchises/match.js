@@ -37,7 +37,14 @@ function matchKey(key, g, igdbKey) {
   const cands = key && BY_KEY.get(key);
   if (!cands?.length) return null;
   const y = g.release_year;
-  if (y == null) return { hit: cands.reduce((a, b) => (b.e.year > a.e.year ? b : a)), how: 'title' }; // a modern copy, most likely
+  if (y == null) {
+    // a modern copy, most likely: the newest - but not one that came out years after you first played
+    // it (Resident Evil 2 played in 1999 is the 1998 game, not the 2019 remake). Two years of slack:
+    // a first play can be an estimate
+    const by = g.played_from ?? null;
+    const fit = by != null ? cands.filter((c) => c.e.year <= by + 2) : [];
+    return { hit: (fit.length ? fit : cands).reduce((a, b) => (b.e.year > a.e.year ? b : a)), how: 'title' };
+  }
   const best = cands.reduce((a, b) => (Math.abs(b.e.year - y) < Math.abs(a.e.year - y) ? b : a));
   const d = y - best.e.year;
   if (Math.abs(d) <= 3) return { hit: best, how: 'title' };
@@ -66,6 +73,10 @@ export function entryOf(g) {
   const igdbKey = g.igdb_name ? normalizeTitle(yearless(g.igdb_name)) : null;
   const as = (m, how) => m && { f: m.hit.f, e: m.hit.e, how: how || m.how };
   const title = yearless(g.title);
+  // a year typed into the title ("Resident Evil 2 (1998)") says which release it is, when nothing else does
+  const typed = /\(((?:19|20)\d{2})\)\s*$/.exec(String(g.title || ''));
+  if (g.release_year == null && typed) g = { ...g, release_year: Number(typed[1]) };
+  if (g.played_from == null && g.first_day) g = { ...g, played_from: Number(g.first_day.slice(0, 4)) };
   const tries = [title, title.replace(RULES.episode, ''), title.replace(RULES.brand, ''), g.igdb_name && yearless(g.igdb_name)].filter((t, i, a) => t && a.indexOf(t) === i);
   for (const raw of tries) {
     const fromIgdb = raw !== title && raw === (g.igdb_name && yearless(g.igdb_name));
@@ -73,9 +84,9 @@ export function entryOf(g) {
     if (exact) return as(exact);
     // a test build: matched without a year (a beta comes out before its game)
     const t = strip(raw, RULES.test);
-    if (t !== raw) { const m = matchKey(normalizeTitle(strip(t, RULES.same)), { ...g, release_year: null }); if (m) return as(m, 'test'); }
+    if (t !== raw) { const m = matchKey(normalizeTitle(strip(t, RULES.same)), { ...g, release_year: null, played_from: null }); if (m) return as(m, 'test'); }
     const b = strip(raw, RULES.bonus);
-    if (b !== raw) { const m = matchKey(normalizeTitle(b), { ...g, release_year: null }); if (m) return as(m, 'bonus'); }
+    if (b !== raw) { const m = matchKey(normalizeTitle(b), { ...g, release_year: null, played_from: null }); if (m) return as(m, 'bonus'); }
     // a mode, or a platform's build: the game itself, whenever that build came out
     const s = strip(raw, RULES.same);
     if (s !== raw) { const k = normalizeTitle(s); const m = matchKey(k, g, null) || matchKey(k, { ...g, release_year: null }); if (m) return as(m, 'title'); }
@@ -104,8 +115,8 @@ export function curatedOf(g) {
 }
 
 /** A title (with what else is known of it) as the franchise pages would place it: for tools and tests. */
-export function matchTitle(title, { year = null, igdbName = null, ids = [], franchises = [] } = {}) {
-  const g = { title, igdb_name: igdbName, release_year: year, ids, franchises };
+export function matchTitle(title, { year = null, igdbName = null, ids = [], franchises = [], played = null } = {}) {
+  const g = { title, igdb_name: igdbName, release_year: year, ids, franchises, first_day: played ? `${played}-06-01` : null };
   const hit = entryOf(g);
   if (hit?.hub) return { franchise: hit.f.id, how: 'hub', title: hit.hub.title };
   if (hit) return { franchise: hit.f.id, how: hit.how, entry: hit.e.title, year: hit.e.year, kind: hit.e.kind };

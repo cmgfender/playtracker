@@ -122,7 +122,10 @@ describe('franchises in a library', () => {
     assert.equal(at('Halo 3').state, 'owned');
     assert.equal(at('Halo Wars').state, 'missing', 'not in the collection');
     assert.deepEqual([at('Halo Infinite').state, at('Halo 5: Guardians').state], ['finished', 'playing'], 'Halo 5: played in the last 30 days');
-    assert.deepEqual(f.mainline, { total: 8, owned: 8, played: 2, finished: 1 });
+    assert.deepEqual(f.mainline, { total: 8, owned: 8, played: 2, in_played: 6, played_in: ['Halo: The Master Chief Collection'], finished: 1 });
+    // the collection was played: which of its games, it does not say - not counted as played, but said
+    assert.equal(at('Halo 3').via.played, true);
+    assert.deepEqual([f.eras[0].main.played, f.eras[0].main.in_played], [0, 5], 'Bungie: CE, 2, 3, ODST and Reach, all in the collection');
     // nothing after Infinite: the closest main game before it not played yet
     assert.deepEqual([f.next.title, f.next.year, f.next.earlier, f.next.via], ['Halo 4', 2012, true, 'Halo: The Master Chief Collection']);
     assert.deepEqual(f.your_order.games.map((g) => g.id), [id.inf, id.mcc, id.h5]);
@@ -243,6 +246,8 @@ describe('versions, betas and launchers', () => {
     const g = await h.get(`/games/${id.re2r}`);
     assert.deepEqual([g.franchise.kind, g.franchise.version_of.map((o) => o.title), g.franchise.era.name], ['remake', ['Resident Evil 2'], 'The RE Engine era']);
     assert.deepEqual([g.franchise.prev.title, g.franchise.next.title], ['Resident Evil', 'Resident Evil 3: Nemesis'], 'either side of the game it remakes');
+    // the original, as the page says it: not yours (no copy, and no other version of it stands for it)
+    assert.deepEqual([g.franchise.version_of[0].year, g.franchise.version_of[0].game_id, g.franchise.version_of[0].via], [1998, null, null]);
     const beta = await h.get(`/games/${id.h5b}`);
     assert.deepEqual([beta.franchise.addon, beta.franchise.title], ['test', 'Halo 5: Guardians']);
     const l = await h.get('/franchises');
@@ -267,6 +272,24 @@ describe('store titles', () => {
     assert.deepEqual(at('Call of Duty®', { year: 2003, ids: ['steam:1938090'] }), ['call-of-duty', 'hub', 'Call of Duty'], 'the app, known by its Steam id');
     assert.deepEqual(at('Call of Duty®', { year: 2023, igdbName: 'Call of Duty HQ' }), ['call-of-duty', 'hub', null], 'named after the series, years from the 2003 game');
     assert.equal(matchTitle('A Game Of Its Own'), null);
+  });
+
+  test('an original added by hand: a year in the title, or when you played it, says which release it is', async () => {
+    const { matchTitle } = await import('../src/services/franchises.js');
+    const at = (title, opts) => { const r = matchTitle(title, opts); return r && [r.entry, r.year, r.kind]; };
+    // no year anywhere: a modern copy, most likely - the remake
+    assert.deepEqual(at('Resident Evil 2'), ['Resident Evil 2 (2019)', 2019, 'remake']);
+    // "Add the original" from the remake's page types the year
+    assert.deepEqual(at('Resident Evil 2 (1998)'), ['Resident Evil 2', 1998, 'main']);
+    assert.deepEqual(at('Resident Evil 4 (2005)'), ['Resident Evil 4', 2005, 'main']);
+    // played in 1999: not the 2019 remake
+    assert.deepEqual(at('Resident Evil 2', { played: 1999 }), ['Resident Evil 2', 1998, 'main']);
+    // a first play only estimated a year early still finds the remake
+    assert.deepEqual(at('Resident Evil 2', { played: 2018 }), ['Resident Evil 2 (2019)', 2019, 'remake']);
+    // a store's own release year still wins over the title's
+    assert.deepEqual(at('Resident Evil 4 (2005)', { year: 2023 }), ['Resident Evil 4 (2023)', 2023, 'remake']);
+    // a beta comes before its game: its play date says nothing of which release it is
+    assert.deepEqual(at('Halo Infinite - Insider', { played: 2020 }), ['Halo Infinite', 2021, 'main']);
   });
 });
 
