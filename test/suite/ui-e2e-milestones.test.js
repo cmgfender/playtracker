@@ -74,11 +74,15 @@ describe('Vestigo web UI: milestones', UI, () => {
         assert.match(await first.innerText(), /Big <One>/);
         assert.equal(await first.locator('a').getAttribute('href'), `/game/${big}`);
         const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
-        assert.ok(coming.some((x) => /^100 hours of play\s*60h of 100h · 60%$/.test(x)), coming.join(' | '));
-        assert.ok(coming.some((x) => /^50 days with tracked play\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
-        // the trophy case's plaque and records: every platform, all time
+        assert.ok(coming.some((x) => /^100 hours of play\s*Bronze\s*60h of 100h · 60%$/.test(x)), coming.join(' | '));
+        assert.ok(coming.some((x) => /^50 days with tracked play\s*Bronze\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
+        // the trophy case: the trophies earned, in their metals, and the hours they came from; then the records
         assert.equal((await h.page.locator('h1').innerText()).trim(), 'Trophy case');
-        assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^60 hours played$/);
+        assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^\d+ trophies earned$/);
+        assert.match(await h.page.locator('.tc-case .tc-sub').innerText(), /^From 60 hours, /);
+        assert.equal(await h.page.locator('.tc-tally li').count(), 4, 'platinum, gold, silver, bronze');
+        assert.ok(await h.page.locator('.tc-shelf-trophies .tc-tr', { hasText: '60 hours' }).count() === 0, 'no milestone below its rung');
+        assert.ok(await h.page.locator('.tc-shelf-trophies .tc-tr').count() >= 1);
         assert.ok(await h.page.locator('#tc-records .tc-rec', { hasText: 'Most played' }).isVisible());
         const o = await overflow(h.page, viewport.width);
         assert.ok(o.doc <= o.client, `no horizontal overflow: ${JSON.stringify(o)}`);
@@ -131,7 +135,7 @@ describe('Vestigo web UI: milestones', UI, () => {
     try {
       assert.deepEqual((await h.page.locator('.ms-badge .ms-t').allTextContents()).map((x) => x.trim()), ['Your first game: First']);
       const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
-      assert.ok(coming.some((x) => /^10 days with tracked play\s*1 of 10 · 10%$/.test(x)), coming.join(' | '));
+      assert.ok(coming.some((x) => /^10 days with tracked play\s*Bronze\s*1 of 10 · 10%$/.test(x)), coming.join(' | '));
       clean(h);
     } finally { await h.close(); }
   });

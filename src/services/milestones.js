@@ -70,6 +70,29 @@ export const MARKS = {
   night: [1, 10, 50, 100, 250],                                      // sessions still going at 3 am
 };
 
+// The metal of each milestone, as on a trophy shelf: bronze below `silver`, then silver, gold and platinum.
+// Set by hand per kind, so a medal means the same effort everywhere: 2,500 hours is gold, 30 days in a row
+// is silver, a 12-hour session is platinum. A career first is bronze unless its kind says more.
+export const GRADES = {
+  hours: [500, 2500, 10000], year_hours: [500, 1000, 2000], platform_hours: [500, 2500, 10000], game_hours: [250, 500, 1000],
+  games: [100, 500, 1500], platforms: [4, 6, 8], release_decades: [3, 4, 6], retro: [20, 30, 40], day_one: [10, 25, 100],
+  genres: [10, 20, 25], genre_hours: [250, 1000, 5000], genre_games: [25, 100, 500],
+  series: [25, 100, 200], series_hours: [100, 500, 2500], series_games: [10, 20, 50], series_years: [10, 20, 30],
+  achievements: [1000, 5000, 20000], ach_games: [100, 500, 1000], ach_day: [50, 100, 200], rare: [50, 250, 1000], ultra_rare: [10, 50, 100],
+  gamerscore: [25000, 100000, 500000], completions: [10, 50, 250], platinums: [5, 25, 100],
+  career_years: [10, 20, 30], decades: [3, 4, 5],
+  days: [365, 1000, 3650], streak: [30, 100, 365], sessions: [500, 2500, 10000], long_session: [5, 8, 12], night: [50, 100, 250],
+};
+export const GRADE_NAMES = ['bronze', 'silver', 'gold', 'platinum'];
+/** 'bronze' | 'silver' | 'gold' | 'platinum' for a mark `value` of `kind`. */
+export const gradeOf = (kind, value) => {
+  const g = GRADES[kind];
+  if (!g) return 'bronze';
+  let i = 0;
+  while (i < g.length && value >= g[i]) i++;
+  return GRADE_NAMES[i];
+};
+
 export const CATEGORY = {
   hours: 'playtime', year_hours: 'playtime', platform_hours: 'playtime', game_hours: 'playtime',
   games: 'library', platforms: 'library', release_decades: 'library', retro: 'library', day_one: 'library',
@@ -146,7 +169,7 @@ const later = (a, b) => (a == null ? b : b == null ? a : a > b ? a : b);
 
 /**
  * { day, first_day, total, notable_total, counts: { kind: n }, categories: { category: n }, years: [{ year, n }],
- *   reached: [{ id, kind, category, text, value, tier, notable, day (YYYY-MM-DD) | null, precision: day|month|year|null,
+ *   reached: [{ id, kind, category, text, value, tier, grade (bronze|silver|gold|platinum), notable, day (YYYY-MM-DD) | null, precision: day|month|year|null,
  *     basis: tracked|estimated|unlock|platform|undated, subject?, game_id?, title?, detail? }] newest first, undated last,
  *   coming: [{ id, kind, category, text, target, current, percent, subject?, game_id?, title? }] nearest first }
  * `reached` holds the notable ones unless `all`; `category` keeps one category; `limit` cuts the list.
@@ -170,7 +193,7 @@ function career(db, now, today) {
       if (!when || when.day > today) when = when?.day > today ? at(today, 'day', when.basis) : at(null, null, 'undated');
       reached.push({
         id: `${kind}:${value}${extra.game_id && kind !== 'games' ? `:${extra.game_id}` : subject && !['games', 'platforms', 'genres', 'series', 'release_decades', 'decades', 'retro', 'day_one', 'achievements', 'completions', 'platinums'].includes(kind) ? `:${subject}` : ''}`,
-        kind, category: CATEGORY[kind], text: TEXT[kind](value, subject), value, tier: MARKS[kind].indexOf(value) + 1,
+        kind, category: CATEGORY[kind], text: TEXT[kind](value, subject), value, tier: MARKS[kind].indexOf(value) + 1, grade: gradeOf(kind, value),
         day: when.day, precision: when.precision, basis: when.basis, ...(subject ? { subject } : {}), ...extra,
       });
     };
@@ -180,7 +203,7 @@ function career(db, now, today) {
       coming.push({
         id: `${kind}:${target}${extra.game_id ? `:${extra.game_id}` : subject ? `:${subject}` : ''}`, kind, category: CATEGORY[kind],
         text: TEXT[kind](target, ['games', 'platforms', 'genres', 'series', 'achievements', 'completions', 'platinums', 'release_decades', 'decades', 'retro', 'day_one'].includes(kind) ? null : subject),
-        target, current: Math.round(current * 10) / 10, percent: Math.min(99, Math.floor((current / target) * 100)), ...(subject ? { subject } : {}), ...extra,
+        target, grade: gradeOf(kind, target), current: Math.round(current * 10) / 10, percent: Math.min(99, Math.floor((current / target) * 100)), ...(subject ? { subject } : {}), ...extra,
       });
     };
     /** Marks of `kind` passed when a running total goes from `before` to `after`. */
@@ -420,7 +443,7 @@ function career(db, now, today) {
     const live = prev && Math.round((parseDay(today) - parseDay(prev)) / DAY) <= 1 ? run : 0;
     const streakTarget = nextMark(MARKS.streak, best);
     const streakAhead = live >= 3 && streakTarget && live / streakTarget >= 0.25;
-    if (streakAhead) coming.push({ id: `streak:${streakTarget}`, kind: 'streak', category: 'habits', text: TEXT.streak(streakTarget), target: streakTarget, current: live, percent: Math.min(99, Math.floor((live / streakTarget) * 100)) });
+    if (streakAhead) coming.push({ id: `streak:${streakTarget}`, kind: 'streak', category: 'habits', text: TEXT.streak(streakTarget), target: streakTarget, grade: gradeOf('streak', streakTarget), current: live, percent: Math.min(99, Math.floor((live / streakTarget) * 100)) });
     // every day with play is in the streak (tracking began on its first day): "50 days in a row" says
     // all "50 days with play" would, on the same day, so the one coming up is not listed twice
     if (!(streakAhead && live === tracked.length && streakTarget === nextMark(MARKS.days, tracked.length))) ahead('days', tracked.length);
@@ -477,6 +500,7 @@ function career(db, now, today) {
     return {
       day: today, first_day: start?.day || null, first_precision: start?.precision || null,
       total: reached.length, notable_total: reached.filter((r) => r.notable).length, counts, categories,
+      grades: Object.fromEntries(GRADE_NAMES.map((g) => [g, reached.filter((r) => r.grade === g).length])),
       years: [...years].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([year, c]) => ({ year: Number(year), n: c })),
       reached, coming,
     };
