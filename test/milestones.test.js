@@ -253,3 +253,22 @@ test('a series milestone reads right whatever the series is called', async () =>
   assert.equal(TEXT.series_games(5, 'Tom Clancy’s'), '5 Tom Clancy’s games', 'a series named for its owner');
   assert.equal(TEXT.series_hours(100, "Sid Meier's"), "100 hours of Sid Meier's games");
 });
+
+// Every milestone carries the metal its effort earns, set per kind: the same mark is the same metal for everyone.
+import { gradeOf as gradeOfMark, GRADES as GRADE_MARKS, MARKS as LADDERS } from '../src/services/milestones.js';
+test('milestone metals: bronze, silver, gold and platinum by kind', () => {
+  assert.equal(gradeOfMark('hours', 10), 'bronze');
+  assert.equal(gradeOfMark('hours', 500), 'silver');
+  assert.equal(gradeOfMark('hours', 2500), 'gold');
+  assert.equal(gradeOfMark('hours', 10000), 'platinum');
+  assert.equal(gradeOfMark('streak', 30), 'silver');
+  assert.equal(gradeOfMark('streak', 365), 'platinum');
+  assert.equal(gradeOfMark('games', 1), 'bronze');
+  assert.equal(gradeOfMark('nope', 5), 'bronze');
+  for (const [kind, marks] of Object.entries(LADDERS)) {
+    assert.ok(GRADE_MARKS[kind], `${kind} has metals`);
+    const g = GRADE_MARKS[kind];
+    assert.ok(g[0] < g[1] && g[1] < g[2], `${kind}: metals rise`);
+    for (const v of g) assert.ok(marks.includes(v), `${kind}: ${v} is a mark on its ladder`);
+  }
+});

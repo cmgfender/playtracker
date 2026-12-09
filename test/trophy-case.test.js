@@ -50,5 +50,24 @@ describe('the trophy case', () => {
     assert.equal(u.completed, 1, 'Borealis: every one unlocked');
     assert.equal(u.rarest.name, 'Needle', 'locked ones never count');
     assert.equal(u.rarest.title, 'Astra');
+    // the shelves: Borealis stands as a platinum; the rarest unlocks, one per game, rarest first, locked ones never
+    assert.deepEqual(u.shelf.map((x) => [x.title, x.kind, x.achievements]), [['Borealis', 'platinum', 5]]);
+    assert.deepEqual(u.rarest_list.map((x) => [x.name, x.title]), [['Needle', 'Astra'], ['B0', 'Borealis']]);
+  });
+
+  test('a game with every achievement on one copy and a platinum on another stands once, as a platinum', async () => {
+    const db = h.db;
+    const c = await addGame(h, 'Cassini');
+    await logSession(h, c, local(2026, 3, 17, 10), 30);
+    const e1 = db.prepare('SELECT id FROM entries WHERE game_id = ?').get(c).id;
+    const e2 = db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) SELECT account_id, game_id, 'psn', 'cassini-psn', title, 0, first_seen_at FROM entries WHERE id = ? RETURNING id").get(e1).id;
+    const add = db.prepare(`INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, grade, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, 50, ?, ?, ?)`);
+    for (let i = 0; i < 5; i++) add.run(e1, `c${i}`, `C${i}`, NOW - 100, null, NOW, NOW);
+    for (let i = 0; i < 6; i++) add.run(e2, `p${i}`, `P${i}`, NOW - 2000, i === 5 ? 'platinum' : 'gold', NOW, NOW);
+    await logSession(h, c, local(2026, 3, 17, 23), 1);
+    const u = await h.get('/stats/trophy-case');
+    const cas = u.shelf.filter((x) => x.title === 'Cassini');
+    assert.equal(cas.length, 1);
+    assert.equal(cas[0].kind, 'platinum');
   });
 });
