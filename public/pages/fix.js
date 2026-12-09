@@ -119,7 +119,7 @@ export function changesToast(changes, msg, after = rerender) {
  *  extra     html under the choices (a link to a related fix)
  *  onDone    after a fix is made (default: re-render the page)
  */
-export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, extra = '', intro = '' }) {
+export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, extra = '', intro = '', autofocus = false }) {
   const live = choices.filter((c) => !c.current);
   const single = live.length === 1 && choices.length === 1;
   let sel = live.find((c) => c.id === pick) || (single ? live[0] : null);
@@ -132,6 +132,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
   return modal({
     title,
     cls: 'fx-sheet',
+    autofocus,
     body: `${lead ? `<p class="fx-lead">${lead}</p>` : ''}${intro}${cards}
       <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body">${sel ? '<p class="fx-note pulse">Working it out…</p>' : '<p class="fx-note">Pick what is true to see what it changes.</p>'}</div></section>
       ${extra}
@@ -370,6 +371,8 @@ const myEras = () => (erasP ||= api('/legends/eras').then((r) => r.items).catch(
 // below the equator the seasons flip (summer is December to February)
 const SOUTH = new Set(['AU', 'NZ', 'ZA', 'AR', 'BR', 'CL', 'UY', 'PY', 'BO', 'PE', 'ID', 'NA', 'BW', 'ZW', 'MZ', 'MG', 'FJ']);
 const southern = () => { try { return SOUTH.has(new Intl.Locale(navigator.language).maximize().region); } catch { return false; } };
+// "21:30" as the clock here says it: 9:30 PM
+const timeWords = (hm) => { const [h, m] = hm.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: m ? '2-digit' : undefined }); };
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 // what you can say, grouped: a tap adds the words to the box
@@ -380,32 +383,52 @@ const SAY_HELP = [
   ['How it went', ['beat it', '100%', 'gave up']],
   ['More than once', ['every summer from 1999 to 2001', 'and again in 2008 on Xbox 360']],
 ];
-export const sayField = (id) => `<div class="field say-field">
-    <label for="${id}-say">Say it in your words</label>
-    <p class="tiny muted say-how" id="${id}-say-how">Say where, when and roughly how long, in any order, like you’d tell a friend. Vestigo shows what it made of it below, and you can change any part before saving.</p>
-    <textarea class="input say-input" id="${id}-say" rows="2" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="at release during the summer, about 100 hours" aria-describedby="${id}-say-how ${id}-say-read"></textarea>
+// the same for the Add play sheet (any +): today's play first, then play from long ago
+const ADD_HELP = [
+  ['When', ['today', 'last night', 'yesterday afternoon', 'on Saturday', '3 days ago', 'summer 1999', 'at release', 'in college']],
+  ['How long', ['30 minutes', 'an hour', '2 hours', '100 hours', '2 hours a day']],
+  ['Where', ['on N64', 'on Switch', 'on my brother’s PS2']],
+  ['How it went', ['beat it', '100%', 'gave up']],
+];
+export const sayField = (id, { label = 'Say it in your words', how = 'Say where, when and roughly how long, in any order, like you’d tell a friend. Vestigo shows what it made of it below, and you can change any part before saving.', placeholder = 'at release during the summer, about 100 hours', help = SAY_HELP, quick = [] } = {}) => `<div class="field say-field">
+    <label for="${id}-say">${label}</label>
+    <p class="tiny muted say-how" id="${id}-say-how">${how}</p>
+    <textarea class="input say-input" id="${id}-say" rows="2" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(placeholder)}" aria-describedby="${id}-say-how ${id}-say-read"></textarea>
+    ${quick.length ? `<div class="chips say-quick" aria-label="Quick add">${quick.map((x) => `<button type="button" class="chip" data-say-add="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
     <details class="say-help"><summary class="small">What you can say</summary>
-      <div class="say-help-body">${SAY_HELP.map(([h, xs]) => `<div class="say-help-row"><span class="tiny muted">${h}</span><div class="chips">${xs.map((x) => `<button type="button" class="chip" data-say-add="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>`).join('')}
+      <div class="say-help-body">${help.map(([h, xs]) => `<div class="say-help-row"><span class="tiny muted">${h}</span><div class="chips">${xs.map((x) => `<button type="button" class="chip" data-say-add="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>`).join('')}
       <p class="tiny muted">A tap adds it to what you typed. Times can be tied to the game (at release, after the sequel came out), to you (in college: an era of yours) or to your play (after beating it).</p></div>
     </details>
     <div class="say-read" id="${id}-say-read" aria-live="polite"></div>
   </div>`;
+export const addSayField = (id) => sayField(id, {
+  label: 'What did you play?',
+  how: 'Name the game, how long and when, like you’d tell a friend: “2 hours of Hades last night”. Hours with no day are today’s. Play from long ago works too: “Banjo-Kazooie at release, summer, 100 hours”.',
+  placeholder: '2 hours of Hades last night',
+  help: ADD_HELP,
+  quick: ['30 minutes', 'an hour', '2 hours', 'today', 'last night', 'yesterday'],
+});
 
 /** The say box of a sheet: read on every keystroke, its questions answered with a tap. */
-function mountSay(el, id, g, hint, refresh) {
+export function mountSay(el, id, g, hint, refresh, opts = {}) {
   const box = el.querySelector(`#${id}-say`);
   const read = el.querySelector(`#${id}-say-read`);
   const fields = el.querySelector(`[data-say-fields="${id}"]`);
   const state = { text: '', res: null, answers: { eras: {}, anchors: {} }, made: {}, ctx: null, edits: [] };
   const help = read.innerHTML;
-  // days of your own play that times can be tied to ("a little after beating it")
-  const sp = g.story?.span || {};
-  const done = ['beaten', 'completed'].includes(g.status);
-  const lastDay = sp.last_day || sp.unlock_last_day || null;
-  const anchors = { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null };
-  const ctx = () => ({ ...state.ctx, today: todayKey(), answers: state.answers });
+  // what the game adds: its release, consoles, your copy, and days of your own play that times can
+  // be tied to ("a little after beating it"). No game yet (the Add play sheet): none of it.
+  const gameCtx = (g, hint) => {
+    if (!g) return { release: null, releasedOn: [], copyOn: null, anchors: {} };
+    const sp = g.story?.span || {};
+    const done = ['beaten', 'completed'].includes(g.status);
+    const lastDay = sp.last_day || sp.unlock_last_day || null;
+    return { release: g.meta?.release_date || null, releasedOn: g.meta?.released_on || [], copyOn: hint?.on || null, anchors: { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null } };
+  };
+  let gc = gameCtx(g, hint);
+  const ctx = () => ({ ...state.ctx, ...gc, ...(opts.ctx || {}), today: todayKey(), answers: state.answers });
   Promise.all([playedOnList(), myEras()]).then(([platforms, eras]) => {
-    state.ctx = { release: g.meta?.release_date || null, releasedOn: g.meta?.released_on || [], copyOn: hint.on || null, platforms, eras, south: southern(), anchors };
+    state.ctx = { platforms, eras, south: southern() };
     if (state.text) render(true);
   });
   const chip = (attrs, text, on = false) => `<button type="button" class="chip${on ? ' on' : ''}" ${attrs}>${esc(text)}</button>`;
@@ -419,15 +442,27 @@ function mountSay(el, id, g, hint, refresh) {
     state.text = box.value;
     if (!state.text.trim()) { state.res = null; read.innerHTML = help; return; }
     if (!state.ctx) { read.innerHTML = '<p class="tiny muted pulse">Reading…</p>'; return; }
-    const r = (state.res = readPlayText(state.text, ctx()));
+    // a part read before the sentence (the game it names): blanked out, so its words are not read as when or where
+    const pre = opts.pre?.(state.text) || { text: state.text, marks: [] };
+    const r = (state.res = readPlayText(pre.text, ctx()));
+    if (pre.marks.length) { r.marks = [...pre.marks, ...r.marks].sort((a, b) => a.start - b.start); r.unused = r.unused.filter((x) => !pre.marks.some((m) => state.text.slice(m.start, m.end).toLowerCase().includes(x.toLowerCase()))); }
     state.edits = [];
-    if (!r.marks.length) { read.innerHTML = `<p class="small muted">Vestigo didn’t catch a console, a time or hours in that. Try “on N64 in summer 1998, 30 hours”, or fill in the fields below.</p>`; return; }
+    if (!r.marks.length) { read.innerHTML = `<p class="small muted">Vestigo didn’t catch ${opts.nothing || 'a console, a time or hours in that. Try “on N64 in summer 1998, 30 hours”, or fill in the fields below.'}</p>`; return; }
     // Vestigo's reading, as fields you can change (a guess is marked; your change wins)
     const dayIn = (v) => (v ? `${v}` : '');
     const plays = r.plays.map((p, i) => {
       const w = playWords(p);
       const tag = (by) => (by && by !== 'said' ? ` <span class="say-tag" title="${esc(GUESS[by] || 'a guess')}">guess</span>` : '');
       const f = (name, label, input, by) => `<label class="say-f${by && by !== 'said' ? ' guess' : ''}"><span class="tiny muted">${label}${tag(by)}</span>${input}</label>`;
+      if (p.session) {
+        return `<li class="say-play say-session" data-i="${i}">
+        <div class="say-grid">
+          ${f('from', 'Day', `<input class="input" data-f="from" type="date" value="${dayIn(p.from)}" max="${todayKey()}">`)}
+          ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0.1" max="24" step="0.25" inputmode="decimal" value="${Math.round((p.minutes / 60) * 100) / 100}">`, p.minutes_by)}
+        </div>
+        <div class="say-meta tiny muted"><span>A session${p.end_at ? `, ending ${p.end_at === 'now' ? 'now' : `around ${esc(timeWords(p.end_at))}`}` : ''}</span>${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}</div>
+      </li>`;
+      }
       return `<li class="say-play" data-i="${i}">
         <div class="say-grid">
           ${f('on', 'Played on', `<input class="input" data-f="on" list="${id}-plats" value="${esc(p.on?.label || '')}" placeholder="Where?" autocomplete="off">`, p.on?.by)}
@@ -450,7 +485,7 @@ function mountSay(el, id, g, hint, refresh) {
     }).join('');
     // a guessed console can be changed with a tap
     const guessed = r.plays.find((p) => p.on && p.on.by !== 'said' && p.on.by !== 'answer' && p.on.by !== 'before');
-    const others = guessed ? [...new Set((g.meta?.released_on || []).concat(hint.on ? [hint.on] : []))].filter((x) => x && x !== guessed.on.label) : [];
+    const others = guessed ? [...new Set((g?.meta?.released_on || []).concat(hint?.on ? [hint.on] : []))].filter((x) => x && x !== guessed.on.label) : [];
     const swap = guessed && others.length ? `<div class="say-ask"><span class="tiny muted">Not on ${esc(guessed.on.label)}?</span><div class="chips">${others.slice(0, 6).map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div></div>` : '';
     read.innerHTML = `<p class="say-echo small">${hl(state.text, r.marks)}</p>
       ${r.plays.length ? `<ul class="say-plays${r.plays.length > 1 ? ' many' : ''}">${plays}</ul>` : ''}
@@ -475,7 +510,7 @@ function mountSay(el, id, g, hint, refresh) {
     if (b.dataset.sayDays) state.answers.days = b.dataset.sayDays;
     render(true);
   });
-  el.querySelector('.say-help')?.addEventListener('click', (e) => {
+  box.closest('.say-field').addEventListener('click', (e) => {
     const b = e.target.closest('[data-say-add]');
     if (!b) return;
     const add = b.dataset.sayAdd.replace(/’/g, "'");
@@ -523,6 +558,7 @@ function mountSay(el, id, g, hint, refresh) {
     if ('on' in e) q.on = e.on.trim() ? { platform: null, label: e.on.trim(), by: 'said' } : null;
     if ('from' in e) q.from = e.from || null;
     if ('to' in e) q.to = e.to || null;
+    if (q.session) { q.to = q.from; if ('from' in e && e.from !== p.from) q.end_at = null; }
     if (q.from && !q.to) q.to = q.from;
     if (q.to && !q.from) q.from = q.to;
     if ('hours' in e) { const h = Number(e.hours); q.minutes = e.hours !== '' && Number.isFinite(h) && h > 0 ? Math.round(h * 60) : null; }
@@ -533,7 +569,9 @@ function mountSay(el, id, g, hint, refresh) {
     if (!state.res) return null;
     if (state.res.asks.length) return 'Answer the question under what you typed.';
     const ps = edited();
-    if (ps.some((p) => !p.on)) return 'Say where you played it.';
+    if (ps.some((p) => !p.on && !p.session)) return 'Say where you played it.';
+    if (ps.some((p) => p.session && (!p.from || !p.minutes))) return 'Give the day and the hours.';
+    if (ps.some((p) => p.session && p.minutes > 24 * 60)) return 'A session is at most 24 hours. Give dates for longer play.';
     if (ps.some((p) => p.from && p.to && p.from > p.to)) return '“From” is after “To”.';
     if (ps.some((p) => p.to && p.to > todayKey())) return 'A time you played is play you did: no dates after today.';
     return null;
@@ -542,8 +580,14 @@ function mountSay(el, id, g, hint, refresh) {
     active: () => !!(state.res && state.res.marks.length),
     ready: () => !!(state.res && state.res.plays.length && !problem()),
     waiting: () => problem() || 'Say a bit more: where, when or how long.',
+    /** The plays as read and changed: sessions (a day with hours) apart from plays over time. */
+    split: () => { const ps = edited(); return { sessions: ps.filter((p) => p.session), plays: ps.filter((p) => !p.session) }; },
+    text: () => state.text,
+    /** Another game (the Add play sheet): read again with what it knows. */
+    setGame: (g2, hint2) => { g = g2; hint = hint2 || {}; gc = gameCtx(g2, hint2); if (state.text) render(true); },
+    redo: () => render(true),
     body: (keep) => {
-      const ps = edited().map((p) => playBody(p, state.text));
+      const ps = edited().filter((p) => !p.session).map((p) => playBody(p, state.text));
       if (keep) ps.forEach((b) => { b.keep_assumed = true; });
       return ps.length === 1 ? ps[0] : { plays: ps, said: state.text.slice(0, 300) };
     },
@@ -575,7 +619,7 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
       input: `${sayField(id)}<details class="say-fields" data-say-fields="${id}" open><summary class="small">Or fill it in field by field</summary>${playthroughFields(id, { release: g.meta?.release_date || null, hint })}</details>`,
       ready: (el) => (sayOn() ? say.ready() : !!el.querySelector(`#${id}-on`)?.value.trim()),
       get waiting() { return sayOn() ? say.waiting() : hint.on ? `Say where you played it. Tap a suggestion to fill it in.` : 'Say where you played it.'; },
-      mount: (el, show) => { mountPlaythroughFields(el, id, show); say = mountSay(el, id, g, hint, show); },
+      mount: (el, show) => { mountPlaythroughFields(el, id, show); say = mountSay(el, id, g, hint, show, { ctx: { sessions: false } }); },
       request: async (dry, el) => {
         const fromSay = sayOn();
         const keep = !!el.querySelector(`[data-pt="${id}"] [name=keep_assumed]`)?.checked;

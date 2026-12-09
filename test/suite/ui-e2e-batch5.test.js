@@ -104,8 +104,8 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       const active = await page.evaluate(() => document.getElementById(document.querySelector('#pal-q').getAttribute('aria-activedescendant'))?.textContent);
       assert.match(active, /Celeste/, 'the active option is named by aria-activedescendant');
       await page.keyboard.press('Shift+Enter');
-      await page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Log a session$/ }) }).waitFor();
-      assert.match(await page.locator('.modal').innerText(), /Celeste/, 'Log session for the game');
+      await page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Add play: Celeste$/ }) }).waitFor();
+      assert.match(await page.locator('.modal').innerText(), /Celeste/, 'Add play for the game');
       await page.keyboard.press('Escape');
       // actions
       await page.keyboard.press('Control+k');
@@ -150,10 +150,10 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       await page.locator('#pal-q').waitFor();
       // inside a dialog shortcuts wait
       await page.keyboard.type('n');
-      assert.equal(await page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Log a session$/ }) }).count(), 0, 'n inside the palette is text');
+      assert.equal(await page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Add play$/ }) }).count(), 0, 'n inside the palette is text');
       await page.keyboard.press('Escape');
       await page.keyboard.press('n');
-      await page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Log a session$/ }) }).waitFor();
+      await page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Add play$/ }) }).waitFor();
       await page.keyboard.press('Escape');
       await page.keyboard.press('?');
       await page.locator('.modal', { hasText: 'Keyboard shortcuts' }).waitFor();
@@ -722,8 +722,8 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
     try {
       for (const [path, title, buttons] of [
         ['/library', 'No tracks yet', ['Connect an account', 'Import CSV / JSON']],
-        ['/sessions', 'No sessions yet', ['Log session']],
-        ['/stats', 'No play to chart yet', ['Connect an account', 'Log a session']],
+        ['/sessions', 'No sessions yet', ['Add play']],
+        ['/stats', 'No play to chart yet', ['Connect an account', 'Add play']],
         ['/insights', 'No tracks yet', ['Connect an account', 'Import CSV / JSON']],
         [`/wrapped/${YEAR}`, `No tracks in ${YEAR}`, ['Improve history']],
       ]) {

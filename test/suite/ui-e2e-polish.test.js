@@ -6,7 +6,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chromium, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, toast, modalReady, invariantViolations, skipReason,
+  chromium, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, toast, modalReady, toLogForm, invariantViolations, skipReason,
 } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
@@ -131,7 +131,7 @@ describe('Vestigo web UI, polish', UI, () => {
       const count = async () => (await S.ok(`/sessions?game_id=${D.ids.hollow}&limit=1`)).total;
       const n0 = await count();
       await page.locator('#g-log').click();
-      await modalReady(page);
+      await toLogForm(page);
       await page.locator('.modal [name=note]').fill('Twice');
       // two clicks before the first answer is back (a double click, or Enter held on the button)
       await page.evaluate(() => { const b = document.querySelector('#log-save'); b.click(); b.click(); });
@@ -143,7 +143,7 @@ describe('Vestigo web UI, polish', UI, () => {
 
       // a save that fails: the dialog and its fields stay, and Save is not left switched off
       await page.locator('#g-log').click();
-      await modalReady(page);
+      await toLogForm(page);
       await page.locator('.modal [name=note]').fill('Second try');
       await failOnce(page, '/sessions', 'POST');
       await page.locator('#log-save').click();

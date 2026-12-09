@@ -1,6 +1,7 @@
 import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, modal, navigate, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
+import { addPlaySheet } from './shared.js';
 
 // =====================================================================
 // Library
@@ -36,7 +37,7 @@ export async function library(view, stale) {
   const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count">&nbsp;</p></div>
-      <div class="row"><button class="btn desk-only" id="lib-add">${icon('plus')}Add game</button></div></div>
+      <div class="row"><button class="btn desk-only" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search…' : `Search ${platforms.games.toLocaleString()} games…`}" value="${esc(st.q)}" aria-label="Search library"></div>
@@ -55,7 +56,7 @@ export async function library(view, stale) {
     <div id="lib-shelves"></div>
     <div id="lib-items"></div>
     <div id="lib-more" style="height:40px"></div>
-    <button class="fab" id="fab-add" aria-label="Add game">${icon('plus')}</button>`;
+    <button class="fab" id="fab-add" aria-label="Add play">${icon('plus')}</button>`;
 
   // Server-side paging: only one page of games is ever in memory/DOM per scroll step,
   // so 50k-game libraries stay smooth on phones.
@@ -326,7 +327,10 @@ export async function library(view, stale) {
   // your library and IGDB as you type, where it was played and the hours played before (when.js)
   const addGame = () => addGameModal().catch(fail);
   $('#lib-add').addEventListener('click', addGame);
-  $('#fab-add').addEventListener('click', addGame);
+  // the + adds play, as everywhere; a game alone is one tap further
+  const addPlay = () => addPlaySheet(null, { alt: [{ label: 'Just add a game, no play', run: addGame }] });
+  $('#lib-play').addEventListener('click', addPlay);
+  $('#fab-add').addEventListener('click', addPlay);
   const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) more(); }, { rootMargin: '800px' });
   io.observe($('#lib-more'));
   shelves();

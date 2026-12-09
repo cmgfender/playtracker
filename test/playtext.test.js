@@ -3,7 +3,7 @@
 // is the game unless a test says otherwise.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readPlayText, playBody, playWords } from '../public/playtext.js';
+import { readPlayText, playBody, playWords, findGame } from '../public/playtext.js';
 import { playedOnList } from '../src/services/playedon.js';
 
 const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
@@ -340,5 +340,82 @@ describe('random sentences from the pieces it knows', () => {
       const said = /100 hours/.test(t) && !/a few hours|2 hours a day|for 4 days/.test(t) && (t.match(/100 hours/g) || []).length === 1 && !/then|and again/.test(t);
       if (said && r.plays.length) assert.equal(r.plays.reduce((a, p) => a + (p.minutes || 0), 0), 6000, `${t}: the 100 hours, split or not, all land`);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Add play (every +): hours on one day are a session; the sentence may name the game
+// ---------------------------------------------------------------------------------------------
+describe('Add play: a day with hours is a session (8 Dec 2026, a Tuesday)', () => {
+  const NOW = { nowDefault: true, release: null, releasedOn: [] };
+  const sess = (text, ctx = NOW) => { const { p } = one(text, ctx); return [p.from, p.minutes, !!p.session, p.end_at ?? null]; };
+  test('hours alone are today’s, ending now', () => {
+    assert.deepEqual(sess('2 hours'), ['2026-12-08', 120, true, 'now']);
+    assert.deepEqual(sess('tonight 2h'), ['2026-12-08', 120, true, 'now']);
+  });
+  test('recent days: last night, this morning, yesterday, N days ago, a weekday', () => {
+    assert.deepEqual(sess('an hour last night'), ['2026-12-07', 60, true, '23:00']);
+    assert.deepEqual(sess('played 3 hours this morning'), ['2026-12-08', 180, true, '11:00']);
+    assert.deepEqual(sess('yesterday 90 minutes'), ['2026-12-07', 90, true, null]);
+    assert.deepEqual(sess('3 days ago, 2 hours'), ['2026-12-05', 120, true, null]);
+    assert.deepEqual(sess('on Saturday for 4 hours'), ['2026-12-05', 240, true, null]);
+    assert.deepEqual(sess('last saturday evening 3 hours'), ['2026-12-05', 180, true, '22:00']);
+    assert.deepEqual(sess('on Tuesday, 1 hour'), ['2026-12-01', 60, true, null], 'a weekday is the last one before today');
+  });
+  test('a session keeps how it went, and needs no console', () => {
+    const { r, p } = one('yesterday 90 minutes, beat it', NOW);
+    assert.equal(p.status, 'beaten');
+    assert.equal(p.on, null);
+    assert.deepEqual(r.asks, [], 'no "where did you play it?" for a session');
+  });
+  test('play over a stretch of time stays a playthrough', () => {
+    const { p } = one('summer 2021, 40 hours on PS5', NOW);
+    assert.equal(p.session, undefined);
+    assert.deepEqual([p.from, p.to], ['2021-06-01', '2021-08-31']);
+  });
+  test('more than 24 hours on a day is not a session', () => {
+    const { p } = one('yesterday, 30 hours', NOW);
+    assert.equal(p.session, undefined);
+  });
+  test('without nowDefault (a game’s own "Add a time you played it") hours alone are not today', () => {
+    const r = read('2 hours');
+    assert.ok(!r.plays.some((p) => p.session));
+    assert.ok(!r.plays.some((p) => p.from === '2026-12-08'));
+  });
+  test('sessions: false (that sheet) reads a day with hours as a one-day play', () => {
+    const { p } = one('yesterday 2 hours on N64', { sessions: false });
+    assert.equal(p.session, undefined);
+    assert.deepEqual([p.from, p.to, p.minutes, p.on.label], ['2026-12-07', '2026-12-07', 120, 'Nintendo 64']);
+  });
+  test('one hour reads as “1 hour”', () => {
+    assert.equal(playWords(one('an hour last night', NOW).p).hours, '1 hour');
+  });
+});
+
+describe('Add play: the game a sentence names', () => {
+  const games = [{ id: 1, title: 'Banjo-Kazooie' }, { id: 2, title: 'The Legend of Zelda: Ocarina of Time' }, { id: 3, title: 'Control' }, { id: 4, title: 'Hades' }, { id: 5, title: 'Halo 3' }, { id: 6, title: 'Halo' }, { id: 7, title: 'Inside' }, { id: 8, title: 'Hades II' }];
+  const hit = (t) => { const g = findGame(t, games); return g && [g.id, t.slice(g.start, g.end)]; };
+  test('by its name, any case or punctuation, where you typed it', () => {
+    assert.deepEqual(hit('Banjo-Kazooie at release, 100 hours'), [1, 'Banjo-Kazooie']);
+    assert.deepEqual(hit('played banjo kazooie in 1998'), [1, 'banjo kazooie']);
+    assert.deepEqual(hit('2 hours of Hades last night'), [4, 'Hades']);
+  });
+  test('the longest name wins', () => {
+    assert.deepEqual(hit('halo 3 in college'), [5, 'halo 3']);
+    assert.deepEqual(hit('3 hours of Hades II today'), [8, 'Hades II']);
+  });
+  test('by its subtitle', () => {
+    assert.deepEqual(hit('ocarina of time summer 1999'), [2, 'ocarina of time']);
+  });
+  test('a one-word name that is also a word counts only written as a name', () => {
+    assert.deepEqual(hit('Control in 2019'), [3, 'Control']);
+    assert.equal(hit('I lost control in 2019'), null);
+    assert.equal(hit('played inside'), null);
+    assert.deepEqual(hit('Inside last night'), [7, 'Inside']);
+  });
+  test('nothing named, or no games: none', () => {
+    assert.equal(hit('2 hours last night'), null);
+    assert.equal(findGame('Hades', []), null);
+    assert.equal(findGame('', games), null);
   });
 });

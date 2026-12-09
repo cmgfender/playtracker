@@ -1,5 +1,5 @@
 import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, toast, undoToast, fail, confirmBox, state, plural } from '../app.js';
-import { sessionItem, groupByDay, sessionStart, emptyState, logSessionModal, bindSessionEdits, D, dayKey } from './shared.js';
+import { sessionItem, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
 
 // =====================================================================
@@ -42,7 +42,7 @@ export async function sessions(view, stale) {
   const chip = (attr, value, label, on, title = '') => `<button class="chip${on ? ' on' : ''}" ${attr}="${value}"${title ? ` title="${title}"` : ''}>${label}</button>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Sessions</h1><p id="s-count" aria-live="polite">&nbsp;</p></div>
-      <div class="row"><button class="btn" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Log session</button></div></div>
+      <div class="row"><button class="btn" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Add play</button></div></div>
     <div class="toolbar">
       <div class="row wrap s-row1">
         <div class="search grow">${icon('search')}<input class="input" id="s-q" type="search" placeholder="Filter by game" aria-label="Filter sessions by game" value="${esc(f.q)}"></div>
@@ -63,7 +63,7 @@ export async function sessions(view, stale) {
     <div id="s-bulk" class="card bulk-bar hide"><div class="row wrap"><b id="s-bulk-n">0 selected</b><span class="tiny muted desk-only">Shift-click to select a range</span><span class="grow"></span>
       <button class="btn sm" data-bulk="baseline" title="Keeps the hours in your lifetime total, off days, weeks and streaks">Lifetime total only</button><button class="btn sm" data-bulk="play" title="In your lifetime total and on their days in charts">Count everywhere</button><button class="btn sm danger" data-bulk="delete">${icon('trash')}Delete</button><button class="btn sm ghost" id="s-bulk-x">Done</button></div></div>
     <div class="card" style="padding-top:0"><div class="list" id="s-list"></div><div id="s-more" class="center" style="padding:14px"></div></div>
-    <button class="fab" id="fab-log" aria-label="Log session">${icon('plus')}</button>`;
+    <button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`;
   const list = $('#s-list');
   const dayMin = new Map(); // minutes shown in each day header
   const weeks = new Map(); // week -> { minutes, n } shown in its subtotal row
@@ -91,7 +91,7 @@ export async function sessions(view, stale) {
     list.innerHTML = all.length ? html(groups)
       : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.')
         : f.period !== 'all' || f.q || f.platform || f.source ? emptyState('sessions', 'No sessions in this view', 'Nothing matches this period and these filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
-          : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime — or log one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Log session</button>`);
+          : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime — or log one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Add play</button>`);
     drawFoot();
   };
   // the next page is appended, not redrawn: the cost stays flat at thousands of rows
@@ -177,7 +177,7 @@ export async function sessions(view, stale) {
     syncUrl(); load();
   });
   view.addEventListener('click', (e) => {
-    if (e.target.closest('[data-s-log]')) logSessionModal(null, () => load());
+    if (e.target.closest('[data-s-log]')) addPlaySheet(null, { onDone: () => load() });
     if (e.target.closest('[data-s-reset]')) {
       Object.assign(f, { q: '', platform: '', source: '' });
       $('#s-q').value = '';
@@ -247,7 +247,7 @@ export async function sessions(view, stale) {
     } catch (err) { fail(err); }
   });
   bindSessionEdits(view, () => load());
-  $('#s-log').addEventListener('click', () => logSessionModal(null, () => load()));
-  $('#fab-log').addEventListener('click', () => logSessionModal(null, () => load()));
+  $('#s-log').addEventListener('click', () => addPlaySheet(null, { onDone: () => load() }));
+  $('#fab-log').addEventListener('click', () => addPlaySheet(null, { onDone: () => load() }));
   await load();
 }
