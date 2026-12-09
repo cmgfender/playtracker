@@ -126,8 +126,10 @@ describe('legends in a library', () => {
     assert.deepEqual([maker('nintendo').games, maker('bungie').games], [1, 1]);
     assert.deepEqual([maker('studio-supergiant-games').name, maker('studio-supergiant-games').games, maker('studio-supergiant-games').minutes], ['Supergiant Games', 3, 680]);
     assert.equal(l.makers[0].id, 'xbox', 'most played first');
-    // generations oldest first, each game in the one it came out in
-    assert.deepEqual(l.generations.map((g) => [g.id, g.games]), [['gen7', 3], ['gen8', 4], ['gen9', 1]]);
+    // generations oldest first, each with what was played on its consoles: logged by hand, a game's
+    // consoles are IGDB's (Halo 3 and Gears: Xbox 360; Breath of the Wild: Switch); a game that came
+    // out on PC too (Halo Infinite) or names no console (Bastion, Hades) is no generation's
+    assert.deepEqual(l.generations.map((g) => [g.id, g.games]), [['gen7', 2], ['gen8', 1]]);
     assert.equal(l.generations[0].tagline, 'Xbox 360 · PS3 · Wii');
     const marines = l.trends.find((t) => t.id === 'space-marines');
     assert.deepEqual([marines.games, marines.minutes, marines.peak], [3, 1440, { from: 2001, to: 2013 }]);
@@ -158,9 +160,9 @@ describe('legends in a library', () => {
   test('a generation: in its day and after; a trend; a maker; a platform; the career', async () => {
     const g = await h.get('/legends/generation/gen7');
     assert.equal(g.name, 'The Xbox 360, PS3 and Wii era');
-    assert.equal(chapter(g, 'began'), 'It ran from <2005-11-22:month> to <2013-11-15:month>. 3 games of it are in your library. The first you played: Halo 3, on <2011-10-01:day>.');
-    assert.equal(chapter(g, 'after'), 'Of the 23 hours you can put a date on, nearly all was played in its day: you were there.', '100 of 1,360 minutes came after 2013');
-    assert.match(chapter(g, 'reach'), /^3 games, all of them played\. They span 2 series, Halo \(17 hours\) and Gears of War \(4 hours\) most of all\./);
+    assert.equal(chapter(g, 'began'), 'It ran from <2005-11-22:month> to <2013-11-15:month>. You played 2 games on its consoles. The first on record: Halo 3, on <2011-10-01:day>.');
+    assert.equal(chapter(g, 'after'), 'Of the 21 hours you can put a date on, nearly all was played in its day: you were there.', '100 of 1,240 minutes came after 2013');
+    assert.match(chapter(g, 'reach'), /^2 games, all of them played\. They span 2 series, Halo \(17 hours\) and Gears of War \(4 hours\) most of all\./);
     assert.deepEqual(g.generation, { short: 'Xbox 360 · PS3 · Wii', from_day: '2005-11-22', to_day: '2013-11-15' });
     const t = await h.get('/legends/trend/space-marines');
     assert.equal(chapter(t, 'began'), 'It was at its height from 2001 to 2013. Your way in: Halo 3, on <2011-10-01:day>.');

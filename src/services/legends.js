@@ -12,6 +12,7 @@
 // The data: src/data/legends/ (generations, makers, trends, genres) and src/data/franchises/ (series).
 
 import { HttpError } from '../util.js';
+import { PLAYED_ON } from './playedon.js';
 import { memo, dayKey } from './stats.js';
 import { franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
@@ -28,10 +29,11 @@ const TREND_MIN_GAMES = 2;
 /** A genre, from this many: one horror game is not a horror career. */
 const GENRE_MIN_GAMES = 3;
 const PLATFORM_NAMES = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
-const platformName = (p) => PLATFORM_NAMES[p] || (/^(?:pc|gog|ea|vr|n64|ps[1-5])$/.test(p) ? p.toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
+// (a console you typed by its key: its own name, Xbox 360 and not X360)
+const platformName = (p) => PLATFORM_NAMES[p] || (p !== 'xbox' && PLAYED_ON[p]) || (/^(?:pc|gog|ea|vr|ps[1-5])$/.test(p) ? p.toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
 
-// (a generation's members can be parts of a game: one release of the game each - see legends/members.js)
-const playsOf = (m, ids) => careerPlays((ids || []).map((id) => m.units?.get(id) ?? m.games.get(id)).filter(Boolean));
+// (a generation's members are a game's play on its consoles; a series' can be parts of a game - see legends/members.js)
+const playsOf = (m, ids) => careerPlays((ids || []).map((id) => m.genUnits?.get(id) ?? m.units?.get(id) ?? m.games.get(id)).filter(Boolean));
 const eraWindow = (era, today) => ({ from: era.from, to: era.to && era.to < today ? era.to : today });
 const weeksOf = (w) => Math.max(1, (new Date(`${w.to}T12:00`) - new Date(`${w.from}T12:00`)) / (7 * 86_400_000));
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -79,7 +81,7 @@ export function legends(db, settings, { now = Date.now() } = {}) {
         const plays = windowPlays(db, m.games, w.from, w.to);
         return card('era', String(e.id), e.name, plays, { from_day: e.from, to_day: e.to, note: e.note, unlocks: u.n, unlock_games: u.games, weekly: round1(minutesOf(plays) / 60 / weeksOf(w)) });
       }),
-      suggested: suggestEras(db, settings, { today, platformName }),
+      suggested: suggestEras(db, settings, { today, platformName, places: m.places }),
       series: fr.items.map((f) => ({ kind: 'series', id: f.id, name: f.name, games: f.games, played: f.played, minutes: f.minutes, from: f.first_day ? Number(f.first_day.slice(0, 4)) : null, to: f.last_day ? Number(f.last_day.slice(0, 4)) : null,
         covers: f.covers.slice(0, 3), mainline: f.mainline, your_era: f.your_era?.name || null })),
       series_total: fr.total,

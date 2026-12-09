@@ -64,7 +64,7 @@ export async function legendsPage(view, stale) {
     ${c.games ? section('eras', 'Your eras', 'Stretches of your life, and what you played in them', eras + suggested, l.eras.length ? `<button class="btn sm" data-era-add>${icon('plus')}Add an era</button>` : '') : ''}
     ${l.series.length ? section('series', 'Series', 'The franchises you followed, each with its timeline and the games you have not played yet', grid(l.series),
       `<a class="btn sm ghost" href="/legends/series" data-link>${l.series_total > l.series.length ? `All ${l.series_total} series` : 'All series'}${icon('arrowR', 'ic-inline')}</a>`) : ''}
-    ${l.generations.length ? section('generations', 'Console generations', 'The games of each hardware era, whenever you got to them', grid(l.generations)) : ''}
+    ${l.generations.length ? section('generations', 'Console generations', 'What you played on each era\'s consoles, whenever you played it', grid(l.generations)) : ''}
     ${l.trends.length ? section('trends', 'Trends', 'The things games were into for a while, and whether you were there', grid(l.trends, 'trends')) : ''}
     ${(l.genres || []).length ? section('genres', 'Genres and worlds', 'The kinds of games you keep choosing, each with its own career', grid(l.genres, 'genres')) : ''}
     ${l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers')) : ''}

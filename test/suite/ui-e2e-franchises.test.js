@@ -19,6 +19,8 @@ describe('Vestigo web UI: legends and series', UI, () => {
     const add = async (title) => (await S.ok('/games', { method: 'POST', body: { title } })).id;
     id.h3 = await add('Halo 3');
     id.h5 = await add('Halo 5: Guardians');
+    // where IGDB says each came out: play logged by hand goes on that console's generation
+    for (const [g, p] of [[id.h3, 'Xbox 360'], [id.h5, 'Xbox One']]) S.db.prepare("INSERT INTO game_tags(game_id, kind, name) VALUES (?, 'platform', ?)").run(g, p);
     await S.ok('/sessions', { method: 'POST', body: { game_id: id.h3, minutes: 300, ended_at: ago(20) } });
     await S.ok('/sessions', { method: 'POST', body: { game_id: id.h5, minutes: 120, ended_at: ago(2) } });
   });

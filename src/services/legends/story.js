@@ -181,7 +181,7 @@ export function tell(L) {
     const g = L.gen;
     chapter('began', 'Where it began',
       g.toDay ? ['It ran from ', { d: g.fromDay, p: 'month' }, ' to ', { d: g.toDay, p: 'month' }, '. '] : ['It began in ', { d: g.fromDay, p: 'month' }, ' and is the current one. '],
-      `${count(plays.length, 'game')} of it ${plays.length === 1 ? 'is' : 'are'} in your library.`, first ? [' The first you played: ', first, '.'] : '');
+      `You played ${count(plays.length, 'game')} on its consoles.`, first ? [' The first on record: ', first, '.'] : '');
   } else if (L.kind === 'trend') {
     const t = L.trend;
     chapter('began', 'Where it began',
