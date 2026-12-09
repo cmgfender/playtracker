@@ -74,12 +74,20 @@ export const PLATFORMS = {
   manual: { label: 'Manual', color: 'var(--manual)', short: 'M' },
   import: { label: 'Imported', color: 'var(--import)', short: 'I' },
 };
+// a console a playthrough names, by its key (src/services/playedon.js PLAYED_ON keeps the same names)
+export const CONSOLE_NAMES = {
+  atari2600: 'Atari 2600', nes: 'NES', snes: 'SNES', n64: 'Nintendo 64', gamecube: 'GameCube', wii: 'Wii', wiiu: 'Wii U', switch2: 'Switch 2',
+  gb: 'Game Boy', gbc: 'Game Boy Color', gba: 'Game Boy Advance', nds: 'Nintendo DS', '3ds': 'Nintendo 3DS',
+  sms: 'Master System', genesis: 'Genesis / Mega Drive', saturn: 'Saturn', dreamcast: 'Dreamcast',
+  ps1: 'PlayStation (PS1)', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', psp: 'PSP', vita: 'PS Vita',
+  xbox_og: 'Xbox (original)', x360: 'Xbox 360', xone: 'Xbox One', xsx: 'Xbox Series X|S', pc: 'PC', mac: 'Mac', mobile: 'Phone or tablet', arcade: 'Arcade', other: 'Somewhere else',
+};
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
 const INITIALS = /^(?:pc|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
   if (PLATFORMS[p]) return PLATFORMS[p];
   let h = 0; for (const c of String(p)) h = (h * 31 + c.charCodeAt(0)) % 360;
-  const label = INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase());
+  const label = CONSOLE_NAMES[p] || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
   return { label, color: `hsl(${h} 70% 60%)`, short: String(p)[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;

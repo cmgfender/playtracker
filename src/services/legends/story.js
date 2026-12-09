@@ -181,7 +181,9 @@ export function tell(L) {
     const g = L.gen;
     chapter('began', 'Where it began',
       g.toDay ? ['It ran from ', { d: g.fromDay, p: 'month' }, ' to ', { d: g.toDay, p: 'month' }, '. '] : ['It began in ', { d: g.fromDay, p: 'month' }, ' and is the current one. '],
-      `${count(plays.length, 'game')} of it ${plays.length === 1 ? 'is' : 'are'} in your library.`, first ? [' The first you played: ', first, '.'] : '');
+      // its consoles kept going for you after the next ones came out (until your play moved on: legends/members.js)
+      g.toDay && lastPlay?.last && lastPlay.last.slice(0, 7) > g.toDay.slice(0, 7) ? ['You stayed with it until ', { d: lastPlay.last, p: 'month' }, '. '] : '',
+      `You played ${count(plays.length, 'game')} on its consoles ${g.toDay ? 'in its day' : 'so far'}.`, first ? [' The first on record: ', first, '.'] : '');
   } else if (L.kind === 'trend') {
     const t = L.trend;
     chapter('began', 'Where it began',
@@ -237,15 +239,16 @@ export function tell(L) {
       eraStats && L.series.eras.length > 1 ? [' The era you know best: ', B(era.name), ` (${hrs(eraStats.minutes)}).`] : '',
       L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : ' There is nothing in it left for you to start.');
   }
-  if ((L.kind === 'generation' && L.gen.toDay) || (L.kind === 'trend' && L.trend.to)) {
+  // (a generation holds only play in its own years: nothing came after)
+  if (L.kind === 'trend' && L.trend.to) {
     // how much of it you played in its day, and how much after
-    const endYear = L.kind === 'generation' ? yearOf(L.gen.toDay) : L.trend.to;
-    const startYear = L.kind === 'generation' ? yearOf(L.gen.fromDay) : L.trend.from;
+    const endYear = L.trend.to;
+    const startYear = L.trend.from;
     let during = 0; let after = 0;
     for (const y of active) { if (y.year > endYear) after += y.minutes; else if (y.year >= startYear) during += y.minutes; }
     if (during + after > 0) {
       const p = pct(after, during + after);
-      const what = L.kind === 'generation' ? 'the generation ended' : 'its moment had passed';
+      const what = 'its moment had passed';
       chapter('after', 'In its day, and after', `Of the ${hrs(during + after)} you can put a date on, `,
         p >= 90 ? [B(`${p}%`), ` came after ${what} in ${endYear}: you came to it late and stayed.`]
           : p >= 40 ? [B(`${p}%`), ` came after ${what} in ${endYear}: you kept going back.`]

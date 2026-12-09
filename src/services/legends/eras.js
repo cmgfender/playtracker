@@ -3,6 +3,10 @@
 // backups and need no schema of their own.
 
 import { HttpError } from '../../util.js';
+import { GENS } from './catalog.js';
+import { keyGeneration } from './consoles.js';
+
+const generationOf = (place) => { const i = keyGeneration(place); return i == null ? null : GENS[i]; };
 
 const KEY = 'legend_eras';
 const DISMISSED = 'legend_eras_dismissed';
@@ -85,18 +89,20 @@ const PLATFORM_SHARE = 0.7;
 export const dismissedEras = (settings) => { const v = settings.get(DISMISSED); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; };
 export function dismissEra(settings, key) {
   const k = String(key || '').slice(0, 80);
-  if (!/^(?:game|platform):[\w-]+:\d{4}$/.test(k)) throw new HttpError(400, 'No such suggestion');
+  if (!/^(?:game|platform|generation):[\w-]+:\d{4}$/.test(k)) throw new HttpError(400, 'No such suggestion');
   settings.set({ [DISMISSED]: [...new Set([...dismissedEras(settings), k])].slice(-200) });
   return { ok: true };
 }
 
 /**
  * Stretches of a career that stand out by themselves, each one an era to adopt: the months one game
- * kept coming back and was played more than any other ("The Fortnite years"), and the years one platform
- * held nearly all the play ("The Xbox years", when another platform had its own). Not the ones an era of yours already covers, nor those set aside.
+ * kept coming back and was played more than any other ("The Fortnite years"), and the years one console
+ * held nearly all the play ("The Xbox 360 years", when another had its own) or, between them, one
+ * generation's consoles in its years ("The PlayStation and Nintendo 64 years"). `places`, `genEnds`: membership's play by month
+ * and console (legends/members.js); without it, by the platform each copy is on. Not the ones an era of yours already covers, nor those set aside.
  * [{ key, name, from (YYYY-MM-DD), to (YYYY-MM-DD | null: still going), minutes, why, game?: { id, title, cover_url } }]
  */
-export function suggestEras(db, settings, { today, platformName = (p) => p, limit = 4 } = {}) {
+export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, genEnds = null, limit = 4 } = {}) {
   const months = new Map(); // ym -> { total, games: Map id -> minutes, plats: Map }
   for (const r of db.prepare(`SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform`).all(today)) {
     if (!months.has(r.k)) months.set(r.k, { total: 0, games: new Map(), plats: new Map() });
@@ -137,22 +143,49 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, limi
     for (const m of ms) { if (run.length && m.n - run.at(-1).n - 1 > GAP_MONTHS) close(); run.push(m); }
     close();
   }
-  // the years a platform held: only when the record has more than one such platform (else it is the whole career)
-  const years = new Map();
-  for (const [k, x] of months) {
-    const y = Number(k.slice(0, 4));
-    if (!years.has(y)) years.set(y, { total: 0, plats: new Map() });
-    const yr = years.get(y); yr.total += x.total;
-    for (const [p, m] of x.plats) yr.plats.set(p, (yr.plats.get(p) || 0) + m);
+  // the years a place held: a console (or Steam, a PC) with nearly all of a year's play - else one
+  // console generation, between its consoles ("The PlayStation and N64 years") - two years or more in a
+  // row, and only when the record has more than one such place (else it is the whole career)
+  const years = new Map(); // year -> { total, plats: Map place -> minutes }
+  if (places) {
+    for (const [k, x] of places) {
+      if (k.slice(0, 7) > today.slice(0, 7)) continue;
+      const y = Number(k.slice(0, 4));
+      if (!years.has(y)) years.set(y, { total: 0, plats: new Map() });
+      const yr = years.get(y);
+      for (const [p, m] of x) { yr.total += m; yr.plats.set(p, (yr.plats.get(p) || 0) + m); }
+    }
+  } else {
+    for (const [k, x] of months) {
+      const y = Number(k.slice(0, 4));
+      if (!years.has(y)) years.set(y, { total: 0, plats: new Map() });
+      const yr = years.get(y);
+      for (const [p, m] of x.plats) { if (NOT_A_PLACE.has(p)) continue; yr.total += m; yr.plats.set(p, (yr.plats.get(p) || 0) + m); }
+    }
   }
-  const owner = [...years].sort((a, b) => a[0] - b[0]).map(([y, x]) => { let top = null; for (const [p, m] of x.plats) if (!top || m > top.m) top = { p, m }; return { y, p: top && top.m >= x.total * PLATFORM_SHARE && top.m >= 20 * 60 ? top.p : null, m: top?.m || 0 }; });
+  const owner = [...years].sort((a, b) => a[0] - b[0]).map(([y, x]) => {
+    let top = null; for (const [p, m] of x.plats) if (!top || m > top.m) top = { p, m };
+    if (top && top.m >= x.total * PLATFORM_SHARE && top.m >= 20 * 60) return { y, p: `platform:${top.p}`, m: top.m, plats: new Map([[top.p, top.m]]) };
+    // a generation's consoles together
+    const gens = new Map();
+    for (const [p, m] of x.plats) { const g = generationOf(p); const end = genEnds?.get(g?.id) ?? g?.toDay; if (g && g.fromDay.slice(0, 4) <= String(y) && (!end || end.slice(0, 4) >= String(y))) { const v = gens.get(g.id) || { m: 0, plats: new Map() }; v.m += m; v.plats.set(p, m); gens.set(g.id, v); } }
+    let gt = null; for (const [id, v] of gens) if (!gt || v.m > gt.v.m) gt = { id, v };
+    if (gt && gt.v.plats.size > 1 && gt.v.m >= x.total * PLATFORM_SHARE && gt.v.m >= 20 * 60) return { y, p: `generation:${gt.id}`, m: gt.v.m, plats: gt.v.plats };
+    return { y, p: null, m: 0 };
+  });
   const runs = [];
-  for (const o of owner) { if (NOT_A_PLACE.has(o.p)) o.p = null; const last = runs.at(-1); if (o.p && last && last.p === o.p && last.to === o.y - 1) { last.to = o.y; last.minutes += o.m; } else if (o.p) runs.push({ p: o.p, from: o.y, to: o.y, minutes: o.m }); }
+  for (const o of owner) {
+    const last = runs.at(-1);
+    if (o.p && last && last.p === o.p && last.to === o.y - 1) { last.to = o.y; last.minutes += o.m; for (const [p, m] of o.plats) last.plats.set(p, (last.plats.get(p) || 0) + m); } else if (o.p) runs.push({ p: o.p, from: o.y, to: o.y, minutes: o.m, plats: new Map(o.plats) });
+  }
   if (new Set(runs.map((r) => r.p)).size > 1) {
     const thisYear = Number(today.slice(0, 4));
+    const and = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
     for (const r of runs.filter((x) => x.to - x.from >= 1)) {
-      out.push({ key: `platform:${r.p}:${r.from}`, name: `The ${platformName(r.p)} years`, from: `${r.from}-01-01`, to: r.to >= thisYear ? null : `${r.to}-12-31`, minutes: Math.round(r.minutes),
-        why: `Nearly all you played from ${r.from} to ${r.to >= thisYear ? 'today' : r.to} was there` });
+      const [kind, id] = r.p.split(':');
+      const names = [...r.plats].sort((a, b) => b[1] - a[1]).map(([p]) => platformName(p)).slice(0, 3);
+      out.push({ key: `${kind}:${id}:${r.from}`, name: `The ${kind === 'platform' ? platformName(id) : and(names)} years`, from: `${r.from}-01-01`, to: r.to >= thisYear ? null : `${r.to}-12-31`, minutes: Math.round(r.minutes),
+        why: `Nearly all you played from ${r.from} to ${r.to >= thisYear ? 'today' : r.to} was ${kind === 'platform' ? 'there' : `on ${and(names)}`}` });
     }
   }
   // not what an era of yours already covers (most of the suggestion inside it), nor what was set aside
