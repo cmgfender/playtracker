@@ -19,6 +19,10 @@ const ALIAS = {
   playstation: 'ps1', psx: 'ps1', psone: 'ps1', playstation1: 'ps1', playstation2: 'ps2', playstation3: 'ps3', playstation4: 'ps4', playstation5: 'ps5',
   psvita: 'vita', playstationvita: 'vita', playstationportable: 'psp',
   originalxbox: 'xbox_og', xboxog: 'xbox_og', xboxoriginal: 'xbox_og', xbox360: 'x360', xboxone: 'xone', xb1: 'xone', xboxseries: 'xsx', xboxseriesx: 'xsx', xboxseriesxs: 'xsx', xboxseriess: 'xsx',
+  // nicknames and short forms people type
+  gcn: 'gamecube', supernes: 'snes', sfc: 'snes', 64: 'n64', 360: 'x360', xbo: 'xone', xboxonex: 'xone', xboxones: 'xone',
+  seriesx: 'xsx', seriess: 'xsx', seriesxs: 'xsx', xsx: 'xsx', xss: 'xsx', ogxbox: 'xbox_og', gamepass: 'xbox', steamdeck: 'steam',
+  vcs: 'atari2600', segacd: 'genesis', psvr: 'ps4', psvr2: 'ps5',
   elsewhere: 'other', unknown: 'other', emulator: 'other',
   // as IGDB names them
   pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', supernintendoentertainmentsystem: 'snes', segamegadrivegenesis: 'genesis',

@@ -419,3 +419,114 @@ describe('Add play: the game a sentence names', () => {
     assert.equal(findGame('', games), null);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// The console you name wins: ports, remasters and remakes, nicknames, consoles you have no copy on
+// ---------------------------------------------------------------------------------------------
+describe('a console you name wins, whatever version Vestigo matched', () => {
+  const P = playedOnList();
+  /** Games as Vestigo can hold them: IGDB's entry (often a later version) and the copies your accounts track. */
+  const G = {
+    // matched to the Xbox 360 remaster (the Xbox achievements copy): IGDB says 2008, Xbox 360 only
+    banjoXbla: { release: Date.UTC(2008, 11, 3), releasedOn: ['Xbox 360'], copyOn: 'Xbox 360', copies: ['x360'] },
+    // matched to the original: 1998, N64 first, then Xbox 360 and Xbox One; an Xbox copy
+    banjo: { release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], copyOn: 'Xbox 360', copies: ['x360'] },
+    // the 2019 remake, played on Steam; the original was a PS1 game in 1998
+    re2: { release: Date.UTC(2019, 0, 25), releasedOn: ['PC (Microsoft Windows)', 'PlayStation 4', 'Xbox One', 'PlayStation 5', 'Xbox Series X|S'], copyOn: 'Steam', copies: ['steam'] },
+    // out in 2011 on PC and the 360/PS3 generation; ported to the Switch in 2017
+    skyrim: { release: Date.UTC(2011, 10, 11), releasedOn: ['PC (Microsoft Windows)', 'Xbox 360', 'PlayStation 3', 'Nintendo Switch', 'PlayStation 4', 'Xbox One'], copyOn: 'Steam', copies: ['steam'] },
+    // 1998 on N64; the 3DS remake (2011) shares the IGDB entry here
+    ocarina: { release: Date.UTC(1998, 10, 21), releasedOn: ['Nintendo 64', 'Nintendo 3DS'], copyOn: null, copies: [] },
+    // 2020 on PC first, Xbox later; a Steam copy
+    hades: { release: Date.UTC(2020, 8, 17), releasedOn: ['PC (Microsoft Windows)', 'Nintendo Switch', 'PlayStation 4', 'PlayStation 5', 'Xbox One', 'Xbox Series X|S'], copyOn: 'Steam', copies: ['steam'] },
+  };
+  const R = (g, text, answers = {}) => readPlayText(text, { today: '2026-12-09', platforms: P, eras: [], nowDefault: true, ...G[g], answers });
+  const row = (r) => r.plays.map((p) => [p.on?.label ?? null, p.on?.by ?? null, p.from, p.to, p.minutes == null ? null : p.minutes / 60, !!p.session]);
+
+  test('Banjo-Kazooie matched to the 2008 Xbox remaster: "on N64" stays N64, never Xbox', () => {
+    for (const t of ['on n64 summer 1998, 100 hours', 'N64 summer 1998 100 hours', 'summer 1998 on the nintendo 64, 100 hours', 'played it on my N64 in the summer of 1998 for 100 hours']) {
+      const r = R('banjoXbla', t);
+      assert.deepEqual(row(r), [['Nintendo 64', 'said', '1998-06-01', '1998-08-31', 100, false]], t);
+      assert.deepEqual(r.warn, [], `${t}: not "before it came out": that date is the remaster's`);
+    }
+  });
+  test('…"at release on N64": the 2008 date is another version\'s, so it asks the N64 year (1996–2002), then uses it', () => {
+    const r = R('banjoXbla', 'at release on n64, 100 hours');
+    assert.deepEqual(r.asks, [{ kind: 'release_year', on: 'Nintendo 64', options: [1996, 1997, 1998, 1999, 2000, 2001, 2002] }]);
+    assert.equal(r.plays[0].on.label, 'Nintendo 64');
+    assert.deepEqual(row(R('banjoXbla', 'at release on n64, 100 hours', { release_year: 1998 })), [['Nintendo 64', 'said', '1998-01-01', '1998-12-31', 100, false]]);
+    assert.deepEqual(row(R('banjoXbla', 'at release during the summer on n64, 100 hours', { release_year: 1998 })), [['Nintendo 64', 'said', '1998-06-01', '1998-08-31', 100, false]]);
+    assert.deepEqual(row(R('banjoXbla', 'on n64 at release in 1998, 100 hours')), [['Nintendo 64', 'said', '1998-01-01', '1998-12-31', 100, false]], 'a year you said answers it');
+    assert.deepEqual(R('banjoXbla', 'n64 at release during the summer 100 hours').asks.map((a) => a.kind), ['release_year'], 'one question, not "which summer?" too');
+  });
+  test('…with no console said, a 1998 play is not guessed onto your Xbox 360 copy (the 360 came out in 2005)', () => {
+    const r = R('banjoXbla', 'summer 1998, 100 hours');
+    assert.equal(r.plays[0].on, null);
+    assert.equal(r.asks[0].kind, 'on');
+    assert.ok(r.asks[0].options.includes('Nintendo 64') && r.asks[0].options.includes('PlayStation'), JSON.stringify(r.asks[0].options));
+    assert.ok(!r.asks[0].options.includes('Xbox 360'));
+    assert.deepEqual(r.warn, []);
+    assert.deepEqual(row(R('banjoXbla', 'summer 1998, 100 hours', { on: 'Nintendo 64' })), [['Nintendo 64', 'answer', '1998-06-01', '1998-08-31', 100, false]]);
+  });
+  test('…and play of the remaster itself still reads as it did: your copy\'s Xbox 360, after 2008', () => {
+    assert.deepEqual(row(R('banjoXbla', 'at release during the summer, 30 hours')), [['Xbox 360', 'copy', '2009-06-01', '2009-08-31', 30, false]]);
+  });
+  test('Banjo-Kazooie matched to the original: "at release on N64" is June 1998, "on Xbox 360 at release" is not 1998', () => {
+    assert.deepEqual(row(R('banjo', 'at release on n64, 100 hours')), [['Nintendo 64', 'said', '1998-06-29', '1998-09-29', 100, false]]);
+    const x = R('banjo', 'on xbox 360 at release, 20 hours');
+    assert.deepEqual(x.asks.map((a) => a.kind), ['release_year'], 'the 360 launched in 2005: its release of the game is not 1998');
+    assert.deepEqual(x.asks[0].options.slice(0, 3), [2005, 2006, 2007]);
+  });
+  test('Resident Evil 2 matched to the 2019 remake: the 1998 PS1 original reads as PS1, 1998, no warning', () => {
+    for (const t of ['on PS1 in 1998, 40 hours', 'PSX 1998 40 hours', 'on the original PlayStation in 1998 for 40 hours', 'on my playstation 1 in 1998, 40 hours']) {
+      const r = R('re2', t);
+      assert.deepEqual(row(r), [['PlayStation', 'said', '1998-01-01', '1998-12-31', 40, false]], t);
+      assert.deepEqual(r.warn, [], t);
+    }
+    assert.deepEqual(R('re2', 'at release on ps1, 40 hours').asks[0], { kind: 'release_year', on: 'PlayStation', options: [1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006] });
+  });
+  test('Skyrim (2011) ported to Switch (2017): "at release on Switch" asks; a Switch year before 2017 is flagged; PS3 at release is 2011', () => {
+    assert.equal(R('skyrim', 'at release on switch, 50 hours').asks[0].kind, 'release_year');
+    assert.deepEqual(R('skyrim', 'on switch in 2016, 20 hours').warn, ['That is before Switch came out in 2017.']);
+    assert.deepEqual(row(R('skyrim', 'on switch in 2018, 20 hours')), [['Switch', 'said', '2018-01-01', '2018-12-31', 20, false]]);
+    assert.deepEqual(row(R('skyrim', 'on ps3 at release, 100 hours')), [['PlayStation 3', 'said', '2011-11-11', '2012-02-11', 100, false]]);
+  });
+  test('Ocarina of Time: the 3DS remake is not 1998 ("at release on 3DS" asks), the N64 one is', () => {
+    assert.equal(R('ocarina', 'at release on 3ds, 30 hours').asks[0].kind, 'release_year');
+    assert.deepEqual(row(R('ocarina', 'at release on n64, 30 hours')).map((x) => x.slice(0, 4)), [['Nintendo 64', 'said', '1998-11-21', '1999-02-21']]);
+  });
+  test('a day of play on a console you have no copy on is a play on that console; on your copy\'s family it is a session', () => {
+    assert.deepEqual(row(R('banjoXbla', 'on N64 2 hours yesterday')), [['Nintendo 64', 'said', '2026-12-08', '2026-12-08', 2, false]]);
+    assert.deepEqual(row(R('banjoXbla', '2 hours yesterday')), [[null, null, '2026-12-08', '2026-12-08', 2, true]]);
+    assert.deepEqual(row(R('banjoXbla', 'on xbox one 2 hours yesterday')), [['Xbox One', 'said', '2026-12-08', '2026-12-08', 2, true]], 'an Xbox account tracks any Xbox');
+    assert.deepEqual(row(R('hades', 'on switch 2 hours last night')), [['Switch', 'said', '2026-12-08', '2026-12-08', 2, false]]);
+    assert.deepEqual(row(R('hades', 'on steam deck 2 hours last night')), [['Steam', 'said', '2026-12-08', '2026-12-08', 2, true]]);
+  });
+  test('"on Xbox" is any Xbox (not the 2001 one), so a 2020 game on Xbox is not "another version"', () => {
+    const r = R('hades', 'on xbox in 2021, 30 hours');
+    assert.equal(r.plays[0].on.label, 'Xbox');
+    assert.deepEqual(r.asks, []);
+    assert.deepEqual(r.warn, []);
+    assert.equal(R('hades', 'on the original xbox in 2003, 5 hours').plays[0].on.label, 'Xbox (original)');
+  });
+  test('100 hours with no day is not "today": no dates rather than 100 hours in one day', () => {
+    assert.deepEqual(row(R('banjo', 'N64 100 hours')), [['Nintendo 64', 'said', null, null, 100, false]]);
+  });
+  test('console nicknames and short forms', () => {
+    const NICK = {
+      'Nintendo 64': ['n64', 'N64', 'nintendo 64', 'the 64'], PlayStation: ['PS1', 'PSX', 'PS one', 'PSone', 'playstation 1'], 'PlayStation 2': ['PS2', 'playstation 2'],
+      'PlayStation 4': ['PS4'], 'PlayStation 5': ['ps5'], 'PS Vita': ['Vita', 'PS Vita'], GameCube: ['GameCube', 'GCN', 'NGC', 'GC'], 'Wii U': ['Wii U'],
+      SNES: ['SNES', 'Super Nintendo', 'Super NES', 'Super Famicom', 'SFC'], NES: ['NES', 'Famicom'], 'Genesis / Mega Drive': ['Genesis', 'Mega Drive', 'Sega Genesis'],
+      'Game Boy Advance': ['GBA', 'Game Boy Advance'], 'Game Boy Color': ['GBC', 'Game Boy Color'], 'Nintendo DS': ['DS'], 'Nintendo 3DS': ['3DS'],
+      'Xbox 360': ['Xbox 360', '360', 'X360'], 'Xbox One': ['Xbox One', 'XB1', 'XBO'], 'Xbox Series X|S': ['Series X', 'Series S', 'Xbox Series X', 'XSX'],
+      'Xbox (original)': ['OG Xbox', 'original Xbox'], Xbox: ['Xbox', 'Game Pass'], Switch: ['Switch'], 'Switch 2': ['Switch 2'], Steam: ['Steam', 'Steam Deck'], PC: ['PC'],
+    };
+    for (const [label, names] of Object.entries(NICK)) {
+      for (const n of names) {
+        const r = readPlayText(`on ${n} in 2005, 10 hours`, { today: '2026-12-09', platforms: P, eras: [] });
+        assert.equal(r.plays[0]?.on?.label, label, `"on ${n}"`);
+        assert.deepEqual(r.unused, [], `"on ${n}": every word used`);
+      }
+    }
+  });
+});
