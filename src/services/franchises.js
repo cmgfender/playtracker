@@ -142,6 +142,7 @@ export function gameFranchise(db, gameId, { now = Date.now() } = {}) {
     if (i < 0) continue;
     const near = (it) => (it ? { title: it.title, year: it.year, game_id: it.game?.id ?? it.via?.game_id ?? null, state: it.state } : null);
     const it = r.items[i];
+    const mine = (o) => { const x = r.items.find((y) => y.key === o.key); return { ...o, game_id: x?.game?.id ?? null, state: x?.state ?? 'missing', via: x?.via && x.via.game_id !== gameId ? x.via : null }; };
     const mains = r.items.filter((x) => x.kind === 'main');
     const pos = mains.indexOf(it);
     // either side: of a main game (or a part of a remake), the main games around it - Halo 5 before
@@ -154,7 +155,9 @@ export function gameFranchise(db, gameId, { now = Date.now() } = {}) {
     const era = it.era != null ? r.eras[it.era] : null;
     return { id: r.id, name: r.name, curated: r.curated, kind: it.kind, year: it.year, title: it.title, addon, position: pos >= 0 ? pos + 1 : null, of: mains.length, index: i + 1, count: r.items.length,
       prev: near(around[0]), next: near(around[1]), mainline: r.mainline, era: era ? { name: era.name, note: era.note, from: era.from, to: era.to, index: era.index } : null, eras: r.eras.length,
-      version_of: it.kind !== 'collection' ? it.of || [] : [], holds: it.kind === 'collection' ? it.of : [], versions: it.versions || [], via: it.via || null, note: it.note || null,
+      // what it is a version of, what it holds: with your copy of each, or the version you have it through
+      version_of: it.kind !== 'collection' ? (it.of || []).map(mine) : [], holds: it.kind === 'collection' ? (it.of || []).map(mine) : [], versions: it.versions || [], via: it.via || null, note: it.note || null,
+      ...(it.partial ? { partial: true } : {}),
       // the releases this one game holds (an original and its remake, kept together), each with its own entries, time and state
       parts: partsIn(r, gameId) };
   }

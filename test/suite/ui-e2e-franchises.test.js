@@ -63,7 +63,7 @@ describe('Vestigo web UI: legends and series', UI, () => {
         // a remaster says what it is a version of; the original lists its versions
         const row = (t) => rows.filter({ has: page.locator('.ttl', { hasText: new RegExp(`^${t}$`) }) });
         assert.match(await row('Halo: Combat Evolved Anniversary').innerText(), /Remaster of Halo: Combat Evolved \(2001\)/);
-        assert.match(await row('Halo 2').innerText(), /Also as Halo 2: Anniversary \(2014\)/);
+        assert.match(await row('Halo 2').innerText(), /Remastered as Halo 2: Anniversary \(2014\)/);
         await page.locator('[data-order="story"]').click();
         assert.equal((await rows.first().locator('.ttl').innerText()).trim(), 'Halo Wars');
         const o = await overflow(page, viewport.width);
@@ -144,7 +144,7 @@ describe('Vestigo web UI: legends and series', UI, () => {
       await h.page.goto(`${S.origin}/game/${id.h5}`);
       await waitView(h.page);
       const c = h.page.locator('#g-franchise');
-      assert.match(await c.innerText(), /7th of 8 main games, released 2015/);
+      assert.match(await c.innerText(), /The 7th of its 8 main games, released 2015/);
       assert.match(await c.innerText(), /343 Industries era \(2011–2021\)/);
       assert.match(await c.innerText(), /Halo 4[\s\S]*Halo Infinite/);
       assert.equal(await c.locator('a[href="/legend/series/halo"]').count(), 1);

@@ -1006,7 +1006,7 @@ export function registerRoutes(r, app) {
     tag: 'stats',
     query: { q: 'name contains', limit: 'max 2000 (default 500)' },
     returns: '{ total, curated, items: [{ id, name, curated, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
-      + 'mainline: { total, owned, played, finished } | null (curated only; owned and played in any version: a remake, a remaster, a collection), '
+      + 'mainline: { total, owned, played, in_played, played_in, finished } | null (curated only; owned in any version, played as itself, a remake or a remaster; in_played: main games only in a collection you played, whose titles are played_in), '
       + 'next: { title, year, kind, game_id, owned, via (the version or collection you have it in), play_as: { title, year, kind } | null (a version of it you could play, when you have none), earlier (none after your latest: the closest before it) } | null, '
       + 'covers: [url], era_count, your_era: { index, name, from, to } | null (the era you played most) }] }',
   });
@@ -1017,11 +1017,11 @@ export function registerRoutes(r, app) {
   }, {
     summary: 'A franchise by id or name: its games in release order (curated: every entry, with yours matched), its eras, the versions of each game, totals, what to play next, the order you played it in and, for some, the story order',
     tag: 'stats',
-    returns: '(as in GET /franchises) plus eras: [{ index, name, note, from, to, main: { total, owned, played, finished }, games, minutes, first_day, last_day }], '
+    returns: '(as in GET /franchises) plus eras: [{ index, name, note, from, to, main: { total, owned, played, in_played (in a collection you played, not counted as played), finished }, other_kinds (kinds of the non-main games you played in it), games, minutes, first_day, last_day }], '
       + 'items: [{ key, year, title, kind: main|spinoff|remake|remaster|rerelease|collection|hub (a launcher holding several games)|other, curated, era (index) | null, '
       + 'game: { id, title, cover_url, minutes, status, state, platforms, first_day, last_day, complete } | null, others (more copies), '
       + 'of: [{ key, title, year }] (what a version is a version of; what a collection holds), partial (a remake of part of it), versions: [{ key, title, year, kind, state, game_id }] (its remakes, remasters, re-releases and the collections holding it), '
-      + 'via: { game_id, title, kind, year, key } | null (the version it stands through), addons: [{ id, title, minutes, kind: test|bonus }] (betas and bonus content of it), note (of an app), '
+      + 'via: { game_id, title, kind, year, key, played (a collection you played) } | null (the version it stands through), addons: [{ id, title, minutes, kind: test|bonus }] (betas and bonus content of it), note (of an app), '
       + 'state: finished|playing|played|dropped|owned|missing }] (release order), '
       + 'your_order: { games: [{ id, title, first_day, year }], in_release_order, pairs }, story: [item keys] | null (the order of the story, where it differs)',
   });

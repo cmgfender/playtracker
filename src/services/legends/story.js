@@ -22,6 +22,9 @@ export function hrs(min) {
 const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 const G = (x) => ({ g: x.id, t: x.title });
+const VERSION_WORD = { remake: 'remake', remaster: 'remaster', rerelease: 're-release' };
+/** ", the 2023 remake" after a game that is a version of an earlier one (its title alone reads as the original). */
+const versionNote = (it) => (it && VERSION_WORD[it.kind] ? `, the ${it.year ? `${it.year} ` : ''}${VERSION_WORD[it.kind]}` : '');
 const B = (text) => ({ b: text });
 /** A date as exact as it is known: estimated play by the month, with "around". */
 const when = (k, estimated) => (estimated ? ['around ', { d: k, p: 'month' }] : ['on ', { d: k, p: 'day' }]);
@@ -176,7 +179,7 @@ export function tell(L) {
       began && s.curated ? `The series began in ${began}. ` : '',
       !firstPlay ? (total > 0 ? 'None of your time with it has a date yet.' : 'You have not played any of it yet.')
         : item?.curated && s.items.filter((it) => it.kind === 'main')[0]?.key === item.key ? ['You were there from the first game: ', first, '.']
-          : ['You arrived ', when(firstPlay.first, firstPlay.firstEstimated), ' with ', G(firstPlay.game), late >= 2 && s?.curated ? `, ${late} years in` : '', '.']);
+          : ['You arrived ', when(firstPlay.first, firstPlay.firstEstimated), ' with ', G(firstPlay.game), versionNote(item), late >= 2 && s?.curated ? `, ${late} years in` : '', '.']);
   } else if (L.kind === 'generation') {
     const g = L.gen;
     chapter('began', 'Where it began',
@@ -235,7 +238,8 @@ export function tell(L) {
     const m = L.series.mainline;
     const era = L.series.your_era;
     const eraStats = era && L.series.eras?.[era.index];
-    chapter('place', 'Where you stand', `You have played ${m.played} of its ${count(m.total, 'main game')}, in one version or another`, m.finished ? `, and finished ${m.finished}.` : '.',
+    chapter('place', 'Where you stand', `You have played ${m.played} of its ${count(m.total, 'main game')}, counting remakes and remasters`, m.finished ? `, and finished ${m.finished}` : '',
+      m.in_played ? [`. ${m.in_played} more are in `, m.played_in?.length === 1 ? B(m.played_in[0]) : 'collections', ', which you played (it does not say which of them).'] : '.',
       eraStats && L.series.eras.length > 1 ? [' The era you know best: ', B(era.name), ` (${hrs(eraStats.minutes)}).`] : '',
       L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : ' There is nothing in it left for you to start.');
   }

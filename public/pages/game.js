@@ -5,7 +5,7 @@ import {
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
 import { arrow, seriesLabel, seriesName, kpi, sessionItem, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
-import { whenDialog, conflictList, sureWord } from './when.js';
+import { whenDialog, conflictList, sureWord, addGameModal } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
 
@@ -406,6 +406,11 @@ export async function game(view, id, stale) {
     const st = $('#g-notes-st'); if (st) st.textContent = ok ? 'Saved' : 'Not saved';
   }, 600); });
   $('#g-log').addEventListener('click', () => addPlaySheet(g));
+  // the original of a remake, played back then: a game of its own, added with its year
+  $('#g-release')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-add-original]');
+    if (b) addGameModal({ title: b.dataset.addOriginal, note: `Add the original as its own game, with the hours you played it and when. This page stays the ${b.dataset.version}.` }).catch(fail);
+  });
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
   const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
   $('#g-more').addEventListener('click', (e) => popover(e.currentTarget, {
@@ -502,15 +507,33 @@ const entryName = (e) => (isAssumed(e) ? `Assumed hours · ${plat(e.platform).la
 const RELEASE = { main: 'The original', remake: 'The remake', remaster: 'The remaster', rerelease: 'A re-release', collection: 'A collection', spinoff: 'A spin-off' };
 const TYPICAL = { complete: 'to complete it', extra: 'with extras', main: 'for the main story' };
 
-/** Under the title: which release this game is (a remake of what, the original of what you also own, two releases in one). */
+/** Under the title: which release this game is (a remake of what, what a collection holds, the original of what came later), in plain words. */
+const MADE = { remake: 'remade', remaster: 'remastered', rerelease: 're-released' };
+const KIND_WORD = { remake: 'remake', remaster: 'remaster', rerelease: 're-release', collection: 'collection', spinoff: 'spin-off' };
 function releaseLine(fr) {
   if (!fr) return '';
-  const yr = (x) => (x.year ? ` (${x.year})` : '');
+  const yr = (x) => (x.year && !String(x.title).endsWith(`(${x.year})`) ? ` (${x.year})` : '');
   const link = (x) => (x.game_id ? `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>${yr(x)}` : `${esc(x.title)}${yr(x)}`);
+  const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
   if (fr.parts?.length > 1) return `Two releases in one game: ${fr.parts.map((x) => `${(RELEASE[x.kind] || 'A version').toLowerCase()}${yr(x)}`).join(' and ')}. Each keeps its own time below.`;
-  if (fr.version_of?.length) return `${RELEASE[fr.kind] || 'A version'}${fr.year ? `, ${fr.year},` : ''} of ${fr.version_of.map(link).join(' and ')}`;
-  const also = (fr.versions || []).filter((v) => v.kind !== 'collection' && v.game_id);
-  if (also.length) return `The original${fr.year ? `, ${fr.year}` : ''}. Also yours as ${also.map(link).join(', ')}`;
+  const when = fr.year ? `${fr.year} ` : '';
+  if (fr.version_of?.length) {
+    const o = fr.version_of[0];
+    // the original, when it is not yours: say so, and offer to add it if you played it back then
+    const add = fr.version_of.length === 1 && !o.game_id && !o.via
+      ? `<button type="button" class="link rel-add" data-add-original="${esc(`${o.title}${yr(o)}`)}" data-version="${esc(`${when}${KIND_WORD[fr.kind] || 'version'}`)}">${icon('plus', 'ic-inline')}Played the original too? Add it</button>` : '';
+    const what = `${when}${KIND_WORD[fr.kind] || 'version'}${fr.partial ? ' of part of' : ' of'} ${list(fr.version_of.map(link))}`;
+    return `${what[0].toUpperCase()}${what.slice(1)}${fr.partial ? ': a game of its own, not counted as playing the original' : ''}.${add}`;
+  }
+  // (what it holds is listed in the series card below: here only how much)
+  if (fr.holds?.length) return `A ${when}collection of ${plural(fr.holds.length, 'game')} in the series.`;
+  // an original: the versions of it you have, else the ones that came out since
+  const vs = (fr.versions || []).filter((v) => v.kind !== 'collection');
+  const yours = vs.filter((v) => v.game_id);
+  const bare = (t) => String(t).replace(/\s*\((?:19|20)\d{2}\)$/, '');
+  const named = (v) => { const w = `the ${v.year ? `${v.year} ` : ''}${KIND_WORD[v.kind] || 'version'}`; return bare(v.title) === bare(fr.title) ? `<a class="link" href="/game/${v.game_id}" data-link>${w}</a>` : `${w}, ${link(v)}`; };
+  if (yours.length) return `The ${when}original. You also have ${list(yours.map(named))}.`;
+  if (vs.length && fr.kind === 'main') return `The ${when}original. Since ${list(vs.slice(0, 3).map((v) => `${MADE[v.kind] || 're-released'}${v.year ? ` in ${v.year}` : ''}`))}.`;
   return '';
 }
 
