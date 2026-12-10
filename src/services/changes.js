@@ -29,6 +29,20 @@ const TABLES = [
   { name: 'snapshots', pk: ['id'], by: 'entries', col: 'entry_id', deep: true },
 ];
 const ORDER = TABLES.map((t) => t.name);
+// What makes a row the same row, not only the same id: SQLite hands the id of a deleted row with the
+// highest id to the next row made, so a row a fix made (or removed) can be gone and its id now
+// another row's (a game a sync added, a session of another game). An undo never touches that row.
+const IDENTITY = {
+  games: ['created_at'],
+  entries: ['account_id', 'ext_id', 'first_seen_at'],
+  sessions: ['source', 'created_at'],
+  achievements: ['ach_id'],
+  snapshots: ['taken_at'],
+};
+// totals that add up: what a fix moved is taken back as a difference when something changed them
+// since (a sync added play, a later fix logged a session), so the later change is kept and the
+// fix's own minutes still go
+const ADDITIVE = { entries: new Set(['playtime_min', 'baseline_min']) };
 const KEEP = 200; // fixes kept (the newest), and none older than
 const KEEP_DAYS = 120;
 
@@ -287,6 +301,23 @@ export function undoChange(db, id, { settings = null } = {}) {
       a: new Map(data[t.name].after.filter((r) => !derived(t, r)).map((r) => [keyOf(t, r), r])),
     }]));
     const cur = (t, row) => db.prepare(`SELECT * FROM ${t.name} WHERE ${t.pk.map((k) => `"${k}" = ?`).join(' AND ')}`).get(...t.pk.map((k) => row[k]));
+    // the games the fix knew, as they were then: a game now under one of their ids that was made
+    // later is another game, and nothing filed under its id is the fix's
+    const knownGame = new Map();
+    for (const r of [...(data.games?.before || []), ...(data.games?.after || [])]) knownGame.set(r.id, r.created_at);
+    const otherGame = (gid) => {
+      const g = db.prepare('SELECT created_at FROM games WHERE id = ?').get(gid);
+      if (!g) return false;
+      return knownGame.has(gid) ? knownGame.get(gid) !== g.created_at : g.created_at > c.at;
+    };
+    /** The row now under `row`'s key is the very row the fix saw (not another that took its id). */
+    const sameThing = (t, row, now) => {
+      if (!now) return false;
+      for (const col of IDENTITY[t.name] || []) if ((now[col] ?? null) !== (row[col] ?? null)) return false;
+      if (t.by === 'games' && t.name !== 'games' && otherGame(row.game_id)) return false;
+      return true;
+    };
+    const touchedGames = new Set(gameIds);
     // the copies whose history is dated again at the end: every copy the fix touched
     const redate = new Set();
     for (const r of [...(data.entries?.before || []), ...(data.entries?.after || [])]) redate.add(r.id);
@@ -311,6 +342,7 @@ export function undoChange(db, id, { settings = null } = {}) {
           continue;
         }
         try { db.prepare(`INSERT INTO ${t.name}(${cols.map((x) => `"${x}"`).join(',')}) VALUES (${inList(cols.length)})`).run(...rowArgs(cols, row)); } catch { kept++; }
+        touchedGames.add(t.name === 'games' ? row.id : row.game_id);
       }
     }
     // 2. what it changed goes back, column by column, where nothing has changed it since
@@ -322,7 +354,8 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (!made) continue;
         const now = cur(t, was);
         if (!now) { kept++; continue; }
-        if (isBlocked(t, was)) { kept++; continue; }
+        if (isBlocked(t, was) || !sameThing(t, was, now)) { kept++; continue; }
+        touchedGames.add(t.name === 'games' ? now.id : now.game_id);
         const sets = []; const args = [];
         for (const col of cols) {
           if (t.pk.includes(col) || sameCol(t, col, was[col], made[col])) continue;
@@ -340,7 +373,22 @@ export function undoChange(db, id, { settings = null } = {}) {
             if (changed) { sets.push('"hist" = ?'); args.push(JSON.stringify(N)); }
             continue;
           }
-          if (now[col] === made[col]) { sets.push(`"${col}" = ?`); args.push(was[col] ?? null); } else kept++;
+          // (a copy or session goes back only to a game or copy that is still here)
+          const parent = col === 'game_id' ? 'games' : col === 'entry_id' && t.name !== 'entries' ? 'entries' : null;
+          if (parent && now[col] === made[col] && was[col] != null && !db.prepare(`SELECT 1 FROM ${parent} WHERE id = ?`).get(was[col])) { kept++; continue; }
+          if (now[col] === made[col]) { sets.push(`"${col}" = ?`); args.push(was[col] ?? null); }
+          else if (ADDITIVE[t.name]?.has(col) && Number.isFinite(now[col]) && Number.isFinite(was[col]) && Number.isFinite(made[col])) {
+            sets.push(`"${col}" = ?`); args.push(Math.max(0, now[col] + was[col] - made[col]));
+          } else kept++;
+        }
+        // (history never above the total it is part of)
+        if (t.name === 'entries' && sets.length) {
+          const val = (col) => { const i = sets.indexOf(`"${col}" = ?`); return i >= 0 ? args[i] : now[col]; };
+          const total = val('playtime_min'); const hist = val('baseline_min');
+          if (Number.isFinite(total) && Number.isFinite(hist) && hist > total) {
+            const i = sets.indexOf('"baseline_min" = ?');
+            if (i >= 0) args[i] = total; else { sets.push('"baseline_min" = ?'); args.push(total); }
+          }
         }
         if (sets.length) db.prepare(`UPDATE ${t.name} SET ${sets.join(', ')} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...args, ...t.pk.map((x) => was[x]));
       }
@@ -349,11 +397,34 @@ export function undoChange(db, id, { settings = null } = {}) {
     for (const t of [...tables].reverse()) {
       const { b, a } = maps.get(t.name);
       for (const [k, row] of a) {
-        if (b.has(k) || !cur(t, row)) continue;
+        if (b.has(k)) continue;
+        const now = cur(t, row);
+        if (!now) continue;
+        if (!sameThing(t, row, now)) { kept++; continue; }
         if (t.name === 'games' && db.prepare('SELECT 1 FROM entries WHERE game_id = ?').get(row.id)) { kept++; continue; }
+        touchedGames.add(t.name === 'games' ? now.id : now.game_id);
         db.prepare(`DELETE FROM ${t.name} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...t.pk.map((x) => row[x]));
       }
     }
+    // every copy it touched adds up again: its total is its sessions and its history. A removed
+    // session that could not come back (its id is another row's now) takes its minutes with it,
+    // a session the copy holds counts. (A synced copy keeps the platform's total: minutes it says
+    // were played that no session holds any more are history.)
+    const sums = db.prepare("SELECT e.account_id, e.playtime_min, e.baseline_min, COALESCE((SELECT SUM(minutes) FROM sessions s WHERE s.entry_id = e.id AND s.source != 'inferred'), 0) m FROM entries e WHERE e.id = ?");
+    const settle = new Set(redate);
+    for (const gid of touchedGames) if (gid != null) for (const r of db.prepare('SELECT id FROM entries WHERE game_id = ?').all(gid)) settle.add(r.id);
+    for (const id of settle) {
+      const e = id != null && sums.get(id);
+      if (!e) continue;
+      const gap = (e.playtime_min || 0) - (e.m + (e.baseline_min || 0));
+      if (!gap) continue;
+      if (gap < 0) db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(gap, id);
+      else if (e.account_id != null) db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?').run(gap, id);
+      else db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(gap, id);
+    }
+    // a game the undo left with no copy at all (its copy was moved or deleted since) is gone too:
+    // a game is its copies
+    for (const gid of touchedGames) if (gid != null) db.prepare('DELETE FROM games WHERE id = ? AND NOT EXISTS (SELECT 1 FROM entries WHERE game_id = ?)').run(gid, gid);
     // 4. the history of every copy it touched is dated again from what is set now
     // (a copy with no history and no dated rows has nothing to date)
     const still = [...redate].filter((e) => e != null && db.prepare("SELECT 1 FROM entries WHERE id = ? AND (baseline_min > 0 OR EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id AND source = 'inferred'))").get(e));

@@ -155,6 +155,10 @@ export function validateSettings(patch) {
   if (badInt('schedule_monthday', 1, 28)) errors.push('schedule_monthday must be 1..28');
   if (badInt('week_starts_on', 0, 6)) errors.push('week_starts_on must be 0..6 (0 = Sunday)');
   for (const k of ['min_session_minutes', 'max_overage_minutes']) if (k in out && out[k] < 0) errors.push(`${k} cannot be negative`);
+  // play shorter than this is noise, so two hours at most (the settings page's limit): more would leave real play uncounted
+  // (a delta below it waits for more, forever when it is a day's worth)
+  if ('min_session_minutes' in out && out.min_session_minutes > 120) errors.push('min_session_minutes must be 0..120');
+  if ('max_overage_minutes' in out && out.max_overage_minutes > 1440) errors.push('max_overage_minutes must be 0..1440');
   // per-day caps for dated history: a day has 1440 minutes, and 0 or less would leave no room at all
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
   if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');

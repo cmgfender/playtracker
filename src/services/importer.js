@@ -198,7 +198,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (!g) return false;
     const said = str(row.status).toLowerCase();
     // (an imported "Playing" counts only with recent play; your own export is restored as it was)
-    const status = ownExport ? said : importedStatus(db, gameId, said, { now, lastPlayed: toTime(row.last_played || row.last_played_at) });
+    const status = ownExport ? said : importedStatus(db, gameId, said, { now, lastPlayed: toTime(row.last_played || row.last_played_at, { span: 'end' }) });
     const rating = row.rating !== undefined && row.rating !== '' && Number.isFinite(Number(row.rating)) && Number(row.rating) > 0 ? Math.min(10, Math.max(0, Number(row.rating))) : null;
     const notes = str(row.notes).trim();
     const next = {
@@ -231,7 +231,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
   // dates as evidence lie after 1970 and never in the future: a date-only "today" is noon, which can
   // still be ahead
-  const past = (v) => { const t = toTime(v); return t > 0 && t <= now + DAY ? Math.min(t, now) : undefined; };
+  const past = (v, span = 'start') => { const t = toTime(v, { span }); return t > 0 && t <= now + DAY ? Math.min(t, now) : undefined; };
   const evidenceOf = (row) => ({
     first_played_at: past(row.first_played || row.first_played_at || row.started),
     date_added: past(row.date_added || row.added || row.purchased || row.acquired || row.date_acquired),
@@ -246,7 +246,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const x = row.history && typeof row.history === 'object' && !Array.isArray(row.history) ? row.history : {};
     const mode = str(x.mode ?? row.history_mode).toLowerCase();
     const start = past(x.start ?? row.history_start);
-    const end = past(x.end ?? row.history_end);
+    const end = past(x.end ?? row.history_end, 'end');
     if (mode !== 'undated' && !start && !end) return false;
     if (start && end && end < start) return false;
     const e = st.getEntry.get(entryId);
@@ -285,7 +285,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const acc = `${str(row.account).trim().toLowerCase()}${copy ? ` (copy ${copy})` : ''}`.trim();
       const reported = minutesOf(row);
       // never in the future (a date-only "today" is noon; a later date is no evidence)
-      const lp = toTime(row.last_played || row.last_played_at);
+      const lp = toTime(row.last_played || row.last_played_at, { span: 'end' });
       const lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;
       const sessions = Array.isArray(row.sessions) ? row.sessions.filter((x) => x && typeof x === 'object') : [];
       res.games++;
@@ -293,9 +293,14 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // a playthrough you typed (Vestigo's own export): a copy of its own again, once
       if (row.kind === 'playthrough') {
         let p;
+        const said = { platform: row.played_on || row.platform, first_played_at: row.history?.start, last_played_at: row.history?.end, coarse: row.history?.coarse === true, minutes: Math.round(reported || 0) };
         try {
-          p = readPlaythrough(db, null, { platform: row.played_on || row.platform, first_played_at: row.history?.start, last_played_at: row.history?.end, coarse: row.history?.coarse === true, minutes: Math.round(reported || 0) }, { now });
-        } catch { res.skipped++; res.games--; continue; }
+          p = readPlaythrough(db, null, said, { now });
+        } catch {
+          // dates a playthrough cannot have (set in the future, or backwards, after it was added):
+          // its hours still came back from the export, undated - a restore never loses play
+          try { p = readPlaythrough(db, null, { ...said, first_played_at: null, last_played_at: null, coarse: false }, { now }); } catch { res.skipped++; res.games--; continue; }
+        }
         const gid = findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null }, { autoMerge: settings?.auto_merge_titles !== false, now });
         const had = db.prepare("SELECT id FROM entries WHERE game_id = ? AND account_id IS NULL AND ext_id LIKE 'playthrough:%' AND platform = ? AND playtime_min = ? AND COALESCE(first_played_at, 0) = ?")
           .get(gid, p.platform, p.minutes, p.start || 0);

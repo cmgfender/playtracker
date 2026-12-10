@@ -21,16 +21,49 @@ export const toInt = (v, def = null) => {
 };
 
 const MAX_TIME = 8.64e15; // the largest time a Date can hold
+const EARLIEST = Date.UTC(1971, 0, 1); // a number of seconds or ms before this is a count, not a time
 
-/** Accepts epoch ms/seconds, ISO strings or YYYY-MM-DD and returns epoch ms (or null). */
-export function toTime(v) {
+/**
+ * A year ("2009") or a month ("2009-03") said instead of a date: the time it stands for. `span`
+ * picks where in it: 'start', 'end' (never past now) or 'mid' (the default).
+ */
+function spanTime(y, m, span) {
+  const from = m ? new Date(y, m - 1, 1, 12) : new Date(y, 0, 1, 12);
+  const to = m ? new Date(y, m, 0, 20) : new Date(y, 11, 31, 20);
+  const t = span === 'start' ? from.getTime() : span === 'end' ? to.getTime() : (m ? new Date(y, m - 1, 15, 12) : new Date(y, 6, 1, 12)).getTime();
+  // (this year, or this month: it ends now at the latest)
+  return from.getTime() <= Date.now() ? Math.min(t, Math.max(from.getTime(), Date.now())) : t;
+}
+
+/**
+ * Accepts epoch ms/seconds, ISO strings, YYYY-MM-DD, a year (YYYY) or a month (YYYY-MM) and returns
+ * epoch ms (or null). Text that only looks like a number ("1.5", " 60 ") or names a day that does not
+ * exist (2025-02-30) is no time: the browser's lenient parser would make it 2001, 1960 or March 2.
+ * opts.span: where in a year or a month the time falls ('start' | 'end' | 'mid').
+ */
+export function toTime(v, { span = 'mid' } = {}) {
   if (v === undefined || v === null || v === '') return null;
-  if (typeof v === 'number' || /^\d+$/.test(String(v))) {
-    const n = Number(v);
+  if (typeof v === 'boolean' || typeof v === 'object') return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (typeof v === 'number' || /^\d+$/.test(s)) {
+    const n = Number(s);
+    // a bare year in a spreadsheet column ("Last played: 2009"), never 2009 seconds after 1970
+    if (Number.isInteger(n) && n >= 1950 && n <= 2999) return spanTime(n, 0, span);
     const t = n < 1e11 ? n * 1000 : n;
+    // (a small count - "60", "12" - is no time either: seconds after 1970 nobody played in)
+    if (t > 0 && t < EARLIEST) return null;
     return Math.abs(t) <= MAX_TIME ? t : null;
   }
-  const s = String(v);
-  const t = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T12:00:00`).getTime() : Date.parse(s);
+  const ym = /^(\d{4})-(\d{2})$/.exec(s);
+  if (ym) return Number(ym[2]) >= 1 && Number(ym[2]) <= 12 ? spanTime(Number(ym[1]), Number(ym[2]), span) : null;
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (ymd) {
+    // a day that exists: February 30 is no day (it would roll over to March 2)
+    const [y, m, d] = [Number(ymd[1]), Number(ymd[2]), Number(ymd[3])];
+    if (m < 1 || m > 12 || d < 1 || d > new Date(y, m, 0).getDate()) return null;
+    if (s.length === 10) return new Date(`${s}T12:00:00`).getTime();
+  } else if (!/\d{4}/.test(s) && !/\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(s)) return null; // no year in it: not a date
+  const t = Date.parse(s);
   return Number.isFinite(t) ? t : null;
 }

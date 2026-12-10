@@ -1,7 +1,8 @@
 // Random operations against the whole app, with everything that must stay true checked after each:
 // reports from a platform (more time, less time, a new title, a game gone), sessions logged, edited,
 // converted and deleted, games merged, entries moved, split and excluded, history dated by hand and
-// reset, settings switched, the clock moving on. Each seed is one library's life; a failure names the
+// reset, settings switched, the clock moving on, fixes undone (the newest and old ones), playthroughs
+// typed and questions answered (Same play?, Which days?, Still playing?). Each seed is one library's life; a failure names the
 // seed and the step, so it can be replayed (FUZZ_SEED=7 FUZZ_STEPS=400 node --test test/fuzz-ops.test.js).
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -174,6 +175,56 @@ for (const seed of SEEDS) {
           const res = await call('POST', `/import${dry ? '?dry_run=true' : ''}`, r() < 0.5 ? { games: rows } : rows);
           return `import${dry ? ' (dry run)' : ''} ${JSON.stringify(rows).slice(0, 400)} -> ${res.status}`;
         },
+        // (the scan of Dec 2026: Undo, and the questions you answer, were never part of a life before)
+        async playthrough() {
+          const g = pick(q('SELECT id FROM games'));
+          if (!g) return 'skip';
+          const body = pick([{ platform: pick(['PS2', 'Nintendo 64', 'PC', 'Xbox 360', 'Switch']), year: int(1998, 2024), minutes: int(0, 3000), separate: r() < 0.7 },
+            { platform: 'PS2', first_played_at: clock.now - int(400, 4000) * DAY, last_played_at: clock.now - int(10, 399) * DAY, minutes: int(1, 900), separate: true },
+            { plays: [{ platform: 'PC', year: int(2000, 2010), minutes: int(10, 500) }, { platform: 'PC', year: int(2011, 2020) }], separate: true }]);
+          const res = await call('POST', `/games/${g.id}/playthroughs`, body);
+          return `playthrough game ${g.id} ${JSON.stringify(body)} -> ${res.status} ${JSON.stringify(res.body).slice(0, 120)}`;
+        },
+        async samePlay() {
+          const items = (await call('GET', '/same-play')).body.items || [];
+          const it = pick(items);
+          if (!it) return 'skip';
+          const body = it.playthrough_id != null ? { playthrough_id: it.playthrough_id, entry_id: it.entry_id, same: r() < 0.5 } : { entry_id: it.entry_id, answer: pick(['most', 'account', 'separate']) };
+          const res = await call('POST', '/same-play', body);
+          return `same-play ${JSON.stringify(body)} -> ${res.status} ${JSON.stringify(res.body).slice(0, 120)}`;
+        },
+        async whichDays() {
+          const items = (await call('GET', '/which-days')).body.items || [];
+          const it = pick(items);
+          if (!it) return 'skip';
+          let body = { key: it.key, answer: 'keep' };
+          if (r() < 0.6 && it.days?.length) {
+            const days = {}; let left = it.minutes;
+            it.days.forEach((d, i) => { const k = d.day || d; const m = i === it.days.length - 1 ? left : Math.min(left, int(0, left)); days[k] = m; left -= m; });
+            body = { key: it.key, days };
+          }
+          const res = await call('POST', '/which-days', body);
+          return `which-days ${JSON.stringify(body).slice(0, 200)} -> ${res.status} ${JSON.stringify(res.body).slice(0, 120)}`;
+        },
+        async stillPlaying() {
+          const items = (await call('GET', '/still-playing')).body.items || [];
+          const it = pick(items);
+          if (!it) return 'skip';
+          const res = await call('POST', '/still-playing', { game_id: it.game_id ?? it.id, answer: pick(['playing', 'paused', 'beaten', 'dropped']) });
+          return `still-playing -> ${res.status}`;
+        },
+        async undo() {
+          const c = pick(q('SELECT id FROM changes WHERE undone_at IS NULL ORDER BY id DESC LIMIT 6'));
+          if (!c) return 'skip';
+          const res = await call('POST', `/changes/${c.id}/undo`, {});
+          return `undo change ${c.id} -> ${res.status} ${JSON.stringify(res.body).slice(0, 160)}`;
+        },
+        async undoOld() {
+          const c = pick(q('SELECT id FROM changes WHERE undone_at IS NULL ORDER BY id'));
+          if (!c) return 'skip';
+          const res = await call('POST', `/changes/${c.id}/undo`, {});
+          return `undo old change ${c.id} -> ${res.status} ${JSON.stringify(res.body).slice(0, 160)}`;
+        },
         // the server stopped and started again on the same database
         async restart() { await h.close(); h = await startApp({ dbFile }); return 'restart'; },
         async deleteAccount() {
@@ -191,7 +242,7 @@ for (const seed of SEEDS) {
       };
       const weighted = ['report', 'report', 'report', 'report', 'session', 'session', 'session', 'wait', 'wait', 'wait', 'add', 'editSession', 'editSession', 'deleteSession', 'bulk', 'merge', 'move', 'split', 'exclude', 'playtime',
         'history', 'history', 'game', 'game', 'deleteGame', 'settings', 'reinfer', 'era', 'account',
-        'presence', 'presence', 'presence', 'importRows', 'importRows', 'restart', 'longWait', 'deleteAccount', 'parallel', 'parallel'];
+        'presence', 'presence', 'presence', 'importRows', 'importRows', 'restart', 'longWait', 'deleteAccount', 'parallel', 'parallel', 'undo', 'undo', 'undoOld', 'playthrough', 'samePlay', 'whichDays', 'stillPlaying'];
 
       const check = async (step) => {
         const where = `seed ${seed}, step ${step}:\n${log.slice(-8).join('\n')}\n`;
