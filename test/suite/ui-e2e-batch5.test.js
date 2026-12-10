@@ -265,7 +265,8 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.equal(await secret.count(), 1);
       assert.match(await secret.locator('.ttl .blur').evaluate((e) => getComputedStyle(e).filter), /blur/);
       assert.equal(await secret.locator('.ttl .blur').getAttribute('aria-hidden'), 'true');
-      assert.equal(await secret.locator('.ttl .vh').innerText(), 'Hidden achievement');
+      // (innerText reads the rendered text, so it waits for the opened list to be laid out)
+      await waitUntil(async () => (await secret.locator('.ttl .vh').innerText()) === 'Hidden achievement', { message: 'the hidden one is named "Hidden achievement" for screen readers' });
       await secret.locator('[data-reveal]').click();
       assert.equal(await secret.locator('.ttl .blur').evaluate((e) => getComputedStyle(e).filter), 'none');
       assert.equal(await secret.locator('.ttl').innerText(), 'Secret Ending');
