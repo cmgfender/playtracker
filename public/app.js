@@ -832,8 +832,22 @@ function appChrome(name) {
   bar.classList.toggle('pushed', pushed);
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
   bar.querySelector('.top-add').hidden = !$('#view .fab');
+  watchTitle(bar, title, pushed);
   // swipe-back follows the same rule: only as far as the pages opened from this tab
   try { window.vestigoApp.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
+}
+/** As an iOS large title: the bar's small title only shows once the page's own heading has
+ *  scrolled up under the bar, so the name is never on screen twice. */
+let titleWatch = null;
+function watchTitle(bar, title, pushed) {
+  titleWatch?.disconnect(); titleWatch = null;
+  const h = pushed && $('#view h1');
+  title.classList.toggle('shown', pushed && !h);
+  if (!h || typeof IntersectionObserver !== 'function') { if (h) title.classList.add('shown'); return; }
+  const below = Math.round(bar.getBoundingClientRect().bottom);
+  titleWatch = new IntersectionObserver(([e]) => title.classList.toggle('shown', !e.isIntersecting && e.boundingClientRect.top < below),
+    { rootMargin: `-${below}px 0px 0px 0px` });
+  titleWatch.observe(h);
 }
 function goBack() {
   haptic('light');

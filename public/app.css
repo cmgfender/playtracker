@@ -83,7 +83,9 @@ html.in-app { font: -apple-system-body; }
 html.in-app :is(input, select, textarea) { font-size: max(16px, 1rem); }
 html.in-app body { touch-action: manipulation; }
 /* a page below a tab: its title and a Back chevron in the top bar, as a navigation bar has them */
-.top-title { font-weight: 700; font-size: 1.0625rem; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-title { font-weight: 700; font-size: 1.0625rem; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .2s ease; }
+.top-title.shown { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .top-title { transition: none; } }
 .top-back { margin-left: -8px; }
 html.in-app .page-back { display: none; }
 /* the floating + is a + in the top bar inside the app (it covered buttons and rows); the page keeps its usual end padding */
@@ -341,8 +343,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .cover img.ok { opacity: 1; }
 .cover .ph .ini { display: none; }
 .item .cover .ph .full, .hbar .cover .ph .full, .lib-list .cover .ph .full, .row > .cover .ph .full { display: none; }
-.item .cover .ph .ini, .hbar .cover .ph .ini, .lib-list .cover .ph .ini, .row > .cover .ph .ini { display: block; font-size: 0.8125rem; }
-.cover .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-weight: 800; font-size: 0.875rem; line-height: 1.15; color: var(--ph-ink); letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.3); }
+.item .cover .ph .ini, .hbar .cover .ph .ini, .lib-list .cover .ph .ini, .row > .cover .ph .ini { display: block; font-size: min(0.8125rem, 34cqi); }
+.cover .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-weight: 800; font-size: min(0.875rem, 15cqi); line-height: 1.15; overflow-wrap: anywhere; container-type: size; color: var(--ph-ink); letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.3); }
 :root[data-theme="light"] .cover .ph { text-shadow: none; }
 /* grid and carousel tiles name the game in their caption, so the cover shows a monogram, not the title again */
 .lib-grid .tile .cover .ph .full, .carousel .tile .cover .ph .full { display: none; }
@@ -391,7 +393,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .list.dated > .day-h { display: none; }
   .list.dated > .day-h:first-child + .item { border-top: 0; }
   .sess .cover { width: 30px; }
-  .sess .cover .ph .ini { font-size: 0.6875rem; }
+  .sess .cover .ph .ini { font-size: min(0.6875rem, 34cqi); }
   .sess .sub { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
   .sess .sub > * { flex: none; }
   .sess .sub .when, .sess .sub .note { display: none; }
@@ -733,7 +735,7 @@ select.input.sm { padding-right: 26px; }
 .sg-alt:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); }
 .sg-alt .cover { width: 34px; border-radius: 7px; }
 .sg-alt .cover .ph .full { display: none; }
-.sg-alt .cover .ph .ini { display: block; font-size: 0.75rem; }
+.sg-alt .cover .ph .ini { display: block; font-size: min(0.75rem, 34cqi); }
 .sg-alt .ttl { display: block; font-weight: 600; font-size: 0.875rem; }
 .sg-alt .sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.7812rem; color: var(--muted); line-height: 1.3; margin-top: 2px; }
 .sg-alt > svg { color: var(--muted); }
@@ -1197,7 +1199,7 @@ a.wcard:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); 
 @media (min-width: 1180px) { .wr .wrapped { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wr .wrapped > :last-child:nth-child(3n+2) { grid-column: span 2; } }
 @media (max-width: 600px) { .lib-row1 { gap: 8px; } .lib-row1 .search { min-width: 112px; } .lib-row1 #lib-sort { flex: 0 1 auto; min-width: 0; max-width: 46%; text-overflow: ellipsis; } }
 @media (max-width: 600px) { .ach-line > span:last-child { white-space: normal; } }
-@media (max-width: 600px) { .s-row1 { flex-wrap: nowrap; gap: 8px; } .s-row1 .search { min-width: 0; } .s-row1 #s-period-sel { flex: none; } }
+@media (max-width: 600px) { .s-row1 { flex-wrap: nowrap; gap: 8px; } .s-row1 .search { min-width: min(6.5rem, 55%); } .s-row1 #s-period-sel { flex: 0 1 auto; min-width: 0; max-width: 46%; text-overflow: ellipsis; } }
 .hero h1 { overflow-wrap: anywhere; } .hero .in > .grow { min-width: 0; }
 .ach-row .sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -1932,4 +1934,25 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 :root[data-theme="light"] .tc-case {
   --m-platinum: #b8cdf2; --m-platinum-lo: #6f86ad; --m-gold: #e9b949; --m-gold-lo: #9a6a0c;
   --m-silver: #c4cad4; --m-silver-lo: #7d8594; --m-bronze: #d08a52; --m-bronze-lo: #8a4a1e;
+}
+
+/* the largest text sizes (Dynamic Type on a small iPhone): rows wrap instead of running off the
+   screen or being cut by their card */
+.lg-card .row.between { flex-wrap: wrap; }
+.setting select.input { max-width: 100%; min-width: 0; }
+.page-h .row { flex-wrap: wrap; }
+.log-row summary { flex-wrap: wrap; }
+/* a row or game header that is narrow for its text (the largest Dynamic Type sizes): wrap the time
+   line under its row, and put the game's cover above its title instead of beside a sliver of text */
+.list > .sess, .hero { container-type: inline-size; }
+@container (max-width: 18em) {
+  .sess .sub, .list.dated > .sess .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
+  .sess .sub > *, .list.dated > .sess .sub > * { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  /* the time stays beside its platform dot and wraps in its own space; badges go under it */
+  .sess .sub .when-c, .list.dated > .sess .sub .when-c { flex: 1 1 0; min-width: auto; overflow-wrap: anywhere; }
+  .sess .sub .badge { flex: none; max-width: 100%; text-overflow: ellipsis; }
+}
+@container (max-width: 15em) {
+  .hero > .in { flex-wrap: wrap; }
+  .hero > .in > .grow { flex-basis: 100%; }
 }
