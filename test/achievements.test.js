@@ -509,6 +509,10 @@ describe('Steam: achievements read with history enrichment, and again after play
     // filters
     assert.deepEqual((await t.get(`/games/${game.id}/achievements?state=locked`)).items.map((i) => i.id), ['D', 'E']);
     assert.equal((await t.get(`/games/${game.id}/achievements?state=unlocked&entry_id=${list.entries[0].entry_id}`)).total, 3);
+    const two = await t.get(`/games/${game.id}/achievements?state=unlocked&limit=2`);
+    assert.equal(two.items.length, 2, 'limit keeps the first items');
+    assert.equal(two.total, 3, 'and the total still counts them all');
+    assert.deepEqual(two.items.map((i) => i.id), (await t.get(`/games/${game.id}/achievements?state=unlocked`)).items.slice(0, 2).map((i) => i.id));
     assert.equal((await t.call('GET', `/games/${game.id}/achievements?state=maybe`)).status, 400);
     assert.equal((await t.call('GET', '/games/999999/achievements')).status, 404);
     assert.equal((await t.call('GET', `/games/${game.id}/achievements?entry_id=999999`)).status, 404);
@@ -1694,9 +1698,10 @@ describe('GET /stats/achievements', () => {
     const ach = doc.paths['/api/v1/games/{id}/achievements']?.get;
     assert.ok(ach, 'GET /games/{id}/achievements');
     assert.match(ach.responses[200].description, /session_kind/);
-    assert.deepEqual(ach.parameters.map((p) => p.name).sort(), ['entry_id', 'id', 'state']);
+    assert.deepEqual(ach.parameters.map((p) => p.name).sort(), ['entry_id', 'id', 'limit', 'state']);
     assert.match(doc.paths['/api/v1/stats/achievements'].get.responses[200].description, /completion/);
     assert.match(doc.paths['/api/v1/games/{id}'].get.responses[200].description, /completed_at/);
+    assert.deepEqual(doc.paths['/api/v1/games/{id}'].get.parameters.map((p) => p.name).sort(), ['id', 'sessions']);
     for (const p of ['/api/v1/sessions', '/api/v1/sessions/{id}']) assert.match(doc.paths[p].get.responses[200].description, /achievements: \{ count, items/);
     assert.match(doc.paths['/api/v1/system'].get.responses[200].description, /pending/);
     assert.match(doc.paths['/api/v1/export'].get.responses[200].description, /achievements/);
