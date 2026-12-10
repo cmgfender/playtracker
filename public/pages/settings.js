@@ -545,6 +545,15 @@ export async function settings(view, stale) {
       el.querySelector('#pair-code').focus();
     },
   }));
+  // /settings?pair=KXMRTA: the QR code on the TV's pairing screen, scanned with a phone. Pair a TV
+  // opens with the code filled in, one tap to go
+  const pairCode = new URLSearchParams(location.search).get('pair');
+  if (pairCode && $('#tok-pair')) {
+    history.replaceState({}, '', '/settings');
+    $('#tok-pair').click();
+    const input = document.querySelector('#pair-code');
+    if (input) { input.value = pairCode.replace(/[^A-Za-z0-9-]/g, '').slice(0, 9).toUpperCase(); document.querySelector('#pair-go')?.focus(); }
+  }
   view.querySelector('[data-app-settings]')?.addEventListener('click', () => window.vestigoApp?.openSettings?.());
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-revoke]');
