@@ -12,8 +12,7 @@ export async function historyPage(view, stale) {
   const steam = (accts.items || accts).filter((a) => a.platform === 'steam');
   const m = rev.meter;
   const all = Object.values(m).reduce((a, x) => a + x, 0) || 1;
-  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', 'var(--warn)', 'Some clues'], ['low', 'var(--bad)', 'Rough guess'], ['undated', 'var(--line)', 'On no date']];
-  const sure = Math.round(((m.high + m.manual + m.medium * 0.5) / all) * 100);
+  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', 'color-mix(in srgb, var(--good) 45%, var(--panel))', 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'On no date']];
   // years from the oldest evidence (release, first unlock, first played...) to tracking start;
   // with none, 25 years back (and never later than 1970: an old console's games go back that far)
   const years = (it) => {
@@ -57,7 +56,7 @@ export async function historyPage(view, stale) {
       </div></div>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Improve history</h1><p>For play from before Vestigo was watching, your platforms report how many hours, not when. Vestigo guesses the dates from clues like achievements, release dates and when you first played. The hours are real and always count; the dates only decide which days, months and years they show up in. Tell it roughly when you played the games it's least sure about, and every chart and Year in review gets more accurate. Each answer can be undone.</p></div></div>
-    <div class="card"><div class="card-h"><h2>How sure the dates are</h2><b class="nowrap">${sure}% sure</b></div>
+    <div class="card"><div class="card-h"><h2>How sure the dates are</h2><span class="small muted nowrap"><b class="hist-sure" data-sure="${m.high + m.manual + m.medium}" data-all="${all}">${fmtHours(m.high + m.manual + m.medium, 0)}h</b> of ${fmtHours(all, 0)}h dated from clues</span></div>
       <div class="meter" style="height:12px;display:flex">${seg.map(([k, c]) => (m[k] ? `<i style="width:${(m[k] / all) * 100}%;background:${c}" title="${k}"></i>` : '')).join('')}</div>
       <div class="row wrap" style="margin-top:10px;gap:14px">${seg.map(([k, c, l]) => `<span class="tiny"><span class="dot" style="background:${c}"></span> ${l} ${fmtHours(m[k], 0)}h</span>`).join('')}</div>
       <p class="tiny muted" style="margin-bottom:0">${rev.style ? `Dating uses your own play pattern, learned from ${rev.style.games} games tracked from start to finish.` : 'Once a few games have been tracked from first session to last, Vestigo learns how you spread play over a game and dates history the same way.'}</p></div>

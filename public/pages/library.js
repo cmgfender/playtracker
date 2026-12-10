@@ -128,11 +128,13 @@ export async function library(view, stale) {
     ['backlog', 'Waiting in the backlog', { status: 'backlog', sort: 'added' }, 2, () => { st.status = ['backlog']; }],
   ];
   const plain = () => !st.q && !activeCount() && st.sort === (state.settings?.default_library_sort || 'recent');
+  // a small library is the grid below, whole: shelves over it would show most games two or three times
+  const SHELF_MIN = 40;
   let shelfSeq = 0;
   const shelves = async () => {
     const host = $('#lib-shelves');
     const my = ++shelfSeq;
-    if (!host || !plain() || platforms.games < 8) { if (host) host.innerHTML = ''; return; }
+    if (!host || !plain() || platforms.games < SHELF_MIN) { if (host) host.innerHTML = ''; return; }
     const rows = await Promise.all(SHELVES.map(([, , q]) => api(`/games?${new URLSearchParams({ ...q, limit: '12', offset: '0' })}`).catch(() => null)));
     if (my !== shelfSeq || stale() || !plain()) return;
     const sub = (g) => (g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? ago(g.last_played_at) : 'Not played yet');

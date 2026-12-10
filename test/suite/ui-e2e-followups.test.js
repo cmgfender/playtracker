@@ -143,7 +143,7 @@ describe('Vestigo web UI: a failed split and counts of one', UI, () => {
     const { page } = h;
     try {
       const out = page.locator('#imp-r');
-      if (!(await page.locator('#imp-text').isVisible())) await page.locator('#import details summary').click();
+      if (!(await page.locator('#imp-text').isVisible())) await page.locator('#imp-paste summary').click();
       await page.locator('#imp-text').fill(['title,platform,playtime_hours,last_played,status,rating', 'Brand New Game,import,20,2026-02-10,completed,10'].join('\n'));
       await page.locator('#imp-go').click();
       await out.locator('b', { hasText: 'Preview: pasted data' }).waitFor();

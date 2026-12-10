@@ -94,6 +94,9 @@ const CONF = {
   low: ['low', 'bad', 'Rough estimate — only one date known'],
 };
 
+/** A schedule label's 24-hour clock times ("Daily at 04:00") in the clock the rest of the app shows ("4:00 AM"). */
+export const clockWords = (t) => String(t ?? '').replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/g, (_, h, m) => fmtTime(new Date(2024, 0, 1, Number(h), Number(m)).getTime()));
+
 export function kpi(label, value, sub = '', extra = '', cls = '') {
   return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</div>`;
 }
@@ -103,16 +106,19 @@ export const hoursVal = (m) => `${fmtHours(m)}<small>h</small>`;
 /** A part of the day: 'morning' 5–12, 'afternoon' 12–17, 'evening' 17–22, 'night' 22–5. */
 const partOfDay = (t) => { const h = new Date(t).getHours(); return h >= 5 && h < 12 ? 'morning' : h < 17 && h >= 12 ? 'afternoon' : h >= 17 && h < 22 ? 'evening' : 'night'; };
 /** A time rounded to the half hour, "9 PM", "1:30 AM". */
-const roughTime = (t) => { const d = new Date(Math.round(t / 1800e3) * 1800e3); return fmtTime(d.getTime()).replace(/:00(?=\s?[AP]M|$)/i, ''); };
+const roughTime = (t, way = Math.round) => { const d = new Date(way(t / 1800e3) * 1800e3); return fmtTime(d.getTime()).replace(/:00(?=\s?[AP]M|$)/i, ''); };
 /**
  * A session known only to a sync window, in words: "sometime in the evening" when the window sits in one
- * part of the day, else "sometime between 9 PM and 1:30 AM" (the half hours round; the exact window is in
+ * part of the day, else "sometime between 9 PM and 1:30 AM the next day" (rounded out to the half hour; the exact window is in
  * the edit dialog). short: for one phone line ("evening", "~9 PM–1:30 AM").
  */
 export function windowWords(a, b, short = false) {
   const p = partOfDay(a);
   if (p === partOfDay(b) && b - a < 8 * 3600e3) return short ? p : `sometime ${p === 'night' ? 'at night' : `in the ${p}`}`;
-  return short ? `~${roughTime(a)}–${roughTime(b)}` : `sometime between ${roughTime(a)} and ${roughTime(b)}`;
+  // rounded outward (a window from 3:45 reads "3:30", never "4"), and an end on a later day says so
+  const from = roughTime(a, Math.floor); const to = roughTime(b, Math.ceil);
+  const later = new Date(b).toDateString() !== new Date(a).toDateString();
+  return short ? `~${from}–${to}${later ? ' +1' : ''}` : `sometime between ${from} and ${to}${later ? ' the next day' : ''}`;
 }
 // notes Vestigo writes on sessions it had to split: how it worked them out, shown in the "≈" badge's tip, not the row
 const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;

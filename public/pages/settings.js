@@ -4,6 +4,7 @@ import {
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
+import { clockWords } from './shared.js';
 
 // =====================================================================
 // Settings
@@ -130,8 +131,20 @@ export async function settings(view, stale) {
   if (stale()) return;
   const sw = (key, title, desc) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''} aria-label="${esc(title)}"><span></span></label></div>`;
   const accent = accentOf(s);
+  // Security: first on the page while anyone on the network can open Vestigo, else in its place
+  const securityCard = onDevice ? '' : `<div class="card" id="security"><div class="card-h"><h2>Security</h2></div>
+          ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
+          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : '<p class="small muted" style="margin:0">No password set — anyone on your network can open Vestigo. Set one before exposing it through a reverse proxy.</p>'}
+            <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
+            <div><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
+        </div>`;
+  const secFirst = !onDevice && !auth.auth_enabled && auth.password_source !== 'env';
+  // the page is long: a row of links to its sections, each scrolled to in place
+  const JUMP = [['appearance', 'Appearance'], ['schedule', 'Sync'], ['detection', 'Sessions'], ['import', 'Import'], ['export', 'Export & backups'], ['yamtrack', 'Yamtrack'], ['metadata', 'Game metadata'], ['notifications', 'Notifications'], ['security', 'Security'], ['tokens', 'API tokens']];
   view.innerHTML = `
     <div class="page-h"><div><h1>Settings</h1></div><span class="vh" role="status" id="set-st"></span></div>
+    <nav class="chips set-jump" aria-label="Settings sections">${JUMP.map(([id, l]) => `<button type="button" class="chip" data-jump="${id}">${l}</button>`).join('')}</nav>
+    ${secFirst ? `<div class="set-first">${securityCard}</div>` : ''}
     <div class="grid grid-2">
       <div class="stack">
         ${window.vestigoApp ? appCard() : ''}
@@ -152,10 +165,9 @@ export async function settings(view, stale) {
           <h3 style="margin:16px 0 8px" id="lay-h">Home sections</h3>
           <div id="set-layout"></div>
         </div>
-        <div class="card" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(s.schedule_label)}</span></div>
-          <p class="small muted" style="margin-top:-6px">How often Vestigo snapshots your playtime. Shorter intervals = more precise sessions; the difference between two snapshots becomes a session. Accounts can override this.</p>
+        <div class="card" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
+          <p class="small muted" style="margin-top:-6px">How often Vestigo checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.</p>
           <form class="stack" id="sched-f">${scheduleFields(s)}</form>
-          <div class="row" style="margin-top:14px"><button class="btn primary" id="sched-save">Save schedule</button></div>
         </div>
         <div class="card" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
           <p class="small muted" style="margin-top:-6px">Xbox 360, PS3 and PS Vita games report your achievements and when you last played, but no hours. They sit at 0h in every total and chart.</p>
@@ -170,8 +182,8 @@ export async function settings(view, stale) {
             </ul></details>
         </div>
         <div class="card" id="detection"><div class="card-h"><h2>Session detection</h2></div>
-          <div class="setting"><div><div class="t">Minimum session</div><div class="d">Smaller deltas accumulate until they reach this many minutes</div></div><input class="input" type="number" min="0" max="120" data-num="min_session_minutes" value="${s.min_session_minutes}" style="width:90px"></div>
-          <div class="setting"><div><div class="t">Wall-clock tolerance</div><div class="d">If a platform reports more playtime than time elapsed since the last sync (+ this many minutes), the excess is filed as history</div></div><input class="input" type="number" min="0" max="600" data-num="max_overage_minutes" value="${s.max_overage_minutes}" style="width:90px"></div>
+          <div class="setting"><div><div class="t">Shortest session</div><div class="d">Less new play than this many minutes waits and joins the next session</div></div><input class="input" type="number" min="0" max="120" data-num="min_session_minutes" value="${s.min_session_minutes}" style="width:90px"></div>
+          <div class="setting"><div><div class="t">Impossible playtime</div><div class="d">When a platform reports more new play than time has passed since the last check, plus this many minutes, the extra counts as older history</div></div><input class="input" type="number" min="0" max="600" data-num="max_overage_minutes" value="${s.max_overage_minutes}" style="width:90px"></div>
           ${sw('use_recent_on_import', 'Use Steam “last 2 weeks” on import', 'On a first import, Steam’s two-week playtime becomes a real session instead of history')}
           ${sw('history_learn', 'Learn my play pattern', 'Games tracked from first session to last teach how you spread play over a game; pre-tracking history is dated the same way')}
           ${sw('auto_merge_titles', 'Auto-group same titles', 'Same game on Steam/Xbox/PSN becomes one library entry (editions & platform tags ignored)')}
@@ -180,12 +192,13 @@ export async function settings(view, stale) {
       </div>
       <div class="stack">
         <div class="card" id="import"><div class="card-h"><h2>Import</h2></div>
-          <p class="small muted" style="margin-top:-6px">Bring history from spreadsheets, other trackers, Switch, etc. CSV columns: <code>title</code>, <code>platform</code>, <code>playtime_hours</code> or <code>playtime_minutes</code>, <code>last_played</code>, <code>status</code>, <code>rating</code>, <code>notes</code>, and to date the hours <code>first_played</code>, <code>date_added</code> and <code>play_count</code>. JSON may include per-game <code>sessions</code>. Totals without sessions become <b>history</b> — counted in lifetime, never as a burst in your charts.</p>
+          <p class="small muted" style="margin-top:-6px">Bring in play from a spreadsheet, another tracker, a Switch and so on. Hours without sessions become <b>history</b>: counted in your lifetime, never as a burst in your charts.</p>
+          <details style="margin:-4px 0 12px"><summary class="small muted" style="cursor:pointer">CSV columns</summary><p class="small muted" style="margin:6px 0 0"><code>title</code>, <code>platform</code>, <code>playtime_hours</code> or <code>playtime_minutes</code>, <code>last_played</code>, <code>status</code>, <code>rating</code>, <code>notes</code>, and to date the hours <code>first_played</code>, <code>date_added</code> and <code>play_count</code>. JSON may include per-game <code>sessions</code>.</p></details>
           <label class="btn" style="cursor:pointer">${icon('upload')}Choose CSV / JSON / GameTrack .zip / Yamtrack CSV<input type="file" id="imp-file" class="vh" accept=".csv,.json,.txt,.zip,text/csv,application/json,application/zip"></label>
           <p class="tiny muted" style="margin:8px 0 0">GameTrack: in GameTrack choose Settings › Export, then pick the .zip here. Unlock times date your synced games' history; hours no account here tracks are added as history; nothing is counted twice.</p>
           <p class="tiny muted" style="margin:6px 0 0">TrueAchievements (Xbox games past Xbox's list): Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. Open your Game collection on trueachievements.com, run the script at <a href="/tools/trueachievements.js" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">/tools/trueachievements.js</a> in the browser console, then paste what it copies below or pick the .json it saves. Synced Xbox games gain only missing unlocks; played games Xbox no longer lists come in with their achievements.</p>
           <p class="tiny muted" style="margin:6px 0 0">Yamtrack: in Yamtrack choose Settings › Import / Export › Export CSV, then pick it here. Its games come in with their time, status, score and notes; films, shows and books are left out.</p>
-          <details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">…or paste</summary><textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" placeholder="title,platform,playtime_hours,status&#10;Hades,switch,42,completed" style="margin-top:8px"></textarea><button class="btn sm" id="imp-go" style="margin-top:8px">Import pasted data</button></details>
+          <details id="imp-paste" style="margin-top:12px"><summary class="small muted" style="cursor:pointer">…or paste</summary><textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" placeholder="title,platform,playtime_hours,status&#10;Hades,switch,42,completed" style="margin-top:8px"></textarea><button class="btn sm" id="imp-go" style="margin-top:8px">Import pasted data</button></details>
           <div id="imp-r" class="small" style="margin-top:10px" aria-live="polite"></div>
         </div>
         <div class="card" id="export"><div class="card-h"><h2>Export & backups</h2></div>
@@ -237,18 +250,22 @@ export async function settings(view, stale) {
           <div class="setting"><div><div class="t">Summary time</div></div><input class="input" type="time" data-str="weekly_summary_time" value="${esc(s.weekly_summary_time)}" style="width:auto" aria-label="Weekly summary time"></div>
           <div class="row wrap" style="margin-top:8px"><button class="btn sm" id="wk-preview">${icon('eye')}Preview</button><button class="btn sm" id="wk-send">${icon('external')}Send last week’s now</button></div>
         </div>
-        ${onDevice ? '' : `<div class="card" id="security"><div class="card-h"><h2>Security</h2></div>
-          ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
-          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : '<p class="small muted" style="margin:0">No password set — anyone on your network can open Vestigo. Set one before exposing it through a reverse proxy.</p>'}
-            <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
-            <div><button class="btn">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
-        </div>`}
+        ${secFirst ? '' : securityCard}
         ${onDevice ? '' : `<div class="card" id="tokens"><div class="card-h"><h2>API tokens</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
           <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
         </div>`}
       </div>
     </div>`;
   bindScheduleFields(view);
+  // section links: only to sections this page has, scrolled to without a page change
+  view.querySelectorAll('[data-jump]').forEach((b) => { if (!view.querySelector(`#${b.dataset.jump}`)) b.remove(); });
+  view.querySelector('.set-jump')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-jump]');
+    const to = b && view.querySelector(`#${b.dataset.jump}`);
+    if (!to) return;
+    to.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    to.querySelector('input, select, textarea, button')?.focus({ preventScroll: true });
+  });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
     if (!p) return;
@@ -258,9 +275,12 @@ export async function settings(view, stale) {
   });
   // a change is confirmed by a "Saved" tick beside its control (and the #set-st live line), not a toast
   const save = async (patch, at, what) => {
-    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = r.schedule_label; applyTheme(state.settings); savedTick(at, what); return r; } catch (e) { fail(e); }
+    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); return r; } catch (e) { fail(e); }
   };
-  $('#sched-save').addEventListener('click', (e) => save(readSchedule(view), e.currentTarget, 'Sync schedule'));
+  // the schedule saves as it changes, like every other setting here (a time or number once it is committed)
+  const schedF = $('#sched-f');
+  schedF.addEventListener('submit', (e) => e.preventDefault());
+  schedF.addEventListener('change', (e) => save(readSchedule(view), e.target, 'Sync schedule'));
   $$('[data-set]', view).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.set]: el.checked }, el)));
   // assumed hours: the line under the switch says what it just did
   $('#as-on').addEventListener('change', async (e) => {

@@ -192,10 +192,10 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(await d.page.locator('.side').isVisible(), 'desktop shows the sidebar');
       assert.ok(!(await d.page.locator('.tabbar').isVisible()), 'desktop hides the tab bar');
       assert.ok(!(await d.page.locator('#fab-log').isVisible()), 'desktop hides the floating button');
-      // brand lockup: tile + wordmark + "Media tracker" line, a link home
+      // brand lockup: tile + wordmark + "Game tracker" line, a link home
       const side = d.page.locator('.side a.brand');
       assert.equal(await side.getAttribute('href'), '/');
-      assert.deepEqual((await side.locator('.brand-word').innerText()).split('\n').map((x) => x.trim()), ['Vestigo', 'Media tracker']);
+      assert.deepEqual((await side.locator('.brand-word').innerText()).split('\n').map((x) => x.trim()), ['Vestigo', 'Game tracker']);
       assert.equal((await side.locator('.brand-mark').boundingBox()).width, 30, 'sidebar logo tile is 30px');
       assert.equal(await d.page.title(), 'Vestigo');
       await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Activity' }), 'Stats');
@@ -220,7 +220,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(await p.page.locator('#fab-log').isVisible(), 'phone shows the floating Log session button');
       assert.ok(!(await p.page.locator('#dash-log').isVisible()), 'desktop-only button is hidden on phone');
       const top = p.page.locator('.topbar a.brand');
-      assert.equal((await top.locator('.brand-word').innerText()).trim(), 'Vestigo', 'the top bar has the wordmark without the "Media tracker" line');
+      assert.equal((await top.locator('.brand-word').innerText()).trim(), 'Vestigo', 'the top bar has the wordmark without the "Game tracker" line');
       assert.equal(await top.locator('small').count(), 0);
       assert.equal((await top.locator('.brand-mark').boundingBox()).width, 26, 'top bar logo tile is 26px');
       await spa(p, p.page.locator('.tabbar a', { hasText: 'Library' }), 'Library');
@@ -1116,7 +1116,7 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['focus ring: time', '#dash-suggest .seg button.on', 3, true, { ring: true }],
         ],
         settings: [
-          ['primary button', '#sched-save', 4.5, true],
+          ['primary button', '#pw-f .btn.primary', 4.5, true],
           ['link (.link)', '#view a.link', 4.5, true],
           ['badge.accent', '#sched-label', 4.5, true],
           ['dim text', '#view .field .help', 4.5, false],
@@ -1232,6 +1232,8 @@ describe('Vestigo web UI (no password)', UI, () => {
               if (key === 'eras') {
                 await h.page.evaluate(() => document.querySelector('#ins-what').scrollIntoView());
                 await h.page.locator('#ins-what .erastrip svg').waitFor();
+                // the strip in the middle of the screen, clear of the phone's tab bar
+                await h.page.evaluate(() => document.querySelector('#ins-what .erastrip').scrollIntoView({ block: 'center' }));
                 await h.settle();
               }
               if (checks.some((c) => c[4]?.toast)) await h.page.evaluate(async () => { Object.assign(document.querySelector('#toasts').style, { left: 'auto', right: '16px', transform: 'none' }); (await import('/app.js')).toast('Sync failed: example', { bad: true, ms: 60_000, action: { label: 'Fix', run() {} } }); });
@@ -1316,7 +1318,7 @@ describe('Vestigo web UI (no password)', UI, () => {
         await page.locator('.setting:has(#accent-t) .saved').waitFor();
         assert.equal(await page.locator('[data-accent="#22d3ee"]').getAttribute('aria-pressed'), 'true');
         assert.equal(await page.locator('[data-accent="#7656ff"]').getAttribute('aria-pressed'), 'false');
-        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#sched-save')).color), 'rgb(11, 13, 18)', 'dark text on a cyan button');
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#yt-f .btn.primary')).color), 'rgb(11, 13, 18)', 'dark text on a cyan button');
         clean(h);
         // reload with app.js blocked: only the pre-paint script in index.html runs, and it already has the dark ink
         await page.route('**/app.js', (r) => r.abort());
@@ -1551,7 +1553,7 @@ describe('Vestigo web UI (no password)', UI, () => {
   });
 
   // ------------------------------------------------------------------ charts, phone layout and perceived speed
-  test('charts are drawn at their real size: 11px axis text, labels neither overlap nor leave the chart at 360, 390 and 1400px, heights by role, each an img with a summary', async () => {
+  test('charts are drawn at their real size: 12px axis text, labels neither overlap nor leave the chart at 360, 390 and 1400px, heights by role, each an img with a summary', async () => {
     await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: DEFAULT_LAYOUT.replace('-heatmap', 'heatmap') } });
     const problems = [];
     let counted = 0;
@@ -1880,7 +1882,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     const row = (t) => page.locator('.hist-row', { has: page.locator('a.ttl', { hasText: t }) });
     try {
-      const solid = async () => Number((await page.locator('.card-h b', { hasText: 'sure' }).innerText()).match(/(\d+)%/)[1]);
+      const solid = async () => { const b = page.locator('.hist-sure'); return Math.round(1000 * Number(await b.getAttribute('data-sure')) / Number(await b.getAttribute('data-all'))) / 10; };
       const solid0 = await solid();
       assert.equal(await page.locator('.hist-row').count(), Math.min(30, rev.items.length), 'one row per uncertain game');
       assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} games`));
@@ -1938,7 +1940,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     const out = page.locator('#imp-r');
     const paste = async (text) => {
-      if (!(await page.locator('#imp-text').isVisible())) await page.locator('#import details summary').click();
+      if (!(await page.locator('#imp-text').isVisible())) await page.locator('#imp-paste summary').click();
       await page.locator('#imp-text').fill(text);
       await page.locator('#imp-go').click();
       await out.locator('b', { hasText: 'Preview: pasted data' }).waitFor();
@@ -1997,7 +1999,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     await S.ok('/import', { method: 'POST', body: csv });
     const h = await visit('/settings');
     try {
-      await h.page.locator('#import details summary').click();
+      await h.page.locator('#imp-paste summary').click();
       await h.page.locator('#imp-text').fill(csv);
       await h.page.locator('#imp-go').click();
       await h.page.locator('#imp-r b', { hasText: 'Preview' }).waitFor();
@@ -2013,7 +2015,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const before = await game(D.ids.celeste);
     const h = await visit('/settings');
     try {
-      await h.page.locator('#import details summary').click();
+      await h.page.locator('#imp-paste summary').click();
       await h.page.locator('#imp-text').fill('title,platform,playtime_hours\nCeleste,,1\n');
       await h.page.locator('#imp-go').click();
       await h.page.locator('#imp-r b', { hasText: 'Preview' }).waitFor();
@@ -2390,7 +2392,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         ]);
         await waitUntil(async () => (await d.page.locator('#dupe-badge').textContent()) === String(dupes) && (await d.page.locator('#err-badge').textContent()) === String(errors), { message: 'sidebar badges' });
         await spa(d, d.page.locator('.side a.nav-link', { hasText: 'You' }), 'You');
-        await spa(d, d.page.locator('#view .subnav a', { hasText: 'Year in review' }), `Your ${YEAR} trail`);
+        await spa(d, d.page.locator('#view .subnav a', { hasText: 'Year in review' }), `${YEAR} in review`);
         assert.equal(new URL(d.page.url()).pathname, `/wrapped/${YEAR}`, 'Year in review opens the latest year');
         assert.deepEqual((await d.page.locator('.side .nav-link.active').allTextContents()).map((x) => x.trim()), ['You']);
         clean(d);

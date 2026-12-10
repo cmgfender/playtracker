@@ -2,7 +2,7 @@ import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, modal, confirmBox,
   rerender, state, watchSync, syncStarted, plural,
 } from '../app.js';
-import { WD, emptyState } from './shared.js';
+import { WD, emptyState, clockWords } from './shared.js';
 
 /** Escaped text with its web addresses as links (a trailing full stop stays outside the link). */
 const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s)]+?)(?=[.,]?(?:\s|$))/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
@@ -144,13 +144,16 @@ export function scheduleWords(label) {
 
 export async function accounts(view, stale) {
   const [accs, platforms, syncs] = await Promise.all([api('/accounts'), api('/platforms'), api('/syncs?limit=40')]);
+  // a check that found nothing (no new play, game or error) folds away: the ones with news stay in view
+  const quiet = (s) => s.status === 'ok' && !s.sessions_created && !s.games_new && !s.minutes_added && !s.baseline_minutes && !s.initial && !s.error;
+  const nQuiet = syncs.filter(quiet).length;
   if (stale()) return;
   view.innerHTML = `
-    <div class="page-h"><div><h1>Accounts</h1><p>${esc(scheduleWords(state.settings?.schedule_label))} · <a href="/settings" data-link class="link">change</a></p></div>
+    <div class="page-h"><div><h1>Accounts</h1><p>${esc(clockWords(scheduleWords(state.settings?.schedule_label)))} · <a href="/settings" data-link class="link">change</a></p></div>
       <div class="row"><button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button><button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
-        <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : esc(a.schedule_label)}${a.schedule ? ' <span class="badge">custom</span>' : ''}</div></div>
+        <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : esc(clockWords(a.schedule_label))}${a.schedule ? ' <span class="badge">custom</span>' : ''}</div></div>
         ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
       ${a.last_error ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(a.last_error)}</div>` : ''}
       ${a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
@@ -168,12 +171,19 @@ export async function accounts(view, stale) {
       <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
     </details>
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>Sync history</h2></div>
-      <div class="scroll-x"><table class="tbl"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
-      ${syncs.map((s) => `<tr><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>
+      <div class="scroll-x"><table class="tbl sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
+      ${syncs.map((s) => `<tr${quiet(s) ? ' class="sh-q"' : ''}><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>
         <td class="nowrap">${platDot(s.platform || 'custom')} ${esc(s.account_name || '—')}</td>
         <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(s.error)}</div>` : ''}</td>
         <td>${s.games_seen}${s.games_new ? ` <span class="tiny muted">(+${s.games_new})</span>` : ''}${s.details?.api ? `<div class="tiny dim">${plural(s.details.api.calls, 'call')}${s.details.api.rate_limited ? ` · ${s.details.api.rate_limited} rate-limited` : ''} · ${((s.duration_ms || 0) / 1000).toFixed(1)}s</div>` : ''}</td><td>${s.sessions_created ? `<a href="/sessions" data-link class="link">${s.sessions_created}</a>` : 0}</td><td>${fmtMin(s.minutes_added)}</td><td class="muted">${s.baseline_minutes ? fmtMin(s.baseline_minutes, { short: true }) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No syncs yet.</td></tr>'}
-      </tbody></table></div></div>`;
+      </tbody></table></div>
+      ${nQuiet && nQuiet < syncs.length ? `<button type="button" class="btn sm ghost" id="sh-more" aria-expanded="false" style="margin-top:8px">${plural(nQuiet, 'check')} found nothing new · Show</button>` : ''}</div>`;
+  $('#sh-more')?.addEventListener('click', (e) => {
+    const t = view.querySelector('.sh-tbl');
+    const all = t.classList.toggle('all');
+    e.currentTarget.setAttribute('aria-expanded', String(all));
+    e.currentTarget.textContent = all ? 'Show only syncs with news' : `${plural(nQuiet, 'check')} found nothing new · Show`;
+  });
   $('#acc-add')?.addEventListener('click', () => accountModal(platforms));
   $('#acc-add2')?.addEventListener('click', () => accountModal(platforms));
   if (new URLSearchParams(location.search).get('add')) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms); }

@@ -128,7 +128,7 @@ export function evidenceSpan(ctx) {
 }
 
 /** How sure a guessed date is, in words: the clues behind it rather than a grade. */
-export const sureWord = (c) => ({ high: 'from strong clues', medium: 'from some clues', low: 'a rough guess, few clues' }[c] || 'a guess');
+export const sureWord = (c) => ({ high: 'from strong clues', medium: 'from some clues', low: 'a rough guess for now' }[c] || 'a guess');
 
 /** What a copy's history dates are now, in a sentence: Vestigo's guess, yours, or none. */
 export function nowDated(h, { fmt = MONF } = {}) {

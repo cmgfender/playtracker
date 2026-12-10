@@ -156,7 +156,7 @@ function trophyCase(life, m) {
       <div class="grow"><div class="tc-eyebrow">${icon('trophy', 'ic-16')}Every platform, all time</div>
         <div class="tc-big"><b>${num(m.total)}</b><span>${m.total === 1 ? 'trophy' : 'trophies'} earned</span></div>
         ${line ? `<p class="tc-sub">From ${esc(line)}${year ? `, since ${m.first_precision === 'day' ? '' : 'about '}${year}` : ''}.</p>` : ''}</div>
-      <ul class="tc-tally" role="list" aria-label="By metal">${METALS.map((k) => `<li class="${g[k] ? '' : 'none'}"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="url(#tm-${k})"/></svg><b>${num(g[k] || 0)}</b><span>${GRADE[k].label}</span></li>`).join('')}</ul>
+      <ul class="tc-tally" role="list" aria-label="By metal">${METALS.filter((k) => g[k] || !m.total).map((k) => `<li class="${g[k] ? '' : 'none'}"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="url(#tm-${k})"/></svg><b>${num(g[k] || 0)}</b><span>${GRADE[k].label}</span></li>`).join('')}</ul>
     </div>
     ${best.length ? shelf('Your best', 'the highest of each kind', best.map(trophy).join(''), 'tc-shelf-trophies') : ''}
     ${sets.length ? shelf('Platinums and 100%', plural(Math.max(life.completed || 0, sets.length), 'game'), sets.slice(0, 24).map(setTile).join(''), 'tc-shelf-sets') : ''}

@@ -197,7 +197,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
 // axis text is sized in rem (0.6875rem): with larger text (Dynamic Type on an iPhone) each label is
 // wider, so the room labels need grows with the root font size, or months overlap ("NovDec")
 const remScale = () => { try { return (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16; } catch { return 1; } };
-export const textWidth = (s) => String(s).length * 6.3 * remScale();
+export const textWidth = (s) => String(s).length * 6.9 * remScale();
 
 // tick steps in minutes: 5-30m, then 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80, 100…h
 const HOUR_STEPS = [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80];
@@ -464,7 +464,7 @@ export function donut(segments, { label = '', sub = '', title = 'Share' } = {}) 
   const aria = `${title}: ${segments.map((s) => `${s.label} ${Math.round((s.value / total) * 100)}%`).join(', ')}`;
   return `<svg viewBox="0 0 140 140" role="img" aria-label="${esc(aria)}"><circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--bg2)" stroke-width="16"/>${arcs}
     <text x="70" y="68" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="800">${esc(label)}</text>
-    <text x="70" y="86" text-anchor="middle" fill="var(--muted)" font-size="11">${esc(sub)}</text></svg>`;
+    <text x="70" y="86" text-anchor="middle" fill="var(--muted)" font-size="12">${esc(sub)}</text></svg>`;
 }
 
 /** Horizontal bars of top games. */

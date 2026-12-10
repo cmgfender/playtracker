@@ -27,14 +27,15 @@ export async function wrapped(view, year, stale) {
   const months12 = MONTHS.map((m) => w.months.find((x) => x.month === m) || { month: m, minutes: 0 }); // the year so far: the rest are empty
   const maxM = Math.max(1, ...months12.map((m) => m.minutes));
   const L = rec?.longest_session || null;
-  const busyDay = pc?.busiest_weekday;
+  // the same favourite day as Today and Insights: the most tracked play, by day (not only timed sessions)
+  const favDay = rec?.highlights?.find((h) => h.id === 'favorite_weekday');
   const tod = rec?.highlights?.find((h) => h.id === 'time_of_day');
   const parts = [w.tracked_minutes && `${fmtHours(w.tracked_minutes)}h tracked`, w.estimated_minutes && `${fmtHours(w.estimated_minutes)}h from before tracking`].filter(Boolean);
   const rarest = ach?.rarest?.[0];
-  const head = `<div class="wr-top"><a href="/stats" data-link class="btn ghost sm page-back" onclick="if(history.length>1){event.preventDefault();event.stopPropagation();history.back()}">${icon('back')}Back</a></div>
-    <div class="wr-head">
+  // (no Back link: the You tabs above it lead out, and the iPhone app's top bar has its own Back)
+  const head = `<div class="wr-head">
       <span class="brand-mark wr-mark">${MARK}</span>
-      <div class="grow"><h1>Your ${y} trail</h1>
+      <div class="grow"><h1>${y} in review</h1>
         <p>${w.total_minutes ? `The trail you left in ${y}: <b>${fmtHours(w.total_minutes)}h</b>${parts.length > 1 ? ` · ${parts.join(' + ')}` : parts.length ? ` · ${parts[0]}` : ''}.` : `Nothing recorded for ${y} yet.`}</p></div>
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Year">${step(prev, 'prev')}<span class="wr-y" aria-current="page">${y}</span>${step(next, 'next')}</nav>
@@ -56,7 +57,7 @@ export async function wrapped(view, year, stale) {
       <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${w.new_games} started fresh this year · ${w.completed} completed</div></div>
       <div class="wcard"><div class="muted">Best month</div><div class="big">${w.best_month ? L1(w.best_month.month).toLocaleDateString(undefined, { month: 'long' }) : '—'}</div><div class="muted">${w.best_month ? fmtMin(w.best_month.minutes) : ''}</div>
         <div class="wr-months" aria-hidden="true">${months12.map((m) => `<div title="${m.month}: ${fmtMin(m.minutes)}"><i style="height:${m.minutes ? Math.max(4, (m.minutes / maxM) * 46) : 0}px" class="${m.month === w.best_month?.month ? 'best' : ''}"></i><span>${L1(m.month).toLocaleDateString(undefined, { month: 'narrow' })}</span></div>`).join('')}</div></div>
-      <div class="wcard"><div class="muted">Favourite time</div><div class="big wr-mid">${busyDay ? `${dayName(busyDay.weekday, 'long')}s` : ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'][w.weekday.indexOf(Math.max(...w.weekday))]}</div><div class="muted">${tod ? `${tod.value}% of timed play in the ${esc(tod.part)} (${hourLabel(tod.from_hour)}–${hourLabel(tod.to_hour % 24)})` : pc?.busiest_hour ? `Busiest hour ${hourLabel(pc.busiest_hour.hour)}–${hourLabel((pc.busiest_hour.hour + 1) % 24)}` : 'No sessions with exact times this year'}</div></div>
+      <div class="wcard"><div class="muted">Favourite time</div><div class="big wr-mid">${favDay ? `${dayName(favDay.weekday, 'long')}s` : ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'][w.weekday.indexOf(Math.max(...w.weekday))]}</div><div class="muted">${tod ? `${tod.value}% of timed play in the ${esc(tod.part)} (${hourLabel(tod.from_hour)}–${hourLabel(tod.to_hour % 24)})` : pc?.busiest_hour ? `Busiest hour ${hourLabel(pc.busiest_hour.hour)}–${hourLabel((pc.busiest_hour.hour + 1) % 24)}` : 'No sessions with exact times this year'}</div></div>
       ${L ? `<a class="wcard" href="/game/${L.game_id}" data-link><div class="muted">Longest session</div><div class="big">${fmtMin(L.minutes)}</div><div class="muted">${esc(L.title)} · ${fmtDate(new Date(`${L.day}T12:00`).getTime(), { month: 'long', day: 'numeric' })}</div></a>` : ''}
       ${w.platforms?.length ? `<div class="wcard"><div class="muted">Played on</div><div class="big wr-mid">${esc(plat(w.platforms[0].platform).label)}</div><div class="muted">${Math.round((w.platforms[0].minutes / Math.max(1, w.total_minutes)) * 100)}% of the year</div>
         <div class="split-bar" style="margin-top:14px" aria-hidden="true">${w.platforms.map((p) => `<i style="width:${(p.minutes / Math.max(1, w.total_minutes)) * 100}%;background:${plat(p.platform).color}"></i>`).join('')}</div>
