@@ -1203,13 +1203,15 @@ const PAGES = () => [
 const matches = (text, q) => { const t = text.toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
 
 let paletteOpen = null;
+/** The open palette, not one still sliding away. */
+const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
 /**
  * Search games, series, pages and actions in one box (a dialog; a full-height sheet on a phone). A
  * combobox over a listbox of groups: arrow keys move the active option, Enter opens it, Shift+Enter
  * on a game logs a session for it.
  */
 export function palette() {
-  if (paletteOpen) return paletteOpen;
+  if (livePalette()) return paletteOpen;
   let seq = 0; let timer = null; let active = 0; let opts = []; let pending = Promise.resolve();
   const m = modal({
     title: 'Search',
@@ -1281,7 +1283,7 @@ export function palette() {
   });
   paletteOpen = m;
   m.el.querySelector('#pal-q').focus(); // at once: what is typed right after Ctrl+K lands in the field
-  const obs = new MutationObserver(() => { if (!m.el.isConnected) { obs.disconnect(); paletteOpen = null; } });
+  const obs = new MutationObserver(() => { if (!m.el.isConnected) { obs.disconnect(); if (paletteOpen === m) paletteOpen = null; } });
   obs.observe(document.body, { childList: true });
   return m;
 }
@@ -1303,7 +1305,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k.toLowerCase() === 'k') {
     e.preventDefault();
-    if (paletteOpen) paletteOpen.close(); else if (!$('.overlay:not(.closing)')) palette();
+    if (livePalette()) paletteOpen.close(); else if (!$('.overlay:not(.closing)')) palette();
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;

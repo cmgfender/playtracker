@@ -82,7 +82,7 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       await waitUntil(() => new URL(page.url()).pathname === `/game/${D.ids.hollow}`, { message: 'Hollow Knight opened' });
       await waitView(page);
       assert.equal(await h1(page), 'Hollow Knight');
-      assert.equal(await page.locator('.overlay').count(), 0, 'the palette closed');
+      assert.equal(await page.locator('.overlay:not(.closing)').count(), 0, 'the palette closed (it may still be fading out)');
       // the sidebar button opens it too; it is a labelled combobox over a listbox in groups
       await page.locator('.side [data-action="palette"]').click();
       const q = page.locator('#pal-q');
