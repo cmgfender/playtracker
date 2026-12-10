@@ -195,3 +195,27 @@ describe('Add play (every +): the game named in the sentence, a day with hours l
     } finally { h.close(); }
   });
 });
+
+describe('finding a game whose title has marks in it ("Majora’s Mask")', () => {
+  test('search ignores apostrophes, colons and spaces: majoras, majoras mask, zelda majoras, nier automata', async () => {
+    const h = await fresh();
+    try {
+      const mm = await h.post('/games', { title: 'The Legend of Zelda: Majora’s Mask', merge: false });
+      const na = await h.post('/games', { title: 'NieR:Automata', merge: false });
+      const ac = await h.post('/games', { title: "Assassin's Creed II", merge: false });
+      const find = async (q) => (await h.get(`/games?hidden=all&q=${encodeURIComponent(q)}`)).items.map((g) => g.id);
+      for (const q of ['majora', "majora's", 'majora’s', 'majoras', 'Majoras Mask', 'majorasmask', 'zelda majoras', 'legend of zelda']) assert.deepEqual(await find(q), [mm.id], q);
+      for (const q of ['nier automata', 'nierautomata', 'NieR:Automata']) assert.deepEqual(await find(q), [na.id], q);
+      for (const q of ['assassins creed', 'assassins creed ii']) assert.deepEqual(await find(q), [ac.id], q);
+      assert.deepEqual(await find('xyzzy'), []);
+    } finally { h.close(); }
+  });
+  test('the sentence names it too, with or without the apostrophe', async () => {
+    const h = await fresh();
+    try {
+      const mm = await h.post('/games', { title: 'The Legend of Zelda: Majora’s Mask', merge: false });
+      const names = (await h.get('/games/names')).items;
+      for (const t of ["Majora's Mask on n64 in 2000, 30 hours", 'majoras mask n64 2000', 'Majora’s Mask summer 2000']) assert.equal(findGame(t, names)?.id, mm.id, t);
+    } finally { h.close(); }
+  });
+});
