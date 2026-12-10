@@ -20,9 +20,11 @@ export class Prepare {
    * minMs: a read is worth preparing when it took at least this long to answer (cold).
    * keep: how many reads are kept (the most recently asked). maxAge: forgotten when not asked for this long.
    * settle: the data must hold still, and the server be idle, this long before preparing starts.
+   * warm: work every page shares, done after the kept reads (so a page not asked for lately, such as
+   * a game opened for the first time, still finds most of its answer ready).
    */
-  constructor({ db, router, log, minMs = 40, keep = 16, maxAge = 2 * 86_400_000, settle = 2000, every = 3000 }) {
-    Object.assign(this, { db, router, log, minMs, keep, maxAge, settle, every });
+  constructor({ db, router, log, minMs = 40, keep = 16, maxAge = 2 * 86_400_000, settle = 2000, every = 3000, warm = [] }) {
+    Object.assign(this, { db, router, log, minMs, keep, maxAge, settle, every, warm });
     this.reads = new Map(); // path + query -> last asked (ms)
     this.busy = 0; // requests being answered right now
     this.lastRequest = 0;
@@ -35,7 +37,8 @@ export class Prepare {
 
   start() {
     if (this.timer) return;
-    this.prepared = dataVersion(this.db);
+    // (with work to warm, the first quiet moment after starting prepares it too)
+    this.prepared = this.warm.length ? null : dataVersion(this.db);
     this.timer = setInterval(() => { this.tick().catch((e) => this.log?.warn?.(`Preparing pages failed: ${e.message}`)); }, this.every);
     this.timer.unref?.();
   }
@@ -84,6 +87,11 @@ export class Prepare {
         await new Promise((r) => setImmediate(r));
         if (this.busy || dataVersion(this.db) !== start) return false;
         if (await this.ask(url)) n++;
+      }
+      for (const w of this.warm) {
+        await new Promise((r) => setImmediate(r));
+        if (this.busy || dataVersion(this.db) !== start) return false;
+        try { w(this.db); } catch (e) { this.log?.warn?.(`Preparing pages failed: ${e.message}`); }
       }
       // (a read that wrote something would change the version: it is what was prepared for, not a new change)
       this.prepared = dataVersion(this.db);

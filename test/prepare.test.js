@@ -122,6 +122,30 @@ describe('slow reads are prepared again after a change', () => {
     } finally { f.close(); }
   });
 
+  test('a game page not asked for lately still finds every game\'s place ready after a change', async () => {
+    const f = await fixture();
+    try {
+      const p = f.app.prepare;
+      assert.equal(p.reads.size, 0, 'no page asked for yet');
+      f.play(f.hades, Date.now() - 2 * 3600_000, 30);
+      f.app.rebuildRollups();
+      assert.equal(await p.run(), true);
+      let computed = false;
+      memo(f.db, `gamestory:places:${dayKey(Date.now())}`, () => { computed = true; return null; });
+      assert.equal(computed, false, 'warmed: the places every game page shares are ready');
+      // and a game page answers the same as it would have
+      const id = f.db.prepare('SELECT game_id FROM entries').get().game_id;
+      const g = await f.get(`/api/v1/games/${id}`);
+      assert.equal(g.status, 200);
+      assert.equal(g.body.story.standing.rank, 1);
+    } finally { f.close(); }
+  });
+
+  test('with work to warm, the first quiet moment after starting prepares it', async () => {
+    const { app, close } = createApp({ dbFile: ':memory:', password: '', scheduler: true, log: quiet });
+    try { assert.equal(app.prepare.prepared, null, 'not yet prepared for the data it started with'); } finally { close(); }
+  });
+
   test('the server prepares on its own when the scheduler runs, and stops with it', async () => {
     const { app, close } = createApp({ dbFile: ':memory:', password: '', scheduler: true, log: quiet });
     try { assert.ok(app.prepare.timer, 'running'); } finally { close(); }
