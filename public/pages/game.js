@@ -90,7 +90,7 @@ function achGroupHead(gr) {
   if (gr.kind === 'tracked') {
     const s = gr.session;
     const when = s.precise ? `${fmtDate(s.started_at)}, ${fmtTime(s.started_at)}` : fmtDate(s.ended_at);
-    return `<button class="ach-gh-link" data-edit-session="${s.id}">Earned during the session on ${esc(when)}</button>`;
+    return `<button class="ach-gh-link" data-edit-session="${s.id}" aria-label="Session of ${esc(when)}: open it">Session · ${esc(when)}</button>`;
   }
   if (gr.kind === 'history') return '<span>Before tracking <span class="muted">· during estimated history</span></span>';
   if (gr.kind === 'day') return `<span>Unlocked on ${esc(fmtDate(gr.at, { year: 'numeric', month: 'short', day: 'numeric' }))} <span class="muted">· no session matched</span></span>`;
@@ -223,7 +223,7 @@ export async function game(view, id, stale) {
     tiles.push(kpi('Tracked', fmtMin(s.tracked_minutes), 'since tracking began'), kpi('Avg session', fmtMin(s.avg_session_minutes), plural(s.sessions, 'session')),
       kpi('Longest', fmtMin(s.longest_session_minutes), s.longest_session_minutes ? 'tracked' : ''));
   }
-  if (st?.rank) tiles.push(kpi('Rank', `#${st.rank.toLocaleString()}`, `of ${st.of.toLocaleString()} games you played`));
+  // (no Rank tile: the heading and the story already say where it stands)
   if (!s.sessions && sp?.first_day) tiles.push(kpi('Played', yearsOf(sp.first_day, sp.last_day), `${plural(sp.months, 'month')} with play${sp.first_estimated ? ', estimated' : ''}`));
   if (!s.sessions && st?.share >= 0.1) tiles.push(kpi('Of all your time', `${st.share.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`, sp?.busiest ? `busiest: ${fmtDate(new Date(`${sp.busiest.key}-01T12:00`).getTime(), { month: 'short', year: 'numeric' })}` : 'of everything on record'));
   // (no time on record: its achievements say when it was played)
@@ -318,7 +318,8 @@ export async function game(view, id, stale) {
           <div id="g-curve">${gameCurve(series, 'total', g)}</div>
           <div class="legend">${series.some((x) => x.tracked > 0) ? '<span><i class="dot" style="background:var(--accent-mark)"></i>Tracked</span>' : ''}${curveKinds(series)}${series.some((x) => x.sessions) ? '<span><i class="dot" style="background:var(--accent2)"></i>Sessions</span>' : ''}${series.some((x) => x.unlocked) ? '<span><i class="dot" style="background:var(--star)"></i>Unlocks</span>' : ''}</div>
           ${curve.totals.baseline_minutes ? `<p class="tiny muted" style="margin:8px 0 0">${fmtMin(curve.totals.baseline_minutes)} has no date: it counts toward lifetime, not on the curve.</p>` : ''}</div>` : '';
-    const heatCard = years.length ? `<div class="card" data-either><div class="card-h"><h2>Activity</h2>${years.length > 1 ? `<div class="seg" id="g-hm-year" aria-label="Activity year">${years.map((y, i) => `<button data-y="${y}" class="${i ? '' : 'on'}">${y}</button>`).join('')}</div>` : `<span class="tiny muted">${years[0]}</span>`}</div><div id="g-heat"><div class="ins-ph short" aria-hidden="true"></div></div></div>` : '';
+    // (never moved to the narrow column: a year of days squeezed there is cut to its last months)
+    const heatCard = years.length ? `<div class="card" id="g-activity" data-either><div class="card-h"><h2>Activity</h2>${years.length > 1 ? `<div class="seg" id="g-hm-year" aria-label="Activity year">${years.map((y, i) => `<button data-y="${y}" class="${i ? '' : 'on'}">${y}</button>`).join('')}</div>` : `<span class="tiny muted">${years[0]}</span>`}</div><div id="g-heat"><div class="ins-ph short" aria-hidden="true"></div></div></div>` : '';
     const baselines = g.sessions.filter((x) => x.kind === 'baseline' && x.source !== 'inferred');
     // a game added by hand with no hours from before it was added (an N64 game played in 1998)
     const handNoPast = g.entries.find((e) => e.account_id == null && e.platform === 'manual' && !e.history);
@@ -344,8 +345,7 @@ export async function game(view, id, stale) {
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
     if (seriesCard) R += 150;
-    // the story leads; Activity follows the curve in the wide column (a year of days reads best at that width:
-    // balance() moves it to the narrow one only when the wide column would run far past it)
+    // the story leads; Activity follows the curve in the wide column (a year of days reads best at that width)
     const left = [storyCard, curveCard, heatCard]; const right = [seriesCard, about, hasAch ? achBlock(ach) : ''];
     for (const [card, h] of [[platCard, srcH]]) {
       if (!card) continue;

@@ -30,7 +30,7 @@ export async function you(view, stale) {
     <a class="card you-year" href="/wrapped/${year}" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>${year} in review</b><span class="small muted">The trail you left this year, month by month</span></span>${icon('chevR', 'ic-16')}</a>
     ${found.length ? `<section class="card" id="you-found"><div class="card-h"><h2>What stands out this year</h2><a href="/insights" data-link>All insights${icon('chevR', 'ic-inline')}</a></div>
       <div class="ins-findings">${found.map((x) => `<div class="ins-finding"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div></section>` : ''}
-    ${near.length ? `<section class="card" id="you-near"><div class="card-h"><h2>Coming up</h2><a href="/milestones" data-link>${plural(m.total || 0, 'milestone')} so far${icon('chevR', 'ic-inline')}</a></div>
+    ${near.length ? `<section class="card" id="you-near"><div class="card-h"><h2>Coming up</h2><a href="/milestones" data-link>${plural(m.total || 0, 'trophy', 'trophies')} so far${icon('chevR', 'ic-inline')}</a></div>
       <div class="near you-near">${near.map((x) => `<div class="near-r"><div class="row between"><span class="near-t">${esc(x.text)}</span><span class="small muted nowrap">${x.percent}%</span></div><div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div></div>`).join('')}</div></section>` : ''}
     <div class="you-doors">${DOORS.map(([href, ic, title, text]) => `<a class="card you-door" href="${href}" data-link><span class="mi">${icon(ic, 'ic-18')}</span><b>${title}</b><span class="small muted">${text}</span></a>`).join('')}</div>`;
 }

@@ -65,7 +65,7 @@ export async function insights(view, stale) {
     <div class="toolbar"><div class="row wrap">
       <div class="row wrap" style="gap:8px">
         <div class="seg" id="in-range" aria-label="Range">${RANGES.map(([v, l, sh]) => `<button data-r="${v}" class="${f.range === v ? 'on' : ''}" title="Last ${l}"><span class="lg">${l}</span><span class="sm">${sh}</span></button>`).join('')}</div>
-        <select class="input" id="in-year" aria-label="Year" style="width:auto"><option value="">Year…</option>${yearOpts.map(([v, l]) => `<option value="${v}" ${f.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select class="input" id="in-year" aria-label="More ranges" style="width:auto"><option value="">More…</option>${yearOpts.map(([v, l]) => `<option value="${v}" ${f.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </div>
       <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates (hatched in charts)"><span class="switch"><input type="checkbox" id="in-est" ${f.estimates !== 'exclude' ? 'checked' : ''}><span></span></span>Before tracking</label>
       <select class="input" id="in-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${f.platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>

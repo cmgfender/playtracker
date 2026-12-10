@@ -123,7 +123,7 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
     try {
       const card = page.locator('.card.recap');
       await card.waitFor();
-      assert.equal(await card.locator('h2').innerText(), 'Last week');
+      assert.match(await card.locator('h2').innerText(), /^Week of \w{3} \d{1,2}$/);
       assert.equal(await card.locator('.card-h a').getAttribute('href'), `/sessions?from=${w.week.start_day}&to=${w.week.end_day}`);
       assert.equal(await card.locator('.kpi').nth(1).locator('.value').innerText(), String(w.sessions));
       assert.deepEqual((await card.locator('.hbar .ellipsis').allInnerTexts()).map((x) => x.trim()), w.top_games.map((g) => g.title));

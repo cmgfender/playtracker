@@ -362,7 +362,7 @@ export async function sampleContrasts(page, specs) {
   const results = info.map((x) => (x && x.style === 'none' ? { ...x, ratio: 0, fg: '', bg: '' } : null));
   let pending = info.map((x, i) => i).filter((i) => info[i] && !results[i]);
   try {
-    for (let round = 0; pending.length && round <= specs.length; round++) {
+    for (let round = 0; pending.length && round <= specs.length * 2; round++) { // scroll, then measure: two rounds per far-apart box
       // 2. the boxes on screen now; hide their ink (scroll to the next one when none is)
       const batch = await page.evaluate(([list, todo]) => {
         const box = (s) => {
@@ -531,7 +531,7 @@ export function chartProblems(where, charts) {
     if (c.donut) continue;
     if (!c.heat && Math.abs(c.svgW - c.hostW) > 1) out.push(`${id}: drawn ${c.svgW}px wide in a ${c.hostW}px box`);
     for (const t of c.texts) {
-      if (Math.abs(t.px - 11) > 1) out.push(`${id}: "${t.s}" renders at ${t.px.toFixed(1)}px`);
+      if (Math.abs(t.px - 12) > 1) out.push(`${id}: "${t.s}" renders at ${t.px.toFixed(1)}px`);
       if (!c.heat && (t.l < c.box.l - 1 || t.r > c.box.r + 1)) out.push(`${id}: "${t.s}" leaves the chart (${Math.round(t.l)}-${Math.round(t.r)} of ${Math.round(c.box.l)}-${Math.round(c.box.r)})`);
     }
     for (let i = 0; i < c.texts.length; i++) {
