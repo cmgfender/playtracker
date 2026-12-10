@@ -121,7 +121,7 @@ export const psn = {
         'It shows {"npsso":"…"}: copy the 64 letters and numbers between the quotes after npsso and paste them here.',
       ],
       help: 'The token signs Vestigo in to read your own play. It is swapped for a sign-in that lasts about two months. When that runs out, the account shows a sign-in problem and you paste a fresh token the same way.' },
-    { key: 'presence', label: 'Live presence tracking', type: 'select', options: ['on', 'off'], required: false, help: 'Polls your online status every 3 minutes for exact session times.' },
+    { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every 3 minutes, so sessions get exact start and end times.' },
   ],
   need: 'A sign-in token, copied from playstation.com',
   minutes: 1,

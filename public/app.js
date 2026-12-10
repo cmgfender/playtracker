@@ -454,7 +454,13 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- state / routing ----------
 // inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
-if (window.vestigoApp) document.documentElement.classList.add('in-app');
+if (window.vestigoApp) {
+  document.documentElement.classList.add('in-app');
+  // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
+  document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
+}
+// WebKit on iOS shows :active (the pressed look of buttons, tabs and cards) only once a touch listener exists
+document.addEventListener('touchstart', () => {}, { passive: true });
 export const state = { needLogin: false, authEnabled: false, settings: null, syncing: false, syncNames: [], view: null, offline: null, badges: {}, latestYear: new Date().getFullYear(), installPrompt: null };
 
 /**

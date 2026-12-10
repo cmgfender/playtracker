@@ -66,7 +66,7 @@ export const steam = {
       help: 'Steam only gives keys to accounts that have spent at least $5 in the Steam store.' },
     { key: 'steam_id', label: 'Your Steam profile (link, custom name or SteamID64)', type: 'text', required: true, placeholder: 'https://steamcommunity.com/id/yourname',
       help: 'Paste your profile link (in Steam: your name › Profile, then copy the address), your custom name, or your SteamID64. In Edit Profile › Privacy Settings, "My profile" and "Game details" must be Public.' },
-    { key: 'presence', label: 'Live presence tracking', type: 'select', options: ['on', 'off'], required: false, help: 'Polls "currently playing" every 2 minutes for exact session start/end times (720 calls/day of your 100k).' },
+    { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every 2 minutes, so sessions get exact start and end times. Uses 720 of the 100,000 requests a day Steam allows your key.' },
   ],
   need: 'A free Steam Web API key and a public profile',
   minutes: 2,
