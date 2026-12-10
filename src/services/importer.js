@@ -54,15 +54,33 @@ export function parseCsv(text, { commaOnly = false } = {}) {
   return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
 
+// A number as a person or a spreadsheet writes it: "1,234" and "1 234" are thousands, "12,5" and
+// "1.234,5" use a decimal comma, "1,234.5" a decimal point. Unreadable text is NaN, never a guess.
+export function numberOf(v) {
+  if (typeof v === 'number') return v;
+  let s = String(v ?? '').trim().replace(/[\s\u00a0\u202f']/g, '');
+  if (!s) return NaN;
+  const comma = s.lastIndexOf(','); const dot = s.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) {
+    // both: the later one is the decimal mark
+    s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  } else if (comma >= 0) {
+    s = /^[-+]?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+  } else if (/^[-+]?\d{1,3}(\.\d{3}){2,}$/.test(s)) {
+    s = s.replace(/\./g, ''); // "1.234.567"
+  }
+  return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
+}
+
 function minutesOf(row) {
   const pick = (...keys) => keys.map((k) => row[k]).find((v) => v !== undefined && v !== null && v !== '');
   const m = pick('playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes');
-  if (m !== undefined) return Math.max(0, Math.round(Number(m) || 0));
+  if (m !== undefined) return Math.max(0, Math.round(numberOf(m) || 0));
   const h = pick('playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played');
   if (h !== undefined) {
     const hm = /^(\d+):(\d{2})(?::(\d{2}))?$/.exec(String(h)); // h:mm, or a spreadsheet's [h]:mm:ss
     if (hm) return Number(hm[1]) * 60 + Number(hm[2]) + Math.round(Number(hm[3] || 0) / 60);
-    return Math.max(0, Math.round((Number(String(h).replace(',', '.')) || 0) * 60));
+    return Math.max(0, Math.round((numberOf(h) || 0) * 60));
   }
   return 0;
 }
@@ -199,7 +217,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const said = str(row.status).toLowerCase();
     // (an imported "Playing" counts only with recent play; your own export is restored as it was)
     const status = ownExport ? said : importedStatus(db, gameId, said, { now, lastPlayed: toTime(row.last_played || row.last_played_at, { span: 'end' }) });
-    const rating = row.rating !== undefined && row.rating !== '' && Number.isFinite(Number(row.rating)) && Number(row.rating) > 0 ? Math.min(10, Math.max(0, Number(row.rating))) : null;
+    const rating = row.rating !== undefined && row.rating !== '' && Number.isFinite(numberOf(row.rating)) && numberOf(row.rating) > 0 ? Math.min(10, Math.max(0, numberOf(row.rating))) : null;
     const notes = str(row.notes).trim();
     const next = {
       status: g.status === 'unset' && status && STATUSES.has(status) && status !== 'unset' ? status : g.status,
@@ -235,7 +253,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const evidenceOf = (row) => ({
     first_played_at: past(row.first_played || row.first_played_at || row.started),
     date_added: past(row.date_added || row.added || row.purchased || row.acquired || row.date_acquired),
-    play_count: Number(row.play_count || row.launches || row.sessions_count) || undefined,
+    play_count: Math.round(numberOf(row.play_count || row.launches || row.sessions_count)) || undefined,
   });
 
   /**
