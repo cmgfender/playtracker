@@ -155,6 +155,50 @@ describe('CSV import: columns, delimiters, quoting, validation', () => {
     consistent(t);
   });
 
+  test('numbers with thousands separators keep every hour (a "1,234" hours cell is not 74 minutes)', async () => {
+    // a quoted comma-file cell, as Excel and Google Sheets save a formatted number
+    await t.ok(t.importCsv(toCsv([
+      ['title', 'playtime_hours'],
+      ['Thousands Comma Hours', '1,234'],
+      ['Thousands And Decimal', '1,234.5'],
+      ['Millions Comma Hours', '1,000,000'],
+      ['Spaced Thousands', '1 234'],
+      ['Narrow Space Thousands', '1\u202f234'],
+      ['Apostrophe Thousands', "1'234"],
+      ['Small Decimal Comma', '0,5'],
+      ['Two Decimals Comma', '2,75'],
+    ])));
+    await t.ok(t.importCsv(toCsv([['title', 'playtime_minutes'], ['Thousands Comma Minutes', '2,400'], ['Decimal Minutes', '90.4']])));
+    // European spreadsheet: dots group thousands, the comma is the decimal mark
+    await t.ok(t.importCsv('title;playtime_hours\nEuropean Thousands;1.234,5\nEuropean Millions;1.000.000\n'));
+    const want = {
+      'Thousands Comma Hours': 1234 * 60, 'Thousands And Decimal': 1234.5 * 60, 'Millions Comma Hours': 1000000 * 60,
+      'Spaced Thousands': 1234 * 60, 'Narrow Space Thousands': 1234 * 60, 'Apostrophe Thousands': 1234 * 60,
+      'Small Decimal Comma': 30, 'Two Decimals Comma': 165,
+      'Thousands Comma Minutes': 2400, 'Decimal Minutes': 90,
+      'European Thousands': 1234.5 * 60, 'European Millions': 1000000 * 60,
+    };
+    for (const [title, minutes] of Object.entries(want)) assert.equal((await t.gameByTitle(title))?.minutes, minutes, title);
+    consistent(t);
+  });
+
+  test('unreadable or broken numbers import the game with no time instead of a wrong amount', async () => {
+    await t.ok(t.importCsv(toCsv([
+      ['title', 'playtime_hours', 'rating'],
+      ['Words For Hours', 'lots', ''],
+      ['Broken Grouping', '1,234,56', ''],
+      ['Two Decimal Marks', '1.2.3', ''],
+      ['Decimal Comma Rating', '3', '8,5'],
+    ])));
+    for (const title of ['Words For Hours', 'Broken Grouping', 'Two Decimal Marks']) {
+      const g = await t.gameByTitle(title);
+      assert.ok(g, `${title} is still added`);
+      assert.equal(g.minutes, 0, title);
+    }
+    assert.equal((await t.gameByTitle('Decimal Comma Rating')).rating, 8.5, 'a rating written 8,5 is kept');
+    consistent(t);
+  });
+
   test('statuses are validated, case-insensitive; ratings stay within 0..10; zero-hour rows add a game without time', async () => {
     await t.ok(t.importCsv(toCsv([
       ['title', 'playtime_hours', 'status', 'rating'],

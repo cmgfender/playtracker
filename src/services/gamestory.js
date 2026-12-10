@@ -35,6 +35,10 @@ function places(db, now) {
   });
 }
 
+/** Work out every game's place ahead of a visit (services/prepare.js): the library-wide part of a game
+ *  page, the same for every game, and most of the time a game page takes after a change. */
+export function warmGameStory(db, { now = Date.now() } = {}) { places(db, now); }
+
 /**
  * { standing: { rank, of, share (% of all the time on record), years: [{ year, rank, of, minutes }] (the years it was among
  *   the ten most played, best first), platform: { id, rank, of } | null, series: { id, name, rank, of, share } | null },

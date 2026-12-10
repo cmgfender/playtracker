@@ -14,6 +14,7 @@ import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
 import { SyncService } from './services/sync.js';
 import { Prepare } from './services/prepare.js';
+import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
@@ -218,7 +219,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   };
 
   // the slow reads asked for lately, asked again once a change has settled (see services/prepare.js)
-  const prepare = new Prepare({ db, router, log: log.scoped('api') });
+  const prepare = new Prepare({ db, router, log: log.scoped('api'), warm: [(d) => warmGameStory(d)] });
   app.prepare = prepare;
   const handler = async (req, res) => {
     prepare.begin();

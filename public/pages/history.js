@@ -157,7 +157,8 @@ function ptbRow(example = false) {
 function bindBulk(view) {
   const box = view.querySelector('#played-before');
   if (!box) return;
-  playedOnList().then((items) => { box.querySelector('#ptb-plats').innerHTML = items.map((x) => `<option value="${esc(x.label)}">`).join(''); });
+  // the page may be left or redrawn before the list arrives (as fix.js does)
+  playedOnList().then((items) => { const dl = box.querySelector('#ptb-plats'); if (dl) dl.innerHTML = (items || []).map((x) => `<option value="${esc(x.label)}">`).join(''); });
   const out = box.querySelector('#ptb-out'); const save = box.querySelector('#ptb-save');
   const rows = () => [...box.querySelectorAll('.ptb-row')].map((r) => {
     const v = (n) => r.querySelector(`[name=${n}]`).value.trim();
