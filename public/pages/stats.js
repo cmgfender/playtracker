@@ -80,7 +80,7 @@ export async function stats(view, stale) {
     const my = ++loadSeq;
     const p = new URLSearchParams({ range, estimates });
     if (platform) p.set('platform', platform);
-    history.replaceState({}, '', `/stats?${p}`);
+    history.replaceState(history.state, '', `/stats?${p}`);
     let s; let tags;
     try {
       [s, tags] = await Promise.all([api(`/stats?${p}&compare=true&highlights=true`), api(`/stats/tags?${p}&kind=genre&limit=8`).catch(() => null)]);
