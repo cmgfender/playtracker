@@ -60,9 +60,9 @@ export async function accountModal(platforms, existing = null) {
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
           ${f.type === 'select' ? `<select class="input" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
             : `<input class="input" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${esc(a.config[f.key] ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
-          ${f.help ? `<div class="help">${linkify(f.help)}</div>` : ''}</div>`).join('')}
+          ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? 'Checks what you are playing while Vestigo is open, so those sessions get exact start and end times.' : f.help)}</div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
-        <div class="setting" style="padding:0;border:0"><div><div class="t">Custom schedule</div><div class="d">Override the global sync schedule for this account</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
+        <div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
         <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}
         <div id="acc-test-r" class="small"></div>
         ${existing || info.push ? '' : `<div class="acc-next small"><b>What happens next</b><ol>

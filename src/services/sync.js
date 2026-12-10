@@ -153,8 +153,15 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   const updEntry = db.prepare(`UPDATE entries SET title = ?, icon_url = COALESCE(?, icon_url), cover_url = COALESCE(?, cover_url),
     playtime_min = ?, last_played_at = COALESCE(?, last_played_at), first_played_at = COALESCE(first_played_at, ?), play_count = COALESCE(?, play_count),
     last_synced_at = ?, meta = ?, missing_since = NULL WHERE id = ?`);
-  const touchEntry = db.prepare(`UPDATE entries SET title = ?, icon_url = COALESCE(?, icon_url), cover_url = COALESCE(?, cover_url),
-    last_played_at = COALESCE(?, last_played_at), first_played_at = COALESCE(first_played_at, ?), missing_since = NULL WHERE id = ?`);
+  // Rows only change when something in them does: a sync that finds nothing new must not count as
+  // a change, or every cached answer (stats.js memo) is dropped after each one.
+  const touchEntry = db.prepare(`UPDATE entries SET title = ?1, icon_url = COALESCE(?2, icon_url), cover_url = COALESCE(?3, cover_url),
+    last_played_at = COALESCE(?4, last_played_at), first_played_at = COALESCE(first_played_at, ?5), missing_since = NULL
+    WHERE id = ?6 AND (title IS NOT ?1 OR icon_url IS NOT COALESCE(?2, icon_url) OR cover_url IS NOT COALESCE(?3, cover_url)
+      OR last_played_at IS NOT COALESCE(?4, last_played_at) OR (first_played_at IS NULL AND ?5 IS NOT NULL) OR missing_since IS NOT NULL)`);
+  const keepEntry = db.prepare('UPDATE entries SET play_count = COALESCE(?2, play_count), meta = ?3 WHERE id = ?1 AND (play_count IS NOT COALESCE(?2, play_count) OR meta IS NOT ?3)');
+  // when the total was last read: where the next session's window starts (no cached answer reads it)
+  const checkedEntry = db.prepare('UPDATE entries SET last_synced_at = ? WHERE id = ?');
   const insSnap = db.prepare('INSERT INTO snapshots(entry_id, sync_id, taken_at, playtime_min) VALUES (?, ?, ?, ?)');
   // Imported copies of this platform's games (a restored export, a spreadsheet, GameTrack) that
   // a newly synced entry takes over, so linking an account joins your data instead of doubling it.
@@ -731,8 +738,11 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     if (delta === 0 || (delta > 0 && delta < minSession)) {
       // Nothing (or too little) changed. Keep the old snapshot time when a small delta is
       // pending so it accumulates into the next real session.
-      if (delta === 0) updEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, entry.playtime_min, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, metaJson, entry.id);
-      else touchEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null, entry.id);
+      touchEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null, entry.id);
+      if (delta === 0) {
+        keepEntry.run(entry.id, it.playCount ?? null, metaJson);
+        unmemoized(db, checkedEntry.run(now, entry.id));
+      }
       continue;
     }
 
@@ -906,7 +916,7 @@ export class SyncService {
 
   refreshNext(accountId) {
     const a = this.account(accountId);
-    if (a) this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(this.computeNext(a), a.id);
+    if (a) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(this.computeNext(a), a.id));
   }
 
   isRunning(id) {
@@ -1018,7 +1028,8 @@ export class SyncService {
     this.soon.delete(account.id);
     const counters = { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} };
     const warnings = [];
-    const syncId = Number(db.prepare('INSERT INTO syncs(account_id, trigger, started_at, initial) VALUES (?, ?, ?, ?)').run(account.id, trigger, startedAt, initial ? 1 : 0).lastInsertRowid);
+    // the sync log and the account's last/next sync are bookkeeping no cached answer reads (unmemoized)
+    const syncId = Number(unmemoized(db, db.prepare('INSERT INTO syncs(account_id, trigger, started_at, initial) VALUES (?, ?, ?, ?)').run(account.id, trigger, startedAt, initial ? 1 : 0)).lastInsertRowid);
     const label = `${account.platform}/${account.name}`;
     const live = this.lease(account.id);
     try {
@@ -1049,12 +1060,15 @@ export class SyncService {
           state = { ...(state || {}), calibration: { ...(state?.calibration || {}), last_played: { start: prevCal.start + s.calibration.start, end: prevCal.end + s.calibration.end, updated_at: now } } };
         }
         const details = { api: counters, warnings, info, history_minutes: s.history_minutes, estimated_minutes: s.estimated_minutes, exact_sessions: s.exact_sessions, late_minutes: s.late_minutes, removed: s.removed, calibration: s.calibration };
-        db.prepare(`UPDATE syncs SET finished_at = ?, status = ?, games_seen = ?, games_changed = ?, games_new = ?, sessions_created = ?, minutes_added = ?, baseline_minutes = ?, error = ?, duration_ms = ?, details = ? WHERE id = ?`)
-          .run(now, warning ? 'warning' : 'ok', s.games_seen, s.games_changed, s.games_new, s.sessions_created, s.minutes_added, s.history_minutes + s.baseline_minutes, warning, Date.now() - startedAt, JSON.stringify(details), syncId);
+        unmemoized(db, db.prepare(`UPDATE syncs SET finished_at = ?, status = ?, games_seen = ?, games_changed = ?, games_new = ?, sessions_created = ?, minutes_added = ?, baseline_minutes = ?, error = ?, duration_ms = ?, details = ? WHERE id = ?`)
+          .run(now, warning ? 'warning' : 'ok', s.games_seen, s.games_changed, s.games_new, s.sessions_created, s.minutes_added, s.history_minutes + s.baseline_minutes, warning, Date.now() - startedAt, JSON.stringify(details), syncId));
         // only what this sync changed, onto the latest stored state (presence polls, quota pauses,
-        // cover lookups may have written to it while the sync was running)
-        db.prepare('UPDATE accounts SET state = ?, last_sync_at = ?, last_status = ?, last_error = ? WHERE id = ?')
-          .run(JSON.stringify(mergeState(this.account(account.id).state, account.state, state || {})), now, warning ? 'warning' : 'ok', warning, account.id);
+        // cover lookups may have written to it while the sync was running); the state counts as a
+        // change only when it is one (history dating reads it)
+        const merged = JSON.stringify(mergeState(this.account(account.id).state, account.state, state || {}));
+        db.prepare('UPDATE accounts SET state = ?1 WHERE id = ?2 AND state IS NOT ?1').run(merged, account.id);
+        unmemoized(db, db.prepare('UPDATE accounts SET last_sync_at = ?, last_status = ?, last_error = ? WHERE id = ?')
+          .run(now, warning ? 'warning' : 'ok', warning, account.id));
         return s;
       });
       this.refreshNext(account.id);
@@ -1085,17 +1099,17 @@ export class SyncService {
         // quota used up: not a failure of the account; it resumes when the quota resets
         const until = this.blockedUntil(account.id) || Date.now() + 15 * MIN;
         const note = `${msg} - paused until ${new Date(until).toLocaleTimeString()}, then continues automatically`;
-        db.prepare("UPDATE syncs SET finished_at = ?, status = 'warning', error = ?, duration_ms = ?, details = ? WHERE id = ?")
-          .run(Date.now(), note, Date.now() - startedAt, JSON.stringify({ api: counters, warnings, rate_limited_until: until }), syncId);
-        db.prepare("UPDATE accounts SET last_status = 'warning', last_error = ? WHERE id = ?").run(note, account.id);
+        unmemoized(db, db.prepare("UPDATE syncs SET finished_at = ?, status = 'warning', error = ?, duration_ms = ?, details = ? WHERE id = ?")
+          .run(Date.now(), note, Date.now() - startedAt, JSON.stringify({ api: counters, warnings, rate_limited_until: until }), syncId));
+        unmemoized(db, db.prepare("UPDATE accounts SET last_status = 'warning', last_error = ? WHERE id = ?").run(note, account.id));
         this.refreshNext(account.id);
         this.log.warn(`${label}: ${note}`, { account_id: account.id, trigger });
         throw Object.assign(err, { syncId, status: 429 });
       }
       const status = err?.auth ? 'auth' : 'error';
-      db.prepare("UPDATE syncs SET finished_at = ?, status = 'error', error = ?, duration_ms = ?, details = ? WHERE id = ?")
-        .run(Date.now(), msg, Date.now() - startedAt, JSON.stringify({ api: counters, warnings, auth: !!err?.auth, stack: err?.stack?.split('\n').slice(0, 6).join('\n') }), syncId);
-      db.prepare('UPDATE accounts SET last_status = ?, last_error = ? WHERE id = ?').run(status === 'auth' ? 'error' : 'error', err?.auth ? `${msg} - update the credentials for this account` : msg, account.id);
+      unmemoized(db, db.prepare("UPDATE syncs SET finished_at = ?, status = 'error', error = ?, duration_ms = ?, details = ? WHERE id = ?")
+        .run(Date.now(), msg, Date.now() - startedAt, JSON.stringify({ api: counters, warnings, auth: !!err?.auth, stack: err?.stack?.split('\n').slice(0, 6).join('\n') }), syncId));
+      unmemoized(db, db.prepare('UPDATE accounts SET last_status = ?, last_error = ? WHERE id = ?').run(status === 'auth' ? 'error' : 'error', err?.auth ? `${msg} - update the credentials for this account` : msg, account.id));
       this.log.error(`${label} failed: ${msg}`, { account_id: account.id, trigger, auth: !!err?.auth, api_calls: counters.calls, ...(err?.auth || err?.name === 'ProviderError' ? {} : { error: err }) });
       // the same failure as last time is no news: one message when it starts, not one per retry
       const prev = db.prepare("SELECT status, error FROM syncs WHERE account_id = ? AND id < ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(account.id, syncId, INTERRUPTED);
@@ -1648,7 +1662,7 @@ export class SyncService {
       for (const a of rows) {
         const provider = providers[a.platform];
         const next = this.computeNext(a);
-        if (a.next_sync_at !== next) this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id);
+        if (a.next_sync_at !== next) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id));
         if (next != null && next <= now && !this.running.has(a.id)) {
           // back off after failed attempts: longer with each one in a row (see retryDelay)
           const streak = failureStreak(this.db, a.id);
