@@ -1325,6 +1325,9 @@ export function registerRoutes(r, app) {
       if (!g || typeof g !== 'object' || Array.isArray(g)) return;
       const ext = g.id ?? g.ext_id ?? g.title ?? g.name;
       if (ext == null || ext === '') return;
+      // an id is text or a number: an object or a list would be stored as "[object Object]" or "",
+      // and every report would make another game of it
+      if (!['string', 'number'].includes(typeof ext) || !String(ext).trim()) throw new HttpError(400, `games[${i}].id must be text or a number`);
       for (const k of ['playtime_minutes', 'playtime_hours']) {
         if (g[k] != null && !(Number.isFinite(Number(g[k])) && Number(g[k]) >= 0)) throw new HttpError(400, `games[${i}].${k} must be a non-negative number`);
         const max = k === 'playtime_hours' ? MAX_PLAYTIME_MIN / 60 : MAX_PLAYTIME_MIN;
