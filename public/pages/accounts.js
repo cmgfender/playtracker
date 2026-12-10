@@ -176,7 +176,7 @@ export async function accounts(view, stale) {
       </tbody></table></div></div>`;
   $('#acc-add')?.addEventListener('click', () => accountModal(platforms));
   $('#acc-add2')?.addEventListener('click', () => accountModal(platforms));
-  if (new URLSearchParams(location.search).get('add')) { history.replaceState({}, '', '/accounts'); accountModal(platforms); }
+  if (new URLSearchParams(location.search).get('add')) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms); }
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-sync],[data-edit],[data-toggle]');
     if (!b) return;

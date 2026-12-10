@@ -153,7 +153,7 @@ export async function sessions(view, stale) {
     if (f.source) p.set('source', f.source);
     if (f.kind !== 'play') p.set('kind', f.kind);
     if (f.q) p.set('q', f.q);
-    history.replaceState({}, '', `/sessions${p.toString() ? `?${p}` : ''}`);
+    history.replaceState(history.state, '', `/sessions${p.toString() ? `?${p}` : ''}`);
   };
   let t;
   $('#s-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); syncUrl(); load(); }, 200); });

@@ -266,7 +266,17 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   if (body !== undefined) {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
-  const res = await fetch(`/api/v1${path}`, opts);
+  const keep = method === 'GET' && !raw && OFFLINE_COPIES;
+  let res;
+  try {
+    res = await fetch(`/api/v1${path}`, opts);
+  } catch (err) {
+    // the server is out of reach (away from home): the last answer this page had, with the offline bar
+    const copy = keep && await offlineCopy(path);
+    if (!copy) throw err;
+    setOffline(copy.at);
+    return copy.data;
+  }
   if (res.status === 401 && !path.startsWith('/auth')) { state.needLogin = true; render(); throw new Error('Login required'); }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
@@ -275,8 +285,45 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data.error || `HTTP ${res.status}`), { status: res.status, data, offline: data.error === 'offline' });
+  if (keep && !cached) keepOffline(path, data);
   return data;
 }
+
+// Inside the iOS app a service worker can't run, so with a server the page keeps its own copy of
+// each answer (IndexedDB), for when the server is out of reach. The library on the iPhone needs none.
+const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
+let offlineDb = null;
+function openOffline() {
+  offlineDb ??= new Promise((resolve) => {
+    try {
+      const r = indexedDB.open('vestigo-offline', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('answers');
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return offlineDb;
+}
+async function keepOffline(path, data) {
+  try {
+    const db = await openOffline();
+    db?.transaction('answers', 'readwrite').objectStore('answers').put({ at: Date.now(), data }, path);
+  } catch { /* a full or private store: no copy, nothing else changes */ }
+}
+async function offlineCopy(path) {
+  try {
+    const db = await openOffline();
+    if (!db) return null;
+    return await new Promise((resolve) => {
+      const r = db.transaction('answers').objectStore('answers').get(path);
+      r.onsuccess = () => resolve(r.result || null);
+      r.onerror = () => resolve(null);
+    });
+  } catch { return null; }
+}
+
+/** A tap the iPhone app answers with a haptic ('selection', 'light', 'success', 'warning'); nothing elsewhere. */
+export const haptic = (kind) => { try { window.vestigoApp?.haptic?.(kind); } catch { /* an older app */ } };
 
 // ---------- toasts / modals ----------
 /**
@@ -285,6 +332,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
  * error 10s with a close button, `ms: Infinity` until closed. Pointing at it or focusing it pauses the timer.
  */
 export function toast(msg, { action = null, bad = false, ms } = {}) {
+  if (bad) haptic('warning'); else if (action) haptic('success');
   const el = document.createElement('div');
   el.className = `toast${bad ? ' bad' : ''}`;
   const text = document.createElement('span');
@@ -488,8 +536,10 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? 
 export const navItems = () => NAV.map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
 
 /** Go to `path`; focus moves to the new page's heading (`focus: false` leaves it, e.g. a redirect on launch). */
-export function navigate(path, { replace = false, focus = true } = {}) {
-  if (replace) history.replaceState({}, '', path); else history.pushState({}, '', path);
+export function navigate(path, { replace = false, focus = true, root = false } = {}) {
+  // n: how many pages deep from a tab (the iOS app's Back and swipe-back go only that far)
+  const n = root ? 0 : replace ? (history.state?.n || 0) : (history.state?.n || 0) + 1;
+  if (replace || root) history.replaceState({ n }, '', path); else history.pushState({ n }, '', path);
   route({ focus });
   window.scrollTo({ top: 0 });
 }
@@ -553,6 +603,8 @@ function shell() {
       </div>
     </aside>
     <header class="topbar">
+      <button class="btn icon ghost top-back" data-action="back" aria-label="Back" hidden>${icon('back')}</button>
+      <div class="top-title grow" hidden></div>
       ${brand({ cls: 'grow' })}
       <button class="btn icon ghost" data-action="palette" aria-label="Search" title="Search">${icon('search')}</button>
       <button class="btn icon ghost" data-action="sync-all" aria-label="Sync all" title="Sync all">${icon('sync')}</button>
@@ -663,6 +715,32 @@ const offlineState = () => `<div class="empty"><div class="em-ic">${icon('offlin
   <p style="max-width:440px;margin:0 auto 16px">This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.</p>
   <button class="btn" data-action="retry">Retry</button></div>`;
 
+// ---------- the iOS app's top bar: a page below a tab gets its title and a Back chevron ----------
+/** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
+const ROOT_VIEWS = new Set(['dashboard', 'library', 'milestones', 'stats', 'sessions', 'you', 'insights', 'legends', 'more']);
+/** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
+const PARENT = { game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
+function appChrome(name) {
+  if (!window.vestigoApp) return;
+  const bar = $('#app .topbar');
+  if (!bar) return;
+  const pushed = !!name && !ROOT_VIEWS.has(name);
+  const back = bar.querySelector('.top-back');
+  const title = bar.querySelector('.top-title');
+  back.hidden = !pushed;
+  title.hidden = !pushed;
+  bar.querySelector('.brand').hidden = pushed;
+  if (pushed) title.textContent = document.title.replace(new RegExp(` · ${APP}$`), '');
+  bar.classList.toggle('pushed', pushed);
+  // swipe-back follows the same rule: only as far as the pages opened from this tab
+  try { window.vestigoApp.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
+}
+function goBack() {
+  haptic('light');
+  if ((history.state?.n || 0) > 0) history.back();
+  else navigate(PARENT[state.view] || '/more', { root: true });
+}
+
 let renderSeq = 0;
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
@@ -704,6 +782,7 @@ export async function route({ focus = false } = {}) {
     showView(view);
     view.removeAttribute('aria-busy');
     afterRender(view);
+    appChrome(name);
     if (focus) focusPage(view);
     return;
   }
@@ -944,13 +1023,17 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-link]');
   if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey && a.target !== '_blank') {
     e.preventDefault();
-    if (a.getAttribute('href') !== location.pathname + location.search) navigate(a.getAttribute('href'));
+    const tab = !!a.closest('.tabbar, .top-more');
+    if (tab) haptic('selection');
+    // in the iOS app a tab starts its own stack, as a native tab bar does (Back never crosses tabs)
+    if (a.getAttribute('href') !== location.pathname + location.search) navigate(a.getAttribute('href'), { root: tab && !!window.vestigoApp });
     return;
   }
   const act = e.target.closest('[data-action]');
   if (!act) return;
   if (act.dataset.action === 'sync-all') syncAll();
   if (act.dataset.action === 'palette') palette();
+  if (act.dataset.action === 'back') goBack();
   if (act.dataset.action === 'retry') rerender();
   if (act.dataset.action === 'logout') api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); });
 });

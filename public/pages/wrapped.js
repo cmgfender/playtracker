@@ -31,7 +31,7 @@ export async function wrapped(view, year, stale) {
   const tod = rec?.highlights?.find((h) => h.id === 'time_of_day');
   const parts = [w.tracked_minutes && `${fmtHours(w.tracked_minutes)}h tracked`, w.estimated_minutes && `${fmtHours(w.estimated_minutes)}h from before tracking`].filter(Boolean);
   const rarest = ach?.rarest?.[0];
-  const head = `<div class="wr-top"><a href="/stats" data-link class="btn ghost sm" onclick="if(history.length>1){event.preventDefault();event.stopPropagation();history.back()}">${icon('back')}Back</a></div>
+  const head = `<div class="wr-top"><a href="/stats" data-link class="btn ghost sm page-back" onclick="if(history.length>1){event.preventDefault();event.stopPropagation();history.back()}">${icon('back')}Back</a></div>
     <div class="wr-head">
       <span class="brand-mark wr-mark">${MARK}</span>
       <div class="grow"><h1>Your ${y} trail</h1>

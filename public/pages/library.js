@@ -164,7 +164,7 @@ export async function library(view, stale) {
     // the URL only records a played filter that differs from the default
     if (st.played !== playedDef) p.set('played', st.played);
     if (st.sort !== (state.settings?.default_library_sort || 'recent')) p.set('sort', st.sort);
-    history.replaceState({}, '', `/library${p.toString() ? `?${p}` : ''}`);
+    history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
     load();
     shelves();
