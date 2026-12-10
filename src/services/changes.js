@@ -310,7 +310,7 @@ export function undoChange(db, id, { settings = null } = {}) {
       if (!g) return false;
       return knownGame.has(gid) ? knownGame.get(gid) !== g.created_at : g.created_at > c.at;
     };
-    /** The row now under `row`'s key is the very row the fix saw (not another that took its id). */
+    /** The row now under `row`'s key is the very row the fix left (not another that took its id since). */
     const sameThing = (t, row, now) => {
       if (!now) return false;
       for (const col of IDENTITY[t.name] || []) if ((now[col] ?? null) !== (row[col] ?? null)) return false;
@@ -318,6 +318,7 @@ export function undoChange(db, id, { settings = null } = {}) {
       return true;
     };
     const touchedGames = new Set(gameIds);
+    const touchedEntries = new Set(); // copies whose sessions the undo changed, wherever they are now
     // the copies whose history is dated again at the end: every copy the fix touched
     const redate = new Set();
     for (const r of [...(data.entries?.before || []), ...(data.entries?.after || [])]) redate.add(r.id);
@@ -343,6 +344,7 @@ export function undoChange(db, id, { settings = null } = {}) {
         }
         try { db.prepare(`INSERT INTO ${t.name}(${cols.map((x) => `"${x}"`).join(',')}) VALUES (${inList(cols.length)})`).run(...rowArgs(cols, row)); } catch { kept++; }
         touchedGames.add(t.name === 'games' ? row.id : row.game_id);
+        if (t.name !== 'entries' && row.entry_id != null) touchedEntries.add(row.entry_id);
       }
     }
     // 2. what it changed goes back, column by column, where nothing has changed it since
@@ -354,8 +356,9 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (!made) continue;
         const now = cur(t, was);
         if (!now) { kept++; continue; }
-        if (isBlocked(t, was) || !sameThing(t, was, now)) { kept++; continue; }
+        if (isBlocked(t, was) || !sameThing(t, made, now)) { kept++; continue; }
         touchedGames.add(t.name === 'games' ? now.id : now.game_id);
+        if (t.name !== 'entries' && now.entry_id != null) touchedEntries.add(now.entry_id);
         const sets = []; const args = [];
         for (const col of cols) {
           if (t.pk.includes(col) || sameCol(t, col, was[col], made[col])) continue;
@@ -403,6 +406,7 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (!sameThing(t, row, now)) { kept++; continue; }
         if (t.name === 'games' && db.prepare('SELECT 1 FROM entries WHERE game_id = ?').get(row.id)) { kept++; continue; }
         touchedGames.add(t.name === 'games' ? now.id : now.game_id);
+        if (t.name !== 'entries' && now.entry_id != null) touchedEntries.add(now.entry_id);
         db.prepare(`DELETE FROM ${t.name} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...t.pk.map((x) => row[x]));
       }
     }
@@ -411,7 +415,7 @@ export function undoChange(db, id, { settings = null } = {}) {
     // a session the copy holds counts. (A synced copy keeps the platform's total: minutes it says
     // were played that no session holds any more are history.)
     const sums = db.prepare("SELECT e.account_id, e.playtime_min, e.baseline_min, COALESCE((SELECT SUM(minutes) FROM sessions s WHERE s.entry_id = e.id AND s.source != 'inferred'), 0) m FROM entries e WHERE e.id = ?");
-    const settle = new Set(redate);
+    const settle = new Set([...redate, ...touchedEntries]);
     for (const gid of touchedGames) if (gid != null) for (const r of db.prepare('SELECT id FROM entries WHERE game_id = ?').all(gid)) settle.add(r.id);
     for (const id of settle) {
       const e = id != null && sums.get(id);
