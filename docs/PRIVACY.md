@@ -1,12 +1,12 @@
 # Privacy policy: Vestigo Play Tracker
 
-_Last updated: December 6, 2026_
+_Last updated: December 11, 2026_
 
 This policy covers Vestigo Play Tracker (the iPhone and iPad app) and the Vestigo server.
 
 ## The short version
 
-There is no Vestigo account, and nothing about you or your games is sent to the developer. Your library lives where you choose to keep it: on your own Vestigo server, or on your iPhone and in your own private iCloud.
+There is no Vestigo account, and nothing about you or your games is sent to the developer unless you email us yourself. Your library lives where you choose to keep it: on your own Vestigo server, or on your iPhone and in your own private iCloud.
 
 ## What the app stores, and where
 
@@ -31,7 +31,20 @@ The app asks for Local Network access so it can find a Vestigo server on your ho
 
 - No analytics, advertising, tracking or third-party SDKs.
 - No data sold or shared.
+- Nothing is sent to the developer unless you email us yourself (see Sending diagnostics).
 - No account with the developer, so there's nothing to delete with us. Deleting the app removes the on-device library. To remove the iCloud copy, go to Settings › [your name] › iCloud › Manage Account Storage › Vestigo Play Tracker › Delete Data. On a server, your data is wherever you run it.
+
+## Sending diagnostics (only when you choose to)
+
+If something goes wrong you can send diagnostics from the iPhone app (App settings › Help › Send diagnostics). Nothing is sent automatically. The app first shows you the whole report, and it is sent as an ordinary email from your own Mail app to help@philappdelphia.com, so you can read, change or cancel it before it goes. The report holds:
+
+- the app's version and build, the iOS version and device model, your time zone, and whether your library is on a server or on the iPhone;
+- iCloud and subscription status (active or not, never payment details);
+- on the iPhone, recent errors and warnings and the last syncs: when, which platform, whether they worked and how many games and minutes they changed.
+
+Before you see it, the app removes keys, tokens, passwords, cookies, web and server addresses, IP addresses, email addresses, account ids and file paths. Error messages may still name a game; you can see that in the preview and remove it. We use a report only to answer you and fix the problem, and delete it when the conversation is over.
+
+On a Vestigo server, System › Diagnostics downloads a similar file for you to look over and attach yourself.
 
 ## Subscriptions
 
@@ -43,4 +56,6 @@ The app is not directed at children under 13 and collects no personal data from 
 
 ## Contact
 
-Questions: open an issue at https://github.com/cmgfender/playtracker/issues.
+- Help with the app: help@philappdelphia.com
+- Everything else: info@philappdelphia.com
+- Or open an issue at https://github.com/cmgfender/playtracker/issues.

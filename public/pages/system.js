@@ -1,4 +1,4 @@
-import { $, $$, esc, ago, fmtDate, fmtTime, platDot, icon, api, toast, fail, confirmBox, rerender } from '../app.js';
+import { $, $$, esc, ago, fmtDate, fmtTime, platDot, icon, api, toast, fail, confirmBox, rerender, CONTACT } from '../app.js';
 
 /** A message as text: an error that quoted a server's HTML page ("<HTML><HEAD>… &#58;&#47;…") without its tags and entities. */
 function plainText(m) {
@@ -58,7 +58,7 @@ export async function system(view, stale) {
   const health = sys.errors_24h ? ['bad', `${sys.errors_24h} error${sys.errors_24h > 1 ? 's' : ''} in 24h`] : sys.warnings_24h ? ['warn', `${sys.warnings_24h} warning${sys.warnings_24h > 1 ? 's' : ''} in 24h`] : ['good', 'Healthy'];
   view.innerHTML = `
     <div class="page-h"><div><h1>System</h1><p>${onPhone ? `Vestigo ${esc(sys.version)} · on this iPhone · time zone ${esc(sys.tz)}` : `Vestigo ${esc(sys.version)} · Node ${esc(sys.node)} · up ${up(sys.uptime_s)} · TZ ${esc(sys.tz)}`}${sys.tz_env || onPhone ? '' : ' <span style="color:var(--warn)" title="Set the TZ environment variable to choose the time zone days and hours are counted in">(the system\'s: TZ is not set)</span>'}</p></div>
-      <div class="row"><span class="badge ${health[0]}" style="height:30px;padding:0 12px">${health[1]}</span><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button></div></div>
+      <div class="row"><span class="badge ${health[0]}" style="height:30px;padding:0 12px">${health[1]}</span><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button><a class="btn" href="mailto:${CONTACT.help}?subject=${encodeURIComponent(`Vestigo help (version ${sys.version})`)}" title="Attach the diagnostics file to the email">${icon('mail')}Email help</a></div></div>
     <div class="kpis">
       ${kpi('Errors (24h)', sys.errors_24h, `${sys.warnings_24h} warning${sys.warnings_24h === 1 ? '' : 's'}`)}
       ${kpi('Requests', sys.http?.requests?.toLocaleString() || 0, `${sys.http?.errors || 0} failed · ${sys.http?.slow || 0} slow`)}

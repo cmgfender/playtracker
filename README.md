@@ -352,6 +352,12 @@ The app is plain Node 22 with no dependencies and no build step:
 - `src/providers/*` contains the Steam, Xbox and PSN clients.
 - `public/` holds the vanilla-JS single-page app.
 
+## Help & contact
+
+- Help with Vestigo: help@philappdelphia.com (attach the file from System › Diagnostics after looking it over)
+- Everything else: info@philappdelphia.com
+- Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
+
 ## License
 
 MIT
