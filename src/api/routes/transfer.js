@@ -1,0 +1,187 @@
+// Import, export, Yamtrack, backups and the brief.
+import fs from 'node:fs';
+import { pipeline } from 'node:stream';
+import os from 'node:os';
+import path from 'node:path';
+import { importRows, exportChunks, parseCsv } from '../../services/importer.js';
+import { relearnStyle } from '../../services/inference.js';
+import { reconcileAssumed } from '../../services/assumed.js';
+import { readZip, isZip } from '../../services/zip.js';
+import { gameTrackTables, importGameTrack } from '../../services/gametrack.js';
+import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../services/yamtrack.js';
+import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
+import { snapshotAsync, isBackupName } from '../../services/backup.js';
+import { brief } from '../../services/brief.js';
+import { HttpError } from '../../util.js';
+import { fulfilWishes } from '../../services/status.js';
+
+/** Registers this file's routes on r, in the order they have always had. */
+export function register(r, app, ctx) {
+  const { preview, copyBeforeImport, db, settings, canDownload, NEEDS_PASSWORD } = ctx;
+
+  // ---------- import / export / backup ----------
+  r.post('/api/v1/import', async (c) => {
+    let rows;
+    if (c.rawType === 'csv') rows = parseCsv(c.rawBody);
+    else if (Array.isArray(c.body)) rows = c.body;
+    else if (Array.isArray(c.body.games)) rows = c.body.games;
+    else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
+    else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
+    // like every import: a copy of the library first, the way back from a file that was wrong
+    const backup = rows.length ? await copyBeforeImport(c) : null;
+    const out = preview(c, () => {
+      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+      // (a wish the file gave play to is no wish: migration 12's rule)
+      fulfilWishes(db);
+      res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
+      return res;
+    });
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, { query: { dry_run: 'true = report what would happen without changing anything' }, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
+
+  r.post('/api/v1/import/gametrack', async (c) => {
+    const buf = c.rawBuffer;
+    if (!isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
+    const tables = gameTrackTables(readZip(buf));
+    const backup = await copyBeforeImport(c);
+    const out = preview(c, () => importGameTrack(db, tables, { settings: settings.all() }));
+    // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check
+    if (out.matches && !out.dry_run) app.igdb?.kick?.();
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, { query: { dry_run: 'true = preview only' }, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip)', bodyType: ['application/zip'], bigBody: true, binary: true });
+
+  r.post('/api/v1/import/yamtrack', async (c) => {
+    const text = c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : null;
+    if (text == null) throw new HttpError(400, 'Send the Yamtrack CSV (Content-Type: text/csv)');
+    const backup = await copyBeforeImport(c);
+    const out = preview(c, () => {
+      const res = importYamtrack(db, text, { settings: settings.all() });
+      fulfilWishes(db);
+      res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
+      return res;
+    });
+    if (out.matches && !out.dry_run) app.igdb?.kick?.();
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, {
+    query: { dry_run: 'true = preview only' }, bodyType: ['text/csv'], bigBody: true,
+    summary: 'Import a Yamtrack CSV export (Settings › Import / Export in Yamtrack). Its games join the library like any import (time only grows, empty status / rating / notes filled, untracked hours become dated history); Yamtrack\'s IGDB ids match games IGDB has not. Other media are skipped. A copy of the library is saved first.',
+    body: 'the CSV text (Content-Type: text/csv)',
+    returns: 'the import summary plus { yamtrack_rows, yamtrack_games, other_media, matches, backup? }',
+  });
+
+  r.post('/api/v1/import/trueachievements', async (c) => {
+    if (!isTrueAchievements(c.body)) throw new HttpError(400, 'Send the TrueAchievements collection the TrueAchievements tool copied ({ source: "trueachievements", games: [...] })');
+    const backup = await copyBeforeImport(c);
+    const out = preview(c, () => {
+      const res = importTrueAchievements(db, c.body, { settings: settings.all() });
+      if (res.import) res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
+      // (the games it brought back have no time: with "Assume their hours" on they get an estimate,
+      // now for those IGDB already knows, after the next IGDB lookup for the rest)
+      res.assumed = reconcileAssumed(db, settings, { log: app.log });
+      return res;
+    });
+    if (out.created && !out.dry_run) app.igdb?.kick?.();
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, {
+    query: { dry_run: 'true = preview only' }, bigBody: true,
+    summary: 'Import your TrueAchievements game collection (copied with public/tools/trueachievements.js). Xbox titles your account syncs gain unlock times and achievements the platform has not listed; played games Xbox no longer lists (its 1000-title limit) become imported Xbox copies with their achievements and time played. A copy of the library is saved first.',
+    body: '{ source: "trueachievements", games: [{ title, platform, achievements_won, gamerscore_won, minutes, started, last_win, achievements: [{ ta_id, name, points, unlocked, unlocked_at }] }] }',
+    returns: '{ games, matched, matched_by_title, matched_by_score, joined_imported?, created, joined, skipped, achievements_imported, achievements_matched, achievements_updated, history_minutes, created_titles, import, backup? }',
+  });
+
+  r.get('/api/v1/export/yamtrack', (c) => {
+    const rows = yamtrackRows(db, { salt: app.yamtrack?.salt?.() || '' });
+    c.stream(200, 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="vestigo-yamtrack.csv"' });
+    c.res.end(yamtrackCsv(rows));
+    return undefined;
+  }, { summary: 'Your games as a CSV Yamtrack imports (Import › Yamtrack there): one row per game, time from every platform added up, IGDB ids where matched, manual entries otherwise', returns: 'text/csv' });
+
+  // the automatic send to your Yamtrack server
+  const ytFail = (err) => { if (err instanceof YamtrackError) throw new HttpError(err.status || 502, err.message); throw err; };
+  r.get('/api/v1/yamtrack/status', () => app.yamtrack.status(), {
+    summary: 'The Yamtrack send: whether it is set up and on, the last send, and how many games changed since',
+    returns: '{ configured, auto, url, username, password_set, last: { at, ok, sent, reason, error?, titles? } | null, pending, busy }',
+  });
+  r.post('/api/v1/yamtrack/test', () => app.yamtrack.test().catch(ytFail), { summary: 'Sign in to Yamtrack with the saved address, username and password', returns: '{ ok, url }' });
+  r.post('/api/v1/yamtrack/send', async (c) => {
+    await app.yamtrack.send({ all: c.query.all === 'true' || c.query.all === '1', reason: 'manual' }).catch(ytFail);
+    return app.yamtrack.status();
+  }, { summary: 'Send the games that changed since the last send to Yamtrack now (?all=true: every game). Yamtrack imports them in the background, merging into what it has.', query: { all: 'true = every game' } });
+
+  r.get('/api/v1/export', async (c) => {
+    const csv = c.query.format === 'csv';
+    c.stream(200, csv ? 'text/csv; charset=utf-8' : 'application/json', { 'Content-Disposition': `attachment; filename="vestigo-export.${csv ? 'csv' : 'json'}"` });
+    // a cancelled download ends the loop, which closes the generator and releases its statement
+    // (left open, it blocks backups and WAL checkpoints on the shared connection)
+    for (const chunk of exportChunks(db, csv ? 'csv' : 'json')) {
+      if (c.res.destroyed) break;
+      if (!c.res.write(chunk) && !c.res.destroyed) {
+        await new Promise((r) => {
+          const done = () => { c.res.off('drain', done); c.res.off('close', done); r(); };
+          c.res.on('drain', done);
+          c.res.on('close', done);
+        });
+      }
+    }
+    if (!c.res.destroyed) c.res.end();
+    return undefined;
+  }, {
+    summary: 'Export everything (streamed JSON, or ?format=csv)', query: { format: 'json|csv' },
+    returns: 'JSON: { format, version, app, exported_at, games: [{ title, platform, account, playtime_minutes, …, sessions, achievements?: [{ id, name, unlocked, unlocked_at, rarity?, points?, grade? }] }] } '
+      + '(achievements only on entries that have them; importing ignores them - they come back from the platform). CSV: unchanged columns.',
+  });
+
+  r.get('/api/v1/backup', async (c) => {
+    if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
+    const tmp = path.join(os.tmpdir(), `vestigo-backup-${Date.now()}.db`);
+    // a read-only connection of its own: SQLite refuses VACUUM while a statement is running on the
+    // app's connection (an export still downloading); either way it copies one consistent snapshot.
+    // Made in a worker thread and streamed from disk: the server neither waits nor holds the copy in memory.
+    // the copy is removed however the download ends, even when it is cancelled while being made
+    const drop = () => fs.unlink(tmp, () => {});
+    let gone = false;
+    c.res.on('close', () => { gone = true; });
+    let bytes;
+    try { bytes = await snapshotAsync({ db, dbFile: app.dbFile, dest: tmp }); } catch (err) { drop(); throw err; }
+    if (gone || c.res.destroyed) { drop(); return undefined; }
+    c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="vestigo-${new Date().toISOString().slice(0, 10)}.db"`, 'Content-Length': bytes });
+    pipeline(fs.createReadStream(tmp), c.res, drop);
+    return undefined;
+  }, { summary: 'Download a consistent SQLite backup' });
+
+  // automatic backups kept on the server (see services/backup.js)
+  const backups = () => { if (!app.backups) throw new HttpError(404, 'Backups are not available'); return app.backups; };
+  const backupFile = (name) => {
+    const b = backups();
+    if (!isBackupName(name) || !b.dir) throw new HttpError(404, 'No such backup');
+    const file = path.join(b.dir, name);
+    if (!fs.existsSync(file)) throw new HttpError(404, 'No such backup');
+    return file;
+  };
+  r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
+    summary: 'Automatic backups: schedule, folder and the files kept',
+    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade, at, bytes }] }',
+  });
+  r.post('/api/v1/backups', () => {
+    const b = backups();
+    if (!b.dir) throw new HttpError(409, 'Backups need a database file (this instance runs in memory)');
+    if (b.running) throw new HttpError(409, 'A backup is already running');
+    return b.runAsync({ reason: 'manual' });
+  }, { summary: 'Make a backup now (kept with the scheduled ones)', returns: '{ name, bytes, removed: [names] }' });
+  r.get('/api/v1/backups/:name', (c) => {
+    if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
+    const file = backupFile(c.params.name);
+    c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': fs.statSync(file).size });
+    fs.createReadStream(file).on('error', () => c.res.destroy()).pipe(c.res);
+    return undefined;
+  }, { summary: 'Download one kept backup' });
+  r.delete('/api/v1/backups/:name', (c) => { fs.unlinkSync(backupFile(c.params.name)); return { ok: true }; }, { summary: 'Delete one kept backup' });
+
+  r.get('/api/v1/summary/brief', () => brief(db) || { minutes: 0, parts: [], text: null }, {
+    summary: "Home's opening line: the last 7 days (today included) set against your usual week, in words, with the games behind it (tracked play only)",
+    returns: '{ day, minutes, days: [{ day, minutes }] (the last 7, oldest first), usual_week_minutes | null (the average of up to 8 weeks before; null under 2 weeks of tracking), usual_day_minutes | null, '
+      + 'compare: far_below|below|usual|above|far_above|null, games_played, games: [{ game_id, title, minutes }] (top 5), today: { minutes, game_id?, title? }, last_played: { game_id, title, day } | null, '
+      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked), '
+      + 'last_year: { from, to, minutes, game_id, title, game_minutes, estimated, parts } | null (the same 7 days a year ago, when one game held an hour of them; estimated history said with "about") }',
+  });
+}
