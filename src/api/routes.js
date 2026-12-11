@@ -323,13 +323,13 @@ export function registerRoutes(r, app) {
   r.put('/api/v1/auth/password', (c) => {
     for (const k of ['current', 'password']) if (c.body[k] != null && typeof c.body[k] !== 'string') throw new HttpError(400, `${k} must be a string`);
     if (auth.enabled() && !auth.checkPassword(String(c.body.current || ''))) throw new HttpError(401, 'Current password is wrong');
-    auth.setPassword(c.body.password ? String(c.body.password) : '');
+    const revoked = auth.setPassword(c.body.password ? String(c.body.password) : '');
     if (c.body.password) {
       const s = auth.createLoginSession();
       c.setCookie('pt_session', s.token, s.maxAge);
     }
-    return { ok: true, auth_enabled: auth.enabled() };
-  }, { summary: 'Set, change or remove (empty) the UI password', body: '{ current?, password }' });
+    return { ok: true, auth_enabled: auth.enabled(), tokens_revoked: revoked };
+  }, { summary: 'Set, change or remove (empty) the UI password. Signs out every other session and revokes full-access API tokens (read-only ones, such as a paired TV, keep working)', body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }' });
 
   // ---------- dashboard ----------
   r.get('/api/v1/summary', () => {
@@ -1625,13 +1625,18 @@ export function registerRoutes(r, app) {
   const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL) pairings.delete(k); };
   r.post('/api/v1/pair', (c) => {
     prunePairings();
-    if (pairings.size >= 20) throw new HttpError(429, 'Too many devices are waiting to pair. Try again in a few minutes.');
+    // SEC-3: 20 pending from anyone used to lock every TV out for ten minutes. Now one address may
+    // have 3 waiting, and a full list lets the oldest go (its TV simply asks for a new code)
+    const from = clientAddress(c.req);
+    const mine = [...pairings].filter(([, p]) => p.from === from && !p.token);
+    if (mine.length >= 3) pairings.delete(mine[0][0]);
+    if (pairings.size >= 50) pairings.delete([...pairings].find(([, p]) => !p.token)?.[0] ?? [...pairings.keys()][0]);
     const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
     let code;
     do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
     while ([...pairings.values()].some((p) => p.code === code));
     const id = crypto.randomBytes(24).toString('base64url');
-    pairings.set(id, { code, name, created: Date.now(), token: null });
+    pairings.set(id, { code, name, created: Date.now(), token: null, from });
     return { id, code, expires_in: PAIR_TTL / 1000, poll_seconds: 2 };
   }, {
     summary: 'Start pairing a device (a TV): returns a code to show, and a secret id to poll GET /pair/{id} with until someone enters the code in Settings',

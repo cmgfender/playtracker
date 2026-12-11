@@ -634,7 +634,7 @@ export async function settings(view, stale) {
   $('#imp-go').addEventListener('click', () => { const t = $('#imp-text').value; if (t.trim()) doImport(t); });
   $('#pw-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(r.auth_enabled ? 'Password saved' : 'Password removed'); rerender(); } catch (err) { fail(err); }
+    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} full-access API token${r.tokens_revoked === 1 ? ' was' : 's were'} revoked: make new ones under API tokens` : ''}`); rerender(); } catch (err) { fail(err); }
   });
   // Yamtrack: save and test the sign-in, the auto-send switch, send now, and follow a send while it runs
   let ytTimer;

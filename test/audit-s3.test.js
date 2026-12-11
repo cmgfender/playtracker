@@ -131,3 +131,29 @@ test('SEC-2: files an older version left world-readable are made private; other 
   assert.equal(mode('backups'), 0o700);
   assert.equal(mode('notes.txt'), 0o644);
 });
+
+test('SEC-3: twenty pairings from one address no longer lock a real TV out', async () => {
+  const s = await start();
+  try {
+    for (let i = 0; i < 25; i++) await fetch(`${s.api}/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const r = await fetch(`${s.api}/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Living room' }) });
+    assert.equal(r.status, 200);
+  } finally { s.stop(); }
+});
+
+test('SEC-4: changing the password revokes full-access API tokens, and keeps read-only ones', async () => {
+  const s = await start();
+  try {
+    const h = { 'content-type': 'application/json' };
+    const full = await (await fetch(`${s.api}/tokens`, { method: 'POST', headers: h, body: JSON.stringify({ name: 'script', scope: 'full' }) })).json();
+    const read = await (await fetch(`${s.api}/tokens`, { method: 'POST', headers: h, body: JSON.stringify({ name: 'tv', scope: 'read' }) })).json();
+    assert.ok(full.token && read.token, JSON.stringify(full));
+    const first = await fetch(`${s.api}/auth/password`, { method: 'PUT', headers: h, body: JSON.stringify({ password: 'secret-1' }) });
+    assert.equal((await first.json()).tokens_revoked, 0, 'the first password keeps the tokens made before it');
+    const cookie = first.headers.get('set-cookie').split(';')[0];
+    const set = await (await fetch(`${s.api}/auth/password`, { method: 'PUT', headers: { ...h, cookie }, body: JSON.stringify({ current: 'secret-1', password: 'secret-2' }) })).json();
+    assert.equal(set.tokens_revoked, 1);
+    assert.equal((await fetch(`${s.api}/settings`, { headers: { authorization: `Bearer ${full.token}` } })).status, 401);
+    assert.equal((await fetch(`${s.api}/stats/lifetime`, { headers: { authorization: `Bearer ${read.token}` } })).status, 200);
+  } finally { s.stop(); }
+});
