@@ -258,6 +258,25 @@ describe('release audit, web: the demo library', UI, () => {
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
+
+  test('WEB-20: clearing Started in the session editor is said, not silently ignored; the session keeps its times', async () => {
+    const h = await visit(S, '/sessions', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      const id = Number(await page.locator('[data-edit-session]').first().getAttribute('data-edit-session'));
+      const was = await S.ok(`/sessions/${id}`);
+      await page.locator('[data-edit-session]').first().click();
+      await page.locator('#s-save').waitFor();
+      await page.locator('[name=started]').fill('');
+      await page.locator('.fx-preview .fx-warn', { hasText: 'Started can’t be left empty' }).waitFor();
+      await page.locator('#s-save').click();
+      assert.ok(await page.locator('#s-save').isVisible(), 'the sheet stays open');
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'started', 'the field to fix has focus');
+      const now = await S.ok(`/sessions/${id}`);
+      assert.deepEqual([now.started_at, now.ended_at], [was.started_at, was.ended_at]);
+      clean(h);
+    } finally { await h.close(); }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {
