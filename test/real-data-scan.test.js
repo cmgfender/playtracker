@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openDb, SCHEMA_VERSION } from '../src/db.js';
+import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { applyItems, parseAccount, sameTitleFamily } from '../src/services/sync.js';
 import { saneTimes } from '../src/services/igdb.js';
@@ -59,7 +59,7 @@ test('51: migration 22 drops a stored "with extras" time that cannot be right', 
   const raw = new DatabaseSync(file);
   raw.exec("INSERT INTO games(id, title, norm_title, created_at, updated_at) VALUES (1, 'A', 'a', 0, 0), (2, 'B', 'b', 0, 0), (3, 'C', 'c', 0, 0)");
   raw.exec(`INSERT INTO game_meta(game_id, ttb_main, ttb_extra, fetched_at, matched_by) VALUES (1, NULL, 489915, 0, 't'), (2, 600, 9000, 0, 't'), (3, 600, 1500, 0, 't')`);
-  raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
+  raw.exec('PRAGMA user_version = 21'); // (back to before migration 22; the ones after it run again too)
   raw.close();
   const db = openDb(file);
   assert.deepEqual(db.prepare('SELECT ttb_extra FROM game_meta ORDER BY game_id').all().map((r) => r.ttb_extra), [null, null, 1500]);
