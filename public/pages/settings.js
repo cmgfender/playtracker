@@ -546,6 +546,7 @@ export async function settings(view, stale) {
       ${li(r.baseline_minutes, `${fmtHours(r.baseline_minutes)}h added as history, dated from the file`)}
       ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} a status, rating or notes ${r.details_filled === 1 ? 'it' : 'they'} did not have (yours are never replaced)`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
+      ${(r.warnings || []).slice(0, 5).map((w) => `<li style="color:var(--warn)">${esc(w)}</li>`).join('')}
       ${r.unchanged && !r.entries_created && !r.entries_updated && !r.synced_updated ? '<li>Nothing new — everything in this file is already here.</li>' : ''}
     </ul>`;
   const gameTrackSummary = (r) => {

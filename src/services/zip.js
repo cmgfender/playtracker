@@ -8,7 +8,9 @@ export function isZip(buf) {
 }
 
 /** Returns a Map of file name -> Buffer (directories and macOS metadata skipped). */
-export function readZip(buf, { maxBytes = 512 * 1024 * 1024, maxFiles = 2000 } = {}) {
+// (ENGINE-6: 64 MB unpacked is far more than any export from another app; 512 MB let a 200 KB zip
+// take the server to 8 GB)
+export function readZip(buf, { maxBytes = 64 * 1024 * 1024, maxFiles = 2000 } = {}) {
   // end of central directory: last 0x06054b50 within the final 64 KB
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {

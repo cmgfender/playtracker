@@ -3,7 +3,7 @@ import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
-import { toTime } from '../util.js';
+import { toTime, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
@@ -91,7 +91,17 @@ function minutesOf(row) {
  * 'baseline' (lifetime only), so a mass import never shows up as one giant burst of play.
  * Rows: { title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY[-MM[-DD]] or a timestamp), sessions?: [{date|started_at, minutes, note}] }
  */
+// ENGINE-6/7: what one import may hold. A few KB of zip inflated to millions of rows ran the server
+// (or the iPhone's engine) out of memory, and one row could add a hundred years
+export const MAX_IMPORT_ROWS = 50_000;
+export const MAX_IMPORT_SESSIONS = 1_000_000;
+export const MAX_ROW_MINUTES = 100 * 366 * 1440; // a hundred years, as the API's own limit
+
 export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
+  if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This file lists ${rows.length.toLocaleString('en-US')} games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}. Split it into smaller files.`);
+  let sessionRows = 0;
+  for (const r of rows) if (Array.isArray(r?.sessions)) sessionRows += r.sessions.length;
+  if (sessionRows > MAX_IMPORT_SESSIONS) throw new HttpError(400, `This file lists ${sessionRows.toLocaleString('en-US')} sessions; one import can hold up to ${MAX_IMPORT_SESSIONS.toLocaleString('en-US')}.`);
   const res = {
     games: 0, entries_created: 0, entries_updated: 0, merged_synced: 0, sessions: 0, sessions_restored: 0,
     baseline_minutes: 0, tracked_minutes: 0, skipped: 0, details_filled: 0,
@@ -308,6 +318,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const copy = Number.isInteger(Number(row.copy)) && Number(row.copy) >= 2 && Number(row.copy) <= 99 ? Number(row.copy) : 0;
       const acc = `${str(row.account).trim().toLowerCase()}${copy ? ` (copy ${copy})` : ''}`.trim();
       const reported = minutesOf(row);
+      if (reported > MAX_ROW_MINUTES) {
+        (res.warnings ||= []).push(`${title.slice(0, 80)}: ${Math.round(reported / 60).toLocaleString('en-US')} hours is more than a hundred years, so this row was left out`);
+        res.skipped++; continue;
+      }
       // never in the future (a date-only "today" is noon; a later date is no evidence)
       const lp = toTime(row.last_played || row.last_played_at, { span: 'end' });
       const lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;

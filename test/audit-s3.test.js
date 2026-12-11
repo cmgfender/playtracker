@@ -19,3 +19,54 @@ test('ENGINE-5: after the clock steps back an hour, the spacer does not sleep th
     assert.ok(real() - t1 >= 90, 'calls stay spaced');
   } finally { Date.now = real; }
 });
+
+import { createApp } from '../src/server.js';
+import { readZip } from '../src/services/zip.js';
+import zlib from 'node:zlib';
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+async function start() {
+  const inst = createApp({ dbFile: ':memory:', log: quiet, scheduler: false, password: '' });
+  await new Promise((r) => inst.server.listen(0, '127.0.0.1', r));
+  const api = `http://127.0.0.1:${inst.server.address().port}/api/v1`;
+  return { inst, api, db: inst.app.db, stop: () => { inst.server.closeAllConnections?.(); inst.close(); } };
+}
+/** A one-file zip (deflate). */
+function zipOf(name, data) {
+  const comp = zlib.deflateRawSync(data);
+  const n = Buffer.from(name);
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(n.length, 26);
+  const cen = Buffer.alloc(46); cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(8, 10);
+  cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(n.length, 28); cen.writeUInt32LE(0, 42);
+  const body = Buffer.concat([local, n, comp]);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(46 + n.length, 12); end.writeUInt32LE(body.length, 16);
+  return Buffer.concat([body, cen, n, end]);
+}
+
+test('ENGINE-6: a small zip that inflates past 64 MB is refused', () => {
+  const big = zipOf('games.csv', Buffer.alloc(80 * 1024 * 1024, 0x61));
+  assert.ok(big.length < 1024 * 1024);
+  assert.throws(() => readZip(big), (e) => e.status === 413);
+});
+
+test('ENGINE-6: more than 50,000 games in one import is refused with a 400', async () => {
+  const s = await start();
+  try {
+    const rows = Array.from({ length: 50_001 }, (_, i) => ({ title: `G${i}`, playtime_minutes: 1 }));
+    const r = await fetch(`${s.api}/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rows) });
+    assert.equal(r.status, 400);
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n, 0);
+  } finally { s.stop(); }
+});
+
+test('ENGINE-7: a row with more than a hundred years is left out, with a warning', async () => {
+  const s = await start();
+  try {
+    const r = await fetch(`${s.api}/import`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: 'title,playtime_hours\nHuge,999999\nFine,10\n' });
+    const body = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(s.db.prepare('SELECT COALESCE(SUM(playtime_min), 0) m FROM entries').get().m, 600);
+    assert.match(JSON.stringify(body), /hundred years/);
+  } finally { s.stop(); }
+});
