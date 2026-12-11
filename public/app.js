@@ -898,10 +898,30 @@ function focusPage(view) {
 const offlineState = () => {
   // the iPhone app with a server: the phone may be online and only the server out of reach (away from home)
   const server = window.vestigoApp?.mode === 'server' && navigator.onLine;
-  return `<div class="empty"><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : 'You’re offline'}</h2>
-  <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.' : 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'}</p>
+  // copies of pages are kept only by the service worker (https or localhost) or the app: in a browser on
+  // plain http (the usual install on a home network) there are none, and the device itself is online
+  const kept = !!navigator.serviceWorker?.controller || OFFLINE_COPIES;
+  const unreachable = !server && navigator.onLine;
+  waitForServer();
+  return `<div class="empty" data-offline-state><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : unreachable ? 'Can’t reach your Vestigo server' : 'You’re offline'}</h2>
+  <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.'
+    : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
+      : unreachable ? 'Vestigo isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.'
+        : 'This page opens again by itself when you’re back online.'}</p>
   <button class="btn" data-action="retry">Retry</button></div>`;
 };
+// while a page says the server is out of reach, ask it now and then, and open the page once it answers
+let serverWait = null;
+function waitForServer() {
+  if (serverWait) return;
+  serverWait = setInterval(async () => {
+    if (!$('#view [data-offline-state]')) { clearInterval(serverWait); serverWait = null; return; }
+    try {
+      const r = await fetch('/api/v1/health', { cache: 'no-store' });
+      if (r.ok && !r.headers.get('X-Vestigo-Offline')) { clearInterval(serverWait); serverWait = null; rerender(); }
+    } catch { /* still out of reach */ }
+  }, 4000);
+}
 
 // ---------- the iOS app's top bar: a page below a tab gets its title and a Back chevron ----------
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
