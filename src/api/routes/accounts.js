@@ -1,9 +1,10 @@
 // Platform accounts, syncs and what is being played now.
+import { duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
 import { validateSettings } from '../../services/settings.js';
-import { pruneEmptyGames } from '../../services/library.js';
+import { pruneEmptyGames, manualEntry } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
@@ -12,7 +13,7 @@ import { publicAccount, requireFields, MAX_PLAYTIME_MIN, objectField, boolField,
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
-  const { clamp, preview, arr, db, settings, sync, offered, signIns } = ctx;
+  const { clamp, preview, arr, db, settings, sync, offered, signIns, dry } = ctx;
 
   // ---------- accounts & syncs ----------
   r.get('/api/v1/accounts', () => db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
@@ -69,6 +70,18 @@ export function register(r, app, ctx) {
       if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
       schedule = JSON.stringify(v.values);
     }
+    // WEB-2: the same Steam account twice (a double click, a retry on a slow network) is one account,
+    // never a second one that counts every hour again. (Only Steam names the account itself: the
+    // other platforms' fields are sign-in tokens, which change and say nothing about who it is; the
+    // Connect button sends one request at a time for every platform.)
+    const idKey = { steam: 'steam_id' }[platform];
+    const idOf = (cfg) => (String(cfg?.[idKey] ?? '').trim() ? `${String(cfg[idKey]).trim()}|${String(cfg.api_key ?? '').trim()}`.toLowerCase() : '');
+    if (idKey && idOf(config)) {
+      for (const other of db.prepare('SELECT id, name, config FROM accounts WHERE platform = ?').all(platform)) {
+        let cfg; try { cfg = JSON.parse(other.config || '{}'); } catch { cfg = {}; }
+        if (idOf(cfg) === idOf(config)) throw new HttpError(409, `This ${providers[platform].label} account is already connected (as "${other.name}"). Its games are counted once.`);
+      }
+    }
     const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
     if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
@@ -106,18 +119,47 @@ export function register(r, app, ctx) {
     return publicAccount(sync.account(a.id), sync);
   }, { summary: 'Update an account (name, credentials, enabled, schedule override)', body: '{ name?, config?, enabled?, schedule?: { schedule_mode, schedule_every, schedule_time, … } | null }' });
 
+  // accounts linked twice (audit WEB-2): the server folds them once at start; this does it again, or previews it
+  r.get('/api/v1/accounts/duplicates', () => ({ groups: duplicateAccounts(db) }), {
+    summary: 'Accounts that are one account linked twice (the same SteamID, or the same sign-in typed twice)',
+    returns: '{ groups: [{ keep, twins: [account ids], platform, name }] }',
+  });
+  r.post('/api/v1/accounts/fold-duplicates', (c) => {
+    const out = foldDuplicateAccounts(db, { dryRun: dry(c) });
+    for (const g of out) for (const id of g.folded || []) sync.forget(id);
+    return { dry_run: dry(c), folds: out };
+  }, {
+    summary: 'Fold accounts linked twice into the oldest: copies only a twin has move to it, a copy both have is kept once. Each fold is in Recent fixes (undoable). dry_run=true measures without changing anything',
+    returns: '{ dry_run, folds: [{ keep, folded, moved, dropped, change } | { dry_run, label, effect }] }',
+  });
+
   r.delete('/api/v1/accounts/:id', (c) => {
     const id = toInt(c.params.id);
     if (!sync.account(id)) throw new HttpError(404, 'Account not found');
+    let kept = 0;
     tx(db, () => {
+      // a game only this account held, that you gave a status, a date, a rating, notes or a heart,
+      // stays in the library with all of that (a copy added by hand, no hours): unlinking a service
+      // never deletes your own record of a game. The account's hours, sessions and achievements go.
+      const mine = db.prepare(`SELECT g.id, MIN(e.platform) platform FROM games g JOIN entries e ON e.game_id = g.id AND e.account_id = ?
+        WHERE NOT EXISTS (SELECT 1 FROM entries x WHERE x.game_id = g.id AND (x.account_id IS NULL OR x.account_id <> ?))
+          AND (g.status <> 'unset' OR g.rating IS NOT NULL OR COALESCE(g.notes, '') <> '' OR g.favorite = 1
+            OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL)
+        GROUP BY g.id`).all(id, id);
+      const now = Date.now();
+      for (const g of mine) {
+        const e = manualEntry(db, g.id, now);
+        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run({ steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch' }[g.platform] || g.platform, e.id);
+        kept++;
+      }
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
       // ids are reused: an account linked later must not inherit this one's API usage
       db.prepare('DELETE FROM api_usage WHERE account_id = ?').run(id);
       pruneEmptyGames(db);
     });
     sync.forget(id);
-    return { ok: true };
-  }, { summary: 'Unlink an account and delete its data' });
+    return { ok: true, kept_games: kept };
+  }, { summary: 'Unlink an account and delete its data. Games only it held that have a status, date, rating, notes or a heart are kept (kept_games), without its hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
     const id = toInt(c.params.id);

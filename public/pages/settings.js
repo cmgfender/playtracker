@@ -34,7 +34,7 @@ export function backupBox(b) {
   const err = b.last_error ? `<p class="small" style="color:var(--bad-ink);margin:6px 0">The last backup failed ${ago(b.last_error.at)}: ${esc(b.last_error.message)}. It is tried again a few hours later.</p>` : '';
   const line = b.last ? `Last backup ${ago(b.last.at)} (${mb(b.last.bytes)})` : 'No backup yet';
   const next = b.enabled && b.next_at ? ` · next ${b.next_at - Date.now() < 60_000 ? 'in a minute' : `${fmtDate(b.next_at)} ${new Date(b.next_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}` : b.enabled ? '' : ' · automatic backups are off';
-  const rows = b.files.map((f) => `<div class="item"><div class="grow"><div class="ttl mono small ellipsis">${esc(f.name)}</div><div class="sub">${fmtDate(f.at, { year: 'numeric', month: 'short', day: 'numeric' })} ${new Date(f.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · ${mb(f.bytes)}${f.kind === 'before-upgrade' ? ' · before an update' : f.kind === 'before-import' ? ' · before an import' : ''}</div></div>
+  const rows = b.files.map((f) => `<div class="item"><div class="grow"><div class="ttl mono small ellipsis">${esc(f.name)}</div><div class="sub">${fmtDate(f.at, { year: 'numeric', month: 'short', day: 'numeric' })} ${new Date(f.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · ${mb(f.bytes)}${f.kind === 'before-upgrade' ? ' · before an update' : f.kind === 'before-import' ? ' · before an import' : f.kind === 'icloud' ? ' · set aside by iCloud sync' : ''}</div></div>
     ${b.can_download === false ? '' : `<a class="btn sm ghost" href="/api/v1/backups/${encodeURIComponent(f.name)}" download aria-label="Download ${esc(f.name)}">${icon('download')}</a>`}<button class="btn sm ghost danger" data-bk-del="${esc(f.name)}" aria-label="Delete ${esc(f.name)}">${icon('trash')}</button></div>`).join('');
   return `${err}<div class="row wrap" style="margin-top:8px;align-items:center"><button class="btn sm" id="bk-now">${icon('download')}Back up now</button><span class="small muted">${line}${next}</span></div>
     ${b.files.length ? `<details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">${b.files.length} kept · ${mb(b.total_bytes)}</summary><div class="list" style="margin-top:6px">${rows}</div>${b.can_download === false ? '<p class="small muted" style="margin:6px 0 0">Set a password (Security) to download backups from here: each holds your account keys. They are on the server in the backups folder.</p>' : ''}</details>` : ''}`;
@@ -198,7 +198,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
   const values = (st) => ({
     appearance: `${THEME_NAME[st.theme] || 'Auto'} · ${(ACCENTS.find(([c]) => c === accentOf(st))?.[1] || 'Custom').replace(' (default)', '')}`,
     library: st.library_view === 'list' ? 'List' : 'Covers',
-    schedule: esc(clockWords(st.schedule_label)),
+    // (on the iPhone checks come while the app is open and when iOS allows: a clock time it can't keep is not shown)
+    schedule: state.runtime === 'ios' ? 'While the app is open' : esc(clockWords(st.schedule_label)),
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
     export: { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
@@ -546,6 +547,7 @@ export async function settings(view, stale) {
       ${li(r.baseline_minutes, `${fmtHours(r.baseline_minutes)}h added as history, dated from the file`)}
       ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} a status, rating or notes ${r.details_filled === 1 ? 'it' : 'they'} did not have (yours are never replaced)`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
+      ${(r.warnings || []).slice(0, 5).map((w) => `<li style="color:var(--warn)">${esc(w)}</li>`).join('')}
       ${r.unchanged && !r.entries_created && !r.entries_updated && !r.synced_updated ? '<li>Nothing new — everything in this file is already here.</li>' : ''}
     </ul>`;
   const gameTrackSummary = (r) => {
@@ -633,7 +635,7 @@ export async function settings(view, stale) {
   $('#imp-go').addEventListener('click', () => { const t = $('#imp-text').value; if (t.trim()) doImport(t); });
   $('#pw-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(r.auth_enabled ? 'Password saved' : 'Password removed'); rerender(); } catch (err) { fail(err); }
+    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} full-access API token${r.tokens_revoked === 1 ? ' was' : 's were'} revoked: make new ones under API tokens` : ''}`); rerender(); } catch (err) { fail(err); }
   });
   // Yamtrack: save and test the sign-in, the auto-send switch, send now, and follow a send while it runs
   let ytTimer;
@@ -650,13 +652,16 @@ export async function settings(view, stale) {
     const body = { yamtrack_url: $('#yt-url').value.trim(), yamtrack_username: $('#yt-user').value.trim() };
     if ($('#yt-pass').value) body.yamtrack_password = $('#yt-pass').value;
     if (!body.yamtrack_url || !body.yamtrack_username || (!body.yamtrack_password && !s.yamtrack_password_set)) { fail(new Error('Add the address, username and password')); return; }
+    // the saved password goes only to the address and user it was saved for (the server drops it on a change)
+    if (!body.yamtrack_password && s.yamtrack_password_set && (body.yamtrack_url.replace(/\/+$/, '') !== String(s.yamtrack_url || '').replace(/\/+$/, '') || body.yamtrack_username !== s.yamtrack_username)) { fail(new Error('Type the password again for the new address or username')); return; }
     b.disabled = true;
     const label = b.innerHTML;
     b.innerHTML = `${icon('sync')}Signing in…`;
     try {
+      // signed in first, saved only then: a sign-in that fails changes nothing (the page and what is saved agree)
+      const r = await api('/yamtrack/test', { method: 'POST', body });
       await api('/settings', { method: 'PUT', body });
       $('#yt-pass').value = '';
-      const r = await api('/yamtrack/test', { method: 'POST' });
       toast(`Signed in to Yamtrack at ${r.url}`);
       rerender();
     } catch (err) { fail(err); b.disabled = false; b.innerHTML = label; }

@@ -141,7 +141,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
         </div>
       </div>
       ${alts.length ? `<div class="sg-alts"><div class="eyebrow" id="sg-or-${hid || 'd'}">Or try</div><ul class="sg-alt-list" aria-labelledby="sg-or-${hid || 'd'}">${alts.map((a, i) => `<li><button type="button" class="sg-alt" data-sg-swap="${i + 1}" aria-label="Show ${esc(a.title)}: ${esc(line(a))}">
-        ${cover(a)}<span class="grow"><span class="ttl ellipsis">${esc(a.title)}</span><span class="sub">${esc(line(a))}</span></span>${icon('chevR', 'ic-16')}</button></li>`).join('')}</ul></div>` : ''}
+        ${cover(a).replace('<div class="cover', '<div aria-hidden="true" class="cover')}<span class="grow"><span class="ttl ellipsis">${esc(a.title)}</span><span class="sub">${esc(line(a))}</span></span>${icon('chevR', 'ic-16')}</button></li>`).join('')}</ul></div>` : ''}
       ${foot}`;
     restoreFocus(keep);
   }

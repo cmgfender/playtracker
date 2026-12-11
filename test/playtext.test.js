@@ -147,6 +147,14 @@ describe('how long', () => {
     assert.equal(hours('half an hour'), 30);
     assert.equal(hours('3 days of play'), 3 * 24 * 60);
   });
+  test('a decimal comma (release audit WEB-6): "1,5 hours" is an hour and a half, "1,000 hours" a thousand', () => {
+    assert.equal(hours('1,5 hours'), 90);
+    assert.equal(hours('2,25 hours'), 135);
+    assert.equal(hours('12,5h'), 750);
+    assert.equal(hours('1,000 hours'), 60000);
+    assert.equal(hours('about 1,200 hours'), 72000);
+    assert.equal(read('yesterday 1,5 hours', { nowDefault: true, release: null, releasedOn: [] }).plays[0].minutes, 90);
+  });
   test('vague amounts: a number, marked as a guess', () => {
     for (const [t, h] of [['a few hours', 3], ['a couple of hours', 2], ['several hours', 5], ['dozens of hours', 30], ['hundreds of hours', 200]]) {
       const { p } = one(`${t} on N64 in 1999`);

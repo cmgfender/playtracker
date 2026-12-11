@@ -207,7 +207,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
   }
   return `<div class="item sess ${selected ? 'sel' : ''}" data-sid="${s.id}">
     ${selectable ? `<input type="checkbox" class="check" data-sel="${s.id}" ${selected ? 'checked' : ''} aria-label="Select ${esc(s.title)}, ${esc(fmtMin(s.minutes))}">` : ''}
-    ${showGame ? `<a href="/game/${s.game_id}" data-link>${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
+    ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
       <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
@@ -249,7 +249,7 @@ function launchesItem(s, parts, { showGame, platLabel, day, sitting = false }) {
   const what = sitting ? `${parts.length} parts` : seen > parts.length ? `${parts.length} of ${seen} launches` : `${parts.length} launches`;
   const id = `ln-${s.id}`;
   return `<div class="item sess sess-group" data-sid="${s.id}">
-    ${showGame ? `<a href="/game/${s.game_id}" data-link>${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
+    ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
       <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
@@ -333,8 +333,9 @@ function sessionAchLine(s) {
  * option (aria-activedescendant), Enter picks it, Escape closes the list (not the dialog); a hidden
  * live line says how many games were found and which one was picked.
  */
-function gamePicker(input, onPick) {
+function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
   let timer; let seq = 0; let active = -1;
+  let pickedTitle = null; // WEB-3: retyping the title un-picks the game, so Save never goes to the old one
   const box = document.createElement('div');
   box.className = 'list card gp-list';
   box.id = 'gp-list';
@@ -371,13 +372,18 @@ function gamePicker(input, onPick) {
     live.textContent = `${plural(r.items.length, 'game')} found`;
   };
   const pick = async (o) => {
+    const typed = input.value;
     const g = o.dataset.pick ? await api(`/games/${o.dataset.pick}`) : await api('/games', { method: 'POST', body: { title: input.value.trim() } });
+    if (input.value !== typed) return; // retyped while it loaded: what is typed now wins
     input.value = g.title;
+    pickedTitle = g.title;
     open(false);
     live.textContent = `${g.title} picked`;
     onPick(g);
   };
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160); });
+  input.addEventListener('input', () => {
+    if (pickedTitle != null && input.value.trim() !== pickedTitle.trim()) { pickedTitle = null; onUnpick(); }
+    clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160); });
   input.addEventListener('keydown', async (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -469,13 +475,26 @@ export function sentenceTitle(unused) {
   const runs = unused.map((x) => String(x).trim().replace(TITLE_LEAD, '').replace(TITLE_TRAIL, '').trim()).filter((x) => x.length >= 2 && /\p{L}/u.test(x));
   return runs.sort((a, b) => b.length - a.length)[0] || '';
 }
-const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return []; }));
+// (null when the server could not be reached: then no game is offered as new, the library is just out of sight)
+const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return null; }));
+/** Where `phrase` stands in `text` as whole words (any case), as findGame reports a game: { start, end }, or null. */
+function phraseAt(text, phrase) {
+  const t = text.toLowerCase(); const w = phrase.toLowerCase().trim();
+  const word = (ch) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  for (let i = t.indexOf(w); w && i >= 0; i = t.indexOf(w, i + 1)) if (!word(t[i - 1]) && !word(t[i + w.length])) return { start: i, end: i + w.length };
+  return null;
+}
 
 export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) {
   const id = 'add';
   let picked = game; let hint = game ? playthroughHints(game) : {};
   let byHand = !!game; // a game you picked (or this page's) is not changed by the sentence
   let names = []; let found = null; let loading = 0;
+  let namesDown = false; // the library's names could not be read (the server is out of reach)
+  // words the sentence names that no title matches whole ("stardew", "witcher 3"): the games the
+  // search palette finds for them (the same search, /games?q=), offered before "add as a new game"
+  const near = new Map(); let nearHit = null;
+  let alias = null; // { id, title, phrase }: "stardew" is Stardew Valley, once you said so
   let say = null;
   let newTitle = ''; // a title the sentence names that is not in the library yet ("Hades", on a new library)
   const sessionBody = (p) => {
@@ -499,7 +518,10 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
       ready: () => !!picked && !!say?.ready(),
       get waiting() {
         if (!say?.active()) return 'Say what you played: the game, how long and when.';
-        if (!picked) return loading ? 'Finding the game…' : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
+        if (!picked) {
+          if (namesDown && !byHand) return 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
+          return loading ? 'Finding the game…' : nearHit ? `Which game? Did you mean ${esc(nearHit.title)}? Pick it above, or search for it.` : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
+        }
         return say.waiting();
       },
       mount(el, show) {
@@ -516,17 +538,44 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         // what the sentence names but the library doesn't have: offered as a new game, one tap
         const offer = () => {
           if (!note || !gp) return;
-          newTitle = picked || byHand || loading ? '' : sentenceTitle(say?.unused() || []);
+          // (with the library out of reach, a game you have would be offered as new: nothing is offered)
+          newTitle = picked || byHand || loading || namesDown ? '' : sentenceTitle(say?.unused() || []);
+          const hits = newTitle ? near.get(newTitle.toLowerCase()) : null;
+          if (newTitle && !hits) lookNear(newTitle);
+          nearHit = hits?.[0] || null;
           if (!newTitle) { if (note.dataset.offer) { note.hidden = true; delete note.dataset.offer; } return; }
-          if (note.dataset.offer === newTitle && !note.hidden) return; // (redrawn, a tap on it would be lost)
-          note.dataset.offer = newTitle;
+          const key = `${newTitle}\u0001${hits ? nearHit?.id ?? '' : '…'}`;
+          if (note.dataset.offer === key && !note.hidden) return; // (redrawn, a tap on it would be lost)
+          note.dataset.offer = key;
           note.hidden = false;
-          note.innerHTML = `Not in your library yet. <button type="button" class="link" data-add-new>Add “${esc(newTitle)}” as a new game</button>`;
+          note.innerHTML = !hits ? `Looking for “${esc(newTitle)}” in your library…`
+            : nearHit ? `Did you mean <button type="button" class="link" data-near="${nearHit.id}">${esc(nearHit.title)}</button>? Or <button type="button" class="link" data-add-new>add “${esc(newTitle)}” as a new game</button>.`
+              : `Not in your library yet. <button type="button" class="link" data-add-new>Add “${esc(newTitle)}” as a new game</button>`;
         };
         // a tap here must not blur the sentence first: the sheet reflows when its box loses focus
         // (the hint comes back), and the tap would land on whatever moved under it
         for (const x of [note, el.querySelector('.add-alt')]) x?.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+        // the palette's search, for the words: the whole run, then its longest word ("witcher" of "witcher pc")
+        const lookNear = (term) => {
+          const k = term.toLowerCase();
+          if (near.has(k) || near.has(`?${k}`)) return;
+          near.set(`?${k}`, true);
+          const find = (q) => api(`/games?${new URLSearchParams({ q, limit: '3', hidden: 'all', sort: 'recent' })}`).then((r) => r.items, () => []);
+          const word = term.split(/\s+/).filter((x) => x.length >= 4).sort((a, b) => b.length - a.length)[0];
+          find(term).then((xs) => (xs.length || !word || word === term ? xs : find(word))).then((xs) => {
+            near.set(k, xs);
+            if (el.isConnected) { offer(); show(); }
+          });
+        };
         note?.addEventListener('click', async (e) => {
+          const n = e.target.closest('[data-near]');
+          if (n && nearHit && newTitle) {
+            // that game, named by these words: marked in the sentence as a title found there is
+            alias = { id: nearHit.id, title: nearHit.title, phrase: newTitle };
+            delete note.dataset.offer;
+            say.redo(); follow();
+            return;
+          }
           const b = e.target.closest('[data-add-new]');
           if (!b || !newTitle) return;
           b.disabled = true;
@@ -537,7 +586,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
             take(g, 'new');
             note.hidden = false; note.textContent = `${g.title} is in your library now.`;
             // read again with the new name known, so the sentence marks it as the game
-            gameNames().then((xs) => { names = xs; if (el.isConnected) say.redo(); });
+            gameNames().then((xs) => { names = xs || names; if (el.isConnected) say.redo(); });
           } catch (err) { b.disabled = false; fail(err); }
         });
         say = mountSay(el, id, game, hint, () => { offer(); show(); }, {
@@ -546,6 +595,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
           // the game the sentence names: highlighted, and its words not read as when or where
           pre: (text) => {
             found = findGame(text, names);
+            if (!found && alias) { const at = phraseAt(text, alias.phrase); if (at) found = { id: alias.id, title: alias.title, ...at }; }
             const use = found && (!byHand || found.id === picked?.id);
             if (!use) return null;
             return { text: text.slice(0, found.start) + ' '.repeat(found.end - found.start) + text.slice(found.end), marks: [{ start: found.start, end: found.end, kind: 'game' }] };
@@ -558,10 +608,20 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
           const my = ++loading;
           try { const g = await api(`/games/${found.id}`); if (my === loading && el.isConnected && !byHand) take(g, 'said'); } catch (e) { fail(e); } finally { if (my === loading) loading = 0; }
         };
-        box.addEventListener('input', follow);
-        gameNames().then((xs) => { names = xs; if (box.value.trim()) { say.redo(); follow(); } });
+        let retry = null;
+        const readNames = () => gameNames().then((xs) => {
+          namesDown = !xs; names = xs || [];
+          if (el.isConnected && box.value.trim()) { say.redo(); follow(); }
+          show();
+          // out of reach: asked again every few seconds while the sheet is open, not only as you type
+          // (a keystroke while the failing request was still out shared its answer)
+          clearTimeout(retry);
+          if (namesDown && el.isConnected) retry = setTimeout(() => { if (el.isConnected && namesDown) readNames(); }, 3000);
+        });
+        box.addEventListener('input', () => { if (namesDown) readNames(); else follow(); }); // (out of reach: asked again as you type)
+        readNames();
         if (gp) {
-          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); });
+          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => { if (byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
           // clearing the search lets the sentence name the game again
           gp.addEventListener('input', () => { if (!gp.value.trim() && byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
         }
@@ -654,10 +714,14 @@ async function editSessionModal(id, onDone = rerender) {
         return b;
       };
       const out = el.querySelector('.fx-body');
+      // a time that was there and was cleared: a session keeps its times, so it is said, not silently kept
+      const cleared = () => ['started', 'ended'].filter((n) => v(n).defaultValue && !v(n).value);
+      const clearedNote = (xs) => `<p class="fx-warn">${icon('info', 'ic-inline')}${xs.length > 1 ? 'Started and Ended' : xs[0] === 'started' ? 'Started' : 'Ended'} can’t be left empty: a session keeps its times. Pick a new time, or Cancel to leave ${xs.length > 1 ? 'them' : 'it'} as ${xs.length > 1 ? 'they were' : 'it was'}.</p>`;
       let seq = 0; let t;
       const preview = () => {
         clearTimeout(t);
         t = setTimeout(async () => {
+          if (cleared().length) { ++seq; out.innerHTML = clearedNote(cleared()); return; }
           const b = body(); const my = ++seq;
           if (!Object.keys(b).length) { out.innerHTML = '<p class="fx-note">Change something above to see what it does.</p>'; return; }
           if (Object.keys(b).every((k) => k === 'note')) { out.innerHTML = `<p class="fx-note">${icon('check', 'ic-inline')}Only the note changes.</p>`; return; }
@@ -670,6 +734,8 @@ async function editSessionModal(id, onDone = rerender) {
       el.addEventListener('input', preview);
       el.addEventListener('change', preview);
       el.querySelector('#s-save').addEventListener('click', async () => {
+        const gone = cleared();
+        if (gone.length) { clearTimeout(t); ++seq; out.innerHTML = clearedNote(gone); v(gone[0]).focus(); return; }
         const b = body();
         if (!Object.keys(b).length) { close(); return; }
         try { const r = await api(`/sessions/${s.id}`, { method: 'PATCH', body: b }); close(); changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated'); onDone(); } catch (e) { fail(e); }

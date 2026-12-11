@@ -1,5 +1,6 @@
 // Settings, assumed history, API tokens and pairing a TV.
 import crypto from 'node:crypto';
+import { clientAddress } from './common.js';
 import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
 import { memo } from '../../services/stats.js';
@@ -21,6 +22,9 @@ export function register(r, app, ctx) {
     const v = validateSettings(c.body || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
+    // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
+    // address or user drops it unless a password comes with the change, so it is never sent elsewhere.
+    if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k]) && !('yamtrack_password' in v.values)) v.values.yamtrack_password = '';
     settings.set(v.values);
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away
@@ -61,16 +65,22 @@ export function register(r, app, ctx) {
   const PAIR_TTL = 10 * 60_000;
   const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
   const pairings = new Map(); // secret id -> { code, name, created, token }
-  const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL) pairings.delete(k); };
+  const PAIR_HANDED = 60_000; // how long the token can be asked for again after it was first handed over
+  const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL || (p.handed && now - p.handed > PAIR_HANDED)) pairings.delete(k); };
   r.post('/api/v1/pair', (c) => {
     prunePairings();
-    if (pairings.size >= 20) throw new HttpError(429, 'Too many devices are waiting to pair. Try again in a few minutes.');
+    // SEC-3: 20 pending from anyone used to lock every TV out for ten minutes. Now one address may
+    // have 3 waiting, and a full list lets the oldest go (its TV simply asks for a new code)
+    const from = clientAddress(c.req);
+    const mine = [...pairings].filter(([, p]) => p.from === from && !p.token);
+    if (mine.length >= 3) pairings.delete(mine[0][0]);
+    if (pairings.size >= 50) pairings.delete([...pairings].find(([, p]) => !p.token)?.[0] ?? [...pairings.keys()][0]);
     const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
     let code;
     do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
     while ([...pairings.values()].some((p) => p.code === code));
     const id = crypto.randomBytes(24).toString('base64url');
-    pairings.set(id, { code, name, created: Date.now(), token: null });
+    pairings.set(id, { code, name, created: Date.now(), token: null, from });
     return { id, code, expires_in: PAIR_TTL / 1000, poll_seconds: 2 };
   }, {
     summary: 'Start pairing a device (a TV): returns a code to show, and a secret id to poll GET /pair/{id} with until someone enters the code in Settings',
@@ -81,11 +91,13 @@ export function register(r, app, ctx) {
     const p = pairings.get(c.params.id);
     if (!p) throw new HttpError(404, 'This pairing code has expired. Start again for a new one.');
     if (!p.token) return { status: 'pending', code: p.code };
-    pairings.delete(c.params.id); // the token is handed over once
+    // handed over, and asked for again for a minute after: a reply lost on the way left the device
+    // showing a new code and the first token unused (TV-10)
+    p.handed ??= Date.now();
     return { status: 'paired', token: p.token, scope: 'read' };
   }, {
-    summary: 'Poll a pairing: pending until the code is entered, then the read-only token, once', tag: 'auth', public: true,
-    returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or already handed over',
+    summary: 'Poll a pairing: pending until the code is entered, then the read-only token (repeated for a minute, for a reply that was lost)', tag: 'auth', public: true,
+    returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or handed over more than a minute ago',
   });
   r.post('/api/v1/pair/approve', (c) => {
     if (c.auth.via === 'token') throw new HttpError(403, 'Enter the code in Vestigo\'s Settings, signed in');

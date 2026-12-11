@@ -205,10 +205,14 @@ export function rateHeaders(headers, now = Date.now()) {
 /** Simple spacing limiter: at most one call every `ms` per key. */
 export function spacer(ms) {
   let next = 0;
+  let waiting = 0;
   return async () => {
     const now = Date.now();
+    // ENGINE-5: a clock stepped back (NTP, a resumed VM) left `next` an hour ahead, and every call
+    // slept that hour. No more than the queue ahead can ever be owed: anything beyond is the clock
+    if (next - now > ms * (waiting + 1)) next = now;
     const wait = Math.max(0, next - now);
     next = Math.max(now, next) + ms;
-    if (wait) await sleep(wait);
+    if (wait) { waiting++; try { await sleep(wait); } finally { waiting--; } }
   };
 }

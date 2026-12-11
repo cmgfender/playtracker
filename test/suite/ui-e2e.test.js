@@ -2953,7 +2953,7 @@ describe('Offline: service worker cache and banner', UI, () => {
       assert.equal(await page.locator('#offline-bar').getAttribute('role'), 'status');
       await page.locator('.side a.nav-link', { hasText: 'Duplicates' }).click();
       await waitView(page);
-      assert.match(await page.locator('#view').innerText(), /You’re offline/, 'a page never cached says so instead of failing');
+      assert.match(await page.locator('#view').innerText(), /Can’t reach your Vestigo server[\s\S]*not been saved for offline use/, 'a page never cached says so instead of failing (the device is online: the server is what is out of reach)');
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });

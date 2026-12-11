@@ -664,7 +664,7 @@ describe('history-only arrivals', () => {
 });
 
 // =====================================================================
-// Found on Charles's library by the platform audit
+// Found on a real library by the platform audit
 // =====================================================================
 describe('your dates cap every estimate', () => {
   test('A-L1 Nintendo "recent play" minutes never land after the end date you set (Ocarina, entry 1830)', async () => {
