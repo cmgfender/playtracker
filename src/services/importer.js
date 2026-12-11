@@ -457,10 +457,15 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // Totals not covered by explicit sessions are history: date them from whatever the
         // file tells us (first played / date added / last played / play count).
         st.addHistory.run(baseline, entry.id);
+        // Vestigo's own export says when tracking began and what was known of the play before it
+        // (ENGINE-1): history stays before that start, dated from the same evidence as before
+        const trackedFrom = past(row.tracked_from);
+        const start = Number.isFinite(earliestSession) ? earliestSession : now;
         fillEvidence(entry.id, {
           ...evidenceOf(row),
-          tracking_start: Number.isFinite(earliestSession) ? earliestSession : now,
-          last_played_at: lastPlayed ? Math.min(lastPlayed, Number.isFinite(earliestSession) ? earliestSession : lastPlayed) : undefined,
+          tracking_start: trackedFrom ? Math.min(trackedFrom, start) : start,
+          last_played_at: trackedFrom ? past(row.played_before)
+            : lastPlayed ? Math.min(lastPlayed, Number.isFinite(earliestSession) ? earliestSession : lastPlayed) : undefined,
         });
         toInfer.add(entry.id);
         res.baseline_minutes += baseline;
@@ -498,7 +503,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -534,7 +539,9 @@ export function* exportChunks(db, format = 'json') {
     const choice = h.mode === 'undated' ? { mode: 'undated', ...win }
       : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}) }
         : null;
-    return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice };
+    // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
+    // history from the same evidence, never into weeks Vestigo was already watching)
+    return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
@@ -557,7 +564,7 @@ export function* exportChunks(db, format = 'json') {
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
       const hx = historyOf(r);
-      Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end });
+      Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
       if (pt.kind) Object.assign(rec, { kind: pt.kind, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });

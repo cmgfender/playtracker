@@ -41,3 +41,26 @@ test('ENGINE-2: sessions never add up to more than the platform total (fuzz seed
     assert.equal(e.s, e.t);
   } finally { h.stop(); }
 });
+
+test('ENGINE-1: a restore from the JSON export keeps undated history undated, out of tracked weeks', async () => {
+  now = T('2025-02-01T17:00:00Z');
+  const a = await start();
+  let exp;
+  try {
+    const acc = (await a.post('/accounts', { platform: 'custom', name: 'Xbox', config: {} })).body.id;
+    await a.post(`/accounts/${acc}/report`, { games: [{ id: 's', title: 'Sea of Thieves', playtime_minutes: 2400 }] });
+    now = T('2025-03-21T02:00:00Z');
+    await a.post(`/accounts/${acc}/report`, { games: [{ id: 's', title: 'Sea of Thieves', playtime_minutes: 2490, last_played_at: T('2025-03-21T01:00:00Z') }] });
+    exp = await (await fetch(`http://127.0.0.1:${a.inst.server.address().port}/api/v1/export`)).text();
+  } finally { a.stop(); }
+  now = T('2025-03-21T13:00:00Z');
+  const b = await start();
+  try {
+    const r = await fetch(`http://127.0.0.1:${b.inst.server.address().port}/api/v1/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: exp });
+    assert.equal(r.status, 200);
+    const dated = b.db.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE source = 'inferred' AND kind != 'baseline'").get().m;
+    const undated = b.db.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE kind = 'baseline'").get().m;
+    assert.equal(dated, 0, 'no history dated into tracked weeks');
+    assert.equal(undated, 2400);
+  } finally { b.stop(); }
+});
