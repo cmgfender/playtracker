@@ -9,6 +9,10 @@ import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON, importPlatform } from './playedon.js';
+import { importAchievements } from './achievements.js';
+
+// where an achievement known only from a file came from (an export keeps it); others are 'import'
+const ACH_SOURCES = new Set(['gametrack', 'trueachievements', 'import']);
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -547,6 +551,21 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (existed && fillEvidence(entry.id, evidenceOf(row))) { changed = true; if (entry.baseline_min > 0) toInfer.add(entry.id); }
       }
       st.updEntry.run(newTotal, lastPlayed, entry.id);
+      // achievements your export listed, for a copy no account here tracks (a TrueAchievements or
+      // GameTrack list, or a copy whose account is not linked here): kept as known from a file, until
+      // the platform reports them. Matched by id, so the same file again adds nothing (ENGINE-9)
+      if (Array.isArray(row.achievements) && row.achievements.length && !entry.account_id) {
+        const bySource = new Map();
+        for (const a of row.achievements) {
+          if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
+          const src = ACH_SOURCES.has(a.source) ? a.source : 'import';
+          bySource.set(src, [...(bySource.get(src) || []), a]);
+        }
+        let added = 0;
+        for (const [source, items] of bySource) added += importAchievements(db, entry.id, items, { now, source }).added;
+        // (unlock times date history: the entry's history is dated again with them)
+        if (added) { res.achievements_imported = (res.achievements_imported || 0) + added; changed = true; if (entry.baseline_min > 0 || baseline > 0) toInfer.add(entry.id); }
+      }
       if (fillChoice(entry.id, row)) changed = true;
       if (existed) { if (changed) res.entries_updated++; else res.unchanged++; }
     }
@@ -598,11 +617,12 @@ export function* exportChunks(db, format = 'json') {
   // with table statistics SQLite would otherwise pick the index)
   const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
-  // achievements / trophies, compact (empty fields left out). For the record: an import reads
-  // nothing from them (they come back from the platform once its account is linked).
-  const achievements = db.prepare('SELECT ach_id, name, unlocked, unlocked_at, rarity, points, grade FROM achievements WHERE entry_id = ? ORDER BY sort, id');
+  // achievements / trophies, compact (empty fields left out).
+  // An import restores them on copies no account tracks there (source: where a row known only from a
+  // file came from); a linked account lists its own again.
+  const achievements = db.prepare('SELECT ach_id, name, unlocked, unlocked_at, rarity, points, grade, source FROM achievements WHERE entry_id = ? ORDER BY sort, id');
   const achievementsOf = (entryId) => achievements.all(entryId).map((a) => Object.fromEntries(Object.entries({
-    id: a.ach_id, name: a.name, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade,
+    id: a.ach_id, name: a.name, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade, source: a.source,
   }).filter(([, v]) => v != null)));
   // the dates history is dated from, and your choice for it (Don't chart / window / confirmed)
   const historyOf = (r) => {

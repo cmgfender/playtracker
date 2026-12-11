@@ -235,3 +235,25 @@ test('ENGINE-3: a CSV export, imported into an empty library, keeps two copies o
   await raw(b, 'POST', '/import', csv, 'text/csv');
   assert.deepEqual(copies(b), before);
 });
+
+test('ENGINE-9: a JSON export, imported into an empty library, keeps the achievements only a file had', async () => {
+  const h = await fresh('2025-03-01T17:00:00Z');
+  const ta = await h.post('/import/trueachievements', { source: 'trueachievements', version: 1, gamer: 'T', read_at: new Date().toISOString(), games: [{ title: 'Fable II', platform: 'Xbox 360', achievements_won: 2, gamerscore_won: 30, minutes: 1200, started: '2008-10-21', last_win: '2008-11-30',
+    achievements: [{ ta_id: '1', name: 'A', points: 10, unlocked: true, unlocked_at: '2008-10-21T20:00' }, { ta_id: '2', name: 'B', points: 20, unlocked: true, unlocked_at: '2008-11-30T20:00' }, { ta_id: '3', name: 'C', points: 50, unlocked: false, unlocked_at: null }] }] });
+  assert.ok(ta.created >= 1);
+  const ach = (x) => x.db.prepare('SELECT ach_id, name, unlocked, unlocked_at, points FROM achievements ORDER BY ach_id').all().map((r) => ({ ...r }));
+  const before = ach(h);
+  const totals = (await h.get('/achievements/overview')).totals;
+  assert.equal(before.length, 3);
+  const json = await exportText(h);
+  const b = await fresh('2025-03-01T17:00:00Z');
+  const r = await raw(b, 'POST', '/import', json);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.achievements_imported, 3);
+  assert.deepEqual(ach(b), before);
+  assert.deepEqual((await b.get('/achievements/overview')).totals, totals);
+  assert.equal(b.db.prepare("SELECT COUNT(*) n FROM achievements WHERE source = 'trueachievements'").get().n, 3, 'where they came from is kept');
+  // the same file again adds nothing
+  await raw(b, 'POST', '/import', json);
+  assert.deepEqual(ach(b), before);
+});
