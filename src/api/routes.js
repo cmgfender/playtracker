@@ -1546,6 +1546,9 @@ export function registerRoutes(r, app) {
     const v = validateSettings(c.body || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
+    // the saved Yamtrack password goes only to the address and user it was typed for: a new address
+    // or username without the password again forgets it (else it would sign in wherever it is pointed)
+    if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k]) && !v.values.yamtrack_password) v.values.yamtrack_password = '';
     settings.set(v.values);
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away

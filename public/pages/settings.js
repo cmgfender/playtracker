@@ -445,7 +445,7 @@ export async function settings(view, stale) {
             <div class="field"><label for="yt-url">Yamtrack address</label><input class="input" id="yt-url" type="url" inputmode="url" value="${esc(s.yamtrack_url || '')}" placeholder="http://192.168.1.10:8000" spellcheck="false"></div>
             <div class="grid grid-2" style="gap:12px">
               <div class="field"><label for="yt-user">Username</label><input class="input" id="yt-user" value="${esc(s.yamtrack_username || '')}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-              <div class="field"><label for="yt-pass">Password</label><input class="input" id="yt-pass" type="password" autocomplete="new-password" placeholder="${s.yamtrack_password_set ? 'Saved' : ''}" aria-describedby="${s.yamtrack_password_set ? 'yt-pass-d' : ''}">${s.yamtrack_password_set ? '<div class="help" id="yt-pass-d">Type a new one to replace it</div>' : ''}</div>
+              <div class="field"><label for="yt-pass">Password</label><input class="input" id="yt-pass" type="password" autocomplete="new-password" placeholder="${s.yamtrack_password_set ? 'Saved' : ''}" aria-describedby="${s.yamtrack_password_set ? 'yt-pass-d' : ''}">${s.yamtrack_password_set ? '<div class="help" id="yt-pass-d">Type a new one to replace it. A new address or username needs the password again.</div>' : ''}</div>
             </div>
             <div class="row wrap"><button class="btn primary">${icon('check')}Save &amp; test</button>${yt?.configured ? '<button type="button" class="btn ghost danger" id="yt-off">Disconnect</button>' : ''}</div>
           </form>${yt?.configured ? '</details>' : ''}
@@ -650,6 +650,10 @@ export async function settings(view, stale) {
     const body = { yamtrack_url: $('#yt-url').value.trim(), yamtrack_username: $('#yt-user').value.trim() };
     if ($('#yt-pass').value) body.yamtrack_password = $('#yt-pass').value;
     if (!body.yamtrack_url || !body.yamtrack_username || (!body.yamtrack_password && !s.yamtrack_password_set)) { fail(new Error('Add the address, username and password')); return; }
+    // the saved password is kept only for the address and username it was saved with
+    const ytAddr = (u) => { try { const x = new URL(/^https?:\/\//i.test(u) ? u : `http://${u}`); return `${x.origin}${x.pathname.replace(/\/+$/, '')}`; } catch { return u; } };
+    const moved = s.yamtrack_password_set && (body.yamtrack_username !== (s.yamtrack_username || '') || ytAddr(body.yamtrack_url) !== (s.yamtrack_url || ''));
+    if (moved && !body.yamtrack_password) { fail(new Error('Type the password again: the saved one is only used with the address and username it was saved for.')); $('#yt-pass').focus(); return; }
     b.disabled = true;
     const label = b.innerHTML;
     b.innerHTML = `${icon('sync')}Signing in…`;
