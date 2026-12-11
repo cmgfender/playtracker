@@ -684,3 +684,55 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
     },
   };
 }
+
+/**
+ * "Give your games a status": a new library has none, so Playing, the backlog and what you finished
+ * look empty. GET /statuses/suggestions says what the platforms already show (every achievement,
+ * played lately, owned and never played); you tick what is right and they are set as one fix.
+ */
+const SUGGEST_GROUPS = [
+  ['completed', 'Completed (100%)', 'Every achievement unlocked. Counted as finished on the day the last one unlocked.'],
+  ['playing', 'Playing', 'Played in the last 3 weeks.'],
+  ['backlog', 'Backlog', 'Owned and never played.'],
+];
+export function statusSuggestSheet(data, { onDone = rerender } = {}) {
+  const id = 'ss';
+  const items = data.items || [];
+  const group = ([k, label, about]) => {
+    const xs = items.filter((x) => x.status === k);
+    if (!xs.length) return '';
+    return `<fieldset class="ss-group" data-group="${k}"><legend class="row" style="gap:8px;width:100%"><label class="row grow" style="gap:8px"><input type="checkbox" data-all="${k}" checked> <b>${label}</b> <span class="small muted">${xs.length}</span></label></legend>
+      <p class="tiny muted" style="margin:0 0 6px">${about}</p>
+      <ul class="fx-list ss-list">${xs.map((x) => `<li class="fx-li"><label class="row grow" style="gap:10px;align-items:center"><input type="checkbox" data-game="${x.game_id}" data-status="${k}" checked>${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${esc(x.why)}</span></span></label></li>`).join('')}</ul></fieldset>`;
+  };
+  const pairs = (el, on) => [...el.querySelectorAll(`input[data-game]${on ? ':checked' : ':not(:checked)'}`)].map((x) => ({ game_id: Number(x.dataset.game), status: x.dataset.status }));
+  const picked = (el) => pairs(el, true);
+  return fixSheet({
+    title: items.length === 1 ? `Give ${esc(items[0].title)} a status` : `Give ${items.length} games a status`,
+    lead: 'Your platforms already say this much. Untick anything that is wrong and it is not suggested again. Nothing changes until you save, and it can be undone from Recent fixes.',
+    choices: [{
+      id, label: '', cta: 'Set statuses',
+      input: SUGGEST_GROUPS.map(group).join(''),
+      ready: () => true,
+      mount(el, refresh) {
+        const box = el.querySelector(`[data-input="${id}"]`) || el;
+        box.addEventListener('change', (e) => {
+          const all = e.target.closest('[data-all]');
+          if (all) box.querySelectorAll(`input[data-status="${all.dataset.all}"]`).forEach((x) => { x.checked = all.checked; });
+          else if (e.target.matches('[data-game]')) {
+            const k = e.target.dataset.status;
+            const xs = [...box.querySelectorAll(`input[data-status="${k}"]`)];
+            const head = box.querySelector(`[data-all="${k}"]`);
+            head.checked = xs.every((x) => x.checked);
+            head.indeterminate = !head.checked && xs.some((x) => x.checked);
+          }
+          refresh?.();
+        });
+      },
+      request: (dry, el) => fixCall('/statuses/suggestions/apply', { body: { items: picked(el), skip: pairs(el, false) } })(dry),
+      // (the hours never change here: the label says what does)
+      preview: (p) => `<p class="small" style="margin:0">${esc(p.label)}.</p><p class="small muted" style="margin:6px 0 0">Nothing in your hours changes. You can undo this right after, or later from Recent fixes.</p>`,
+    }],
+    onDone,
+  });
+}
