@@ -194,8 +194,8 @@ describe('legends in a library', () => {
     const by = Object.fromEntries(f.findings.map((x) => [x.id, text(x.parts)]));
     assert.equal(by.concentration, 'Halo 3 alone is 33% of it; your top three make 79%.');
     assert.equal(by.series, 'Halo is 40% of it, across 2 games.');
-    assert.equal(by.finish, 'You started 7 games in all and finished 1: 1 in 7.');
-    assert.match(by.lag, /^On average you get to a game [\d.]+ years after it came out\. The oldest thing here: Halo 3 \(2007\)\.$/);
+    assert.equal(by.finish, 'You have played 7 games and finished 1: 1 in 7.');
+    assert.match(by.lag, /^On average you get to a game [\d.]+ years after it came out\. The oldest of them: Halo 3 \(2007\)\.$/);
     assert.deepEqual(f.findings.map((x) => x.score), [...f.findings.map((x) => x.score)].sort((a, b) => b - a), 'the most telling first');
     const series = f.findings.find((x) => x.id === 'series').parts[0];
     assert.deepEqual(series, { l: '/legend/series/halo', t: 'Halo' }, 'a series is a link to its legend');

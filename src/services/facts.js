@@ -212,7 +212,8 @@ function ranking(db, { now, today, weekStartsOn }) {
       // games given under an hour: tried and put down
       const tried = byMinutes.filter((x) => inAll(x) < 60 && daysBetween(x.last, today) >= DORMANT_DAYS).length;
       if (tried >= 3) pool.push(['tried', `${tried} of the ${byMinutes.length} games you have played got less than an hour.`, `${tried} of the ${byMinutes.length} games`, { games: tried, of: byMinutes.length }]);
-      for (const id of ['favorite_weekday', 'time_of_day']) { const hl = r.highlights.find((x) => x.id === id); if (hl) pool.push([id, hl.text, `${hl.value}%`, {}]); }
+      // (not the favourite weekday: You and Insights say it every day already)
+      for (const id of ['time_of_day']) { const hl = r.highlights.find((x) => x.id === id); if (hl) pool.push([id, hl.text, `${hl.value}%`, {}]); }
       if (r.longest_session) pool.push(['longest_session', `Your longest session: ${fmtMinutes(r.longest_session.minutes)} of ${AT}${r.longest_session.title} on ${nice(r.longest_session.day)}.`, fmtMinutes(r.longest_session.minutes), { game_id: r.longest_session.game_id, title: r.longest_session.title }]);
       if (r.best_week) pool.push(['best_week', `Your biggest week: ${fmtMinutes(r.best_week.minutes)}, the week of ${nice(r.best_week.from)}.`, fmtMinutes(r.best_week.minutes), {}]);
       if (pool.length) {

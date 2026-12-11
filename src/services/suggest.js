@@ -136,6 +136,15 @@ function signals(g, ctx) {
   const { now, M, long } = ctx;
   const lastAt = Math.max(g.lp || 0, g.last_tracked ? parseDay(g.last_tracked) : 0, g.last_day ? parseDay(g.last_day) : 0);
   const daysSince = lastAt ? Math.max(0, (now - lastAt) / DAY) : null;
+  // "last played" in words: the last day with play, as Today's brief says it. A platform's own
+  // last-played stamp moves on a launch or a sync without play, so it is said apart ("opened today").
+  const playDay = Math.max(g.last_tracked ? parseDay(g.last_tracked) : 0, g.last_day ? parseDay(g.last_day) : 0);
+  const lastText = () => {
+    if (!playDay) return ago(lastAt || now, now);
+    const said = ago(playDay, now);
+    const opened = g.lp && dayKey(g.lp) > dayKey(playDay) ? ago(g.lp, now) : null;
+    return opened && opened !== said ? `${said}, opened ${opened}` : said;
+  };
   const s = {}; const why = {};
 
   // typical session
@@ -158,7 +167,7 @@ function signals(g, ctx) {
   // recent play / momentum
   if (g.m14 >= 1) {
     s.recent = clamp01(g.m14 / 300) * (daysSince != null && daysSince <= 3 ? 1 : 0.8);
-    why.recent = { text: `${fmt(g.m14)} in the last 2 weeks, last played ${ago(lastAt || now, now)}`, value: Math.round(g.m14) };
+    why.recent = { text: `${fmt(g.m14)} in the last 2 weeks, last played ${lastText()}`, value: Math.round(g.m14) };
   }
   if (g.m60 >= 60 && g.m14 < 1 && daysSince != null && daysSince >= 14) {
     s.momentum = clamp01(g.m60 / 600);
