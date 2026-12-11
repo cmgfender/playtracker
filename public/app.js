@@ -259,6 +259,7 @@ const P = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   // Customize: sliders (the gear is Settings)
   sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
@@ -858,8 +859,11 @@ function appChrome(name) {
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
   bar.querySelector('.top-add').hidden = !$('#view .fab');
   watchTitle(bar, title, pushed);
-  // swipe-back follows the same rule: only as far as the pages opened from this tab
-  try { window.vestigoApp.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
+  appCanGoBack();
+}
+/** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
+export function appCanGoBack() {
+  try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
 }
 /** As an iOS large title: the bar's small title only shows once the page's own heading has
  *  scrolled up under the bar, so the name is never on screen twice. */
@@ -886,6 +890,7 @@ export async function route({ focus = false } = {}) {
   if (state.needLogin) return render();
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
+  state.onPop = null;
   const p = current();
   // the iOS app: a page opened with nothing behind it (launch, reload, a widget's link) starts its tab
   if (window.vestigoApp && !history.state?.tab) history.replaceState({ ...history.state, n: history.state?.n || 0, tab: tabOf(p) }, '');
@@ -1227,8 +1232,10 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'retry') rerender();
   if (act.dataset.action === 'logout') api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); });
 });
-// Back: in the iOS app the page goes back to where it was scrolled (kept in the history entry)
+// Back: in the iOS app the page goes back to where it was scrolled (kept in the history entry).
+// A page that moves within itself (Settings opening a section) answers Back on its own: state.onPop returns true.
 window.addEventListener('popstate', async () => {
+  if (state.onPop?.()) return;
   const y = history.state?.y;
   await route({ focus: true });
   if (window.vestigoApp && y != null) window.scrollTo({ top: y });
@@ -1236,7 +1243,7 @@ window.addEventListener('popstate', async () => {
 if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 // ---------- command palette and keyboard shortcuts ----------
-const SETTINGS_SECTIONS = [['Appearance', 'appearance'], ['Sync schedule', 'schedule'], ['Session detection', 'detection'], ['Import', 'import'], ['Export & backup', 'export'], ['Notifications', 'notifications'], ['Security', 'security'], ['API tokens', 'tokens']];
+const SETTINGS_SECTIONS = [['Appearance', 'appearance'], ['Library', 'library'], ['Today page', 'home'], ['Sync schedule', 'schedule'], ['Sessions', 'detection'], ['Games with no hours', 'assumed'], ['Import', 'import'], ['Export & backups', 'export'], ['Game details', 'metadata'], ['Yamtrack', 'yamtrack'], ['Notifications', 'notifications'], ['Password', 'security'], ['API tokens & TV', 'tokens']];
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
 async function toggleTheme() {

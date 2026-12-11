@@ -67,7 +67,7 @@ describe('Vestigo web UI, polish', UI, () => {
   });
 
   test('Home sections in Settings: Move down, Move up and the switch keep keyboard focus on the section they changed', async () => {
-    const h = await visit(S, '/settings');
+    const h = await visit(S, '/settings#home');
     const { page } = h;
     try {
       const saved = (await S.ok('/settings')).dashboard_layout;
@@ -97,6 +97,78 @@ describe('Vestigo web UI, polish', UI, () => {
       assert.equal(await page.locator('#set-layout .layout-row').nth(2).locator('[data-on]').isChecked(), was);
       await waitUntil(async () => (await S.ok('/settings')).dashboard_layout !== saved, { message: 'the new order was saved' });
       await h.settle();
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('Settings is a list of sections: on a phone a section opens in place and Back returns to the list without reloading; search finds one setting', async () => {
+    const h = await visit(S, '/settings', { viewport: { width: 390, height: 844 } });
+    const { page } = h;
+    const fetches = [];
+    page.on('request', (r) => { if (r.url().includes('/api/v1/settings') && r.method() === 'GET') fetches.push(r.url()); });
+    try {
+      // the list, grouped, with each section's value; no section open
+      assert.deepEqual(await page.locator('#set-list .nav-group').allInnerTexts().then((t) => t.map((x) => x.trim().toUpperCase())), ['DISPLAY', 'TRACKING', 'YOUR DATA', 'ALERTS & ACCESS']);
+      assert.equal(await page.locator('.set-pane.on').count(), 0, 'a phone opens on the list');
+      assert.match(await page.locator('[data-val="schedule"]').innerText(), /\S/, 'the sync row says the schedule');
+      // drill in
+      await page.locator('.set-row[data-open="detection"]').click();
+      await page.locator('#detection.on').waitFor();
+      assert.equal(await page.locator('#set-list').isVisible(), false, 'the list makes way for the section');
+      assert.equal((await page.locator('#set-h1').innerText()).trim(), 'Sessions');
+      assert.equal(new URL(page.url()).hash, '#detection');
+      assert.ok(await page.locator('.set-back').isVisible(), 'a Back button on the web');
+      // a change still saves, and the list shows it on the way back
+      await page.locator('[data-num="min_session_minutes"]').fill('7');
+      await page.locator('[data-num="min_session_minutes"]').press('Tab');
+      await waitUntil(async () => (await S.ok('/settings')).min_session_minutes === 7, { message: 'saved' });
+      await page.goBack();
+      await page.locator('#set-list').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('.set-pane.on').count(), 0);
+      assert.equal((await page.locator('#set-h1').innerText()).trim(), 'Settings');
+      assert.match(await page.locator('[data-val="detection"]').innerText(), /Shortest 7 min/);
+      assert.ok(await page.locator('.set-row[data-open="detection"]').evaluate((b) => b === document.activeElement), 'focus returns to the row');
+      // the in-page Back button does the same
+      await page.locator('.set-row[data-open="export"]').click();
+      await page.locator('#export.on').waitFor();
+      await page.locator('.set-back').click();
+      await page.locator('#set-list').waitFor({ state: 'visible' });
+      assert.deepEqual(fetches, [], 'moving between the list and a section never loads the page again');
+      // search: a word from a setting's description finds it, and picking it opens its section at that setting
+      await page.locator('#set-q').fill('discord');
+      await page.locator('.set-hit').first().waitFor();
+      assert.match(await page.locator('.set-hit').first().innerText(), /Webhook URL\s+Notifications/);
+      await page.locator('.set-hit').first().click();
+      await page.locator('#notifications.on').waitFor();
+      assert.ok(await page.locator('[data-str="webhook_url"]').evaluate((el) => el === document.activeElement), 'the setting found has focus');
+      await page.goBack();
+      await page.locator('#set-q').fill('zzzz nothing');
+      assert.match(await page.locator('#set-hits').innerText(), /No setting matches/);
+      await page.locator('#set-q').press('Escape');
+      assert.ok(await page.locator('#set-list').isVisible(), 'Escape clears the search');
+      clean(h);
+    } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { min_session_minutes: 2 } }); }
+  });
+
+  test('Settings on a wide screen: the list beside one open section; links to a section (#metadata, #backups) open it', async () => {
+    const h = await visit(S, '/settings#backups');
+    const { page } = h;
+    try {
+      assert.ok(await page.locator('#set-list').isVisible(), 'the list stays beside the section');
+      assert.ok(await page.locator('#export.on').isVisible(), '#backups opens Export & backups');
+      assert.equal(await page.locator('.set-row.on').getAttribute('data-open'), 'export');
+      assert.equal(await page.locator('.set-back').isVisible(), false);
+      await page.locator('.set-row[data-open="yamtrack"]').click();
+      await page.locator('#yamtrack.on').waitFor();
+      assert.equal(new URL(page.url()).hash, '#yamtrack', 'the open section is in the address, so a reload keeps it');
+      if (await page.locator('#yamtrack a[href="#metadata"]').count()) {
+        await page.locator('#yamtrack details summary', { hasText: 'How it works' }).click();
+        await page.locator('#yamtrack a[href="#metadata"]').click();
+        await page.locator('#metadata.on').waitFor();
+      }
+      await page.reload();
+      await waitView(page);
+      assert.ok(await page.locator('.set-pane.on').isVisible());
       clean(h);
     } finally { await h.close(); }
   });
