@@ -143,7 +143,7 @@ export async function accountModal(platforms, existing = null) {
           } catch (e) { fail(e); }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
-          if (!(await confirmBox(`Unlink ${esc(a.name)}? All games, snapshots and sessions from this account will be deleted. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          if (!(await confirmBox(`Unlink ${esc(a.name)}? Its hours, sessions and achievements will be deleted. Games you gave a status, date, rating or notes stay in your library. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
           try { await api(`/accounts/${existing.id}`, { method: 'DELETE' }); close(); toast('Account removed'); rerender(); } catch (e) { fail(e); }
         });
       },

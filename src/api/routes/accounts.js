@@ -3,7 +3,7 @@ import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
 import { validateSettings } from '../../services/settings.js';
-import { pruneEmptyGames } from '../../services/library.js';
+import { pruneEmptyGames, manualEntry } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
@@ -109,15 +109,30 @@ export function register(r, app, ctx) {
   r.delete('/api/v1/accounts/:id', (c) => {
     const id = toInt(c.params.id);
     if (!sync.account(id)) throw new HttpError(404, 'Account not found');
+    let kept = 0;
     tx(db, () => {
+      // a game only this account held, that you gave a status, a date, a rating, notes or a heart,
+      // stays in the library with all of that (a copy added by hand, no hours): unlinking a service
+      // never deletes your own record of a game. The account's hours, sessions and achievements go.
+      const mine = db.prepare(`SELECT g.id, MIN(e.platform) platform FROM games g JOIN entries e ON e.game_id = g.id AND e.account_id = ?
+        WHERE NOT EXISTS (SELECT 1 FROM entries x WHERE x.game_id = g.id AND (x.account_id IS NULL OR x.account_id <> ?))
+          AND (g.status <> 'unset' OR g.rating IS NOT NULL OR COALESCE(g.notes, '') <> '' OR g.favorite = 1
+            OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL)
+        GROUP BY g.id`).all(id, id);
+      const now = Date.now();
+      for (const g of mine) {
+        const e = manualEntry(db, g.id, now);
+        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run({ steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch' }[g.platform] || g.platform, e.id);
+        kept++;
+      }
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
       // ids are reused: an account linked later must not inherit this one's API usage
       db.prepare('DELETE FROM api_usage WHERE account_id = ?').run(id);
       pruneEmptyGames(db);
     });
     sync.forget(id);
-    return { ok: true };
-  }, { summary: 'Unlink an account and delete its data' });
+    return { ok: true, kept_games: kept };
+  }, { summary: 'Unlink an account and delete its data. Games only it held that have a status, date, rating, notes or a heart are kept (kept_games), without its hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
     const id = toInt(c.params.id);
