@@ -38,7 +38,7 @@ function summarize(db, { from, next, end, now, weeksAgo, weekStartsOn }) {
   const ach = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.points), 0) points FROM achievements a JOIN entries e ON e.id = a.entry_id
     WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0`).get(from, to);
   const rarest = db.prepare(`SELECT a.name, a.rarity, a.grade, g.title, g.id game_id FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-    WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ORDER BY a.rarity ASC LIMIT 1`).get(from, to) || null;
+    WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to) || null;
   const platinums = db.prepare(`SELECT g.title FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
     WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.grade = 'platinum' ORDER BY a.unlocked_at`).all(from, to).map((r) => r.title);
   // first played ever (estimated history included, so a game tracked only recently is not "new")

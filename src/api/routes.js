@@ -876,7 +876,7 @@ export function registerRoutes(r, app) {
     returns: '{ range: { from, to, label }, estimates: "exclude" (always: estimated history and sync-window sessions have no reliable time of day), week_starts_on, '
       + 'minutes: number[7][24] (index 0 = Sunday, as getDay(); local hours; a session is split across the hours and days it covers), weekday: number[7], hours: number[24], '
       + 'days: number[7] (how many of each weekday the range holds, for averages), total_minutes (in the grid), tracked_minutes (all tracked play in the range), '
-      + 'untimed_minutes (tracked play without exact times, not in the grid), busiest: { weekday, hour, minutes } | null, busiest_weekday: { weekday, minutes } | null, busiest_hour: { hour, minutes } | null }',
+      + 'untimed_minutes (tracked play without exact times, not in the grid), busiest: { weekday, hour, minutes } | null, busiest_weekday: { weekday, minutes } | null, busiest_hour: { hour, minutes } | null, favorite_weekday: the favourite day as Findings, Today and Year in review name it (all tracked play, a night running to 5 a.m.; nights: a night owl, say "Friday nights") | null }',
   });
   r.get('/api/v1/stats/session-lengths', (c) => sessionLengths(db, { range: c.query.range, exact: c.query.exact === 'true' || c.query.exact === '1', ...insightOpts(c) }), {
     summary: 'Distribution of tracked session lengths for a range: histogram, median, p90, longest',
