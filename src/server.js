@@ -459,6 +459,22 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
  * Running as root in a container (Unraid default): make the data dir owned by PUID:PGID,
  * then drop privileges - no external tools (gosu/su-exec) needed.
  */
+/** Files already in the data folder (an older version made them 0644) get `mode` (best effort). */
+export function tightenModes(dir, mode, log) {
+  const walk = (d, depth) => {
+    let names; try { names = fs.readdirSync(d); } catch { return; }
+    for (const n of names) {
+      const p = path.join(d, n);
+      let st; try { st = fs.lstatSync(p); } catch { continue; }
+      if (st.isDirectory() && depth < 1) { try { fs.chmodSync(p, mode | ((mode >> 2) & 0o111)); } catch { /* */ } walk(p, depth + 1); }
+      else if (st.isFile() && /\.(db|db-wal|db-shm|log|log\.1)$/.test(n) && (st.mode & 0o777) !== mode) {
+        try { fs.chmodSync(p, mode); } catch (err) { log?.debug?.(`chmod ${p}: ${err.message}`); }
+      }
+    }
+  };
+  walk(dir, 0);
+}
+
 export function prepareDataDir(dir, log) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (err) {
     log.error(`Cannot create data directory ${dir}: ${err.message}`);
@@ -532,7 +548,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   process.on('warning', (w) => { if (w.name !== 'ExperimentalWarning') log.warn(`Node warning: ${w.message}`); });
 
   const port = Number(process.env.PORT || env('PORT') || DEFAULT_PORT);
+  // SEC-2: the database, its backups and the log hold platform sign-ins: readable by this user only
+  // (VESTIGO_UMASK, e.g. 027, to let a group read backups on a share)
+  const mask = /^[0-7]{3,4}$/.test(String(env('UMASK') || '')) ? parseInt(env('UMASK'), 8) : 0o077;
+  process.umask(mask);
   prepareDataDir(dataDir(), log);
+  tightenModes(dataDir(), 0o666 & ~mask, log);
   let instance;
   try {
     instance = createApp({ log });
