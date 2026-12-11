@@ -147,7 +147,7 @@ function ptbRow(example = false) {
   const yr = new Date().getFullYear();
   return `<div class="ptb-row">
     <input class="input sm" name="title" placeholder="${example ? 'Super Mario Bros. 3' : 'Game'}" aria-label="Game">
-    <input class="input sm" name="on" list="ptb-plats" placeholder="${example ? 'NES' : 'Played on'}" aria-label="Played on">
+    <input class="input sm" name="on" list="ptb-plats" placeholder="${example ? 'NES' : 'Console'}" aria-label="Played on">
     <input class="input sm" name="year" type="number" min="1950" max="${yr}" placeholder="${example ? '1990' : 'Year'}" aria-label="Year">
     <input class="input sm" name="hours" type="number" min="0" step="0.5" placeholder="Hours" aria-label="Hours, roughly (optional)">
     <select class="input sm" name="status" aria-label="Status"><option value="">No status</option><option value="beaten">Finished</option><option value="completed">Completed</option><option value="dropped">Stopped</option></select>

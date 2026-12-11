@@ -638,7 +638,7 @@ function keepPlace() {
   const n = history.state?.n || 0;
   const stack = (tabStacks[tab] ||= []);
   stack.length = Math.min(stack.length, n + 1);
-  stack[n] = { p: location.pathname + location.search, y };
+  stack[n] = { p: location.pathname + location.search, y, t: barTitle() };
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
 }
 /**
@@ -720,7 +720,7 @@ function shell() {
       </div>
     </aside>
     <header class="topbar">
-      <button class="btn icon ghost top-back" data-action="back" aria-label="Back" hidden>${icon('back')}</button>
+      <button class="btn icon ghost top-back" data-action="back" aria-label="Back" hidden>${icon('back')}<span class="bl" aria-hidden="true"></span></button>
       <div class="top-title grow" hidden></div>
       ${brand({ cls: 'grow' })}
       <button class="btn icon ghost top-add" data-action="add-play" aria-label="Add play" title="Add play" hidden>${icon('plus')}</button>
@@ -842,6 +842,19 @@ const offlineState = () => {
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'milestones', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
 const PARENT = { game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
+/** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
+function barTitle() {
+  const t = document.title.replace(new RegExp(`( · )?${APP}$`), '');
+  return t || NAV.find((n) => n.path === '/')?.label || 'Today';
+}
+/** Names for PARENT's pages (Back from a page opened with nothing behind it). */
+const PARENT_LABEL = { '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/more': 'More' };
+/** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
+function backLabel() {
+  const n = history.state?.n || 0;
+  const t = n > 0 ? tabStacks[history.state?.tab]?.[n - 1]?.t : PARENT_LABEL[PARENT[state.view] || '/more'];
+  return t && t.length <= 12 ? t : 'Back';
+}
 /** In the iOS app: a page below a tab's first page (Back in the bar; no section chips or in-page Back). */
 const isPushed = (name) => !!window.vestigoApp && !!name && (!ROOT_VIEWS.has(name) || (history.state?.n || 0) > 0);
 function appChrome(name) {
@@ -852,13 +865,20 @@ function appChrome(name) {
   const back = bar.querySelector('.top-back');
   const title = bar.querySelector('.top-title');
   back.hidden = !pushed;
-  title.hidden = !pushed;
-  bar.querySelector('.brand').hidden = pushed;
-  if (pushed) title.textContent = document.title.replace(new RegExp(` · ${APP}$`), '');
+  if (pushed) {
+    const label = backLabel();
+    back.querySelector('.bl').textContent = label;
+    back.setAttribute('aria-label', label === 'Back' ? 'Back' : `Back to ${label}`);
+  }
+  // as an iOS navigation bar: no logo, the page's name once its large heading has scrolled away
+  title.hidden = false;
+  bar.querySelector('.brand').hidden = true;
+  title.textContent = barTitle();
   bar.classList.toggle('pushed', pushed);
+  bar.classList.toggle('under', window.scrollY > 2);
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
   bar.querySelector('.top-add').hidden = !$('#view .fab');
-  watchTitle(bar, title, pushed);
+  watchTitle(bar, title, true);
   appCanGoBack();
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
@@ -1247,6 +1267,37 @@ window.addEventListener('popstate', async () => {
   if (window.vestigoApp && y != null) window.scrollTo({ top: y });
 });
 if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
+// Pull to refresh in the iOS app: pull a tab's page down past its top (the web view's bounce) and let go to sync every account
+if (window.vestigoApp) {
+  const PULL = 72;
+  let touching = false, armed = false, mark = null;
+  const show = () => {
+    const d = Math.max(0, -window.scrollY);
+    if (!d && !mark) return;
+    mark ||= Object.assign(document.body.appendChild(document.createElement('div')), { className: 'ptr', innerHTML: icon('sync') });
+    mark.style.opacity = String(Math.min(1, d / PULL));
+    mark.style.transform = `translate(-50%, ${Math.min(d, PULL) / 2}px) rotate(${Math.round(d / PULL * 270)}deg)`;
+    mark.classList.toggle('armed', d >= PULL);
+    if (touching && d >= PULL && !armed) { armed = true; haptic('light'); }
+    if (touching && d < PULL - 8 && armed) armed = false; // pulled back up: no sync
+  };
+  addEventListener('touchstart', () => { touching = true; armed = false; }, { passive: true });
+  addEventListener('scroll', () => { if (touching || window.scrollY < 0 || mark?.style.opacity !== '0') show(); }, { passive: true });
+  addEventListener('touchend', () => {
+    touching = false;
+    if (!armed || document.querySelector('.overlay:not(.closing)')) return;
+    armed = false;
+    haptic('success');
+    syncAll();
+  }, { passive: true });
+}
+// as an iOS bar's scroll-edge look: clear over the top of the page, frosted with a hairline once the page scrolls under it
+if (window.vestigoApp) {
+  let edgeQueued = false;
+  const edge = () => { edgeQueued = false; document.querySelector('#app .topbar')?.classList.toggle('under', window.scrollY > 2); };
+  window.addEventListener('scroll', () => { if (!edgeQueued) { edgeQueued = true; requestAnimationFrame(edge); } }, { passive: true });
+  window.addEventListener('popstate', () => requestAnimationFrame(edge));
+}
 // the floating + steps aside while the page scrolls down (it sat over buttons and numbers) and comes back on the way up or at the end
 // (only for scrolling a person does: a page that scrolls itself to a card, or a focused field, leaves it in place)
 {
