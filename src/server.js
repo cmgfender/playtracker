@@ -246,7 +246,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     answers = new Answers({ db, file: answersFile, code: codeId(), open: (f) => new DatabaseSync(f, runtime === 'ios' ? { uncounted: true } : {}) });
     if (answers.ok) keepAnswers(db, answers); else answers = null;
   }
-  const settings = new Settings(db);
+  // On the iPhone the library is already kept in iCloud: daily copies of it (each with its sign-ins)
+  // only took room and held up the engine while they were made. Off unless turned on (IOS-11).
+  const settings = new Settings(db, runtime === 'ios' ? { backup_mode: 'off' } : null);
   const sync = new SyncService({ db, settings, log });
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
