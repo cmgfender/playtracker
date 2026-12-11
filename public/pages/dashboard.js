@@ -234,7 +234,10 @@ export async function dashboard(view, stale) {
     ...d.accounts.map((a) => [a, signInNote(a)]).filter(([, n]) => n).map(([, n]) => ['/accounts', 'info', esc(n.title), esc(n.todo), n.level === 'bad' ? 'bad' : '']),
     health && health.level !== 'good' && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
       && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
-    nDupes && ['/duplicates', 'dupes', nDupes === 1 ? 'A game may be counted twice' : `${nDupes} games may be counted twice`, 'Merge them or leave one out'],
+    // only a real double count says "counted twice": merge suggestions are separate copies, each counted once
+    nDupes && ['/duplicates', 'dupes', dupes.counts.double_counted
+      ? (dupes.counts.double_counted === 1 ? 'A game may be counted twice' : `${dupes.counts.double_counted} games may be counted twice`)
+      : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Merge them or leave one out' : 'Merge copies of one game, or keep them apart'],
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
     gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
@@ -244,19 +247,23 @@ export async function dashboard(view, stale) {
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);
   const noTracked = !wk.sessions && !mo.tracked_minutes;
+  // Jump back in: games with real play in the last two weeks; a 1-minute launch is not one to jump back into
+  // (when every game is that small, they still show: the row is never empty while there was play)
+  const JUMP_MIN = 15;
+  const jump = d.now_playing.some((g) => g.recent_minutes >= JUMP_MIN) ? d.now_playing.filter((g) => g.recent_minutes >= JUMP_MIN) : d.now_playing;
   const html = {
     kpis: () => `<div class="kpis fade-in">
       ${kpi('This week', fmtMin(wk.total_minutes), noTracked ? 'Sessions appear after you play' : `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, sparkline(Array.from({ length: 7 }, (_, i) => wk.series[i]?.minutes ?? 0)), 'feature')}
       ${kpi('Today', fmtMin(d.today.total_minutes), d.today.top_games[0] ? esc(d.today.top_games[0].title) : 'Nothing yet')}
-      ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), `${fmtMin(mo.avg_per_day_minutes)}/day avg${mo.estimated_minutes ? ` · +${fmtHours(mo.estimated_minutes)}h est.` : ''}`)}
+      ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), mo.estimated_minutes ? `tracked only · ${fmtMin(mo.avg_per_day_minutes)}/day · +${fmtHours(mo.estimated_minutes)}h est.` : `${fmtMin(mo.avg_per_day_minutes)}/day avg`)}
       ${streak ? kpi('Streak', `${streak}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
         : kpi('Best streak', `${mo.streaks.longest}<small> day${mo.streaks.longest === 1 ? '' : 's'}</small>`, mo.streaks.longest ? 'Play today to start a new one' : 'Days in a row with play')}
       ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
     live: () => (d.playing_now?.length ? `<div class="card live-card"><div class="row wrap">${d.playing_now.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
     suggest: () => '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
-    jump: () => (d.now_playing.length ? `<div class="card"><div class="card-h"><h2>Jump back in</h2><a href="/library?sort=trending" data-link>See all</a></div>
-      <div class="carousel">${d.now_playing.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${fmtMin(g.recent_minutes)} in 2 wks</div></a>`).join('')}</div></div>` : ''),
+    jump: () => (jump.length ? `<div class="card"><div class="card-h"><h2>Jump back in</h2><a href="/library?sort=trending" data-link>See all</a></div>
+      <div class="carousel">${jump.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${fmtMin(g.recent_minutes)} in 2 wks</div></a>`).join('')}</div></div>` : ''),
     chart: () => `<div class="card"><div class="card-h"><h2>Last 30 days</h2><a href="/stats" data-link>Activity${arrow()}</a></div>
         ${barChart(stackedSeries(mo), { size: 'card', title: 'Playtime per day, last 30 days' })}${platformLegend(mo.platforms, estimatedLegend(mo))}</div>`,
     top: () => `<div class="card"><div class="card-h"><h2>Top this month</h2></div>
@@ -267,7 +274,7 @@ export async function dashboard(view, stale) {
         <div class="list">${d.accounts.map((a) => `<div class="item">${platIcon(a.platform)}
           <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : a.last_status === 'error' ? `<span style="color:var(--bad)">Error · ${esc(a.last_error || '')}</span>`
             : a.push ? (a.last_sync_at ? `Last report ${ago(a.last_sync_at)}` : 'No reports yet') : a.last_sync_at ? `Synced ${ago(a.last_sync_at)}` : 'Not synced yet'}</div></div>
-          ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? `next ${ago(a.next_sync_at)}` : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
+          ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? `next ${soon(a.next_sync_at)}` : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
         </div>
         <div class="row" style="margin-top:12px"><button class="btn sm" data-action="sync-all">${icon('sync')}<span class="lbl">Sync now</span></button><a class="btn sm ghost" href="/accounts?add=1" data-link>${icon('plus')}Add</a></div></div>`,
     heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Activity${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),

@@ -195,11 +195,16 @@ function sourceBadge(s) {
 /** When a session began, for the day it belongs to: last night's session that ran past midnight is last night's. */
 export const sessionStart = (s) => s.started_at || s.window_start || s.ended_at || s.window_end || s.created_at;
 
-export function sessionItem(s, { showGame = true, selectable = false, selected = false, platLabel = true, dated = false, launches = null } = {}) {
+export function sessionItem(s, { showGame = true, selectable = false, selected = false, platLabel = true, dated = false, launches = null, parts = null } = {}) {
   const t = sessionStart(s);
   // the day never breaks inside its word ("Yesterday" at the largest text): it is its own unbreakable piece
   const day = dated ? `<span class="nowrap">${esc(['Today', 'Yesterday'].includes(dayLabel(t)) ? dayLabel(t) : fmtDate(t))}</span> · ` : '';
   if (launches) return launchesItem(s, launches, { showGame, platLabel, day });
+  if (parts) {
+    // one row over the whole sitting: from the first part's start to the last one's end
+    const whole = { ...s, started_at: Math.min(...parts.map(startOf)), ended_at: Math.max(...parts.map(endOf)), window_start: null, window_end: null };
+    return launchesItem(whole, parts, { showGame, platLabel, day, sitting: true });
+  }
   return `<div class="item sess ${selected ? 'sel' : ''}" data-sid="${s.id}">
     ${selectable ? `<input type="checkbox" class="check" data-sel="${s.id}" ${selected ? 'checked' : ''} aria-label="Select ${esc(s.title)}, ${esc(fmtMin(s.minutes))}">` : ''}
     ${showGame ? `<a href="/game/${s.game_id}" data-link>${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
@@ -216,6 +221,11 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
 /** Sessions one sync split from several launches over the same window: equal parts, no times of their own. */
 export const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
   && a.kind === 'play' && b.kind === 'play' && a.window_start && a.window_start === b.window_start && a.window_end === b.window_end && a.source !== 'manual' && b.source !== 'manual';
+const startOf = (s) => s.started_at || s.window_start;
+const endOf = (s) => s.ended_at || s.window_end;
+/** Back to back (newest first: b ends within 2 minutes of a's start), same game and platform, tracked play: one sitting. */
+export const oneSitting = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.kind === 'play' && b.kind === 'play'
+  && !!startOf(a) && !!endOf(b) && Math.abs(startOf(a) - endOf(b)) <= 120e3 && a.source !== 'manual' && b.source !== 'manual';
 /**
  * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read
  * like a count three times over) folded into one row that opens to show them. Selecting lists every row.
@@ -225,26 +235,29 @@ export function sessionRows(items, opts = {}) {
   for (let i = 0; i < items.length; i++) {
     let j = i + 1;
     if (!opts.selectable) while (j < items.length && sameLaunches(items[i], items[j])) j++;
-    out.push(j - i > 1 ? sessionItem(items[i], { ...opts, launches: items.slice(i, j) }) : sessionItem(items[i], opts));
+    if (j - i > 1) { out.push(sessionItem(items[i], { ...opts, launches: items.slice(i, j) })); i = j - 1; continue; }
+    // one sitting told by two sources (presence saw 9:29-9:59, the next check 9:59-10:11): one row, "2 parts"
+    if (!opts.selectable) while (j < items.length && oneSitting(items[j - 1], items[j])) j++;
+    out.push(j - i > 1 ? sessionItem(items[i], { ...opts, parts: items.slice(i, j) }) : sessionItem(items[i], opts));
     i = j - 1;
   }
   return out.join('');
 }
-function launchesItem(s, parts, { showGame, platLabel, day }) {
+function launchesItem(s, parts, { showGame, platLabel, day, sitting = false }) {
   const total = parts.reduce((a, x) => a + x.minutes, 0);
   const seen = Number(/^(\d+) launches in this window/.exec(s.note || '')?.[1]) || 0;
-  const what = seen > parts.length ? `${parts.length} of ${seen} launches` : `${parts.length} launches`;
+  const what = sitting ? `${parts.length} parts` : seen > parts.length ? `${parts.length} of ${seen} launches` : `${parts.length} launches`;
   const id = `ln-${s.id}`;
   return `<div class="item sess sess-group" data-sid="${s.id}">
     ${showGame ? `<a href="/game/${s.game_id}" data-link>${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span><span class="badge launches" title="${esc('One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
+      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
     </div>
     <div class="amt">${fmtMin(total)}</div>
-    <button class="btn ghost sm icon" data-launches="${id}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(`Show the ${parts.length} launches`)}">${icon('chevD')}</button>
+    <button class="btn ghost sm icon" data-launches="${id}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(`Show the ${parts.length} ${sitting ? 'parts' : 'launches'}`)}">${icon('chevD')}</button>
   </div>
-  <div class="launch-parts" id="${id}" hidden>${parts.map((x, k) => sessionItem({ ...x, note: `Launch ${k + 1} of ${parts.length}` }, { showGame: false, platLabel: false })).join('')}</div>`;
+  <div class="launch-parts" id="${id}" hidden>${parts.map((x, k) => sessionItem(sitting ? x : { ...x, note: `Launch ${k + 1} of ${parts.length}` }, { showGame: false, platLabel: false })).join('')}</div>`;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-launches]');
