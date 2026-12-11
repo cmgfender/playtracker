@@ -257,7 +257,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const kpi = (label) => h.page.locator('.kpi', { has: h.page.locator('.label', { hasText: label }) });
       assertHours(await kpi('Lifetime').locator('.value').innerText(), lt.total_minutes, 'Lifetime card');
       assert.match(await kpi('Lifetime').locator('.sub').innerText(), new RegExp(`of ${lt.games} games played`));
-      const week = parseDuration((await kpi('This week').locator('.value').innerText()).replace(/\s/g, ''));
+      const week = parseDuration((await kpi(/^(This week|Since \w+day)$/).locator('.value').innerText()).replace(/\s/g, ''));
       assert.ok(week <= tracked + 3, `This week (${week} min) must only count tracked play (<= ${tracked} min), never imported history`);
       const month = Number.parseFloat(await kpi('Last 30 days').locator('.value').innerText());
       assert.ok(month * 60 <= tracked + 3, `Last 30 days card (${month}h) must only count tracked play`);
@@ -270,7 +270,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(accounts, /Last report/, 'a push account shows when it last reported');
       const wk = await S.ok('/summary').then((x) => x.week);
       const plural = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
-      assert.equal(await kpi('This week').locator('.sub').innerText(), `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, 'This week counts are pluralised correctly');
+      assert.equal(await kpi(/^(This week|Since \w+day)$/).locator('.sub').innerText(), `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, 'This week counts are pluralised correctly');
       clean(h);
     } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { dashboard_layout: DEFAULT_LAYOUT } }); }
   });
@@ -1784,10 +1784,15 @@ describe('Vestigo web UI (no password)', UI, () => {
       try {
         const r = await d.page.evaluate(() => {
           const out = [];
+          // on a phone the filter buttons are one sideways row: what is past the edge is scrolled to, not cut
+          const row = document.querySelector('#lib-filters');
+          const scrolls = getComputedStyle(row).overflowX === 'auto';
           for (const el of document.querySelectorAll('#lib-filters button, .lib-row1 > *')) {
+            if (scrolls && row.contains(el)) continue;
             const b = el.getBoundingClientRect();
             if (b.width && (b.right > innerWidth + 0.5 || b.left < -0.5)) out.push(el.textContent.trim() || el.getAttribute('aria-label'));
           }
+          if (scrolls) { const b = row.getBoundingClientRect(); if (b.right > innerWidth + 0.5 || b.left < -0.5) out.push('#lib-filters'); if (row.scrollWidth > row.clientWidth && !row.classList.contains('more-r')) out.push('#lib-filters has no fade'); }
           return { cut: out, pills: document.querySelectorAll('#lib-pills .pill').length, labels: [...document.querySelectorAll('[data-menu]')].map((b) => b.textContent.trim()) };
         });
         assert.deepEqual(r.cut, [], `${viewport.width}px: nothing cut off`);

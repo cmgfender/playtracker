@@ -5,7 +5,7 @@
 // Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-in-app.test.js
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chromium, skipReason, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, PHONE } from './helpers/ui-e2e-harness.js';
+import { chromium, skipReason, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, modalReady, PHONE } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
 const NOW = Date.now();
@@ -263,6 +263,62 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       assert.equal(b.brand, true);
       assert.equal(await h.page.evaluate(() => document.querySelector('.ptr')), null);
     } finally { await h.close(); }
+  });
+
+
+  // ---- phone UI scan (Dec 11) ----
+  test('the bar holds what a navigation bar holds: no Sync button (pulling syncs); a pushed page has Back, its name and its +, so the name has room', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      const shown = (sel) => page.evaluate((sel) => { const e = document.querySelector(sel); return !!e && !e.hidden && getComputedStyle(e).display !== 'none'; }, sel);
+      assert.equal(await shown('.topbar [data-action="sync-all"]'), false, 'no Sync in the app bar');
+      assert.equal(await shown('.topbar [data-action="palette"]'), true, 'Search on a tab page');
+      await page.locator('#view a[href^="/game/"]').first().tap();
+      await waitUntil(() => page.evaluate(() => location.pathname.startsWith('/game/')));
+      await waitView(page);
+      await waitUntil(async () => (await bar(page)).back, { message: 'Back shown' });
+      for (const sel of ['[data-action="palette"]', '.top-more', '[data-action="sync-all"]']) assert.equal(await shown(`.topbar ${sel}`), false, `${sel} off a pushed page`);
+      assert.equal(await shown('.topbar .top-add'), true, 'the game page\'s Add play is the + in the bar');
+      const w = await page.evaluate(() => document.querySelector('.topbar .top-title').getBoundingClientRect().width);
+      assert.ok(w >= 180, `the title has room (${w}px)`);
+      await page.tap('.topbar .top-add');
+      await page.waitForSelector('.modal');
+    } finally { await close(); }
+  });
+
+  test('a session sheet at 375: Save stays on screen beside "Take out of charts"', async () => {
+    const list = await S.ok('/sessions?limit=200');
+    const s = list.items.find((x) => x.source === 'sync');
+    assert.ok(s, 'a synced session in the seed');
+    const { page, close } = await inApp('/sessions');
+    try {
+      await page.setViewportSize({ width: 375, height: 667 });
+      await page.locator('#s-q').fill(s.title);
+      await page.locator(`[data-edit-session="${s.id}"]`).first().tap();
+      await page.waitForSelector('.modal #s-save');
+      await modalReady(page);
+      const r = await page.evaluate(() => {
+        const b = (q) => document.querySelector(q).getBoundingClientRect();
+        return { save: b('.modal #s-save').right, del: b('.modal #s-del').right, w: innerWidth };
+      });
+      assert.ok(r.save <= r.w, `Save inside the screen (${r.save} of ${r.w})`);
+      assert.ok(r.del <= r.w);
+    } finally { await close(); }
+  });
+
+  test('at the largest text the sections bar shows whole words, and Settings values sit under their names', async () => {
+    const { page, close } = await inApp('/you');
+    try {
+      await page.addStyleTag({ content: 'html.in-app{font-size:28px !important}' });
+      await page.evaluate(() => dispatchEvent(new Event('resize')));
+      await waitUntil(() => page.evaluate(() => document.documentElement.classList.contains('big-type')), { message: 'big-type' });
+      const cut = await page.evaluate(() => [...document.querySelectorAll('#view .subnav .chip')].filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent));
+      assert.deepEqual(cut, []);
+      await page.evaluate(() => { history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate')); });
+      await waitUntil(() => page.evaluate(() => !!document.querySelector('#view .set-row .set-val')), { message: 'Settings' });
+      const vals = await page.evaluate(() => [...document.querySelectorAll('#view .set-row .set-val')].filter((v) => v.textContent && v.getBoundingClientRect().width).map((v) => v.scrollWidth > v.clientWidth + 1));
+      assert.ok(vals.length && vals.every((x) => !x), 'no Settings value cut');
+    } finally { await close(); }
   });
 
   test('On this iPhone: System leaves out what only a server has (Node, memory, the TZ variable)', async () => {

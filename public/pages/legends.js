@@ -156,8 +156,8 @@ const versionTags = (detail) => new Map((detail?.items || []).filter((it) => it.
 function gameRow(g, tags) {
   const played = g.first_day ? span(g.first_day.slice(0, 4), g.last_day?.slice(0, 4)) : '';
   const tag = tags?.get(g.id);
-  return `<a class="item" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}${tag ? ` <span class="badge">${esc(tag)}</span>` : ''}</div>
-    <div class="sub">${(g.platforms || []).map(platDot).join('')}${played ? `played ${played}` : g.minutes ? 'not dated yet' : 'not played yet'}${g.release_year ? ` · released ${g.release_year}` : ''}</div></div>
+  return `<a class="item" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div>
+    <div class="sub">${tag ? `<span class="badge">${esc(tag)}</span> ` : ''}${(g.platforms || []).map(platDot).join('')}${played ? `played ${played}` : g.minutes ? 'not dated yet' : 'not played yet'}${g.release_year ? ` · released ${g.release_year}` : ''}</div></div>
     <div class="amt">${g.minutes ? hours(g.minutes) : ''}</div></a>`;
 }
 

@@ -346,7 +346,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .chips::-webkit-scrollbar { display: none; }
 @media (min-width: 861px) { .chips { flex-wrap: wrap; overflow: visible; } }
 /* a row that scrolls on fades out at the right while there is more of it */
-.chips.more-r, .seg.more-r { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.chips.more-r, .seg.more-r, .lib-row2.more-r { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .seg .sm { display: none; }
 @media (max-width: 600px) { .seg .sm { display: inline; } .seg .lg { display: none; } }
 .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); font-size: 0.8125rem; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
@@ -2227,3 +2227,108 @@ html.big-type .lib-row1 #lib-sort { max-width: none; flex: 1 1 auto; }
 html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh-go { display: inline-flex; margin-left: auto; margin-right: 6px; white-space: nowrap; }
 html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.in-app .modal :is(input, textarea, select) { scroll-margin-top: 84px; }
+/* ---- phone UI scan (Dec 11) ---- */
+/* P1: the app's bar holds what an iOS navigation bar holds, so the page's name has room: no Sync button
+   (pulling the page down syncs), and a pushed page shows Back, its name and at most its own + */
+html.in-app .topbar [data-action="sync-all"] { display: none; }
+html.in-app .topbar.pushed :is([data-action="palette"], .top-more) { display: none; }
+/* P26: no Settings gear on More (the page it opens) */
+html.in-app .topbar .top-more.active { display: none; }
+/* P2: Back's label is chrome, like the title: it stops growing with the text size */
+html.in-app .top-back .bl { font-size: min(1.0625rem, 20px); }
+html.in-app .topbar .top-title { font-size: min(1.0625rem, 20px); }
+/* P4: a sheet's footer with a destructive action wraps it onto its own row when the three don't fit
+   ("Take out of charts", Cancel, Save at 375): Save never leaves the screen */
+@media (max-width: 600px) {
+  .modal .mf:has(.btn.danger) { flex-wrap: wrap; }
+  .modal .mf .btn.danger { order: -1; }
+  .modal .mf .btn { min-width: 0; }
+}
+/* P9: the game page's actions on a phone in two tidy rows: status (with its ⓘ) and ⋯ on the first; rating,
+   then favorite and note together at the end, on the second; Add play below (and as the + in the app's bar) */
+@media (max-width: 600px) {
+  .hero-act { column-gap: 4px; }
+  .hero-act .sd-status { order: -2; flex: 1 1 auto; display: flex; min-width: 0; }
+  .hero-act .sd-status #g-status-sel { flex: 1 1 auto; min-width: 0; width: auto; }
+  .hero-act .pop-wrap { order: -1; margin-left: 4px; }
+  .hero-act .stars { margin-right: auto; }
+}
+/* P10: on a phone the range and filters of Activity and Insights scroll away with the page (they held a quarter
+   of the screen pinned); Library's filter buttons are one sideways row, so its pinned bar is two short rows */
+@media (max-width: 600px) {
+  #view .toolbar:has(#st-range, #in-range) { position: static; }
+  .lib-row2 { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .lib-row2::-webkit-scrollbar { display: none; }
+  .lib-row2 > *, .lib-row2 .pills > * { flex: none; }
+}
+/* P11: no mouse arrows on sideways rows inside the app (an iPad with a trackpad reports a fine pointer) */
+html.in-app .hs-btn { display: none !important; }
+/* P12: Activity's links to Insights and Year in review are the You tab's own sections on a phone */
+@media (max-width: 860px) { .st-links { display: none; } }
+/* P13: Year in review on a phone: no app icon squeezing the heading into a narrow column */
+@media (max-width: 600px) { .wr-head .wr-mark { display: none; } }
+/* P14: an era found in your play, on a phone: the text gets the row's width; Add sits under it, × stays at the end */
+@media (max-width: 600px) {
+  .lg-sug-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 44px; column-gap: 10px; row-gap: 6px; align-items: start; }
+  .lg-sug-row > :is(img, .lg-sug-ph) { grid-row: 1; grid-column: 1; }
+  .lg-sug-row > .grow { grid-row: 1; grid-column: 2; }
+  .lg-sug-row > [data-sug-no] { grid-row: 1; grid-column: 3; justify-self: end; }
+  .lg-sug-row > [data-sug-add] { grid-row: 2; grid-column: 2; justify-self: start; }
+}
+/* P15: Sync history and System's accounts on a phone: a block per row, each value under its column's name (app.js labelStacks) */
+@media (max-width: 600px) {
+  table.tbl.stack thead { display: none; }
+  table.tbl.stack tr { display: grid; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  table.tbl.stack tr:last-child { border-bottom: 0; }
+  table.tbl.stack td { display: flow-root; padding: 3px 0 3px 7.5em; border: 0; white-space: normal; }
+  table.tbl.stack td::before { content: attr(data-l); float: left; width: 7em; margin-left: -7.5em; color: var(--muted); font-size: 0.75rem; padding-top: 2px; }
+  table.tbl.stack td:empty { display: none; }
+  .scroll-x:has(> table.tbl.stack) { overflow-x: visible; }
+}
+/* and "What each platform reports" opens like an iOS row: a chevron at the end that turns, not a web ▶ */
+html.in-app .plat-reports > summary { list-style: none; position: relative; padding-right: 28px; }
+html.in-app .plat-reports > summary::-webkit-details-marker { display: none; }
+html.in-app .plat-reports > summary::after { content: ""; position: absolute; right: 4px; top: .55em; width: 8px; height: 8px; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: rotate(-45deg); transition: transform .2s ease; }
+html.in-app .plat-reports[open] > summary::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { html.in-app .plat-reports > summary::after { transition: none; } }
+/* P16: Date old games on a phone: its lines' fields are full-size (44pt), and the short intro opens the rest */
+.hist-how { margin-top: 6px; }
+.hist-how > summary { cursor: pointer; display: inline-block; min-height: 44px; line-height: 44px; }
+@media (max-width: 600px) { .ptb-row .input.sm { min-height: 44px; } }
+/* P19: a Library shelf's titles take up to two lines ("Clair Obscur: Expedition 33", not "Clair Obscur: Ex…") */
+.shelf-tile .t.ellipsis { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
+/* P3: the You sections bar at the largest text: two rows of two, whole words, rather than four cut ones */
+html.in-app.big-type .subnav .chips { flex-wrap: wrap; row-gap: 2px; }
+html.in-app.big-type .subnav .chip { flex: 1 1 calc(50% - 4px); overflow: visible; text-overflow: clip; }
+/* P5: a Settings row at the largest text: its value under its name (as iOS Settings does), not cut to "D…" */
+html.big-type .set-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: center; }
+html.big-type .set-row > .set-ic { grid-row: 1 / 3; }
+html.big-type .set-row > .ttl { white-space: normal; }
+html.big-type .set-row > .set-val { grid-column: 2; grid-row: 2; white-space: normal; overflow: visible; }
+html.big-type .set-row > .chev { grid-column: 3; grid-row: 1 / 3; }
+/* P6: an achievement row on a phone shows its whole name and game; at the largest text the rarity moves under them */
+@media (max-width: 600px) { .ach-row .sub.ellipsis { white-space: normal; overflow: visible; } }
+html.big-type .ach-row .ellipsis { white-space: normal; overflow: visible; }
+html.big-type .ach-row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; }
+html.big-type .ach-row > .rar { grid-column: 2; justify-self: start; }
+/* P7: labels that are chrome-sized stop splitting words: tile labels drop their letter-spacing at large
+   text, a trophy's caption stays at shelf size and breaks only a word too long for it */
+@media (max-width: 600px) { html.in-app .kpi .label { letter-spacing: .03em; } }
+html.big-type .kpi .label { letter-spacing: 0; font-size: min(0.75rem, 15px); }
+.tc-capt { font-size: min(0.8125rem, 15px); overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }
+html.big-type .ach-row > .btn { grid-column: 2; justify-self: start; }
+/* P22: Duplicates: "Possibly counted twice" with nothing in it is one short card at the end, not the first thing you read */
+.stack > .dc-none { order: 9; }
+.dc-none .dc-why { display: none; }
+.stack:has(> .dc-none) { display: flex; flex-direction: column; }
+/* P23: Year in review's month bars are a dim accent, not grey that reads as switched off (in dark mode most of all);
+   its story's game names are tinted links inside the app, as everywhere else there */
+.wr-months i:not(.best) { background: color-mix(in srgb, var(--accent) 38%, var(--line-strong)); }
+html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: none; }
+/* P24: the trophy tally's labels at 11px, iOS's smallest */
+@media (max-width: 600px) { .tc-tally span { font-size: 0.6875rem; } }
+/* P25: a trophy shelf cut at the phone's edge fades there, so the cut trophy reads as "more this way" */
+@media (max-width: 600px) { .tc-shelf { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); } }
+/* P20: Series' search takes its own row on a phone */
+@media (max-width: 600px) { .search:has(#fr-q) { flex: 1 1 100%; max-width: none !important; } }
+@media (max-width: 600px) { .sh-tbl a.link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; } }
