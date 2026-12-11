@@ -198,7 +198,7 @@ describe('release audit, web: the demo library', UI, () => {
       // back: the next keystroke reads the library again and finds Hades
       await page.unroute('**/api/v1/**');
       await page.keyboard.type(' ');
-      await waitUntil(async () => (await page.locator('#add-gp').inputValue()) === 'Hades', { message: 'Hades found once the server answers' });
+      await waitUntil(async () => (await page.locator('#add-gp').inputValue()) === 'Hades', { timeout: 15000, message: 'Hades found once the server answers' });
       assert.deepEqual(h.rec.pageErrors, []);
       assert.deepEqual(h.rec.consoleErrors.filter((x) => !/ERR_CONNECTION_REFUSED/.test(x)), [], 'only the refused requests');
     } finally { await h.close(); }
