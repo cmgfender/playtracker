@@ -333,8 +333,9 @@ function sessionAchLine(s) {
  * option (aria-activedescendant), Enter picks it, Escape closes the list (not the dialog); a hidden
  * live line says how many games were found and which one was picked.
  */
-function gamePicker(input, onPick) {
+function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
   let timer; let seq = 0; let active = -1;
+  let pickedTitle = null; // WEB-3: retyping the title un-picks the game, so Save never goes to the old one
   const box = document.createElement('div');
   box.className = 'list card gp-list';
   box.id = 'gp-list';
@@ -371,13 +372,18 @@ function gamePicker(input, onPick) {
     live.textContent = `${plural(r.items.length, 'game')} found`;
   };
   const pick = async (o) => {
+    const typed = input.value;
     const g = o.dataset.pick ? await api(`/games/${o.dataset.pick}`) : await api('/games', { method: 'POST', body: { title: input.value.trim() } });
+    if (input.value !== typed) return; // retyped while it loaded: what is typed now wins
     input.value = g.title;
+    pickedTitle = g.title;
     open(false);
     live.textContent = `${g.title} picked`;
     onPick(g);
   };
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160); });
+  input.addEventListener('input', () => {
+    if (pickedTitle != null && input.value.trim() !== pickedTitle.trim()) { pickedTitle = null; onUnpick(); }
+    clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160); });
   input.addEventListener('keydown', async (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -561,7 +567,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         box.addEventListener('input', follow);
         gameNames().then((xs) => { names = xs; if (box.value.trim()) { say.redo(); follow(); } });
         if (gp) {
-          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); });
+          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => { if (byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
           // clearing the search lets the sentence name the game again
           gp.addEventListener('input', () => { if (!gp.value.trim() && byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
         }

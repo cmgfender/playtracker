@@ -127,7 +127,11 @@ export async function accountModal(platforms, existing = null) {
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
           } catch (e) { out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(e.message)}</div>`; } finally { b.disabled = false; b.textContent = 'Test'; }
         });
-        el.querySelector('#acc-save').addEventListener('click', async () => {
+        el.querySelector('#acc-save').addEventListener('click', async (ev) => {
+          // WEB-2: one request at a time (a double click or a slow network made two accounts)
+          const b = ev.currentTarget;
+          if (b.disabled) return;
+          const label = b.textContent; b.disabled = true; b.textContent = existing ? 'Saving…' : 'Connecting…';
           const body = collect();
           try {
             if (existing) {
@@ -140,7 +144,7 @@ export async function accountModal(platforms, existing = null) {
               setTimeout(() => watchSync(), 1000);
             }
             close(); rerender();
-          } catch (e) { fail(e); }
+          } catch (e) { fail(e); b.disabled = false; b.textContent = label; }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
           if (!(await confirmBox(`Unlink ${esc(a.name)}? All games, snapshots and sessions from this account will be deleted. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;

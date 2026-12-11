@@ -1408,6 +1408,16 @@ export function registerRoutes(r, app) {
       if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
       schedule = JSON.stringify(v.values);
     }
+    // WEB-2: the same sign-in twice (a double click, a retry on a slow network) is one account, never
+    // a second one that counts every hour again
+    const idKey = { steam: 'steam_id', xbox: 'api_key', psn: 'npsso', nintendo: 'session_token' }[platform];
+    const idOf = (cfg) => String(cfg?.[idKey] ?? '').trim().toLowerCase();
+    if (idKey && idOf(config)) {
+      for (const other of db.prepare('SELECT id, name, config FROM accounts WHERE platform = ?').all(platform)) {
+        let cfg; try { cfg = JSON.parse(other.config || '{}'); } catch { cfg = {}; }
+        if (idOf(cfg) === idOf(config)) throw new HttpError(409, `This ${providers[platform].label} account is already connected (as "${other.name}"). Its games are counted once.`);
+      }
+    }
     const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
     if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');

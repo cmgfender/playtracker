@@ -302,7 +302,10 @@ export async function library(view, stale) {
     el.querySelector('input')?.focus();
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); } };
     const onDown = (e) => { if (!el.contains(e.target) && e.target !== btn && !btn.contains(e.target)) closeMenu(); };
-    const onFocus = (e) => { if (!el.contains(e.target) && e.target !== btn) closeMenu(); };
+    // WEB-1: a mouse press on an option's text moves focus to <main tabindex=-1> before the click
+    // lands; that is not leaving the menu (keep focus where it is, and ignore it if it happens)
+    el.addEventListener('mousedown', (e) => { if (!e.target.closest('input, button, a, select, textarea')) e.preventDefault(); });
+    const onFocus = (e) => { if (!el.contains(e.target) && e.target !== btn && e.target !== document.getElementById('view')) closeMenu(); };
     el.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('focusin', onFocus);
