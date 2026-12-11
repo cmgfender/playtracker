@@ -2118,7 +2118,7 @@ html.in-app .set-back { display: none; }
   .set-split.in .set-pane > .card-h:not(:has(> :not(h2))) { display: none; }
 }
 .you-life { margin: 6px 0 0; color: var(--text); }
-.dash-year { color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
+.dash-year { color: var(--accent-ink); font-weight: 600; }
 .dash-year .ic-inline { margin-right: 4px; }
 .dash-year .ic-inline:last-child { margin: 0 0 0 2px; }
 .note-on { color: var(--accent-ink); }
