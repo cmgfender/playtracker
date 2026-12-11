@@ -2886,7 +2886,11 @@ describe('Home: tracking health', UI, () => {
     try {
       assert.ok(n > 0, 'the fixture has duplicates');
       assert.equal((await page.locator('#view .fixes summary b').innerText()).trim(), '2 quick fixes');
-      assert.deepEqual(await fixes(page), ['Vestigo isn’t checking your accounts right now Turn it back on', `${n === 1 ? 'A game may be counted twice' : `${n} games may be counted twice`} Merge them or leave one out`]);
+            // merge suggestions are copies, each counted once: only a real double count says "counted twice"
+      const dbl = dupes.counts.double_counted;
+      const line = dbl ? `${dbl === 1 ? 'A game may be counted twice' : `${dbl} games may be counted twice`} Merge them or leave one out`
+        : `${n === 1 ? 'A possible duplicate' : `${n} possible duplicates`} Merge copies of one game, or keep them apart`;
+      assert.deepEqual(await fixes(page), ['Vestigo isn’t checking your accounts right now Turn it back on', line]);
       await page.locator('#view .fixes .attn-card').nth(1).click();
       await waitH1(page, 'Duplicates');
       clean(h);
@@ -3100,7 +3104,7 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       assert.equal(await page.locator('#g-franchise h2').innerText(), 'Long Game', 'with its series card');
       // the verdict: the game in a sentence before any number, in words (no stray values)
       const verdict = (await page.locator('#g-verdict').innerText()).trim();
-      assert.match(verdict, /^(Your (\d+(st|nd|rd|th) )?most played game|Played|Playing now|About|Completed|Finished)/, verdict);
+      assert.match(verdict, /^(Your (\d+(st|nd|rd|th) )?most played game|Played|Playing|About|Completed|Finished)/, verdict);
       assert.doesNotMatch(verdict, /undefined|NaN|null/);
       const all = page.locator('#view a', { hasText: 'All 150 sessions' });
       assert.equal(await all.getAttribute('href'), `/sessions?game_id=${first.id}`);

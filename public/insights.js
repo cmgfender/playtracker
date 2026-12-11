@@ -642,7 +642,7 @@ function highlight(h, r) {
     case 'best_week': return `<b>${fmtMin(h.value)}</b> in the week of ${longDay(h.day)}, your best week.`;
     case 'longest_streak': return `<b>${plural(h.value, 'day')}</b> in a row, your longest streak (to ${longDay(h.day)}).`;
     case 'most_played': return `<b>${h.value}%</b> of your play went to ${g(h.game_id)}${esc(r.most_played?.title || '')}${h.game_id ? '</a>' : ''} (${fmtMin(h.minutes, { short: h.minutes >= 600 })}).`;
-    case 'favorite_weekday': return `<b>${h.value}%</b> of tracked play falls on ${dayName(h.weekday, 'long')}${h.nights ? ' night' : ''}s, your favourite ${h.nights ? 'night' : 'day'}.`;
+    case 'favorite_weekday': return `<b>${h.value}%</b> of tracked play falls on ${dayName(h.weekday, 'long')}${h.nights ? ' night' : ''}s, your favorite ${h.nights ? 'night' : 'day'}.`;
     case 'time_of_day': return `<b>${h.value}%</b> of timed play is in the ${esc(h.part)} (${hourLabel(h.from_hour)}–${hourLabel(h.to_hour % 24)}).`;
     case 'first_session': return `${h.first_ever === false ? 'Your first session in this range was' : 'Your trail starts'} on ${longDay(h.day)}: ${g(h.game_id)}${esc(r.first_session?.title || '')}${h.game_id ? '</a>' : ''}, ${fmtMin(h.value)}.`;
     default: return h.text ? esc(h.text) : '';

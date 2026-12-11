@@ -9,7 +9,7 @@
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
 import { esc, fmtDate, fmtMin, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
-import { emptyState, shareButton, bindShare } from './shared.js';
+import { emptyState, shareButton, bindShare, fmtRarity } from './shared.js';
 
 export const CATS = [
   ['playtime', 'Playtime', 'clock'], ['library', 'Library', 'library'], ['genres', 'Genres', 'grid'], ['series', 'Series', 'merge'],
@@ -140,7 +140,7 @@ function setTile(x) {
 
 function rareTile(a) {
   return `<li class="tc-rare">${medal(a)}
-    <div class="tc-cap"><span class="tc-pct">${a.rarity}<small>%</small></span><span class="tc-capt">${esc(a.name || 'An achievement')}</span><span class="tiny muted"><a class="link" href="/game/${a.game_id}" data-link>${esc(a.title)}</a></span></div></li>`;
+    <div class="tc-cap"><span class="tc-pct">${fmtRarity(a.rarity).slice(0, -1)}<small>%</small></span><span class="tc-capt">${esc(a.name || 'An achievement')}</span><span class="tiny muted"><a class="link" href="/game/${a.game_id}" data-link>${esc(a.title)}</a></span></div></li>`;
 }
 
 const shelf = (title, note, items, cls = '') => `<div class="tc-row"><div class="tc-row-h"><h3>${title}</h3>${note ? `<span class="tiny muted">${note}</span>` : ''}</div>

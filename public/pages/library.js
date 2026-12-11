@@ -124,7 +124,7 @@ export async function library(view, stale) {
   // ---- shelves: the library as a person sees it (what you are playing, your favourites, your
   // most played, what is waiting), shown above everything while no filter or search narrows it
   const SHELVES = [
-    ['playing', 'Playing now', { status: 'playing', sort: 'recent' }, 1, () => { st.status = ['playing']; }],
+    ['playing', 'Playing', { status: 'playing', sort: 'recent' }, 1, () => { st.status = ['playing']; }],
     ['favorite', 'Favorites', { favorite: 'true', sort: 'recent' }, 2, () => { st.favorite = true; }],
     ['top', 'Most played', { sort: 'playtime', played: 'true' }, 4, () => { st.sort = 'playtime'; $('#lib-sort').value = 'playtime'; }],
     ['backlog', 'Waiting in the backlog', { status: 'backlog', sort: 'added' }, 2, () => { st.status = ['backlog']; }],

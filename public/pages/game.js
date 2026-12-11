@@ -869,7 +869,7 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   if (st?.rank === 1 && st.of > 1) out.push(`<b>Your most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
   else if (st?.rank && st.rank <= 10 && st.of >= 10) out.push(`<b>Your ${ORD(st.rank)} most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
   else if (total && sp?.first_day && !['completed', 'beaten'].includes(g.status)) {
-    if (g.status === 'playing') out.push(`Playing now, since ${sp.first_day.slice(0, 4)}.`);
+    if (g.status === 'playing') out.push(`Playing, since ${sp.first_day.slice(0, 4)}.`);
     else { out.push(`Played${yrs(sp.first_day, sp.last_day)}${long ? ', not since' : ''}.`); saidSince = long; }
   }
   // where you are with it

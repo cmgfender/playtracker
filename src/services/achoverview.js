@@ -6,7 +6,7 @@
 import { entrySummaries, itemOf } from './achievements.js';
 
 /**
- * { totals: { unlocked, total, percent, points, points_total, platinum, games, completed },
+ * { totals: { unlocked, total, percent, points, points_total, platinum, games (with a list), games_unlocked (with an unlock), completed },
  *   platforms: [{ platform, unlocked, total, percent, points, points_total, platinum, games }],
  *   recent: [item + { game_id, title, cover_url }], rarest: [...], closest: [{ game_id, title, cover_url, platform, unlocked, total, percent, left }],
  *   completed: [{ game_id, title, cover_url, platform (the first completed), platforms, total, platinum, completed_at }] one a game }
@@ -19,10 +19,12 @@ export function achievementOverview(db, { limit = 12 } = {}) {
   const closest = [];
   const completed = [];
   const games = new Set();
+  const gamesUnlocked = new Set(); // games with at least one unlock (the Trophy case's "achievements in N games")
   for (const e of entries) {
     const s = sums.get(e.id);
     if (!s || !s.total) continue;
     games.add(e.game_id);
+    if (s.unlocked > 0) gamesUnlocked.add(e.game_id);
     const p = plats.get(e.platform) || { platform: e.platform, unlocked: 0, total: 0, points: 0, points_total: 0, scored: false, platinum: 0, games: 0, completed: 0 };
     p.unlocked += s.unlocked; p.total += s.total; p.games++;
     if (s.points_total != null) { p.scored = true; p.points += s.points || 0; p.points_total += s.points_total; }
@@ -44,7 +46,7 @@ export function achievementOverview(db, { limit = 12 } = {}) {
     unlocked: sum('unlocked'), total: sum('total'), percent: pct(sum('unlocked'), sum('total')),
     points: scored ? sum('points') : null, points_total: scored ? sum('points_total') : null,
     // (a game 100% on two platforms is one completed game: counted, and listed, once)
-    platinum: sum('platinum'), games: games.size, completed: new Set(completed.map((c) => c.game_id)).size,
+    platinum: sum('platinum'), games: games.size, games_unlocked: gamesUnlocked.size, completed: new Set(completed.map((c) => c.game_id)).size,
   };
   // closest to 100%: the fewest left first, then the highest share (a game one away beats one at 99% of 500)
   closest.sort((a, b) => a.left - b.left || b.percent - a.percent || a.title.localeCompare(b.title));
@@ -67,7 +69,13 @@ export function achievementOverview(db, { limit = 12 } = {}) {
     totals,
     platforms,
     recent: rows('AND a.unlocked_at IS NOT NULL', 'a.unlocked_at DESC, a.id DESC'),
-    rarest: rows('AND a.rarity IS NOT NULL', 'a.rarity ASC, a.unlocked_at DESC'),
+    // the rarest: at most two from one game, or one big list (a 360 city builder) fills the whole card
+    rarest: db.prepare(`SELECT * FROM (SELECT a.*, e.platform, e.game_id, g.title, g.cover_url,
+        ROW_NUMBER() OVER (PARTITION BY e.game_id ORDER BY a.rarity ASC, a.unlocked_at DESC, a.id) per_game
+      FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
+      WHERE e.excluded = 0 AND a.unlocked = 1 AND a.rarity IS NOT NULL) WHERE per_game <= 2
+      ORDER BY rarity ASC, unlocked_at DESC, id LIMIT ?`).all(limit)
+      .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url })),
     closest: closest.slice(0, limit),
     completed: completed.slice(0, limit * 2),
   };
