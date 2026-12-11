@@ -14,7 +14,7 @@
 import { tx, inTx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { reinferMany } from './inference.js';
-import { DATE_FIELDS, datesInOrder } from './statusdates.js';
+import { DATE_FIELDS, datesInOrder, restampStatusDates } from './statusdates.js';
 import { fulfilWishes } from './status.js';
 const DATE_SET = new Set(DATE_FIELDS.map((c) => `"${c}" = ?`));
 
@@ -236,6 +236,8 @@ export function correction(db, spec, fn) {
     const sc = afterScope(db, scope, before, spec.extraGames?.(result));
     // a fix that brings play back to a game on the wish list (a copy counted again, an undo) ends the wish
     fulfilWishes(db, { gameIds: [...sc.games] });
+    // and play it moves to before a status you just set (a session's time corrected) dates that status
+    restampStatusDates(db, { gameIds: sc.games });
     const after = capture(db, sc);
     const m1 = measure(db, sc.games);
     const change = save(db, { kind: spec.kind, label: typeof spec.label === 'function' ? spec.label(result) : spec.label, scope: sc, before, after, ids, m0, m1 });
@@ -255,6 +257,8 @@ export async function correctionAsync(db, spec, fn) {
     const sc = afterScope(db, scope, before, spec.extraGames?.(result));
     // a fix that brings play back to a game on the wish list (a copy counted again, an undo) ends the wish
     fulfilWishes(db, { gameIds: [...sc.games] });
+    // and play it moves to before a status you just set (a session's time corrected) dates that status
+    restampStatusDates(db, { gameIds: sc.games });
     const after = capture(db, sc);
     const m1 = measure(db, sc.games);
     const change = save(db, { kind: spec.kind, label: typeof spec.label === 'function' ? spec.label(result) : spec.label, scope: sc, before, after, ids, m0, m1 });
@@ -277,6 +281,8 @@ function preview(db, spec, scope, fn) {
     const sc = afterScope(db, scope, before, spec.extraGames?.(result));
     // a fix that brings play back to a game on the wish list (a copy counted again, an undo) ends the wish
     fulfilWishes(db, { gameIds: [...sc.games] });
+    // and play it moves to before a status you just set (a session's time corrected) dates that status
+    restampStatusDates(db, { gameIds: sc.games });
     const m1 = measure(db, sc.games);
     return { dry_run: true, kind: spec.kind, label: typeof spec.label === 'function' ? spec.label(result) : spec.label, effect: effectOf(m0, m1) };
   } finally {

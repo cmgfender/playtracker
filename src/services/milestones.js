@@ -248,7 +248,7 @@ function career(db, now, today) {
     // games played with no date for the first play (only undated history, or just a last played date): they count, without a day
     const lastOnly = new Set(db.prepare('SELECT DISTINCT game_id FROM entries WHERE excluded = 0 AND last_played_at IS NOT NULL').all().map((e) => e.game_id));
     // (a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it)
-    const marked = new Set(db.prepare("SELECT id FROM games WHERE status IN ('beaten', 'completed', 'playing', 'dropped')").all().map((g) => g.id));
+    const marked = new Set(db.prepare("SELECT id FROM games WHERE status IN ('beaten', 'completed', 'playing', 'dropped') OR started_on IS NOT NULL OR beaten_on IS NOT NULL OR completed_on IS NOT NULL OR dropped_on IS NOT NULL").all().map((g) => g.id));
     const undatedGames = [...lifeGame].filter(([id, m]) => (m > 0 || lastOnly.has(id) || marked.has(id)) && !first.has(id)).length;
 
     // ---- playtime: in all, by year, by platform, in one game; and the decades with play

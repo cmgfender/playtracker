@@ -150,8 +150,10 @@ function rememberStamp(db, gameId, col, day, now) {
  * Play that ended before you set a status, synced or logged after it: the date that status gave
  * moves up to that play's day (see RESTAMP_DAYS). Returns [{ game_id, col, from, to }].
  */
-export function restampStatusDates(db, { now = Date.now() } = {}) {
-  const keys = db.prepare("SELECT key, created_at FROM dismissed_duplicates WHERE key LIKE 'stamp:%'").all();
+export function restampStatusDates(db, { now = Date.now(), gameIds = null } = {}) {
+  const only = gameIds ? new Set([...gameIds].map(Number)) : null;
+  const keys = db.prepare("SELECT key, created_at FROM dismissed_duplicates WHERE key LIKE 'stamp:%'").all()
+    .filter((k) => !only || only.has(Number(k.key.split(':')[1])));
   if (!keys.length) return [];
   const drop = db.prepare('DELETE FROM dismissed_duplicates WHERE key = ?');
   const out = [];
