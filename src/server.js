@@ -110,7 +110,7 @@ export function pageCsp(html) {
     `script-src 'self' ${hashes.join(' ')}`.trim(),
     "style-src 'self' 'unsafe-inline'",
     'img-src * data: blob:',
-    "connect-src 'self'",
+    "connect-src 'self' data: blob:", // (data: and blob: are the page's own bytes: a picture being made, a test reading one)
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'self'",
