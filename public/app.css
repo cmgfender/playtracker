@@ -544,6 +544,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 @media (max-width: 600px) {
   .overlay { place-items: end stretch; padding: 0; }
   .modal { width: 100%; border-radius: 22px 22px 0 0; max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px); animation: up .22s cubic-bezier(.2,.9,.3,1); }
+  /* a sheet spans the screen: keep its text clear of the side insets (landscape, the notch side) */
+  .modal { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
   /* the home indicator's inset goes under the buttons (or the body of a sheet without them) */
   .modal .mf { padding-bottom: calc(14px + var(--safe-b)); }
   .modal:not(:has(.mf)) .mb { padding-bottom: calc(20px + var(--safe-b)); }
