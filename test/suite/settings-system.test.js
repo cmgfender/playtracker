@@ -766,7 +766,7 @@ describe('observability: provider failures, presence and secrets', () => {
   const sys = async () => (await S.get('/api/v1/system')).body;
   const sysAcc = async (id) => (await sys()).accounts.find((a) => a.id === id);
   const callsFor = (key) => fetchMock.state.calls.filter((c) => c.url.includes(key)).length;
-  const steamAccount = async (name, key) => (await S.post('/api/v1/accounts', { platform: 'steam', name, config: { api_key: key, steam_id: PLAYER.steamid, presence: 'off' }, sync: false })).body.id;
+  const steamAccount = async (name, key, steamId = PLAYER.steamid) => (await S.post('/api/v1/accounts', { platform: 'steam', name, config: { api_key: key, steam_id: steamId, presence: 'off' }, sync: false })).body.id;
 
   before(async () => {
     fetchMock.state.handler = async (u, call) => {
@@ -870,7 +870,8 @@ describe('observability: provider failures, presence and secrets', () => {
     assert.equal((await S.put('/api/v1/settings', { webhook_url: 'https://hooks.example.test/pt', webhook_on: 'errors' })).status, 200);
     let n = hooks.received.length;
     // (an account that has not failed yet: the same failure again is posted only once)
-    const revoked = await steamAccount('Revoked for hooks', KEYS.revoked);
+    // (another SteamID: the same SteamID and key twice is one account, WEB-2)
+    const revoked = await steamAccount('Revoked for hooks', KEYS.revoked, '76561198000000999');
     await S.post(`/api/v1/accounts/${revoked}/sync?wait=true`);
     await waitFor(() => hooks.received.length > n, { timeout: 3000, what: 'error webhook' });
     const sent = hooks.received.at(-1).body;

@@ -1408,10 +1408,12 @@ export function registerRoutes(r, app) {
       if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
       schedule = JSON.stringify(v.values);
     }
-    // WEB-2: the same sign-in twice (a double click, a retry on a slow network) is one account, never
-    // a second one that counts every hour again
-    const idKey = { steam: 'steam_id', xbox: 'api_key', psn: 'npsso', nintendo: 'session_token' }[platform];
-    const idOf = (cfg) => String(cfg?.[idKey] ?? '').trim().toLowerCase();
+    // WEB-2: the same Steam account twice (a double click, a retry on a slow network) is one account,
+    // never a second one that counts every hour again. (Only Steam names the account itself: the
+    // other platforms' fields are sign-in tokens, which change and say nothing about who it is; the
+    // Connect button sends one request at a time for every platform.)
+    const idKey = { steam: 'steam_id' }[platform];
+    const idOf = (cfg) => (String(cfg?.[idKey] ?? '').trim() ? `${String(cfg[idKey]).trim()}|${String(cfg.api_key ?? '').trim()}`.toLowerCase() : '');
     if (idKey && idOf(config)) {
       for (const other of db.prepare('SELECT id, name, config FROM accounts WHERE platform = ?').all(platform)) {
         let cfg; try { cfg = JSON.parse(other.config || '{}'); } catch { cfg = {}; }
