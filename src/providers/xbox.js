@@ -356,7 +356,9 @@ export const xbox = {
         if (!err.status || err.status >= 500) {
           statFailures[extId] = (statFailures[extId] || 0) + 1;
           if (statFailures[extId] < 3) { deferredIds.push(extId); continue; }
-          if (existing) items.push({ ...base, playtimeMin: existing.playtime_min });
+          // (with the last-played time we had: a newer one would mark the title read, and the play
+          // behind it would wait for the next time it is played - then land on that day)
+          if (existing) items.push({ ...base, lastPlayedAt: existing.last_played_at ?? null, playtimeMin: existing.playtime_min });
           continue;
         }
         failure = err.message;

@@ -1489,19 +1489,22 @@ export function registerRoutes(r, app) {
   r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(toInt(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
 
   // ---------- import / export / backup ----------
-  r.post('/api/v1/import', (c) => {
+  r.post('/api/v1/import', async (c) => {
     let rows;
     if (c.rawType === 'csv') rows = parseCsv(c.rawBody);
     else if (Array.isArray(c.body)) rows = c.body;
     else if (Array.isArray(c.body.games)) rows = c.body.games;
     else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
     else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
-    return preview(c, () => {
+    // like every import: a copy of the library first, the way back from a file that was wrong
+    const backup = rows.length ? await copyBeforeImport(c) : null;
+    const out = preview(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
-  }, { query: { dry_run: 'true = report what would happen without changing anything' }, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, { query: { dry_run: 'true = report what would happen without changing anything' }, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
@@ -1728,7 +1731,10 @@ export function registerRoutes(r, app) {
       }
       h.same_play = { ...h.same_play, answered: answer, answered_at: Date.now() };
       const cur = JSON.parse(db.prepare('SELECT hist FROM entries WHERE id = ?').get(id).hist || '{}');
-      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...cur, same_play: h.same_play }), id);
+      // the answer sets the total: the platform's readings count from it again, with no offset kept
+      // from before it (one left would put the hours taken off back on the next sync)
+      const { platform_offset: _o, platform_raw: _r, platform_high: _h, platform_low: _l, ...rest } = cur;
+      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...rest, same_play: h.same_play }), id);
       reinferMany(db, [id, ...(made ? [made] : [])], { settings: settings.all() });
       return { entry_id: id, answer, ...(made ? { new_entry_id: made } : {}) };
     });
