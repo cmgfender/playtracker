@@ -72,6 +72,24 @@ describe('Vestigo web UI at phone width', UI, () => {
         } finally { await h.close(); }
       });
 
+      test(`${name}: on the Sessions page an exact console sitting shows its badges whole, on one line at 390`, async () => {
+        const h = await visit('/sessions', vp, big);
+        try {
+          await h.page.locator('#s-list .sess').first().waitFor();
+          // the busiest row a real library has: exact, on an Xbox Series X|S, a long time (the device was cut off before)
+          const r = await h.page.evaluate(async () => {
+            const { sessionItem } = await import('/pages/shared.js');
+            const start = new Date(2026, 11, 7, 22, 4).getTime();
+            document.querySelector('#s-list .day-h').insertAdjacentHTML('afterend', sessionItem({ id: 999999, game_id: 1, title: 'Grand Theft Auto VI', platform: 'xbox', minutes: 87, started_at: start, ended_at: start + 87 * 60_000, source: 'sync', kind: 'play', confidence: 'exact', precise: 1, device: 'Scarlett' }));
+            const row = document.querySelector('[data-sid="999999"]'), sub = row.querySelector('.sub').getBoundingClientRect();
+            return { when: row.querySelector(".when-c").getBoundingClientRect().width, amt: row.querySelector(".amt").getBoundingClientRect().width, h: row.getBoundingClientRect().height, badges: [...row.querySelectorAll('.sub .badge')].map((e) => ({ t: e.textContent, cut: e.scrollWidth > e.clientWidth + 1, right: e.getBoundingClientRect().right, w: e.getBoundingClientRect().width })), right: sub.right };
+          });
+          if (!big && vp.width >= 390) assert.ok(r.h <= 64.5, `the row is ${r.h}px`);
+          assert.equal(r.badges.length, 2, 'exact and the console');
+          for (const b of r.badges) assert.ok(b.w > 4 && b.right <= r.right + 1 && !b.cut, `${b.t} is in the row: ${JSON.stringify(r)}`);
+        } finally { await h.close(); }
+      });
+
       test(`${name}: "Your eras, side by side" keeps every era's name on its line`, async () => {
         const h = await visit('/legend/era/1', vp, big);
         try {

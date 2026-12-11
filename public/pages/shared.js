@@ -160,6 +160,13 @@ const DEVICES = {
   linux: 'Linux', mac: 'Mac', macos: 'Mac', ios: 'iPhone or iPad', android: 'Android', xcloud: 'Cloud gaming', web: 'Browser', ps5: 'PS5', ps4: 'PS4', ps3: 'PS3', psvita: 'PS Vita', offline: 'Offline',
 };
 export const deviceName = (d) => (d ? DEVICES[String(d).toLowerCase().replace(/[^a-z0-9]/g, '')] || d : d);
+// the same device in a phone row's few characters: the family is already on the row's platform dot
+const SHORT = { 'Xbox Series X|S': 'X|S', 'Xbox Series X': 'Series X', 'Xbox Series S': 'Series S', 'Xbox One': 'One', 'Xbox One S': 'One S', 'Xbox One X': 'One X', 'Xbox 360': '360', 'iPhone or iPad': 'iOS', 'Cloud gaming': 'Cloud', 'Steam Deck': 'Deck', 'Browser': 'Web' };
+/** A device badge: its whole name, and a short one that phone rows show instead (CSS picks). */
+function deviceBadge(d) {
+  const name = deviceName(d), short = SHORT[name];
+  return short ? `<span class="badge" title="${esc(name)}"><span class="lg">${esc(name)}</span><span class="sm" aria-hidden="true">${esc(short)}</span></span>` : `<span class="badge">${esc(name)}</span>`;
+}
 
 function sourceBadge(s) {
   // the "≈" badges carry the session's note too: on a phone the note itself is not shown
@@ -173,8 +180,8 @@ function sourceBadge(s) {
   if (s.source === 'manual') return '<span class="badge accent">manual</span>';
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
-  if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}">● exact</span>${s.device ? `<span class="badge">${esc(deviceName(s.device))}</span>` : ''}`;
-  if (s.device) return `<span class="badge">${esc(deviceName(s.device))}</span>${s.precise ? '' : `<span class="badge" title="${approx('The exact time isn’t known: Vestigo only saw the hours change between two checks')}">≈</span>`}`;
+  if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}" aria-label="exact">●<span class="lg"> exact</span></span>${s.device ? deviceBadge(s.device) : ''}`;
+  if (s.device) return `${deviceBadge(s.device)}${s.precise ? '' : `<span class="badge" title="${approx('The exact time isn’t known: Vestigo only saw the hours change between two checks')}">≈</span>`}`;
   if (s.source === 'import') return `<span class="badge basis-b" title="${BASIS[0][2]}"><i class="dot basis-imported" aria-hidden="true"></i>imported</span>`;
   if (s.source === 'api') return '<span class="badge">api</span>';
   return s.precise ? '' : `<span class="badge" title="${approx('The exact time isn’t known: Vestigo only saw the hours change between two checks')}">≈</span>`;

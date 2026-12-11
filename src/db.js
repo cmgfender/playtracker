@@ -476,7 +476,12 @@ const MIGRATIONS = [
   //     a copy with your dates and where you played, apart from the sessions you log by hand, so a
   //     second time you played it never re-dates the first and a logged session never joins them
   (db) => splitTypedHistory(db),
-  // 22: when you started, beat, completed (100%) and dropped a game (services/statusdates.js): a
+  // 22: IGDB's "with extras" times that cannot be right are dropped too (igdb.js saneTimes): over 400
+  //     hours, or over ten times the main story (one game was given 8,165 hours)
+  `
+  UPDATE game_meta SET ttb_extra = NULL WHERE ttb_extra > 24000 OR (ttb_main > 0 AND ttb_extra > ttb_main * 10);
+  `,
+  // 23: when you started, beat, completed (100%) and dropped a game (services/statusdates.js): a
   //     local day, month or year. Year in review counted "completed" by the day a game's record was
   //     last edited; it counts these. Nothing that is here changes: no date is guessed for a game
   //     already finished (its page asks, and an import that knows the dates fills them)
