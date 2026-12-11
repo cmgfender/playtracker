@@ -211,3 +211,27 @@ test('ENGINE-4: libraries imported before keep their play, under one key per con
   assert.ok(db.prepare('SELECT COUNT(*) n FROM play_days WHERE entry_id IN (?, ?, ?)').get(a, b, c).n > 0);
   db.close();
 });
+
+const exportText = (h, q = '') => fetch(`${h.base}/api/v1/export${q}`).then((r) => r.text());
+
+test('ENGINE-3: a CSV export, imported into an empty library, keeps two copies on one console apart', async () => {
+  const h = await fresh('2025-02-01T17:00:00Z');
+  assert.equal((await raw(h, 'POST', '/import', 'title,platform,playtime_hours,last_played\nHalo 3,xbox360,80,2008-01-02\n', 'text/csv')).status, 200);
+  const g = h.db.prepare("SELECT id FROM games WHERE title = 'Halo 3'").get().id;
+  await h.post(`/games/${g}/playthroughs`, { platform: 'Xbox 360', year: 2008, minutes: 900, separate: true });
+  // a second copy of the same game on the same console, from your own earlier export
+  await h.post('/import', { format: 'playtracker-export', games: [{ title: 'Portal', platform: 'pc', playtime_minutes: 300 }, { title: 'Portal', platform: 'pc', copy: 2, playtime_minutes: 120 }] });
+  const copies = (x) => x.db.prepare('SELECT g.title, e.platform, e.playtime_min m, e.ext_id LIKE \'playthrough:%\' pt FROM entries e JOIN games g ON g.id = e.game_id ORDER BY g.title, e.playtime_min').all().map((r) => ({ ...r }));
+  const before = copies(h);
+  assert.equal(before.length, 4);
+  const csv = await exportText(h, '?format=csv');
+  assert.match(csv.split('\n')[0], /,copy,kind,played_on,history_coarse$/);
+  const b = await fresh('2025-02-01T17:00:00Z');
+  const r = await raw(b, 'POST', '/import', csv, 'text/csv');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(copies(b), before);
+  assert.equal((await b.get('/stats/lifetime')).total_minutes, 4800 + 900 + 420);
+  // and once more: importing the same CSV again changes nothing
+  await raw(b, 'POST', '/import', csv, 'text/csv');
+  assert.deepEqual(copies(b), before);
+});

@@ -394,7 +394,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // a playthrough you typed (Vestigo's own export): a copy of its own again, once
       if (row.kind === 'playthrough') {
         let p;
-        const said = { platform: row.played_on || row.platform, first_played_at: row.history?.start, last_played_at: row.history?.end, coarse: row.history?.coarse === true, minutes: Math.round(reported || 0) };
+        // (a CSV export writes the playthrough's dates as history_start / history_end / history_coarse)
+        const said = { platform: row.played_on || row.platform, first_played_at: row.history?.start ?? (row.history_start || undefined), last_played_at: row.history?.end ?? (row.history_end || undefined),
+          coarse: row.history?.coarse === true || flag(row.history_coarse), minutes: Math.round(reported || 0) };
         try {
           p = readPlaythrough(db, null, said, { now });
         } catch {
@@ -572,7 +574,9 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 
 // columns added later go at the end, so whatever reads the export by position keeps working
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
-  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'];
+  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
+  // two copies on one console (a second copy, a playthrough you typed) come back as two (ENGINE-3)
+  'copy', 'kind', 'played_on', 'history_coarse'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -618,6 +622,17 @@ export function* exportChunks(db, format = 'json') {
     const m = JSON.parse(r.hist || '{}').manual || {};
     return { kind: 'playthrough', played_on: JSON.parse(r.meta || '{}').played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: 'auto', confirmed: !!m.confirmed } };
   };
+  // entries that share a title, platform and account (two copies kept apart): the second is copy 2, and
+  // an import keeps them apart again. Without it a restore folded them into one and lost the smaller total.
+  // (a playthrough you typed is a copy of its own by its kind: never numbered)
+  const seen = new Map();
+  const copyOf = (r) => {
+    if (playthroughOf(r).kind) return 0;
+    const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
+    const copy = (seen.get(key) || 0) + 1;
+    seen.set(key, copy);
+    return copy;
+  };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
     let buf = '';
@@ -628,6 +643,10 @@ export function* exportChunks(db, format = 'json') {
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
       const hx = historyOf(r);
       Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end });
+      const copy = copyOf(r);
+      const pt = playthroughOf(r);
+      Object.assign(rec, { copy: copy > 1 ? copy : '', kind: pt.kind || '', played_on: pt.played_on || '',
+        history_start: pt.history?.start ?? rec.history_start, history_end: pt.history?.end ?? rec.history_end, history_coarse: pt.history?.coarse ? true : '' });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }
@@ -638,13 +657,8 @@ export function* exportChunks(db, format = 'json') {
   yield `{"format":"playtracker-export","version":1,"app":"Vestigo","exported_at":"${new Date().toISOString()}","games":[`;
   let first = true;
   let buf = '';
-  // entries that share a title, platform and account (two copies kept apart): the second is copy 2, and
-  // an import keeps them apart again. Without it a restore folded them into one and lost the smaller total.
-  const seen = new Map();
   for (const r of rows.iterate()) {
-    const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
-    const copy = (seen.get(key) || 0) + 1;
-    seen.set(key, copy);
+    const copy = copyOf(r);
     const rec = {
       title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
