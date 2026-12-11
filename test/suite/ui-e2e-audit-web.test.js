@@ -155,6 +155,53 @@ describe('release audit, web: the demo library', UI, () => {
       clean(h);
     } finally { await h.close(); }
   });
+
+  test('WEB-5: short names the search palette finds ("stardew", "witcher 3", "isaac") are offered as that game before "add as new"', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await openAddPlay(page);
+      for (const [said, title] of [['1h of witcher 3 yesterday', 'The Witcher 3: Wild Hunt'], ['1h of isaac yesterday', 'The Binding of Isaac: Rebirth'], ['1h of cyberpunk yesterday', 'Cyberpunk 2077']]) {
+        await page.locator('#add-say').fill(said);
+        await page.locator('.add-found [data-near]', { hasText: title }).waitFor();
+      }
+      const stardew = await minutesOf(S, 'Stardew Valley');
+      const games = (await S.ok('/games?limit=500&hidden=all')).items.length;
+      await page.locator('#add-say').fill('1h of stardew yesterday');
+      const note = page.locator('.add-found');
+      await note.locator('[data-near]', { hasText: 'Stardew Valley' }).waitFor();
+      assert.match(await note.innerText(), /^Did you mean Stardew Valley\? Or add “stardew” as a new game\.$/);
+      await note.locator('[data-near]').click();
+      await waitUntil(async () => (await page.locator('#add-gp').inputValue()) === 'Stardew Valley', { message: 'Stardew Valley is the game' });
+      assert.equal(await page.locator('#add-say-read mark.say-game').innerText().catch(() => ''), 'stardew', 'its words marked as the game');
+      await page.locator('.fx-preview', { hasText: 'Stardew Valley' }).waitFor();
+      await page.locator('#fx-go').click();
+      await toast(page, 'Logged 1h of Stardew Valley');
+      assert.equal(await minutesOf(S, 'Stardew Valley'), stardew + 60);
+      assert.equal((await S.ok('/games?limit=500&hidden=all')).items.length, games, 'no new game');
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-10: Add play with the server out of reach never offers to add a game you have as new', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.route('**/api/v1/**', (r) => r.abort('connectionrefused'));
+      await page.keyboard.press('n');
+      await page.locator('#add-say').waitFor();
+      await page.keyboard.type('1h of Hades today');
+      await page.locator('.fx-preview', { hasText: 'Can’t reach your Vestigo server' }).waitFor();
+      assert.equal(await page.locator('[data-add-new]').count(), 0, 'no "Add “Hades” as a new game"');
+      assert.doesNotMatch(await page.locator('.overlay').innerText(), /as a new game/);
+      // back: the next keystroke reads the library again and finds Hades
+      await page.unroute('**/api/v1/**');
+      await page.keyboard.type(' ');
+      await waitUntil(async () => (await page.locator('#add-gp').inputValue()) === 'Hades', { message: 'Hades found once the server answers' });
+      assert.deepEqual(h.rec.pageErrors, []);
+      assert.deepEqual(h.rec.consoleErrors.filter((x) => !/ERR_CONNECTION_REFUSED/.test(x)), [], 'only the refused requests');
+    } finally { await h.close(); }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {
