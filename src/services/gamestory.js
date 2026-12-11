@@ -147,7 +147,7 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     const rare = db.prepare(`SELECT a.name, a.rarity FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 AND e.game_id = ? AND a.unlocked = 1 AND a.rarity > 0 ORDER BY a.rarity, a.id LIMIT 1`).get(id);
     const all = unlocks.unlocked >= unlocks.total;
     chapter('left', 'What it left', all ? ['Every one of its ', B(count(unlocks.total, 'achievement')), ' is yours.'] : [B(`${n(unlocks.unlocked)} of ${n(unlocks.total)}`), ' achievements unlocked.'],
-      rare && rare.name && rare.rarity <= 25 ? [' The rarest: ', B(rare.name), `, which ${rare.rarity < 0.1 ? 'under 0.1' : n(Math.round(rare.rarity * 10) / 10)}% of players have.`] : '');
+      rare && rare.name && rare.rarity <= 25 ? [' The rarest: ', B(rare.name), `, which ${rare.rarity < 0.1 ? 'under 0.1' : rare.rarity < 10 ? (Math.round(rare.rarity * 10) / 10).toFixed(1) : Math.round(rare.rarity)}% of players have.`] : '');
   }
 
   // where it is now

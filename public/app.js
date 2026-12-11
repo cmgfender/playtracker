@@ -67,7 +67,7 @@ export const PLATFORMS = {
   steam: { label: 'Steam', color: 'var(--steam)', short: 'S' },
   xbox: { label: 'Xbox', color: 'var(--xbox)', short: 'X' },
   psn: { label: 'PlayStation', color: 'var(--psn)', short: 'P' },
-  nintendo: { label: 'Nintendo', color: 'var(--nintendo)', short: 'N' },
+  nintendo: { label: 'Nintendo Switch', color: 'var(--nintendo)', short: 'N' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },

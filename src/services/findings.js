@@ -129,7 +129,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       const known = total - fresh.reduce((a, x) => a + x.minutes, 0);
       if (played.length >= 4 && spanDays >= 28) {
         const p = pct(known, total);
-        add('known', p >= 50 ? 'Old favourites' : 'New ground', 44 + Math.abs(p - 50) / 2, p >= 50 ? [B(`${p}%`), ' of it went to games you already knew.'] : [B(`${100 - p}%`), ' of it went to games you had never played before.'],
+        add('known', p >= 50 ? 'Old favorites' : 'New ground', 44 + Math.abs(p - 50) / 2, p >= 50 ? [B(`${p}%`), ' of it went to games you already knew.'] : [B(`${100 - p}%`), ' of it went to games you had never played before.'],
           fresh.length ? [` ${count(fresh.length, 'game')} ${fresh.length === 1 ? 'was' : 'were'} new to you`, ', ', G(fresh[0].game), ' the biggest.'] : ' Nothing in it was new to you.');
       }
     }
@@ -158,7 +158,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
         ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(t0, t1, ...(platform ? [platform] : []));
       const g = top && games.get(top.game_id);
       add('rare', 'Rare company', 48 + Math.min(20, rare), rare === 1 ? ['One of your unlocks ', span, ' is one fewer than 1 in 20 players have.'] : [B(`${rare.toLocaleString('en-US')} of your unlocks`), ` ${span} are ones fewer than 1 in 20 players have.`],
-        g && top.name ? [' The rarest: ', B(top.name), ' in ', G(g), ` (${top.rarity < 1 ? top.rarity.toFixed(1) : Math.round(top.rarity)}%).`] : '');
+        g && top.name ? [' The rarest: ', B(top.name), ' in ', G(g), ` (${top.rarity < 10 ? (Math.round(top.rarity * 10) / 10).toFixed(1) : Math.round(top.rarity)}%).`] : '');
     }
 
     // under the hood: the engines (as far as IGDB names them)
@@ -182,7 +182,8 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     if (big && big.m >= 240) {
       const lead = db.prepare(`SELECT p.game_id, SUM(p.minutes) m FROM play_days p WHERE ${W} AND p.estimated = 0 AND p.day = ? GROUP BY p.game_id ORDER BY m DESC LIMIT 1`).get(...args, big.day);
       const g = lead && games.get(lead.game_id);
-      add('longest_day', 'The longest day', 30 + Math.min(30, big.m / 30), B(hrs(big.m)), ' on ', { d: big.day, p: 'day' }, g ? [lead.m >= big.m * 0.8 ? ', nearly all of it ' : ', most of it ', G(g), '.'] : '.');
+      // to the minute, as Activity and the Trophy case give the same day ("10h 18m", not "10 hours")
+      add('longest_day', 'The longest day', 30 + Math.min(30, big.m / 30), B(`${Math.floor(Math.round(big.m) / 60)}h${Math.round(big.m) % 60 ? ` ${Math.round(big.m) % 60}m` : ''}`), ' on ', { d: big.day, p: 'day' }, g ? [lead.m >= big.m * 0.8 ? ', nearly all of it ' : ', most of it ', G(g), '.'] : '.');
     }
 
     // ---- what changed: this range against the one before it, the same length (sittings with real play only)
