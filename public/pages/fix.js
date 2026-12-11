@@ -23,13 +23,17 @@ function deltaRow(name, before, after, { sub = '' } = {}) {
   return `<div class="fx-row"><div class="grow"><div class="fx-name ellipsis">${name}</div>${sub ? `<div class="fx-sub">${sub}</div>` : ''}</div><div class="fx-val">${right}</div>${pill}</div>`;
 }
 
+const BY_HAND = new Set(['log_session', 'playthrough', 'playthroughs']);
 /** What a game's line says besides its hours: copies joined or left, charts, hidden. */
 function gameSub(g, kind) {
   const a = g.before; const b = g.after;
   if (!a) return 'a game of its own';
   if (!b) return kind === 'delete_game' ? 'deleted, with its sessions' : kind === 'merge' ? 'joins the game above' : 'no longer a game of its own';
   const out = [];
-  if (b.copies !== a.copies) out.push(`${b.copies} cop${b.copies === 1 ? 'y' : 'ies'} (was ${a.copies})`);
+  // play you add by hand goes to the game's "Added by hand" copy, made the first time: to you that is
+  // not a second copy of the game ("Hades 2 copies (was 1)" read as duplicating it), so it isn't said
+  const byHand = BY_HAND.has(kind) && b.copies === a.copies + 1;
+  if (b.copies !== a.copies && !byHand) out.push(`${b.copies} cop${b.copies === 1 ? 'y' : 'ies'} (was ${a.copies})`);
   if (b.not_counted !== a.not_counted) out.push(b.not_counted > a.not_counted ? `${b.not_counted === 1 ? 'a copy' : `${b.not_counted} copies`} not counted` : 'every copy counted');
   if (Math.abs(b.charted - a.charted) >= 1 && b.minutes === a.minutes) out.push(`in charts: ${hrs(b.charted)}, was ${hrs(a.charted)}`);
   if (b.hidden !== a.hidden) out.push(b.hidden ? 'hidden from the library, still counted' : 'shown in the library');
