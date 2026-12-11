@@ -8,6 +8,7 @@ import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, listChanges, CHANGE_DOC } from '../../services/changes.js';
 import { statusSuggestions, suggestKey } from '../../services/statussuggest.js';
+import { markPlayingNow, hasPlay } from '../../services/status.js';
 import { whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { gameStory } from '../../services/gamestory.js';
@@ -117,7 +118,8 @@ export function register(r, app, ctx) {
         const e = manualEntry(db, gid, now);
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
       }
-      if (c.body.status && STATUSES.includes(c.body.status)) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
+      // (hours played before are no wish: the wish list is for games you don't have)
+      if (c.body.status && STATUSES.includes(c.body.status) && !(past && c.body.status === 'wishlist')) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
       return gid;
     }), (gid, change) => ({ ...getGame(gid), change }));
   }, {
@@ -186,7 +188,12 @@ export function register(r, app, ctx) {
       sets.push('title = ?', 'norm_title = ?'); args.push(t, normalizeTitle(t));
     }
     if ('cover_url' in b) { sets.push('cover_url = ?'); args.push(textField(b, 'cover_url', MAX_URL)); }
-    if ('status' in b) { if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`); sets.push('status = ?'); args.push(b.status); }
+    if ('status' in b) {
+      if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
+      // (the wish list is for games you don't have yet: one with play is never a wish)
+      if (b.status === 'wishlist' && hasPlay(db, id)) throw new HttpError(400, 'This game has play on record, so it can\'t go on the wish list. To play it again, use Backlog.');
+      sets.push('status = ?'); args.push(b.status);
+    }
     if ('rating' in b) {
       const n = b.rating == null || b.rating === '' ? null : Number(b.rating);
       if (n !== null && !Number.isFinite(n)) throw new HttpError(400, 'rating must be a number from 0 to 10');
@@ -209,6 +216,9 @@ export function register(r, app, ctx) {
       if (!sets.length) return null;
       const now = Date.now();
       db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, now, id);
+      // set to Playing: you are playing it now, so "Still playing?" waits its 90 days from here
+      // (a replay of a game last played long ago is not asked about the moment you start it)
+      if (b.status === 'playing' && cur.status !== 'playing') markPlayingNow(db, id, now);
       // you marked it Beaten, Completed or Dropped right after playing it: that play dates it
       // (a date you sent with it wins)
       return 'status' in b && b.status !== cur.status && !(STATUS_DATE[b.status] in b) ? stampStatusDate(db, id, b.status, { now }) : null;

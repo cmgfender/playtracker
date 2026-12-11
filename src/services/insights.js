@@ -13,6 +13,7 @@
 // session lengths or day totals. Excluded entries never count.
 
 import { HttpError, fmtMinutes } from '../util.js';
+import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
 import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo } from './stats.js';
 
 const DAY = 86_400_000;
@@ -1072,7 +1073,7 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
     // starts: first played in the range, tracked from that first day
     const started = [...byGame.entries()].filter(([id, list]) => inRange(list[0][0]) && firstAny.get(id) === list[0][0]);
     const ids = started.map(([id]) => id);
-    const info = new Map(ids.length ? db.prepare(`SELECT g.id, g.title, g.cover_url, g.status,
+    const info = new Map(ids.length ? db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on,
         (SELECT SUM(a.unlocked) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) unlocked,
         (SELECT COUNT(*) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) total
       FROM games g WHERE g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)).map((g) => [g.id, g]) : []);
@@ -1082,7 +1083,7 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
       const first = list[0][0]; const last = list[list.length - 1][0];
       const since = daysBetween(last, today);
       const early = list.filter(([d]) => daysBetween(first, d) < R.early).reduce((a, [, m]) => a + m, 0);
-      const outcome = ['completed', 'beaten'].includes(g.status) || (g.total && g.unlocked >= g.total) ? 'finished'
+      const outcome = ['completed', 'beaten'].includes(g.status) || g.finished_on || (g.total && g.unlocked >= g.total) ? 'finished'
         : g.status === 'dropped' ? 'dropped'
           : since <= R.recent ? 'playing'
             : minutes < R.tried && list.length === 1 ? 'tried'
@@ -1152,7 +1153,7 @@ export function tagStats(db, { kind = 'genre', range = '365d', group, platform =
       l.push(t.name);
     }
     const matched = new Set(db.prepare('SELECT game_id FROM game_meta WHERE igdb_id IS NOT NULL').all().map((x) => x.game_id));
-    const finished = new Set(db.prepare("SELECT id FROM games WHERE status IN ('completed', 'beaten')").all().map((x) => x.id));
+    const finished = everFinishedIds(db);
     const by = new Map();
     let total = 0; let matchedMin = 0; let matchedGames = 0; let untagged = 0;
     for (const x of perG) {
@@ -1194,7 +1195,7 @@ export function tagStats(db, { kind = 'genre', range = '365d', group, platform =
 
 /**
  * Your pace against IGDB's typical times to beat, for games you finished (status Completed or
- * Beaten): your hours over the main story's (or main + extras when only that is known). The
+ * Beaten, or a date you beat or completed it: a replay keeps it here): your hours over the main story's (or main + extras when only that is known). The
  * median ratio says whether you rush or linger.
  */
 export function paceStats(db, { limit = 10 } = {}) {
@@ -1202,7 +1203,7 @@ export function paceStats(db, { limit = 10 } = {}) {
     const rows = db.prepare(`SELECT g.id game_id, g.title, g.cover_url, g.status, m.ttb_main, m.ttb_extra, m.ttb_complete,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
       FROM games g JOIN game_meta m ON m.game_id = g.id
-      WHERE g.status IN ('completed', 'beaten') AND COALESCE(m.ttb_main, m.ttb_extra) > 0`).all()
+      WHERE ${EVER_FINISHED_SQL('g')} AND COALESCE(m.ttb_main, m.ttb_extra) > 0`).all()
       .filter((x) => x.minutes >= 30)
       .map((x) => { const typical = x.ttb_main || x.ttb_extra; return { ...x, typical, basis: x.ttb_main ? 'main' : 'extra', ratio: Math.round((x.minutes / typical) * 100) / 100 }; });
     const sorted = [...rows].sort((a, b) => a.ratio - b.ratio);

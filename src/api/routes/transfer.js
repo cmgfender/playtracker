@@ -14,6 +14,7 @@ import { importTrueAchievements, isTrueAchievements } from '../../services/truea
 import { snapshotAsync, isBackupName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
 import { HttpError } from '../../util.js';
+import { fulfilWishes } from '../../services/status.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -35,6 +36,8 @@ export function register(r, app, ctx) {
     const backup = rows.length ? await copyBeforeImport(c) : null;
     const out = preview(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+      // (a wish the file gave play to is no wish: migration 12's rule)
+      fulfilWishes(db);
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
@@ -58,6 +61,7 @@ export function register(r, app, ctx) {
     const backup = await copyBeforeImport(c);
     const out = preview(c, () => {
       const res = importYamtrack(db, text, { settings: settings.all() });
+      fulfilWishes(db);
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });

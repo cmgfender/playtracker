@@ -204,8 +204,9 @@ describe('scenarios', () => {
       assert.equal((await game(h, gameOf(h, 'Lies of P'))).status, 'playing', 'played 10 days ago: Playing');
       const still = await h.get('/still-playing');
       assert.deepEqual(still.items.map((x) => x.game_id), []);
-      // a Playing game idle 90 days is asked about
-      await h.patch(`/games/${gameOf(h, 'Assassin\'s Creed Mirage')}`, { status: 'playing' });
+      // a Playing game idle 90 days is asked about (one an older import left Playing: set by hand
+      // just now it is not - you just said so; test/suite/status-switch.test.js)
+      h.db.prepare("UPDATE games SET status = 'playing' WHERE id = ?").run(gameOf(h, 'Assassin\'s Creed Mirage'));
       assert.deepEqual((await h.get('/still-playing')).items.map((x) => x.game_id), [gameOf(h, 'Assassin\'s Creed Mirage')]);
     } finally { h.close(); }
   });

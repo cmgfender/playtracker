@@ -259,7 +259,7 @@ export async function game(view, id, stale) {
         </div>
       </div>
       <div class="hero-act">
-        <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
+        <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).filter(([k]) => k !== 'wishlist' || g.status === 'wishlist' || !(g.minutes > 0)).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
         <div class="stars" id="g-stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
@@ -381,6 +381,9 @@ export async function game(view, id, stale) {
   /** The progress card drawn again in place (a status that dates itself, an undo). */
   const redrawDates = (game) => {
     Object.assign(g, { status: game.status, dates: game.dates });
+    // the line under the title says where you are with it ("Completed.", "Set aside."): said anew
+    const vEl = $('#g-verdict');
+    if (vEl) { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); if (v) vEl.innerHTML = v; }
     const card = $('#g-dates');
     if (!card) return;
     card.outerHTML = datesCard(g);
@@ -393,6 +396,8 @@ export async function game(view, id, stale) {
   const setStatus = async (st) => {
     if (st === g.status) return;
     const was = g.status;
+    // the dates as they were: Undo puts them back exactly (it never dates the old status anew)
+    const before = Object.fromEntries(DATE_ROWS.map((r) => [r.col, g.dates?.[r.kind]?.on ?? null]));
     showStatus(st);
     let res;
     try { res = await api(`/games/${id}`, { method: 'PATCH', body: { status: st } }); } catch (e) { showStatus(was); return fail(e); }
@@ -400,9 +405,29 @@ export async function game(view, id, stale) {
     const row = DATE_ROWS.find((r) => r.col === res.stamped);
     const msg = row ? `${STATUSES[st]?.label || st}, on ${dateWords(res.dates[row.kind].on)} (your last play)` : `Status: ${STATUSES[st]?.label || st}`;
     undoToast(msg, async () => {
-      const back = await api(`/games/${id}`, { method: 'PATCH', body: { status: was, ...(row ? { [row.col]: null } : {}) } });
+      // (the date the new status gave taken back, and the old status's own date sent as it was, so
+      // going back to Beaten, Completed or Dropped is not stamped with a play it never had)
+      const oldCol = ['beaten', 'completed', 'dropped'].includes(was) ? `${was}_on` : null;
+      const back = await api(`/games/${id}`, { method: 'PATCH', body: { status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) } });
       showStatus(was); redrawDates(back);
     });
+    // moved down from Completed (not a replay): its 100% date still counts (Year in review, Legends),
+    // and that is most often a correction - one tap clears it (a fix: its own Undo)
+    const done = before.completed_on;
+    if (was === 'completed' && st !== 'playing' && done) {
+      toast(`Still counted as 100% ${done.length === 10 ? 'on' : 'in'} ${dateWords(done)}`, {
+        action: {
+          label: 'Clear the 100% date',
+          run: async () => {
+            try {
+              const r = await api(`/games/${id}/dates`, { method: 'PATCH', body: { completed_on: null } });
+              redrawDates({ status: g.status, dates: r.dates });
+              changeToast(r.change, async () => redrawDates(await api(`/games/${id}`)), '100% date cleared');
+            } catch (e) { fail(e); }
+          },
+        },
+      });
+    }
   };
   statusSel.addEventListener('change', (e) => setStatus(e.target.value));
   const stars = $$('#g-stars button');
