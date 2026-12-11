@@ -169,3 +169,45 @@ test('ENGINE-8: a total set through the API on a copy Steam syncs is refused, so
   assert.equal((await h.call('POST', `/entries/${pe}/playtime`, { playtime_minutes: 545 })).status, 200);
   assert.equal(h.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(pe).m, 545);
 });
+
+test('ENGINE-4: one console typed several ways in an import is one console, also beside a playthrough', async () => {
+  const h = await fresh('2025-03-01T17:00:00Z');
+  const csv = 'title,platform,playtime_hours,last_played\nHalo 3,Xbox 360,80,2008-01-02\nGears of War,X360,20,2007-01-02\nFable II,xbox360,30,2009-01-02\nUncharted 4,PS4,20,2016-06-01\nBloodborne,PlayStation 4,60,2015-05-01\nHades,Steam,10,2024-01-01\nOri,Nintendo,5,2020-01-01\nMy Cab,Arcade Cabinet 3000,1,2020-01-01\n';
+  assert.equal((await raw(h, 'POST', '/import', csv, 'text/csv')).status, 200);
+  const g = h.db.prepare("SELECT id FROM games WHERE title = 'Halo 3'").get().id;
+  await h.post(`/games/${g}/playthroughs`, { platform: 'Xbox 360', year: 2010, minutes: 600, separate: true });
+  const plats = Object.fromEntries(h.db.prepare('SELECT platform, COUNT(*) n FROM entries GROUP BY platform').all().map((r) => [r.platform, r.n]));
+  assert.deepEqual(plats, { x360: 4, ps4: 2, steam: 1, nintendo: 1, 'arcade-cabinet-3000': 1 });
+  const lg = await h.get('/legends');
+  const names = (lg.platforms || []).map((p) => `${p.name} (${p.games})`);
+  assert.ok(names.includes('Xbox 360 (3)') && names.includes('PlayStation 4 (2)'), names.join(', '));
+  assert.ok(!names.some((n) => /Xbox-360|Xbox360|Playstation-4/.test(n)), names.join(', '));
+});
+
+test('ENGINE-4: libraries imported before keep their play, under one key per console (migration 24)', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+  const { openDb } = await import('../src/db.js');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vestigo-m24-')), 'lib.db');
+  let db = openDb(file);
+  const gid = (t) => db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, lower(?), 0, 0) RETURNING id").get(t, t).id;
+  const ent = (g, platform, ext, min) => db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, ?, 0, 0) RETURNING id').get(g, platform, ext, ext, min).id;
+  const a = ent(gid('Halo 3'), 'xbox-360', 'import:halo 3', 300);
+  const b = ent(gid('Gears'), 'xbox360', 'import:gears', 120);
+  const c = ent(gid('Bloodborne'), 'playstation-4', 'import:bloodborne', 60);
+  const d = ent(gid('Ori'), 'nintendo', 'import:ori', 60);
+  // the same title already under the new key: left as it is (never two rows under one key)
+  const g2 = gid('Fable II'); ent(g2, 'x360', 'import:fable ii', 30); const e2 = ent(g2, 'xbox-360', 'import:fable ii', 40);
+  for (const [id, m] of [[a, 300], [b, 120], [c, 60]]) db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, window_start, window_end, created_at) VALUES (?, 'import', 'play', ?, 1700000000000, 1700000000000 + ? * 60000, 1700000000000, 1700000000000 + ? * 60000, 0)").run(id, m, m, m);
+  const { flushRollups } = await import('../src/services/rollup.js');
+  flushRollups(db);
+  const total = db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m;
+  db.exec('PRAGMA user_version = 23');
+  db.close();
+  db = openDb(file);
+  const plat = (id) => db.prepare('SELECT platform FROM entries WHERE id = ?').get(id).platform;
+  assert.deepEqual([plat(a), plat(b), plat(c), plat(d), plat(e2)], ['x360', 'x360', 'ps4', 'nintendo', 'xbox-360']);
+  assert.equal(db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, total, 'no minute moves');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM play_days WHERE entry_id IN (?, ?, ?) AND platform NOT IN ('x360', 'ps4')").get(a, b, c).n, 0, 'rollups follow');
+  assert.ok(db.prepare('SELECT COUNT(*) n FROM play_days WHERE entry_id IN (?, ?, ?)').get(a, b, c).n > 0);
+  db.close();
+});

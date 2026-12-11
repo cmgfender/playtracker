@@ -8,7 +8,7 @@ import { flushRollups } from './rollup.js';
 import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
-import { playedOn, PLAYED_ON } from './playedon.js';
+import { playedOn, PLAYED_ON, importPlatform } from './playedon.js';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -361,7 +361,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (!row || typeof row !== 'object' || Array.isArray(row)) { res.skipped++; continue; }
       const title = str(row.title || row.name || row.game).trim();
       if (!title) { res.skipped++; continue; }
-      const platform = String(row.platform || row.source || 'import').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) || 'import';
+      // (one console however the file spells it: "Xbox 360", "X360" and "xbox360" are x360, as a playthrough's)
+      const platform = importPlatform(row.platform || row.source || 'import') || 'import';
       const norm = normalizeTitle(title);
       // (an export numbers the second and later entries that share a title, platform and account - two
       // copies the library kept apart - so they arrive as the entries they were, not folded into one)

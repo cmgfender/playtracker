@@ -50,3 +50,20 @@ export function playedOn(text) {
 
 // when an account began tracking a copy: the copy's first sync, or the account's own start if that
 // came first (a game new to an account watched for a year was not played before that year)
+
+// names that are a service or say nothing about the console: an import keeps them as written
+// (steam, xbox, psn and nintendo are the accounts' own platforms; "PlayStation" and "Nintendo" name no
+// one console; the rest say a file did not say where)
+const AS_WRITTEN = new Set(['steam', 'xbox', 'psn', 'nintendo', 'playstation', 'manual', 'custom', 'import', 'imported', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
+
+/**
+ * The platform an imported copy is stored under: one console typed several ways ("Xbox 360", "X360",
+ * "xbox360"; "PS4", "PlayStation 4") is one platform, the same key a playthrough of it gets. A name
+ * Vestigo does not know is kept as written (lower case, dashes), as before.
+ */
+export function importPlatform(text) {
+  const written = String(text ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 32);
+  if (AS_WRITTEN.has(written) || AS_WRITTEN.has(written.replace(/[^a-z0-9]+/g, ''))) return written;
+  const key = playedOn(text).platform;
+  return PLAYED_ON[key] && key !== 'other' ? key : written;
+}

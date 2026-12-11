@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount } from './services/titles.js';
-import { playedOn } from './services/playedon.js';
+import { playedOn, importPlatform } from './services/playedon.js';
 
 export const MIGRATIONS = [
   // 1: initial schema
@@ -489,7 +489,26 @@ export const MIGRATIONS = [
     const have = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
     for (const col of ['started_on', 'beaten_on', 'completed_on', 'dropped_on']) if (!have.has(col)) db.exec(`ALTER TABLE games ADD COLUMN ${col} TEXT`);
   },
+  // 24: imported copies stored under one console typed several ways ("xbox-360" and "xbox360" beside a
+  //     playthrough's "x360"; "playstation-4" beside "ps4") take its one key, as imports now store it
+  //     (playedon.js importPlatform): Legends, lifetime platforms and console counts no longer split a
+  //     console. Only the platform name changes, never a total, session or date; a copy whose new key
+  //     another copy of the same title already holds keeps its own.
+  (db) => joinPlatformSpellings(db),
 ];
+
+/** Imported copies' platforms as imports store them now: one key per console (migration 24). */
+function joinPlatformSpellings(db) {
+  const taken = db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
+  const upd = db.prepare('UPDATE entries SET platform = ? WHERE id = ?');
+  const days = db.prepare('UPDATE play_days SET platform = ? WHERE entry_id = ?');
+  const hours = db.prepare('UPDATE play_hours SET platform = ? WHERE entry_id = ?');
+  for (const e of db.prepare("SELECT id, platform, ext_id FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%' ORDER BY id").all()) {
+    const p = importPlatform(e.platform);
+    if (!p || p === e.platform || taken.get(p, e.ext_id)) continue;
+    upd.run(p, e.id); days.run(p, e.id); hours.run(p, e.id);
+  }
+}
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */
 function splitTypedHistory(db) {
