@@ -61,7 +61,7 @@ describe('reading Yamtrack', () => {
 });
 
 // ------------------------------------------------------------------ a fake Yamtrack server
-function fakeYamtrack({ username = 'charles', password = 'secret', prefix = '' } = {}) {
+function fakeYamtrack({ username = 'owner', password = 'secret', prefix = '' } = {}) {
   const sessions = new Set();
   const uploads = [];
   const logins = { ok: 0, bad: 0 };
@@ -180,7 +180,7 @@ describe('Vestigo and a Yamtrack server', () => {
   });
 
   test('settings keep the password out of the browser; a wrong one is said plainly', async () => {
-    let r = await call('/settings', { method: 'PUT', body: { yamtrack_url: `${ytUrl}/`, yamtrack_username: 'charles', yamtrack_password: 'nope' } });
+    let r = await call('/settings', { method: 'PUT', body: { yamtrack_url: `${ytUrl}/`, yamtrack_username: 'owner', yamtrack_password: 'nope' } });
     assert.equal(r.status, 200, r.text);
     const s = (await call('/settings')).data;
     assert.equal(s.yamtrack_password, undefined);
