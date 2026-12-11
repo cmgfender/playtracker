@@ -369,6 +369,30 @@ describe('release audit, web: the demo library', UI, () => {
       } finally { await h.close(); }
     }
   });
+
+  test('WEB-13: at the largest text size in the iPhone app no words run off the screen (Achievements, Today\'s pick, Duplicates, Legends, Series)', async () => {
+    const app = () => { window.vestigoApp = { mode: 'server', haptic() {}, nav() {}, share() {}, openSettings() {} }; };
+    for (const path of ['/achievements', '/', '/duplicates', '/legends', '/legends/series', `/game/${await gameId(S, 'Hades')}`, '/insights']) {
+      const h = await visit(S, path, { viewport: { width: 375, height: 667 }, init: app });
+      try {
+        await h.page.addStyleTag({ content: 'html.in-app { font-size: 53px !important; }' }); // the largest Dynamic Type size
+        await h.page.evaluate(() => dispatchEvent(new Event('resize')));
+        await waitUntil(() => h.page.evaluate(() => document.documentElement.classList.contains('big-type')), { message: 'big-type' });
+        await h.settle();
+        const off = await h.page.evaluate(() => {
+          const W = innerWidth; const out = [];
+          for (const el of document.querySelectorAll('#view *')) {
+            if (!el.offsetParent || el.children.length || !el.textContent.trim()) continue;
+            if (el.closest('.vh, .sr-only, .carousel, .shelf-row, .tc-shelf, .fr-eras, .chips, .seg, .scroll-x, .subnav, svg, .hs-wrap, .lib-row2, [aria-hidden=true]')) continue; // rows that scroll sideways on purpose
+            const r = el.getBoundingClientRect();
+            if (r.width && r.right > W + 1) out.push(`${el.tagName} "${el.textContent.trim().slice(0, 30)}"`);
+          }
+          return [...new Set(out)];
+        });
+        assert.deepEqual(off, [], `${path}: words past the screen's right edge`);
+      } finally { await h.close(); }
+    }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {
