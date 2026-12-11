@@ -249,7 +249,7 @@ export async function library(view, stale) {
       closeMenu();
       try {
         const r = await api('/statuses/suggestions');
-        if (r.total) statusSuggestSheet(r); else toast('Nothing to suggest: no game with no status was played lately, finished or never played.');
+        if (r.total) statusSuggestSheet(r); else toast('Nothing to suggest: no game without a status was played lately, finished or never played, and nothing in your Backlog or On hold is being played.');
       } catch (e) { fail(e); }
     });
     root.addEventListener('change', (e) => {

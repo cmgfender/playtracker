@@ -273,8 +273,8 @@ export function register(r, app, ctx) {
 
   // suggested statuses (a new library has none): what the platforms already say, for you to accept
   r.get('/api/v1/statuses/suggestions', () => memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db)), {
-    summary: 'Statuses Vestigo would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played). Nothing is stored',
-    returns: '{ items: [{ game_id, title, cover_url, status, why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }',
+    summary: 'Statuses Vestigo would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played); and Playing for a Backlog or On hold game played on 3+ days in the last 3 weeks (from: its status now). Nothing is stored',
+    returns: '{ items: [{ game_id, title, cover_url, status, from?, why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }',
   });
   r.post('/api/v1/statuses/suggestions/apply', (c) => {
     const read = (list, name) => {
@@ -292,21 +292,28 @@ export function register(r, app, ctx) {
     if (!want.size && !skip.size) throw new HttpError(400, 'items or skip must name at least one game');
     // only what is still suggested: a status set meanwhile (here or on another device) is never overwritten
     const now = Date.now();
-    const still = new Map(statusSuggestions(db, { now }).items.map((x) => [x.game_id, x.status]));
+    const now0 = statusSuggestions(db, { now }).items;
+    const still = new Map(now0.map((x) => [x.game_id, x.status]));
+    // (what the game says now: no status, or the Backlog / On hold a Playing suggestion moves it from)
+    const from = new Map(now0.map((x) => [x.game_id, x.from || 'unset']));
     const ids = [...want].filter(([id, st]) => still.get(id) === st).map(([id]) => id);
     const skips = [...skip].filter(([id, st]) => still.get(id) === st && !want.has(id)).map(([id, st]) => suggestKey(id, st));
     const n = ids.length;
     const label = n ? `Set the status of ${n} game${n === 1 ? '' : 's'} from suggestions` : `Stopped suggesting a status for ${skips.length} game${skips.length === 1 ? '' : 's'}`;
     return fix(c, { kind: 'statuses', label, scope: { games: ids, keys: skips } }, () => {
-      const set = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'");
+      const set = db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = ?');
       const keep = db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING');
       let count = 0;
       // no date is stamped: a Completed from every achievement counts on the day the last one unlocked
-      for (const id of ids) if (set.run(want.get(id), now, id).changes) count++;
+      for (const id of ids) {
+        if (!set.run(want.get(id), now, id, from.get(id)).changes) continue;
+        count++;
+        if (want.get(id) === 'playing') markPlayingNow(db, id, now);
+      }
       for (const k of skips) keep.run(k, now);
       return { ok: true, count, skipped: skips.length, stale: want.size - count };
     });
-  }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still with no status and still suggested that status gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
+  }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still suggested that status (with no status, or in the Backlog / On hold for Playing) gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
 
   r.delete('/api/v1/games/:id', (c) => {
     const id = toInt(c.params.id);
