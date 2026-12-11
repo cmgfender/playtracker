@@ -6,10 +6,6 @@ import { prose, emptyState } from './shared.js';
 // opens with what stands out this year and the milestones closest to being reached, each a door to
 // its page; the sections bar above every one of those pages leads back here.
 // =====================================================================
-const DOORS = [
-  ['/insights', 'insights', 'Insights', 'What your play shows that you would not have guessed: when you play, how long, what you finish.'],
-  ['/legends', 'book', 'Legends', 'Your stories: the series you followed, the makers, the consoles and the eras of your own life.'],
-];
 
 export async function you(view, stale) {
   // this calendar year, as the heading says; in January a year has too little to stand out, so the last 12 months
@@ -34,6 +30,5 @@ export async function you(view, stale) {
     ${found.length ? `<section class="card" id="you-found"><div class="card-h"><h2>What stands out ${early ? 'in the last 12 months' : 'this year'}</h2><a href="/insights" data-link>All insights${icon('chevR', 'ic-inline')}</a></div>
       <div class="ins-findings">${found.map((x) => `<div class="ins-finding"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div></section>` : ''}
     ${near.length ? `<section class="card" id="you-near"><div class="card-h"><h2>Coming up</h2><a href="/milestones" data-link>${plural(m.total || 0, 'trophy', 'trophies')} so far${icon('chevR', 'ic-inline')}</a></div>
-      <div class="near you-near">${near.map((x) => `<div class="near-r"><div class="row between"><span class="near-t">${esc(x.text)}</span><span class="small muted nowrap">${x.percent}%</span></div><div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div></div>`).join('')}</div></section>` : ''}
-    <div class="you-doors">${DOORS.map(([href, ic, title, text]) => `<a class="card you-door" href="${href}" data-link><span class="mi">${icon(ic, 'ic-18')}</span><b>${title}</b><span class="small muted">${text}</span></a>`).join('')}</div>`;
+      <div class="near you-near">${near.map((x) => `<div class="near-r"><div class="row between"><span class="near-t">${esc(x.text)}</span><span class="small muted nowrap">${x.percent}%</span></div><div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div></div>`).join('')}</div></section>` : ''}`;
 }

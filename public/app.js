@@ -896,7 +896,7 @@ function appChrome(name) {
   bar.classList.toggle('pushed', pushed);
   bar.classList.toggle('under', window.scrollY > 2);
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
-  bar.querySelector('.top-add').hidden = !$('#view .fab');
+  bar.querySelector('.top-add').hidden = !$('#view :is(.fab, #g-log)');
   watchTitle(bar, title, true);
   appCanGoBack();
 }
@@ -961,7 +961,7 @@ export async function route({ focus = false } = {}) {
       if (!stale() && !isPushed(name)) {
         const bar = sectionBar(p);
         // in the iOS app it's a segmented control under the page's large title, not tabs above it
-        const head = window.vestigoApp && view.querySelector(':scope > .page-h');
+        const head = window.vestigoApp && view.querySelector(':scope > .page-h, :scope > .wr > .wr-head');
         if (bar) (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', bar);
       }
     } catch (e) {
@@ -987,6 +987,20 @@ export async function route({ focus = false } = {}) {
   if (focus) focusPage(view);
 }
 
+// ---------- stacked tables (P15): on a phone a table.stack shows each row as a block, each cell under its column's name ----------
+const labelStacks = () => {
+  for (const c of document.querySelectorAll('table.stack td:not([data-l])')) {
+    let i = 0; let p = c;
+    while ((p = p.previousElementSibling)) i += p.colSpan;
+    c.dataset.l = c.closest('table').tHead?.rows[0]?.cells[i]?.textContent || '';
+  }
+};
+let stackQueued = false;
+if (typeof MutationObserver === 'function') {
+  new MutationObserver(() => { if (stackQueued) return; stackQueued = true; requestAnimationFrame(() => { stackQueued = false; labelStacks(); }); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+}
+
 // ---------- page chrome: sticky offsets, sideways scrollers ----------
 // day headers and the bulk bar stick below the toolbar: --toolbar-h follows its height
 const toolbarRO = typeof ResizeObserver === 'function'
@@ -1000,7 +1014,7 @@ const toolbarRO = typeof ResizeObserver === 'function'
 const scrollHint = (el) => el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
 /** Centre the chosen chip / segment in its row and mark rows that scroll on. */
 export function scrollHints(root) {
-  for (const el of root.querySelectorAll('.chips, .seg')) {
+  for (const el of root.querySelectorAll('.chips, .seg, .lib-row2')) {
     const on = el.querySelector('.on');
     if (on && el.scrollWidth > el.clientWidth) {
       const a = el.getBoundingClientRect();
@@ -1010,7 +1024,7 @@ export function scrollHints(root) {
     scrollHint(el);
   }
 }
-document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg')) scrollHint(e.target); }, true);
+document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg, .lib-row2')) scrollHint(e.target); }, true);
 window.addEventListener('resize', () => $$('#view .chips, #view .seg').forEach(scrollHint));
 
 // Sideways rows (Jump back in, library shelves, the trophy case's shelves): with a mouse there is no
@@ -1208,7 +1222,14 @@ async function syncDone(accounts, refresh) {
 async function syncAll() {
   try {
     const r = await api('/sync', { method: 'POST' });
-    if (!r.started) { toast('No accounts to sync — connect one first', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } }); return; }
+    if (!r.started) {
+      // paused accounts aren't missing: say they are paused (only push accounts, or none: offer to connect one)
+      const accts = await api('/accounts').catch(() => []);
+      const list = Array.isArray(accts) ? accts : accts?.items || [];
+      if (list.some((a) => !a.enabled)) toast(list.every((a) => !a.enabled) ? 'All your accounts are paused' : 'Nothing to sync: your other accounts are paused', { action: { label: 'Accounts', run: () => navigate('/accounts') } });
+      else toast('No accounts to sync — connect one first', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } });
+      return;
+    }
     toast(`Syncing ${plural(r.started, 'account')}…`);
     syncStarted();
     setTimeout(() => watchSync(), 800);
@@ -1281,7 +1302,7 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'sync-all') syncAll();
   if (act.dataset.action === 'palette') palette();
   if (act.dataset.action === 'back') goBack();
-  if (act.dataset.action === 'add-play') $('#view .fab')?.click();
+  if (act.dataset.action === 'add-play') $('#view :is(.fab, #g-log)')?.click();
   if (act.dataset.action === 'retry') rerender();
   if (act.dataset.action === 'logout') api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); });
 });

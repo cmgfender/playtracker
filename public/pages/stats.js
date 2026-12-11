@@ -62,7 +62,7 @@ export async function stats(view, stale) {
   }
   view.innerHTML = `
     <div class="page-h"><div><h1>Activity</h1><p title="Tracked = seen by Vestigo. From before tracking = play before Vestigo started, dated from first/last played, achievements and release dates. Undated = no dates available (lifetime only).">${[`Lifetime ${fmtHours(lt.total_minutes)}h`, `${fmtHours(lt.tracked_minutes)}h tracked`, lt.estimated_minutes ? `${fmtHours(lt.estimated_minutes)}h from before tracking` : '', lt.baseline_minutes ? `${fmtHours(lt.baseline_minutes)}h undated` : ''].filter(Boolean).join(' · ')}</p></div>
-      <div class="row wrap"><a class="btn" href="/insights" data-link>${icon('insights')}Insights</a><a class="btn" href="/wrapped/${years[0]}" data-link>${icon('trail')}${years[0]} in review</a></div></div>
+      <div class="row wrap st-links"><a class="btn" href="/insights" data-link>${icon('insights')}Insights</a><a class="btn" href="/wrapped/${years[0]}" data-link>${icon('trail')}${years[0]} in review</a></div></div>
     <div class="toolbar"><div class="row wrap">
       <div class="row wrap" style="gap:8px">
         <div class="seg" id="st-range" aria-label="Range">${[['7d', '7 days', '7d'], ['30d', '30 days', '30d'], ['90d', '90 days', '90d'], ['365d', '12 months', '12m']].map(([v, l, sh]) => `<button data-r="${v}" class="${range === v ? 'on' : ''}" title="Last ${l}"><span class="lg">${l}</span><span class="sm">${sh}</span></button>`).join('')}</div>
