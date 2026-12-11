@@ -47,7 +47,7 @@ import { gameStory } from '../services/gamestory.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../services/legends.js';
 import { findings } from '../services/findings.js';
 import { brief } from '../services/brief.js';
-import { showcaseExtras, gameArt, lookback, legendsShowcase } from '../services/showcase.js';
+import { showcaseExtras, gameArt, lookback, legendsShowcase, yearRace, platformYears, todayHours } from '../services/showcase.js';
 import fsp from 'node:fs';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins, background } from '../util.js';
@@ -2261,13 +2261,16 @@ export function registerRoutes(r, app) {
     const playing = sync.nowPlaying();
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
-    const artFor = [...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
+    const race = yearRace(db, { estimates });
+    const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
       tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id];
     return {
       generated_at: Date.now(), year,
       lifetime: lifetime(db),
-      today: { total_minutes: today.total_minutes, sessions: today.sessions, games_played: today.games_played },
+      today: { total_minutes: today.total_minutes, sessions: today.sessions, games_played: today.games_played, hours: todayHours(db) },
       week, year_stats: thisYear,
+      year_race: race,
+      platform_years: platformYears(db, { estimates }),
       heatmap: heatmap(db, { year, estimates }),
       playing_now: playing,
       recent_games: recent,
@@ -2283,12 +2286,15 @@ export function registerRoutes(r, app) {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
       + 'achievements of the last 30 days, facts for today, recent and coming milestones',
     tag: 'stats',
-    returns: '{ generated_at, year, lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played }, week (as /stats?range=week&group=day&estimates=exclude), '
+    returns: '{ generated_at, year, lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
       + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) }, '
       + 'trophy_case (as /stats/trophy-case), records: { longest_session, biggest_day, best_week, highlights } (all time, tracked play), '
       + 'series: [{ id, name, games, played, finished, minutes, first_year, last_year, covers }] (3 most played), comparisons: [{ id, text, value }] (lifetime hours as things you can picture), '
-      + 'clock: { hours[24], weekday[7] } (minutes by hour of day and weekday, last 365 days) | null, unlocks: [{ name, icon_url, rarity, unlocked_at, grade, points, platform, game_id, title }] (12 newest), '
+      + 'year_race: { year, months: [YYYY-MM] (January to now), games: [{ game_id, title, cover, minutes: [per month] }] (the year\'s 6 most played) } | null, '
+      + 'platform_years: [{ year, platforms: [{ platform, minutes }] }] (dated play by year, oldest first; [] under two years), '
+      + 'clock: { hours[24], weekday[7], grid[7][24] (weekday 0 = Sunday by hour) } (minutes by hour of day and weekday, last 365 days) | null, '
+      + 'rarity: { total, steps: [{ from, to, count }] } (unlocked achievements by % of players who have them: 0-1, 1-5, 5-10, 10-25, 25-50, 50-100) | null, unlocks: [{ name, icon_url, rarity, unlocked_at, grade, points, platform, game_id, title }] (12 newest), '
       + 'lookback: { month: { name, years: [{ year, years_ago, minutes, games, top: [{ game_id, title, minutes, cover }] }] }, season: { name, years: [{ year, label, years_ago, minutes, games, top }] } } (this month and season in years before), '
       + 'eras: [{ id, name, from_day, to_day, minutes, games, top, covers, why?, suggested }] (yours, or found in your play), legends: [{ kind, id, name, tagline, minutes, games, from, to, top, covers, share }], '
       + 'chapters: [{ kind (game|variety|break), game_id, title, name ("The Witcher 3 months": a game chapter\'s name; null otherwise), cover, from, to (YYYY-MM), months, minutes, total_minutes, share, ordinal, games: [{ game_id, title, minutes, cover }] }] (the career as timeline eras, last 12), '

@@ -1,0 +1,78 @@
+// The Apple TV's charts read from /showcase: the year race, platforms by year, the week-by-hour grid,
+// the rarity spread and today's hours. Each must add up to the numbers the TV shows beside it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+import { seedDemo } from '../src/demo.js';
+import { raritySpread, RARITY_STEPS } from '../src/services/showcase.js';
+import { violations } from './helpers/tv-contract.js';
+
+const quiet = { info() {}, warn() {}, error() {} };
+
+async function showcase(seed) {
+  const inst = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+  try {
+    seed?.(inst.app.db);
+    await new Promise((r) => inst.server.listen(0, '127.0.0.1', r));
+    const res = await fetch(`http://127.0.0.1:${inst.server.address().port}/api/v1/showcase`);
+    assert.equal(res.status, 200);
+    return await res.json();
+  } finally { inst.close(); }
+}
+
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+
+test('demo: the year race is the year\'s top games, month by month, adding up to their year', async () => {
+  const s = await showcase((db) => seedDemo(db, {}));
+  assert.deepEqual(violations(s), []);
+  const race = s.year_race;
+  assert.ok(race, 'there is a race');
+  assert.equal(race.year, new Date().getFullYear());
+  assert.equal(race.months[0], `${race.year}-01`);
+  assert.equal(race.months.length, new Date().getMonth() + 1, 'January to this month');
+  assert.ok(race.games.length >= 2 && race.games.length <= 6);
+  const top = new Map(s.year_stats.top_games.map((g) => [g.game_id, g.minutes]));
+  for (const g of race.games) {
+    assert.equal(g.minutes.length, race.months.length);
+    assert.ok(g.minutes.every((m) => m >= 0));
+    if (top.has(g.game_id)) assert.ok(Math.abs(sum(g.minutes) - top.get(g.game_id)) <= 1, `${g.title}: months add up to its year`);
+  }
+  const totals = race.games.map((g) => sum(g.minutes));
+  assert.deepEqual(totals, [...totals].sort((a, b) => b - a), 'most played first');
+  assert.ok(s.art[race.games[0].game_id], 'art for the racers');
+});
+
+test('demo: platforms by year, the week grid, rarity and today\'s hours agree with their totals', async () => {
+  const s = await showcase((db) => seedDemo(db, {}));
+  const years = s.platform_years.map((y) => y.year);
+  assert.deepEqual(years, [...years].sort((a, b) => a - b), 'oldest first');
+  const thisYear = s.platform_years.find((y) => y.year === s.year);
+  assert.ok(Math.abs(sum(thisYear.platforms.map((p) => p.minutes)) - s.year_stats.total_minutes) <= 2, 'this year adds up to the year');
+  const g = s.clock.grid;
+  assert.equal(g.length, 7);
+  assert.ok(g.every((row) => row.length === 24));
+  for (let h = 0; h < 24; h++) assert.ok(Math.abs(sum(g.map((row) => row[h])) - s.clock.hours[h]) <= 4, `hour ${h}`); // 7 values each rounded
+  for (let w = 0; w < 7; w++) assert.ok(Math.abs(sum(g[w]) - s.clock.weekday[w]) <= 12, `weekday ${w}`); // 24 values each rounded
+  assert.equal(s.rarity.steps.length, RARITY_STEPS.length);
+  assert.equal(sum(s.rarity.steps.map((x) => x.count)), s.rarity.total);
+  assert.equal(s.today.hours.length, 24);
+  // the hours hold timed play; play known only by a sync window has no hour, so they can fall short
+  assert.ok(sum(s.today.hours) > 0 && sum(s.today.hours) <= s.today.total_minutes + 1, 'today\'s hours fit inside today');
+});
+
+test('an empty library: no race, no years, no rarity, a flat today', async () => {
+  const s = await showcase();
+  assert.deepEqual(violations(s), []);
+  assert.equal(s.year_race, null);
+  assert.deepEqual(s.platform_years, []);
+  assert.equal(s.rarity, null);
+  assert.deepEqual(s.today.hours, Array(24).fill(0));
+});
+
+test('rarity steps: from is in, to is out, 100% is in the last', () => {
+  const fake = (rs) => ({ prepare: () => ({ iterate: () => rs.map((r) => ({ r })) }) });
+  const out = raritySpread(fake([0, 0.99, 1, 4.99, 5, 10, 25, 49.9, 50, 100, -1]));
+  assert.deepEqual(out.steps.map((x) => x.count), [2, 2, 1, 1, 2, 2]);
+  assert.equal(out.total, 10, 'a negative rarity is not counted');
+  assert.equal(raritySpread(fake([])), null);
+});
