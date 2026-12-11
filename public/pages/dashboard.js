@@ -235,7 +235,8 @@ export async function dashboard(view, stale) {
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
     gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread evenly until you say`],
-    sugg?.total && ['#status-suggest', 'library', sugg.total === 1 ? `Is ${esc(sugg.items[0].title)} ${{ completed: 'completed', playing: 'one you are playing', backlog: 'in your backlog' }[sugg.items[0].status]}?` : `${sugg.total} games could use a status`, suggestLine(sugg.counts)],
+    // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
+    sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 && ['#status-suggest', 'library', `${sugg.total} games could use a status`, suggestLine(sugg.counts)],
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);

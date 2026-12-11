@@ -41,7 +41,7 @@ export async function wrapped(view, year, stale) {
         <p>${w.total_minutes ? `The trail you left in ${y}: <b>${fmtHours(w.total_minutes)}h</b>${parts.length > 1 ? ` · ${parts.join(' + ')}` : parts.length ? ` · ${parts[0]}` : ''}.` : `Nothing recorded for ${y} yet.`}</p></div>
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Year">${step(prev, 'prev')}<span class="wr-y" aria-current="page">${y}</span>${step(next, 'next')}</nav>
-        ${w.total_minutes ? shareButton('.wrapped', `My ${y} in games`, `${fmtHours(w.total_minutes)} hours${top ? `, most of all ${top.title}` : ''}. My ${y} in games, tracked with Vestigo.`) : ''}
+        ${w.total_minutes ? shareButton('.wrapped', `My ${y} in games`, `${fmtHours(w.total_minutes)} hours${top ? `, most of all ${top.title}` : ''}. My ${y} in games, tracked with Vestigo.`, shareCardOf(w, y, top)) : ''}
         <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Hours before Vestigo</label>
       </div>
     </div>`;
@@ -93,4 +93,24 @@ function finishedCard(w, y) {
   return `<div class="card" id="wr-finished" style="margin-top:16px"><div class="card-h"><h2>Finished in ${y}</h2><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}Beaten or 100%?</button></div>
     ${items ? `<div class="list">${items}</div>` : `<p class="muted">No game has a beaten or completed date in ${y}.</p>`}
     ${undated ? `<p class="small muted" style="margin:10px 0 0">${plural(undated, 'finished game')} ${undated === 1 ? 'has' : 'have'} no date yet, so ${undated === 1 ? 'it counts' : 'they count'} in no year. Add one on each game’s page, under Your progress: a year is enough.</p>` : ''}</div>`;
+}
+
+/** The picture Share makes of a year (sharecard.js): the hours, the game of the year, the top three. */
+function shareCardOf(w, y, top) {
+  const fin = w.finished ?? w.completed ?? 0;
+  return {
+    kicker: `My ${y} in games`,
+    big: fmtHours(w.total_minutes),
+    bigLabel: 'hours played',
+    titleLabel: top ? 'Game of the year' : '',
+    title: top ? top.title : '',
+    rows: [
+      ['Games played', String(w.games_played || 0)],
+      fin ? ['Finished', String(fin)] : null,
+      w.longest_streak > 1 ? ['Longest streak', `${w.longest_streak} days`] : null,
+      w.platforms?.length ? ['Mostly on', plat(w.platforms[0].platform).label] : null,
+    ].filter(Boolean).slice(0, 3),
+    foot: `${y} in review`,
+    list: w.top_games?.length > 1 ? { title: 'Top games', items: w.top_games.slice(0, 3).map((g) => [g.title, `${fmtHours(g.minutes)}h`]) } : null,
+  };
 }

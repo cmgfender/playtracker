@@ -2841,7 +2841,8 @@ describe('Home: tracking health', UI, () => {
       // the only play was a week ago and more: the brief says so, the game a link
       assert.equal((await page.locator('#view h1').innerText()).replace(/\s+/g, ' ').trim(), 'Nothing played in the last 7 days. The last time was Celeste, 7 days ago.');
       assert.match(await page.locator('#view h1 a').getAttribute('href'), /^\/game\/\d+$/);
-      assert.equal((await page.locator('#view .dash-h p').innerText()).trim(), 'Nothing played yet today');
+      // (in December and January the line also offers the year's review, until it has been opened)
+      assert.equal((await page.locator('#view .dash-h p').innerText()).trim().replace(/ · Your \d{4} in review is ready$/, ''), 'Nothing played yet today');
       clean(h);
     } finally { await h.close(); }
   });
