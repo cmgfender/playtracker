@@ -15,7 +15,8 @@ const href = (c) => `/legend/${c.kind}/${encodeURIComponent(c.id)}`;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const dayTime = (k) => new Date(`${k}T12:00`).getTime();
 const monthYear = (k) => fmtDate(dayTime(k), { month: 'long', year: 'numeric' });
-const platName = (c) => (c.kind === 'platform' ? plat(c.id).label : c.name);
+// (a platform legend is a console, a PS4 or a Switch, or a place such as Steam: the server names it)
+const platName = (c) => (c.kind === 'platform' ? c.name || plat(c.id).label : c.name);
 
 // an era's games: the ones with time in it, and what was unlocked then (often all an older console left)
 const eraGames = (c) => [c.played || !c.unlocks ? plural(c.played, 'game') : null,
@@ -165,7 +166,7 @@ export async function legendPage(view, kind, id, stale) {
   try { key = decodeURIComponent(id); } catch { /* a malformed %-escape: the id as it is */ }
   const l = await api(`/legends/${kind}/${encodeURIComponent(key)}`);
   if (stale()) return;
-  const name = kind === 'platform' ? plat(l.id).label : l.name;
+  const name = kind === 'platform' ? l.name || plat(l.id).label : l.name;
   setTitle(name);
   const t = l.totals;
   const era = l.era;

@@ -75,13 +75,32 @@ export function brief(db, { now = Date.now() } = {}) {
     const lastPlayed = lp ? { game_id: lp.game_id, title: lp.title, day: lp.day } : null;
 
     const parts = sentence({ minutes, usualWeek, compare, games, nGames, lastPlayed, today, todayMinutes: todayOut.minutes });
+    const lastYear = weekLastYear(db, start7, today);
     return {
       day: today, minutes, days,
       usual_week_minutes: usualWeek, usual_day_minutes: usualWeek == null ? null : Math.round(usualWeek / 7), compare,
       games_played: nGames, games, today: todayOut, last_played: lastPlayed,
       parts, text: parts.map((p) => (typeof p === 'string' ? p : p.b ?? p.t)).join(''),
+      last_year: lastYear,
     };
   });
+}
+
+/**
+ * This week last year: the same seven days a year back, when one game held an hour or more of them.
+ * Estimated history counts (it is the only record of many past years), and is said with "about".
+ * { from, to, minutes, game_id, title, game_minutes, estimated, parts } | null
+ */
+function weekLastYear(db, from, to) {
+  const back = (k) => `${Number(k.slice(0, 4)) - 1}${k.slice(4)}`.replace(/-02-29$/, '-02-28');
+  const f = filter('p', { fromDay: back(from), toDay: back(to) });
+  const top = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e ${f.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} GROUP BY p.game_id ORDER BY m DESC, p.game_id LIMIT 1`).get(...f.args);
+  if (!top || top.m < 60) return null;
+  const all = db.prepare(`SELECT SUM(p.minutes) m ${f.sql}`).get(...f.args).m || 0;
+  const estimated = top.e * 2 >= top.m;
+  const h = Math.round(top.m / 60);
+  const parts = ['This week last year you were ', all > 0 && top.m / all >= 0.5 ? 'deep in ' : 'playing ', { g: top.game_id, t: top.title }, ' (', { b: `${estimated ? 'about ' : ''}${h} hour${h === 1 ? '' : 's'}` }, ').'];
+  return { from: back(from), to: back(to), minutes: Math.round(all), game_id: top.game_id, title: top.title, game_minutes: Math.round(top.m), estimated, parts };
 }
 
 /** The brief's words, in parts. */
