@@ -5,6 +5,7 @@ import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
 import { toTime, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
+import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
@@ -488,6 +489,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (existed && fillEvidence(entry.id, evidenceOf(row))) { changed = true; if (entry.baseline_min > 0) toInfer.add(entry.id); }
       }
       st.updEntry.run(newTotal, lastPlayed, entry.id);
+      // ENGINE-9: achievements a file brought (TrueAchievements' 360 lists, GameTrack) come back from
+      // Vestigo's own export: no platform reads them again. Only for copies no account reads
+      if (entry.account_id == null && Array.isArray(row.achievements) && row.achievements.length) {
+        const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import' });
+        if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
+      }
       if (fillChoice(entry.id, row)) changed = true;
       if (existed) { if (changed) res.entries_updated++; else res.unchanged++; }
     }
@@ -540,7 +547,7 @@ export function* exportChunks(db, format = 'json') {
   const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
   // achievements / trophies, compact (empty fields left out). For the record: an import reads
-  // nothing from them (they come back from the platform once its account is linked).
+  // only those of copies no account reads (a platform reads its own again; ENGINE-9).
   const achievements = db.prepare('SELECT ach_id, name, unlocked, unlocked_at, rarity, points, grade FROM achievements WHERE entry_id = ? ORDER BY sort, id');
   const achievementsOf = (entryId) => achievements.all(entryId).map((a) => Object.fromEntries(Object.entries({
     id: a.ach_id, name: a.name, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade,

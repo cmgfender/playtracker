@@ -82,3 +82,24 @@ test('ENGINE-8: a total typed through the API on a Steam copy is refused (409), 
     assert.equal(s.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(e).m, 600);
   } finally { s.stop(); }
 });
+
+test('ENGINE-9: achievements only a file had come back from Vestigo\'s own export', async () => {
+  const a = await start();
+  let exp;
+  try {
+    const ta = { source: 'trueachievements', version: 1, gamer: 'T', read_at: new Date().toISOString(), games: [{ title: 'Fable II', platform: 'Xbox 360', achievements_won: 2, gamerscore_won: 30, minutes: 1200, started: '2008-10-21', last_win: '2008-11-30',
+      achievements: [{ ta_id: '1', name: 'A', points: 10, unlocked: true, unlocked_at: '2008-10-21T20:00' }, { ta_id: '2', name: 'B', points: 20, unlocked: true, unlocked_at: '2008-11-30T20:00' }, { ta_id: '3', name: 'C', points: 50, unlocked: false, unlocked_at: null }] }] };
+    const r = await fetch(`${a.api}/import/trueachievements`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ta) });
+    assert.equal(r.status, 200);
+    assert.equal(a.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 3);
+    exp = await (await fetch(`${a.api}/export`)).text();
+  } finally { a.stop(); }
+  const b = await start();
+  try {
+    await fetch(`${b.api}/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: exp });
+    assert.deepEqual({ ...b.db.prepare('SELECT COUNT(*) n, SUM(unlocked) u FROM achievements').get() }, { n: 3, u: 2 });
+    // a second import of the same file adds none again
+    await fetch(`${b.api}/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: exp });
+    assert.equal(b.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 3);
+  } finally { b.stop(); }
+});
