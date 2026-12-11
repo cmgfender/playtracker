@@ -85,7 +85,22 @@ function publicAccount(a, sync) {
     missing_minutes_samples: a.state?.missing_minutes_samples || undefined,
     history_model: p ? modelFor(p, a).describe() : null,
     profile: a.state?.persona ? { name: a.state.persona, avatar: a.state.avatar, account_created_at: a.state.account_created_at || null } : null,
+    // problem: the platform turned the saved sign-in or key down (the last sync failed on it: sign in
+    // again in the account's form); expires_at: when a sign-in Vestigo keeps renewing runs out for
+    // good (PlayStation's, about two months after the token was pasted), so it can be renewed before
+    sign_in: { problem: a.last_status === 'error' && !!sync.signInProblem?.(a.id), expires_at: signInEnds(a) },
   };
+}
+
+/** Where sign-in links handed out wait for their pasted answer (an hour at most): private settings. */
+export function signInStore(settings) {
+  return { get: () => settings.get('nintendo_sign_ins') || {}, set: (v) => settings.set({ nintendo_sign_ins: v }) };
+}
+
+/** When an account's sign-in can no longer be renewed (PlayStation's refresh token), or null. */
+function signInEnds(a) {
+  const t = Number(a.state?.refresh_expires_at);
+  return a.state?.refresh_token && Number.isFinite(t) && t > 0 ? t : null;
 }
 
 // response shapes documented in the OpenAPI document (`returns`), shared by the routes carrying them
@@ -244,6 +259,8 @@ export function registerRoutes(r, app) {
     return v;
   };
   const { db, settings, sync, auth, version, revision = null, runtime = 'server', platforms: offered = null } = app;
+  // sign-in links handed out and not used yet (Nintendo's PKCE verifier), kept past a restart
+  const signIns = signInStore(settings);
 
   // ---------- meta ----------
   r.get('/api/v1/health', () => ({ ok: true, app: 'vestigo', runtime, version, revision, time: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { summary: 'Health check', public: true });
@@ -251,7 +268,7 @@ export function registerRoutes(r, app) {
   r.get('/api/v1/platforms/:id/sign-in', (c) => {
     const p = providers[c.params.id];
     if (!p?.signInUrl) throw new HttpError(404, 'This platform has no sign-in link');
-    return p.signInUrl();
+    return p.signInUrl(Date.now(), signIns);
   }, { summary: 'A sign-in link for a platform account (Nintendo): open it, sign in, and paste the link it ends on into the account\'s sign-in field', returns: '{ url, expires_at }' });
 
   // ---------- auth ----------
@@ -1337,7 +1354,7 @@ export function registerRoutes(r, app) {
     const ctx = {
       http: (url, opts, cfg = {}) => httpJson(url, opts, { ...cfg, onResult: () => { calls++; } }),
       // a test only samples: never spend an hourly budget (Xbox) before the real import runs
-      getEntry: () => null, warn: (m) => warnings.push(m), remainingBudget: (limit) => Math.ceil(limit * 0.15) + 3, stopped: () => false,
+      getEntry: () => null, warn: (m) => warnings.push(m), remainingBudget: (limit) => Math.ceil(limit * 0.15) + 3, stopped: () => false, signIns,
     };
     const fake = { id: 0, platform, config, state: {} };
     let res;

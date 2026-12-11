@@ -117,6 +117,7 @@ export class Settings {
     delete s.yamtrack_last; // GET /yamtrack/status
     delete s.yamtrack_salt;
     delete s.igdb_token;
+    delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
     delete s.igdb_match_v;
     delete s.igdb_tags_v;
     delete s.legend_eras; // your own eras: GET /legends, not a setting
