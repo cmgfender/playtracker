@@ -13,6 +13,7 @@ import { libraryGames } from '../../../src/services/franchises/library.js';
 import { yamtrackRows } from '../../../src/services/yamtrack.js';
 import { stillPlaying, STILL_PLAYING_DAYS } from '../../../src/services/status.js';
 import { violations } from '../../helpers/tv-contract.js';
+import { playedGameIds } from '../../../src/services/stats.js';
 
 export const TO_YAMTRACK = { playing: 'In progress', completed: 'Completed', beaten: 'Completed', paused: 'Paused', dropped: 'Dropped', backlog: 'Planning', wishlist: 'Planning', unset: 'In progress' };
 const DAY = 86_400_000;
@@ -63,6 +64,11 @@ export async function statusDisagreements(db, get, { now = Date.now(), playingSi
     if (yr.finished !== want.size) out.push(`Year in review ${y}: finished ${yr.finished}, dates say ${want.size}`);
     const beaten = games.filter((g) => inYear(g.beaten_on)).length;
     if (yr.beaten !== beaten) out.push(`Year in review ${y}: beaten ${yr.beaten}, dates say ${beaten}`);
+  }
+  // a game you finished (or started, or dropped) is a game you played, on every count
+  const played = playedGameIds(db);
+  for (const g of games) {
+    if (DATE_FIELDS.some((f) => g[f]) && !played.has(g.id)) out.push(`${g.title}: dated ${JSON.stringify(Object.fromEntries(DATE_FIELDS.map((f) => [f, g[f]])))} but not counted as played`);
   }
   // the TV decodes /showcase whatever the statuses are
   const sc = await get('/showcase');

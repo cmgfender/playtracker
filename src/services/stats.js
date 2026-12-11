@@ -412,11 +412,12 @@ export function heatmap(db, { year, gameId, estimates = 'include' } = {}) {
 /**
  * The games you have played, the one count every page uses ("games played"): a game with play on a
  * platform it isn't hidden from (minutes, or a last played date), or one you marked beaten, completed,
- * playing or dropped. A game only on a wish list, or only hidden copies, is not one.
+ * playing or dropped, or gave a start, finish or drop date (a beaten game back in the backlog was played). A game only on a wish list, or only hidden copies, is not one.
  */
 export function playedGameIds(db) {
   return memo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL))
-      OR (g.status IN ('beaten', 'completed', 'playing', 'dropped') AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id))`).all().map((r) => r.id)));
+      OR ((g.status IN ('beaten', 'completed', 'playing', 'dropped') OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL)
+        AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id))`).all().map((r) => r.id)));
 }
 
 export function lifetime(db) {
