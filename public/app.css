@@ -2130,7 +2130,7 @@ html.in-app .set-back { display: none; }
   html.in-app .modal { max-height: calc(var(--vvh, 100dvh) - env(safe-area-inset-top, 0px) - 8px); }
   html.in-app .overlay.kb-up .modal .mf { padding-bottom: 12px; }
   /* with the keyboard up, only the footer stays pinned: the field scrolls clear of it */
-  html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh { position: static; }
+
   html.in-app .modal :is(input, textarea, select) { scroll-margin: 16px 0 96px; }
   /* its buttons as an iOS sheet has them: the action full width, Cancel a plain word beside it */
   html.in-app .modal .mf { justify-content: stretch; align-items: center; gap: 8px; border-top: 0; }
@@ -2209,3 +2209,8 @@ html.big-type .lib-row1 #lib-sort { max-width: none; flex: 1 1 auto; }
 .igdb-setup a { display: block; min-width: 0; padding: 12px 0; color: inherit; text-decoration: none; }
 @media (max-width: 640px) { .igdb-setup .igdb-why { display: none; } }
 .igdb-setup a:hover b { text-decoration: underline; }
+/* while you type in a sheet its action sits in the header (.mh-go, made by modal()); otherwise it's hidden */
+.mh-go { display: none; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh-go { display: inline-flex; margin-left: auto; margin-right: 6px; white-space: nowrap; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.in-app .modal :is(input, textarea, select) { scroll-margin-top: 84px; }

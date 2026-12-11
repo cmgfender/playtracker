@@ -244,6 +244,13 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       assert.equal(r.footer, 'static');
       assert.ok(r.top >= r.mTop - 1 && r.bottom <= r.mBottom + 1, `field ${r.top}-${r.bottom} inside the sheet ${r.mTop}-${r.mBottom}`);
       assert.equal(r.overlap, false, 'buttons not over the field');
+      // the action is in the header while typing, the same label as the footer's
+      const twin = await h.page.evaluate(() => { const t = document.querySelector('.overlay .modal .mh .mh-go'); const r = t.getBoundingClientRect(); return { shown: getComputedStyle(t).display !== 'none', text: t.textContent, top: r.top, bottom: r.bottom, foot: document.querySelector('.overlay .modal .mf .btn.primary').textContent.trim() }; });
+      assert.equal(twin.shown, true);
+      assert.equal(twin.text, twin.foot);
+      assert.ok(twin.bottom <= 430 && twin.top >= 0, 'header action on screen');
+      await h.page.evaluate(() => document.activeElement.blur());
+      assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector('.overlay .modal .mh-go')).display), 'none', 'gone when not typing');
     } finally { await h.close(); }
   });
 

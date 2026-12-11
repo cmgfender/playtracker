@@ -500,6 +500,21 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
   document.documentElement.style.overflow = 'hidden';
   onMount?.(m, close);
   a11y(m);
+  // in the iOS app, while you type the sheet's action moves into its header (as a sheet's nav bar has
+  // it): the footer is under the keyboard then. It's the footer button's twin, kept in step with it.
+  const go = window.vestigoApp && m.querySelector('.mf .btn.primary');
+  if (go) {
+    const twin = document.createElement('button');
+    twin.type = 'button';
+    twin.className = 'btn sm primary mh-go';
+    twin.tabIndex = -1;
+    twin.setAttribute('aria-hidden', 'true'); // the footer button stays the one assistive tech uses
+    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; };
+    copy();
+    new MutationObserver(copy).observe(go, { attributes: true, childList: true, characterData: true, subtree: true });
+    twin.addEventListener('click', () => { if (!go.disabled) { document.activeElement?.blur?.(); go.click(); } });
+    m.querySelector('.mh [data-close]')?.before(twin);
+  }
   // (the first field that shows: a choice's own field stays hidden until the choice is picked)
   const field = [...m.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea')].find(visible);
   const h2 = m.querySelector(`#${hid}`);
