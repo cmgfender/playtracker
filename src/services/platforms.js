@@ -5,9 +5,11 @@
 // the Xbox account, which lists 360 titles), play on another never is (a PS2 at release and the PSN
 // account: PSN never reported PS2 play). Matching by family is what lets an import and a sync
 // count the same play once, in whichever order they arrive.
+import { playedOn, PLAYED_ON } from './playedon.js';
+
 const FAMILY = [
   ['pc', /^(steam|pc|windows|win(dows)?-?1[01]|steam-deck|steamdeck)$/],
-  ['xbox', /^(xbox|xbox-?one|xbox-?360|xbox-?series(-?x)?(-?s)?|xbox-?series-?x-?s|xbone|xb1|xsx|x360)$/],
+  ['xbox', /^(xbox|xone|xbox-?one|xbox-?360|xbox-?series(-?x)?(-?s)?|xbox-?series-?x-?s|xbone|xb1|xsx|x360)$/],
   ['nintendo', /^(nintendo|switch|switch-?2|nintendo-?switch(-?2)?|ns|nsw)$/],
   ['psn', /^(psn|ps3|ps4|ps5|ps-?vita|vita|psvr2?|playstation(-?network)?|playstation-?[345]|playstation-?vita)$/],
 ];
@@ -18,6 +20,20 @@ export function familyOf(platform) {
   const s = slug(platform);
   for (const [fam, re] of FAMILY) if (re.test(s)) return fam;
   return s;
+}
+
+/**
+ * A platform name from a file as one key (ENGINE-4): "Xbox 360", "X360" and "xbox360" are all x360,
+ * "PS4" and "PlayStation 4" are ps4, so one console is one console in Legends and Lifetime. Only a
+ * name the playthrough list knows, and only within its own family: "PlayStation" (PSN) never becomes
+ * the PS1, "nintendo" never the NES, and service ids (steam, xbox, psn, manual, import) stay as they are.
+ */
+export function canonicalPlatform(text) {
+  const s = String(text || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 32);
+  if (!s || NO_PLATFORM.has(s) || s === 'manual' || s === 'custom') return s;
+  const key = playedOn(text).platform;
+  if (!PLAYED_ON[key] || key === 'other' || key === s) return s;
+  return familyOf(key) === familyOf(s) ? key : s;
 }
 
 /** Platform names a file uses when it says nothing about where the game was played. */

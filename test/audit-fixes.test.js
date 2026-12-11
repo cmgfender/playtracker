@@ -41,3 +41,43 @@ describe('SEC-1: the Yamtrack password stays with its address', () => {
     } finally { s.stop(); }
   });
 });
+
+describe('ENGINE-4: one console typed several ways is one console', () => {
+  test('an import keys "Xbox 360", "X360" and "xbox360" as x360, "PS4" and "PlayStation 4" as ps4', async () => {
+    const s = await start();
+    try {
+      const csv = 'title,platform,playtime_hours,last_played\nHalo 3,Xbox 360,80,2008-01-02\nGears of War,X360,20,2007-01-02\nFable II,xbox360,30,2009-01-02\nUncharted 4,PS4,20,2016-06-01\nBloodborne,PlayStation 4,60,2015-05-01\nHades,Steam,10,2021-01-01\n';
+      const r = await fetch(`${s.api}/import`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
+      assert.equal(r.status, 200);
+      const rows = s.inst.app.db.prepare('SELECT platform, COUNT(*) n FROM entries GROUP BY platform ORDER BY platform').all().map((x) => `${x.platform}:${x.n}`);
+      assert.deepEqual(rows, ['ps4:2', 'steam:1', 'x360:3']);
+    } finally { s.stop(); }
+  });
+  test('migration 24 rekeys copies an older import split, and their day rollups', async () => {
+    const { openDb, MIGRATIONS } = await import('../src/db.js');
+    const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mig24-')), 'v.db');
+    const s = createApp({ dbFile: file, log: quiet, scheduler: false, password: '' });
+    const db = s.app.db;
+    await new Promise((r) => s.server.listen(0, '127.0.0.1', r));
+    const r = await fetch(`http://127.0.0.1:${s.server.address().port}/api/v1/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([
+      { title: 'Halo 3', platform: 'Xbox 360', playtime_hours: 1, sessions: [{ started_at: '2023-11-14T22:00:00Z', minutes: 60 }] },
+      { title: 'X', platform: 'PlayStation', playtime_hours: 1 }]) });
+    assert.equal(r.status, 200);
+    // as an older version stored them
+    db.prepare("UPDATE entries SET platform = 'xbox-360' WHERE platform = 'x360'").run();
+    const e = db.prepare("SELECT id FROM entries WHERE platform = 'xbox-360'").get().id;
+    s.server.closeAllConnections?.();
+    s.app.rebuildRollups();
+    db.exec('PRAGMA user_version = 23');
+    s.close();
+    void openDb; void MIGRATIONS;
+    const s2 = createApp({ dbFile: file, log: quiet, scheduler: false, password: '' });
+    try {
+      const d2 = s2.app.db;
+      assert.equal(d2.prepare('SELECT platform FROM entries WHERE id = ?').get(e).platform, 'x360');
+      assert.equal(d2.prepare("SELECT platform FROM entries WHERE ext_id = 'import:x'").get().platform, 'playstation');
+      assert.deepEqual([...new Set(d2.prepare('SELECT platform FROM play_days WHERE entry_id = ?').all(e).map((x) => x.platform))], ['x360']);
+    } finally { s2.close(); }
+  });
+});

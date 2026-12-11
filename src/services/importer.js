@@ -6,7 +6,7 @@ import { normalizeTitle, importedAccount } from './titles.js';
 import { toTime } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { mergeEvidence, reinferMany } from './inference.js';
-import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
+import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 
@@ -301,7 +301,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (!row || typeof row !== 'object' || Array.isArray(row)) { res.skipped++; continue; }
       const title = str(row.title || row.name || row.game).trim();
       if (!title) { res.skipped++; continue; }
-      const platform = String(row.platform || row.source || 'import').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) || 'import';
+      const platform = canonicalPlatform(String(row.platform || row.source || 'import')) || 'import';
       const norm = normalizeTitle(title);
       // (an export numbers the second and later entries that share a title, platform and account - two
       // copies the library kept apart - so they arrive as the entries they were, not folded into one)

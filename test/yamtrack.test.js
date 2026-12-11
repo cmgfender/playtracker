@@ -257,7 +257,7 @@ describe('Vestigo and a Yamtrack server', () => {
   });
 
   test('another server or user starts over: the next send carries every game', async () => {
-    await call('/settings', { method: 'PUT', body: { yamtrack_username: 'someone-else' } });
+    await call('/settings', { method: 'PUT', body: { yamtrack_username: 'someone-else', yamtrack_password: 'pw2' } }); // a new user brings its own password (SEC-1)
     const st = (await call('/yamtrack/status')).data;
     assert.equal(st.last, null);
     assert.ok(st.pending >= 4);
