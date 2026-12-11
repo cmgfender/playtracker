@@ -455,10 +455,14 @@ let modalSeq = 0;
  * inside, Escape closes the top dialog only, and focus returns to what opened it. It focuses its
  * first field, but on a touch screen its title (no keyboard popping up) unless `autofocus`.
  */
+// where focus was last outside a sheet: a sheet opened by a shortcut (N, Ctrl+K) gives it back there
+let lastFocus = null;
+document.addEventListener('focusin', (e) => { if (e.target instanceof Element && !e.target.closest('.overlay')) lastFocus = e.target; });
 export function modal({ title, body, foot = '', onMount, wide = false, autofocus = false, cls = '' }) {
   // a sheet still sliding away goes at once: the new one may reuse its ids
   document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
-  const opener = document.activeElement;
+  // (a sheet opened by a shortcut has no opener: focus goes back to where it was before, not to the page's top)
+  const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastFocus;
   const hid = `mh-${++modalSeq}`;
   const ov = document.createElement('div');
   ov.className = `overlay${cls ? ` ov-${cls}` : ''}`;
@@ -484,10 +488,17 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
     // back to the opener; if a re-render took it, to the page heading
     const back = opener?.isConnected && opener !== document.body ? opener : ($('.overlay:not(.closing) .modal') || $('#view h1'));
     back?.focus({ preventScroll: true });
+    if ((document.activeElement === document.body || ov.contains(document.activeElement)) && !$('.overlay:not(.closing)')) $('#view')?.focus({ preventScroll: true }); // never lost on <body>
   };
   const onKey = (e) => {
     if (!top()) return;
     if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(); return; }
+    // Ctrl+Enter (⌘+Enter on a Mac) anywhere in a sheet: its main button, without tabbing to it
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
+      const go = m.querySelector('.mf .btn.primary, .mf .btn.danger.solid');
+      if (go && !go.disabled) { e.preventDefault(); go.click(); }
+      return;
+    }
     if (e.key !== 'Tab') return;
     const f = [...m.querySelectorAll(FOCUSABLE)].filter(visible);
     if (!f.length) { e.preventDefault(); return; }
@@ -546,8 +557,17 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
   // (the first field that shows: a choice's own field stays hidden until the choice is picked)
   const field = [...m.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea')].find(visible);
   const h2 = m.querySelector(`#${hid}`);
-  h2.focus({ preventScroll: true }); // at once: the opener is inert now
-  if (field && (autofocus || !matchMedia('(pointer: coarse)').matches)) setTimeout(() => { if (document.activeElement === h2) field.focus({ preventScroll: true }); }, 50);
+  // a sheet opened to type in (Add play, search): its field at once, so nothing typed right after the
+  // key or tap that opened it is lost (the dialog's name is read with the field)
+  if (field && autofocus) field.focus({ preventScroll: true });
+  else {
+    h2.focus({ preventScroll: true }); // at once: the opener is inert now
+    if (field && !matchMedia('(pointer: coarse)').matches) {
+      setTimeout(() => { if (document.activeElement === h2) field.focus({ preventScroll: true }); }, 50);
+      // a key typed before then goes to the field, not to the heading
+      h2.addEventListener('keydown', (e) => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) field.focus({ preventScroll: true }); }, { once: true });
+    }
+  }
   return { el: m, close };
 }
 

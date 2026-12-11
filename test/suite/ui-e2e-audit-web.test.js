@@ -1,0 +1,218 @@
+// Vestigo web UI: the release audit's web findings (WEB-1 … WEB-20), each pinned as the audit
+// reproduced it, on the demo library. Real mouse clicks and real typing, not .check() or .fill(),
+// where the finding was about what a person's mouse or keyboard does.
+// Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-audit-web.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  chromium, installFetchGuard, startApp, openPage, waitView, waitUntil, toast, invariantViolations, DESKTOP, PHONE, skipReason,
+} from './helpers/ui-e2e-harness.js';
+import { seedDemo } from '../../src/demo.js';
+import { FakeSteam, KEY, STEAMID } from './helpers/steam-sync-harness.js';
+
+const UI = { skip: skipReason || false };
+const NOW = Date.now();
+
+let browser;
+let guard;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+});
+after(async () => {
+  await browser?.close();
+  guard?.restore();
+});
+
+const clean = (h, allow = []) => {
+  assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors');
+  assert.deepEqual(h.unexpectedConsole(allow), [], 'no unexpected console errors');
+  assert.deepEqual(h.rec.dialogs, [], 'no unexpected browser dialogs');
+};
+async function visit(S, path, opts = {}) {
+  const h = await openPage(browser, S.origin, opts);
+  if (opts.init) await h.ctx.addInitScript(opts.init);
+  await h.page.goto(`${S.origin}${path}`);
+  await waitView(h.page);
+  await h.settle();
+  return h;
+}
+const gameId = async (S, title) => (await S.ok(`/games?q=${encodeURIComponent(title)}&limit=5&hidden=all`)).items.find((g) => g.title === title).id;
+const minutesOf = async (S, title) => (await S.ok(`/games/${await gameId(S, title)}`)).minutes;
+/** Add play from Today's button, the sheet's sentence box focused. */
+async function openAddPlay(page) {
+  await page.locator('#dash-log').click();
+  await page.locator('#add-say').waitFor();
+  await waitUntil(() => page.evaluate(() => document.activeElement?.id === 'add-say'), { message: 'the sentence box has focus' });
+}
+
+describe('release audit, web: the demo library', UI, () => {
+  let S;
+  before(async () => {
+    S = await startApp();
+    seedDemo(S.db, { now: NOW });
+  });
+  after(() => {
+    assert.deepEqual(guard.external, [], 'no server-side request left 127.0.0.1');
+    assert.deepEqual(invariantViolations(S.db), [], 'sessions add up to every lifetime total');
+    S?.close();
+  });
+
+  test('WEB-1: a real mouse click on a filter\'s label text (Platform › Xbox) applies it and keeps the menu open', async () => {
+    const h = await visit(S, '/library', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      const all = (await S.ok('/games?limit=500')).items.length;
+      await page.locator('[data-menu="platform"]').click();
+      // the words of the label (a span), as a person clicks them: not .check() on the input
+      await page.locator('#lib-menu-platform label', { hasText: 'Xbox' }).locator('span').first().click();
+      await waitUntil(() => new URL(page.url()).search === '?platform=xbox', { message: `URL has the filter (${page.url()})` });
+      assert.ok(await page.locator('#lib-menu-platform').isVisible(), 'the menu stays open for another pick');
+      const xbox = (await S.ok('/games?platform=xbox&limit=500')).items.length;
+      assert.ok(xbox > 0 && xbox < all);
+      await waitUntil(async () => (await page.locator('#lib-items .tile').count()) === xbox, { message: 'the Xbox games only' });
+      // a click outside still closes it
+      await page.locator('#view h1').click();
+      await page.locator('#lib-menu-platform').waitFor({ state: 'detached' });
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-3: Log a session: a game picked, then its name retyped, is no longer the game logged', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      const hades = await minutesOf(S, 'Hades'); const balatro = await minutesOf(S, 'Balatro');
+      await openAddPlay(page);
+      await page.locator('[data-alt="0"]').click();
+      await page.locator('#gp').waitFor();
+      await page.locator('#gp').pressSequentially('Hades');
+      await page.locator('#gp-list [data-pick]').first().waitFor();
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+      await page.locator('#log-form .vh', { hasText: 'Hades picked' }).waitFor({ state: 'attached' });
+      await page.locator('#gp').fill('');
+      await page.locator('#gp').pressSequentially('Balatro');
+      await page.locator('#gp-list [data-pick]', { hasText: 'Balatro' }).waitFor();
+      await page.keyboard.press('Escape'); // the list closes, nothing picked
+      await page.locator('#log-save').click();
+      await toast(page, 'Pick a game first');
+      assert.equal(await minutesOf(S, 'Hades'), hades, 'Hades unchanged');
+      // picked: it is Balatro that gets the hour
+      await page.locator('#gp').fill('Balatr');
+      await page.locator('#gp-list [data-pick]').first().waitFor();
+      await page.locator('#gp-list [data-pick]').first().click();
+      await page.locator('#log-save').click();
+      await toast(page, 'Logged 1h of Balatro');
+      assert.equal(await minutesOf(S, 'Balatro'), balatro + 60);
+      assert.equal(await minutesOf(S, 'Hades'), hades);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-4: N, then typing at once: every key lands in Add play\'s box ("45 min", not "5 min")', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.keyboard.press('n');
+      await page.keyboard.type('45 min hollow knight this morning'); // no wait for the sheet
+      await waitUntil(async () => (await page.locator('#add-say').inputValue()) === '45 min hollow knight this morning', { message: `all of it typed (${await page.locator('#add-say').inputValue().catch(() => '')})` });
+      await page.locator('.fx-preview', { hasText: '45m' }).waitFor();
+      // Esc: focus goes back to the page, not lost on <body>
+      await page.keyboard.press('Escape');
+      await page.locator('#add-say').waitFor({ state: 'detached' });
+      assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY');
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-14: Enter in Add play\'s box adds the play (Shift+Enter is a new line); Ctrl+Enter saves the Log a session form', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      const hades = await minutesOf(S, 'Hades');
+      await page.keyboard.press('n');
+      await page.keyboard.type('2 hours of Hades');
+      await page.keyboard.press('Shift+Enter');
+      assert.equal(await page.locator('#add-say').inputValue(), '2 hours of Hades\n', 'Shift+Enter: a new line');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type(' yesterday');
+      await waitUntil(() => page.locator('#fx-go').isEnabled(), { message: 'Add play can be pressed' });
+      await page.keyboard.press('Enter');
+      await toast(page, 'Logged 2h of Hades');
+      assert.equal(await minutesOf(S, 'Hades'), hades + 120);
+      // the form: pick a game, then Ctrl+Enter from where you are
+      const bal = await minutesOf(S, 'Balatro');
+      await openAddPlay(page);
+      await page.locator('[data-alt="0"]').click();
+      await page.locator('#gp').pressSequentially('Balatro');
+      await page.locator('#gp-list [data-pick]').first().waitFor();
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+      await page.locator('#log-form .vh', { hasText: 'Balatro picked' }).waitFor({ state: 'attached' });
+      await page.keyboard.press('Control+Enter');
+      await toast(page, 'Logged 1h of Balatro');
+      assert.equal(await minutesOf(S, 'Balatro'), bal + 60);
+      clean(h);
+    } finally { await h.close(); }
+  });
+});
+
+describe('release audit, web: connecting an account', UI, () => {
+  let S; let prevFetch;
+  before(async () => {
+    const steam = new FakeSteam();
+    steam.game(1145360, { name: 'Hades', playtime_forever: 600 });
+    steam.game(570, { name: 'Dota 2', playtime_forever: 1234 });
+    // Steam answers from the fake; every other host stays blocked by the guard
+    prevFetch = globalThis.fetch;
+    globalThis.fetch = async (url, o) => {
+      const u = new URL(typeof url === 'string' ? url : url.url ?? String(url));
+      return u.host.endsWith('steampowered.com') ? steam.handle(u, o) : prevFetch(url, o);
+    };
+    S = await startApp();
+  });
+  after(() => { globalThis.fetch = prevFetch; S?.close(); });
+  const steamForm = async (page, key) => {
+    await page.locator('#acc-add:visible, #acc-add2:visible').first().click();
+    await page.locator('.plat-pick button', { hasText: 'Steam' }).click();
+    await page.locator('#acc-f').waitFor();
+    await page.locator('[name=cfg_api_key]').fill(key);
+    await page.locator('[name=cfg_steam_id]').fill(STEAMID);
+  };
+
+  test('WEB-7: a key Steam refuses: nothing is saved, the sheet stays open with what Steam said, no "Connected" toast', async () => {
+    const h = await visit(S, '/accounts', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await steamForm(page, 'BADKEY');
+      await page.locator('#acc-save').click();
+      await page.locator('#acc-test-r [role=alert]', { hasText: 'Not connected' }).waitFor();
+      assert.match(await page.locator('#acc-test-r').innerText(), /Steam/);
+      assert.equal(await page.locator('[name=cfg_api_key]').inputValue(), 'BADKEY', 'what was typed stays, to correct');
+      assert.equal(await page.locator('#toasts .toast', { hasText: 'Connected' }).count(), 0);
+      assert.deepEqual((await S.ok('/accounts')), [], 'no account');
+      // corrected: it connects
+      await page.locator('[name=cfg_api_key]').fill(KEY);
+      await page.locator('#acc-save').click();
+      await toast(page, 'Connected');
+      assert.equal((await S.ok('/accounts')).length, 1);
+      clean(h, [422]);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-2: a double click on "Connect & import" over a slow network links the account once', async () => {
+    for (const a of await S.ok('/accounts')) await S.ok(`/accounts/${a.id}`, { method: 'DELETE' });
+    const h = await visit(S, '/accounts', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.route('**/api/v1/accounts', async (r) => { if (r.request().method() === 'POST') await new Promise((x) => setTimeout(x, 700)); return r.continue(); });
+      await steamForm(page, KEY);
+      await page.locator('#acc-save').dblclick();
+      assert.equal(await page.locator('#acc-save').isDisabled(), true, 'the button waits for the first request');
+      await toast(page, 'Connected');
+      await page.waitForTimeout(900);
+      assert.equal((await S.ok('/accounts')).length, 1, 'one Steam account');
+      clean(h);
+    } finally { await h.close(); }
+  });
+});
