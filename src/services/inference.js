@@ -25,7 +25,7 @@
 // The result is stored as 'estimate' sessions: charted (and flagged) in stats, excluded
 // from streaks; anything we can't date at all stays 'baseline' (lifetime totals only).
 
-import { inTx } from '../db.js';
+import { inTx, tx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
 
@@ -655,10 +655,8 @@ export function createDayLoad(db, batchIds, { dailyCap = 720 } = {}) {
   };
 }
 
-/** Infer a batch of entries, strongest evidence first, sharing the per-day load. */
-export function reinferMany(db, ids, { account = null, settings = null } = {}) {
-  const list = [...ids];
-  if (!list.length) return [];
+/** A batch to infer: its entries strongest evidence first, the per-day load they share, the learned style. */
+function batchOf(db, list, settings) {
   db.prepare('SELECT 1').get();
   const rows = db.prepare('SELECT id, hist, baseline_min FROM entries WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(list));
   const score = (r) => {
@@ -668,7 +666,41 @@ export function reinferMany(db, ids, { account = null, settings = null } = {}) {
   rows.sort((a, b) => score(b) - score(a) || b.baseline_min - a.baseline_min);
   const load = createDayLoad(db, list, { dailyCap: Number(settings?.history_max_day_minutes) || 720 });
   const style = settings?.history_learn === false ? null : styleOf(db);
+  return { rows, load, style };
+}
+
+/** Infer a batch of entries, strongest evidence first, sharing the per-day load. */
+export function reinferMany(db, ids, { account = null, settings = null } = {}) {
+  const list = [...ids];
+  if (!list.length) return [];
+  const { rows, load, style } = batchOf(db, list, settings);
   return rows.map((r) => reinferEntry(db, r.id, { account, load, settings, style }));
+}
+
+const clockMs = () => (typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now());
+const nextTurn = () => new Promise((r) => (typeof setImmediate === 'function' ? setImmediate(r) : setTimeout(r, 0)));
+
+/**
+ * reinferPending, a slice at a time (ENGINE-10): each slice of about `sliceMs` is its own transaction,
+ * and other requests are answered between slices, so re-dating a big library never stops the server
+ * for seconds. Same answers as reinferPending: one batch, one order, one shared per-day load.
+ */
+export async function reinferPendingAsync(db, { limit = 100000, log, settings = null, sliceMs = 50 } = {}) {
+  const ids = db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
+  if (!ids.length) return 0;
+  const t = Date.now();
+  const { rows, load, style } = batchOf(db, ids, settings);
+  for (let i = 0; i < rows.length;) {
+    const start = clockMs();
+    tx(db, () => {
+      do reinferEntry(db, rows[i++].id, { load, settings, style });
+      while (i < rows.length && clockMs() - start < sliceMs);
+    });
+    flushRollups(db);
+    if (i < rows.length) await nextTurn();
+  }
+  log?.info?.(`Dated pre-tracking history for ${ids.length} titles in ${Date.now() - t}ms`);
+  return ids.length;
 }
 
 /** (Re)infer every entry with history that was inferred by an older algorithm version. */
