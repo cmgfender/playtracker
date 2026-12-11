@@ -3,7 +3,7 @@
 // so they match the library, not the tracked-only charts. Achievements are every platform's unlocks:
 // Steam achievements, Xbox achievements and PlayStation trophies alike.
 
-import { memo, dayKey } from './stats.js';
+import { memo, dayKey, playedGameIds } from './stats.js';
 
 const PLATFORM = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const LOCAL = new Set(['manual', 'import', 'imported', 'custom']);
@@ -19,7 +19,6 @@ export function trophyCase(db, { now = Date.now() } = {}) {
   return memo(db, `trophy-case:${dayKey(now)}`, () => {
     const per = db.prepare(`SELECT e.game_id, e.platform, SUM(e.playtime_min) m FROM entries e JOIN games g ON g.id = e.game_id
       WHERE e.excluded = 0 GROUP BY e.game_id, e.platform`).all();
-    const played = new Set(db.prepare("SELECT id FROM games WHERE status IN ('beaten', 'completed', 'playing', 'dropped')").all().map((g) => g.id));
     const byGame = new Map(); const byPlat = new Map();
     let minutes = 0;
     for (const r of per) {
@@ -30,7 +29,7 @@ export function trophyCase(db, { now = Date.now() } = {}) {
         p.minutes += r.m; p.games.add(r.game_id); byPlat.set(r.platform, p);
       }
     }
-    const games = [...byGame].filter(([id, m]) => m > 0 || played.has(id)).length;
+    const games = playedGameIds(db).size; // the count every page uses
     const platforms = [...byPlat].map(([platform, p]) => ({ platform, name: PLATFORM[platform] || platform.replace(/^\w/, (c) => c.toUpperCase()), minutes: p.minutes, games: p.games.size }))
       .sort((a, b) => b.minutes - a.minutes);
     const ach = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.points), 0) gs, SUM(a.grade = 'platinum') plat FROM achievements a JOIN entries e ON e.id = a.entry_id

@@ -285,7 +285,7 @@ export async function insights(view, stale) {
     const g = a.range.group;
     const grades = t.grades && Object.values(t.grades).some(Boolean) ? ['platinum', 'gold', 'silver', 'bronze'].map((k) => `<span class="grade g-${k}" title="${k}">${t.grades[k]}<span class="vh"> ${k}</span></span>`).join('') : '';
     const kpis = `<div class="kpis k4">
-      ${kpi('Unlocked', a.unlocked.toLocaleString(), esc(a.range.label))}
+      ${kpi('Unlocked', a.unlocked.toLocaleString(), a.undated ? `${esc(a.range.label)} · ${a.undated.toLocaleString()} with no date` : esc(a.range.label))}
       ${kpi('Completion', `${Math.floor(t.percent)}<small>%</small>`, `${t.unlocked.toLocaleString()} of ${t.total.toLocaleString()} · all time`)}
       ${kpi('Completed games', String(t.completed), `${a.completed_count} in this range`)}
       ${t.points_total ? kpi('Gamerscore', t.points.toLocaleString(), `of ${t.points_total.toLocaleString()} · +${(a.points || 0).toLocaleString()} in range`) : grades ? kpi('Trophies', `<span class="grades">${grades}</span>`, 'platinum · gold · silver · bronze') : kpi('Games with achievements', String(t.entries), '')}

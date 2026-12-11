@@ -3,7 +3,7 @@
 // `parts` the page links and formats: text, { g, t } a game, { l, t } a link, { d, p } a date, { b } a figure.
 // Play dated from history before tracking is told by the month, with "around".
 
-import { memo, dayKey } from './stats.js';
+import { memo, dayKey, playedGameIds } from './stats.js';
 import { membership } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { fmtMinutes } from '../util.js';
@@ -31,7 +31,8 @@ function places(db, now) {
     const plats = new Map();
     for (const g of m.games.values()) for (const [p, min] of g.plat) { if (!(min > 0)) continue; if (!plats.has(p)) plats.set(p, []); plats.get(p).push([g.id, min]); }
     for (const l of plats.values()) l.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-    return { m, rank, of: played.length, total: played.reduce((a, g) => a + g.minutes, 0), years, plats };
+    // ranked by minutes, out of every game you have played (the count every page uses)
+    return { m, rank, of: Math.max(played.length, playedGameIds(db).size), total: played.reduce((a, g) => a + g.minutes, 0), years, plats };
   });
 }
 
