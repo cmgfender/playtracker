@@ -709,10 +709,14 @@ async function editSessionModal(id, onDone = rerender) {
         return b;
       };
       const out = el.querySelector('.fx-body');
+      // a time that was there and was cleared: a session keeps its times, so it is said, not silently kept
+      const cleared = () => ['started', 'ended'].filter((n) => v(n).defaultValue && !v(n).value);
+      const clearedNote = (xs) => `<p class="fx-warn">${icon('info', 'ic-inline')}${xs.length > 1 ? 'Started and Ended' : xs[0] === 'started' ? 'Started' : 'Ended'} can’t be left empty: a session keeps its times. Pick a new time, or Cancel to leave ${xs.length > 1 ? 'them' : 'it'} as ${xs.length > 1 ? 'they were' : 'it was'}.</p>`;
       let seq = 0; let t;
       const preview = () => {
         clearTimeout(t);
         t = setTimeout(async () => {
+          if (cleared().length) { ++seq; out.innerHTML = clearedNote(cleared()); return; }
           const b = body(); const my = ++seq;
           if (!Object.keys(b).length) { out.innerHTML = '<p class="fx-note">Change something above to see what it does.</p>'; return; }
           if (Object.keys(b).every((k) => k === 'note')) { out.innerHTML = `<p class="fx-note">${icon('check', 'ic-inline')}Only the note changes.</p>`; return; }
@@ -725,6 +729,8 @@ async function editSessionModal(id, onDone = rerender) {
       el.addEventListener('input', preview);
       el.addEventListener('change', preview);
       el.querySelector('#s-save').addEventListener('click', async () => {
+        const gone = cleared();
+        if (gone.length) { clearTimeout(t); ++seq; out.innerHTML = clearedNote(gone); v(gone[0]).focus(); return; }
         const b = body();
         if (!Object.keys(b).length) { close(); return; }
         try { const r = await api(`/sessions/${s.id}`, { method: 'PATCH', body: b }); close(); changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated'); onDone(); } catch (e) { fail(e); }
