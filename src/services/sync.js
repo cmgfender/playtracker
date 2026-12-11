@@ -886,6 +886,18 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       if (back) { offset = 0; setHist(entry.id, { platform_offset: null, platform_raw: null, platform_high: null }); }
       else { if (eh.platform_raw !== playtime) setHist(entry.id, { platform_raw: playtime }); playtime += offset; }
     }
+    // A total set through the API (POST /entries/:id/playtime) stands until the platform reads it:
+    // a lower reading takes it back (its sessions go, the total before it returns), so the play the
+    // platform reports above that total is counted, never swallowed by the pushed number.
+    const ap = readable && !it.backfill ? safeJson(entry.hist, {}).api_push : null;
+    if (ap) {
+      if (playtime < ap.total && ap.before <= entry.playtime_min) {
+        db.prepare('DELETE FROM sessions WHERE entry_id = ? AND id IN (SELECT value FROM json_each(?))').run(entry.id, JSON.stringify(ap.sessions || []));
+        db.prepare('UPDATE entries SET playtime_min = ? WHERE id = ?').run(ap.before, entry.id);
+        entry.playtime_min = ap.before;
+      }
+      setHist(entry.id, { api_push: null });
+    }
     let delta = playtime - entry.playtime_min;
     if (eh && delta >= 0 && eh.platform_low) setHist(entry.id, { platform_low: null });
     if (delta === 0 || (delta > 0 && delta < minSession)) {

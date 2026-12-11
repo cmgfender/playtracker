@@ -744,15 +744,27 @@ export function registerRoutes(r, app) {
     const note = textField(c.body, 'note', MAX_NOTE);
     if (total > MAX_PLAYTIME_MIN) throw new HttpError(400, `playtime_minutes cannot be more than ${MAX_PLAYTIME_MIN} (a hundred years)`);
     if (e.account_id) {
-      // a platform Vestigo reads itself (Steam, Xbox, PlayStation, Nintendo) owns this copy's total: one
-      // set here was no report of play, could not be undone, and swallowed the real play that came next
-      // (a total above the platform's is its high-water mark). Only a push account reports this way.
-      const acc = db.prepare('SELECT platform, name FROM accounts WHERE id = ?').get(e.account_id);
-      if (!providers[acc?.platform]?.push) {
-        throw new HttpError(409, `${providers[acc?.platform]?.label || acc?.name || 'The platform'} reports ${e.title}'s time itself, so its total can't be set here: the next sync would take it back. Log missing play as a session on the game (POST /api/v1/sessions with its game_id), or fix its history.`);
-      }
-      const res = await sync.report(e.account_id, [{ extId: e.ext_id, title: e.title, playtimeMin: total, lastPlayedAt: toTime(c.body.last_played_at) }]);
-      return res;
+      const acc = db.prepare('SELECT platform FROM accounts WHERE id = ?').get(e.account_id);
+      const report = () => sync.report(e.account_id, [{ extId: e.ext_id, title: e.title, playtimeMin: total, lastPlayedAt: toTime(c.body.last_played_at) }]);
+      if (providers[acc?.platform]?.push) return report();
+      // a platform Vestigo reads itself (Steam, Xbox, PlayStation, Nintendo): the total set here is
+      // a fix, undone from Recent fixes, and stands only until the platform reads it - a lower
+      // reading takes it back (sync.js, api_push), so the real play after it is never swallowed
+      const label = `Set ${e.title}'s total to ${+(total / 60).toFixed(1)} h through the API`;
+      if (dry(c)) return { dry_run: true, kind: 'api_total', label, delta: Math.max(0, total - e.playtime_min) };
+      const out = await correctionAsync(db, { kind: 'api_total', label, scope: { games: [e.game_id] } }, async () => {
+        const last = db.prepare('SELECT COALESCE(MAX(id), 0) n FROM sessions WHERE entry_id = ?').get(id).n;
+        const res = await report();
+        const now = db.prepare('SELECT playtime_min, hist FROM entries WHERE id = ?').get(id);
+        if (now && now.playtime_min > e.playtime_min) {
+          let prev = null; try { prev = JSON.parse(e.hist || '{}').api_push; } catch { /* unreadable: none */ }
+          const made = db.prepare('SELECT id FROM sessions WHERE entry_id = ? AND id > ?').all(id, last).map((s) => s.id);
+          const ap = { total: now.playtime_min, before: prev ? prev.before : e.playtime_min, at: Date.now(), sessions: [...(prev?.sessions || []), ...made] };
+          db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.api_push', json(?)) WHERE id = ?").run(JSON.stringify(ap), id);
+        }
+        return res;
+      });
+      return { ...out.result, change: out.change };
     }
     // local entry: record the delta directly
     const now = Date.now();
@@ -772,7 +784,7 @@ export function registerRoutes(r, app) {
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
-  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session. For an entry of an account Vestigo syncs itself (Steam, Xbox, PlayStation, Nintendo) it is refused (409): the platform owns that total', body: '{ playtime_minutes, last_played_at? }' });
+  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session. For an entry of an account Vestigo syncs itself (Steam, Xbox, PlayStation, Nintendo) it is a fix (undone from Recent fixes) that stands until the platform reports: a lower reading takes it back, so play the platform reports after it is counted', body: '{ playtime_minutes, last_played_at? }', query: FIX_Q, returns: `the sync report.${FIX_RET}` });
 
   // ---------- sessions ----------
   r.get('/api/v1/sessions', (c) => {

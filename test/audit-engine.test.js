@@ -151,17 +151,45 @@ test('WEB-19 / ENGINE-12: lenient parsing says what it did not take as written',
   assert.equal(h.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE 'Halo%' OR title = 'Hades'").get().n, 0);
 });
 
-test('ENGINE-8: a total set through the API on a copy Steam syncs is refused, so later real play is never swallowed', async () => {
+test('ENGINE-8: a total set through the API on a copy Steam syncs is undoable, and the real play Steam reports next is counted', async () => {
   const h = await fresh('2025-03-01T17:00:00Z');
-  // a Steam copy as a sync leaves it (no network here: the rows a sync writes)
+  // a Steam account's readings (no network here: what a sync reads, handed to the engine)
   const acc = h.db.prepare("INSERT INTO accounts(platform, name, created_at) VALUES ('steam', 'Steam', ?) RETURNING id").get(Date.now()).id;
-  const gid = (await h.post('/games', { title: 'Portal 2', merge: false })).id;
-  const e = h.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_synced_at) VALUES (?, ?, 'steam', '620', 'Portal 2', 600, 600, ?, ?) RETURNING id").get(acc, gid, Date.now(), Date.now()).id;
-  h.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, created_at) VALUES (?, 'sync', 'baseline', 600, ?)").run(e, Date.now());
-  const r = await h.call('POST', `/entries/${e}/playtime`, { playtime_minutes: 900 });
-  assert.equal(r.status, 409, JSON.stringify(r.body));
-  assert.match(r.body.error, /Steam reports Portal 2's time itself, so its total can't be set here/);
-  assert.equal(h.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(e).m, 600, 'unchanged');
+  const sync = h.inst.app.sync;
+  const steam = async (iso, m) => { clock.set(T(iso)); await sync.report(acc, [{ extId: '620', title: 'Portal 2', playtimeMin: m, lastPlayedAt: T(iso) - 600000 }]); };
+  await steam('2025-03-01T17:00:00Z', 600); // the first sync: history
+  const e = h.db.prepare('SELECT id FROM entries WHERE account_id = ?').get(acc).id;
+  const total = () => h.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(e).m;
+  const sum = () => h.db.prepare('SELECT SUM(minutes) m FROM sessions WHERE entry_id = ?').get(e).m;
+  assert.equal(sum(), 600);
+  // the preview changes nothing
+  const dry = await h.post(`/entries/${e}/playtime?dry_run=true`, { playtime_minutes: 900 });
+  assert.equal(dry.dry_run, true);
+  assert.equal(total(), 600);
+  // the push is a fix: it shows in Recent fixes and is undone there
+  clock.set(T('2025-03-01T18:00:00Z'));
+  const r = await h.post(`/entries/${e}/playtime`, { playtime_minutes: 900 });
+  assert.equal(r.change?.kind, 'api_total', JSON.stringify(r));
+  assert.match(r.change.label, /Set Portal 2's total to 15 h through the API/);
+  assert.equal(total(), 900);
+  await h.post(`/changes/${r.change.id}/undo`);
+  assert.equal(total(), 600, 'undone');
+  assert.equal(sum(), 600);
+  // pushed again, then Steam reports 720 and 920: Steam's readings are the truth, its play is counted
+  await h.post(`/entries/${e}/playtime`, { playtime_minutes: 900 });
+  await steam('2025-03-02T18:00:00Z', 720);
+  assert.equal(total(), 720, 'the push is taken back by the lower reading');
+  await steam('2025-03-03T18:00:00Z', 920);
+  assert.equal(total(), 920);
+  assert.equal(sum(), 920, 'sessions add up to the total');
+  const play = h.db.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play'").get(e).m;
+  assert.equal(play, 120 + 200, 'the play Steam reported after the push is counted');
+  // a push the platform then confirms stays (counted once)
+  await h.post(`/entries/${e}/playtime`, { playtime_minutes: 980 });
+  await steam('2025-03-04T18:00:00Z', 980);
+  assert.equal(total(), 980);
+  assert.equal(sum(), 980);
+  assert.equal(JSON.parse(h.db.prepare('SELECT hist FROM entries WHERE id = ?').get(e).hist || '{}').api_push, undefined, 'the marker is gone');
   // a push account reports this way, as before
   const push = await h.post('/accounts', { platform: 'custom', name: 'Deck', config: {} });
   await h.post(`/accounts/${push.id}/report`, { games: [{ id: 'b', title: 'Balatro', playtime_minutes: 500 }] });
