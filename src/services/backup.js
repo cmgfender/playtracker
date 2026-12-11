@@ -16,6 +16,10 @@ const KEEP_BEFORE_IMPORT = 3;
 const SCHEDULED = /^vestigo-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 const BEFORE_UPGRADE = /^vestigo-before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 const BEFORE_IMPORT = /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
+// the copies the iPhone app sets aside when two devices changed the iCloud library (vestigo-ios
+// CloudSync): the one this iPhone had before iCloud's replaced it, and iCloud's before this iPhone's
+// replaced it. The app makes and prunes them; listed here so they can be seen and downloaded.
+const ICLOUD = /^vestigo-(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 // the temporary name of a copy being written (see snapshot); one left behind was interrupted
 const PARTIAL = /^vestigo-(?:before-v\d+-|before-import-)?\d{4}-\d{2}-\d{2}-\d{6}\.db\.partial$/;
 const STALE_PARTIAL = HOUR; // no copy is still being written this long after its file last grew
@@ -85,21 +89,21 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
   return (await fs.promises.stat(dest)).size;
 }
 
-/** The backups in `dir`, newest first: { name, kind: 'scheduled' | 'before-upgrade' | 'before-import', at, bytes }. */
+/** The backups in `dir`, newest first: { name, kind: 'scheduled' | 'before-upgrade' | 'before-import' | 'icloud', at, bytes }. */
 export function listBackups(dir) {
   if (!dir) return [];
   let names;
   try { names = fs.readdirSync(dir); } catch { return []; }
   const out = [];
   for (const name of names) {
-    const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_IMPORT.test(name) ? 'before-import' : null;
+    const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_IMPORT.test(name) ? 'before-import' : ICLOUD.test(name) ? 'icloud' : null;
     if (!kind) continue;
     try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size }); } catch { /* removed meanwhile */ }
   }
   return out.sort((a, b) => b.at - a.at || b.name.localeCompare(a.name));
 }
 
-export const isBackupName = (name) => SCHEDULED.test(name) || BEFORE_UPGRADE.test(name) || BEFORE_IMPORT.test(name);
+export const isBackupName = (name) => SCHEDULED.test(name) || BEFORE_UPGRADE.test(name) || BEFORE_IMPORT.test(name) || ICLOUD.test(name);
 
 /** Remove the oldest backups of `kind` beyond `keep`. Returns the names removed. */
 function prune(dir, kind, keep) {
