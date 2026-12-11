@@ -1345,6 +1345,7 @@ const ACTIONS = () => [
   { label: 'Add play', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
   { label: 'Add a game', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
   { label: 'What should I play?', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
+  { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
   { label: 'Sync all', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
   { label: 'Connect an account', icon: 'plus', run: () => navigate('/accounts?add=1') },

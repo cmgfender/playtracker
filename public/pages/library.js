@@ -1,8 +1,9 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, modal, navigate, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, toast, modal, navigate, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
+import { statusSuggestSheet } from './fix.js';
 
 // =====================================================================
 // Library
@@ -198,7 +199,7 @@ export async function library(view, stale) {
         || '<p class="small muted">No genres yet: IGDB is still matching your games.</p>';
     }
     if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
-      <button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>`;
+      <div class="row wrap" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
     return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>`;
   };
   const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
@@ -244,6 +245,13 @@ export async function library(view, stale) {
   };
   const bindMenu = (root, kind) => {
     root.querySelector('[data-status-guide]')?.addEventListener('click', statusGuide);
+    root.querySelector('[data-status-suggest]')?.addEventListener('click', async () => {
+      closeMenu();
+      try {
+        const r = await api('/statuses/suggestions');
+        if (r.total) statusSuggestSheet(r); else toast('Nothing to suggest: no game with no status was played lately, finished or never played.');
+      } catch (e) { fail(e); }
+    });
     root.addEventListener('change', (e) => {
       const i = e.target;
       if (!i.matches('input')) return;

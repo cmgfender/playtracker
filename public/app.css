@@ -2123,3 +2123,9 @@ html.in-app .set-back { display: none; }
 .dash-year .ic-inline:last-child { margin: 0 0 0 2px; }
 .note-on { color: var(--accent-ink); }
 .page-h .tc-about { margin-top: 6px; max-width: 60ch; }
+/* suggested statuses: a group per status, each game a checkbox row */
+.ss-group { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+.ss-group legend { padding: 0; margin-bottom: 2px; }
+.ss-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.ss-list input[type=checkbox], .ss-group legend input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.ss-list .fx-li label { min-height: 44px; cursor: pointer; }

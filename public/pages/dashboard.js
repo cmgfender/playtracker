@@ -6,7 +6,7 @@ import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } fr
 import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal } from './accounts.js';
-import { stillPlayingSheet, whichDaysSheet } from './fix.js';
+import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet } from './fix.js';
 
 // =====================================================================
 // Dashboard
@@ -172,6 +172,7 @@ export async function dashboard(view, stale) {
     api('/still-playing').catch(() => null),
     api('/which-days').catch(() => null),
     api('/same-play').catch(() => null),
+    api('/statuses/suggestions').catch(() => null),
   ]);
   const slow = () => ({
     recap: on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
@@ -213,7 +214,7 @@ export async function dashboard(view, stale) {
 
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
-  const [heat, upNext, dupes, hist, brief, still, gaps, same] = await (early || fast());
+  const [heat, upNext, dupes, hist, brief, still, gaps, same, sugg] = await (early || fast());
   if (stale()) return;
   const asked = { slow: slow() };
   // a slow section that answers within a moment is drawn with the page (no card popping in when
@@ -234,6 +235,7 @@ export async function dashboard(view, stale) {
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
     gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread evenly until you say`],
+    sugg?.total && ['#status-suggest', 'library', sugg.total === 1 ? `Is ${esc(sugg.items[0].title)} ${{ completed: 'completed', playing: 'one you are playing', backlog: 'in your backlog' }[sugg.items[0].status]}?` : `${sugg.total} games could use a status`, suggestLine(sugg.counts)],
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);
@@ -313,6 +315,7 @@ export async function dashboard(view, stale) {
     });
   }
   view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
+  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', () => statusSuggestSheet(sugg));
   view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => addPlaySheet());
@@ -474,6 +477,11 @@ function reviewLink() {
   if (year > (state.latestYear || year)) return '';
   try { if (localStorage.getItem(`vestigo-wr-seen-${year}`)) return ''; } catch { /* private mode */ }
   return `<a class="dash-year" href="/wrapped/${year}" data-link>${icon('trail', 'ic-inline')}Your ${year} in review is ready${icon('chevR', 'ic-inline')}</a>`;
+}
+/** What the suggested statuses are, as the quick fix's second line: "3 finished, 5 playing, 12 waiting". */
+function suggestLine(n) {
+  const parts = [n.completed && `${n.completed} at 100%`, n.playing && `${n.playing} you are playing`, n.backlog && `${n.backlog} never played`].filter(Boolean);
+  return `${parts.join(', ')}: your platforms already say so`;
 }
 /** The brief's parts (GET /summary/brief) as markup: figures bold, games linked. */
 function briefText(parts) {
