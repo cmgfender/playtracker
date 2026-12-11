@@ -7,6 +7,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { consoleEnds, generationEnds } from '../src/services/legends/members.js';
 import { copyConsoles, gameConsoles, playConsole, playGeneration, playPlace } from '../src/services/legends/consoles.js';
+import { lifeEras } from '../src/services/legends/eras.js';
 import { GENERATIONS } from '../src/data/legends/generations.js';
 import { PLAYED_ON } from '../src/services/playedon.js';
 import { readFileSync } from 'node:fs';
@@ -208,5 +209,35 @@ describe('handhelds, the Switch, and old games on new consoles', () => {
     const l = await h.get('/legends');
     const inGens = l.generations.reduce((a, g) => a + g.minutes, 0);
     assert.equal(inGens, l.career.minutes, 'every hour on a console is in a generation');
+    assert.equal(l.off_console, null, 'nothing played on a computer');
+  });
+
+  test('a generation says what came next: the first game on later consoles', async () => {
+    const g = await h.get('/legends/generation/gen8');
+    const next = g.chapters.find((c) => c.id === 'next');
+    assert.equal(next.parts.map((p) => (typeof p === 'string' ? p : p.t ?? p.b ?? `<${p.d}>`)).join(''), "The next consoles came into your life in <2020-12-01>: Astro's Playroom on the PlayStation 5.");
+    assert.ok(!(await h.get('/legends/generation/gen9')).chapters.some((c) => c.id === 'next'), 'the current one has no next');
+  });
+});
+
+describe('eras the hours mark by themselves', () => {
+  const life = (fill, today = '2022-01-15') => {
+    const m = new Map();
+    for (let y = 2017; y <= 2021; y++) for (let mo = 1; mo <= 12; mo++) m.set(`${y}-${String(mo).padStart(2, '0')}`, { total: fill(y, mo) * 60 });
+    return lifeEras(m, today);
+  };
+  test('a busy spring, and quiet months you came back from', () => {
+    const out = life((y, mo) => (y === 2018 && mo >= 3 && mo <= 11 ? 1 : y === 2020 && mo >= 3 && mo <= 5 ? 90 : 30));
+    assert.deepEqual(out.map((e) => [e.key, e.name, e.from, e.to]), [
+      ['surge:all:2020', 'The busy spring of 2020', '2020-03-01', '2020-05-31'],
+      ['quiet:all:2018', 'The quiet months of 2018', '2018-03-01', '2018-11-30'],
+    ]);
+    assert.equal(out[0].why, '3 times your usual month: 90 hours a month against 30 hours');
+    assert.match(out[1].why, /^Only 9 hours in 9 months, against 30 hours in a usual month\. You came back in December 2018$/);
+  });
+  test('not a busy pair of months, nor the quiet you are still in, nor a record too short or too light to have a usual', () => {
+    assert.deepEqual(life((y, mo) => (y === 2020 && mo <= 2 ? 90 : 30)), []);
+    assert.deepEqual(life((y) => (y === 2021 ? 0 : 30)), []);
+    assert.deepEqual(life(() => 2), []);
   });
 });

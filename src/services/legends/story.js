@@ -245,7 +245,11 @@ export function tell(L) {
       eraStats && L.series.eras.length > 1 ? [' The era you know best: ', B(era.name), ` (${hrs(eraStats.minutes)}).`] : '',
       L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : ' There is nothing in it left for you to start.');
   }
-  // (a generation holds only play in its own years: nothing came after)
+  // (a generation holds only play in its own years: nothing came after - but your play went somewhere)
+  if (L.kind === 'generation' && L.next) {
+    const firstHere = plays.map((p) => p.first).filter(Boolean).sort()[0];
+    if (!firstHere || L.next.day > firstHere) chapter('next', 'What came next', 'The next consoles came into your life in ', { d: L.next.day, p: 'month' }, ': ', G(L.next.game), ' on the ', B(L.next.name), '.');
+  }
   if (L.kind === 'trend' && L.trend.to) {
     // how much of it you played in its day, and how much after
     const endYear = L.trend.to;

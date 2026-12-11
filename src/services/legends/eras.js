@@ -100,7 +100,7 @@ const PLATFORM_SHARE = 0.7;
 export const dismissedEras = (settings) => { const v = settings.get(DISMISSED); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; };
 export function dismissEra(settings, key) {
   const k = String(key || '').slice(0, 80);
-  if (!/^(?:game|platform|generation):[\w-]+:\d{4}$/.test(k)) throw new HttpError(400, 'No such suggestion');
+  if (!/^(?:game|platform|generation|surge|quiet):[\w-]+:\d{4}$/.test(k)) throw new HttpError(400, 'No such suggestion');
   settings.set({ [DISMISSED]: [...new Set([...dismissedEras(settings), k])].slice(-200) });
   return { ok: true };
 }
@@ -215,6 +215,9 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
         why: `Nearly all you played from ${monthName(first)} to ${going ? 'today' : monthName(last)} was ${kind === 'platform' ? 'there' : `on ${and(names)}`}` });
     }
   }
+  // stretches of life the hours themselves mark: months far busier than your usual, and long quiet ones
+  const life = lifeEras(months, today);
+  out.push(...life);
   // not what an era of yours already covers (most of the suggestion inside it), nor what was set aside
   const eras = listEras(settings);
   const gone = new Set(dismissedEras(settings));
@@ -224,5 +227,68 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
     const both = days(s.from > e.from ? s.from : e.from, sTo < eTo ? sTo : eTo);
     return both >= days(s.from, sTo) * 0.6 && both >= days(e.from, eTo) * 0.6;
   });
-  return out.filter((s) => !gone.has(s.key) && !covered(s)).sort((a, b) => b.minutes - a.minutes).slice(0, limit);
+  const keep = out.filter((s) => !gone.has(s.key) && !covered(s)).sort((a, b) => b.minutes - a.minutes);
+  // (a quiet stretch has few hours by its nature: it is not crowded out by them)
+  const top = keep.slice(0, limit);
+  const quiet = keep.find((s) => s.key.startsWith('quiet:'));
+  if (quiet && !top.includes(quiet) && top.length >= limit) top[limit - 1] = quiet;
+  return top;
+}
+
+/** A stretch this many times busier than your usual month, this many months running. */
+const SURGE = 2;
+const SURGE_MONTHS = 3;
+/** A stretch with under this share of your usual month, this many months running, with play before and after. */
+const QUIET = 0.25;
+const QUIET_MONTHS = 6;
+const SEASONS = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
+
+/**
+ * Eras the hours mark by themselves: "The busy spring of 2020" (months at SURGE times your usual
+ * month, the median of every month from your first to your last) and "The quiet months of 2019"
+ * (months with hardly any play, between play). Each { key, name, from, to, minutes, why }.
+ */
+export function lifeEras(months, today) {
+  const keys = [...months.keys()].filter((k) => k <= today.slice(0, 7)).sort();
+  if (keys.length < 2) return [];
+  const span = [];
+  for (let n = ym(keys[0]); n <= ym(keys.at(-1)); n++) span.push({ k: ymKey(n), m: months.get(ymKey(n))?.total || 0 });
+  if (span.length < 12) return [];
+  const sorted = span.map((x) => x.m).sort((a, b) => a - b);
+  const usual = sorted[Math.floor(sorted.length / 2)];
+  if (!(usual >= 5 * 60)) return [];
+  const h = (m) => `${Math.round(m / 60)} hours`;
+  const nowYm = ym(today.slice(0, 7));
+  const out = [];
+  const runs = (test) => {
+    const rs = []; let r = null;
+    span.forEach((x, i) => { if (test(x)) { if (!r) r = { a: i, b: i }; else r.b = i; } else if (r) { rs.push(r); r = null; } });
+    if (r) rs.push(r);
+    return rs;
+  };
+  const when = (a, b) => {
+    const [ya, ma] = span[a].k.split('-').map(Number); const [yb, mb] = span[b].k.split('-').map(Number);
+    const n = b - a + 1;
+    if (n <= 4 && SEASONS[ma - 1] === SEASONS[mb - 1]) return `${SEASONS[ma - 1]} of ${ma === 12 ? ya + 1 : ya}`;
+    if (n >= 12) return ya === yb ? `year, ${ya}` : `years, ${ya} to ${yb}`;
+    return ya === yb ? `months of ${ya}` : `months of ${ya} and ${yb}`;
+  };
+  for (const r of runs((x) => x.m >= usual * SURGE)) {
+    const n = r.b - r.a + 1;
+    if (n < SURGE_MONTHS) continue;
+    const minutes = span.slice(r.a, r.b + 1).reduce((t, x) => t + x.m, 0);
+    const going = ym(span[r.b].k) >= nowYm - 1;
+    out.push({ key: `surge:all:${span[r.a].k.slice(0, 4)}`, name: `The busy ${when(r.a, r.b)}`, from: `${span[r.a].k}-01`, to: going ? null : lastDay(span[r.b].k), minutes: Math.round(minutes),
+      why: `${(minutes / n / usual).toFixed(1).replace(/\.0$/, '')} times your usual month: ${h(minutes / n)} a month against ${h(usual)}` });
+  }
+  for (const r of runs((x) => x.m < usual * QUIET)) {
+    const n = r.b - r.a + 1;
+    // (not the months still going: a quiet spell is one you came back from)
+    if (n < QUIET_MONTHS || r.a === 0 || r.b === span.length - 1) continue;
+    const minutes = span.slice(r.a, r.b + 1).reduce((t, x) => t + x.m, 0);
+    const back = span[r.b + 1].k;
+    out.push({ key: `quiet:all:${span[r.a].k.slice(0, 4)}`, name: `The quiet ${when(r.a, r.b)}`, from: `${span[r.a].k}-01`, to: lastDay(span[r.b].k), minutes: Math.round(minutes),
+      why: `${minutes >= 60 ? `Only ${h(minutes)}` : 'Hardly any play'} in ${n} months, against ${h(usual)} in a usual month. You came back in ${new Date(Number(back.slice(0, 4)), Number(back.slice(5, 7)) - 1, 15).toLocaleString('en-US', { month: 'long', year: 'numeric' })}` });
+  }
+  return out;
 }

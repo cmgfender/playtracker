@@ -59,6 +59,19 @@ function standings(db, now) {
   });
 }
 
+/** Dated play on no console (Steam, a PC, a phone): { minutes, share (% of the career), from, to (years), places: [{ id, name, minutes }] } | null. */
+function offConsole(places, total) {
+  const by = new Map(); let minutes = 0; let from = null; let to = null;
+  for (const [ym, x] of places || []) for (const [p, mm] of x) {
+    if (isConsole(p) || !(mm > 0)) continue;
+    by.set(p, (by.get(p) || 0) + mm); minutes += mm;
+    const y = Number(ym.slice(0, 4)); if (from == null || y < from) from = y; if (to == null || y > to) to = y;
+  }
+  if (!(minutes >= 60)) return null;
+  return { minutes: Math.round(minutes), share: total > 0 ? round1((minutes / total) * 100) : null, from, to,
+    places: [...by].sort((a, b) => b[1] - a[1]).map(([id, mm]) => ({ id, name: placeName(id), minutes: Math.round(mm) })) };
+}
+
 /**
  * The Legends page: your eras, then the legends found in your library, the most played first.
  * { career, eras: [...], suggested: [...] (eras found in your play, to adopt), series: [...] (the top 8; `series_total` in all), makers, generations (oldest first), trends, genres, platforms }
@@ -90,6 +103,8 @@ export function legends(db, settings, { now = Date.now() } = {}) {
       series_total: fr.total,
       makers: [...m.sets.maker].map(([id, ids]) => card('maker', id, MAKER_BY_ID.get(id)?.name || m.studios.get(id), playsOf(m, ids))).filter((c) => c.played > 0).sort(byMinutes).slice(0, 24),
       generations: GENS.filter((g) => m.sets.generation.has(g.id)).map((g) => card('generation', g.id, g.name, playsOf(m, m.sets.generation.get(g.id)), { tagline: g.short, from_day: g.fromDay, to_day: g.toDay })),
+      // play on a computer (or a phone): alongside every generation, in none of them
+      off_console: offConsole(m.places, minutesOf(all)),
       trends: TREND_LIST.filter((t) => (m.sets.trend.get(t.id) || []).length >= TREND_MIN_GAMES).map((t) => card('trend', t.id, t.name, playsOf(m, m.sets.trend.get(t.id)), { tagline: t.tagline, peak: { from: t.from, to: t.to } }))
         .filter((c) => c.played > 0).sort(byMinutes),
       genres: GENRE_LIST.filter((g) => (m.sets.genre.get(g.id) || []).length >= GENRE_MIN_GAMES).map((g) => card('genre', g.id, g.name, playsOf(m, m.sets.genre.get(g.id)), { tagline: g.tagline }))
@@ -129,6 +144,15 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
       for (const uid of m.sets.generation.get(id) || []) for (const [k, v] of m.genUnits.get(uid)?.consoles || []) cons.set(k, (cons.get(k) || 0) + v);
       Object.assign(L, { name: g.name, tagline: g.note, gen: { ...g, yourTo }, plays: playsOf(m, m.sets.generation.get(id)),
         consoles: [...cons].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => PLAYED_ON[k] || k) });
+      // where your play went next: the first game on a later generation's consoles
+      if (g.toDay) {
+        let next = null;
+        for (const later of GENS.filter((x) => x.index > g.index)) for (const uid of m.sets.generation.get(later.id) || []) {
+          const u = m.genUnits.get(uid); const d = u?.years?.[0]?.first;
+          if (d && (!next || d < next.day)) next = { day: d, console: [...(u.consoles || [])].sort((a, b) => b[1] - a[1])[0]?.[0], game: { id: u.id, title: u.title } };
+        }
+        if (next) L.next = { name: PLAYED_ON[next.console] || 'next consoles', day: next.day, game: next.game };
+      }
       own = { generation: { short: g.short, from_day: g.fromDay, to_day: g.toDay, your_to_day: yourTo } };
     } else if (kind === 'trend') {
       const t = TREND_BY_ID.get(id);
