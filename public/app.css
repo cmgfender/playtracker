@@ -382,6 +382,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 /* long lists: rows off screen skip layout and paint; the inline padding keeps focus rings inside the row's paint box */
 .list > .item { content-visibility: auto; contain-intrinsic-block-size: auto 48px; padding-inline: 4px; margin-inline: -4px; }
 .sess .when-c { display: none; }
+.sess .sub .badge .sm { display: none; text-transform: none; }
+@media (max-width: 600px) { .sess .sub .badge .sm { display: inline; } }
 @media (max-width: 600px) {
   /* one line under the title: dot, compact time, source badge; at most 64px a row */
   .list > .sess { padding-block: 6px; }
@@ -397,6 +399,13 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .sess .sub .when-c { display: inline; flex: none; }
   .sess .sub .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; }
   .sess .sub .badge.good { flex: none; }
+  /* short badges, so the row's one line holds them: exact is its green dot alone (its title says it), the console
+     its model ("X|S": the row's dot already says Xbox); one that still can't fit ends in "…" inside the row */
+  .sess .sub .badge .lg { display: none; }
+  .sess .sub .badge.good { background: none; border: 0; padding: 0 2px; }
+  /* and on the narrowest phones an exact row that still can't hold them takes a second line, rather than cut one off */
+  .list > .sess .sub:has(.badge.good) { flex-wrap: wrap; row-gap: 2px; }
+  .list > .sess .sub:has(.badge.good) .badge { flex: none; }
   /* a game's sessions have no title line: the day and time get line 1 whole, the badges wrap under it */
   .list.dated > .sess .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
   .list.dated > .sess .sub .badge { flex: none; }
