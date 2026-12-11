@@ -13,7 +13,7 @@
 // session lengths or day totals. Excluded entries never count.
 
 import { HttpError, fmtMinutes } from '../util.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays } from './stats.js';
+import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -362,7 +362,7 @@ export function platformSeries(db, { range = '30d', group, by = 'platform', game
 // 4. timeline: top games per bucket (swimlanes) + the most played game per month (eras)
 // =====================================================================================
 export function timeline(db, { range = '365d', group, limit = 10, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return memo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}`, () => {
+  return keptMemo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, platform, estimates });
     const g = ['day', 'week', 'month', 'year'].includes(group) ? group : (p.span <= 200 ? 'week' : 'month');
     const keys = emptySeries(p.from, p.to, g, weekStartsOn);
@@ -796,7 +796,7 @@ const nice = (day) => new Date(parseDay(day)).toLocaleDateString('en-US', { mont
  * on Home, which read only these, do not pay for the most played game of every year.
  */
 function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now }) {
-  return memo(db, `record-days:${range}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
+  return keptMemo(db, `record-days:${range}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, gameId, platform, estimates });
     // tracked minutes per local day (all history, memoized for streaks), cut to the range
     // (no filter is asked as stats.js asks it, so the pages share one cached answer)
@@ -834,7 +834,7 @@ export function recordBasics(db, { range = 'all', gameId = null, platform = null
 }
 
 export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return memo(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
+  return keptMemo(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const days = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
     const { p, all, inRange, weekday, nights, hours, streak } = days;
 

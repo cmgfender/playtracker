@@ -14,6 +14,10 @@ import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
 import { SyncService } from './services/sync.js';
 import { Prepare } from './services/prepare.js';
+import { Answers, trackLibraryState } from './services/answers.js';
+import { keepAnswers } from './services/stats.js';
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { Auth, parseCookies } from './auth.js';
@@ -35,6 +39,33 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 // the commit the image was built from (CI sets it), so diagnostics say exactly which build runs
 const REVISION = /^[0-9a-f]{7,40}$/i.test(env('REVISION', '')) ? env('REVISION').slice(0, 7) : null;
+
+/**
+ * What names this build's code, for answers kept between launches (services/answers.js): the iOS
+ * engine's bundle is stamped with it when built (engine/build.mjs); under Node, a hash of src/.
+ * null: unknown, and nothing is kept.
+ */
+let codeName;
+function codeId() {
+  if (codeName !== undefined) return codeName;
+  // eslint-disable-next-line no-undef
+  if (typeof __VESTIGO_CODE__ === 'string' && __VESTIGO_CODE__) return (codeName = __VESTIGO_CODE__);
+  try {
+    const h = crypto.createHash('sha256');
+    const walk = (dir) => {
+      for (const f of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        const p = path.join(dir, f.name);
+        if (f.isDirectory()) walk(p);
+        else if (f.name.endsWith('.js')) h.update(`${path.relative(__dirname, p)}\0`).update(fs.readFileSync(p)).update('\0');
+      }
+    };
+    walk(__dirname);
+    codeName = `node-${h.digest('hex').slice(0, 16)}`;
+  } catch {
+    codeName = null;
+  }
+  return codeName;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -173,13 +204,20 @@ export function hostAllowed(header, { allowed = env('ALLOWED_HOSTS', ''), cors =
  * dbFile: undefined = from the environment and the data folder (resolveDbFile).
  * password: undefined = VESTIGO_PASSWORD / PLAYTRACKER_PASSWORD; passwordEnv names the variable a given one stands for.
  */
-export function createApp({ dbFile, password, passwordEnv, log: rawLog, scheduler = true, runtime = 'server', platforms = null, dev = process.env.NODE_ENV === 'development' } = {}) {
+export function createApp({ dbFile, password, passwordEnv, log: rawLog, scheduler = true, runtime = 'server', platforms = null, answersFile = null, dev = process.env.NODE_ENV === 'development' } = {}) {
   const log = rawLog ? asLogger(rawLog) : createLogger();
   if (password === undefined) { password = env('PASSWORD'); passwordEnv ??= envSource('PASSWORD'); }
   dbFile ??= resolveDbFile({ log: log.scoped('db') });
   backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'));
   const db = openDb(dbFile);
   log.attachDb(db);
+  // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
+  let answers = null;
+  if (answersFile && dbFile !== ':memory:' && trackLibraryState(db)) {
+    // (on the iPhone, a connection whose writes are not the library's: they never mark it for iCloud)
+    answers = new Answers({ db, file: answersFile, code: codeId(), open: (f) => new DatabaseSync(f, runtime === 'ios' ? { uncounted: true } : {}) });
+    if (answers.ok) keepAnswers(db, answers); else answers = null;
+  }
   const settings = new Settings(db);
   const sync = new SyncService({ db, settings, log });
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
@@ -383,6 +421,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       yamtrack.stop();
       server.close();
       log.detachDb();
+      if (answers) { keepAnswers(db, null); answers.close(); }
       try { db.close(); } catch { /* already closed */ }
     },
   };

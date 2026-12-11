@@ -14,7 +14,7 @@ import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
-import { memo, dayKey } from './stats.js';
+import { dayKey, keptMemo } from './stats.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
 const IGDB = (size, id) => `https://images.igdb.com/igdb/image/upload/${size}/${id}.jpg`;
@@ -71,7 +71,7 @@ export function gameArt(db, ids) {
  * after a write), like the trophy case and the records it reads.
  */
 export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) {
-  return memo(db, `showcase-extras:${dayKey(now)}:${weekStartsOn}`, () => {
+  return keptMemo(db, `showcase-extras:${dayKey(now)}:${weekStartsOn}`, () => {
     const tc = trophyCase(db, { now });
     const rec = recordBasics(db, { range: 'all', estimates: 'exclude', weekStartsOn, now });
     const fr = franchiseList(db, { now, limit: 3 }).items.filter((f) => f.minutes > 0).map((f) => ({
@@ -121,7 +121,7 @@ const SEASONS = [{ name: 'Winter', months: [12, 1, 2] }, { name: 'Spring', month
  */
 export function lookback(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
-  return memo(db, `showcase-lookback:${today}`, () => {
+  return keptMemo(db, `showcase-lookback:${today}`, () => {
     const y0 = Number(today.slice(0, 4));
     const m0 = Number(today.slice(5, 7));
     const season = SEASONS.find((s) => s.months.includes(m0));

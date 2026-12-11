@@ -16,7 +16,7 @@
 // is a milestone only at a hundred hours and up. What counts as notable is measured against the
 // career: of each kind, the three highest rungs this player has reached (and every career first).
 
-import { memo, dayKey, parseDay, streakDays } from './stats.js';
+import { dayKey, parseDay, streakDays, keptMemo } from './stats.js';
 import { franchiseIndex } from './franchises.js';
 
 // a time before 1971 is a placeholder (Steam reports 1 Jan 1970 + a day for games last played before it kept dates)
@@ -177,7 +177,7 @@ const later = (a, b) => (a == null ? b : b == null ? a : a > b ? a : b);
 export function milestones(db, { now = Date.now(), limit = 60, all = false, category = null } = {}) {
   const today = dayKey(now);
   // worked out once (until the next write or day): the highlights, a category and a limit are views of it
-  const m = memo(db, `milestones2:${today}`, () => career(db, now, today));
+  const m = keptMemo(db, `milestones2:${today}`, () => career(db, now, today));
   const inCat = (x) => !category || x.category === category;
   const shown = (all ? m.reached : m.reached.filter((r) => r.notable)).filter(inCat);
   const { reached, coming, ...rest } = m;
