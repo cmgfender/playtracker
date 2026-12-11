@@ -163,11 +163,19 @@ export function rateHeaders(headers, now = Date.now()) {
   return { limit, remaining, resetAt };
 }
 
-/** Simple spacing limiter: at most one call every `ms` per key. */
+/**
+ * Simple spacing limiter: at most one call every `ms` per key. A wall clock that steps back (NTP, a
+ * resumed VM, a phone's time set by hand) moves the queue back with it, so a step never turns into
+ * a wait as long as the step. (Date.now, not performance.now: tests drive the spacing with a fake
+ * clock, and JavaScriptCore on the phone has no performance object.)
+ */
 export function spacer(ms) {
   let next = 0;
+  let last = -Infinity;
   return async () => {
     const now = Date.now();
+    if (now < last) next -= last - now;
+    last = now;
     const wait = Math.max(0, next - now);
     next = Math.max(now, next) + ms;
     if (wait) await sleep(wait);
