@@ -1506,6 +1506,8 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .fixes { padding: 0; }
 .fixes > summary { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; min-height: 48px; }
 .fixes > summary::-webkit-details-marker { display: none; }
+.fixes > summary .fx-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fixes[open] > summary .fx-sub { visibility: hidden; }
 .fixes .fx-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--warn); }
 .fixes.bad .fx-dot { background: var(--bad); }
 .fixes .fx-chev { color: var(--dim); transition: transform .15s; }
@@ -1909,6 +1911,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .add-game .add-found { margin: 4px 0 0; }
 .add-alt { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .add-alt .link { min-height: 32px; }
+@media (max-width: 480px) { .add-alt { flex-direction: column; align-items: flex-start; gap: 2px; } .add-alt > .dim { display: none; } }
 
 /* ---------- Trophy case: the cabinet, its shelves and the four metals ---------- */
 :root {
@@ -2025,7 +2028,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 /* Settings: links to its sections; Security first while there is no password */
 #view .card[id] { scroll-margin-top: calc(var(--top-h, 0px) + 16px); }
 .sh-tbl:not(.all) tr.sh-q { display: none; }
-html.no-data .nav-sec[data-sec="tidy-up"] { display: none; }
+html.no-data .nav-sec[data-sec="tidy-up"], html.no-data .more-sec[data-sec="tidy-up"] { display: none; }
 /* Stats: the three cards under the chart share one height; the platforms column's last card takes the rest */
 .st-trio { align-items: stretch; }
 .st-trio > .stack { display: flex; flex-direction: column; }

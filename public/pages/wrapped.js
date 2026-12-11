@@ -47,7 +47,15 @@ export async function wrapped(view, year, stale) {
       </div>
     </div>`;
   if (!w.total_minutes) {
-    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No tracks in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Hours before Vestigo" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Date old games</a>`)}</div></div>`;
+    // a library with nothing in it yet: the way in is connecting an account, not dating old play
+    const none = !(await api('/games/names').then((r) => r.items.length).catch(() => 1));
+    if (stale()) return;
+    if (none) {
+      view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, 'Connect Steam, Xbox, PlayStation or Nintendo and your year fills in, with every hour you’ve already played.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`)}</div></div>`;
+      bindWrapped();
+      return;
+    }
+    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Hours before Vestigo" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Date old games</a>`)}</div></div>`;
     bindWrapped();
     return;
   }

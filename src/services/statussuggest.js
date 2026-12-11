@@ -3,7 +3,8 @@
 // nothing is stored until you do (and then as one fix, undoable from Recent fixes).
 //
 //   completed  every achievement unlocked on a platform (a Platinum, 100%)
-//   playing    played in the last PLAYING_DAYS days
+//   playing    played in the last PLAYING_DAYS days (tracked or logged play, or the platform's
+//              last-played date: estimated and assumed history never makes a game Playing)
 //   backlog    owned on a platform and never played
 //
 // Only games with no status, not hidden, with at least one counted copy from a platform, are
@@ -15,6 +16,7 @@ export const PLAYING_DAYS = 21;
 /** The key that keeps a suggestion you turned down from being made again. */
 export const suggestKey = (gameId, status) => `suggest:${gameId}:${status}`;
 const DAY = 86_400_000;
+const startOfDay = (t) => { const d = new Date(t); d.setHours(12, 0, 0, 0); return d.getTime(); };
 
 /**
  * Suggestions for the games with no status. Returns { items: [{ game_id, title, cover_url, status,
@@ -26,7 +28,7 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
       SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min ELSE 0 END) minutes,
       MAX(CASE WHEN e.excluded = 0 THEN e.last_played_at END) entry_last,
       (SELECT MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) FROM sessions s JOIN entries e2 ON e2.id = s.entry_id
-        WHERE e2.game_id = g.id AND e2.excluded = 0) session_last,
+        WHERE e2.game_id = g.id AND e2.excluded = 0 AND s.kind = 'play') session_last,
       SUM(CASE WHEN e.excluded = 0 AND e.account_id IS NOT NULL THEN 1 ELSE 0 END) owned
     FROM games g JOIN entries e ON e.game_id = g.id
     WHERE g.status = 'unset' AND g.hidden = 0
@@ -53,7 +55,8 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
       why = ach.grades?.platinum ? 'Platinum earned' : `Every achievement unlocked (${ach.total})`;
     } else if (last && now - last <= PLAYING_DAYS * DAY && last <= now + DAY) {
       status = 'playing';
-      const days = Math.max(0, Math.floor((now - last) / DAY));
+      // calendar days where the person is (9 PM yesterday is "yesterday", not "today")
+      const days = Math.max(0, Math.round((startOfDay(now) - startOfDay(last)) / DAY));
       why = days === 0 ? 'Played today' : days === 1 ? 'Played yesterday' : `Played ${days} days ago`;
     } else if (r.owned > 0 && minutes === 0 && !last) {
       status = 'backlog';

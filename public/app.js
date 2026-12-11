@@ -612,13 +612,13 @@ const NAV = [
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
   { path: '/system', label: 'System', icon: 'system', group: 'Advanced', badge: 'errors' },
-  { path: '/api', label: 'API', icon: 'code', group: 'Advanced' },
+  { path: '/api', label: 'API', icon: 'code', group: 'Advanced', server: true }, // (no API to call on the iPhone's own engine)
 ];
 export const NAV_GROUPS = ['Track', 'Tidy up', 'Setup', 'Advanced'];
 /** The palette's modifier key as the keyboard shows it. */
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl ';
 /** The navigation entries with their current links (the More page lists them too). */
-export const navItems = () => NAV.map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
+export const navItems = () => NAV.filter((n) => !(n.server && state.runtime === 'ios')).map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
 
 /** Go to `path`; focus moves to the new page's heading (`focus: false` leaves it, e.g. a redirect on launch). */
 export function navigate(path, { replace = false, focus = true, root = false } = {}) {
@@ -1401,8 +1401,8 @@ if (window.vestigoApp) {
 const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => id !== 'ios-app' || window.vestigoApp);
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
-  '/': 'home dashboard brief week', '/library': 'games collection owned', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in',
+  '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
   '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
@@ -1695,6 +1695,9 @@ async function boot({ focus = false } = {}) {
   let started = false;
   try { started = !!sessionStorage.getItem('pt-started'); sessionStorage.setItem('pt-started', '1'); } catch { /* ignore */ }
   if (start && current() === '/' && !started) history.replaceState({}, '', start);
+  // before the first import there is nothing to tidy: the sidebar and More leave that group out
+  // (Today keeps this up to date after a sync; here it is right on whatever page opens first)
+  api('/games?limit=1&hidden=all').then((r) => document.documentElement.classList.toggle('no-data', !r.total)).catch(() => {});
   await route({ focus });
   watchSync({ refresh: true });
   refreshDupeBadge();

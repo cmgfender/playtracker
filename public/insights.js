@@ -57,7 +57,7 @@ export async function insights(view, stale) {
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtHours(lt.total_minutes)}h lifetime · ${fmtHours(lt.tracked_minutes)}h tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
   if (!lt.games) {
-    view.innerHTML = `${head}<div class="card">${emptyState('stats', 'No tracks yet', 'Insights draw on your sessions and library. Connect Steam, Xbox, PlayStation or Nintendo and Vestigo picks up your library — and every hour you’ve already played.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`)}</div>`;
+    view.innerHTML = `${head}<div class="card">${emptyState('stats', 'Nothing played yet', 'Insights draw on your sessions and library. Connect Steam, Xbox, PlayStation or Nintendo and Vestigo picks up your library — and every hour you’ve already played.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`)}</div>`;
     return;
   }
   const yearOpts = [...years.map((y) => [`year:${y}`, String(y)]), ['all', 'All time']];

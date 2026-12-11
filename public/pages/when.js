@@ -337,7 +337,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       ${note ? `<p class="small muted" style="margin:0">${esc(note)}</p>` : ''}
       <div class="field"><label for="ag-title">Title</label><input class="input" id="ag-title" name="title" maxlength="300" required placeholder="Super Mario 64" aria-describedby="ag-hint" value="${esc(preset)}">
         <div id="ag-sugg" class="list ag-sugg" hidden></div>
-        <p class="tiny muted" id="ag-hint" style="margin:6px 0 0">${igdbOn ? 'Type to look it up on IGDB (cover, release date, platforms) and in your library.' : 'Type to find it in your library. With IGDB set up (under Game metadata in Settings) it is looked up as you type, with its cover and release date.'}</p></div>
+        <p class="tiny muted" id="ag-hint" style="margin:6px 0 0">${igdbOn ? 'Type to look it up on IGDB (cover, release date, platforms) and in your library.' : 'Type to find it in your library. With IGDB set up (under Game details in Settings) it is looked up as you type, with its cover and release date.'}</p></div>
       <div id="ag-picked"></div>
       <div class="grid grid-2">
         <div class="field"><label for="ag-on">Played on <span class="dim">(optional)</span></label><input class="input" id="ag-on" name="played_on" list="ag-plats" placeholder="Nintendo 64, Switch, emulator…"><datalist id="ag-plats"></datalist></div>
