@@ -42,7 +42,7 @@ function setup({ merged = false } = {}) {
   return { db, svc, settings, steam, xb, off, halo, A, steamPoll, xboxPoll, minutes, sums, playing };
 }
 
-// the owner's night: Steam plays OFF 20:47-02:25; Xbox reports it on the PC from 20:48, stops at
+// a real night: Steam plays OFF 20:47-02:25; Xbox reports it on the PC from 20:48, stops at
 // 02:30, then reports it again from 03:24 until the morning with nothing running
 function night(s, t0) {
   let last = t0;

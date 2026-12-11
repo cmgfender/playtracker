@@ -1491,7 +1491,7 @@ describe('access control on library endpoints', () => {
     const login = await fetch(`${t.base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'correct horse battery staple' }) });
     assert.equal(login.status, 200);
     const cookie = login.headers.get('set-cookie').split(';')[0];
-    const tok = await t.call('/tokens', { method: 'POST', body: { name: 'suite' }, headers: { Cookie: cookie } });
+    const tok = await t.call('/tokens', { method: 'POST', body: { name: 'suite' }, headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' } });
     assert.equal(tok.status, 200);
     const auth = { Authorization: `Bearer ${tok.data.token}` };
     const created = await t.call('/games', { method: 'POST', body: { title: 'Allowed' }, headers: auth });

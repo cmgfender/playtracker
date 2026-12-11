@@ -27,7 +27,7 @@ for (const [a, b] of [['switch', 'switch'], ['Nintendo Switch', 'switch'], ['PS5
 }
 
 
-// Charles, 2026-12-08: a Steam row and a PC row of one game in one file count once ("Count once,
+// Asked for on 2026-12-08: a Steam row and a PC row of one game in one file count once ("Count once,
 // ask Same play?"), as an import and a synced account do: the most either row says, and "Same
 // play?" can make them two (found by the history-rules property test, seed 21: Portal 2 PC 2450 +
 // steam 1073). A row on a copy you set not to count stays apart.

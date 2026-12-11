@@ -115,7 +115,7 @@ function helpCard(health) {
     ? 'Send diagnostics, in App settings, writes an email to help with the app’s version and recent errors. You see all of it before anything is sent, and it leaves out keys, passwords and addresses.'
     : 'Download them from <a class="link" href="/system" data-link>System</a> and attach the file to your email. Look it over first: it holds your server’s error log and account names.'}</div></div>${inApp ? `<button class="btn sm" data-app-settings>${icon('settings')}App settings</button>` : ''}</div>
     <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}</div></div></div>
-    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. Nothing is sent to the developer unless you email us yourself.</div></div></div>
+    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. Nothing is sent to the developer unless you email us yourself. Game pictures load straight from the platforms’ and IGDB’s own image servers, and Vestigo contacts only the platforms you connect and the services you add (IGDB, Yamtrack, a webhook).</div></div></div>
   </div>`;
 }
 
@@ -363,6 +363,7 @@ export async function settings(view, stale) {
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
           <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : '<p class="small muted" style="margin:0">No password set — anyone on your network can open Vestigo. Set one before exposing it through a reverse proxy.</p>'}
             <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
+            <p class="small muted" style="margin:0">A new password signs out every other browser and turns off every API token with full access, so a token made with the old password stops working. Make new ones afterwards. Read-only tokens, like a paired Apple TV’s, keep working.</p>
             <div><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
         </div>`;
   const secFirst = !onDevice && !auth.auth_enabled && auth.password_source !== 'env';
@@ -445,7 +446,7 @@ export async function settings(view, stale) {
             <div class="field"><label for="yt-url">Yamtrack address</label><input class="input" id="yt-url" type="url" inputmode="url" value="${esc(s.yamtrack_url || '')}" placeholder="http://192.168.1.10:8000" spellcheck="false"></div>
             <div class="grid grid-2" style="gap:12px">
               <div class="field"><label for="yt-user">Username</label><input class="input" id="yt-user" value="${esc(s.yamtrack_username || '')}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-              <div class="field"><label for="yt-pass">Password</label><input class="input" id="yt-pass" type="password" autocomplete="new-password" placeholder="${s.yamtrack_password_set ? 'Saved' : ''}" aria-describedby="${s.yamtrack_password_set ? 'yt-pass-d' : ''}">${s.yamtrack_password_set ? '<div class="help" id="yt-pass-d">Type a new one to replace it</div>' : ''}</div>
+              <div class="field"><label for="yt-pass">Password</label><input class="input" id="yt-pass" type="password" autocomplete="new-password" placeholder="${s.yamtrack_password_set ? 'Saved' : ''}" aria-describedby="${s.yamtrack_password_set ? 'yt-pass-d' : ''}">${s.yamtrack_password_set ? '<div class="help" id="yt-pass-d">Type a new one to replace it. A new address or username needs the password again.</div>' : ''}</div>
             </div>
             <div class="row wrap"><button class="btn primary">${icon('check')}Save &amp; test</button>${yt?.configured ? '<button type="button" class="btn ghost danger" id="yt-off">Disconnect</button>' : ''}</div>
           </form>${yt?.configured ? '</details>' : ''}
@@ -639,7 +640,7 @@ export async function settings(view, stale) {
   $('#imp-go').addEventListener('click', () => { const t = $('#imp-text').value; if (t.trim()) doImport(t); });
   $('#pw-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(r.auth_enabled ? 'Password saved' : 'Password removed'); rerender(); } catch (err) { fail(err); }
+    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(r.auth_enabled ? `Password saved${r.tokens_revoked ? `. ${r.tokens_revoked === 1 ? '1 API token with full access was' : `${r.tokens_revoked} API tokens with full access were`} turned off: make a new one where you used it.` : ''}` : 'Password removed'); rerender(); } catch (err) { fail(err); }
   });
   // Yamtrack: save and test the sign-in, the auto-send switch, send now, and follow a send while it runs
   let ytTimer;
@@ -656,6 +657,10 @@ export async function settings(view, stale) {
     const body = { yamtrack_url: $('#yt-url').value.trim(), yamtrack_username: $('#yt-user').value.trim() };
     if ($('#yt-pass').value) body.yamtrack_password = $('#yt-pass').value;
     if (!body.yamtrack_url || !body.yamtrack_username || (!body.yamtrack_password && !s.yamtrack_password_set)) { fail(new Error('Add the address, username and password')); return; }
+    // the saved password is kept only for the address and username it was saved with
+    const ytAddr = (u) => { try { const x = new URL(/^https?:\/\//i.test(u) ? u : `http://${u}`); return `${x.origin}${x.pathname.replace(/\/+$/, '')}`; } catch { return u; } };
+    const moved = s.yamtrack_password_set && (body.yamtrack_username !== (s.yamtrack_username || '') || ytAddr(body.yamtrack_url) !== (s.yamtrack_url || ''));
+    if (moved && !body.yamtrack_password) { fail(new Error('Type the password again: the saved one is only used with the address and username it was saved for.')); $('#yt-pass').focus(); return; }
     b.disabled = true;
     const label = b.innerHTML;
     b.innerHTML = `${icon('sync')}Signing in…`;

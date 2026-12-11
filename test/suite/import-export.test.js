@@ -1342,7 +1342,7 @@ describe('import / export security boundaries', () => {
     const login = await t.post('/auth/login', { password: 'correct horse battery' });
     assert.equal(login.status, 200);
     const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
-    t.setHeaders({ Cookie: cookie });
+    t.setHeaders({ Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' });
     token = (await t.ok(t.post('/tokens', { name: 'suite' }))).token;
     await t.ok(t.post('/accounts', { platform: 'custom', name: 'Pushed', config: {} }));
     t.setHeaders({});

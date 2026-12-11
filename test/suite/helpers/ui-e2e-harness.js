@@ -113,6 +113,8 @@ export async function startApp({ password = '', dbFile = ':memory:', runtime = '
   const api = async (path, { method = 'GET', body, headers = {}, raw = false } = {}) => {
     const h = { ...headers };
     if (cookie) h.cookie = cookie;
+    // a signed-in browser says where a write came from (server.js refuses one that says nothing)
+    if (cookie && !Object.keys(h).some((k) => /^(origin|sec-fetch-site)$/i.test(k))) h['sec-fetch-site'] = 'same-origin';
     let payload;
     if (body !== undefined) {
       if (typeof body === 'string') { payload = body; h['content-type'] ||= 'text/csv'; } else { payload = JSON.stringify(body); h['content-type'] = 'application/json'; }

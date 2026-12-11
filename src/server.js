@@ -5,7 +5,8 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openDb, SCHEMA_VERSION } from './db.js';
-import { Backups, backupBeforeUpgrade } from './services/backup.js';
+import { Backups, backupBeforeUpgrade, backupDir } from './services/backup.js';
+import { privateDatabase, tightenDataFiles } from './filemodes.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
 import { sendSummary } from './services/webhook.js';
@@ -236,6 +237,13 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const log = rawLog ? asLogger(rawLog) : createLogger();
   if (password === undefined) { password = env('PASSWORD'); passwordEnv ??= envSource('PASSWORD'); }
   dbFile ??= resolveDbFile({ log: log.scoped('db') });
+  if (runtime === 'server') {
+    // the database, its backups and the log file hold account keys: this user's only (0600), and
+    // the ones an earlier version left readable by everyone are made so too
+    const tightened = tightenDataFiles({ dbFile, backupDir: backupDir(dbFile), logFile: env('LOG_FILE', '') });
+    if (tightened) log.info(`Made ${tightened} data ${tightened === 1 ? 'file' : 'files'} readable by this server only (they hold account keys)`);
+    privateDatabase(dbFile);
+  }
   backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'));
   const db = openDb(dbFile);
   log.attachDb(db);
@@ -335,6 +343,14 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       const cors = env('CORS_ORIGIN');
       const allowed = cors && req.headers.origin === cors;
       if (originHost !== host && !allowed) return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
+    }
+    // with no Origin (an old browser, a form some browsers send without one), the browser's own word
+    // on where the request came from: another site, or another app on this host (same-site), is
+    // refused. A signed-in browser must say one or the other: a write with neither is no page's of ours.
+    if (who.via !== 'token' && !['GET', 'HEAD'].includes(req.method) && !req.headers.origin) {
+      const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      if (site && site !== 'same-origin' && site !== 'none') return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
+      if (!site && who.via === 'cookie') return sendJson(req, res, 403, { error: 'This request did not say where it came from. Reload the page and try again.' });
     }
 
     flushRollups(db); // no-op unless sessions changed outside a request (cheap queue check)
@@ -523,6 +539,9 @@ function lanAddresses() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // every file this server makes (database, WAL, backups, log, a download's copy) is its user's
+  // only: they hold platform keys and sign-ins (the folders are made 0700, files 0600)
+  process.umask(0o077);
   const log = createLogger();
   process.on('uncaughtException', (err) => {
     log.error('Uncaught exception - exiting so the container restarts cleanly', err);

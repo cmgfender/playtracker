@@ -63,6 +63,11 @@ export class Auth {
       this.settings.set({ password_hash: hashPassword(String(pw)) });
     }
     this.db.prepare('DELETE FROM login_sessions').run();
+    // a new password also ends the API tokens with full access: one made by whoever knew the old
+    // password (or, with none, by anyone on the network) must not outlive it. Read-only tokens stay:
+    // they read stats and the library only (a paired Apple TV), never settings, keys or backups.
+    const revoked = pw ? Number(this.db.prepare("DELETE FROM api_tokens WHERE COALESCE(scope, 'full') <> 'read'").run().changes) : 0;
+    return { revoked };
   }
 
   createLoginSession() {

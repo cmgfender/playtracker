@@ -89,10 +89,11 @@ test('settings validation and schedule label', async () => {
 });
 
 test('password protects the API; tokens work', async () => {
-  const tok = await call('/tokens', { method: 'POST', body: { name: 'ci' } });
-  assert.match(tok.data.token, /^vg_/);
   const set = await fetch(`${base}/auth/password`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'hunter22' }) });
   assert.equal(set.status, 200);
+  const setCookie = set.headers.get('set-cookie').split(';')[0];
+  const tok = await call('/tokens', { method: 'POST', body: { name: 'ci' }, headers: { Cookie: setCookie, 'Sec-Fetch-Site': 'same-origin' } });
+  assert.match(tok.data.token, /^vg_/);
   assert.equal((await call('/games')).status, 401);
   assert.equal((await call('/health')).status, 200);
   assert.equal((await call('/games', { headers: { Authorization: `Bearer ${tok.data.token}` } })).status, 200);
@@ -101,7 +102,7 @@ test('password protects the API; tokens work', async () => {
   assert.equal((await call('/games', { headers: { Cookie: cookie } })).status, 200);
   assert.equal((await call('/auth/login', { method: 'POST', body: { password: 'wrong' } })).status, 401);
   // remove password again
-  await call('/auth/password', { method: 'PUT', body: { current: 'hunter22', password: '' }, headers: { Cookie: cookie } });
+  await call('/auth/password', { method: 'PUT', body: { current: 'hunter22', password: '' }, headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' } });
   assert.equal((await call('/games')).status, 200);
 });
 

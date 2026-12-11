@@ -663,10 +663,10 @@ describe('history-only arrivals', () => {
 });
 
 // =====================================================================
-// Found on Charles's library by the platform audit
+// Found on a real library by the platform audit (made-up data of the same shape)
 // =====================================================================
 describe('your dates cap every estimate', () => {
-  test('A-L1 Nintendo "recent play" minutes never land after the end date you set (Ocarina, entry 1830)', async () => {
+  test('A-L1 Nintendo "recent play" minutes never land after the end date you set (Ocarina)', async () => {
     clock.set(Date.parse('2026-11-25T15:00:00Z'));
     const h = await startApp();
     try {

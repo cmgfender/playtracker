@@ -604,14 +604,15 @@ describe('every non-public route rejects unauthenticated requests when a passwor
     const game = (await call(`${s.api}/games/${g.id}`)).json;
     const man = await call(`${s.api}/sessions`, { body: { game_id: g.id, minutes: 30, note: 'manual' } });
     assert.equal(man.status, 200, man.text);
-    const tok = await call(`${s.api}/tokens`, { body: { name: 'sweep' } });
-    const tok2 = await call(`${s.api}/tokens`, { body: { name: 'to-revoke' } });
-    token = tok.json.token;
-    revoked = tok2.json.token;
-    await call(`${s.api}/tokens/${tok2.json.id}`, { method: 'DELETE' });
-    ids = { games: g.id, entries: game.entries[0].id, sessions: man.json.id ?? man.json.session?.id ?? 1, accounts: acc.json.id, tokens: tok.json.id };
     const pw = await setPassword(s, PASSWORD);
     cookie = cookiePair(pw.setCookie);
+    // (tokens made once the password is set: setting it revokes the full-access tokens made before)
+    const tok = await call(`${s.api}/tokens`, { body: { name: 'sweep' }, cookie });
+    const tok2 = await call(`${s.api}/tokens`, { body: { name: 'to-revoke' }, cookie });
+    token = tok.json.token;
+    revoked = tok2.json.token;
+    await call(`${s.api}/tokens/${tok2.json.id}`, { method: 'DELETE', cookie });
+    ids = { games: g.id, entries: game.entries[0].id, sessions: man.json.id ?? man.json.session?.id ?? 1, accounts: acc.json.id, tokens: tok.json.id };
     const l = await login(s, PASSWORD);
     stale = cookiePair(l.setCookie);
     await call(`${s.api}/auth/logout`, { method: 'POST', cookie: stale }); // now a dead session
@@ -705,11 +706,11 @@ describe('/metrics', () => {
   let s; let cookie; let token;
   before(async () => {
     s = await startApp({ password: '' });
-    token = (await call(`${s.api}/tokens`, { body: { name: 'prom' } })).json.token;
     // hostile platform name from an import must not be able to forge metric lines
     const imp = await call(`${s.api}/import`, { body: { games: [{ title: 'Injected', platform: 'x"} 999\nfake_metric 1\n#', playtime_minutes: 60 }] } });
     assert.equal(imp.status, 200, imp.text);
     cookie = cookiePair((await setPassword(s, PASSWORD)).setCookie);
+    token = (await call(`${s.api}/tokens`, { body: { name: 'prom' }, cookie })).json.token;
   });
   after(() => s.close());
 

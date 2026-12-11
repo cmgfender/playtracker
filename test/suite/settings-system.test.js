@@ -1264,7 +1264,7 @@ describe('access: health, status and diagnostics with a password', () => {
     const r = await fetch(`${S.root}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: PW }) });
     assert.equal(r.status, 200);
     cookie = r.headers.get('set-cookie').split(';')[0];
-    const t = (await S.post('/api/v1/tokens', { name: 'homepage' }, { headers: { cookie } })).body;
+    const t = (await S.post('/api/v1/tokens', { name: 'homepage' }, { headers: { cookie, 'sec-fetch-site': 'same-origin' } })).body;
     token = t.token; tokenId = t.id;
   });
   after(() => S?.close());
@@ -1284,7 +1284,7 @@ describe('access: health, status and diagnostics with a password', () => {
   });
 
   test('API tokens open /metrics, /widget and /system; wrong or revoked tokens do not', async () => {
-    const T = await S.post('/api/v1/tokens', { name: 'temp' }, { headers: { cookie } });
+    const T = await S.post('/api/v1/tokens', { name: 'temp' }, { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
     const temp = T.body.token;
     for (const headers of [{ authorization: `Bearer ${token}` }, { 'x-api-key': token }]) {
       assert.equal((await fetch(`${S.root}/metrics`, { headers })).status, 200);
@@ -1298,7 +1298,7 @@ describe('access: health, status and diagnostics with a password', () => {
     assert.equal(st.via, 'token');
     assert.equal((await fetch(`${S.root}/metrics`, { headers: { authorization: 'Bearer pt_not-a-real-token' } })).status, 401);
     assert.equal((await fetch(`${S.root}/metrics`, { headers: { authorization: `Bearer ${temp}` } })).status, 200);
-    assert.equal((await S.del(`/api/v1/tokens/${T.body.id}`, { headers: { cookie } })).status, 200);
+    assert.equal((await S.del(`/api/v1/tokens/${T.body.id}`, { headers: { cookie, 'sec-fetch-site': 'same-origin' } })).status, 200);
     assert.equal((await fetch(`${S.root}/metrics`, { headers: { authorization: `Bearer ${temp}` } })).status, 401, 'revoked');
     assert.equal((await S.get('/api/v1/widget', { headers: { authorization: `Bearer ${temp}` } })).status, 401, 'revoked');
   });

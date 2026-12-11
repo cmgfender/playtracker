@@ -61,7 +61,7 @@ describe('reading Yamtrack', () => {
 });
 
 // ------------------------------------------------------------------ a fake Yamtrack server
-function fakeYamtrack({ username = 'charles', password = 'secret', prefix = '' } = {}) {
+function fakeYamtrack({ username = 'player1', password = 'secret', prefix = '' } = {}) {
   const sessions = new Set();
   const uploads = [];
   const logins = { ok: 0, bad: 0 };
@@ -180,7 +180,7 @@ describe('Vestigo and a Yamtrack server', () => {
   });
 
   test('settings keep the password out of the browser; a wrong one is said plainly', async () => {
-    let r = await call('/settings', { method: 'PUT', body: { yamtrack_url: `${ytUrl}/`, yamtrack_username: 'charles', yamtrack_password: 'nope' } });
+    let r = await call('/settings', { method: 'PUT', body: { yamtrack_url: `${ytUrl}/`, yamtrack_username: 'player1', yamtrack_password: 'nope' } });
     assert.equal(r.status, 200, r.text);
     const s = (await call('/settings')).data;
     assert.equal(s.yamtrack_password, undefined);
@@ -257,7 +257,10 @@ describe('Vestigo and a Yamtrack server', () => {
   });
 
   test('another server or user starts over: the next send carries every game', async () => {
-    await call('/settings', { method: 'PUT', body: { yamtrack_username: 'someone-else' } });
+    // (another user needs its own password: the saved one is forgotten with the old username)
+    const moved = (await call('/settings', { method: 'PUT', body: { yamtrack_username: 'someone-else' } })).data;
+    assert.equal(moved.yamtrack_password_set, false);
+    await call('/settings', { method: 'PUT', body: { yamtrack_password: 'theirs' } });
     const st = (await call('/yamtrack/status')).data;
     assert.equal(st.last, null);
     assert.ok(st.pending >= 4);

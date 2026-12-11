@@ -323,13 +323,16 @@ export function registerRoutes(r, app) {
   r.put('/api/v1/auth/password', (c) => {
     for (const k of ['current', 'password']) if (c.body[k] != null && typeof c.body[k] !== 'string') throw new HttpError(400, `${k} must be a string`);
     if (auth.enabled() && !auth.checkPassword(String(c.body.current || ''))) throw new HttpError(401, 'Current password is wrong');
-    auth.setPassword(c.body.password ? String(c.body.password) : '');
+    const { revoked } = auth.setPassword(c.body.password ? String(c.body.password) : '');
     if (c.body.password) {
       const s = auth.createLoginSession();
       c.setCookie('pt_session', s.token, s.maxAge);
     }
-    return { ok: true, auth_enabled: auth.enabled() };
-  }, { summary: 'Set, change or remove (empty) the UI password', body: '{ current?, password }' });
+    return { ok: true, auth_enabled: auth.enabled(), tokens_revoked: revoked };
+  }, {
+    summary: 'Set, change or remove (empty) the UI password. Setting or changing it signs out every browser and revokes every full-access API token; read-only tokens (a paired TV) keep working',
+    body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }',
+  });
 
   // ---------- dashboard ----------
   r.get('/api/v1/summary', () => {
@@ -1581,6 +1584,9 @@ export function registerRoutes(r, app) {
     const v = validateSettings(c.body || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
+    // the saved Yamtrack password goes only to the address and user it was typed for: a new address
+    // or username without the password again forgets it (else it would sign in wherever it is pointed)
+    if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k]) && !v.values.yamtrack_password) v.values.yamtrack_password = '';
     settings.set(v.values);
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away
@@ -1620,17 +1626,35 @@ export function registerRoutes(r, app) {
   // Pending pairings live in memory only, for ten minutes.
   const PAIR_TTL = 10 * 60_000;
   const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
-  const pairings = new Map(); // secret id -> { code, name, created, token }
+  const pairings = new Map(); // secret id -> { code, name, created, token, from }
   const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL) pairings.delete(k); };
+  // anyone on the network may ask for a code, so asking never locks out a real TV: an address keeps
+  // its newest few codes, and when too many are waiting, the oldest code of the address waiting with
+  // the most goes (a device whose code went just asks again: the TV shows a new one)
+  const PAIR_PER_ADDRESS = 3;
+  const PAIR_MAX = 50;
+  const makeRoomToPair = (from) => {
+    const waiting = [...pairings].filter(([, p]) => !p.token); // oldest first (Map keeps insertion order)
+    const mine = waiting.filter(([, p]) => p.from === from);
+    if (mine.length >= PAIR_PER_ADDRESS) { pairings.delete(mine[0][0]); return; }
+    if (pairings.size < PAIR_MAX) return;
+    const counts = new Map();
+    for (const [, p] of waiting) counts.set(p.from, (counts.get(p.from) || 0) + 1);
+    const most = Math.max(0, ...counts.values());
+    const oldest = waiting.find(([, p]) => counts.get(p.from) === most);
+    if (!oldest) throw new HttpError(429, 'Too many devices are waiting to pair. Try again in a few minutes.');
+    pairings.delete(oldest[0]);
+  };
   r.post('/api/v1/pair', (c) => {
     prunePairings();
-    if (pairings.size >= 20) throw new HttpError(429, 'Too many devices are waiting to pair. Try again in a few minutes.');
+    const from = c.req.socket?.remoteAddress || '?';
+    makeRoomToPair(from);
     const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
     let code;
     do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
     while ([...pairings.values()].some((p) => p.code === code));
     const id = crypto.randomBytes(24).toString('base64url');
-    pairings.set(id, { code, name, created: Date.now(), token: null });
+    pairings.set(id, { code, name, created: Date.now(), token: null, from });
     return { id, code, expires_in: PAIR_TTL / 1000, poll_seconds: 2 };
   }, {
     summary: 'Start pairing a device (a TV): returns a code to show, and a secret id to poll GET /pair/{id} with until someone enters the code in Settings',

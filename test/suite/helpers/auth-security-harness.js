@@ -49,6 +49,8 @@ export async function call(url, o = {}) {
     headers['Content-Type'] ||= o.type || 'application/json';
   }
   if (o.cookie) headers.Cookie = o.cookie;
+  // a signed-in browser says where a write came from (server.js refuses one that says nothing)
+  if (o.cookie && !o.origin && !Object.keys(headers).some((k) => /^(origin|sec-fetch-site)$/i.test(k))) headers['Sec-Fetch-Site'] = 'same-origin';
   if (o.token) headers.Authorization = `Bearer ${o.token}`;
   if (o.origin) headers.Origin = o.origin;
   const res = await fetch(url, { method: o.method || (body !== undefined ? 'POST' : 'GET'), headers, body });
