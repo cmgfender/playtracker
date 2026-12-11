@@ -344,7 +344,7 @@ export async function game(view, id, stale) {
     let R = (hasAch ? 230 + shown * 64 + (shown ? 40 : 0) + (ach.items.some((x) => !x.unlocked) ? 50 : 0) : 0) + 190;
     const srcH = 130 + g.entries.length * 92 + g.entries.filter((e) => e.history).length * 50;
     const about = aboutCard(g) || igdbSetupCard(g, ig);
-    if (about) R += 240;
+    if (about) R += about.includes('igdb-setup') ? 50 : 240;
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
     if (seriesCard) R += 150;
@@ -923,9 +923,8 @@ const IGDB_LATER_DAYS = 60;
 function igdbSetupCard(g, ig) {
   if (g.meta || !ig || ig.configured || ig.from_env) return '';
   try { if (Date.now() - Number(localStorage.getItem(IGDB_LATER) || 0) < IGDB_LATER_DAYS * 86_400_000) return ''; } catch { /* private mode */ }
-  return `<div class="card" id="g-igdb-setup"><div class="card-h"><h2>Time to beat, genres and more</h2></div>
-    <p class="small muted" style="margin:0 0 12px">How long it takes to beat, its genres, release date and developer come from IGDB, which is free with a Twitch account. Setting it up takes about 2 minutes, and only game titles and Steam ids are sent.</p>
-    <div class="row wrap" style="gap:8px"><a class="btn sm" href="/settings#metadata" data-link>${icon('info')}Set it up</a><button type="button" class="btn sm ghost" data-igdb-later>Not now</button></div></div>`;
+  // (one row: the game page has a height budget on a phone)
+  return `<div class="card igdb-setup" id="g-igdb-setup"><span class="mi">${icon('info', 'ic-18')}</span><a class="grow" href="/settings#metadata" data-link><b>Add time to beat and genres</b><span class="small muted igdb-why"> · free from IGDB, about 2 minutes</span></a><button type="button" class="btn icon ghost sm" data-igdb-later aria-label="Not now" title="Not now">${icon('x')}</button></div>`;
 }
 
 /** About: genres and the rest of the IGDB record, the typical time to beat against yours. Nothing without IGDB. */

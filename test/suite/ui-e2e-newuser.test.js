@@ -178,6 +178,7 @@ describe('Vestigo web UI: what a new user finds', UI, () => {
       await card.waitFor();
       assert.equal(await card.locator('a[href="/settings#metadata"]').count(), 1);
       await card.getByRole('button', { name: 'Not now' }).click();
+      await page.locator('.toast', { hasText: /Game details/ }).waitFor();
       assert.equal(await card.count(), 0);
       await page.reload();
       await waitView(page);
