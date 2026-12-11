@@ -54,9 +54,10 @@ describe('release audit, web: the demo library', UI, () => {
     seedDemo(S.db, { now: NOW });
   });
   after(() => {
-    assert.deepEqual(guard.external, [], 'no server-side request left 127.0.0.1');
-    assert.deepEqual(invariantViolations(S.db), [], 'sessions add up to every lifetime total');
-    S?.close();
+    try {
+      assert.deepEqual(guard.external, [], 'no server-side request left 127.0.0.1');
+      assert.deepEqual(invariantViolations(S.db), [], 'sessions add up to every lifetime total');
+    } finally { S?.close(); }
   });
 
   test('WEB-1: a real mouse click on a filter\'s label text (Platform › Xbox) applies it and keeps the menu open', async () => {
@@ -216,6 +217,28 @@ describe('release audit, web: the demo library', UI, () => {
       await page.locator('.fx-preview .fx-pill', { hasText: '+2h' }).first().waitFor();
       assert.doesNotMatch(await page.locator('.fx-preview').innerText(), /cop(y|ies)/);
       clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-8: Yamtrack "Save & test" that can\'t sign in saves nothing: the page and the server agree', async () => {
+    const h = await visit(S, '/settings#yamtrack', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.locator('#yt-url').fill('http://127.0.0.1:9'); // nothing answers there
+      await page.locator('#yt-user').fill('me');
+      await page.locator('#yt-pass').fill('secretpw');
+      await page.locator('#yt-f button.primary').click();
+      await page.locator('#toasts .toast', { hasText: /Yamtrack/ }).waitFor();
+      await waitUntil(() => page.locator('#yt-f button.primary').isEnabled(), { message: 'the button is back' });
+      const st = await S.ok('/yamtrack/status');
+      assert.equal(st.configured, false, 'nothing saved');
+      assert.equal(st.password_set, false);
+      assert.match(await page.locator('#yt-badge').innerText(), /Not set up/);
+      assert.equal(await page.locator('#yt-pass').inputValue(), 'secretpw', 'what was typed stays, to correct');
+      // after a reload it says the same
+      await page.reload(); await waitView(page);
+      assert.match(await page.locator('#yt-badge').innerText(), /Not set up/);
+      assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
 });

@@ -654,9 +654,10 @@ export async function settings(view, stale) {
     const label = b.innerHTML;
     b.innerHTML = `${icon('sync')}Signing in…`;
     try {
+      // signed in first, saved only then: a sign-in that fails changes nothing (the page and what is saved agree)
+      const r = await api('/yamtrack/test', { method: 'POST', body });
       await api('/settings', { method: 'PUT', body });
       $('#yt-pass').value = '';
-      const r = await api('/yamtrack/test', { method: 'POST' });
       toast(`Signed in to Yamtrack at ${r.url}`);
       rerender();
     } catch (err) { fail(err); b.disabled = false; b.innerHTML = label; }

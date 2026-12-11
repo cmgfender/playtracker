@@ -388,9 +388,11 @@ export class YamtrackSync {
     return { configured: this.configured(), auto: c.auto, url: c.url ? baseUrl(c.url) : '', username: c.username || '', password_set: !!c.password, last, pending, busy: !!this.busy };
   }
 
-  async test() {
-    if (!this.configured()) throw new YamtrackError('Add the Yamtrack address, username and password first', { status: 400 });
-    const client = this.clientFor(this.config());
+  /** Sign in with the saved details, or with `with` ({ url, username, password }: what a form is about to save, the saved password when it has none) without saving them. */
+  async test(given = null) {
+    const c = given ? { ...this.config(), ...Object.fromEntries(Object.entries(given).filter(([, v]) => v != null && v !== '')) } : this.config();
+    if (!(c.url && c.username && c.password)) throw new YamtrackError('Add the Yamtrack address, username and password first', { status: 400 });
+    const client = given ? new YamtrackClient({ ...c, fetch: this.fetch || globalThis.fetch }) : this.clientFor(c);
     await client.signIn();
     return { ok: true, url: client.base };
   }
