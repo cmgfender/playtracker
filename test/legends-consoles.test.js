@@ -212,6 +212,22 @@ describe('handhelds, the Switch, and old games on new consoles', () => {
     assert.equal(l.off_console, null, 'nothing played on a computer');
   });
 
+  test('platform legends are consoles: a PS4 game on your PS5 is the PS5\'s, a 360 game on your One the One\'s', async () => {
+    const l = await h.get('/legends');
+    const by = Object.fromEntries(l.platforms.map((p) => [p.id, p]));
+    // every console played on, by its own name, not one PlayStation and one Xbox
+    assert.deepEqual(Object.keys(by).sort(), ['3ds', 'gb', 'gbc', 'nds', 'ps5', 'switch', 'wiiu', 'xone']);
+    assert.deepEqual([by.ps5.name, by.ps5.games, by.ps5.minutes], ['PlayStation 5', 2, 12480], 'God of War (a PS4 game) played once you had the PS5');
+    assert.deepEqual([by.xone.name, by.xone.games, by.xone.minutes], ['Xbox One', 2, 7800], 'Fable II (an Xbox 360 game) last played on the One');
+    assert.equal(l.platforms.reduce((a, p) => a + p.minutes, 0), l.career.minutes, 'every hour is on one platform, once');
+    const ps5 = await h.get('/legends/platform/ps5');
+    assert.deepEqual([ps5.name, ps5.tagline, ps5.games.map((x) => x.title).sort()], ['PlayStation 5', 'Everything you played on it', ["Astro's Playroom", 'God of War']]);
+    assert.equal(ps5.standing.rank, 2, 'ranked among the platforms');
+    // a link to the account's platform (an older page, a bookmark) still opens everything on it
+    const psn = await h.get('/legends/platform/psn');
+    assert.deepEqual([psn.name, psn.games.map((x) => x.title)], ['PlayStation', ['God of War']]);
+  });
+
   test('a generation says what came next: the first game on later consoles', async () => {
     const g = await h.get('/legends/generation/gen8');
     const next = g.chapters.find((c) => c.id === 'next');

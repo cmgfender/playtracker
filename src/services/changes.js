@@ -14,6 +14,8 @@
 import { tx, inTx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { reinferMany } from './inference.js';
+import { DATE_FIELDS, datesInOrder } from './statusdates.js';
+const DATE_SET = new Set(DATE_FIELDS.map((c) => `"${c}" = ?`));
 
 /** The tables a fix can touch: how each is keyed and how its rows are found for a set of games. */
 const TABLES = [
@@ -391,6 +393,18 @@ export function undoChange(db, id, { settings = null } = {}) {
           if (Number.isFinite(total) && Number.isFinite(hist) && hist > total) {
             const i = sets.indexOf('"baseline_min" = ?');
             if (i >= 0) args[i] = total; else { sets.push('"baseline_min" = ?'); args.push(total); }
+          }
+        }
+        // (a game's dates go back only where they keep their order with the dates it has now: a
+        // date set since the fix stays, and the one that would land before or after it is kept)
+        if (t.name === 'games' && sets.some((x) => DATE_SET.has(x))) {
+          const d = Object.fromEntries(DATE_FIELDS.map((col) => [col, now[col] ?? null]));
+          for (let i = 0; i < sets.length; i++) {
+            if (!DATE_SET.has(sets[i])) continue;
+            const col = sets[i].slice(1, sets[i].indexOf('"', 1));
+            const keep = d[col];
+            d[col] = args[i];
+            if (!datesInOrder(d)) { d[col] = keep; sets.splice(i, 1); args.splice(i, 1); i--; kept++; }
           }
         }
         if (sets.length) db.prepare(`UPDATE ${t.name} SET ${sets.join(', ')} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...args, ...t.pk.map((x) => was[x]));

@@ -56,7 +56,7 @@ export async function stats(view, stale) {
   if (!lt.total_minutes) {
     // nothing played at all: no zero KPIs or blank charts
     view.innerHTML = `<div class="page-h"><div><h1>Activity</h1><p>Playtime, sessions and streaks, once there is play to count.</p></div></div>
-      <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect Steam, Xbox or PlayStation and Vestigo picks up your library — and every hour you’ve already played.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
+      <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect Steam, Xbox, PlayStation or Nintendo and Vestigo picks up your library — and every hour you’ve already played.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
     $('#st-log').addEventListener('click', () => addPlaySheet());
     return;
   }
@@ -68,7 +68,7 @@ export async function stats(view, stale) {
         <div class="seg" id="st-range" aria-label="Range">${[['7d', '7 days', '7d'], ['30d', '30 days', '30d'], ['90d', '90 days', '90d'], ['365d', '12 months', '12m']].map(([v, l, sh]) => `<button data-r="${v}" class="${range === v ? 'on' : ''}" title="Last ${l}"><span class="lg">${l}</span><span class="sm">${sh}</span></button>`).join('')}</div>
         <select class="input" id="st-year" aria-label="More ranges" style="width:auto;max-width:120px"><option value="">More…</option>${moreRanges(years).map(([grp, list]) => `<optgroup label="${grp}">${list.map(([v, l]) => `<option value="${v}" ${range === v ? 'selected' : ''}>${l}</option>`).join('')}</optgroup>`).join('')}</select>
       </div>
-      <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates (hatched in charts)"><span class="switch"><input type="checkbox" id="st-est" ${estimates !== 'exclude' ? 'checked' : ''}><span></span></span>Before tracking</label>
+      <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates (hatched in charts)"><span class="switch"><input type="checkbox" id="st-est" ${estimates !== 'exclude' ? 'checked' : ''}><span></span></span>Hours before Vestigo</label>
       <select class="input" id="st-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>
     </div></div>
     <div id="st-body"></div>

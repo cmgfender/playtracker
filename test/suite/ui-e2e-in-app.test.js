@@ -20,13 +20,14 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
-async function inApp(path) {
+async function inApp(path, mode = 'server') {
   const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
-  await h.page.addInitScript(() => {
+  await h.page.addInitScript((m) => {
+    window.__mode = m;
     window.__msgs = [];
-    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.0',
+    window.vestigoApp = Object.freeze({ mode: window.__mode, demo: false, server: window.__mode === 'server' ? location.origin : '', version: '1.0',
       openSettings() {}, share() {}, haptic(kind) { window.__msgs.push(kind); }, nav() {} });
-  });
+  }, mode);
   await h.page.goto(`${S.origin}${path}`);
   await waitView(h.page);
   await h.settle();
@@ -231,5 +232,23 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       assert.equal(b.brand, true);
       assert.equal(await h.page.evaluate(() => document.querySelector('.ptr')), null);
     } finally { await h.close(); }
+  });
+
+  test('On this iPhone: System leaves out what only a server has (Node, memory, the TZ variable)', async () => {
+    const { page, close } = await inApp('/system', 'device');
+    try {
+      const t = await page.evaluate(() => document.querySelector('#view').innerText);
+      assert.match(t, /on this iPhone/);
+      assert.doesNotMatch(t, /TZ is not set|heap|Node /);
+    } finally { await close(); }
+  });
+
+  test('a sheet keeps its text inside the side safe areas', async () => {
+    const { page, close } = await inApp('/accounts?add=1');
+    try {
+      await page.waitForSelector('.modal');
+      const css = await page.evaluate(() => [...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } }).map((r) => r.cssText).join('\n'));
+      assert.match(css, /\.modal \{[^}]*padding-right: env\(safe-area-inset-right/);
+    } finally { await close(); }
   });
 });

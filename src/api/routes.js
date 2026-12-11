@@ -28,6 +28,8 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
+import { statusSuggestions, suggestKey } from '../services/statussuggest.js';
+import { achievementOverview } from '../services/achoverview.js';
 import { whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS, DateError } from '../services/statusdates.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../services/gaps.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playedOnList, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
@@ -48,6 +50,9 @@ import { showcaseExtras, gameArt, lookback, legendsShowcase } from '../services/
 import fsp from 'node:fs';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../util.js';
+
+/** The statuses Vestigo may suggest (services/statussuggest.js). */
+const SUGGESTED = ['completed', 'playing', 'backlog'];
 
 const MIN = 60_000;
 const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
@@ -397,7 +402,10 @@ export function registerRoutes(r, app) {
         // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
         const p = readPlaythrough(db, gid, { platform: playedOn, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
         checkPlaythrough(db, gid, p);
-        insertPlaythrough(db, gid, p, { now, settings: settings.all() });
+        // a status that dates itself (Beaten, Completed, Dropped) is dated by the end of that play,
+        // as a typed playthrough is ("beat it in 2004")
+        if (STATUS_DATE[c.body.status]) p.status = c.body.status;
+        insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES });
       } else {
         const e = manualEntry(db, gid, now);
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
@@ -574,7 +582,11 @@ export function registerRoutes(r, app) {
     };
     // a correction (its name, cover, hidden, kept apart) is kept so it can be undone; notes, status and the rest are not fixes
     const fixed = ['title', 'cover_url', 'hidden', 'merge_locked'].filter((k) => k in b);
-    if (!fixed.length) { const stamped = run(); return { ...getGame(id), stamped }; }
+    if (!fixed.length) {
+      // (a preview changes nothing: measured and rolled back like any fix's)
+      if (dry(c)) return fix(c, { kind: 'edit_game', label: `Changed ${gameTitle(id)}`, scope: { games: [id] } }, () => { run(); return getGame(id); });
+      const stamped = run(); return { ...getGame(id), stamped };
+    }
     const was = gameTitle(id);
     const label = 'title' in b && cleanTitle(b.title) !== was ? `Renamed ${was} to ${cleanTitle(b.title)}`
       : 'hidden' in b ? `${flag(b.hidden) ? 'Hid' : 'Showed'} ${was} ${flag(b.hidden) ? 'from' : 'in'} the library`
@@ -598,6 +610,8 @@ export function registerRoutes(r, app) {
     const WORDS = { started_on: 'started', beaten_on: 'beaten', completed_on: 'completed (100%)', dropped_on: 'dropped' };
     const changed = Object.keys(set).filter((col) => set[col] !== (cur[col] ?? null));
     const said = changed.map((col) => (set[col] ? `${WORDS[col]} ${whenWords(set[col])}` : `no ${WORDS[col].replace(' (100%)', '')} date`));
+    // the dates as they are: nothing to do, and no fix on record for it
+    if (!changed.length && !dry(c)) return { dates: gameDates(db, id), unchanged: true };
     const label = said.length ? `${cur.title}: ${said.join(', ')}` : `${cur.title}: dates unchanged`;
     const shape = { before: Object.fromEntries(DATE_FIELDS.map((f) => [f, cur[f] ?? null])), after: dates };
     if (dry(c)) return { ...fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => writeDates(db, id, set)), dates: shape };
@@ -606,12 +620,49 @@ export function registerRoutes(r, app) {
     summary: 'Set when you started, beat, completed (100%) or dropped a game: a day, a month or just a year. A fix: previewed with dry_run, undoable',
     body: '{ started_on?, beaten_on?, completed_on?, dropped_on? } each YYYY | YYYY-MM | YYYY-MM-DD, or null to clear. Refused (400): a date in the future or before 1950, a day that does not exist, beaten / completed / dropped before started, completed before beaten (compared as far as both are known: 2024 and 2024-03 agree)',
     query: FIX_Q,
-    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
+    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. Dates the game already has: { dates, unchanged: true } and no fix. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
   });
   r.get('/api/v1/statuses', () => ({ statuses: STATUS_GUIDE, notes: GUIDE_NOTES, dates: DATE_COL, stamp_days: STAMP_DAYS }), {
     summary: 'What each status means (Beaten vs Completed (100%) vs every achievement), and the date each one keeps',
     returns: '{ statuses: [{ id, label, short, text, date? (the date column it keeps) }], notes: [{ id, text }], dates: { started, beaten, completed, dropped: column }, stamp_days }',
   });
+
+  // suggested statuses (a new library has none): what the platforms already say, for you to accept
+  r.get('/api/v1/statuses/suggestions', () => memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db)), {
+    summary: 'Statuses Vestigo would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played). Nothing is stored',
+    returns: '{ items: [{ game_id, title, cover_url, status, why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }',
+  });
+  r.post('/api/v1/statuses/suggestions/apply', (c) => {
+    const read = (list, name) => {
+      const out = new Map();
+      for (const x of arr(list ?? [], name)) {
+        const id = Number(x?.game_id);
+        if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, `${name}[].game_id must be a game id`);
+        if (!SUGGESTED.includes(x.status)) throw new HttpError(400, `${name}[].status must be ${SUGGESTED.join(', ')}`);
+        out.set(id, x.status);
+      }
+      return out;
+    };
+    const want = read(c.body.items, 'items');
+    const skip = read(c.body.skip, 'skip');
+    if (!want.size && !skip.size) throw new HttpError(400, 'items or skip must name at least one game');
+    // only what is still suggested: a status set meanwhile (here or on another device) is never overwritten
+    const now = Date.now();
+    const still = new Map(statusSuggestions(db, { now }).items.map((x) => [x.game_id, x.status]));
+    const ids = [...want].filter(([id, st]) => still.get(id) === st).map(([id]) => id);
+    const skips = [...skip].filter(([id, st]) => still.get(id) === st && !want.has(id)).map(([id, st]) => suggestKey(id, st));
+    const n = ids.length;
+    const label = n ? `Set the status of ${n} game${n === 1 ? '' : 's'} from suggestions` : `Stopped suggesting a status for ${skips.length} game${skips.length === 1 ? '' : 's'}`;
+    return fix(c, { kind: 'statuses', label, scope: { games: ids, keys: skips } }, () => {
+      const set = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'");
+      const keep = db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING');
+      let count = 0;
+      // no date is stamped: a Completed from every achievement counts on the day the last one unlocked
+      for (const id of ids) if (set.run(want.get(id), now, id).changes) count++;
+      for (const k of skips) keep.run(k, now);
+      return { ok: true, count, skipped: skips.length, stale: want.size - count };
+    });
+  }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still with no status and still suggested that status gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
 
   r.delete('/api/v1/games/:id', (c) => {
     const id = toInt(c.params.id);
@@ -893,7 +944,7 @@ export function registerRoutes(r, app) {
   }, { summary: 'Year in review', query: { estimates: 'include|exclude' },
     returns: '{ year, total_minutes, ..., completed (games completed (100%) in the year), beaten (games beaten in it), finished (beaten or completed, a game once), '
       + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
-      + 'finished_undated (finished games with no date: in no year until one is given) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
+      + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
   r.get('/api/v1/stats/years', () => {
     // years with play that counts (an excluded entry's play is in no stats)
     const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)').get().d;
@@ -903,6 +954,11 @@ export function registerRoutes(r, app) {
     if (!ys.includes(cur)) ys.unshift(cur);
     return ys;
   }, { summary: 'Years that have play data' });
+  r.get('/api/v1/achievements/overview', (c) => memo(db, `ach-overview:${c.query.limit || ''}`, () => achievementOverview(db, { limit: clamp(c.query.limit, 12, 1, 50) })), {
+    summary: 'Every achievement and trophy across games: lifetime totals and per platform (Gamerscore, platinums), the latest and the rarest unlocks, the games closest to 100% and the ones completed',
+    query: { limit: 'list length (default 12, max 50)' },
+    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, completed }, platforms: [...], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, total, platinum, completed_at }] }',
+  });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');
     return achievementStats(db, { range: c.query.range, group: c.query.group, platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100) });
@@ -1704,7 +1760,8 @@ export function registerRoutes(r, app) {
     summary: "Home's opening line: the last 7 days (today included) set against your usual week, in words, with the games behind it (tracked play only)",
     returns: '{ day, minutes, days: [{ day, minutes }] (the last 7, oldest first), usual_week_minutes | null (the average of up to 8 weeks before; null under 2 weeks of tracking), usual_day_minutes | null, '
       + 'compare: far_below|below|usual|above|far_above|null, games_played, games: [{ game_id, title, minutes }] (top 5), today: { minutes, game_id?, title? }, last_played: { game_id, title, day } | null, '
-      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked) }',
+      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked), '
+      + 'last_year: { from, to, minutes, game_id, title, game_minutes, estimated, parts } | null (the same 7 days a year ago, when one game held an hour of them; estimated history said with "about") }',
   });
   // ---------- weekly summary ----------
   r.get('/api/v1/summary/week', (c) => {

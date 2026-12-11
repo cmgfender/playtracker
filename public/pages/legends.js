@@ -15,7 +15,8 @@ const href = (c) => `/legend/${c.kind}/${encodeURIComponent(c.id)}`;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const dayTime = (k) => new Date(`${k}T12:00`).getTime();
 const monthYear = (k) => fmtDate(dayTime(k), { month: 'long', year: 'numeric' });
-const platName = (c) => (c.kind === 'platform' ? plat(c.id).label : c.name);
+// (a platform legend is a console, a PS4 or a Switch, or a place such as Steam: the server names it)
+const platName = (c) => (c.kind === 'platform' ? c.name || plat(c.id).label : c.name);
 
 // an era's games: the ones with time in it, and what was unlocked then (often all an older console left)
 const eraGames = (c) => [c.played || !c.unlocks ? plural(c.played, 'game') : null,
@@ -165,7 +166,7 @@ export async function legendPage(view, kind, id, stale) {
   try { key = decodeURIComponent(id); } catch { /* a malformed %-escape: the id as it is */ }
   const l = await api(`/legends/${kind}/${encodeURIComponent(key)}`);
   if (stale()) return;
-  const name = kind === 'platform' ? plat(l.id).label : l.name;
+  const name = kind === 'platform' ? l.name || plat(l.id).label : l.name;
   setTitle(name);
   const t = l.totals;
   const era = l.era;
@@ -186,7 +187,7 @@ export async function legendPage(view, kind, id, stale) {
     ${standingLine(l)}
     <div class="card lg-story" style="margin-top:16px"><div class="card-h"><h2>The story</h2></div>
       ${l.chapters.length ? l.chapters.map((c) => `<div class="lg-ch" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('')
-    : `<p class="muted">${kind === 'era' ? 'Nothing you played is dated to this era yet. History from before tracking fills in as its dates are set (Improve history).' : 'There is nothing to tell yet: none of it has been played.'}</p>`}</div>
+    : `<p class="muted">${kind === 'era' ? 'Nothing you played is dated to this era yet. History from before tracking fills in as its dates are set (Date old games, under More).' : 'There is nothing to tell yet: none of it has been played.'}</p>`}</div>
     ${timeChart(l)}
     ${kind === 'era' ? eraCompare(l) : ''}
     ${kind === 'era' && l.milestones?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Milestones reached in it</h2><a class="small" href="/milestones" data-link>All milestones${icon('arrowR', 'ic-inline')}</a></div>

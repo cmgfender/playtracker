@@ -6,7 +6,7 @@ import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } fr
 import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal } from './accounts.js';
-import { stillPlayingSheet, whichDaysSheet } from './fix.js';
+import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet } from './fix.js';
 
 // =====================================================================
 // Dashboard
@@ -105,7 +105,7 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
       act: hasData && nd ? '<a class="btn sm" href="/duplicates" data-link>Review</a>' : '' },
     { title: 'Date old playtime', done: hasData && pctSolid >= 80,
       text: !hasData ? 'Hours played before tracking are dated from what the platforms report.' : histMin ? `${pctSolid}% of the ${fmtHours(histMin)}h before tracking is dated solidly` : 'No history before tracking to date',
-      act: hasData && pctSolid < 80 ? '<a class="btn sm" href="/history" data-link>Improve history</a>' : '' },
+      act: hasData && pctSolid < 80 ? '<a class="btn sm" href="/history" data-link>Date old games</a>' : '' },
     ...(state.authEnabled || state.runtime === 'ios' ? [] : [{ title: 'Protect with a password', done: false, text: 'Until you set one, anyone who can reach this server can see and change your data.', act: `<a class="btn sm" href="/settings#security" data-link>${icon('key')}Set a password</a>` }]),
   ];
   const active = steps.findIndex((s) => !s.done);
@@ -172,6 +172,7 @@ export async function dashboard(view, stale) {
     api('/still-playing').catch(() => null),
     api('/which-days').catch(() => null),
     api('/same-play').catch(() => null),
+    api('/statuses/suggestions').catch(() => null),
   ]);
   const slow = () => ({
     recap: on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
@@ -213,7 +214,7 @@ export async function dashboard(view, stale) {
 
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
-  const [heat, upNext, dupes, hist, brief, still, gaps, same] = await (early || fast());
+  const [heat, upNext, dupes, hist, brief, still, gaps, same, sugg] = await (early || fast());
   if (stale()) return;
   const asked = { slow: slow() };
   // a slow section that answers within a moment is drawn with the page (no card popping in when
@@ -234,6 +235,8 @@ export async function dashboard(view, stale) {
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
     gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread evenly until you say`],
+    // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
+    sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 && ['#status-suggest', 'library', `${sugg.total} games could use a status`, suggestLine(sugg.counts)],
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);
@@ -251,7 +254,7 @@ export async function dashboard(view, stale) {
     suggest: () => '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
     jump: () => (d.now_playing.length ? `<div class="card"><div class="card-h"><h2>Jump back in</h2><a href="/library?sort=trending" data-link>See all</a></div>
       <div class="carousel">${d.now_playing.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${fmtMin(g.recent_minutes)} in 2 wks</div></a>`).join('')}</div></div>` : ''),
-    chart: () => `<div class="card"><div class="card-h"><h2>Last 30 days</h2><a href="/stats" data-link>Stats${arrow()}</a></div>
+    chart: () => `<div class="card"><div class="card-h"><h2>Last 30 days</h2><a href="/stats" data-link>Activity${arrow()}</a></div>
         ${barChart(stackedSeries(mo), { size: 'card', title: 'Playtime per day, last 30 days' })}${platformLegend(mo.platforms, estimatedLegend(mo))}</div>`,
     top: () => `<div class="card"><div class="card-h"><h2>Top this month</h2></div>
         ${mo.top_games.length ? topList(mo.top_games, { coverFn: (g) => cover(g), limit: 6 }) : '<p class="muted">No play in the last 30 days.</p>'}</div>`,
@@ -264,7 +267,7 @@ export async function dashboard(view, stale) {
           ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? `next ${ago(a.next_sync_at)}` : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
         </div>
         <div class="row" style="margin-top:12px"><button class="btn sm" data-action="sync-all">${icon('sync')}<span class="lbl">Sync now</span></button><a class="btn sm ghost" href="/accounts?add=1" data-link>${icon('plus')}Add</a></div></div>`,
-    heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Stats${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),
+    heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Activity${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),
     recap: () => (ready.recap ? recapCard(ready.recap.v) : slot('recap')),
     almost: () => (ready.almost ? almostCard(ready.almost.v) : slot('almost')),
     week: () => weekCard(brief),
@@ -313,6 +316,7 @@ export async function dashboard(view, stale) {
     });
   }
   view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
+  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', () => statusSuggestSheet(sugg));
   view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => addPlaySheet());
@@ -461,6 +465,25 @@ function recapCard(w) {
 const slot = (k) => `<div class="card dash-slot" data-dash-slot="${k}" aria-busy="true"><div class="card-h"><h2>${DASH_SECTIONS[k].label}</h2></div><div class="skel"></div></div>`;
 
 // ---------- Today: the brief and its cards ----------
+/**
+ * December and January: the year's review, one tap from Today (it otherwise lives under You), as a link
+ * on the line under the brief (the pick keeps the first screen), until it has been opened once. In
+ * January it is last year's.
+ */
+function reviewLink() {
+  const now = new Date();
+  const mo = now.getMonth();
+  if (mo !== 11 && mo !== 0) return '';
+  const year = mo === 11 ? now.getFullYear() : now.getFullYear() - 1;
+  if (year > (state.latestYear || year)) return '';
+  try { if (localStorage.getItem(`vestigo-wr-seen-${year}`)) return ''; } catch { /* private mode */ }
+  return `<a class="dash-year" href="/wrapped/${year}" data-link>${icon('trail', 'ic-inline')}Your ${year} in review is ready${icon('chevR', 'ic-inline')}</a>`;
+}
+/** What the suggested statuses are, as the quick fix's second line: "3 finished, 5 playing, 12 waiting". */
+function suggestLine(n) {
+  const parts = [n.completed && `${n.completed} at 100%`, n.playing && `${n.playing} you are playing`, n.backlog && `${n.backlog} never played`].filter(Boolean);
+  return `${parts.join(', ')}: your platforms already say so`;
+}
 /** The brief's parts (GET /summary/brief) as markup: figures bold, games linked. */
 function briefText(parts) {
   return parts.map((p) => (typeof p === 'string' ? esc(p) : p.g ? `<a href="/game/${p.g}" data-link>${esc(p.t)}</a>` : `<b>${esc(p.b)}</b>`)).join('');
@@ -471,8 +494,10 @@ function briefHead(b, greeting, d, wk) {
   const t = d.today;
   const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
   const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
-  if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${fmtMin(wk.total_minutes)} this week</h1><p>${weekLine(d)}</p>`;
-  return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(b.parts)}</h1><p>${sub}</p>`;
+  if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${fmtMin(wk.total_minutes)} this week</h1><p>${weekLine(d)}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
+  // (and this week a year ago, when there was one to remember)
+  const ago = b.last_year?.parts ? `<p class="brief-ago small muted">${briefText(b.last_year.parts)}</p>` : '';
+  return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(b.parts)}</h1><p>${sub}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>${ago}`;
 }
 /** A tracking problem as a quick fix, in plain words: [what, what to do]. */
 function healthFix(h, accounts) {
@@ -490,7 +515,9 @@ function almostCard(m) {
   if (!near.length && !fresh) return '';
   const left = (x) => {
     const n = x.target - x.current;
-    if (/hours$/.test(x.kind)) return n < 1 ? `${Math.max(1, Math.round(n * 60))}m to go` : `${Math.ceil(n)}h to go`;
+    // (and, at the last 30 days' pace, around when: the server's eta)
+    const eta = x.eta ? ` · ~${new Date(`${x.eta}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
+    if (/hours$/.test(x.kind)) return (n < 1 ? `${Math.max(1, Math.round(n * 60))}m to go` : `${Math.ceil(n)}h to go`) + eta;
     return x.kind === 'streak' ? `${plural(Math.ceil(n), 'day')} to go` : `${Math.ceil(n).toLocaleString()} to go`;
   };
   const what = (x) => (x.game_id && x.title ? esc(x.text).replace(esc(x.title), `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : esc(x.text));
@@ -506,7 +533,7 @@ function weekCard(b) {
   const usual = b.usual_day_minutes || 0;
   const top = Math.max(usual, ...b.days.map((x) => x.minutes), 1);
   const wd = (k) => new Date(`${k}T12:00`).toLocaleDateString(undefined, { weekday: 'short' });
-  return `<div class="card" id="dash-week"><div class="card-h"><h2>Last 7 days</h2><a href="/stats?range=7d" data-link>Stats${arrow()}</a></div>
+  return `<div class="card" id="dash-week"><div class="card-h"><h2>Last 7 days</h2><a href="/stats?range=7d" data-link>Activity${arrow()}</a></div>
     <div class="wk7" role="img" aria-label="${esc(b.days.map((x) => `${wd(x.day)} ${fmtMin(x.minutes)}`).join(', '))}${usual ? `; your usual day ${fmtMin(usual)}` : ''}">
       ${usual ? `<div class="wk7-u" style="bottom:${(usual / top) * 100}%"></div>` : ''}
       ${b.days.map((x, i) => `<div class="wk7-c"><i class="${i === b.days.length - 1 ? 'on' : ''}" style="height:${x.minutes ? Math.max(3, (x.minutes / top) * 100) : 0}%"></i></div>`).join('')}

@@ -91,13 +91,15 @@ export function badge(x) {
 
 /** How far along, rounded as totals are elsewhere (216.6h is "217h" on the game too), but never the target itself before it is reached. */
 const shownSoFar = (cur, target) => Math.min(Math.round(cur), cur < target ? Math.ceil(target) - 1 : Infinity);
+/** "At your pace, around Dec 22": when an hour mark falls if the last 30 days go on (the server's eta). */
+const etaLine = (x) => (x.eta ? `<div class="tiny muted ms-eta">At your pace, around ${esc(fmtDate(new Date(`${x.eta}T12:00`).getTime(), { month: 'short', day: 'numeric', ...(x.eta.slice(0, 4) !== String(new Date().getFullYear()) ? { year: 'numeric' } : {}) }))}</div>` : '');
 function comingTile(x) {
   const g = GRADE[x.grade] || GRADE.bronze;
   const unit = /hours$/.test(x.kind) ? 'h' : '';
   return `<div class="ms-next" style="--mc:var(--m-${g.key})">
     <div class="row" style="gap:10px;align-items:flex-start"><span class="tc-ghost" title="${g.label}">${cup(g.key, 'ghost')}</span><span class="ms-t grow">${words(x)}<span class="tc-metal">${g.label}</span></span></div>
     <div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div>
-    <div class="tiny muted">${shownSoFar(x.current, x.target).toLocaleString()}${unit} of ${x.target.toLocaleString()}${unit} · ${x.percent}%</div></div>`;
+    <div class="tiny muted">${shownSoFar(x.current, x.target).toLocaleString()}${unit} of ${x.target.toLocaleString()}${unit} · ${x.percent}%</div>${etaLine(x)}</div>`;
 }
 
 const num = (x) => Number(x || 0).toLocaleString();
@@ -219,7 +221,10 @@ export async function milestonesPage(view, stale) {
   const g = m.grades || {};
   const medals = METALS.filter((k) => g[k]).map((k) => `${num(g[k])} ${GRADE[k].label.toLowerCase()}`).join(', ');
   const coming = m.coming.filter((x) => x.current > 0).slice(0, 6);
-  view.innerHTML = `${metalDefs()}<div class="page-h"><div><h1>Trophy case</h1><p>${m.total ? `What you have earned, every platform, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'What you earn, from the first game on'}</p></div>${m.total ? shareButton('.tc-case', 'My trophy case', `${num(m.total)} trophies${medals ? ` (${medals})` : ''} across my whole gaming life. Tracked with Vestigo.`) : ''}</div>
+  view.innerHTML = `${metalDefs()}<div class="page-h"><div><h1>Trophy case</h1><p>${m.total ? `What you have earned, every platform, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'What you earn, from the first game on'}</p><p class="small muted tc-about">Vestigo’s own awards for your play, not PlayStation trophies or Xbox achievements: those are under <a class="link" href="/achievements" data-link>Achievements</a>.</p></div>${m.total ? shareButton('.tc-case', 'My trophy case', `${num(m.total)} trophies${medals ? ` (${medals})` : ''} across my whole gaming life. Tracked with Vestigo.`, {
+    kicker: 'My trophy case', foot: 'Every platform, all time', big: num(m.total), bigLabel: m.total === 1 ? 'trophy for my gaming life' : 'trophies for my gaming life', title: medals ? medals[0].toUpperCase() + medals.slice(1) : '',
+    rows: [life?.minutes && ['Hours played', num(Math.round(life.minutes / 60))], life?.games && ['Games', num(life.games)], life?.achievements && ['Achievements', num(life.achievements)], firstYear && ['Since', firstYear]].filter(Boolean),
+  }) : ''}</div>
     ${has ? trophyCase(life, m) : ''}
     ${coming.length ? `<section class="tc-sec" id="ms-next"><div class="tc-sec-h"><h2>Next on the shelf</h2><span class="tiny muted">nearest first</span></div><div class="card"><div class="ms-next-grid">${coming.map(comingTile).join('')}</div></div></section>` : ''}
     ${has && life ? recordsGrid(life, rec) + firstsRow(m) : ''}
@@ -228,7 +233,7 @@ export async function milestonesPage(view, stale) {
   bindShare(view);
   const host = view.querySelector('#ms-page');
   if (!m.total && !m.coming.some((x) => x.current > 0)) {
-    host.innerHTML = `<div class="card">${emptyState('trophy', 'No milestones yet', 'Connect Steam, Xbox or PlayStation (or add a game with the hours you played): every hour, game and achievement of your history counts, from the first one on.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
+    host.innerHTML = `<div class="card">${emptyState('trophy', 'No milestones yet', 'Connect Steam, Xbox, PlayStation or Nintendo (or add a game with the hours you played): every hour, game and achievement of your history counts, from the first one on.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
     return;
   }
   const paint = () => {

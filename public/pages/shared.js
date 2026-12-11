@@ -214,7 +214,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
 }
 
 /** Sessions one sync split from several launches over the same window: equal parts, no times of their own. */
-const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
+export const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
   && a.kind === 'play' && b.kind === 'play' && a.window_start && a.window_start === b.window_start && a.window_end === b.window_end && a.source !== 'manual' && b.source !== 'manual';
 /**
  * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read
@@ -465,7 +465,9 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
     return b;
   };
   const assumedWords = (mins) => (!hint.assumed || !mins ? '' : `The ${fmtMin(hint.assumed)} assumed from its achievements go: the game counts your ${fmtMin(mins)} instead.`);
-  const links = [{ label: 'Fill in a form instead', form: true }, ...alt];
+  // a game you have not played yet (a wishlist or backlog game) is one tap away wherever the + opens
+  const addOnly = { label: 'Add a game without play (wishlist, backlog)', run: (typed) => import('./when.js').then((m) => m.addGameModal({ title: typed || '' })).catch(fail) };
+  const links = [{ label: 'Fill in a form instead', form: true }, ...alt, ...(game ? [] : [addOnly])];
   return fixSheet({
     title: game ? `Add play: ${esc(game.title)}` : 'Add play',
     choices: [{
@@ -520,7 +522,8 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
           if (!b) return;
           const l = links[Number(b.dataset.alt)];
           el.querySelector('.mh [data-close]').click();
-          setTimeout(() => (l.form ? logSessionModal(picked, onDone) : l.run()), 0);
+          const typed = picked ? '' : (gp?.value || '').trim();
+          setTimeout(() => (l.form ? logSessionModal(picked, onDone) : l.run(typed)), 0);
         });
       },
       request: async (dry) => {
@@ -679,18 +682,38 @@ export function prose(parts) {
 
 /**
  * A Share button for one part of a page (the trophy case plaque, Year in review): inside the iOS app
- * it opens the share sheet with a picture of `selector` (window.vestigoApp.share); in a browser that
- * can share, the text and a link. Nothing where neither can. Wire it with bindShare(view).
+ * it opens the share sheet with a picture of `selector` (window.vestigoApp.share). In a browser,
+ * with `card` (see sharecard.js), a picture drawn for sharing: the share sheet where the browser can
+ * share files, else it is saved (a desktop browser). Without a card: the text and a link where the
+ * browser can share. Wire it with bindShare(view).
  */
-export function shareButton(selector, title, text) {
-  if (!window.vestigoApp?.share && !navigator.share) return '';
-  return `<button class="btn ghost sm" data-share="${esc(selector)}" data-share-title="${esc(title)}" data-share-text="${esc(text)}">${icon('share')}Share</button>`;
+export function shareButton(selector, title, text, card = null) {
+  if (!window.vestigoApp?.share && !navigator.share && !card) return '';
+  return `<button class="btn ghost sm" data-share="${esc(selector)}" data-share-title="${esc(title)}" data-share-text="${esc(text)}"${card ? ` data-share-card="${esc(JSON.stringify(card))}"` : ''}>${icon('share')}Share</button>`;
 }
 
 export function bindShare(view) {
-  view.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => {
-    const { share: selector, shareTitle: title, shareText: text } = b.dataset;
-    if (window.vestigoApp?.share) window.vestigoApp.share({ selector, title, text });
-    else navigator.share?.({ title, text, url: location.href }).catch(() => {});
+  view.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', async () => {
+    const { share: selector, shareTitle: title, shareText: text, shareCard } = b.dataset;
+    if (window.vestigoApp?.share) { window.vestigoApp.share({ selector, title, text }); return; }
+    if (!shareCard) { navigator.share?.({ title, text, url: location.href }).catch(() => {}); return; }
+    b.disabled = true;
+    try {
+      const { drawShareCard } = await import('../sharecard.js');
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7656ff';
+      const blob = await drawShareCard(JSON.parse(shareCard), { accent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#7656ff' });
+      const name = `${title.replace(/[^\w\s-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'vestigo'}.png`;
+      const file = new File([blob], name, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title, text }).catch((e) => { if (e?.name !== 'AbortError') throw e; });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = name;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        toast(`Saved ${name}: a picture to post or send`);
+      }
+    } catch (e) { fail(e); } finally { b.disabled = false; }
   }));
 }

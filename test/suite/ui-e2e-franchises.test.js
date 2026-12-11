@@ -90,7 +90,8 @@ describe('Vestigo web UI: legends and series', UI, () => {
       await waitView(page);
       assert.equal((await page.locator('#view h1').innerText()).trim(), 'Legends');
       assert.match(await page.locator('.lg-career').innerText(), /across 2 games/);
-      assert.deepEqual(await page.locator('.lg-sec h2').allInnerTexts(), ['Your eras', 'Series', 'Console generations', 'Trends', 'Makers']);
+      // (platforms are consoles: Halo 3 on the 360 and Halo 5 on the Series X are two, so the section shows)
+      assert.deepEqual(await page.locator('.lg-sec h2').allInnerTexts(), ['Your eras', 'Series', 'Console generations', 'Trends', 'Makers', 'Platforms']);
       assert.equal(await page.locator('.side-nav a.active').innerText(), 'You');
       assert.equal(await page.locator('#view .subnav a[aria-current="page"]').innerText(), 'Legends');
       await page.locator('#lg-series .fr-card', { hasText: 'Halo' }).click();
