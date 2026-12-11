@@ -109,6 +109,52 @@ describe('release audit, web: the demo library', UI, () => {
       clean(h);
     } finally { await h.close(); }
   });
+
+  test('WEB-4: N, then typing at once: every key lands in Add play\'s box ("45 min", not "5 min")', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.keyboard.press('n');
+      await page.keyboard.type('45 min hollow knight this morning'); // no wait for the sheet
+      await waitUntil(async () => (await page.locator('#add-say').inputValue()) === '45 min hollow knight this morning', { message: `all of it typed (${await page.locator('#add-say').inputValue().catch(() => '')})` });
+      await page.locator('.fx-preview', { hasText: '45m' }).waitFor();
+      // Esc: focus goes back to the page, not lost on <body>
+      await page.keyboard.press('Escape');
+      await page.locator('#add-say').waitFor({ state: 'detached' });
+      assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), 'BODY');
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-14: Enter in Add play\'s box adds the play (Shift+Enter is a new line); Ctrl+Enter saves the Log a session form', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      const hades = await minutesOf(S, 'Hades');
+      await page.keyboard.press('n');
+      await page.keyboard.type('2 hours of Hades');
+      await page.keyboard.press('Shift+Enter');
+      assert.equal(await page.locator('#add-say').inputValue(), '2 hours of Hades\n', 'Shift+Enter: a new line');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type(' yesterday');
+      await waitUntil(() => page.locator('#fx-go').isEnabled(), { message: 'Add play can be pressed' });
+      await page.keyboard.press('Enter');
+      await toast(page, 'Logged 2h of Hades');
+      assert.equal(await minutesOf(S, 'Hades'), hades + 120);
+      // the form: pick a game, then Ctrl+Enter from where you are
+      const bal = await minutesOf(S, 'Balatro');
+      await openAddPlay(page);
+      await page.locator('[data-alt="0"]').click();
+      await page.locator('#gp').pressSequentially('Balatro');
+      await page.locator('#gp-list [data-pick]').first().waitFor();
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+      await page.locator('#log-form .vh', { hasText: 'Balatro picked' }).waitFor({ state: 'attached' });
+      await page.keyboard.press('Control+Enter');
+      await toast(page, 'Logged 1h of Balatro');
+      assert.equal(await minutesOf(S, 'Balatro'), bal + 60);
+      clean(h);
+    } finally { await h.close(); }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {

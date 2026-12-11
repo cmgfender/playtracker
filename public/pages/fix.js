@@ -444,6 +444,13 @@ export const addSayField = (id) => sayField(id, {
 /** The say box of a sheet: read on every keystroke, its questions answered with a tap. */
 export function mountSay(el, id, g, hint, refresh, opts = {}) {
   const box = el.querySelector(`#${id}-say`);
+  // Enter saves (as the sheet's button would, once it can); Shift+Enter is a new line
+  box.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    e.preventDefault();
+    const go = el.querySelector('#fx-go');
+    if (go && !go.disabled) go.click();
+  });
   const read = el.querySelector(`#${id}-say-read`);
   const fields = el.querySelector(`[data-say-fields="${id}"]`);
   const state = { text: '', res: null, answers: { eras: {}, anchors: {} }, made: {}, ctx: null, edits: [] };
