@@ -26,13 +26,14 @@ for (const seed of seeds) {
       const ids = ['1001', '1002', '1003'];
       ids.forEach((id, i) => x.title(id, { name: ['Halo Infinite', 'Forza Horizon 5', 'Starfield'][i], minutes: 300 * (i + 1), lastPlayed: T0 - (5 + 60 * i) * DAY }));
       const acc = await h.link(x); await h.sync(acc.id);
-      const games = h.db.prepare('SELECT id FROM games').all().map((g) => g.id);
+      let games = h.db.prepare('SELECT id FROM games').all().map((g) => g.id);
       const extOf = (gid) => h.db.prepare('SELECT ext_id FROM entries WHERE game_id = ? AND account_id IS NOT NULL').get(gid)?.ext_id;
       const playingSince = new Map();
       const fixes = [];
       for (let step = 0; step < STEPS; step++) {
+        games = h.db.prepare('SELECT id FROM games').all().map((g) => g.id);
         const gid = pick(games);
-        const op = pick(['status', 'status', 'status', 'sync', 'presence', 'log', 'dates', 'undo', 'which', 'toast', 'wait']);
+        const op = pick(['status', 'status', 'status', 'sync', 'presence', 'log', 'dates', 'undo', 'which', 'toast', 'wait', 'merge', 'hide', 'exclude', 'delete', 'still']);
         const before = minutesOf(h.db);
         let pure = false;
         if (op === 'status') {
@@ -105,6 +106,54 @@ for (const seed of seeds) {
             if (r.status === 200) fixes.push(r.body.change.id);
             log.push(`${step} which-days ${JSON.stringify(ans)}`);
           }
+        } else if (op === 'merge') {
+          // a duplicate (a copy added by hand, with a status and maybe a date) merged in, either way round
+          const st = pick(STATUSES);
+          const d = (await h.post('/games', { title: `Dupe ${step}`, status: st, ...(st === 'completed' && rnd() < 0.5 ? { completed_on: '2025' } : {}) })).body;
+          if (!d?.id) { log.push(`${step} merge: add refused`); continue; }
+          const g0 = h.db.prepare('SELECT status FROM games WHERE id = ?').get(gid).status;
+          const [target, source] = rnd() < 0.5 ? [gid, d.id] : [d.id, gid];
+          const r = await h.post(`/games/${target}/merge`, { source_ids: [source] });
+          assert.equal(r.status, 200, r.text);
+          if (r.body.change) fixes.push(r.body.change.id);
+          const after = h.db.prepare('SELECT status FROM games WHERE id = ?').get(target).status;
+          const known = [g0, st].filter((s) => s !== 'unset' && s !== 'wishlist');
+          // (the merged game says one of the two statuses, or Playing/no status for a wish met by play)
+          assert.ok([g0, st, 'playing', 'unset'].includes(after), `seed ${seed} step ${step}: merge of ${g0} and ${st} gave ${after}`);
+          if (known.length && ['unset', 'wishlist'].includes(after)) assert.fail(`seed ${seed} step ${step}: merge of ${g0} and ${st} lost the status (${after})`);
+          playingSince.delete(source);
+          if (after === 'playing') playingSince.set(target, Date.now());
+          log.push(`${step} merge ${source} (${source === gid ? g0 : st}) into ${target} (${target === gid ? g0 : st}) -> ${after}`);
+        } else if (op === 'hide') {
+          const g0 = await h.get(`/games/${gid}`);
+          await h.patch(`/games/${gid}`, { hidden: !g0.hidden });
+          pure = true;
+          log.push(`${step} ${gid} hidden=${!g0.hidden}`);
+        } else if (op === 'exclude') {
+          const e = h.db.prepare('SELECT id, excluded FROM entries WHERE game_id = ? ORDER BY id LIMIT 1').get(gid);
+          if (e) { const r = await h.patch(`/entries/${e.id}`, { excluded: !e.excluded }); if (r.body?.change) fixes.push(r.body.change.id); }
+          log.push(`${step} ${gid} exclude toggle`);
+        } else if (op === 'delete') {
+          // deleted, then Undo: the game comes back as it was
+          const g0 = await h.get(`/games/${gid}`);
+          const r = await h.call('DELETE', `/games/${gid}?force=true`);
+          assert.equal(r.status, 200, r.text);
+          const u = await h.post(`/changes/${r.body.change.id}/undo`, {});
+          assert.equal(u.status, 200, u.text);
+          const g1 = await h.get(`/games/${gid}`);
+          assert.equal(g1.status, g0.status, `seed ${seed} step ${step}: delete+undo status`);
+          assert.deepEqual(g1.dates, g0.dates, `seed ${seed} step ${step}: delete+undo dates`);
+          pure = true;
+          log.push(`${step} ${gid} delete and undo`);
+        } else if (op === 'still') {
+          const q = (await h.get('/still-playing')).items;
+          if (q.length) {
+            const ans = pick(['playing', 'paused', 'beaten', 'dropped', 'unset']);
+            const r = await h.post('/still-playing', { game_ids: [q[0].game_id ?? q[0].id], answer: ans });
+            assert.equal(r.status, 200, r.text);
+            if (r.body.change) fixes.push(r.body.change.id);
+            log.push(`${step} still playing? ${ans}`);
+          }
         } else {
           clock.set(Date.now() + Math.floor(rnd() * 20) * DAY);
           log.push(`${step} wait`);
@@ -118,6 +167,8 @@ for (const seed of seeds) {
         // ("Still playing?" is checked against when you set Playing; an undo or fix may set it too)
         for (const g of h.db.prepare("SELECT id FROM games WHERE status <> 'playing'").all()) playingSince.delete(g.id);
         assert.deepEqual(await statusDisagreements(h.db, h.get, { playingSince, years: [2026] }), [], where);
+        // a game with play on record is never a wish
+        assert.deepEqual(h.db.prepare(`SELECT g.id FROM games g WHERE g.status = 'wishlist' AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND e.playtime_min > 0)`).all(), [], `${where}: a played game on the wish list`);
       }
     } finally { await h.close(); }
   });

@@ -1,5 +1,6 @@
 import { normalizeTitle } from './titles.js';
 import { fillDates, DATE_FIELDS } from './statusdates.js';
+import { fulfilWishes, markPlayingNow } from './status.js';
 
 // Helpers for games / entries shared by sync, import and the API.
 
@@ -43,6 +44,9 @@ export function pruneEmptyGames(db) {
   db.prepare('DELETE FROM games WHERE id NOT IN (SELECT DISTINCT game_id FROM entries)').run();
 }
 
+// How far along a status says you are, for a merge of two copies of one game
+const MERGE_RANK = { unset: 0, wishlist: 1, backlog: 2, paused: 3, playing: 4, dropped: 4, beaten: 5, completed: 6 };
+
 /** Move all entries of `sourceIds` into `targetId`, consolidating manual entries. */
 export function mergeGames(db, targetId, sourceIds) {
   const now = Date.now();
@@ -57,8 +61,19 @@ export function mergeGames(db, targetId, sourceIds) {
     db.prepare(`UPDATE games SET
       cover_url = COALESCE(cover_url, ?), rating = COALESCE(rating, ?),
       notes = CASE WHEN COALESCE(notes,'') = '' THEN ? WHEN COALESCE(?, '') = '' THEN notes ELSE notes || char(10) || ? END,
-      favorite = MAX(favorite, ?), status = CASE WHEN status = 'unset' THEN ? ELSE status END, updated_at = ?
-      WHERE id = ?`).run(src.cover_url, src.rating, src.notes, src.notes, src.notes, src.favorite, src.status, now, targetId);
+      favorite = MAX(favorite, ?), updated_at = ?
+      WHERE id = ?`).run(src.cover_url, src.rating, src.notes, src.notes, src.notes, src.favorite, now, targetId);
+    // the status: the target's, unless it says less than the other's - no status, a wish, or a
+    // backlog the other copy shows you played (a Completed duplicate merged into a Backlog one is
+    // Completed). A wish never comes in over play (fulfilWishes runs at the end)
+    const cur = db.prepare('SELECT status FROM games WHERE id = ?').get(targetId).status;
+    if (MERGE_RANK[src.status] > MERGE_RANK[cur] && (cur === 'unset' || cur === 'wishlist' || (cur === 'backlog' && MERGE_RANK[src.status] > MERGE_RANK.backlog))) {
+      db.prepare('UPDATE games SET status = ? WHERE id = ?').run(src.status, targetId);
+    }
+    // "Still playing?" counts from the later of the two copies' "yes, playing" (the other's play
+    // comes in with the merge, and must not make a game you just set Playing look forgotten)
+    const still = db.prepare('SELECT MAX(created_at) t FROM dismissed_duplicates WHERE key IN (?, ?)').get(`still:${targetId}`, `still:${sid}`).t;
+    if (still) markPlayingNow(db, targetId, still);
     // when you started, beat, completed or dropped it: the target's own dates win, the other's fill gaps
     fillDates(db, targetId, Object.fromEntries(DATE_FIELDS.map((f) => [f, src[f]])), { now });
     // "Not now" / "Never suggest" follow the game into the merge (the target's own choice wins)
@@ -84,6 +99,8 @@ export function mergeGames(db, targetId, sourceIds) {
     db.prepare('UPDATE entries SET playtime_min = playtime_min + ? WHERE id = ?').run(m.playtime_min, k.id);
     db.prepare('DELETE FROM entries WHERE id = ?').run(m.id);
   }
+  // a wish merged into a game with play (or a target on the wish list given the other's play)
+  fulfilWishes(db, { now, gameIds: [targetId] });
 }
 
 /** Detach an entry into its own game. */

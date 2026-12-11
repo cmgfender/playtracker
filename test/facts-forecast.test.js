@@ -188,6 +188,7 @@ describe('finish forecast and backlog', () => {
       available: true, game_id: rpg, typical_minutes: 1800, basis: 'main', pace_ratio: 1, personal_pace: false,
       expected_minutes: 1800, played_minutes: 480, remaining_minutes: 1320, percent: 27,
       weekly_minutes: 153, weeks: 8.6, finish_day: '2026-05-17', state: 'playing', text: null,
+      replay: false, replay_since: null,
       last_played_day: '2026-03-18', idle_days: 0, assumed_minutes: 0, quiet: null,
     }); // 480 minutes in 22 days are 153 a week; 1320 left are 8.6 weeks
     assert.equal(f.text, 'About 9 weeks to finish: 22h left of 30h typical, at 2h 33m a week.');

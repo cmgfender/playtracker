@@ -24,7 +24,7 @@ const startOfDay = (t) => { const d = new Date(t); d.setHours(12, 0, 0, 0); retu
  */
 export function statusSuggestions(db, { now = Date.now() } = {}) {
   const rows = db.prepare(`
-    SELECT g.id, g.title, g.cover_url,
+    SELECT g.id, g.title, g.cover_url, COALESCE(g.started_on, g.beaten_on, g.completed_on, g.dropped_on) dated,
       SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min ELSE 0 END) minutes,
       MAX(CASE WHEN e.excluded = 0 THEN e.last_played_at END) entry_last,
       (SELECT MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) FROM sessions s JOIN entries e2 ON e2.id = s.entry_id
@@ -58,7 +58,8 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
       // calendar days where the person is (9 PM yesterday is "yesterday", not "today")
       const days = Math.max(0, Math.round((startOfDay(now) - startOfDay(last)) / DAY));
       why = days === 0 ? 'Played today' : days === 1 ? 'Played yesterday' : `Played ${days} days ago`;
-    } else if (r.owned > 0 && minutes === 0 && !last) {
+    } else if (r.owned > 0 && minutes === 0 && !last && !r.dated) {
+      // (a game with a start, finish or drop date was played somewhere, so it is no backlog)
       status = 'backlog';
       why = 'Owned, never played';
     }
