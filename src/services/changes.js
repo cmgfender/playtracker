@@ -109,7 +109,7 @@ const derived = (t, row) => t.name === 'sessions' && row.source === 'inferred';
 function histInputs(json) {
   const h = JSON.parse(json || '{}');
   for (const k of DERIVED_HIST) delete h[k];
-  if (h.manual) { const { chunks, undated, ...m } = h.manual; h.manual = m; } // eslint-disable-line no-unused-vars
+  if (h.manual) { const { chunks, undated, ...m } = h.manual; h.manual = m; }
   return h;
 }
 const sameCol = (t, col, x, y) => {

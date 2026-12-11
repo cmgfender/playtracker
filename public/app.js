@@ -658,7 +658,6 @@ export function navigate(path, { replace = false, focus = true, root = false } =
 // ---------- the iOS app's tabs: each keeps its own pages and scroll, as a native tab bar does ----------
 // A tab's pages are kept as a list of { p: path, y: scroll } (sessionStorage: a reload keeps them).
 // Switching back to a tab rebuilds its pages as history entries, so Back and swipe-back still walk them.
-const TAB_PATHS = () => [...NAV.filter((n) => n.tab).map((n) => n.path), '/more'];
 /** The tab a path belongs to when nothing says otherwise (a launch, a link from a widget). */
 function tabOf(path) {
   const p = path.split('?')[0].replace(/\/+$/, '') || '/';

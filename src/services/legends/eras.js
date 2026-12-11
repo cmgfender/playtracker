@@ -201,7 +201,6 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
     if (o.p && last && last.p === o.p && last.to === o.y - 1) { last.to = o.y; last.minutes += o.m; for (const [p, m] of o.plats) last.plats.set(p, (last.plats.get(p) || 0) + m); } else if (o.p) runs.push({ p: o.p, from: o.y, to: o.y, minutes: o.m, plats: new Map(o.plats) });
   }
   if (new Set(runs.map((r) => r.p)).size > 1) {
-    const thisYear = Number(today.slice(0, 4));
     const and = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
     const monthName = (k) => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 15).toLocaleString('en-US', { month: 'long', year: 'numeric' });
     for (const r of runs.filter((x) => x.to - x.from >= 1)) {

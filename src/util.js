@@ -1,3 +1,4 @@
+// @ts-check
 export function fmtMinutes(min) {
   const m = Math.round(Number(min) || 0);
   if (m < 60) return `${m}m`;

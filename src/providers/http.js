@@ -1,6 +1,14 @@
+// @ts-check
+/** @typedef {{ status?: number, auth?: boolean, rateLimited?: boolean, retryAfter?: number, resetAt?: number }} ProviderErrorInfo */
+
 export class ProviderError extends Error {
+  /** @param {string} message @param {ProviderErrorInfo} [info] */
   constructor(message, { status, auth = false, rateLimited = false, retryAfter, resetAt } = {}) {
     super(message);
+    /** no more retries: the caller gives up now */
+    this.final = false;
+    /** a network's temporary block (403 page), not a credentials problem */
+    this.blocked = false;
     this.name = 'ProviderError';
     this.status = status;
     this.auth = auth;
@@ -13,6 +21,11 @@ export class ProviderError extends Error {
 /**
  * fetch + JSON with timeout, retries on 429/5xx (honouring Retry-After), readable errors,
  * and an optional `onResult` hook used for per-account API usage accounting.
+ */
+/**
+ * @param {string} url
+ * @param {RequestInit & { raw?: boolean }} [opts]
+ * @param {{ retries?: number, timeoutMs?: number, onResult?: (r: object) => void, maxRetryWaitS?: number }} [how]
  */
 export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30 } = {}) {
   let lastErr;
@@ -92,6 +105,7 @@ async function readText(res, host, max = MAX_RESPONSE_BYTES) {
   return text + dec.decode();
 }
 
+/** @type {[RegExp, string][]} */
 const PLATFORM_HOSTS = [[/playstation|sony|psn/i, 'PlayStation Network'], [/xbl\.io|xboxlive|xbox/i, 'Xbox'], [/steam/i, 'Steam']];
 const platformOf = (host) => PLATFORM_HOSTS.find(([re]) => re.test(host))?.[1] || null;
 const HTML = /^\s*<(!doctype|html|head|body|title|h1)\b/i;

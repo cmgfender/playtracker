@@ -8,7 +8,7 @@
 // achievement unlocks, "around March 2015" or "in 2015" for estimated history, "date unknown" for
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
-import { esc, fmtDate, fmtMin, icon, api, plural, plat, cover, imgSrc, monogram } from '../app.js';
+import { esc, fmtDate, fmtMin, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare } from './shared.js';
 
 export const CATS = [

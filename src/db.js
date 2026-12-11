@@ -1,9 +1,11 @@
+// @ts-check
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
 
+/** @type {(string | ((db: DatabaseSync) => void))[]} */
 const MIGRATIONS = [
   // 1: initial schema
   `
@@ -388,7 +390,7 @@ const MIGRATIONS = [
     }
     // the covering indexes carry basis too, so stats by basis stay index-only; in the range index
     // it follows platform, so GROUP BY day, platform, estimated, basis streams off the index
-    const idx = (n) => db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(n)?.sql || '';
+    const idx = (n) => String(db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(n)?.sql || '');
     if (!/platform, basis/.test(idx('play_days_range'))) db.exec('DROP INDEX IF EXISTS play_days_range; CREATE INDEX play_days_range ON play_days(excluded, estimated, day, platform, basis, game_id, minutes, ends);');
     if (!/basis/.test(idx('play_days_game'))) db.exec('DROP INDEX IF EXISTS play_days_game; CREATE INDEX play_days_game ON play_days(game_id, excluded, estimated, day, platform, minutes, ends, basis);');
   },
@@ -615,7 +617,8 @@ function migrate(db) {
   for (let v = version; v < MIGRATIONS.length; v++) {
     db.exec('BEGIN');
     try {
-      if (typeof MIGRATIONS[v] === 'function') MIGRATIONS[v](db); else db.exec(MIGRATIONS[v]);
+      const step = MIGRATIONS[v];
+      if (typeof step === 'function') step(db); else db.exec(step);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
     } catch (err) {

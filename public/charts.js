@@ -316,7 +316,6 @@ registerChart('bar', (data, opts, box) => {
   const scale0 = niceScale(max, { unit, target: Math.max(2, Math.min(5, Math.floor((box.h - 28) / 34))) });
   const fmt = opts.formatTick || scale0.fmt;
   const a = plotArea(box, scale0.ticks.map(fmt));
-  const y = (v) => a.y + a.h - (v / scale0.max) * a.h;
   const slot = a.w / n;
   const gap = Math.max(1, Math.min(6, slot * 0.28));
   const bw = Math.max(1, Math.min(opts.maxBar || 44, slot - gap));

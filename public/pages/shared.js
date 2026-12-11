@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
-  esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, undoToast, fail, modal,
-  confirmBox, rerender, state, applyTheme, plural, imgSrc,
+  esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
+  rerender, state, applyTheme, plural, imgSrc,
 } from '../app.js';
 import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { findGame } from '../playtext.js';

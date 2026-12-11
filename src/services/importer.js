@@ -35,7 +35,7 @@ function delimiterOf(src) {
 export function parseCsv(text, { commaOnly = false } = {}) {
   const rows = [];
   let row = []; let cell = ''; let q = false;
-  const src = String(text).replace(/^﻿/, '');
+  const src = String(text).replace(/^\uFEFF/, '');
   const sep = commaOnly ? ',' : delimiterOf(src);
   for (let i = 0; i < src.length; i++) {
     const c = src[i];

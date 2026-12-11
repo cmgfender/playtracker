@@ -1,3 +1,4 @@
+// @ts-check
 // Automatic backups: a consistent copy of the database (VACUUM INTO) in <data>/backups on a
 // schedule, the newest few kept. One more copy is made before an update changes the schema.
 // Only files this module names are ever pruned: anything else in the folder is left alone.
@@ -35,6 +36,7 @@ export function backupDir(dbFile) {
  * read-only connection of its own, written to a temporary name and renamed when complete, so a
  * half-written file never looks like a backup.
  */
+/** @param {{ db?: import('node:sqlite').DatabaseSync, dbFile: string, dest: string }} what */
 export function snapshot({ db, dbFile, dest }) {
   const part = `${dest}.partial`;
   const src = dbFile && dbFile !== ':memory:' ? new DatabaseSync(dbFile, { readOnly: true }) : db;
@@ -144,7 +146,7 @@ export function backupBeforeUpgrade(dbFile, version, log) {
   try {
     if (!fs.statSync(dbFile).size) return null;
     const ro = new DatabaseSync(dbFile, { readOnly: true });
-    try { current = ro.prepare('PRAGMA user_version').get().user_version; } finally { ro.close(); }
+    try { current = Number(ro.prepare('PRAGMA user_version').get().user_version); } finally { ro.close(); }
   } catch { return null; } // no database yet, or not readable: nothing to keep
   if (!current || current >= version) return null;
   try {

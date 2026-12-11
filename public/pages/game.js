@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, modal, confirmBox, navigate, rerender, state, plural, setTitle, coverHue, tagHref, sized, imgSrc,
+  undoToast, fail, modal, navigate, rerender, state, plural, setTitle, coverHue, tagHref, sized, imgSrc,
 } from '../app.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
@@ -8,7 +8,7 @@ import { arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityTex
 import { whenDialog, conflictList, sureWord, addGameModal } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
-import { datesCard, datesSheet, bindDates, statusGuide, dateWords, DATE_ROWS } from './statusdates.js';
+import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 
 // =====================================================================
 // Game detail
@@ -366,7 +366,6 @@ export async function game(view, id, stale) {
   bindSessionEdits(view);
   $('#g-meta-fix')?.addEventListener('click', () => metaModal(g));
   bindDates(view, g);
-  const patch = async (body, msg) => { try { await api(`/games/${id}`, { method: 'PATCH', body }); if (msg) toast(msg); } catch (e) { fail(e); } };
   /**
    * Status, rating, favourite and hidden change in place at once, are saved, and their toast can
    * take them back: Undo saves the previous value and shows it again.

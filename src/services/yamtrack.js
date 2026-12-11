@@ -27,7 +27,7 @@ export const YAMTRACK_COLS = ['media_id', 'source', 'media_type', 'title', 'imag
 
 /** Is this text a Yamtrack CSV export? (its header names media_type and media_id) */
 export function isYamtrackCsv(text) {
-  const head = String(text || '').replace(/^﻿/, '').split(/\r?\n/, 1)[0].toLowerCase();
+  const head = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0].toLowerCase();
   return /(^|[,;\t"])media_type\b/.test(head) && /(^|[,;\t"])media_id\b/.test(head);
 }
 
