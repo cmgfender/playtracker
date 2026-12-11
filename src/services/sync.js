@@ -982,7 +982,8 @@ export class SyncService {
     let scheduled = nextRun(this.scheduleFor(account), account.last_sync_at, Date.now());
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
-      const backfill = account.last_sync_at + HOUR + 2 * MIN;
+      // (held back only because the iOS app was in the background, not by the hour's budget: soon)
+      const backfill = account.last_sync_at + (account.state.deferred_by === 'background' ? 2 * MIN : HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
     const soon = this.soonFor(account);
@@ -1035,6 +1036,13 @@ export class SyncService {
   usage(accountId) {
     const hour = Math.floor(Date.now() / HOUR);
     return this.db.prepare('SELECT calls, errors, rate_limited FROM api_usage WHERE account_id = ? AND hour = ?').get(accountId, hour) || { calls: 0, errors: 0, rate_limited: 0 };
+  }
+
+  /** Did the account's last finished sync fail because the platform refused its sign-in or key? */
+  signInProblem(accountId) {
+    const s = this.db.prepare("SELECT status, details FROM syncs WHERE account_id = ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(accountId, INTERRUPTED);
+    if (s?.status !== 'error' || !s.details) return false;
+    try { return !!JSON.parse(s.details).auth; } catch { return false; }
   }
 
   /** Until when an account's API quota is exhausted (0 when it isn't). */
@@ -1090,6 +1098,8 @@ export class SyncService {
       },
       warn: (m) => { warnings?.push(m); this.log.warn(m, { account: `${account.platform}/${account.name}` }); },
       stopped: () => this.stopping || !live(),
+      // the iOS app in the background: a refresh has seconds, so a sync reads only a little and saves it
+      background: () => this.presencePaused,
       // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
       keepState: (fields) => {
         if (!live() || !fields || typeof fields !== 'object') return;
@@ -1098,6 +1108,8 @@ export class SyncService {
       // achievements already stored for an entry (providers skip details they have)
       knownAchievements: (entryId) => knownAchievements(this.db, entryId),
       cache: this.platformCache,
+      // sign-in links handed out (Nintendo's verifier), kept in private settings past a restart
+      signIns: { get: () => this.settings.get('nintendo_sign_ins') || {}, set: (v) => this.settings.set({ nintendo_sign_ins: v }) },
     };
   }
 

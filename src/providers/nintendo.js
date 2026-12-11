@@ -27,12 +27,33 @@ const PENDING_MS = 60 * 60_000;
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 
+/**
+ * Sign-ins handed out, kept in `store` too ({ get() -> { state: { verifier, at, token? } }, set(map) },
+ * the server's settings): a restart, or iOS closing the app while you sign in at Nintendo in the
+ * browser, must not lose the verifier the pasted link is checked with. Only the last hour's, 20 at most.
+ */
+function remember(store, state, value, now = Date.now()) {
+  pending.set(state, value);
+  if (!store) return;
+  try {
+    const kept = Object.entries({ ...(store.get() || {}), [state]: value }).filter(([, v]) => v && v.at >= now - PENDING_MS).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
+    store.set(Object.fromEntries(kept));
+  } catch { /* the in-memory copy still works until a restart */ }
+}
+/** Tests: forget the sign-ins held in memory, as a restart does. */
+export function _forgetPending() { pending.clear(); }
+function recall(store, state, now = Date.now()) {
+  if (!state) return null;
+  const p = pending.get(state) || (() => { try { return store?.get()?.[state] || null; } catch { return null; } })();
+  return p && p.at >= now - PENDING_MS ? p : null;
+}
+
 /** A Nintendo Account sign-in link (PKCE); its verifier is kept for an hour, by the link's state. */
-export function signInUrl(now = Date.now()) {
+export function signInUrl(now = Date.now(), store = null) {
   for (const [k, v] of pending) if (v.at < now - PENDING_MS || pending.size > 20) pending.delete(k);
   const state = b64url(crypto.randomBytes(24));
   const verifier = b64url(crypto.randomBytes(32));
-  pending.set(state, { verifier, at: now });
+  remember(store, state, { verifier, at: now }, now);
   const params = new URLSearchParams({
     state, redirect_uri: REDIRECT, client_id: CLIENT_ID, scope: SCOPE, response_type: 'session_token_code',
     session_token_code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()),
@@ -54,10 +75,10 @@ async function sessionToken(account, ctx) {
   if (account.state?.session_token) return { token: account.state.session_token, fresh: false };
   const { code, state } = parseLink(account.config.sign_in_link);
   if (!code) throw new ProviderError(`Paste the link of "Select this account" from the Nintendo sign-in page (it starts with ${REDIRECT})`, { auth: true });
-  const p = pending.get(state);
+  const p = recall(ctx.signIns, state);
   // (exchanged already, by a Test of the form before it was saved: a link works only once)
   if (p?.token) return { token: p.token, fresh: true };
-  if (!p) throw new ProviderError('This sign-in link is from an earlier sign-in page (or Vestigo restarted since). Open the Nintendo sign-in again and paste the new link.', { auth: true });
+  if (!p) throw new ProviderError('This sign-in link is from an earlier sign-in page, or more than an hour old. Open the Nintendo sign-in again and paste the new link.', { auth: true });
   const r = await ctx.http(`${ACCOUNTS}/api/session_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': UA },
@@ -68,6 +89,7 @@ async function sessionToken(account, ctx) {
   });
   if (!r?.session_token) throw new ProviderError('Nintendo returned no session token for this sign-in link', { auth: true });
   p.token = r.session_token;
+  remember(ctx.signIns, state, p);
   return { token: r.session_token, fresh: true };
 }
 
