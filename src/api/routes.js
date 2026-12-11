@@ -307,13 +307,16 @@ export function registerRoutes(r, app) {
   r.put('/api/v1/auth/password', (c) => {
     for (const k of ['current', 'password']) if (c.body[k] != null && typeof c.body[k] !== 'string') throw new HttpError(400, `${k} must be a string`);
     if (auth.enabled() && !auth.checkPassword(String(c.body.current || ''))) throw new HttpError(401, 'Current password is wrong');
-    auth.setPassword(c.body.password ? String(c.body.password) : '');
+    const { revoked } = auth.setPassword(c.body.password ? String(c.body.password) : '');
     if (c.body.password) {
       const s = auth.createLoginSession();
       c.setCookie('pt_session', s.token, s.maxAge);
     }
-    return { ok: true, auth_enabled: auth.enabled() };
-  }, { summary: 'Set, change or remove (empty) the UI password', body: '{ current?, password }' });
+    return { ok: true, auth_enabled: auth.enabled(), tokens_revoked: revoked };
+  }, {
+    summary: 'Set, change or remove (empty) the UI password. Setting or changing it signs out every browser and revokes every full-access API token; read-only tokens (a paired TV) keep working',
+    body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }',
+  });
 
   // ---------- dashboard ----------
   r.get('/api/v1/summary', () => {

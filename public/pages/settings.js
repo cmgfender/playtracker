@@ -363,6 +363,7 @@ export async function settings(view, stale) {
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
           <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : '<p class="small muted" style="margin:0">No password set — anyone on your network can open Vestigo. Set one before exposing it through a reverse proxy.</p>'}
             <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
+            <p class="small muted" style="margin:0">A new password signs out every other browser and turns off every API token with full access, so a token made with the old password stops working. Make new ones afterwards. Read-only tokens, like a paired Apple TV’s, keep working.</p>
             <div><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
         </div>`;
   const secFirst = !onDevice && !auth.auth_enabled && auth.password_source !== 'env';
@@ -633,7 +634,7 @@ export async function settings(view, stale) {
   $('#imp-go').addEventListener('click', () => { const t = $('#imp-text').value; if (t.trim()) doImport(t); });
   $('#pw-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(r.auth_enabled ? 'Password saved' : 'Password removed'); rerender(); } catch (err) { fail(err); }
+    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(r.auth_enabled ? `Password saved${r.tokens_revoked ? `. ${r.tokens_revoked === 1 ? '1 API token with full access was' : `${r.tokens_revoked} API tokens with full access were`} turned off: make a new one where you used it.` : ''}` : 'Password removed'); rerender(); } catch (err) { fail(err); }
   });
   // Yamtrack: save and test the sign-in, the auto-send switch, send now, and follow a send while it runs
   let ytTimer;
