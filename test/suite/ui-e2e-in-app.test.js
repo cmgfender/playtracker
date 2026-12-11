@@ -223,6 +223,30 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await close(); }
   });
 
+  test('typing in a sheet (the app shrinks the page above the keyboard): the field is in view, not under the buttons', async () => {
+    const h = await openPage(browser, S.origin, { viewport: { width: 390, height: 430 }, colorScheme: 'light' });
+    try {
+      await h.page.addInitScript(() => { window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} }); });
+      await h.page.goto(`${S.origin}/library`);
+      await waitView(h.page);
+      await h.page.addStyleTag({ content: 'html.in-app{font-size:28px !important}' });
+      await h.page.tap('.topbar .top-add');
+      await h.page.waitForSelector('.overlay .modal textarea');
+      await h.page.focus('.overlay .modal textarea');
+      await h.page.waitForTimeout(500);
+      const r = await h.page.evaluate(() => {
+        const t = document.querySelector('.overlay .modal textarea').getBoundingClientRect();
+        const m = document.querySelector('.overlay .modal').getBoundingClientRect();
+        const f = document.querySelector('.overlay .modal .mf');
+        const fr = f.getBoundingClientRect();
+        return { top: t.top, bottom: t.bottom, mTop: m.top, mBottom: m.bottom, footer: getComputedStyle(f).position, overlap: fr.top < t.bottom && fr.bottom > t.top };
+      });
+      assert.equal(r.footer, 'static');
+      assert.ok(r.top >= r.mTop - 1 && r.bottom <= r.mBottom + 1, `field ${r.top}-${r.bottom} inside the sheet ${r.mTop}-${r.mBottom}`);
+      assert.equal(r.overlap, false, 'buttons not over the field');
+    } finally { await h.close(); }
+  });
+
   test('outside the app nothing changes: the logo stays and links keep their underline', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
     try {

@@ -1318,6 +1318,13 @@ if (window.vestigoApp && window.visualViewport) {
     const f = document.activeElement;
     if (kb > 80 && f?.closest?.('.modal') && f.matches('input, textarea, select, [contenteditable]')) requestAnimationFrame(() => f.scrollIntoView({ block: 'start' }));
   };
+  // the app's web view itself shrinks above the keyboard (SwiftUI's keyboard safe area), so the visual
+  // viewport may not change at all: a text field focused in a sheet is taken as the keyboard being up
+  document.addEventListener('focusin', (e) => {
+    const f = e.target;
+    if (!f?.closest?.('.modal') || !f.matches('textarea, input:not([type]), input[type=text], input[type=search], input[type=number]')) return;
+    setTimeout(() => { if (document.activeElement === f) f.scrollIntoView({ block: 'start' }); }, 350);
+  });
   vv.addEventListener('resize', fit);
   fit();
   vv.addEventListener('scroll', fit);

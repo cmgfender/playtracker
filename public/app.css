@@ -2130,7 +2130,7 @@ html.in-app .set-back { display: none; }
   html.in-app .modal { max-height: calc(var(--vvh, 100dvh) - env(safe-area-inset-top, 0px) - 8px); }
   html.in-app .overlay.kb-up .modal .mf { padding-bottom: 12px; }
   /* with the keyboard up, only the footer stays pinned: the field scrolls clear of it */
-  html.in-app .overlay.kb-up .modal .mh { position: static; }
+  html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh { position: static; }
   html.in-app .modal :is(input, textarea, select) { scroll-margin: 16px 0 96px; }
   /* its buttons as an iOS sheet has them: the action full width, Cancel a plain word beside it */
   html.in-app .modal .mf { justify-content: stretch; align-items: center; gap: 8px; border-top: 0; }
@@ -2172,8 +2172,8 @@ html.in-app .btn.ghost:is(:hover, :focus):not(:active):not(:focus-visible) { bac
 html.in-app.big-type .top-back .bl { display: none; }
 /* keyboard up in a sheet: the field you type in comes first; the how-to line steps aside and the buttons
    scroll with the sheet (a pinned row ate the room at the largest text) */
-html.in-app .overlay.kb-up .modal .mf { position: static; }
-html.in-app .overlay.kb-up .modal .say-how { display: none; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mf { position: static; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .say-how { display: none; }
 html.in-app .modal .mf .btn { white-space: nowrap; }
 html.in-app .modal.palette { max-height: none; }
 /* the accessibility sizes: a short segmented choice (15m … Long) scrolls sideways rather than wrapping,
