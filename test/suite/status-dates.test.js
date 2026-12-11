@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openDb, tx, SCHEMA_VERSION } from '../../src/db.js';
 import { Settings } from '../../src/services/settings.js';
-import { parseDate, checkDates, compareDates, stampStatusDate, fillDates, finishedIn, gameDates, asDate, dayOf, STATUS_GUIDE } from '../../src/services/statusdates.js';
+import { parseDate, checkDates, compareDates, stampStatusDate, fillDates, finishedIn, undatedFinished, gameDates, asDate, dayOf, STATUS_GUIDE } from '../../src/services/statusdates.js';
 import { importRows, exportChunks } from '../../src/services/importer.js';
 import { findOrCreateGame, mergeGames, manualEntry } from '../../src/services/library.js';
 import { yamtrackGames } from '../../src/services/yamtrack.js';
@@ -156,6 +156,7 @@ describe('Year in review: finished games by their dates', () => {
     }
     assert.deepEqual(finishedIn(db, '2025-01-01', '2025-12-31').map((x) => [x.title, x.kind, x.on, x.from]), [['Platinum game', 'completed', '2025-04-09', 'achievements']]);
     assert.equal(finishedIn(db, '2026-01-01', '2026-12-31').length, 0, 'never by updated_at');
+    assert.equal(undatedFinished(db), 1, 'only the beaten game lacks a date: the platinum one has its last unlock');
     // a date you give wins over the achievements
     db.prepare("UPDATE games SET completed_on = '2025-05' WHERE id = ?").run(id);
     assert.deepEqual(finishedIn(db, '2025-01-01', '2025-12-31').map((x) => [x.on, x.from]), [['2025-05', 'set']]);
@@ -274,7 +275,7 @@ describe('through the API: the game page\'s dates, a fix you can preview and und
     assert.deepEqual(dates(h.db, id), { started_on: null, beaten_on: null, completed_on: null, dropped_on: null }, 'nothing written');
     const made = await h.patch(`/games/${id}/dates`, { started_on: '2006', beaten_on: '2006-10' });
     assert.equal(made.change.kind, 'dates');
-    assert.match(made.change.label, /Okami: started 2006, beat 2006-10/);
+    assert.match(made.change.label, /Okami: started in 2006, beaten in October 2006/);
     assert.equal(made.change.can_undo, true);
     assert.equal(made.dates.beaten.on, '2006-10');
     assert.equal(made.change.effect.total.before, made.change.effect.total.after, 'dates move no hours');
@@ -298,6 +299,8 @@ describe('through the API: the game page\'s dates, a fix you can preview and und
     assert.equal((await h.call('PATCH', `/games/${id}/dates`, {})).status, 400);
     const bad = await h.call('PATCH', `/games/${id}/dates`, { beaten_on: '2025-02-30' });
     assert.equal(bad.status, 400); assert.match(bad.body.error, /no 2025-02-30/);
+    const words = await h.call('PATCH', `/games/${id}/dates?dry_run=true`, { started_on: '2024-06-10', beaten_on: '2024-05' });
+    assert.match(words.body.error, /You beat it in May 2024, before you started it \(Jun 10, 2024\)/);
     await h.patch(`/games/${id}/dates`, { started_on: '2024-06' });
     const order = await h.call('PATCH', `/games/${id}/dates`, { beaten_on: '2024-05' });
     assert.equal(order.status, 400); assert.match(order.body.error, /before you started it/);

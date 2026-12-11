@@ -1952,3 +1952,28 @@ html.no-data .nav-sec[data-sec="tidy-up"] { display: none; }
   .hero > .in { flex-wrap: wrap; }
   .hero > .in > .grow { flex-basis: 100%; }
 }
+
+/* ---------- Your progress: started, beaten, completed (100%), dropped (pages/statusdates.js) ---------- */
+.sd-status { display: inline-flex; align-items: center; gap: 2px; }
+.sd-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg2); }
+.sd-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 12px 8px 14px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background .12s; }
+.sd-row:first-child { border-top: 0; }
+.sd-row:hover { background: color-mix(in srgb, var(--panel2) 70%, transparent); }
+.sd-row.warn { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.sd-label { font-weight: 600; font-size: 0.9375rem; }
+.sd-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sd-val { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.9375rem; }
+.sd-ask { margin: -4px 0 10px; color: var(--muted); }
+.sd-edits { display: flex; flex-direction: column; gap: 14px; margin-bottom: 10px; }
+.sd-edit { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.sd-edit-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sd-edit-in { gap: 8px; flex-wrap: nowrap; }
+.sd-edit-in .input { flex: 1; min-width: 0; }
+.sd-clue { align-self: flex-start; text-align: left; }
+.sd-prec button { padding: 5px 10px; }
+.sg-list { display: flex; flex-direction: column; gap: 4px; }
+.sg-row { padding: 8px 0; border-top: 1px solid var(--line); }
+.sg-row:first-child { border-top: 0; padding-top: 0; }
+.sg-row p { margin: 4px 0 0; color: var(--muted); }
+.sg-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.sg-sub { font-size: 1rem; margin: 18px 0 6px; }

@@ -28,7 +28,7 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
-import { checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS, DateError } from '../services/statusdates.js';
+import { whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS, DateError } from '../services/statusdates.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../services/gaps.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playedOnList, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
@@ -595,9 +595,9 @@ export function registerRoutes(r, app) {
     const dated = DATE_FIELDS.filter((f) => f in b);
     if (!dated.length) throw new HttpError(400, `Send one or more of ${DATE_FIELDS.join(', ')} (YYYY, YYYY-MM or YYYY-MM-DD; null clears it)`);
     const { set, dates } = dateHttp(() => checkDates(cur, Object.fromEntries(dated.map((f) => [f, b[f]]))));
-    const WORDS = { started_on: 'started', beaten_on: 'beat', completed_on: 'completed (100%)', dropped_on: 'dropped' };
+    const WORDS = { started_on: 'started', beaten_on: 'beaten', completed_on: 'completed (100%)', dropped_on: 'dropped' };
     const changed = Object.keys(set).filter((col) => set[col] !== (cur[col] ?? null));
-    const said = changed.map((col) => (set[col] ? `${WORDS[col]} ${set[col]}` : `no ${col === 'beaten_on' ? 'beaten' : WORDS[col].replace(' (100%)', '')} date`));
+    const said = changed.map((col) => (set[col] ? `${WORDS[col]} ${whenWords(set[col])}` : `no ${WORDS[col].replace(' (100%)', '')} date`));
     const label = said.length ? `${cur.title}: ${said.join(', ')}` : `${cur.title}: dates unchanged`;
     const shape = { before: Object.fromEntries(DATE_FIELDS.map((f) => [f, cur[f] ?? null])), after: dates };
     if (dry(c)) return { ...fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => writeDates(db, id, set)), dates: shape };
@@ -1861,7 +1861,7 @@ export function registerRoutes(r, app) {
     if (!STILL_ANSWERS[answer]) throw new HttpError(400, `answer must be one of ${Object.keys(STILL_ANSWERS).join(', ')}`);
     const found = db.prepare(`SELECT id FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.id);
     if (found.length !== ids.length) throw new HttpError(404, 'Game not found');
-    const what = { playing: 'Still playing', paused: 'On hold', beaten: 'Finished', completed: 'Completed', dropped: 'Stopped playing', unset: 'No status' }[answer];
+    const what = { playing: 'Still playing', paused: 'On hold', beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped', unset: 'No status' }[answer];
     const label = ids.length === 1 ? `${what}: ${gameTitle(ids[0])}` : `${what}: ${ids.length} games`;
     return fix(c, { kind: 'still_playing', label, scope: { games: ids } }, () => answerStillPlaying(db, ids, answer));
   }, { query: FIX_Q, summary: 'Answer "Still playing?" for one game or many: playing (keep it, stop asking for 90 days), or the status it has now (paused, beaten, completed, dropped, unset)', body: '{ game_id | game_ids: [...], answer }', returns: `{ game_ids, answer }.${FIX_RET}` });

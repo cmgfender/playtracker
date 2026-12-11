@@ -101,7 +101,7 @@ export const STATUSES = {
   backlog: { label: 'Backlog', cls: '' },
   paused: { label: 'Paused', cls: 'warn' },
   beaten: { label: 'Beaten', cls: 'good' },
-  completed: { label: 'Completed', cls: 'good' },
+  completed: { label: 'Completed', long: 'Completed (100%)', cls: 'good' },
   dropped: { label: 'Dropped', cls: 'bad' },
   wishlist: { label: 'Wishlist', cls: '' },
 };

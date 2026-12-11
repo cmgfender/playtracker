@@ -66,6 +66,16 @@ export function parseDate(v, { now = Date.now(), what = 'date' } = {}) {
   return out;
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** A date in words, as precise as it is: 2004, March 2004, Mar 7, 2004. */
+export function dateWords(on) {
+  if (!on) return '';
+  const [y, m, d] = on.split('-').map(Number);
+  return d ? `${MONTHS[m - 1].slice(0, 3)} ${d}, ${y}` : m ? `${MONTHS[m - 1]} ${y}` : String(y);
+}
+/** "in 2004", "in March 2004", "on Mar 7, 2004". */
+export const whenWords = (on) => `${on.length === 10 ? 'on' : 'in'} ${dateWords(on)}`;
+
 const WORD = { started_on: 'You started it', beaten_on: 'You beat it', completed_on: 'You completed it (100%)', dropped_on: 'You dropped it' };
 const NAME = { started_on: 'started', beaten_on: 'beaten', completed_on: 'completed', dropped_on: 'dropped' };
 /** The order dates must keep: each pair [earlier, later]. */
@@ -82,7 +92,7 @@ export function checkDates(current, body, { now = Date.now() } = {}) {
   for (const [a, b] of ORDER) {
     if (!dates[a] || !dates[b] || !(a in set || b in set)) continue;
     if (compareDates(dates[b], dates[a]) < 0) {
-      throw new DateError(`${WORD[b]} on ${dates[b]}, before ${a === 'started_on' ? 'you started it' : 'you beat it'} (${dates[a]}). ${b === 'completed_on' && a === 'beaten_on' ? '100% includes beating it, so it comes on or after that day.' : 'Change one of them.'}`);
+      throw new DateError(`${WORD[b]} ${whenWords(dates[b])}, before ${a === 'started_on' ? 'you started it' : 'you beat it'} (${dateWords(dates[a])}). ${b === 'completed_on' && a === 'beaten_on' ? '100% includes beating it, so it comes on or after that.' : 'Change one of them.'}`);
     }
   }
   return { set, dates };
@@ -170,6 +180,8 @@ export function gameDates(db, gameId, { summary = undefined } = {}) {
     const col = DATE_COL[k];
     out[k] = { on: g[col] || null, clue: g[col] ? null : clue[col] };
   }
+  // marked Completed with every achievement: that day counts (finishedIn) until you set one
+  if (!out.completed.on && g.status === 'completed' && out.completed.clue?.from === 'achievements') out.completed.counted = true;
   return out;
 }
 
@@ -208,7 +220,9 @@ export function finishedIn(db, fromDay, toDay) {
 
 /** Finished games (beaten or completed) that have no date: what Year in review cannot place. */
 export function undatedFinished(db) {
-  return db.prepare("SELECT COUNT(*) n FROM games WHERE status IN ('beaten', 'completed') AND beaten_on IS NULL AND completed_on IS NULL AND hidden = 0").get().n;
+  // (marked Completed with every achievement: it has a day, the last one's)
+  return db.prepare("SELECT id, status FROM games WHERE status IN ('beaten', 'completed') AND beaten_on IS NULL AND completed_on IS NULL AND hidden = 0").all()
+    .filter((g) => g.status !== 'completed' || !(achSummary(db, g.id)?.completed_at)).length;
 }
 
 /** The words for each status, the one place they are defined (GET /statuses, the guide on every page that sets one). */
