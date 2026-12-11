@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
+import { canonicalPlatform } from './services/platforms.js';
 
 /** Shipped steps never change (test/migrations-order.test.js), so their text is not type-checked. @type {any[]} */
 export const MIGRATIONS = [
@@ -490,6 +491,22 @@ export const MIGRATIONS = [
   (db) => {
     const have = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
     for (const col of ['started_on', 'beaten_on', 'completed_on', 'dropped_on']) if (!have.has(col)) db.exec(`ALTER TABLE games ADD COLUMN ${col} TEXT`);
+  },
+  // 24: a console typed several ways in a file ("Xbox 360", "X360", "xbox360") was stored as several
+  //     platforms, so Legends and Lifetime split one console (audit ENGINE-4). Imported copies take the
+  //     one key the importer now gives them. A copy whose key is already taken by the same game's other
+  //     spelling is left as it is (merging two copies is a fix you choose, never one made for you)
+  (db) => {
+    const rows = db.prepare("SELECT id, platform, ext_id FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%'").all();
+    const taken = db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
+    const set = db.prepare('UPDATE entries SET platform = ? WHERE id = ?');
+    for (const e of rows) {
+      const key = canonicalPlatform(e.platform);
+      if (!key || key === e.platform || taken.get(key, e.ext_id)) continue;
+      set.run(key, e.id);
+      // the day and hour rollups carry the platform too
+      for (const t of ['play_days', 'play_hours']) db.prepare(`UPDATE ${t} SET platform = ? WHERE entry_id = ?`).run(key, e.id);
+    }
   },
 ];
 

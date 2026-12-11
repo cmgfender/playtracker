@@ -428,7 +428,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       } else {
         // what presence saw in this window, then the earlier sessions (newest first, each up to
         // what it ran), then a little slack for this window's edges
-        const now_ = Math.min(remaining, total);
+        const now_ = Math.min(remaining, Math.round(total)); // ENGINE-2: total is fractional, intSplit rounds
         intSplit(now_, caps).forEach((m, i) => credit(spans[i], m, ws, we));
         covered = now_;
         for (const sp of pending) {

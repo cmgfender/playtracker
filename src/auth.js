@@ -55,6 +55,7 @@ export class Auth {
   }
 
   setPassword(pw) {
+    const had = !!this.settings.get('password_hash');
     if (this.envPassword) throw Object.assign(new Error(`Password is set via the ${this.envName} environment variable`), { status: 400 });
     if (!pw) {
       this.settings.set({ password_hash: '' });
@@ -63,6 +64,10 @@ export class Auth {
       this.settings.set({ password_hash: hashPassword(String(pw)) });
     }
     this.db.prepare('DELETE FROM login_sessions').run();
+    // SEC-4: a password changed (or removed): a full-access token made by whoever knew the old one
+    // goes with it; read-only tokens (a paired TV, a dashboard) keep working. Setting the first
+    // password keeps the tokens made before it (the scripts you set up)
+    return had ? Number(this.db.prepare("DELETE FROM api_tokens WHERE scope = 'full'").run().changes) : 0;
   }
 
   createLoginSession() {

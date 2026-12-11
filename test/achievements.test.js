@@ -595,7 +595,7 @@ describe('Steam: achievements read with history enrichment, and again after play
     await t.call('DELETE', `/accounts/${other}`);
   });
 
-  test('the JSON export carries them; an import ignores them safely (a fresh instance, and the same one again)', async () => {
+  test('the JSON export carries them; an import restores them on copies no account reads, and leaves synced ones alone (a fresh instance, and the same one again)', async () => {
     const r = await realFetch(`http://127.0.0.1:${t.inst.server.address().port}/api/v1/export`);
     const doc = await r.json();
     const space = doc.games.find((g) => g.title === 'Space Game');
@@ -608,7 +608,8 @@ describe('Steam: achievements read with history enrichment, and again after play
     try {
       const res = await fresh.post('/import', doc);
       assert.ok(res.games >= 4);
-      assert.equal(fresh.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 0, 'not imported');
+      // (ENGINE-9: a restored copy no account reads keeps them; a linked platform reads its own again)
+      assert.equal(fresh.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, t.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 'restored');
       assert.equal((await fresh.get('/stats/lifetime')).total_minutes, (await t.get('/stats/lifetime')).total_minutes);
     } finally { await fresh.close(); }
     const rows = t.db.prepare('SELECT * FROM achievements ORDER BY id').all().map((x) => ({ ...x }));

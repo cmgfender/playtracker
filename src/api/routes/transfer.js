@@ -1,5 +1,6 @@
 // Import, export, Yamtrack, backups and the brief.
 import fs from 'node:fs';
+import { validateSettings } from '../../services/settings.js';
 import { pipeline } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +28,10 @@ export function register(r, app, ctx) {
     else if (Array.isArray(c.body.games)) rows = c.body.games;
     else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
     else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
+    // ENGINE-12: a file with no title column imported nameless rows under whatever came first
+    if (rows.length && !rows.some((x) => x && typeof x === 'object' && ['title', 'name', 'game'].some((k) => k in x))) {
+      throw new HttpError(400, 'This file has no title column. Name the column with the game titles "title" (see Settings › Import for the columns Vestigo reads).');
+    }
     // like every import: a copy of the library first, the way back from a file that was wrong
     const backup = rows.length ? await copyBeforeImport(c) : null;
     const out = preview(c, () => {
@@ -71,6 +76,8 @@ export function register(r, app, ctx) {
 
   r.post('/api/v1/import/trueachievements', async (c) => {
     if (!isTrueAchievements(c.body)) throw new HttpError(400, 'Send the TrueAchievements collection the TrueAchievements tool copied ({ source: "trueachievements", games: [...] })');
+    // ENGINE-12: a file from a newer version of the tool may mean something else by its fields
+    if (Number(c.body.version) > 1) throw new HttpError(400, `This TrueAchievements file was made by a newer version of the tool (version ${Number(c.body.version)}). Update Vestigo, then import it again.`);
     const backup = await copyBeforeImport(c);
     const out = preview(c, () => {
       const res = importTrueAchievements(db, c.body, { settings: settings.all() });
@@ -102,7 +109,18 @@ export function register(r, app, ctx) {
     summary: 'The Yamtrack send: whether it is set up and on, the last send, and how many games changed since',
     returns: '{ configured, auto, url, username, password_set, last: { at, ok, sent, reason, error?, titles? } | null, pending, busy }',
   });
-  r.post('/api/v1/yamtrack/test', () => app.yamtrack.test().catch(ytFail), { summary: 'Sign in to Yamtrack with the saved address, username and password', returns: '{ ok, url }' });
+  r.post('/api/v1/yamtrack/test', (c) => {
+    // details sent with it are tried as they are, nothing saved: the form saves them only once they work
+    const b = c.body && typeof c.body === 'object' ? c.body : {};
+    const given = ['yamtrack_url', 'yamtrack_username', 'yamtrack_password'].some((k) => k in b)
+      ? { url: String(b.yamtrack_url ?? '').trim(), username: String(b.yamtrack_username ?? '').trim(), password: String(b.yamtrack_password ?? '') } : null;
+    if (given?.url) {
+      const v = validateSettings({ yamtrack_url: given.url }); // the address as saving would read it
+      if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+      given.url = v.values.yamtrack_url;
+    }
+    return app.yamtrack.test(given).catch(ytFail);
+  }, { summary: 'Sign in to Yamtrack with the saved address, username and password, or with the ones sent (nothing is saved)', body: '{ yamtrack_url?, yamtrack_username?, yamtrack_password? } (left out: the saved ones)', returns: '{ ok, url }' });
   r.post('/api/v1/yamtrack/send', async (c) => {
     await app.yamtrack.send({ all: c.query.all === 'true' || c.query.all === '1', reason: 'manual' }).catch(ytFail);
     return app.yamtrack.status();
@@ -160,7 +178,7 @@ export function register(r, app, ctx) {
   };
   r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
-    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade, at, bytes }] }',
+    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|icloud, at, bytes }] }',
   });
   r.post('/api/v1/backups', () => {
     const b = backups();

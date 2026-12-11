@@ -3,10 +3,11 @@ import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
-import { toTime } from '../util.js';
+import { toTime, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
+import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
-import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
+import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 
@@ -91,7 +92,17 @@ function minutesOf(row) {
  * 'baseline' (lifetime only), so a mass import never shows up as one giant burst of play.
  * Rows: { title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY[-MM[-DD]] or a timestamp), sessions?: [{date|started_at, minutes, note}] }
  */
+// ENGINE-6/7: what one import may hold. A few KB of zip inflated to millions of rows ran the server
+// (or the iPhone's engine) out of memory, and one row could add a hundred years
+export const MAX_IMPORT_ROWS = 50_000;
+export const MAX_IMPORT_SESSIONS = 1_000_000;
+export const MAX_ROW_MINUTES = 100 * 366 * 1440; // a hundred years, as the API's own limit
+
 export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
+  if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This file lists ${rows.length.toLocaleString('en-US')} games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}. Split it into smaller files.`);
+  let sessionRows = 0;
+  for (const r of rows) if (Array.isArray(r?.sessions)) sessionRows += r.sessions.length;
+  if (sessionRows > MAX_IMPORT_SESSIONS) throw new HttpError(400, `This file lists ${sessionRows.toLocaleString('en-US')} sessions; one import can hold up to ${MAX_IMPORT_SESSIONS.toLocaleString('en-US')}.`);
   const res = {
     games: 0, entries_created: 0, entries_updated: 0, merged_synced: 0, sessions: 0, sessions_restored: 0,
     baseline_minutes: 0, tracked_minutes: 0, skipped: 0, details_filled: 0,
@@ -301,13 +312,22 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (!row || typeof row !== 'object' || Array.isArray(row)) { res.skipped++; continue; }
       const title = str(row.title || row.name || row.game).trim();
       if (!title) { res.skipped++; continue; }
-      const platform = String(row.platform || row.source || 'import').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) || 'import';
+      const platform = canonicalPlatform(String(row.platform || row.source || 'import')) || 'import';
       const norm = normalizeTitle(title);
       // (an export numbers the second and later entries that share a title, platform and account - two
       // copies the library kept apart - so they arrive as the entries they were, not folded into one)
       const copy = Number.isInteger(Number(row.copy)) && Number(row.copy) >= 2 && Number(row.copy) <= 99 ? Number(row.copy) : 0;
       const acc = `${str(row.account).trim().toLowerCase()}${copy ? ` (copy ${copy})` : ''}`.trim();
       const reported = minutesOf(row);
+      // ENGINE-12: a quote left open swallows the rest of the file into one title
+      if (title.length > 300 || /[\r\n]/.test(title)) {
+        (res.warnings ||= []).push(`A row whose title runs over several lines (${title.slice(0, 40).replace(/\s+/g, ' ')}…) was left out: a quote in the file may be left open`);
+        res.skipped++; continue;
+      }
+      if (reported > MAX_ROW_MINUTES) {
+        (res.warnings ||= []).push(`${title.slice(0, 80)}: ${Math.round(reported / 60).toLocaleString('en-US')} hours is more than a hundred years, so this row was left out`);
+        res.skipped++; continue;
+      }
       // never in the future (a date-only "today" is noon; a later date is no evidence)
       const lp = toTime(row.last_played || row.last_played_at, { span: 'end' });
       const lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;
@@ -317,7 +337,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // a playthrough you typed (Vestigo's own export): a copy of its own again, once
       if (row.kind === 'playthrough') {
         let p;
-        const said = { platform: row.played_on || row.platform, first_played_at: row.history?.start, last_played_at: row.history?.end, coarse: row.history?.coarse === true, minutes: Math.round(reported || 0) };
+        // (a CSV row has the dates as columns)
+        const said = { platform: row.played_on || row.platform, first_played_at: row.history?.start ?? (str(row.history_start) || undefined), last_played_at: row.history?.end ?? (str(row.history_end) || undefined), coarse: row.history?.coarse === true || flag(row.history_coarse), minutes: Math.round(reported || 0) };
         try {
           p = readPlaythrough(db, null, said, { now });
         } catch {
@@ -456,10 +477,15 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // Totals not covered by explicit sessions are history: date them from whatever the
         // file tells us (first played / date added / last played / play count).
         st.addHistory.run(baseline, entry.id);
+        // Vestigo's own export says when tracking began and what was known of the play before it
+        // (ENGINE-1): history stays before that start, dated from the same evidence as before
+        const trackedFrom = past(row.tracked_from);
+        const start = Number.isFinite(earliestSession) ? earliestSession : now;
         fillEvidence(entry.id, {
           ...evidenceOf(row),
-          tracking_start: Number.isFinite(earliestSession) ? earliestSession : now,
-          last_played_at: lastPlayed ? Math.min(lastPlayed, Number.isFinite(earliestSession) ? earliestSession : lastPlayed) : undefined,
+          tracking_start: trackedFrom ? Math.min(trackedFrom, start) : start,
+          last_played_at: trackedFrom ? past(row.played_before)
+            : lastPlayed ? Math.min(lastPlayed, Number.isFinite(earliestSession) ? earliestSession : lastPlayed) : undefined,
         });
         toInfer.add(entry.id);
         res.baseline_minutes += baseline;
@@ -468,6 +494,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (existed && fillEvidence(entry.id, evidenceOf(row))) { changed = true; if (entry.baseline_min > 0) toInfer.add(entry.id); }
       }
       st.updEntry.run(newTotal, lastPlayed, entry.id);
+      // ENGINE-9: achievements a file brought (TrueAchievements' 360 lists, GameTrack) come back from
+      // Vestigo's own export: no platform reads them again. Only for copies no account reads
+      if (entry.account_id == null && Array.isArray(row.achievements) && row.achievements.length) {
+        const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import' });
+        if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
+      }
       if (fillChoice(entry.id, row)) changed = true;
       if (existed) { if (changed) res.entries_updated++; else res.unchanged++; }
     }
@@ -495,7 +527,9 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 
 // columns added later go at the end, so whatever reads the export by position keeps working
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
-  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'];
+  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
+  // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -518,7 +552,7 @@ export function* exportChunks(db, format = 'json') {
   const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
   // achievements / trophies, compact (empty fields left out). For the record: an import reads
-  // nothing from them (they come back from the platform once its account is linked).
+  // only those of copies no account reads (a platform reads its own again; ENGINE-9).
   const achievements = db.prepare('SELECT ach_id, name, unlocked, unlocked_at, rarity, points, grade FROM achievements WHERE entry_id = ? ORDER BY sort, id');
   const achievementsOf = (entryId) => achievements.all(entryId).map((a) => Object.fromEntries(Object.entries({
     id: a.ach_id, name: a.name, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade,
@@ -531,7 +565,9 @@ export function* exportChunks(db, format = 'json') {
     const choice = h.mode === 'undated' ? { mode: 'undated', ...win }
       : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}) }
         : null;
-    return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice };
+    // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
+    // history from the same evidence, never into weeks Vestigo was already watching)
+    return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
@@ -544,13 +580,20 @@ export function* exportChunks(db, format = 'json') {
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
     let buf = '';
+    const seenCsv = new Map();
     for (const r of rows.iterate()) {
+      const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
+      const copy = (seenCsv.get(key) || 0) + 1;
+      seenCsv.set(key, copy);
       const rec = { title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
         last_played: iso(r.last_played_at), status: r.status, rating: r.rating, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
       const hx = historyOf(r);
-      Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end });
+      Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
+      if (copy > 1) rec.copy = copy;
+      const pt = playthroughOf(r);
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }

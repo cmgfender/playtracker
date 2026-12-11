@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -246,8 +247,15 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     answers = new Answers({ db, file: answersFile, code: codeId(), open: (f) => new DatabaseSync(f, runtime === 'ios' ? { uncounted: true } : {}) });
     if (answers.ok) keepAnswers(db, answers); else answers = null;
   }
-  const settings = new Settings(db);
+  // On the iPhone the library is already kept in iCloud: daily copies of it (each with its sign-ins)
+  // only took room and held up the engine while they were made. Off unless turned on (IOS-11).
+  const settings = new Settings(db, runtime === 'ios' ? { backup_mode: 'off' } : null);
   const sync = new SyncService({ db, settings, log });
+  // accounts linked twice before Connect sent one request at a time (audit WEB-2): folded into one,
+  // once, as a fix in Recent fixes (undoable there)
+  if (!settings.get('accounts_folded')) {
+    try { foldDuplicateAccounts(db, { log: log.scoped('accounts') }); settings.set({ accounts_folded: true }); } catch (e) { log.warn?.(`Folding accounts linked twice failed: ${e.message}`); }
+  }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
@@ -335,6 +343,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       const cors = env('CORS_ORIGIN');
       const allowed = cors && req.headers.origin === cors;
       if (originHost !== host && !allowed) return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
+    }
+    // SEC-7: a write with no Origin (older browsers) is still refused when the browser says it came
+    // from another site
+    if (who.via !== 'token' && !['GET', 'HEAD'].includes(req.method) && !req.headers.origin && req.headers['sec-fetch-site'] === 'cross-site' && !env('CORS_ORIGIN')) {
+      return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
     }
 
     flushRollups(db); // no-op unless sessions changed outside a request (cheap queue check)
@@ -459,6 +472,22 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
  * Running as root in a container (Unraid default): make the data dir owned by PUID:PGID,
  * then drop privileges - no external tools (gosu/su-exec) needed.
  */
+/** Files already in the data folder (an older version made them 0644) get `mode` (best effort). */
+export function tightenModes(dir, mode, log) {
+  const walk = (d, depth) => {
+    let names; try { names = fs.readdirSync(d); } catch { return; }
+    for (const n of names) {
+      const p = path.join(d, n);
+      let st; try { st = fs.lstatSync(p); } catch { continue; }
+      if (st.isDirectory() && depth < 1) { try { fs.chmodSync(p, mode | ((mode >> 2) & 0o111)); } catch { /* */ } walk(p, depth + 1); }
+      else if (st.isFile() && /\.(db|db-wal|db-shm|log|log\.1)$/.test(n) && (st.mode & 0o777) !== mode) {
+        try { fs.chmodSync(p, mode); } catch (err) { log?.debug?.(`chmod ${p}: ${err.message}`); }
+      }
+    }
+  };
+  walk(dir, 0);
+}
+
 export function prepareDataDir(dir, log) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (err) {
     log.error(`Cannot create data directory ${dir}: ${err.message}`);
@@ -532,7 +561,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   process.on('warning', (w) => { if (w.name !== 'ExperimentalWarning') log.warn(`Node warning: ${w.message}`); });
 
   const port = Number(process.env.PORT || env('PORT') || DEFAULT_PORT);
+  // SEC-2: the database, its backups and the log hold platform sign-ins: readable by this user only
+  // (VESTIGO_UMASK, e.g. 027, to let a group read backups on a share)
+  const mask = /^[0-7]{3,4}$/.test(String(env('UMASK') || '')) ? parseInt(env('UMASK'), 8) : 0o077;
+  process.umask(mask);
   prepareDataDir(dataDir(), log);
+  tightenModes(dataDir(), 0o666 & ~mask, log);
   let instance;
   try {
     instance = createApp({ log });

@@ -1,4 +1,5 @@
 // Helpers and API doc strings shared by the route files in this folder (src/api/routes.js lists them).
+import { env } from '../../env.js';
 import { providers } from '../../providers/index.js';
 import { describeSchedule } from '../../services/schedule.js';
 import { modelFor } from '../../services/model.js';
@@ -190,4 +191,13 @@ export const textOr = (v, def = null) => (typeof v === 'string' && v ? v : def);
 export function dayBound(v, end) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + (end ? 1 : 0)).getTime() - (end ? 1 : 0) : toTime(v);
+}
+
+/**
+ * The address a request came from: behind a proxy (TRUST_PROXY=true), the last one it added to
+ * X-Forwarded-For (the ones before it are whatever the client claimed); else the socket's.
+ */
+export function clientAddress(req) {
+  const fwd = env('TRUST_PROXY') === 'true' ? String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) : null;
+  return fwd || req.socket?.remoteAddress || '?';
 }

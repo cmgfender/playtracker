@@ -161,22 +161,23 @@ describe('CSV import: columns, delimiters, quoting, validation', () => {
       ['title', 'playtime_hours'],
       ['Thousands Comma Hours', '1,234'],
       ['Thousands And Decimal', '1,234.5'],
-      ['Millions Comma Hours', '1,000,000'],
       ['Spaced Thousands', '1 234'],
       ['Narrow Space Thousands', '1\u202f234'],
       ['Apostrophe Thousands', "1'234"],
       ['Small Decimal Comma', '0,5'],
       ['Two Decimals Comma', '2,75'],
     ])));
-    await t.ok(t.importCsv(toCsv([['title', 'playtime_minutes'], ['Thousands Comma Minutes', '2,400'], ['Decimal Minutes', '90.4']])));
+    await t.ok(t.importCsv(toCsv([['title', 'playtime_minutes'], ['Thousands Comma Minutes', '2,400'], ['Decimal Minutes', '90.4'], ['Millions Comma Minutes', '1,000,000']])));
     // European spreadsheet: dots group thousands, the comma is the decimal mark
-    await t.ok(t.importCsv('title;playtime_hours\nEuropean Thousands;1.234,5\nEuropean Millions;1.000.000\n'));
+    // (millions as minutes: a million hours is more than a hundred years, which an import leaves out)
+    await t.ok(t.importCsv('title;playtime_hours\nEuropean Thousands;1.234,5\n'));
+    await t.ok(t.importCsv('title;playtime_minutes\nEuropean Millions;1.000.000\n'));
     const want = {
-      'Thousands Comma Hours': 1234 * 60, 'Thousands And Decimal': 1234.5 * 60, 'Millions Comma Hours': 1000000 * 60,
+      'Thousands Comma Hours': 1234 * 60, 'Thousands And Decimal': 1234.5 * 60, 'Millions Comma Minutes': 1000000,
       'Spaced Thousands': 1234 * 60, 'Narrow Space Thousands': 1234 * 60, 'Apostrophe Thousands': 1234 * 60,
       'Small Decimal Comma': 30, 'Two Decimals Comma': 165,
       'Thousands Comma Minutes': 2400, 'Decimal Minutes': 90,
-      'European Thousands': 1234.5 * 60, 'European Millions': 1000000 * 60,
+      'European Thousands': 1234.5 * 60, 'European Millions': 1000000,
     };
     for (const [title, minutes] of Object.entries(want)) assert.equal((await t.gameByTitle(title))?.minutes, minutes, title);
     consistent(t);
@@ -794,7 +795,7 @@ describe('rows for games a synced Steam account tracks join it', () => {
     // a real tracked Hades session, reported through the API
     const [h] = t.entriesOf('Hades');
     const at = Date.now() - 40 * MIN;
-    await t.ok(t.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1230, last_played_at: iso(at) }));
+    await t.ok(t.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1230, last_played_at: iso(at), as_platform: true }));
     steam.set(1145360, { minutes: 1230, lastPlayed: at });
     const synced = t.sessionsOf(h.id, 'play');
     assert.equal(synced.length, 1);
@@ -973,7 +974,7 @@ describe('linking an account later adopts imported copies', () => {
       await a.linkSteam(m1);
       const [h] = a.entriesOf('Hades');
       const at = Date.now() - 40 * MIN;
-      await a.ok(a.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1230, last_played_at: iso(at) }));
+      await a.ok(a.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1230, last_played_at: iso(at), as_platform: true }));
       m1.set(1145360, { minutes: 1230, lastPlayed: at });
       await a.ok(a.importJson({ games: [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 900, sessions: [{ started_at: iso(ago(300, 2)), minutes: 120 }] }] }));
       const mc = await a.ok(a.post('/games', { title: 'Minecraft', status: 'playing' }));
@@ -1167,7 +1168,7 @@ describe('export (streamed JSON / CSV), round trips and SQLite backup', () => {
     await a.linkSteam(steam);
     const [h] = a.entriesOf('Hades');
     const at = Date.now() - 50 * MIN;
-    await a.ok(a.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1245, last_played_at: iso(at) }));
+    await a.ok(a.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1245, last_played_at: iso(at), as_platform: true }));
     steam.set(1145360, { minutes: 1245, lastPlayed: at });
     const mc = await a.ok(a.post('/games', { title: 'Minecraft', status: 'playing' }));
     await a.ok(a.post('/sessions', { game_id: mc.id, minutes: 120, started_at: iso(ago(3, 4)), note: 'base, "castle"' }));

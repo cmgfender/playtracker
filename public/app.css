@@ -115,6 +115,10 @@ html.in-app .top-title { text-align: center; }
 /* links in the app are tinted words, as iOS has them, not underlined web links */
 html.in-app :is(.link, .brief a, .acc-steps a, a.lg-ce .lg-ce-name, .pill-clear) { text-decoration: none; }
 html.in-app .brief a { color: var(--accent-ink); }
+/* ...and a link inside a sentence is a little bolder than the words around it: its tint alone is not
+   enough to tell it apart (WCAG 1.4.1: under 3:1 against the text) */
+html.in-app :is(.link, .brief a, .acc-steps a, .wr-story a) { font-weight: 600; }
+html.in-app :is(.tc-capt, .tc-what, .ms-t) .link { font-weight: 800; } /* (in a line that is semibold already) */
 /* a pop-up menu's ⌃⌄ mark rather than a web select's single down arrow */
 html.in-app select.input { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='16' viewBox='0 0 12 16' fill='none' stroke='%238e8e93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6 6 2.5 9.5 6M2.5 10 6 13.5 9.5 10'/%3E%3C/svg%3E"); background-size: 10px 14px; background-position: right 11px center; }
 html, body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
@@ -353,7 +357,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .chip.on { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
 .chip.on .dot { box-shadow: 0 0 0 1.5px var(--on-accent); }
 /* a count inside the chosen chip is the chip's own colour, a little quieter: grey on the accent could not be read */
-.chip.on .dim, .chip.on .muted { color: inherit; opacity: .8; }
+.chip.on .dim, .chip.on .muted { color: inherit; } /* (full strength: faded, a count on the accent fell under 4.5:1) */
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
 .badge { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 600; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
 .badge.accent { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-ink); border-color: transparent; }
@@ -1750,6 +1754,27 @@ html.big-type .main { overflow-x: clip; }
 html.big-type .lib-row1 { flex-wrap: wrap; }
 html.big-type .lib-row1 .search { flex: 1 1 100%; }
 html.big-type .hero > .in { flex-direction: column; align-items: flex-start; }
+/* a heading or a count beside other things may shrink to the column, so a word too long for it breaks
+   (Achievements, Duplicates, a studio's name) and "198h" or "92 of 167" goes to the next line */
+html.big-type :is(.page-h, .page-h > div, .row, .card-h, .ins-sh, .lg-h, .sg-why li, .sg-body, .sg-main, .sg-info, .fr-body) > * { min-width: 0; }
+html.big-type .row.between { flex-wrap: wrap; }
+html.big-type .row.between > .nowrap { white-space: normal; }
+/* What should I play?: the cover stands above the reasons, which wrap to the card */
+html.big-type .sg-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cover" "info" "act"; }
+html.big-type .sg-cover { width: 112px; }
+html.big-type .sg-why { grid-template-columns: minmax(0, 1fr); }
+/* an achievement's game, date and points wrap under one another */
+html.big-type .ach-row .sub.ach-sub { flex-wrap: wrap; white-space: normal; }
+html.big-type .ach-sub > span:last-child { flex: 0 1 auto; min-width: 0; }
+/* a session's row: the hours and the button go under the title rather than squeeze it to a sliver, and its
+   line of when and badges wraps instead of cutting a badge ("2 of 3 launches") */
+html.big-type .item.sess { flex-wrap: wrap; }
+html.big-type .day-h { flex-wrap: wrap; column-gap: 12px; }
+html.big-type .day-h > .grow { flex: 1 0 auto; }
+html.big-type .item.sess > .grow { flex: 1 1 4em; }
+html.big-type .sess .sub { flex-wrap: wrap; white-space: normal; }
+html.big-type .sess .sub > * { flex: 0 1 auto; min-width: 0; }
+html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge { white-space: normal; flex-shrink: 1; }
 /* links that are addresses or paths break anywhere at every size */
 :is(#view, .modal) a:is([href^="http"], [href^="/tools/"]) { overflow-wrap: anywhere; }
 /* Accounts: on a phone the card's four actions sit in an even grid */
@@ -2074,6 +2099,7 @@ html.no-data .nav-sec[data-sec="tidy-up"], html.no-data .more-sec[data-sec="tidy
 .sd-row:first-child { border-top: 0; }
 .sd-row:hover { background: color-mix(in srgb, var(--panel2) 70%, transparent); }
 .sd-row.warn { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.sd-row.warn .muted { color: color-mix(in srgb, var(--muted) 75%, var(--text)); } /* readable on the tint (4.5:1) */
 .sd-label { font-weight: 600; font-size: 0.9375rem; }
 .sd-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .sd-val { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.9375rem; }

@@ -4,7 +4,7 @@ import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
 import { findOrCreateGame, cleanTitle } from '../../services/library.js';
 import { normalizeTitle } from '../../services/titles.js';
-import { reinferMany, reinferPending, styleOf, INFER_VERSION } from '../../services/inference.js';
+import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
 import { historyContext, periodStart } from '../../services/histcontext.js';
 import { flushRollups } from '../../services/rollup.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../../services/status.js';
@@ -320,12 +320,20 @@ export function register(r, app, ctx) {
       + 'conflicts: [{ kind: unlocks_before|unlocks_after|first_played_before|last_played_after|before_release, at, n?, text }] (of the window given, else of your dates) }',
   });
 
-  r.post('/api/v1/history/reinfer', () => {
-    db.prepare('UPDATE entries SET inferred_v = 0 WHERE baseline_min > 0').run();
-    flushRollups(db);
-    const n = reinferPending(db, { log: app.log?.scoped?.('inference'), settings: settings.all() });
-    flushRollups(db);
-    return { ok: true, entries: n };
+  // (a slice at a time: the server keeps answering while a big library is re-dated; a second press while
+  // one runs waits for it)
+  let reinferring = null;
+  r.post('/api/v1/history/reinfer', async () => {
+    if (!reinferring) {
+      reinferring = (async () => {
+        db.prepare('UPDATE entries SET inferred_v = 0 WHERE baseline_min > 0').run();
+        flushRollups(db);
+        const n = await reinferPendingAsync(db, { log: app.log?.scoped?.('inference'), settings: settings.all() });
+        flushRollups(db);
+        return n;
+      })().finally(() => { reinferring = null; });
+    }
+    return { ok: true, entries: await reinferring };
   }, { summary: 'Re-date all pre-tracking history with the current algorithm' });
 
   // Games whose pre-tracking history is least certain first (low-confidence + undated minutes),

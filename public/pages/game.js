@@ -91,7 +91,7 @@ function achGroupHead(gr) {
   if (gr.kind === 'tracked') {
     const s = gr.session;
     const when = s.precise ? `${fmtDate(s.started_at)}, ${fmtTime(s.started_at)}` : fmtDate(s.ended_at);
-    return `<button class="ach-gh-link" data-edit-session="${s.id}" aria-label="Session of ${esc(when)}: open it">Session · ${esc(when)}</button>`;
+    return `<button class="ach-gh-link" data-edit-session="${s.id}" aria-label="Session · ${esc(when)}: open it">Session · ${esc(when)}</button>`;
   }
   if (gr.kind === 'history') return '<span>Before tracking <span class="muted">· during estimated history</span></span>';
   if (gr.kind === 'day') return `<span>Unlocked on ${esc(fmtDate(gr.at, { year: 'numeric', month: 'short', day: 'numeric' }))} <span class="muted">· no session matched</span></span>`;

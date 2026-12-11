@@ -63,7 +63,7 @@ export const steam = {
         'For the domain name, type anything (for example vestigo), agree, and choose Register.',
         'Copy the key it shows and paste it here.',
       ],
-      help: 'Steam only gives keys to accounts that have spent at least $5 in the Steam store.' },
+      help: 'Steam gives keys only to accounts that have bought something in the Steam store (at least 5 US dollars, or the same in your currency). A free or new account gets none.' },
     { key: 'steam_id', label: 'Your Steam profile (link, custom name or SteamID64)', type: 'text', required: true, placeholder: 'https://steamcommunity.com/id/yourname',
       help: 'Paste your profile link (in Steam: your name › Profile, then copy the address), your custom name, or your SteamID64. In Edit Profile › Privacy Settings, "My profile" and "Game details" must be Public.' },
     { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every 2 minutes, so sessions get exact start and end times. Uses 720 of the 100,000 requests a day Steam allows your key.' },

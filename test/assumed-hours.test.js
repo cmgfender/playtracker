@@ -125,7 +125,7 @@ describe('assumed hours in a library', () => {
 });
 
 // Xbox keeps one title per build, and its count of time can sit on another build of the same
-// console generation than its achievements: MGS V on Charles's server had 27 unlocks on the Xbox
+// console generation than its achievements: MGS V on a real server had 27 unlocks on the Xbox
 // One title (no time) and 71 h on the PC ("Win32") title - the 71 h TrueAchievements shows for the
 // Xbox One game. An estimate beside it counted that play twice (59 h more). A 360 build beside a
 // modern one with time is another play (a 360 game played again on a One), and keeps its estimate.

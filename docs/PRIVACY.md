@@ -2,7 +2,7 @@
 
 _Last updated: December 11, 2026_
 
-This policy covers Vestigo Play Tracker (the iPhone and iPad app) and the Vestigo server.
+This policy covers Vestigo Play Tracker (the iPhone and iPad app, and the Apple TV app) and the Vestigo server.
 
 ## The short version
 
@@ -13,8 +13,9 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 - **Your library**: games, playtime, play sessions, stats, notes, and the platform accounts you connect.
   - With a Vestigo server, it is stored on that server, which you run yourself.
   - With "On this iPhone", it is stored on the device and saved to your private iCloud database (CloudKit) so it reaches your other devices. Apple holds that copy under your Apple Account. The developer cannot read it.
-- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session): stored with your library in the same place, and used only to read your own play activity from those services.
+- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session): stored with your library in the same place, and used only to read your own play activity from those services. They are part of the library file, so they travel with it: into your private iCloud copy, into the read-only copy an Apple TV signed in to the same iCloud opens, and into backups and exports you make.
 - **App settings**: the mode you chose, your server's address, and whether you've seen the introduction, kept on the device.
+- **On Apple TV**: the TV only reads. It opens your library from your server (with a read-only token you approve) or from your private iCloud, and shows a summary in Top Shelf on the Home screen. It stores the last showcase on the TV so it can show it while the server is unreachable.
 
 ## Who the app talks to
 
@@ -23,9 +24,20 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
 - **Apple**, for iCloud (your library copy) and the App Store (subscriptions).
 
+### Images
+
+Game covers, achievement icons and platform art load straight from where they are hosted: Valve's, Microsoft's, Sony's and Nintendo's image servers, and IGDB's. That happens in the browser, on the iPhone and on the Apple TV, so those services see your device's IP address when an image loads, as they would on their own sites. A cover address that comes from a file you import loads from whatever site that file names.
+
+### Optional services you set up
+
+Only if you turn them on in Settings, the server also talks to:
+
+- **Your Yamtrack server**, at the address you give, to send your games and playtime there.
+- **A webhook address** you choose (for example Discord or Slack), which receives sync results or a weekly summary: game titles and play time, never your sign-ins.
+
 ## Local network
 
-The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there.
+The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there. A Vestigo server announces itself on your home network the same way (Bonjour), so the app can find it; set VESTIGO_MDNS=false to turn that off.
 
 ## What the app does not do
 

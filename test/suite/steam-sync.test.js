@@ -626,7 +626,9 @@ describe('later syncs: deltas become sessions', () => {
     assert.equal((await api.post('/entries/999999/playtime', { playtime_minutes: 10 })).status, 404);
     const L = local(2026, 10, 24, 18, 0);
     clock.set(local(2026, 10, 24, 20, 0));
-    const r = expect200(await api.post(`/entries/${e.id}/playtime`, { playtime_minutes: 6090, last_played_at: new Date(L).toISOString() }));
+    // (a total typed by hand is refused for a Steam copy, audit ENGINE-8; a tool reading Steam itself says so)
+    assert.equal((await api.post(`/entries/${e.id}/playtime`, { playtime_minutes: 6090 })).status, 409);
+    const r = expect200(await api.post(`/entries/${e.id}/playtime`, { playtime_minutes: 6090, last_played_at: new Date(L).toISOString(), as_platform: true }));
     assert.equal(r.minutes_added, 90);
     assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE account_id = ? AND missing_since IS NOT NULL').get(id).n, 0, 'a partial report removes nothing');
     assert.deepEqual(violations(h.db), []);

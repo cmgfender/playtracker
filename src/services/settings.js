@@ -75,14 +75,16 @@ const ENUMS = {
 const BOOLS = new Map([[true, true], ['true', true], [1, true], ['1', true], [false, false], ['false', false], [0, false], ['0', false]]);
 
 export class Settings {
-  constructor(db) {
+  /** defaults: where this runtime starts differently (the iPhone: no daily backups, see server.js). */
+  constructor(db, defaults = null) {
     this.db = db;
+    this.defaults = defaults;
     this.cache = null;
   }
 
   all() {
     if (!this.cache) {
-      const out = { ...DEFAULT_SETTINGS };
+      const out = { ...DEFAULT_SETTINGS, ...this.defaults };
       for (const row of this.db.prepare('SELECT key, value FROM settings').all()) {
         try { out[row.key] = JSON.parse(row.value); } catch { out[row.key] = row.value; }
       }
@@ -110,6 +112,7 @@ export class Settings {
     delete s.history_style; // learned data, not a setting
     delete s.weekly_summary_sent; // the last week summarized
     delete s.title_rules; // bookkeeping (db.js titleRules)
+    delete s.accounts_folded; // bookkeeping (accountmerge.js)
     delete s.weekly_summary_sent_at;
     s.igdb_secret_set = !!s.igdb_client_secret;
     delete s.igdb_client_secret;
