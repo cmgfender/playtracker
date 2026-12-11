@@ -425,7 +425,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       } else {
         // what presence saw in this window, then the earlier sessions (newest first, each up to
         // what it ran), then a little slack for this window's edges
-        const now_ = Math.min(remaining, total);
+        // (whole minutes: intSplit hands out round(now_), so a fractional total let covered drift
+        // a minute from what was credited)
+        const now_ = Math.min(remaining, Math.round(total));
         intSplit(now_, caps).forEach((m, i) => credit(spans[i], m, ws, we));
         covered = now_;
         for (const sp of pending) {
