@@ -1,8 +1,9 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, modal, navigate, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, toast, modal, navigate, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
+import { statusSuggestSheet } from './fix.js';
 
 // =====================================================================
 // Library
@@ -127,7 +128,11 @@ export async function library(view, stale) {
     ['favorite', 'Favorites', { favorite: 'true', sort: 'recent' }, 2, () => { st.favorite = true; }],
     ['top', 'Most played', { sort: 'playtime', played: 'true' }, 4, () => { st.sort = 'playtime'; $('#lib-sort').value = 'playtime'; }],
     ['backlog', 'Waiting in the backlog', { status: 'backlog', sort: 'added' }, 2, () => { st.status = ['backlog']; }],
+    ['wishlist', 'Want to play', { status: 'wishlist', sort: 'added' }, 1, () => { st.status = ['wishlist']; }],
   ];
+  // a small library shows only the games waiting to be played (backlog, wishlist): they have no hours,
+  // so they sit at the end of the grid where a new library's owner would never find them
+  const SMALL_SHELVES = new Set(['backlog', 'wishlist']);
   const plain = () => !st.q && !activeCount() && st.sort === (state.settings?.default_library_sort || 'recent');
   // a small library is the grid below, whole: shelves over it would show most games two or three times
   const SHELF_MIN = 40;
@@ -135,13 +140,14 @@ export async function library(view, stale) {
   const shelves = async () => {
     const host = $('#lib-shelves');
     const my = ++shelfSeq;
-    if (!host || !plain() || platforms.games < SHELF_MIN) { if (host) host.innerHTML = ''; return; }
-    const rows = await Promise.all(SHELVES.map(([, , q]) => api(`/games?${new URLSearchParams({ ...q, limit: '12', offset: '0' })}`).catch(() => null)));
+    if (!host || !plain()) { if (host) host.innerHTML = ''; return; }
+    const small = platforms.games < SHELF_MIN;
+    const rows = await Promise.all(SHELVES.map(([k, , q]) => (small && !SMALL_SHELVES.has(k) ? null : api(`/games?${new URLSearchParams({ ...q, limit: '12', offset: '0' })}`).catch(() => null))));
     if (my !== shelfSeq || stale() || !plain()) return;
     const sub = (g) => (g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? ago(g.last_played_at) : 'Not played yet');
     const html = SHELVES.map(([k, title, , min], i) => {
       const items = rows[i]?.items || [];
-      if (items.length < min) return '';
+      if (items.length < (small ? 1 : min)) return '';
       return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
         <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span><span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
     }).join('');
@@ -193,7 +199,7 @@ export async function library(view, stale) {
         || '<p class="small muted">No genres yet: IGDB is still matching your games.</p>';
     }
     if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
-      <button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>`;
+      <div class="row wrap" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
     return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>`;
   };
   const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
@@ -239,6 +245,13 @@ export async function library(view, stale) {
   };
   const bindMenu = (root, kind) => {
     root.querySelector('[data-status-guide]')?.addEventListener('click', statusGuide);
+    root.querySelector('[data-status-suggest]')?.addEventListener('click', async () => {
+      closeMenu();
+      try {
+        const r = await api('/statuses/suggestions');
+        if (r.total) statusSuggestSheet(r); else toast('Nothing to suggest: no game with no status was played lately, finished or never played.');
+      } catch (e) { fail(e); }
+    });
     root.addEventListener('change', (e) => {
       const i = e.target;
       if (!i.matches('input')) return;
@@ -332,8 +345,8 @@ export async function library(view, stale) {
   // your library and IGDB as you type, where it was played and the hours played before (when.js)
   const addGame = () => addGameModal().catch(fail);
   $('#lib-add').addEventListener('click', addGame);
-  // the + adds play, as everywhere; a game alone is one tap further
-  const addPlay = () => addPlaySheet(null, { alt: [{ label: 'Just add a game, no play', run: addGame }] });
+  // the + adds play, as everywhere; a game alone (wishlist, backlog) is one tap further, in the sheet
+  const addPlay = () => addPlaySheet();
   $('#lib-play').addEventListener('click', addPlay);
   $('#fab-add').addEventListener('click', addPlay);
   const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) more(); }, { rootMargin: '800px' });

@@ -169,11 +169,12 @@ export async function game(view, id, stale) {
   const fcP = api(`/games/${id}/forecast`).catch(() => null);
   const below = Promise.all([api(`/stats/records?range=all&game_id=${id}`).catch(() => null), import('../insights.js'), fcP]);
   below.catch(() => {});
-  const [g, ach, curve, fc] = await Promise.all([
+  const [g, ach, curve, fc, ig] = await Promise.all([
     api(`/games/${id}`),
     api(`/games/${id}/achievements`).catch(() => null),
     api(`/games/${id}/stats`).catch(() => null),
     fcP,
+    api('/igdb/status').catch(() => null),
   ]);
   if (stale()) return;
   setTitle(g.title);
@@ -261,6 +262,7 @@ export async function game(view, id, stale) {
         <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
         <div class="stars" id="g-stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
+        <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
         <span class="grow"></span>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
         <button class="btn primary" id="g-log">${icon('plus')}Add play</button>
@@ -334,15 +336,15 @@ export async function game(view, id, stale) {
     const storyCard = story?.chapters.length ? `<div class="card lg-story" id="g-story"><div class="card-h"><h2>Your story with it</h2></div>
           ${story.chapters.map((c, i) => `<div class="lg-ch${i >= 3 ? ' later' : ''}" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('')}
           ${story.chapters.length > 3 ? `<button class="btn sm ghost" id="g-story-more" aria-expanded="false">The rest of the story${icon('arrowR', 'ic-inline')}</button>` : ''}</div>` : '';
-    const notesCard = `<div class="card" data-either><div class="card-h"><h2 id="g-notes-h">Notes</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
-          <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="Thoughts, progress, where you left off…">${esc(g.notes || '')}</textarea></div>`;
+    const notesCard = `<div class="card" data-either><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
+          <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="What you thought of it, where you left off…">${esc(g.notes || '')}</textarea></div>`;
     // expected heights (px at 1400 wide), enough to choose a column
     const shown = hasAch ? Math.min(ACH_SHOWN, ach.summary.unlocked) : 0;
     let L = (storyCard ? 90 + story.chapters.length * 62 : 0) + (heatCard ? 260 : 0) + (curveCard ? 360 : 0) + 90 + Math.max(1, recent.length) * 66 + new Set(recent.map((x) => dayKey(x.ended_at || x.window_end || x.created_at))).size * 40 + baselines.length * 50;
     let R = (hasAch ? 230 + shown * 64 + (shown ? 40 : 0) + (ach.items.some((x) => !x.unlocked) ? 50 : 0) : 0) + 190;
     const srcH = 130 + g.entries.length * 92 + g.entries.filter((e) => e.history).length * 50;
-    const about = aboutCard(g);
-    if (about) R += 240;
+    const about = aboutCard(g) || igdbSetupCard(g, ig);
+    if (about) R += about.includes('igdb-setup') ? 50 : 240;
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
     if (seriesCard) R += 150;
@@ -427,6 +429,19 @@ export async function game(view, id, stale) {
     if (cards.length) notes.insertAdjacentHTML('afterend', cards.join(''));
   }).catch(() => { /* the page stands without them */ });
   let nt;
+  view.querySelector('[data-igdb-later]')?.addEventListener('click', (e) => {
+    try { localStorage.setItem(IGDB_LATER, String(Date.now())); } catch { /* private mode */ }
+    e.target.closest('.card')?.remove();
+    toast('Okay. It stays in Settings, under Game details.');
+  });
+  // the notes sit far down the page: the pencil beside the stars goes there and puts the cursor in them
+  $('#g-note-go')?.addEventListener('click', () => {
+    const t = $('#g-notes');
+    if (!t) return;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    t.closest('.card').scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    t.focus({ preventScroll: true });
+  });
   $('#g-notes').addEventListener('input', (e) => { $('#g-notes-st').textContent = 'Saving…'; clearTimeout(nt); nt = setTimeout(async () => {
     // "Saved" only when it was: a failed save says so, and the next keystroke tries again
     let ok = true;
@@ -898,6 +913,19 @@ function forecastCard(f) {
 const BY = { steam: 'its Steam id', title: 'its title', manual: 'you', import: 'the app you imported it from' };
 const tagLink = (kind, name) => `<a class="chip" href="${tagHref(kind, name)}" data-link>${esc(name)}</a>`;
 const hrs = (m) => fmtMin(m, { short: m >= 600 });
+
+/**
+ * Without IGDB the game page has no time to beat, genres or release date, and nothing says they could
+ * be there: one card says what they are and where to turn them on, until it is set up or put off.
+ */
+const IGDB_LATER = 'vestigo-igdb-later';
+const IGDB_LATER_DAYS = 60;
+function igdbSetupCard(g, ig) {
+  if (g.meta || !ig || ig.configured || ig.from_env) return '';
+  try { if (Date.now() - Number(localStorage.getItem(IGDB_LATER) || 0) < IGDB_LATER_DAYS * 86_400_000) return ''; } catch { /* private mode */ }
+  // (one row: the game page has a height budget on a phone)
+  return `<div class="card igdb-setup" id="g-igdb-setup"><span class="mi">${icon('info', 'ic-18')}</span><a class="grow" href="/settings#metadata" data-link><b>Add time to beat and genres</b><span class="small muted igdb-why"> · free from IGDB, about 2 minutes</span></a><button type="button" class="btn icon ghost sm" data-igdb-later aria-label="Not now" title="Not now">${icon('x')}</button></div>`;
+}
 
 /** About: genres and the rest of the IGDB record, the typical time to beat against yours. Nothing without IGDB. */
 function aboutCard(g) {

@@ -726,7 +726,7 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
         ['/sessions', 'No sessions yet', ['Add play']],
         ['/stats', 'No play to chart yet', ['Connect an account', 'Add play']],
         ['/insights', 'No tracks yet', ['Connect an account', 'Import CSV / JSON']],
-        [`/wrapped/${YEAR}`, `No tracks in ${YEAR}`, ['Improve history']],
+        [`/wrapped/${YEAR}`, `No tracks in ${YEAR}`, ['Date old games']],
       ]) {
         await page.goto(`${S.origin}${path}`);
         await waitView(page);
