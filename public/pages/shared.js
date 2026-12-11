@@ -43,7 +43,7 @@ function seriesTip(key, group, minutes) {
 // What history rests on, as charts and legends show it (with the fills of charts.js BASIS_FILL)
 export const BASIS = [
   ['imported', 'Imported sessions', 'Exact past sessions from an import (JSON/CSV, GameTrack)'],
-  ['confirmed', 'History you confirmed', 'Estimated history whose dates you confirmed or set yourself'],
+  ['confirmed', 'Dates you set', 'Estimated history whose dates you confirmed or set yourself'],
   ['anchored', 'Dated by unlocks', 'Estimated history on days with an achievement or trophy unlock'],
   ['estimated', 'Before tracking', 'Play from before Vestigo started tracking, dated from first and last played and release dates'],
   ['assumed', 'Assumed hours', 'Hours the platform never reported (Xbox 360, PS3): the game\'s typical time x the share of its achievements you unlocked, dated by the unlocks'],
@@ -449,6 +449,13 @@ export function sessionEnd(p, now = Date.now()) {
   return Math.min(new Date(y, m - 1, d, h, mi).getTime(), now);
 }
 let namesP = null;
+/** The likeliest title among words a sentence didn't use: the longest run, without its filler ("of Hades" -> "Hades"). */
+const TITLE_LEAD = /^(?:(?:i|we|played|play|playing|of|some|more|a bit of|bit of)\s+)+/i;
+const TITLE_TRAIL = /(?:\s+(?:and|of|on|at|for|with|in|the))+$/i;
+export function sentenceTitle(unused) {
+  const runs = unused.map((x) => String(x).trim().replace(TITLE_LEAD, '').replace(TITLE_TRAIL, '').trim()).filter((x) => x.length >= 2 && /\p{L}/u.test(x));
+  return runs.sort((a, b) => b.length - a.length)[0] || '';
+}
 const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return []; }));
 
 export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) {
@@ -457,6 +464,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
   let byHand = !!game; // a game you picked (or this page's) is not changed by the sentence
   let names = []; let found = null; let loading = 0;
   let say = null;
+  let newTitle = ''; // a title the sentence names that is not in the library yet ("Hades", on a new library)
   const sessionBody = (p) => {
     const b = { game_id: picked.id, minutes: Math.round(p.minutes) };
     const end = sessionEnd(p);
@@ -478,7 +486,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
       ready: () => !!picked && !!say?.ready(),
       get waiting() {
         if (!say?.active()) return 'Say what you played: the game, how long and when.';
-        if (!picked) return loading ? 'Finding the game…' : 'Which game? Name it in what you typed, or search for it below.';
+        if (!picked) return loading ? 'Finding the game…' : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
         return say.waiting();
       },
       mount(el, show) {
@@ -488,11 +496,38 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         const take = (g, how) => {
           picked = g; hint = g ? playthroughHints(g) : {};
           if (gp) gp.value = g ? g.title : '';
-          if (note) { note.hidden = how !== 'said'; note.textContent = 'Found in what you typed. Not it? Search for the game here.'; }
+          if (note) { delete note.dataset.offer; note.hidden = how !== 'said'; note.textContent = 'Found in what you typed. Not it? Search for the game here.'; }
           say.setGame(g, hint);
           show();
         };
-        say = mountSay(el, id, game, hint, show, {
+        // what the sentence names but the library doesn't have: offered as a new game, one tap
+        const offer = () => {
+          if (!note || !gp) return;
+          newTitle = picked || byHand || loading ? '' : sentenceTitle(say?.unused() || []);
+          if (!newTitle) { if (note.dataset.offer) { note.hidden = true; delete note.dataset.offer; } return; }
+          if (note.dataset.offer === newTitle && !note.hidden) return; // (redrawn, a tap on it would be lost)
+          note.dataset.offer = newTitle;
+          note.hidden = false;
+          note.innerHTML = `Not in your library yet. <button type="button" class="link" data-add-new>Add “${esc(newTitle)}” as a new game</button>`;
+        };
+        // a tap here must not blur the sentence first: the sheet reflows when its box loses focus
+        // (the hint comes back), and the tap would land on whatever moved under it
+        for (const x of [note, el.querySelector('.add-alt')]) x?.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+        note?.addEventListener('click', async (e) => {
+          const b = e.target.closest('[data-add-new]');
+          if (!b || !newTitle) return;
+          b.disabled = true;
+          try {
+            const g = await api('/games', { method: 'POST', body: { title: newTitle } });
+            namesP = null; // the next sentence finds it by name
+            byHand = true; delete note.dataset.offer; newTitle = '';
+            take(g, 'new');
+            note.hidden = false; note.textContent = `${g.title} is in your library now.`;
+            // read again with the new name known, so the sentence marks it as the game
+            gameNames().then((xs) => { names = xs; if (el.isConnected) say.redo(); });
+          } catch (err) { b.disabled = false; fail(err); }
+        });
+        say = mountSay(el, id, game, hint, () => { offer(); show(); }, {
           ctx: { nowDefault: true },
           nothing: 'how long or when in that. Try “2 hours last night” or “30 minutes today”, or use the form.',
           // the game the sentence names: highlighted, and its words not read as when or where

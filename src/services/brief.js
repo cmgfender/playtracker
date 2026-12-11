@@ -92,7 +92,12 @@ export function brief(db, { now = Date.now() } = {}) {
  * { from, to, minutes, game_id, title, game_minutes, estimated, parts } | null
  */
 function weekLastYear(db, from, to) {
-  const back = (k) => `${Number(k.slice(0, 4)) - 1}${k.slice(4)}`.replace(/-02-29$/, '-02-28');
+  // the same seven days a year back: the end day a year back, and the six before it (a week that holds
+  // Feb 29 a year back, or this year, is still seven days)
+  const back1 = (k) => `${Number(k.slice(0, 4)) - 1}${k.slice(4)}`.replace(/-02-29$/, '-02-28');
+  const span = Math.round((parseDay(to) - parseDay(from)) / 86_400_000);
+  const minus = (k, n) => { const [y, m, d] = k.split('-').map(Number); return dayKey(new Date(y, m - 1, d - n, 12).getTime()); };
+  const back = (k) => (k === from ? minus(back1(to), span) : back1(k));
   const f = filter('p', { fromDay: back(from), toDay: back(to) });
   const top = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e ${f.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} GROUP BY p.game_id ORDER BY m DESC, p.game_id LIMIT 1`).get(...f.args);
   if (!top || top.m < 60) return null;
