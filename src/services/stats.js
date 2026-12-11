@@ -402,7 +402,11 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
         (SELECT MIN(p2.day) FROM play_days p2 WHERE p2.game_id = pl.game_id AND p2.excluded = 0 AND p2.estimated ${est}) first
       FROM played pl JOIN games g ON g.id = pl.game_id`).all(from, to).filter((r) => r.first >= from).sort((a, b) => a.first.localeCompare(b.first));
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const best = [...s.series].sort((a, b) => b.minutes - a.minutes)[0];
+    // the best month by tracked play when the year has any: history from before tracking is spread
+    // evenly over its months, so a month of nothing but estimates would otherwise win (and disagree
+    // with Insights' records, which are tracked)
+    const byTracked = s.tracked_minutes > 0;
+    const best = [...s.series].sort((a, b) => (byTracked ? (b.minutes - b.estimated) - (a.minutes - a.estimated) : b.minutes - a.minutes) || (a.key < b.key ? -1 : 1))[0];
     // games beaten or completed (100%) this year, by the date of it (statusdates.js), never by when
     // the record was last edited; a game marked Completed with every achievement and no date of
     // yours counts on the day the last one unlocked
@@ -425,7 +429,8 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       top_games: s.top_games.slice(0, 10),
       platforms: s.platforms,
       months: s.series.map((x) => ({ month: months[Number(x.key.slice(5, 7)) - 1], minutes: x.minutes, estimated: x.estimated })),
-      best_month: best && best.minutes ? { month: months[Number(best.key.slice(5, 7)) - 1], minutes: best.minutes } : null,
+      best_month: best && (byTracked ? best.minutes - best.estimated : best.minutes) > 0
+        ? { month: months[Number(best.key.slice(5, 7)) - 1], minutes: byTracked ? best.minutes - best.estimated : best.minutes, basis: byTracked ? 'tracked' : 'all' } : null,
       busiest_day: s.busiest_day,
       longest_session: s.longest_session,
       longest_streak: longestStreak,
@@ -522,7 +527,7 @@ export function periodHighlights(db, { range = '30d', platform = null, gameId = 
     const ach = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.points), 0) points, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 ${pf} ${gf}`).get(from, to, ...pargs);
     const rarest = ach.n ? db.prepare(`SELECT a.name, a.rarity, a.grade, a.unlocked_at, g.title, g.id game_id FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ${pf} ${gf} ORDER BY a.rarity ASC LIMIT 1`).get(from, to, ...pargs) || null : null;
+      WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ${pf} ${gf} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to, ...pargs) || null : null;
     const varied = db.prepare(`SELECT p.day, COUNT(DISTINCT p.game_id) games FROM play_days p
       WHERE p.excluded = 0 AND p.estimated = 0 AND p.day >= ? AND p.day <= ? ${platform ? 'AND p.platform = ?' : ''} ${gameId ? 'AND p.game_id = ?' : ''} GROUP BY p.day ORDER BY games DESC, p.day DESC LIMIT 1`).get(fromDay, toDay, ...pargs) || null;
     return {

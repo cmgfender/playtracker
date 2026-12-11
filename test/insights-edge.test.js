@@ -28,14 +28,14 @@ describe('records: the first tracked session of a range', () => {
     const r = await h.get('/stats/records');
     assert.equal(r.first_session.day, '2025-06-10');
     assert.equal(first(r).first_ever, true);
-    assert.equal(first(r).text, 'First tracked session: Old Faithful on 2025-06-10.');
+    assert.equal(first(r).text, 'First tracked session: Old Faithful on June 10, 2025.');
   });
 
   test('in a range with tracked play before it, the first session is the first of the range only', async () => {
     const r = await h.get('/stats/records?range=year:2026');
     assert.equal(r.first_session.day, '2026-02-03');
     assert.equal(first(r).first_ever, false, 'a session of June 2025 came before');
-    assert.equal(first(r).text, 'First tracked session in this range: Old Faithful on 2026-02-03.');
+    assert.equal(first(r).text, 'First tracked session in this range: Old Faithful on February 3, 2026.');
     const recent = await h.get('/stats/records?range=30d');
     assert.deepEqual([recent.first_session.day, first(recent).first_ever], ['2026-02-20', false]);
   });

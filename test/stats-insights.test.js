@@ -320,17 +320,18 @@ describe('insights on a hand-built library', () => {
     assert.deepEqual(r.most_played, { game_id: ids.g.alpha, title: 'Alpha', cover_url: null, minutes: 840, estimated_minutes: 600, share: 0.49 });
     assert.equal(r.most_played_by.group, 'year');
     assert.deepEqual(r.most_played_by.items.map((x) => [x.key, x.title, x.minutes, x.share]), [['2024', 'Old', 240, 1], ['2025', 'Gamma', 45, 1], ['2026', 'Alpha', 840, 0.587]]);
-    assert.deepEqual(r.weekday, [60, 330, 425, 0, 0, 0, 60]);
+    // a night runs to 5 a.m.: the Sunday small hours are Saturday night's
+    assert.deepEqual(r.weekday, [0, 330, 425, 0, 0, 0, 120]);
     assert.equal(r.hours.reduce((a, b) => a + b, 0), 575);
     assert.deepEqual(r.highlights.map((x) => x.text), [
-      'Longest session: 5h of Beta on 2026-03-10.',
-      'Biggest day: 5h on 2026-03-10.',
-      'Best week: 7h in the week of 2026-03-09.',
-      'Longest streak: 4 days in a row (2026-03-14 to 2026-03-17).',
+      'Longest session: 5h of Beta on March 10, 2026.',
+      'Biggest day: 5h on March 10, 2026.',
+      'Best week: 7h in the week of March 9, 2026.',
+      'Longest streak: 4 days in a row (March 14, 2026 to March 17, 2026).',
       'Alpha was 49% of your play time (14h).',
       'You play most on Tuesdays (49% of tracked play).',
       'Most of your timed play is in the evening (18:00-24:00): 78%.',
-      'First tracked session: Gamma on 2025-03-18.',
+      'First tracked session: Gamma on March 18, 2025.',
     ]);
     assert.deepEqual(r.highlights[0], { id: 'longest_session', text: r.highlights[0].text, value: 300, unit: 'minutes', game_id: ids.g.beta, day: '2026-03-10', session_id: ids.s.s4 });
     assert.deepEqual(r.highlights.map((x) => [x.id, x.value, x.unit]).slice(3, 7), [['longest_streak', 4, 'days'], ['most_played', 49, 'percent'], ['favorite_weekday', 49, 'percent'], ['time_of_day', 78, 'percent']]);

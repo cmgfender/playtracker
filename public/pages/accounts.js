@@ -135,9 +135,10 @@ export async function accountModal(platforms, existing = null) {
   });
 }
 
-/** The schedule as a sentence: "Checks every account daily at 04:00", "Checks only when you ask". */
+/** The schedule as a sentence: "Checks every account daily at 4:00 AM", "Checks only when you ask". */
 export function scheduleWords(label) {
   if (!label) return '';
+  label = clockWords(label);
   if (/^Manual/.test(label)) return 'Checks your accounts only when you ask';
   return `Checks every account ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
 }
@@ -160,11 +161,11 @@ export async function accounts(view, stale) {
       ${a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(a.presence.error)}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>Live presence every ${Math.round(a.presence.interval_sec / 60) || 1} min${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
       <div class="meta"><div><b>${a.games ?? 0}</b><span>games</span></div><div><b>${fmtHours(a.minutes ?? 0)}h</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>
-      <div class="row wrap">
+      <div class="row wrap acct-acts">
         ${a.push ? '' : `<button class="btn sm${a.syncing ? ' loading' : ''}" data-sync="${a.id}" ${a.syncing ? 'disabled' : ''}>${icon('sync')}${a.syncing ? 'Syncing…' : 'Sync now'}</button>`}
         <button class="btn sm ghost" data-edit="${a.id}">${icon('edit')}Edit</button>
-        <button class="btn sm ghost" data-toggle="${a.id}">${a.enabled ? 'Pause' : 'Resume'}</button>
-        <a class="btn sm ghost" href="/library?platform=${a.platform}" data-link>Games</a>
+        <button class="btn sm ghost" data-toggle="${a.id}">${icon(a.enabled ? 'pause' : 'play')}${a.enabled ? 'Pause' : 'Resume'}</button>
+        <a class="btn sm ghost" href="/library?platform=${a.platform}" data-link>${icon('library')}Games</a>
       </div></div>`).join('')}</div>`
     : `<div class="card">${emptyState('accounts', 'No accounts yet', 'Connect Steam, Xbox or PlayStation. The first sync imports your library and existing playtime as history; later syncs turn new playtime into sessions.', `<button class="btn primary" id="acc-add2">${icon('plus')}Connect an account</button>`)}</div>`}
     <details class="card" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted">— and how Vestigo uses it</span></summary>

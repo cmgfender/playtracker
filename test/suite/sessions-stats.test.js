@@ -1162,7 +1162,7 @@ describe('heatmap, year in review, years', () => {
     assert.equal(y.months.length, 12);
     assert.deepEqual(y.months.map((x) => x.minutes), [0, 0, 180, 0, 0, 0, 450, 60, 0, 0, 0, 60]);
     assert.equal(y.months[0].month, 'Jan');
-    assert.deepEqual(y.best_month, { month: 'Jul', minutes: 450 });
+    assert.deepEqual(y.best_month, { month: 'Jul', minutes: 450, basis: 'tracked' });
     assert.deepEqual(y.busiest_day, { day: '2025-07-10', minutes: 240 });
     assert.equal(y.longest_session.minutes, 240);
     assert.equal(y.longest_session.title, 'Alpha');

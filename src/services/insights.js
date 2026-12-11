@@ -198,6 +198,39 @@ function firstOfLength(db, w, minutes, { gameId, far }) {
 }
 
 // =====================================================================================
+// the favourite weekday: one answer for Today, Findings, the punchcard and Year in review
+// =====================================================================================
+// A night of play is one night: a day runs until NIGHT_ENDS a.m., so a Friday session that goes on
+// past midnight is Friday's, not Saturday's (as a player would tell it). Only for naming weekdays:
+// streaks and days played still go by the calendar day.
+export const NIGHT_ENDS = 5;
+const NIGHT_OWL = 0.25; // this share of tracked play after midnight: say "Friday nights", not "Fridays"
+
+/**
+ * Tracked minutes per weekday (0 = Sunday) of the days fromDay..toDay, a day running to NIGHT_ENDS
+ * a.m. { minutes: [7], night (minutes moved to the evening before), total, nights (a night owl) }.
+ * Play known only by a sync window has no hour and stays on its calendar day.
+ */
+export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = null }) {
+  return memo(db, `weekday-min:${fromDay}:${toDay}:${gameId}:${platform}`, () => {
+    const minutes = zeros(7);
+    const fp = filter('p', { fromDay, toDay, gameId, platform, estimates: 'exclude' });
+    for (const row of db.prepare(`SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m ${fp.sql} GROUP BY w`).iterate(...fp.args)) minutes[row.w] += row.m;
+    const total = minutes.reduce((a, b) => a + b, 0);
+    // the small hours: off the day they fell on, onto the day before (so the small hours of the day
+    // after the range come in, and those of its first day go out)
+    const after = toDay ? dayKey(parseDay(toDay) + DAY + DAY / 2) : null;
+    const fh = filter('h', { fromDay, toDay: after, gameId, platform, estimates: 'exclude' });
+    let night = 0;
+    for (const row of db.prepare(`SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${fh.sql} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`).iterate(...fh.args)) {
+      if (!toDay || row.day <= toDay) { minutes[row.w] -= row.m; night += row.m; }
+      if (!fromDay || row.day > fromDay) minutes[(row.w + 6) % 7] += row.m;
+    }
+    return { minutes: minutes.map((m) => Math.max(0, m)), night, total, nights: total > 0 && night / total >= NIGHT_OWL };
+  });
+}
+
+// =====================================================================================
 // 1. punchcard: weekday x hour of day
 // =====================================================================================
 export function punchcard(db, { range = '30d', gameId = null, platform = null, weekStartsOn = 1, now = Date.now() } = {}) {
@@ -213,6 +246,7 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
     const weekday = grid.map((row) => row.reduce((a, b) => a + b, 0));
     const hours = zeros(24).map((_, h) => grid.reduce((a, row) => a + row[h], 0));
     const timed = weekday.reduce((a, b) => a + b, 0);
+    const fav = weekdayMinutes(db, { fromDay: p.fromDay, toDay: p.toDay, gameId, platform });
     const days = zeros(7);
     for (let d = p.from; d <= p.to; d = nextDay(d)) days[new Date(d).getDay()]++;
     // busiest: scanned in week order from the configured first day, so ties go to the earlier one
@@ -240,6 +274,9 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
       busiest: busiest && { weekday: busiest.weekday, hour: busiest.hour, minutes: r(busiest.m) },
       busiest_weekday: top(weekday, 'weekday'),
       busiest_hour: top(hours, 'hour'),
+      // the favourite day as everywhere else (all tracked play, a night running to 5 a.m.): name this
+      // one, not busiest_weekday, which is the clock's weekday of timed play only
+      favorite_weekday: favoriteWeekday(fav.minutes, fav.nights),
     };
   });
 }
@@ -750,6 +787,8 @@ const PARTS = [[0, 6, 'night'], [6, 12, 'morning'], [12, 18, 'afternoon'], [18, 
 const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
 const addDays = (day, n) => { const d = new Date(parseDay(day)); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+/** A day as it is said: "September 27, 2026" (the text of a highlight is read as it is: on a widget, in a digest). */
+const nice = (day) => new Date(parseDay(day)).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 
 /**
  * The part of the records that needs no pass over every game: the days, weeks and months of the
@@ -768,13 +807,13 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
     const day = best(inRange);
     const week = best(by('week'));
     const month = best(by('month'));
-    const weekday = zeros(7);
-    for (const [d, m] of inRange) weekday[new Date(parseDay(d)).getDay()] += m;
+    const wm = weekdayMinutes(db, { fromDay: p.fromDay, toDay: p.toDay, gameId, platform });
+    const weekday = wm.minutes;
     const fh = filter('h', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' });
     const hours = zeros(24);
     for (const row of db.prepare(`SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`).all(...fh.args)) hours[row.hour] = row.m;
     return {
-      p, all, inRange, weekday, hours,
+      p, all, inRange, weekday, nights: wm.nights, hours,
       ...(() => { const h = streakDays(db, { gameId: gameId || undefined, platform: platform || undefined }); return { streak: computeStreaks(new Map([...h].filter(([d]) => d >= p.fromDay && d <= p.toDay)), now), current: computeStreaks(h, now).current }; })(),
       tracked: [...inRange.values()].reduce((a, b) => a + b, 0),
       longest_session: longestSession(db, p, { gameId, platform }),
@@ -791,13 +830,13 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
  */
 export function recordBasics(db, { range = 'all', gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
   const d = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
-  return { longest_session: d.longest_session, biggest_day: d.biggest_day, best_week: d.best_week, highlights: [favoriteWeekday(d.weekday), timeOfDay(d.hours)].filter(Boolean) };
+  return { longest_session: d.longest_session, biggest_day: d.biggest_day, best_week: d.best_week, highlights: [favoriteWeekday(d.weekday, d.nights), timeOfDay(d.hours)].filter(Boolean) };
 }
 
 export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
   return memo(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const days = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
-    const { p, all, inRange, weekday, hours, streak } = days;
+    const { p, all, inRange, weekday, nights, hours, streak } = days;
 
     const w = sessionWhere(p, { gameId, platform });
     const idx = sessionIndex(gameId);
@@ -840,19 +879,21 @@ export function records(db, { range = 'all', group, gameId = null, platform = nu
       weekday: weekday.map(r),
       hours: hours.map(r),
     };
-    out.highlights = highlights(out, { weekday, hours, total: totals.m, firstEver });
+    out.highlights = highlights(out, { weekday, nights, hours, total: totals.m, firstEver });
     out.patterns = patterns(all, p);
     return out;
   });
 }
 
 /** The highlight naming the weekday with the most tracked play (unrounded minutes per weekday), or null. */
-function favoriteWeekday(weekday) {
+function favoriteWeekday(weekday, nights = false) {
   const wsum = weekday.reduce((a, b) => a + b, 0);
   if (wsum < 1) return null;
   const i = weekday.indexOf(Math.max(...weekday));
   const part = pct(weekday[i], wsum);
-  return { id: 'favorite_weekday', text: `You play most on ${WEEKDAYS[i]} (${part}% of tracked play).`, value: part, unit: 'percent', weekday: i };
+  // a night owl's day runs to 5 a.m. (see weekdayMinutes): the night is named, not the day
+  const name = nights ? `${WEEKDAYS[i].slice(0, -1)} nights` : WEEKDAYS[i];
+  return { id: 'favorite_weekday', text: `You play most on ${name} (${part}% of tracked play).`, value: part, unit: 'percent', weekday: i, nights };
 }
 
 /** The highlight naming the part of the day with the most timed play (unrounded minutes per hour), or null. */
@@ -866,20 +907,20 @@ function timeOfDay(hours) {
 }
 
 /** One-line highlights from fixed templates, each with the numbers behind it. */
-function highlights(x, { weekday, hours, total, firstEver }) {
+function highlights(x, { weekday, nights, hours, total, firstEver }) {
   const out = [];
   const add = (id, text, value, unit, extra = {}) => out.push({ id, text, value, unit, ...extra });
-  if (x.longest_session) add('longest_session', `Longest session: ${fmtMinutes(x.longest_session.minutes)} of ${x.longest_session.title} on ${x.longest_session.day}.`, x.longest_session.minutes, 'minutes', { game_id: x.longest_session.game_id, day: x.longest_session.day, session_id: x.longest_session.session_id });
-  if (x.biggest_day) add('biggest_day', `Biggest day: ${fmtMinutes(x.biggest_day.minutes)} on ${x.biggest_day.day}.`, x.biggest_day.minutes, 'minutes', { day: x.biggest_day.day });
-  if (x.best_week) add('best_week', `Best week: ${fmtMinutes(x.best_week.minutes)} in the week of ${x.best_week.from}.`, x.best_week.minutes, 'minutes', { day: x.best_week.from });
-  if (x.longest_streak && x.longest_streak.days > 1) add('longest_streak', `Longest streak: ${x.longest_streak.days} days in a row (${x.longest_streak.from} to ${x.longest_streak.to}).`, x.longest_streak.days, 'days', { day: x.longest_streak.to });
+  if (x.longest_session) add('longest_session', `Longest session: ${fmtMinutes(x.longest_session.minutes)} of ${x.longest_session.title} on ${nice(x.longest_session.day)}.`, x.longest_session.minutes, 'minutes', { game_id: x.longest_session.game_id, day: x.longest_session.day, session_id: x.longest_session.session_id });
+  if (x.biggest_day) add('biggest_day', `Biggest day: ${fmtMinutes(x.biggest_day.minutes)} on ${nice(x.biggest_day.day)}.`, x.biggest_day.minutes, 'minutes', { day: x.biggest_day.day });
+  if (x.best_week) add('best_week', `Best week: ${fmtMinutes(x.best_week.minutes)} in the week of ${nice(x.best_week.from)}.`, x.best_week.minutes, 'minutes', { day: x.best_week.from });
+  if (x.longest_streak && x.longest_streak.days > 1) add('longest_streak', `Longest streak: ${x.longest_streak.days} days in a row (${nice(x.longest_streak.from)} to ${nice(x.longest_streak.to)}).`, x.longest_streak.days, 'days', { day: x.longest_streak.to });
   if (x.most_played && total >= 1) {
     const part = pct(x.most_played.minutes, total);
     add('most_played', `${x.most_played.title} was ${part}% of your play time (${fmtMinutes(x.most_played.minutes)}).`, part, 'percent', { game_id: x.most_played.game_id, minutes: x.most_played.minutes });
   }
-  for (const line of [favoriteWeekday(weekday), timeOfDay(hours)]) if (line) out.push(line);
+  for (const line of [favoriteWeekday(weekday, nights), timeOfDay(hours)]) if (line) out.push(line);
   // first_ever: nothing was tracked before it; false when the range only cuts into older tracked play
-  if (x.first_session) add('first_session', `First tracked session${firstEver ? '' : ' in this range'}: ${x.first_session.title} on ${x.first_session.day}.`, x.first_session.minutes, 'minutes', { game_id: x.first_session.game_id, day: x.first_session.day, session_id: x.first_session.session_id, first_ever: firstEver });
+  if (x.first_session) add('first_session', `First tracked session${firstEver ? '' : ' in this range'}: ${x.first_session.title} on ${nice(x.first_session.day)}.`, x.first_session.minutes, 'minutes', { game_id: x.first_session.game_id, day: x.first_session.day, session_id: x.first_session.session_id, first_ever: firstEver });
   return out;
 }
 
@@ -952,7 +993,7 @@ function patterns(all, p) {
       seen = true; run = 0;
     } else run++;
   });
-  if (gap) add('longest_break', `Longest break: ${gap.days} days without play (${gap.from} to ${gap.to}).`, gap.days, 'days', { from: gap.from, to: gap.to, day: gap.to });
+  if (gap) add('longest_break', `Longest break: ${gap.days} days without play (${nice(gap.from)} to ${nice(gap.to)}).`, gap.days, 'days', { from: gap.from, to: gap.to, day: gap.to });
   return out;
 }
 

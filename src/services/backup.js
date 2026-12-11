@@ -216,8 +216,16 @@ export class Backups {
    * Made whatever the backup schedule is, kept apart from the scheduled backups (the newest 3), so it
    * never pushes one of those out. Returns { name, bytes }, or null for a library in memory.
    */
-  async beforeImport() {
-    if (!this.dir) return null;
+  beforeImport() {
+    if (!this.dir) return Promise.resolve(null);
+    // imports sent together share the copy being made for the first: it is from before all of them
+    if (this.importCopy) return this.importCopy;
+    const p = this.copyBeforeImport().finally(() => { this.importCopy = null; });
+    this.importCopy = p;
+    return p;
+  }
+
+  async copyBeforeImport() {
     if (this.running) throw new Error('A backup is being made right now: try the import again in a minute');
     this.running = true;
     const t0 = Date.now();

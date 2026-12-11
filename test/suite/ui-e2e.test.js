@@ -107,7 +107,7 @@ describe('Vestigo web UI (no password)', UI, () => {
   // [path, highlighted nav entry, browser tab title]
   const ROUTES = () => [
     ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
-    [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Stats · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
+    [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
     ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Improve history', 'Improve history · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
@@ -198,15 +198,15 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.deepEqual((await side.locator('.brand-word').innerText()).split('\n').map((x) => x.trim()), ['Vestigo', 'Game tracker']);
       assert.equal((await side.locator('.brand-mark').boundingBox()).width, 30, 'sidebar logo tile is 30px');
       assert.equal(await d.page.title(), 'Vestigo');
-      await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Activity' }), 'Stats');
+      await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Activity' }), 'Activity');
       assert.equal(new URL(d.page.url()).pathname, '/stats');
-      assert.equal(await d.page.title(), 'Stats · Vestigo', 'the tab title follows SPA navigation');
+      assert.equal(await d.page.title(), 'Activity · Vestigo', 'the tab title follows SPA navigation');
       // Activity's section bar: Charts and Sessions, the page shown marked
       assert.deepEqual(await d.page.locator('#view .subnav a').evaluateAll((as) => as.map((a) => [a.textContent.trim(), a.getAttribute('aria-current')])), [['Charts', 'page'], ['Sessions', null]]);
       await spa(d, d.page.locator('#view .subnav a', { hasText: 'Sessions' }), 'Sessions');
       assert.equal(await d.page.locator('.side .nav-link.active').innerText(), 'Activity', 'Sessions is part of Activity');
       await d.page.goBack();
-      await waitH1(d.page, 'Stats');
+      await waitH1(d.page, 'Activity');
       await d.page.goBack();
       await waitH1(d.page, HOME_H1);
       assert.equal(await d.page.title(), 'Vestigo', 'and back');
@@ -1689,7 +1689,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       for (const n of fast) assert.deepEqual(during(n.t0, n.t1 + 50).filter((f) => f.shown.some((s) => s.skel)).length, 0, `no skeleton frame while ${n.p} loaded in ${Math.round(n.t1 - n.t0)}ms`);
       assert.deepEqual(res.frames.filter((f) => f.shown.length !== 1 || f.shown[0].empty).map((f) => JSON.stringify(f.shown)).slice(0, 3), [], 'every frame shows exactly one page with content');
       const burst = [...new Set(during(res.burst.t0, res.burst.t1).flatMap((f) => f.shown.map((s) => s.h1)))];
-      assert.ok(burst.every((t) => HOME_H1.test(t) || t === 'Stats') && burst.includes('Stats'), `only the page being left and the last target are shown: ${burst}`);
+      assert.ok(burst.every((t) => HOME_H1.test(t) || t === 'Activity') && burst.includes('Activity'), `only the page being left and the last target are shown: ${burst}`);
       clean(h);
 
       // a slow server: the page being left stays (inert) for 150ms, then a skeleton in the new page's shape
@@ -2342,8 +2342,8 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       assert.equal(await activeH1(page), 'Library', 'focus moved to the new page\'s heading, not <body>');
       await page.locator('.side a.nav-link', { hasText: 'Activity' }).focus();
       await page.keyboard.press('Enter');
-      await waitH1(page, 'Stats');
-      assert.equal(await activeH1(page), 'Stats');
+      await waitH1(page, 'Activity');
+      assert.equal(await activeH1(page), 'Activity');
       await page.goBack();
       await waitH1(page, 'Library');
       assert.equal(await activeH1(page), 'Library', 'Back focuses the heading too');
@@ -2356,7 +2356,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       assert.equal(await page.locator('#sync-all-btn').getAttribute('aria-busy'), 'true');
       assert.equal((await page.locator('#sync-all-btn').innerText()).trim(), 'Syncing Switch…', 'the button names what is syncing');
       const t0 = await page.evaluate(() => { const svg = document.querySelector('#sync-all-btn svg'); window.__spin = svg.getAnimations()[0]; window.__svg = svg; return window.__spin.currentTime; });
-      await spa(h, page.locator('.side a.nav-link', { hasText: 'Activity' }), 'Stats');
+      await spa(h, page.locator('.side a.nav-link', { hasText: 'Activity' }), 'Activity');
       await spa(h, page.locator('.side a.nav-link', { hasText: 'Today' }), HOME_H1);
       const spin = await page.evaluate(() => { const svg = document.querySelector('#sync-all-btn svg'); const a = svg.getAnimations()[0]; return { same: svg === window.__svg && a === window.__spin, state: a?.playState, t: a?.currentTime }; });
       assert.ok(spin.same && spin.state === 'running' && spin.t > t0, `the spinner kept turning (${JSON.stringify(spin)}, started at ${t0})`);
