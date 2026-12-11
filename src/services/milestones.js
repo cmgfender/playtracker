@@ -18,6 +18,7 @@
 
 import { dayKey, parseDay, streakDays, keptMemo } from './stats.js';
 import { franchiseIndex } from './franchises.js';
+import { PLAYED_ON } from './playedon.js';
 
 // a time before 1971 is a placeholder (Steam reports 1 Jan 1970 + a day for games last played before it kept dates)
 const realTime = (t) => (Number.isFinite(t) && t >= Date.UTC(1971, 0, 1) ? t : null);
@@ -107,7 +108,7 @@ export const CATEGORIES = ['playtime', 'library', 'genres', 'series', 'achieveme
 const PER_SUBJECT = new Set(['year_hours', 'platform_hours', 'game_hours', 'genre_hours', 'genre_games', 'series_hours', 'series_games', 'series_years']);
 
 const PLATFORM = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
-const platformName = (p) => PLATFORM[p] || (p ? p.replace(/^\w/, (c) => c.toUpperCase()) : p);
+const platformName = (p) => PLATFORM[p] || PLAYED_ON[p] || (p ? p.replace(/^\w/, (c) => c.toUpperCase()) : p);
 const n = (x) => x.toLocaleString('en-US');
 const ordinal = (x) => { const t = x % 100; return `${n(x)}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][x % 10] || 'th'}`; };
 /** "the 90s", "the 2000s", "the 2010s" */

@@ -610,7 +610,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       const big = () => page.locator('.wcard.g1 .big').innerText();
       const w = await S.ok(`/stats/year/${YEAR}`);
       assert.equal(await big(), `${Math.round(w.total_minutes / 60).toLocaleString()} hours`);
-      for (const t of ['Achievements', 'Favourite time', 'Longest session', /Best (tracked )?month/, 'Game of the year']) assert.equal(await page.locator('.wcard', { hasText: t }).count(), 1, String(t));
+      for (const t of ['Achievements', 'Favorite time', 'Longest session', /Best (tracked )?month/, 'Game of the year']) assert.equal(await page.locator('.wcard', { hasText: t }).count(), 1, String(t));
       assert.ok(await page.locator('.wr-eras .chart.erastrip [data-tip]').count() >= 2, 'the eras of the year');
       const tl = await S.ok(`/stats/timeline?range=year:${YEAR}&group=month`);
       assert.equal(await page.locator('.wr-eras .era-row').count(), tl.eras.length, 'a row per era');
