@@ -230,7 +230,7 @@ export async function milestonesPage(view, stale) {
   bindShare(view);
   const host = view.querySelector('#ms-page');
   if (!m.total && !m.coming.some((x) => x.current > 0)) {
-    host.innerHTML = `<div class="card">${emptyState('trophy', 'No milestones yet', 'Connect Steam, Xbox or PlayStation (or add a game with the hours you played): every hour, game and achievement of your history counts, from the first one on.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
+    host.innerHTML = `<div class="card">${emptyState('trophy', 'No milestones yet', 'Connect Steam, Xbox, PlayStation or Nintendo (or add a game with the hours you played): every hour, game and achievement of your history counts, from the first one on.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
     return;
   }
   const paint = () => {
