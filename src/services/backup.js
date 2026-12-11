@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { env } from '../env.js';
 import { nextRun } from './schedule.js';
+import { privateDir, privateEmptyFile } from '../filemodes.js';
 
 const HOUR = 3600_000;
 const RETRY_AFTER = 6 * HOUR; // a failed backup (disk full, folder not writable) is tried again this much later
@@ -40,6 +41,7 @@ export function snapshot({ db, dbFile, dest }) {
   const src = dbFile && dbFile !== ':memory:' ? new DatabaseSync(dbFile, { readOnly: true }) : db;
   try {
     try { fs.unlinkSync(part); } catch { /* none left over */ }
+    privateEmptyFile(part); // (the copy holds the account keys: never readable by other users)
     src.exec(`VACUUM INTO '${part.replace(/'/g, "''")}'`);
     fs.renameSync(part, dest);
   } catch (err) {
@@ -69,6 +71,7 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
   const part = `${dest}.partial`;
   try {
     await fs.promises.rm(part, { force: true }); // none left over
+    privateEmptyFile(part); // (the copy holds the account keys: never readable by other users)
     await new Promise((resolve, reject) => {
       const w = new Worker(VACUUM_WORKER, { eval: true, workerData: { file: dbFile, sql: `VACUUM INTO '${part.replace(/'/g, "''")}'` } });
       track?.(w, part);
@@ -148,7 +151,7 @@ export function backupBeforeUpgrade(dbFile, version, log) {
   } catch { return null; } // no database yet, or not readable: nothing to keep
   if (!current || current >= version) return null;
   try {
-    fs.mkdirSync(dir, { recursive: true });
+    privateDir(dir);
     const name = `vestigo-before-v${version}-${stamp(Date.now())}.db`;
     const bytes = snapshot({ dbFile, dest: path.join(dir, name) });
     prune(dir, 'before-upgrade', KEEP_BEFORE_UPGRADE);
@@ -231,7 +234,7 @@ export class Backups {
     const t0 = Date.now();
     const name = `vestigo-before-import-${stamp(t0)}.db`;
     try {
-      fs.mkdirSync(this.dir, { recursive: true });
+      privateDir(this.dir);
       const track = (worker, part) => { this.worker = worker; this.partial = part; };
       const bytes = await snapshotAsync({ db: this.db, dbFile: this.dbFile, dest: path.join(this.dir, name), track });
       prune(this.dir, 'before-import', KEEP_BEFORE_IMPORT);
@@ -259,7 +262,7 @@ export class Backups {
    * on a full disk they are the room it needs (only these: the others are kept until a new one exists).
    */
   prepare(job) {
-    fs.mkdirSync(this.dir, { recursive: true });
+    privateDir(this.dir);
     job.removed = prune(this.dir, 'scheduled', this.keep());
   }
 

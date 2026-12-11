@@ -64,7 +64,7 @@ export function createLogger({
       try {
         if (fs.statSync(file).size > maxFileBytes) fs.renameSync(file, `${file}.1`);
       } catch { /* no file yet */ }
-      fs.appendFileSync(file, line + '\n');
+      fs.appendFileSync(file, line + '\n', { mode: 0o600 }); // (a new file: this user's only, see filemodes.js)
     } catch { /* never let logging crash the app */ }
   }
 
