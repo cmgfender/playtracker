@@ -1,7 +1,11 @@
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 
+/** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
+export const CONTACT = { help: 'help@philappdelphia.com', info: 'info@philappdelphia.com' };
+
 // ---------- tiny helpers ----------
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -259,6 +263,7 @@ const P = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   // Customize: sliders (the gear is Settings)
   sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',

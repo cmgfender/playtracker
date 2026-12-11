@@ -361,6 +361,12 @@ The app is plain Node 22 with no dependencies and no build step:
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first. See `CLAUDE.md` for the working rules.
 
+## Help & contact
+
+- Help with Vestigo: help@philappdelphia.com (attach the file from System › Diagnostics after looking it over)
+- Everything else: info@philappdelphia.com
+- Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
+
 ## License
 
 MIT

@@ -108,7 +108,7 @@ describe('Vestigo web UI, polish', UI, () => {
     page.on('request', (r) => { if (r.url().includes('/api/v1/settings') && r.method() === 'GET') fetches.push(r.url()); });
     try {
       // the list, grouped, with each section's value; no section open
-      assert.deepEqual(await page.locator('#set-list .nav-group').allInnerTexts().then((t) => t.map((x) => x.trim().toUpperCase())), ['DISPLAY', 'TRACKING', 'YOUR DATA', 'ALERTS & ACCESS']);
+      assert.deepEqual(await page.locator('#set-list .nav-group').allInnerTexts().then((t) => t.map((x) => x.trim().toUpperCase())), ['DISPLAY', 'TRACKING', 'YOUR DATA', 'ALERTS & ACCESS', 'HELP']);
       assert.equal(await page.locator('.set-pane.on').count(), 0, 'a phone opens on the list');
       assert.match(await page.locator('[data-val="schedule"]').innerText(), /\S/, 'the sync row says the schedule');
       // drill in
