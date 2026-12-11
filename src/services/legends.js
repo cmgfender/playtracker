@@ -36,7 +36,9 @@ const platformName = (p) => PLATFORM_NAMES[p] || (p !== 'xbox' && PLAYED_ON[p]) 
 const placeName = (p) => (isConsole(p) ? PLAYED_ON[p] : platformName(p));
 
 // (a generation's members are a game's play on its consoles; a series' can be parts of a game - see legends/members.js)
-const playsOf = (m, ids) => careerPlays((ids || []).map((id) => m.genUnits?.get(id) ?? m.units?.get(id) ?? m.games.get(id)).filter(Boolean));
+const playsOf = (m, ids) => careerPlays((ids || []).map((id) => m.genUnits?.get(id) ?? m.placeUnits?.get(id) ?? m.units?.get(id) ?? m.games.get(id)).filter(Boolean));
+/** The plays of a platform legend (legends/members.js placeLegends): its units, with whether each was played there at all. */
+const placePlays = (m, place) => { const us = (m.sets.place?.get(place) || []).map((id) => m.placeUnits.get(id)).filter(Boolean); return careerPlays(us).map((p, i) => ({ ...p, seen: us[i].seen })); };
 const eraWindow = (era, today) => ({ from: era.from, to: era.to && era.to < today ? era.to : today });
 const weeksOf = (w) => Math.max(1, (new Date(`${w.to}T12:00`) - new Date(`${w.from}T12:00`)) / (7 * 86_400_000));
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -54,7 +56,8 @@ function standings(db, now) {
     for (const kind of ['series', 'maker', 'generation', 'trend', 'genre']) {
       rank[kind] = [...m.sets[kind]].filter(([, ids]) => ids.length >= (least[kind] || 1)).map(([id, ids]) => [id, minutesOf(playsOf(m, ids))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
     }
-    rank.platform = [...m.sets.platform].map(([id, ids]) => [id, ids.reduce((a, g) => a + (m.games.get(g)?.plat.get(id) || 0), 0)]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    // platforms: where it was played (a console, else Steam, a PC), as Legends lists them
+    rank.platform = [...(m.sets.place || [])].map(([id]) => [id, minutesOf(placePlays(m, id))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
     return { total: [...m.games.values()].reduce((a, g) => a + g.minutes, 0), rank };
   });
 }
@@ -109,7 +112,8 @@ export function legends(db, settings, { now = Date.now() } = {}) {
         .filter((c) => c.played > 0).sort(byMinutes),
       genres: GENRE_LIST.filter((g) => (m.sets.genre.get(g.id) || []).length >= GENRE_MIN_GAMES).map((g) => card('genre', g.id, g.name, playsOf(m, m.sets.genre.get(g.id)), { tagline: g.tagline }))
         .filter((c) => c.played > 0).sort(byMinutes),
-      platforms: [...m.sets.platform.keys()].map((id) => card('platform', id, platformName(id), platformPlays(db, m.games, id))).filter((c) => c.played > 0).sort(byMinutes),
+      // by the console it was played on (a PS4 game on your PS5 is the PS5's), else where (Steam, a PC)
+      platforms: [...(m.sets.place?.keys() || [])].map((id) => card('platform', id, placeName(id), placePlays(m, id))).filter((c) => c.played > 0).sort(byMinutes),
     };
   });
 }
@@ -164,8 +168,13 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
       if (!g || (m.sets.genre.get(id) || []).length < GENRE_MIN_GAMES) return null;
       Object.assign(L, { name: g.name, tagline: g.tagline, plays: playsOf(m, m.sets.genre.get(id)) });
     } else if (kind === 'platform') {
-      if (!m.sets.platform.has(id)) return null;
-      Object.assign(L, { name: platformName(id), tagline: 'Everything you played there', plays: platformPlays(db, m.games, id) });
+      if (m.sets.place?.has(id)) {
+        Object.assign(L, { name: placeName(id), tagline: isConsole(id) ? 'Everything you played on it' : 'Everything you played there', plays: placePlays(m, id) });
+      } else {
+        // a store's own id (an older link: /legend/platform/psn): everything on that account, whatever the console
+        if (!m.sets.platform.has(id)) return null;
+        Object.assign(L, { name: platformName(id), tagline: 'Everything you played there', plays: platformPlays(db, m.games, id) });
+      }
     } else if (kind === 'era') {
       const e = eras.find((x) => String(x.id) === String(id));
       if (!e) return null;

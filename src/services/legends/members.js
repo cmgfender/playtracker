@@ -64,7 +64,8 @@ export function membership(db, { now = Date.now() } = {}) {
       if (!g.hubYear) for (const ge of genresOf(t.genre, t.theme)) put('genre', ge.id, g.id);
       for (const p of g.platforms) put('platform', p, g.id);
     }
-    const { genUnits, places, genEnds, consoleEnds: cEnds } = placeGenerations(db, games, tags, sets);
+    const { genUnits, places, genEnds, consoleEnds: cEnds, placeUnits, placeSets } = placeGenerations(db, games, tags, sets);
+    sets.place = placeSets;
     const studios = new Map();
     for (const [name, ids] of studioGames) {
       if (ids.length < STUDIO_MIN_GAMES) continue;
@@ -72,7 +73,7 @@ export function membership(db, { now = Date.now() } = {}) {
       studios.set(id, name);
       sets.maker.set(id, ids);
     }
-    return { games, units, genUnits, places, genEnds, consoleEnds: cEnds, sets, studios, seriesNames };
+    return { games, units, genUnits, placeUnits, places, genEnds, consoleEnds: cEnds, sets, studios, seriesNames };
   });
 }
 
@@ -322,5 +323,66 @@ function placeGenerations(db, games, tags, sets) {
     g.gen = best?.id ?? null;
   }
   const genEnds = new Map(GENS.map((x, i) => [x.id, ends[i]]));
-  return { genUnits: out, places, genEnds, consoleEnds: cEnds };
+  const { placeUnits, placeSets } = placeLegends(games, byGame, rows);
+  return { genUnits: out, places, genEnds, consoleEnds: cEnds, placeUnits, placeSets };
+}
+
+/**
+ * The platform legends: every copy's play by where it was played - the console (a PS4 game played on
+ * the PS5 you had by then is the PS5's, as for generations), else the copy's own place (Steam, a PC);
+ * all of it, in any year (an N64 dusted off in 2005 is still the N64's). A copy never played counts as
+ * owned on the newest console it can stand for. Play that names neither (logged by hand for a game
+ * with no console) is no platform's. Returns { placeUnits: Map uid -> a game's play there (the shape
+ * of a game, as genUnits), placeSets: Map place -> [uids] }.
+ */
+function placeLegends(games, byGame, rows) {
+  const acc = new Map(); // place -> Map game id -> { minutes, years: Map, plat: Map, unlocked, seen }
+  const at = (place, gid) => {
+    if (!acc.has(place)) acc.set(place, new Map());
+    const m = acc.get(place);
+    if (!m.has(gid)) m.set(gid, { minutes: 0, years: new Map(), plat: new Map(), unlocked: 0, seen: false });
+    return m.get(gid);
+  };
+  const placedCopies = new Set();
+  for (const x of rows) {
+    const place = x.key ?? x.c.consoles.place;
+    if (!place) continue;
+    placedCopies.add(x.c);
+    const u = at(place, x.gid);
+    u.minutes += x.minutes; u.unlocked += x.unlocked || 0;
+    // (an undated rest with nothing in it - a copy known only by its last played date - was still played there)
+    u.seen ||= x.minutes > 0 || !!x.unlocked || !!x.seen;
+    u.plat.set(x.c.e.platform, (u.plat.get(x.c.e.platform) || 0) + x.minutes);
+    const r = x.r;
+    if (!r) continue;
+    const y = Number(r.ym.slice(0, 4));
+    const yr = u.years.get(y) || { year: y, minutes: 0, estimated: 0, first: r.f, last: r.l, days: 0 };
+    yr.minutes += r.m; yr.estimated += r.e; yr.days += r.d;
+    if (r.f < yr.first) yr.first = r.f;
+    if (r.l > yr.last) yr.last = r.l;
+    u.years.set(y, yr);
+  }
+  // copies owned and never played: on the newest console they can stand for, else their own place
+  for (const [gid, cs] of byGame) {
+    for (const c of cs) {
+      if (placedCopies.has(c)) continue;
+      const place = (c.consoles.keys.length ? pickByDay(c.consoles.keys, null) : null) ?? c.consoles.place;
+      if (!place) continue;
+      const u = at(place, gid);
+      if (!u.plat.has(c.e.platform)) u.plat.set(c.e.platform, 0);
+    }
+  }
+  const placeUnits = new Map(); const placeSets = new Map();
+  for (const [place, m] of acc) {
+    for (const [gid, u] of m) {
+      const g = games.get(gid);
+      if (!g) continue;
+      const ys = [...u.years.values()].sort((a, b) => a.year - b.year);
+      const uid = `place:${place}:${gid}`;
+      placeUnits.set(uid, { ...g, uid, minutes: u.minutes, years: ys, dated: ys.reduce((a, y) => a + y.minutes, 0), plat: u.plat, unlocked: u.unlocked, platforms: [...u.plat.keys()], place, seen: u.seen });
+      if (!placeSets.has(place)) placeSets.set(place, []);
+      placeSets.get(place).push(uid);
+    }
+  }
+  return { placeUnits, placeSets };
 }

@@ -135,7 +135,10 @@ describe('legends in a library', () => {
     const marines = l.trends.find((t) => t.id === 'space-marines');
     assert.deepEqual([marines.games, marines.minutes, marines.peak], [3, 1440, { from: 2001, to: 2013 }]);
     assert.ok(!l.trends.some((t) => t.games < 2), 'a trend needs two games');
-    assert.deepEqual(l.platforms.map((p) => [p.id, p.games]), [['manual', 8]]);
+    // platforms by the console played on, as generations: logged by hand, Halo 3 and Gears were on an
+    // Xbox 360 and Breath of the Wild on a Switch (IGDB's consoles); the rest names no console and is
+    // no platform's ("Manual" is not a place you played)
+    assert.deepEqual(l.platforms.map((p) => [p.id, p.name, p.games, p.minutes]), [['x360', 'Xbox 360', 2, 1240], ['switch', 'Switch', 1, 900]]);
   });
 
   test('a series tells its story and brings its timeline', async () => {
