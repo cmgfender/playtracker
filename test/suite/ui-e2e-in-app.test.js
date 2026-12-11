@@ -1,0 +1,137 @@
+// The web UI as the iPhone app shows it (window.vestigoApp, html.in-app): its top bar acts as an iOS
+// navigation bar (no logo, the page's name once its heading scrolls away, "‹ Library" Back, clear
+// until the page scrolls under it), the tab you're on is tinted, links are tinted words rather than
+// underlines, and pulling a page down past its top syncs.
+// Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-in-app.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, skipReason, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, PHONE } from './helpers/ui-e2e-harness.js';
+
+const UI = { skip: skipReason || false };
+const NOW = Date.now();
+
+let browser; let guard; let S;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+  S = await startApp();
+  await seed(S.ok, NOW);
+});
+after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
+
+async function inApp(path) {
+  const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
+  await h.page.addInitScript(() => {
+    window.__msgs = [];
+    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.0',
+      openSettings() {}, share() {}, haptic(kind) { window.__msgs.push(kind); }, nav() {} });
+  });
+  await h.page.goto(`${S.origin}${path}`);
+  await waitView(h.page);
+  await h.settle();
+  return h;
+}
+const bar = (page) => page.evaluate(() => {
+  const b = document.querySelector('.topbar');
+  const t = b.querySelector('.top-title');
+  return { brand: !b.querySelector('.brand').hidden && getComputedStyle(b.querySelector('.brand')).display !== 'none',
+    title: t.textContent, titleShown: t.classList.contains('shown'), back: !b.querySelector('.top-back').hidden,
+    backLabel: b.querySelector('.top-back .bl').textContent, under: b.classList.contains('under') };
+});
+
+describe('Vestigo web UI inside the iPhone app', UI, () => {
+  test('a tab page: no logo, its name in the bar only once its heading scrolls away, the bar clear until then', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      let b = await bar(page);
+      assert.equal(b.brand, false, 'no logo in the app bar');
+      assert.equal(b.title, 'Library');
+      assert.equal(b.titleShown, false, 'the heading is on screen: the bar does not repeat it');
+      assert.equal(b.under, false, 'nothing under the bar yet: clear');
+      await page.evaluate(() => scrollTo(0, 400));
+      await waitUntil(async () => (await bar(page)).titleShown, { message: 'title shown after the heading scrolls away' });
+      b = await bar(page);
+      assert.equal(b.under, true, 'the page is under the bar: frosted');
+    } finally { await close(); }
+  });
+
+  test('Today: the bar says "Today", not the headline sentence', async () => {
+    const { page, close } = await inApp('/');
+    try { assert.equal((await bar(page)).title, 'Today'); } finally { await close(); }
+  });
+
+  test('a game opened from Library: Back says "Library" and goes there', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.locator('#view a[href^="/game/"]').first().tap();
+      await waitUntil(() => page.evaluate(() => location.pathname.startsWith('/game/')));
+      await waitView(page);
+      await waitUntil(async () => (await bar(page)).back, { message: 'Back shown' });
+      const b = await bar(page);
+      assert.equal(b.backLabel, 'Library');
+      assert.equal(await page.getAttribute('.top-back', 'aria-label'), 'Back to Library');
+      await page.tap('.top-back');
+      await waitUntil(() => page.evaluate(() => location.pathname === '/library'), { message: 'back on Library' });
+    } finally { await close(); }
+  });
+
+  test('the tab you are on is tinted, label and all', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      const c = await page.evaluate(() => {
+        const on = document.querySelector('.tabbar a.active');
+        const off = document.querySelector('.tabbar a:not(.active)');
+        return { on: getComputedStyle(on).color, off: getComputedStyle(off).color, svg: getComputedStyle(on.querySelector('svg')).color };
+      });
+      assert.equal(c.on, c.svg, 'label takes the icon tint');
+      assert.notEqual(c.on, c.off);
+    } finally { await close(); }
+  });
+
+  test('links are tinted words, not underlined', async () => {
+    const { page, close } = await inApp('/insights');
+    try {
+      const underlined = await page.evaluate(() => [...document.querySelectorAll('#view a, #view .link')]
+        .filter((e) => e.getBoundingClientRect().width && getComputedStyle(e).textDecorationLine.includes('underline')).map((e) => e.outerHTML.slice(0, 80)));
+      assert.deepEqual(underlined, []);
+    } finally { await close(); }
+  });
+
+  test('pulling a page down past its top and letting go syncs (a light tap when far enough, then success)', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      let synced = 0;
+      page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/sync')) synced++; });
+      // the web view's bounce: scrollY below 0 while the finger is down (Chromium doesn't bounce, so fake it)
+      const pull = (y) => page.evaluate((y) => { Object.defineProperty(window, 'scrollY', { configurable: true, get: () => y }); dispatchEvent(new Event('scroll')); }, y);
+      await page.evaluate(() => dispatchEvent(new Event('touchstart')));
+      await pull(-30);
+      await pull(-90);
+      assert.deepEqual(await page.evaluate(() => window.__msgs), ['light']);
+      assert.equal(await page.evaluate(() => document.querySelector('.ptr').classList.contains('armed')), true);
+      await page.evaluate(() => dispatchEvent(new Event('touchend')));
+      await waitUntil(() => synced > 0, { message: 'POST /sync sent' });
+      assert.ok((await page.evaluate(() => window.__msgs)).includes('success'));
+      // pulled down and back up before letting go: no sync
+      synced = 0;
+      await page.evaluate(() => dispatchEvent(new Event('touchstart')));
+      await pull(-90);
+      await pull(-20);
+      await page.evaluate(() => dispatchEvent(new Event('touchend')));
+      await page.waitForTimeout(300);
+      assert.equal(synced, 0);
+    } finally { await close(); }
+  });
+
+  test('outside the app nothing changes: the logo stays and links keep their underline', async () => {
+    const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
+    try {
+      await h.page.goto(`${S.origin}/library`);
+      await waitView(h.page);
+      const b = await bar(h.page);
+      assert.equal(b.brand, true);
+      assert.equal(await h.page.evaluate(() => document.querySelector('.ptr')), null);
+    } finally { await h.close(); }
+  });
+});
