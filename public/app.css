@@ -1754,6 +1754,24 @@ html.big-type .main { overflow-x: clip; }
 html.big-type .lib-row1 { flex-wrap: wrap; }
 html.big-type .lib-row1 .search { flex: 1 1 100%; }
 html.big-type .hero > .in { flex-direction: column; align-items: flex-start; }
+/* a heading or a count beside other things may shrink to the column, so a word too long for it breaks
+   (Achievements, Duplicates, a studio's name) and "198h" or "92 of 167" goes to the next line */
+html.big-type :is(.page-h, .page-h > div, .row, .card-h, .ins-sh, .lg-h, .sg-why li, .sg-body, .sg-main, .sg-info, .fr-body) > * { min-width: 0; }
+html.big-type .row.between { flex-wrap: wrap; }
+html.big-type .row.between > .nowrap { white-space: normal; }
+/* What should I play?: the cover stands above the reasons, which wrap to the card */
+html.big-type .sg-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cover" "info" "act"; }
+html.big-type .sg-cover { width: 112px; }
+html.big-type .sg-why { grid-template-columns: minmax(0, 1fr); }
+/* a session's row: the hours and the button go under the title rather than squeeze it to a sliver, and its
+   line of when and badges wraps instead of cutting a badge ("2 of 3 launches") */
+html.big-type .item.sess { flex-wrap: wrap; }
+html.big-type .day-h { flex-wrap: wrap; column-gap: 12px; }
+html.big-type .day-h > .grow { flex: 1 0 auto; }
+html.big-type .item.sess > .grow { flex: 1 1 4em; }
+html.big-type .sess .sub { flex-wrap: wrap; white-space: normal; }
+html.big-type .sess .sub > * { flex: 0 1 auto; min-width: 0; }
+html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge { white-space: normal; flex-shrink: 1; }
 /* links that are addresses or paths break anywhere at every size */
 :is(#view, .modal) a:is([href^="http"], [href^="/tools/"]) { overflow-wrap: anywhere; }
 /* Accounts: on a phone the card's four actions sit in an even grid */
