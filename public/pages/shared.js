@@ -608,10 +608,15 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
           const my = ++loading;
           try { const g = await api(`/games/${found.id}`); if (my === loading && el.isConnected && !byHand) take(g, 'said'); } catch (e) { fail(e); } finally { if (my === loading) loading = 0; }
         };
+        let retry = null;
         const readNames = () => gameNames().then((xs) => {
           namesDown = !xs; names = xs || [];
           if (el.isConnected && box.value.trim()) { say.redo(); follow(); }
           show();
+          // out of reach: asked again every few seconds while the sheet is open, not only as you type
+          // (a keystroke while the failing request was still out shared its answer)
+          clearTimeout(retry);
+          if (namesDown && el.isConnected) retry = setTimeout(() => { if (el.isConnected && namesDown) readNames(); }, 3000);
         });
         box.addEventListener('input', () => { if (namesDown) readNames(); else follow(); }); // (out of reach: asked again as you type)
         readNames();
