@@ -146,7 +146,11 @@ export const steam = {
     const data = await ctx.http(url);
     const games = data?.response?.games;
     if (!Array.isArray(games)) {
-      // a privacy setting, not a credentials problem (the key and id were accepted)
+      // an account with no games answers { game_count: 0 }: an empty library, not an error
+      if (Number(data?.response?.game_count) === 0) return { items: [], state };
+      // a public profile that lists nothing is Steam having a moment (it sometimes answers an empty
+      // reply), not a privacy setting; a private one is the privacy setting (the key and id were accepted)
+      if (state.public === true) throw new ProviderError('Steam listed no games this time, though your profile is public. If your library is not empty, check that "Game details" privacy is Public too; it is tried again on the next sync.');
       throw new ProviderError('Steam returned no games. Make sure your profile and "Game details" privacy are set to Public.');
     }
     const items = games.map((g) => ({
@@ -244,6 +248,8 @@ export const steam = {
           r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
           for (const a of r?.playerstats?.achievements || []) if (a.achieved && a.unlocktime > 0) u.anchors.push(a.unlocktime * 1000);
         } catch (err) {
+          // a rejected key says nothing about the game: stop, and leave every title to read again
+          if (err.badKey) { u.done = false; updates.push(u); break; }
           // 400/403 = game has no stats or stats are private: nothing to learn, not an error
           if (!(err.status === 400 || err.status === 403)) { u.done = false; ctx.warn?.(`Achievements for ${e.title}: ${err.message}`); } else u.achievements = null;
         }
@@ -312,8 +318,8 @@ export const steam = {
       try {
         r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
       } catch (err) {
+        if (err.badKey || err.rateLimited || err.status === 401) break;
         if (err.status === 400 || err.status === 403) { updates.push({ entryId: e.id, achievements: null, done: true }); continue; }
-        if (err.rateLimited || err.status === 401) break;
         updates.push({ entryId: e.id, done: false });
         continue;
       }

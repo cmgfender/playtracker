@@ -41,6 +41,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **What should I play?** A Home card (and the `P` key) that picks from your library for the time you have and your mood: Quick fix, Keep going, Finish something, Start something new, Rediscover or Surprise me.
   - Each pick says why, with your numbers: "Sessions here run about 40m, fits in 1h", "10h in the last 60 days, nothing in the last 2 weeks", "92% of achievements, 2 left".
   - Not now (a week) and Never set a game aside; Pick again never repeats. Hidden, wishlist, completed and dropped games are never suggested.
+- **Apps:** the **Vestigo** iPhone app shows your server's pages with native navigation (free), or runs the same engine on the phone with no server (subscription). **Vestigo on Apple TV** is a big-screen showcase of your stats, read only: pair it with **Settings → API tokens → Pair a TV**, which gives it a read-only token for `GET /api/v1/showcase` and the game pages.
 - **API-first:**
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
   - API tokens, a `/api/v1/widget` endpoint for Homepage, Homarr and Home Assistant, and Prometheus `/metrics`.
@@ -218,6 +219,11 @@ JSON can include individual sessions, which are tracked as real sessions:
 
 Totals not covered by sessions are filed as history and dated from those columns. Re-importing the same file is safe: it is idempotent. If the same games are also on a synced account, the **Duplicates** page flags them so they aren't counted twice.
 
+Other sources, also under **Settings → Import**:
+- **GameTrack** (iOS/macOS): upload its export ZIP. Its hours mostly mirror Steam, Xbox and PlayStation, so they are used as evidence (unlock times, diary sessions) and never counted twice; games no account here tracks are imported as history, and its statuses, ratings and wish list fill in where Vestigo has none.
+- **TrueAchievements:** Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. The TrueAchievements tool on the import page copies your collection from trueachievements.com, and `POST /api/v1/import/trueachievements` adds the missing games and unlock times without changing the hours Xbox reports.
+- **Yamtrack:** see *Ops* above.
+
 ## API
 
 Create a token under **Settings → API tokens**. Browse the docs in the app at `/api`, or read the raw OpenAPI spec at `/api/openapi.json`.
@@ -348,9 +354,12 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 ```
 
 The app is plain Node 22 with no dependencies and no build step:
-- `src/services/sync.js` is the session engine.
-- `src/providers/*` contains the Steam, Xbox and PSN clients.
+- `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
+- `src/api/routes.js` holds every `/api/v1` route; `src/db.js` the schema and its migrations.
+- `src/providers/*` contains the Steam, Xbox, PSN and Nintendo clients.
 - `public/` holds the vanilla-JS single-page app.
+
+The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first. See `CLAUDE.md` for the working rules.
 
 ## Help & contact
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { normalizeTitle, importedAccount } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
 
-const MIGRATIONS = [
+export const MIGRATIONS = [
   // 1: initial schema
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
