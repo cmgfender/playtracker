@@ -1,0 +1,393 @@
+// The heart of a read: a title's total went up by delta minutes since the last read, over [ws, we].
+// Where that play goes: presence spans, the platform's last-played stamp, a lump over days without a sync.
+import { allocate } from '../inference.js';
+import { isGap, GAP_ASK_MIN, ASK_MS } from '../gaps.js';
+import { deviceDelta, intSplit } from '../model.js';
+import { MIN, HOUR, DAY, PIN_MAX, TYPICAL_SESSION, startOfDay, localDay, GAP_DAY_MAX, GAP_ALL_MAX, addDays } from '../sync.js';
+
+/** recordDelta(entry, it, delta, ws, we, prevMeta) for one read (env: startRun's answer). */
+export function deltaRecorder(env) {
+  const { current, model, watched, extendSession, stats, play, linkSpan, fitStart, spanLen, spanUsed, minSession, lastPlay, now, sessionRow, continueSession, source, pinnedAt, unpin, typical, gapJobs, gapLoad, markGap, gapSpans, sessionAt } = env;
+  const recordDelta = (entry, it, delta, ws, we, prevMeta) => {
+    current.ext = String(it.extId);
+    const title = it.title || entry.title;
+    const { device, offline } = deviceDelta(model, prevMeta?.devices, it.devices);
+    const baseNote = offline ? 'Includes offline play reported on reconnect' : null;
+    let remaining = delta;
+
+    // 1) live presence spans -> exact sessions (a session reported over several syncs stays one session)
+    const seen = watched(entry, String(it.extId), ws, we);
+    const { pending } = seen;
+    // One sitting seen as two spans (two polls opening it seconds apart, one of them without a
+    // device): a span lying inside another is that one's, never a session of its own beside it
+    // (GTA VI: 2:23-3:28 PM with 86 minutes and 2:23-2:44 PM with 21 more).
+    const endOf = (sp) => sp.ended_at ?? sp.last_seen_at;
+    const within = (a, b) => a !== b && a.started_at >= b.started_at - 2 * MIN && endOf(a) <= endOf(b) + 2 * MIN;
+    const twins = seen.spans.filter((a) => !a.session_id && seen.spans.some((b) => within(a, b) && (!within(b, a) || b.id < a.id || b.session_id)));
+    const spans = seen.spans.filter((sp) => !twins.includes(sp));
+    if (spans.length || pending.length) {
+      const credit = (sp, m, wsFor, weFor) => {
+        if (m <= 0) return;
+        const end = sp.ended_at ?? sp.last_seen_at;
+        if (sp.session_id) {
+          extendSession.run(m, end, end, sp.session_id);
+          stats.minutes_added += m;
+        } else {
+          // presence is ground truth for when the session ran; minutes are what the platform credited
+          const id = play(entry, title, { minutes: m, windowStart: wsFor, windowEnd: weFor, started: sp.started_at, ended: end, confidence: 'exact', device: sp.device || device, note: baseNote });
+          if (id) { linkSpan.run(id, sp.id); sp.session_id = id; }
+        }
+        fitStart(sp.session_id);
+      };
+      const caps = spans.map((sp) => Math.max(1, spanLen(sp) - spanUsed(sp)));
+      const total = caps.reduce((a, x) => a + x, 0);
+      // more launches reported than presence saw sittings: the minutes beyond what it saw are those
+      // other sittings', never slack stretched onto the ones it saw
+      const launched = model.play_count && it.playCount != null && entry.play_count != null ? it.playCount - entry.play_count : 0;
+      const slackOk = launched <= spans.length;
+      let covered;
+      if (!pending.length) {
+        // (over days without a sync, minutes beyond what presence saw are other days' play: only
+        // a poll's worth of slack per sitting, the rest is spread over the gap below)
+        covered = Math.min(remaining, !slackOk ? Math.round(total) : Math.round(isGap(ws, we) ? total + 5 * spans.length + 5 : total * 1.25 + 5));
+        intSplit(covered, caps).forEach((m, i) => credit(spans[i], m, ws, we));
+      } else {
+        // what presence saw in this window, then the earlier sessions (newest first, each up to
+        // what it ran), then a little slack for this window's edges
+        const now_ = Math.min(remaining, Math.round(total)); // ENGINE-2: total is fractional, intSplit rounds
+        intSplit(now_, caps).forEach((m, i) => credit(spans[i], m, ws, we));
+        covered = now_;
+        for (const sp of pending) {
+          const m = Math.min(remaining - covered, Math.floor(spanLen(sp) - spanUsed(sp)));
+          if (m <= 0) break;
+          credit(sp, m, sp.started_at, sp.ended_at);
+          covered += m;
+        }
+        const slack = spans.length && slackOk ? Math.min(remaining - covered, Math.round(total * 0.25 + 5)) : 0;
+        if (slack > 0) { intSplit(slack, caps).forEach((m, i) => credit(spans[i], m, ws, we)); covered += slack; }
+      }
+      for (const t of twins) {
+        const host = spans.find((b) => within(t, b) && b.session_id);
+        if (host) linkSpan.run(host.session_id, t.id);
+      }
+      // learn what this platform's last-played timestamp really marks
+      if (it.lastPlayedAt) {
+        const nearest = spans.reduce((best, sp) => {
+          const d = Math.min(Math.abs(it.lastPlayedAt - sp.started_at), Math.abs(it.lastPlayedAt - (sp.ended_at ?? sp.last_seen_at)));
+          return !best || d < best.d ? { sp, d } : best;
+        }, null);
+        const v = model.vote(it.lastPlayedAt, nearest?.sp);
+        if (v) stats.calibration[v]++;
+      }
+      remaining -= covered;
+      if (remaining <= 0) return;
+      if (remaining < Math.max(1, minSession)) {
+        // a few minutes beyond what presence saw: part of the last observed session, not a new one
+        const last = lastPlay.get(entry.id);
+        if (last) { extendSession.run(Math.round(remaining), last.ended_at ?? last.window_end ?? now, last.window_end ?? now, last.id); return; }
+      }
+      // Last played (an end) is where presence saw a sitting end, and no second launch is
+      // reported: presence joined that sitting late (a restart, polls paused). The rest is its
+      // earlier part - one session that began before presence looked, not a second one pinned
+      // over the same hours.
+      const launches = model.play_count && it.playCount != null && entry.play_count != null ? it.playCount - entry.play_count : 1;
+      const sat = model.lastPlayed === 'end' && it.lastPlayedAt && launches <= 1
+        ? spans.find((sp) => sp.id && sp.session_id && sp.ended_at != null && Math.abs(sp.ended_at - it.lastPlayedAt) <= 15 * MIN) : null;
+      const s = sat && sessionRow.get(sat.session_id);
+      if (s?.started_at && s.ended_at && s.minutes + remaining <= model.max_session_min) {
+        const minutes = s.minutes + Math.round(remaining);
+        const started = Math.min(s.started_at, s.ended_at - minutes * MIN);
+        continueSession.run(minutes, started, s.ended_at, started, s.ended_at, s.confidence, s.id);
+        stats.minutes_added += Math.round(remaining);
+        return;
+      }
+    }
+
+    const pcDelta = model.play_count && it.playCount != null && entry.play_count != null ? it.playCount - entry.play_count : 0;
+    const k = Math.max(1, Math.min(30, pcDelta));
+    const oneLaunch = pcDelta === 1; // the launch counter proves one sitting: never split it
+    const spanDays = (we - ws) / DAY;
+
+    // 2) several launches in the window (launch counter): k sessions, the last one pinned
+    //    (over days without a sync, the launches say how many days had play instead: G below)
+    if (k > 1 && !(isGap(ws, we) && remaining >= GAP_ASK_MIN)) {
+      const parts = intSplit(remaining, Array(k).fill(1));
+      const last = model.pin(parts[k - 1], ws, we, it.lastPlayedAt);
+      for (let i = 0; i < k; i++) {
+        if (i === k - 1 && last) play(entry, title, { minutes: parts[i], windowStart: ws, windowEnd: we, ...last, confidence: 'pinned', device, note: baseNote });
+        else play(entry, title, { minutes: parts[i], windowStart: ws, windowEnd: last ? Math.max(ws + MIN, Math.min(we, last.started)) : we, confidence: 'window', device, note: baseNote ?? `${k} launches in this window` });
+      }
+      return;
+    }
+
+    // 3a) platforms that count in-progress play: a delta touching the previous session is
+    //     the rest of that session (it was still running at the last report) - extend it
+    if (model.countsInProgress() && it.lastPlayedAt) {
+      const prev = lastPlay.get(entry.id);
+      const slack = (model.lag_min + 5) * MIN;
+      // only if the previous session was cut off by the last report (it ends at the report boundary)
+      const cutOff = prev?.ended_at && prev.ended_at >= ws - slack;
+      if (cutOff && prev.started_at && it.lastPlayedAt - remaining * MIN < prev.ended_at + slack && it.lastPlayedAt >= prev.started_at) {
+        const minutes = prev.minutes + Math.round(remaining);
+        const ended = Math.max(prev.ended_at, it.lastPlayedAt);
+        continueSession.run(minutes, Math.min(prev.started_at, ended - minutes * MIN), ended, ws, we, prev.confidence === 'exact' ? 'exact' : 'pinned', prev.id);
+        stats.minutes_added += Math.round(remaining);
+        return;
+      }
+    }
+
+    // 3b) platforms that credit minutes late: last played (an end) has not moved since the last
+    //     report and lies before this window, so nothing was played in it - a total read while it
+    //     still lagged has caught up. The minutes join the session that ended then, or become one
+    //     ending then; never a session of their own somewhere between two syncs. The same for a
+    //     last played time that moved on but is still before this window (a report later than the
+    //     platform's usual lag, or one served from a cache): that sitting ended then, before the
+    //     last report - not inside this window, after it.
+    if (model.lag_min > 0 && model.lastPlayed === 'end' && !spans.length && remaining <= PIN_MAX && it.lastPlayedAt
+      && (it.lastPlayedAt === entry.last_played_at || it.lastPlayedAt > (entry.last_played_at ?? 0))
+      && it.lastPlayedAt < ws && !model.pin(remaining, ws, we, it.lastPlayedAt)) {
+      const lp = it.lastPlayedAt;
+      const m = Math.round(remaining);
+      const prev = lastPlay.get(entry.id);
+      if (prev?.source === source && prev.started_at && prev.ended_at && Math.abs(prev.ended_at - lp) <= 15 * MIN) {
+        // (times presence saw stand; a pinned session began that much earlier)
+        if (prev.confidence === 'exact') extendSession.run(m, prev.ended_at, prev.window_end, prev.id);
+        else continueSession.run(prev.minutes + m, Math.min(prev.started_at, prev.ended_at - (prev.minutes + m) * MIN), prev.ended_at, prev.ended_at - (prev.minutes + m) * MIN, prev.ended_at, prev.confidence, prev.id);
+        stats.minutes_added += m;
+      } else play(entry, title, { minutes: m, windowStart: lp - m * MIN, windowEnd: lp, started: lp - m * MIN, ended: lp, confidence: 'pinned', device, note: baseNote ?? 'Credited late by the platform' });
+      return;
+    }
+
+    // 3-) self-repair for 'start' platforms: if this launch time was already used to pin an
+    //     earlier delta, that earlier delta could not have started there (the launch was a
+    //     session still running at the last report) - move it to before the launch.
+    if (model.lastPlayed === 'start' && it.lastPlayedAt) {
+      const clash = pinnedAt.get(entry.id, it.lastPlayedAt);
+      if (clash) {
+        const end = it.lastPlayedAt - 5 * MIN;
+        unpin.run(Math.max(clash.window_start ?? end - (clash.minutes + 120) * MIN, end - (clash.minutes + 120) * MIN), end, 'Re-placed: the launch time belonged to a later session', clash.id);
+      }
+    }
+
+    // G) days without a sync (the iPhone app not opened, a server that was off): one lump for
+    //    several days. Never all on one day: spread over days of the gap (the last-played day
+    //    always one of them, its share the sitting that ended then; not the days presence
+    //    watched), using what the platform says about those days: Nintendo's minutes for each of
+    //    its last 7 days and its count of days played, Steam's last-2-weeks minutes, PlayStation's
+    //    launch count. Long lumps are asked about ("Which days did you play?", services/gaps.js).
+    //    One launch of up to 6 hours is one sitting.
+    if (isGap(ws, we) && !(oneLaunch && remaining <= PIN_MAX) && remaining >= GAP_ASK_MIN) {
+      const ids = [];
+      const keep = (id) => { if (id) ids.push(id); };
+      const lp = it.lastPlayedAt;
+      const anchor = model.lastActivity(lp, remaining, ws, we);
+      const total = Math.round(remaining);
+      // the gap runs to the last play (the sync's own time without one)
+      const end = anchor ? (model.lastPlayed === 'start' ? Math.min(we, anchor + Math.min(total, typical.median) * MIN) : anchor) : we;
+      // ... and never from before the title was first played
+      const from = it.firstPlayedAt && it.firstPlayedAt > ws && it.firstPlayedAt < end - MIN ? it.firstPlayedAt : ws;
+      // (run after every title of the report, the one that ended soonest first: it has the fewest
+      // days to go on, and the others then keep off the days it fills)
+      const ext = current.ext;
+      gapJobs.push({ end, run: () => {
+        current.ext = ext;
+        const watchedDays = new Set(spans.map((sp) => startOfDay(sp.started_at)));
+        const learned = typical !== TYPICAL_SESSION;
+        const pinOn = (m, ds) => (anchor ? model.pin(m, ds, we, lp) : null);
+        const place = (m, ds, de, last, note) => {
+          if (m <= 0 || de <= ds) return;
+          const day = startOfDay(ds);
+          gapLoad.set(day, (gapLoad.get(day) || 0) + m);
+          const pin = last ? pinOn(m, ds) : null;
+          if (pin) keep(play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }));
+          else keep(play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? note }));
+        };
+        // `minutes` over the days of [a, b): `days` of them had play when the platform says how many
+        const spread = (minutes, a, b, { last = false, days = null } = {}) => {
+          if (minutes <= 0) return 0;
+          if (b <= a) b = a + MIN;
+          const d0 = startOfDay(a);
+          const n = Math.max(1, Math.round((startOfDay(b - 1) - d0) / DAY) + 1);
+          const part = (i) => [Math.max(a, addDays(d0, i)), Math.min(b, addDays(d0, i + 1))];
+          // a lump that fits one ordinary sitting (of this player's, learned from sessions presence
+          // watched) is that sitting; it is still asked about when the gap is long
+          // (90 minutes until it is learned: one evening, while two evenings of an hour - someone
+          // who opens the app every other day - are two days)
+          if (last && anchor && !(days > 1) && minutes <= (learned ? typical.median : 90)) {
+            const [ds, de] = part(n - 1);
+            place(minutes, ds, de, true, 'Spread over the days since the last sync');
+            return minutes;
+          }
+          // what each day can hold: 10 h of one game, 12 h of all the games this sync spreads
+          const free = (i) => { const [ds, de] = part(i); return Math.max(0, Math.min(GAP_DAY_MAX, GAP_ALL_MAX - (gapLoad.get(startOfDay(ds)) || 0), Math.floor((de - ds) / MIN))); };
+          let room = Array.from({ length: n }, (_, i) => free(i));
+          const open = room.map((r, i) => (watchedDays.has(addDays(d0, i)) ? 0 : r));
+          if (open.reduce((x, y) => x + y, 0) >= minutes) room = open;
+          if (room.reduce((x, y) => x + y, 0) < minutes) room = Array.from({ length: n }, (_, i) => { const [ds, de] = part(i); return Math.max(0, Math.min(1440, Math.floor((de - ds) / MIN))); });
+          let avail = room.map((r, i) => (r > 0 ? i : -1)).filter((i) => i >= 0);
+          if (!avail.length) return 0;
+          // the day the gap began on, when the sync before it came late in the evening: its play was
+          // most likely before that sync (counted then) - only when the other days can hold the lump
+          const short = (i) => { const [ds, de] = part(i); return de - ds < 6 * HOUR; };
+          if (avail.length > 1 && avail[0] === 0 && n > 1 && short(0) && avail.slice(1).reduce((x, i) => x + room[i], 0) >= minutes) avail = avail.slice(1);
+          // How many days had play: what the platform says, else about one a day for a sitting a
+          // little under this player's usual one (45 minutes until it is learned), more when that
+          // would pass the day's room, never more than the gap has days. Spaced evenly over the
+          // gap, always with the last-played day; a day other games of this sync already fill gives
+          // way to an emptier neighbour.
+          // (a short gap, not asked about, leans to every day: someone who opens the app every other
+          // day plays most days, and a missed day would break their streak)
+          const sitting = learned ? Math.max(30, Math.round(typical.median * 0.75)) : end - from < ASK_MS ? 45 : 90;
+          let k = Math.min(avail.length, Math.max(1, Math.ceil(minutes / GAP_DAY_MAX), days > 0 ? Math.round(days) : Math.round(minutes / sitting)));
+          let chosen;
+          for (;;) {
+            chosen = new Set(Array.from({ length: k }, (_, j) => avail[avail.length - 1 - (k === 1 ? 0 : Math.round((j * (avail.length - 1)) / (k - 1)))]));
+            for (const i of [...chosen]) {
+              if (last && i === avail[avail.length - 1]) continue;
+              const load = (x) => gapLoad.get(addDays(d0, x)) || 0;
+              if (!load(i)) continue;
+              const alt = [i - 1, i + 1].find((x) => avail.includes(x) && !chosen.has(x) && load(x) < load(i));
+              if (alt != null) { chosen.delete(i); chosen.add(alt); }
+            }
+            if (k >= avail.length || [...chosen].reduce((x, i) => x + room[i], 0) >= minutes) break;
+            k++;
+          }
+          // (days other games of this sync already fill take less of it)
+          const loaded = avail.some((i) => gapLoad.get(addDays(d0, i)));
+          const w = room.map((r, i) => (chosen.has(i) ? (loaded ? r : 1) : 0));
+          const alloc = intSplit(minutes, allocate(minutes, w, { cap: room.map((c, i) => (w[i] ? c : 0)), minDay: 1 }));
+          // (the odd minutes go to the last-played day: it is never below the others)
+          for (let guard = 0; last && anchor && guard < 50 && alloc[n - 1] < room[n - 1]; guard++) {
+            const uneven = alloc.some((m, j) => j < n - 1 && m > 0 && m < alloc[n - 1]);
+            const i = alloc.findIndex((m, j) => j < n - 1 && (m > alloc[n - 1] || (m === alloc[n - 1] && uneven)));
+            if (i < 0) break;
+            alloc[i]--; alloc[n - 1]++;
+          }
+          let put = 0;
+          alloc.forEach((m, i) => { const [ds, de] = part(i); if (m > 0 && de > ds) { place(m, ds, de, last && i === n - 1, 'Spread over the days since the last sync'); put += m; } });
+          return put;
+        };
+
+        let rest = total;
+        let restTo = end;
+        // the launch counter (PlayStation) and Nintendo's days-played count: how many days had play
+        const launches = pcDelta > 1 ? pcDelta : null;
+        const daysBefore = Number(prevMeta?.played_days); const daysNow = Number(it.meta?.played_days);
+        let playedDays = Number.isFinite(daysBefore) && Number.isFinite(daysNow) && daysNow > daysBefore ? daysNow - daysBefore : launches;
+        // Nintendo: the minutes of each of the last days, as the platform dated them. The days after
+        // the one the gap began on are placed as they are; the rest of the lump is from before them
+        // (the platform's recent days have no other play).
+        const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
+        const recentDays = it.recentWindowDays || model.recent?.days || 14;
+        const byDay = (it.recentByDay || []).map((d) => ({ start: localDay(d.day), minutes: Math.max(0, Math.round(Number(d.minutes) || 0)) }))
+          .filter((d) => d.start != null && d.minutes > 0 && d.start > startOfDay(ws) && d.start <= startOfDay(end - 1)).sort((a, b) => a.start - b.start);
+        const exact = byDay.reduce((x, d) => x + d.minutes, 0);
+        if (byDay.length && exact <= rest) {
+          const lastDay = startOfDay(end - 1);
+          for (const d of byDay) place(d.minutes, Math.max(ws, d.start), Math.min(we, addDays(d.start, 1)), d.start === lastDay, 'The day Nintendo says it was played');
+          rest -= exact;
+          if (playedDays) playedDays = Math.max(0, playedDays - byDay.length);
+          // the recent days Nintendo lists, played or not: earlier play is before them
+          const firstListed = localDay(it.recentFrom) ?? byDay[0].start;
+          restTo = Math.max(from + MIN, Math.min(end, firstListed));
+        } else if (model.recent?.strict && recent != null && recent < rest && now - from > recentDays * DAY) {
+          // Steam: the minutes of the last 2 weeks are in the last 2 weeks; the rest is from before
+          const cut = now - recentDays * DAY;
+          if (recent > 0 && end > cut) {
+            rest -= spread(recent, Math.max(from, cut), end, { last: true });
+            restTo = cut;
+          } else restTo = Math.min(end, cut);
+        }
+        if (rest > 0) {
+          const lastPart = restTo >= end;
+          const put = spread(rest, from, restTo, { last: lastPart, days: playedDays });
+          // (nothing fitted before the exact days: the rest joins the gap's own days)
+          if (put < rest) spread(rest - put, from, end, { last: true });
+        }
+        if (ids.length) { markGap.run(JSON.stringify(ids)); gapSpans.push([Math.min(ws, from), end]); }
+      } });
+      return;
+    }
+
+    // 3) one continuous session, pinned by last played (start or end, per platform)
+    if (remaining <= PIN_MAX) {
+      const pin = model.pin(remaining, ws, we, it.lastPlayedAt);
+      const lp = it.lastPlayedAt;
+      // The launch the last report already showed, before this window began, with no minutes of
+      // its own yet: that session was still running then (the total is written when a game closes)
+      const prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
+        && entry.last_played_at >= ws - model.max_session_min * MIN && !sessionAt.get(entry.id, entry.last_played_at) ? entry.last_played_at : null;
+      // an earlier sitting needs time of its own: in the window before the last one, or from that
+      // earlier launch. Without it the whole delta is the session the last-played time pins
+      const roomBefore = (lastPart) => Math.max(0, (prevLaunch != null ? lp - 5 * MIN - prevLaunch : (model.lastPlayed === 'start' ? lp : lp - lastPart * MIN) - 5 * MIN - ws) / MIN);
+      if (model.lastPlayed === 'start' && lp && lp > ws && lp < we + 2 * MIN && (!pin || (remaining > typical.long && !oneLaunch
+        && roomBefore(0) >= Math.round(remaining) - Math.min(typical.median, Math.round(remaining) - 1)))) {
+        // A launch time only proves the LAST session started then. When the delta doesn't fit
+        // after it, or is longer than this player's long sessions: a typical session at the
+        // launch, the rest earlier in the same sitting. (If that launch was really a session
+        // still running at report time, the next report re-places it - see 3- above.)
+        const room = Math.max(0, Math.floor((we - lp) / MIN) - 1);
+        const lastPart = Math.max(0, Math.min(Math.round(remaining) - 1, typical.median, room));
+        const before = Math.round(remaining) - lastPart;
+        if (lastPart > 0) play(entry, title, { minutes: lastPart, windowStart: ws, windowEnd: we, started: lp, ended: lp + lastPart * MIN, confidence: 'pinned', device, note: baseNote });
+        const end = Math.max(ws + MIN, lp - 5 * MIN);
+        // the session running at the last report began at that launch - not somewhere after the
+        // report (which moved a session begun before midnight onto the next day)
+        if (prevLaunch != null && prevLaunch + before * MIN <= end) {
+          play(entry, title, { minutes: before, windowStart: prevLaunch, windowEnd: end, started: prevLaunch, ended: prevLaunch + before * MIN, confidence: 'pinned', device, note: baseNote });
+          return;
+        }
+        play(entry, title, { minutes: before, windowStart: Math.max(ws, end - (before + 120) * MIN), windowEnd: end, confidence: 'window', device, note: baseNote ?? 'Earlier session before the last launch' });
+        return;
+      }
+      if (pin && model.lastPlayed === 'end' && remaining > typical.long && !oneLaunch
+        && roomBefore(Math.min(Math.round(remaining) - 1, typical.median)) >= Math.round(remaining) - Math.min(Math.round(remaining) - 1, typical.median)) {
+        // mirror case for 'end' platforms: last played only proves when the LAST session ended
+        const lastPart = Math.min(Math.round(remaining) - 1, typical.median);
+        const before = Math.round(remaining) - lastPart;
+        play(entry, title, { minutes: lastPart, windowStart: ws, windowEnd: we, started: lp - lastPart * MIN, ended: lp, confidence: 'pinned', device, note: baseNote });
+        const end = Math.max(ws + MIN, lp - lastPart * MIN - 5 * MIN);
+        play(entry, title, { minutes: before, windowStart: Math.max(ws, end - (before + 120) * MIN), windowEnd: end, confidence: 'window', device, note: baseNote ?? 'Earlier session before the last one' });
+        return;
+      }
+      if (pin) { play(entry, title, { minutes: remaining, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }); return; }
+    }
+
+    // 4) big delta over a multi-day window: spread over days, weighted to the last activity
+    if (remaining > PIN_MAX && spanDays > 1.2) {
+      const anchor = model.lastActivity(it.lastPlayedAt, remaining, ws, we);
+      let end = anchor || we;
+      // an end at exactly local midnight leaves no time on that day (date-only timestamps)
+      if (end === startOfDay(end) && end > ws) end -= 1;
+      const d0 = startOfDay(ws);
+      const n = Math.max(1, Math.round((startOfDay(end) - d0) / DAY) + 1);
+      const weights = Array.from({ length: n }, (_, i) => 1 + (anchor ? 3 * Math.exp(-((n - 1 - i) ** 2) / 2) : 0));
+      // each day holds at most what fits in its part of the window (the first and last are cut
+      // by the syncs): a full share on a day the window barely covers would spill before it
+      const room = Array.from({ length: n }, (_, i) => {
+        const ds = Math.max(ws, addDays(d0, i)); const de = Math.min(end, addDays(d0, i + 1) - 1);
+        return Math.max(0, Math.min(600, Math.floor((de - ds) / MIN)));
+      });
+      const cap = room.reduce((a, x) => a + x, 0) >= remaining ? room : 600;
+      const alloc = intSplit(remaining, allocate(remaining, weights, { cap, minDay: 15 }));
+      alloc.forEach((m, i) => {
+        if (m <= 0) return;
+        const ds = Math.max(ws, addDays(d0, i));
+        const de = Math.min(end, addDays(d0, i + 1) - 1);
+        if (de <= ds) return;
+        play(entry, title, { minutes: m, windowStart: ds, windowEnd: de, confidence: 'window', device, note: baseNote ?? 'Spread over the sync window' });
+      });
+      return;
+    }
+    // 5) more minutes than the window is long (on-exit platforms: the session began before the
+    //    window): placed by last played when that fits; otherwise it ended inside the window,
+    //    so it began at most its own length before it
+    if (remaining > (we - ws) / MIN) {
+      const pin = model.pin(remaining, ws, we, it.lastPlayedAt);
+      if (pin) { play(entry, title, { minutes: remaining, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }); return; }
+      ws -= Math.min(remaining, model.max_session_min) * MIN;
+    }
+    play(entry, title, { minutes: remaining, windowStart: ws, windowEnd: we, confidence: 'window', device, note: baseNote });
+  };
+  return recordDelta;
+}
