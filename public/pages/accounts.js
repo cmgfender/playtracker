@@ -127,21 +127,44 @@ export async function accountModal(platforms, existing = null) {
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
           } catch (e) { out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(e.message)}</div>`; } finally { b.disabled = false; b.textContent = 'Test'; }
         });
-        el.querySelector('#acc-save').addEventListener('click', async () => {
+        // one request at a time: a double click (or a slow network) must not link the account twice. A new
+        // account's sign-in is tried first (check): one the platform refuses is not saved, and the sheet
+        // stays open with what it said; when the platform can't be reached, the button offers to save anyway
+        let saving = false; let anyway = false;
+        el.querySelector('#acc-save').addEventListener('click', async (ev) => {
+          if (saving) return;
+          const b = ev.currentTarget;
+          const label = b.textContent;
+          const out = el.querySelector('#acc-test-r');
           const body = collect();
+          saving = true; b.disabled = true; b.setAttribute('aria-busy', 'true');
+          if (!existing && !info.push && !anyway) b.textContent = 'Checking…';
           try {
             if (existing) {
               await api(`/accounts/${existing.id}`, { method: 'PATCH', body });
               toast('Account saved');
             } else {
-              await api('/accounts', { method: 'POST', body });
+              await api('/accounts', { method: 'POST', body: { ...body, check: !info.push && !anyway } });
               toast(info.push ? 'Account created' : 'Connected — importing your library…');
               syncStarted();
               setTimeout(() => watchSync(), 1000);
             }
             close(); rerender();
-          } catch (e) { fail(e); }
+          } catch (e) {
+            if (existing || info.push || !(e.status === 422 || e.status === 502 || e.status === 409)) fail(e);
+            else {
+              // (what the platform said, where Test shows it: the details stay as typed, to correct)
+              anyway = e.status === 502;
+              out.innerHTML = `<div class="card" role="alert" style="padding:12px;border-color:var(--bad);color:var(--bad)">${e.status === 409 ? '' : 'Not connected. '}${esc(e.message)}${anyway ? `<div class="muted">${esc(info.label)} could not be reached just now. Try again, or save the account and it syncs once ${esc(info.label)} answers.</div>` : ''}</div>`;
+              out.scrollIntoView({ block: 'nearest' });
+            }
+          } finally {
+            saving = false; b.disabled = false; b.removeAttribute('aria-busy');
+            b.textContent = existing ? label : anyway ? 'Save anyway' : 'Connect & import';
+          }
         });
+        // changed details are checked again
+        el.querySelector('#acc-f').addEventListener('input', () => { if (anyway) { anyway = false; el.querySelector('#acc-save').textContent = 'Connect & import'; } });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
           if (!(await confirmBox(`Unlink ${esc(a.name)}? All games, snapshots and sessions from this account will be deleted. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
           try { await api(`/accounts/${existing.id}`, { method: 'DELETE' }); close(); toast('Account removed'); rerender(); } catch (e) { fail(e); }

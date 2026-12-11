@@ -198,7 +198,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
   const values = (st) => ({
     appearance: `${THEME_NAME[st.theme] || 'Auto'} · ${(ACCENTS.find(([c]) => c === accentOf(st))?.[1] || 'Custom').replace(' (default)', '')}`,
     library: st.library_view === 'list' ? 'List' : 'Covers',
-    schedule: esc(clockWords(st.schedule_label)),
+    // (on the iPhone checks come while the app is open and when iOS allows: a clock time it can't keep is not shown)
+    schedule: state.runtime === 'ios' ? 'While the app is open' : esc(clockWords(st.schedule_label)),
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
     export: { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
@@ -665,9 +666,10 @@ export async function settings(view, stale) {
     const label = b.innerHTML;
     b.innerHTML = `${icon('sync')}Signing in…`;
     try {
+      // signed in first, saved only then: a sign-in that fails changes nothing (the page and what is saved agree)
+      const r = await api('/yamtrack/test', { method: 'POST', body });
       await api('/settings', { method: 'PUT', body });
       $('#yt-pass').value = '';
-      const r = await api('/yamtrack/test', { method: 'POST' });
       toast(`Signed in to Yamtrack at ${r.url}`);
       rerender();
     } catch (err) { fail(err); b.disabled = false; b.innerHTML = label; }

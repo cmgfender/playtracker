@@ -756,7 +756,7 @@ describe('observability: provider failures, presence and secrets', () => {
   const steamKeys = {
     [KEYS.revoked]: { status: 403, body: '<html><head><title>Forbidden</title></head><body>Verify your key= parameter</body></html>' },
     [KEYS.gone]: { status: 404, body: 'Not Found' },
-    [KEYS.flaky]: { networkOn: 'GetOwnedGames', player: PLAYER },
+    [KEYS.flaky]: { networkOn: 'GetOwnedGames', player: { ...PLAYER, steamid: '76561197960287933' } },
     [KEYS.live]: { player: { ...PLAYER }, games: [{ appid: 620, name: 'Portal 2', playtime_forever: 0 }, { appid: 400, name: 'Portal', playtime_forever: 0 }] },
   };
   const hooks = { mode: 200, received: [] };
@@ -766,7 +766,9 @@ describe('observability: provider failures, presence and secrets', () => {
   const sys = async () => (await S.get('/api/v1/system')).body;
   const sysAcc = async (id) => (await sys()).accounts.find((a) => a.id === id);
   const callsFor = (key) => fetchMock.state.calls.filter((c) => c.url.includes(key)).length;
-  const steamAccount = async (name, key) => (await S.post('/api/v1/accounts', { platform: 'steam', name, config: { api_key: key, steam_id: PLAYER.steamid, presence: 'off' }, sync: false })).body.id;
+  // each its own Steam profile: the same one linked twice is refused
+  const STEAM_IDS = { Revoked: '76561197960287931', Gone: '76561197960287932', Flaky: '76561197960287933', 'Revoked for hooks': '76561197960287935' };
+  const steamAccount = async (name, key) => (await S.post('/api/v1/accounts', { platform: 'steam', name, config: { api_key: key, steam_id: STEAM_IDS[name], presence: 'off' }, sync: false })).body.id;
 
   before(async () => {
     fetchMock.state.handler = async (u, call) => {

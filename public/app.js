@@ -304,9 +304,10 @@ const TAGLINE = 'Every session leaves a trace.';
 
 /** Tile + wordmark. `sub` adds the "Game tracker" line (sidebar); `stacked` is the centred login / first-run lockup. */
 export function brand({ sub = false, stacked = false, link = true, cls = '' } = {}) {
-  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? '<small>Game tracker</small>' : ''}</span>`;
+  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? ' <small>Game tracker</small>' : ''}</span>`;
   const c = `brand${stacked ? ' brand-stack' : ''}${cls ? ` ${cls}` : ''}`;
-  return link ? `<a class="${c}" href="/" data-link aria-label="${APP} home">${inner}</a>` : `<div class="${c}">${inner}</div>`;
+  // (its name starts with the words it shows, "Vestigo Game tracker": what you see is what you say to voice control)
+  return link ? `<a class="${c}" href="/" data-link aria-label="${APP}${sub ? ' Game tracker' : ''}, home">${inner}</a>` : `<div class="${c}">${inner}</div>`;
 }
 export const tagline = () => `<p class="tagline">${TAGLINE}</p>`;
 
@@ -430,6 +431,12 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
   el.addEventListener('focusin', pause);
   el.addEventListener('pointerleave', () => { if (!timer && !el.contains(document.activeElement)) start(); });
   el.addEventListener('focusout', (e) => { if (!timer && !el.contains(e.relatedTarget) && !el.matches(':hover')) start(); });
+  // the same words again take the place of the toast saying them (five wrong passwords: one "Wrong
+  // password", not five stacked), and no more than three stay at once: the oldest go first
+  el.dataset.msg = msg;
+  for (const old of $$('#toasts .toast:not(.out)')) if (old.dataset.msg === msg && !old.querySelector('.toast-act')) old.remove();
+  const shown = $$('#toasts .toast:not(.out)');
+  for (const old of shown.slice(0, Math.max(0, shown.length - 2))) if (!old.contains(document.activeElement)) old.remove();
   $('#toasts').append(el);
   if (bad) {
     // the same text twice in a row is still announced: clear first, fill on the next frame
@@ -455,10 +462,14 @@ let modalSeq = 0;
  * inside, Escape closes the top dialog only, and focus returns to what opened it. It focuses its
  * first field, but on a touch screen its title (no keyboard popping up) unless `autofocus`.
  */
+// where focus was last outside a sheet: a sheet opened by a shortcut (N, Ctrl+K) gives it back there
+let lastFocus = null;
+document.addEventListener('focusin', (e) => { if (e.target instanceof Element && !e.target.closest('.overlay')) lastFocus = e.target; });
 export function modal({ title, body, foot = '', onMount, wide = false, autofocus = false, cls = '' }) {
   // a sheet still sliding away goes at once: the new one may reuse its ids
   document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
-  const opener = document.activeElement;
+  // (a sheet opened by a shortcut has no opener: focus goes back to where it was before, not to the page's top)
+  const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastFocus;
   const hid = `mh-${++modalSeq}`;
   const ov = document.createElement('div');
   ov.className = `overlay${cls ? ` ov-${cls}` : ''}`;
@@ -484,10 +495,17 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
     // back to the opener; if a re-render took it, to the page heading
     const back = opener?.isConnected && opener !== document.body ? opener : ($('.overlay:not(.closing) .modal') || $('#view h1'));
     back?.focus({ preventScroll: true });
+    if ((document.activeElement === document.body || ov.contains(document.activeElement)) && !$('.overlay:not(.closing)')) $('#view')?.focus({ preventScroll: true }); // never lost on <body>
   };
   const onKey = (e) => {
     if (!top()) return;
     if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(); return; }
+    // Ctrl+Enter (⌘+Enter on a Mac) anywhere in a sheet: its main button, without tabbing to it
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
+      const go = m.querySelector('.mf .btn.primary, .mf .btn.danger.solid');
+      if (go && !go.disabled) { e.preventDefault(); go.click(); }
+      return;
+    }
     if (e.key !== 'Tab') return;
     const f = [...m.querySelectorAll(FOCUSABLE)].filter(visible);
     if (!f.length) { e.preventDefault(); return; }
@@ -546,8 +564,17 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
   // (the first field that shows: a choice's own field stays hidden until the choice is picked)
   const field = [...m.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea')].find(visible);
   const h2 = m.querySelector(`#${hid}`);
-  h2.focus({ preventScroll: true }); // at once: the opener is inert now
-  if (field && (autofocus || !matchMedia('(pointer: coarse)').matches)) setTimeout(() => { if (document.activeElement === h2) field.focus({ preventScroll: true }); }, 50);
+  // a sheet opened to type in (Add play, search): its field at once, so nothing typed right after the
+  // key or tap that opened it is lost (the dialog's name is read with the field)
+  if (field && autofocus) field.focus({ preventScroll: true });
+  else {
+    h2.focus({ preventScroll: true }); // at once: the opener is inert now
+    if (field && !matchMedia('(pointer: coarse)').matches) {
+      setTimeout(() => { if (document.activeElement === h2) field.focus({ preventScroll: true }); }, 50);
+      // a key typed before then goes to the field, not to the heading
+      h2.addEventListener('keydown', (e) => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) field.focus({ preventScroll: true }); }, { once: true });
+    }
+  }
   return { el: m, close };
 }
 
@@ -585,8 +612,9 @@ export function linkLabels(root) {
   }
 }
 
-// chips are toggle buttons (aria-pressed), segments radio groups (aria-checked); the state follows `.on`
-const TOGGLE = '.chip:not([data-quick]), .seg > button';
+// chips are toggle buttons (aria-pressed), segments radio groups (aria-checked); the state follows `.on`.
+// A chip that is a link (the sections bar) is no toggle: aria-current says which page it is
+const TOGGLE = '.chip:not([data-quick]):not(a), .seg > button';
 const syncToggle = (b) => b.setAttribute(b.matches('.chip') ? 'aria-pressed' : 'aria-checked', String(b.classList.contains('on')));
 function toggleStates(root) {
   for (const s of root.querySelectorAll('.seg')) s.setAttribute('role', 'radiogroup');
@@ -878,10 +906,30 @@ function focusPage(view) {
 const offlineState = () => {
   // the iPhone app with a server: the phone may be online and only the server out of reach (away from home)
   const server = window.vestigoApp?.mode === 'server' && navigator.onLine;
-  return `<div class="empty"><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : 'You’re offline'}</h2>
-  <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.' : 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'}</p>
+  // copies of pages are kept only by the service worker (https or localhost) or the app: in a browser on
+  // plain http (the usual install on a home network) there are none, and the device itself is online
+  const kept = !!navigator.serviceWorker?.controller || OFFLINE_COPIES;
+  const unreachable = !server && navigator.onLine;
+  waitForServer();
+  return `<div class="empty" data-offline-state><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : unreachable ? 'Can’t reach your Vestigo server' : 'You’re offline'}</h2>
+  <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.'
+    : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
+      : unreachable ? 'Vestigo isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.'
+        : 'This page opens again by itself when you’re back online.'}</p>
   <button class="btn" data-action="retry">Retry</button></div>`;
 };
+// while a page says the server is out of reach, ask it now and then, and open the page once it answers
+let serverWait = null;
+function waitForServer() {
+  if (serverWait) return;
+  serverWait = setInterval(async () => {
+    if (!$('#view [data-offline-state]')) { clearInterval(serverWait); serverWait = null; return; }
+    try {
+      const r = await fetch('/api/v1/health', { cache: 'no-store' });
+      if (r.ok && !r.headers.get('X-Vestigo-Offline')) { clearInterval(serverWait); serverWait = null; rerender(); }
+    } catch { /* still out of reach */ }
+  }, 4000);
+}
 
 // ---------- the iOS app's top bar: a page below a tab gets its title and a Back chevron ----------
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
@@ -1095,7 +1143,19 @@ function afterRender(view) {
   scrollHints(view);
   a11y(view);
   paintSync(view);
+  requestAnimationFrame(() => scrollFocus(view));
 }
+// a box that scrolls sideways (code on the API page, a wide table) can take keyboard focus while it is
+// wider than the screen, so the arrow keys scroll it; one that fits is no extra Tab stop
+function scrollFocus(root) {
+  for (const el of root.querySelectorAll('pre.code, .scroll-x')) {
+    const over = el.scrollWidth > el.clientWidth + 1;
+    if (over && !el.hasAttribute('tabindex')) { el.tabIndex = 0; el.dataset.scrollFocus = ''; }
+    else if (!over && 'scrollFocus' in el.dataset) { el.removeAttribute('tabindex'); delete el.dataset.scrollFocus; }
+  }
+}
+let scrollFocusT = null;
+addEventListener('resize', () => { clearTimeout(scrollFocusT); scrollFocusT = setTimeout(() => { const v = $('#view'); if (v) scrollFocus(v); }, 200); });
 
 /** Where focus is in the page, as a selector that finds the same control in a re-rendered page. */
 function focusKey(el) {

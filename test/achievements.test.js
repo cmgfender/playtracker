@@ -586,7 +586,7 @@ describe('Steam: achievements read with history enrichment, and again after play
 
   test('another account owning the same game shares the cached schema and rarity', async () => {
     const c = counts();
-    const other = (await t.link('steam', { api_key: 'steam-key-2', steam_id: STEAMID }, 'Second')).id;
+    const other = (await t.link('steam', { api_key: 'steam-key-2', steam_id: '76561198000000043' }, 'Second')).id; // another Steam profile: the same one twice is refused
     await t.sync(other);
     assert.equal(counts().player - c.player, 3);
     assert.equal(counts().schema, c.schema, 'schema cached per app');

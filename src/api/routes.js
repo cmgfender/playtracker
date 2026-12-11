@@ -7,6 +7,7 @@ import path from 'node:path';
 import { tx } from '../db.js';
 import { providers, providerInfo } from '../providers/index.js';
 import { parseAccount } from '../services/sync.js';
+import { linkedAlready } from '../services/accountid.js';
 import { validateSettings } from '../services/settings.js';
 import { describeSchedule, nextRun } from '../services/schedule.js';
 import { computeStats, heatmap, lifetime, yearInReview, memo, comparePeriod, periodHighlights } from '../services/stats.js';
@@ -1380,7 +1381,7 @@ export function registerRoutes(r, app) {
       (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a ORDER BY a.id`).all()
     .map(parseAccount).map((a) => publicAccount(a, sync)), { summary: 'List linked accounts' });
 
-  r.post('/api/v1/accounts/test', async (c) => {
+  const testAccount = async (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = objectField(c.body, 'config') || {};
@@ -1398,6 +1399,7 @@ export function registerRoutes(r, app) {
     let res;
     try {
       res = await p.fetchLibrary(fake, ctx);
+      c.checked = res.state || {}; // (who it signed in as: Connect refuses a second account for the same one)
     } catch (err) {
       // the platform said no: never relay its status (its 401 is not a Vestigo login, a
       // missing one is not an internal error) - rejected credentials 422, anything else 502
@@ -1415,26 +1417,39 @@ export function registerRoutes(r, app) {
       warning: [res.info?.deferred ? `Sampled a few of ${res.info.titles} titles; the full import runs within the hourly API limit after saving` : res.warning, ...warnings].filter(Boolean).join('; ') || null,
       account_created_at: res.state?.account_created_at || null, sample: res.items.slice(0, 5).map((i) => i.title),
     };
-  }, { summary: 'Test credentials without saving', body: '{ platform, config }' });
+  };
+  r.post('/api/v1/accounts/test', testAccount, { summary: 'Test credentials without saving', body: '{ platform, config }' });
+  // the same sign-in linked twice brings the same library in twice and doubles every hour
+  const refuseTwice = (platform, config, state) => {
+    const twin = linkedAlready(db.prepare('SELECT * FROM accounts').all().map(parseAccount), platform, config, state);
+    if (twin) throw new HttpError(409, `This ${providers[platform].label} account is already connected, as “${twin.name}”. Edit that one instead.`);
+  };
 
-  r.post('/api/v1/accounts', (c) => {
+  r.post('/api/v1/accounts', async (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = objectField(c.body, 'config') || {};
     requireFields(platform, config);
-    const name = String(c.body.name || providers[platform].label).slice(0, 80);
-    const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
     let schedule = null;
     if (objectField(c.body, 'schedule')) {
       const v = validateSettings(c.body.schedule);
       if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
       schedule = JSON.stringify(v.values);
     }
+    refuseTwice(platform, config);
+    // check: true (the Connect sheet) tries the sign-in first, as Test does: one the platform refuses
+    // is not saved (422, or 502 when the platform could not be reached), and nothing is imported
+    if (c.body.check === true && !providers[platform].push) {
+      await testAccount(c);
+      refuseTwice(platform, config, c.checked); // (and again after the wait: another request may have linked it meanwhile)
+    }
+    const name = String(c.body.name || providers[platform].label).slice(0, 80);
+    const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
     const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
     if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
     return publicAccount(sync.account(id), sync);
-  }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
+  }, { summary: 'Link an account (starts the initial import). The same sign-in twice is refused (409); check: true tries the sign-in first and saves nothing when it fails (422 refused, 502 out of reach)', body: '{ platform, name?, config, enabled?, schedule?, sync?, check? }' });
 
   r.patch('/api/v1/accounts/:id', (c) => {
     const a = sync.account(toInt(c.params.id));
@@ -1763,7 +1778,18 @@ export function registerRoutes(r, app) {
     summary: 'The Yamtrack send: whether it is set up and on, the last send, and how many games changed since',
     returns: '{ configured, auto, url, username, password_set, last: { at, ok, sent, reason, error?, titles? } | null, pending, busy }',
   });
-  r.post('/api/v1/yamtrack/test', () => app.yamtrack.test().catch(ytFail), { summary: 'Sign in to Yamtrack with the saved address, username and password', returns: '{ ok, url }' });
+  r.post('/api/v1/yamtrack/test', (c) => {
+    // details sent with it are tried as they are, nothing saved: the form saves them only once they work
+    const b = c.body && typeof c.body === 'object' ? c.body : {};
+    const given = ['yamtrack_url', 'yamtrack_username', 'yamtrack_password'].some((k) => k in b)
+      ? { url: String(b.yamtrack_url ?? '').trim(), username: String(b.yamtrack_username ?? '').trim(), password: String(b.yamtrack_password ?? '') } : null;
+    if (given?.url) {
+      const v = validateSettings({ yamtrack_url: given.url }); // the address as saving would read it
+      if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+      given.url = v.values.yamtrack_url;
+    }
+    return app.yamtrack.test(given).catch(ytFail);
+  }, { summary: 'Sign in to Yamtrack with the saved address, username and password, or with the ones sent (nothing is saved)', body: '{ yamtrack_url?, yamtrack_username?, yamtrack_password? } (left out: the saved ones)', returns: '{ ok, url }' });
   r.post('/api/v1/yamtrack/send', async (c) => {
     await app.yamtrack.send({ all: c.query.all === 'true' || c.query.all === '1', reason: 'manual' }).catch(ytFail);
     return app.yamtrack.status();

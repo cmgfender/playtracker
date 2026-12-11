@@ -302,7 +302,9 @@ export async function library(view, stale) {
     el.querySelector('input')?.focus();
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); } };
     const onDown = (e) => { if (!el.contains(e.target) && e.target !== btn && !btn.contains(e.target)) closeMenu(); };
-    const onFocus = (e) => { if (!el.contains(e.target) && e.target !== btn) closeMenu(); };
+    // (a mouse press on a label's text moves focus to the page itself, an ancestor of the menu, before
+    // the click lands: that is not leaving the menu, and closing it then lost the click)
+    const onFocus = (e) => { if (!el.contains(e.target) && e.target !== btn && !e.target.contains?.(el)) closeMenu(); };
     el.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('focusin', onFocus);

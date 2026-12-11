@@ -25,7 +25,7 @@ function doubleRow(x) {
     ? (x.entries.every((e) => e.imported) ? 'Two imports both count this game, probably the same play from two files.' : 'An import and your synced account both count this game. The import is probably older numbers for the same play.')
     : 'Both copies report almost the same time, which usually means one source is mirroring the other.';
   return `<div class="item dc-item" style="align-items:flex-start">
-    <a href="/game/${x.game.id}" data-link>${cover(x.game)}</a>
+    <a href="/game/${x.game.id}" data-link tabindex="-1" aria-hidden="true">${cover(x.game)}</a>
     <div class="grow" style="min-width:0">
       <a class="ttl" href="/game/${x.game.id}" data-link>${esc(x.game.title)}</a>
       <div class="small muted" style="margin:2px 0 6px">${esc(why)} Counted now: ${fmtMin(total)}.</div>
@@ -53,7 +53,7 @@ export async function duplicates(view, stale) {
       ${d.counts.different_games ? `<div class="card"><div class="card-h"><h2>Different games? <span class="badge warn">${d.counts.different_games.toLocaleString()}</span></h2></div>
         <p class="small muted" style="margin-top:-6px">A remaster or remake (a Definitive or Anniversary Edition) is a game of its own, but older versions of Vestigo grouped some with the original. Make it its own game, or keep them together. You see what changes first, and you can undo it.</p>
         <div class="list">${d.different_games.map((x) => `<div class="item dc-item" style="align-items:flex-start">
-          <a href="/game/${x.game.id}" data-link>${cover(x.game)}</a>
+          <a href="/game/${x.game.id}" data-link tabindex="-1" aria-hidden="true">${cover(x.game)}</a>
           <div class="grow" style="min-width:0">
             <a class="ttl" href="/game/${x.game.id}" data-link>${esc(x.game.title)}</a>
             ${x.copies.map((e) => `<div class="small row" style="gap:6px;min-width:0;margin-top:4px">${platDot(e.platform)}<span class="ellipsis" style="min-width:0">${esc(e.title)}</span><b style="margin-left:auto;white-space:nowrap">${fmtMin(e.playtime_min)}</b></div>`).join('')}
