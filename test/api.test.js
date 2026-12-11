@@ -101,7 +101,7 @@ test('password protects the API; tokens work', async () => {
   assert.equal((await call('/games', { headers: { Cookie: cookie } })).status, 200);
   assert.equal((await call('/auth/login', { method: 'POST', body: { password: 'wrong' } })).status, 401);
   // remove password again
-  await call('/auth/password', { method: 'PUT', body: { current: 'hunter22', password: '' }, headers: { Cookie: cookie } });
+  await call('/auth/password', { method: 'PUT', body: { current: 'hunter22', password: '' }, headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' } });
   assert.equal((await call('/games')).status, 200);
 });
 

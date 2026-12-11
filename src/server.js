@@ -316,6 +316,14 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       const allowed = cors && req.headers.origin === cors;
       if (originHost !== host && !allowed) return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
     }
+    // with no Origin (an old browser, a form some browsers send without one), the browser's own word
+    // on where the request came from: another site, or another app on this host (same-site), is
+    // refused. A signed-in browser must say one or the other: a write with neither is no page's of ours.
+    if (who.via !== 'token' && !['GET', 'HEAD'].includes(req.method) && !req.headers.origin) {
+      const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      if (site && site !== 'same-origin' && site !== 'none') return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
+      if (!site && who.via === 'cookie') return sendJson(req, res, 403, { error: 'This request did not say where it came from. Reload the page and try again.' });
+    }
 
     flushRollups(db); // no-op unless sessions changed outside a request (cheap queue check)
     let sent = false;

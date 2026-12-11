@@ -24,7 +24,7 @@ let cookie = '';
 async function call(p, { method = 'GET', body, token, auth = true } = {}) {
   const headers = { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
-  else if (auth && cookie) headers.Cookie = cookie;
+  else if (auth && cookie) { headers.Cookie = cookie; headers['Sec-Fetch-Site'] = 'same-origin'; } // (as a browser says)
   const res = await fetch(base + p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await res.text();
   return { status: res.status, data: text ? JSON.parse(text) : null, res };

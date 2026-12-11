@@ -54,6 +54,7 @@ export function handle({ method = 'GET', url, headers = {}, body = null }) {
   const h = lower(headers);
   delete h.host;
   delete h.origin;
+  delete h['sec-fetch-site']; // (the same: where the app's own page says it came from guards nothing here)
   delete h['accept-encoding']; // nothing to gain from compressing for the app itself
   const raw = body ? Buffer.from(body, 'base64') : null;
   return new Promise((resolve) => {

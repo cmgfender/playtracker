@@ -817,7 +817,7 @@ describe('restarts and durability (password-protected real server)', () => {
     const login = await srv.api('/api/v1/auth/login', { method: 'POST', body: { password: PASS } });
     assert.equal(login.status, 200);
     cookie = login.headers.getSetCookie().find((c) => c.startsWith('pt_session=')).split(';')[0];
-    const tok = ok(await srv.api('/api/v1/tokens', { method: 'POST', headers: { Cookie: cookie }, body: { name: 'restart-test' } }), 'token');
+    const tok = ok(await srv.api('/api/v1/tokens', { method: 'POST', headers: { Cookie: cookie, 'Sec-Fetch-Site': 'same-origin' }, body: { name: 'restart-test' } }), 'token');
     auth = { Authorization: `Bearer ${tok.token}` };
 
     const acc = ok(await srv.api('/api/v1/accounts', { method: 'POST', headers: auth, body: { platform: 'custom', name: 'Switch' } }), 'account');
