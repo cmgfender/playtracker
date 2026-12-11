@@ -174,7 +174,7 @@ export async function legendPage(view, kind, id, stale) {
   const what = kind === 'era' ? `${monthYear(l.window.from)} – ${era.to ? monthYear(l.window.to) : 'today'}`
     : kind === 'generation' ? l.generation.short : kind === 'trend' ? (l.peak.to ? `At its height ${l.peak.from}–${l.peak.to}` : `Since ${l.peak.from}`) : '';
   const tags = versionTags(l.series_detail);
-  view.innerHTML = `<a href="${back[0]}" data-link class="btn ghost sm" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>
+  view.innerHTML = `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>
     <div class="page-h"><div><div class="eyebrow">${KIND[kind]}${what ? ` · ${esc(what)}` : ''}</div><h1>${esc(name)}</h1>${l.tagline ? `<p>${esc(l.tagline)}</p>` : ''}</div>
       ${kind === 'era' ? `<div class="row"><button class="btn sm" id="lg-edit">${icon('edit')}Edit</button><button class="btn sm ghost" id="lg-del">${icon('trash')}Remove</button></div>` : ''}</div>
     <div class="kpis k4 strip">
