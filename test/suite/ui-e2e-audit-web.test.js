@@ -241,6 +241,23 @@ describe('release audit, web: the demo library', UI, () => {
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
+
+  test('WEB-9: server out of reach in a browser with no service worker: "Can\'t reach your Vestigo server", no promise of kept pages, and the page comes back by itself', async () => {
+    const h = await visit(S, '/game/1', { viewport: DESKTOP }); // service workers blocked: as on plain http on a home network
+    const { page } = h;
+    try {
+      await page.route('**/api/v1/**', (r) => r.abort('connectionrefused'));
+      await page.locator('.side a[href="/library"]').click();
+      const box = page.locator('#view [data-offline-state], #view .empty').first();
+      await box.waitFor();
+      const text = await box.innerText();
+      assert.match(text, /Can’t reach your Vestigo server/);
+      assert.doesNotMatch(text, /You’re offline|keep showing their last data/);
+      await page.unroute('**/api/v1/**');
+      await page.locator('#view h1', { hasText: 'Library' }).waitFor({ timeout: 10000 });
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {
