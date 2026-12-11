@@ -56,7 +56,7 @@ export async function stats(view, stale) {
   if (!lt.total_minutes) {
     // nothing played at all: no zero KPIs or blank charts
     view.innerHTML = `<div class="page-h"><div><h1>Activity</h1><p>Playtime, sessions and streaks, once there is play to count.</p></div></div>
-      <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect Steam, Xbox or PlayStation and Vestigo picks up your library — and every hour you’ve already played.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
+      <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect Steam, Xbox, PlayStation or Nintendo and Vestigo picks up your library — and every hour you’ve already played.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
     $('#st-log').addEventListener('click', () => addPlaySheet());
     return;
   }

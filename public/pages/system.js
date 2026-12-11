@@ -51,17 +51,19 @@ export async function apidocs(view, stale) {
 export async function system(view, stale) {
   const [sys, logs] = await Promise.all([api('/system'), api('/logs?level=error,warn&limit=200')]);
   if (stale()) return;
+  // the on-device engine (iPhone app): no Node process, memory or TZ variable to speak of; the phone's own time zone is used
+  const onPhone = window.vestigoApp?.mode === 'device';
   const mb = (b) => `${(b / 1048576).toFixed(b > 1e8 ? 0 : 1)} MB`;
   const up = (sec) => (sec > 86400 ? `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h` : sec > 3600 ? `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m` : `${Math.floor(sec / 60)}m`);
   const health = sys.errors_24h ? ['bad', `${sys.errors_24h} error${sys.errors_24h > 1 ? 's' : ''} in 24h`] : sys.warnings_24h ? ['warn', `${sys.warnings_24h} warning${sys.warnings_24h > 1 ? 's' : ''} in 24h`] : ['good', 'Healthy'];
   view.innerHTML = `
-    <div class="page-h"><div><h1>System</h1><p>Vestigo ${esc(sys.version)} · Node ${esc(sys.node)} · up ${up(sys.uptime_s)} · TZ ${esc(sys.tz)}${sys.tz_env ? '' : ' <span style="color:var(--warn)" title="Set the TZ environment variable to choose the time zone days and hours are counted in">(the system\'s: TZ is not set)</span>'}</p></div>
+    <div class="page-h"><div><h1>System</h1><p>${onPhone ? `Vestigo ${esc(sys.version)} · on this iPhone · time zone ${esc(sys.tz)}` : `Vestigo ${esc(sys.version)} · Node ${esc(sys.node)} · up ${up(sys.uptime_s)} · TZ ${esc(sys.tz)}`}${sys.tz_env || onPhone ? '' : ' <span style="color:var(--warn)" title="Set the TZ environment variable to choose the time zone days and hours are counted in">(the system\'s: TZ is not set)</span>'}</p></div>
       <div class="row"><span class="badge ${health[0]}" style="height:30px;padding:0 12px">${health[1]}</span><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button></div></div>
     <div class="kpis">
       ${kpi('Errors (24h)', sys.errors_24h, `${sys.warnings_24h} warning${sys.warnings_24h === 1 ? '' : 's'}`)}
       ${kpi('Requests', sys.http?.requests?.toLocaleString() || 0, `${sys.http?.errors || 0} failed · ${sys.http?.slow || 0} slow`)}
       ${kpi('Database', mb(sys.db_bytes), `${sys.counts.sessions_tracked.toLocaleString()} sessions`)}
-      ${kpi('Memory', `${sys.memory_mb}<small>MB</small>`, `heap ${sys.heap_mb} MB`)}
+      ${onPhone ? '' : kpi('Memory', `${sys.memory_mb}<small>MB</small>`, `heap ${sys.heap_mb} MB`)}
       ${kpi('Library', sys.counts.games.toLocaleString(), `${sys.counts.entries.toLocaleString()} entries`)}
     </div>
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>Accounts &amp; API usage</h2><a href="/accounts" data-link>Manage${arrow()}</a></div>
