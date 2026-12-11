@@ -107,3 +107,31 @@ describe('ENGINE-3: a CSV export restores every copy', () => {
     } finally { b.stop(); }
   });
 });
+
+describe('WEB-2: the same sign-in twice is one account', () => {
+  test('a second Steam account with the same SteamID is refused (409); another SteamID is fine', async () => {
+    const s = await start();
+    try {
+      const body = (id) => ({ platform: 'steam', name: 'Steam', config: { api_key: 'ABCDEF0123456789ABCDEF0123456789', steam_id: id }, sync: false });
+      assert.equal((await s.call('POST', '/accounts', body('76561198000000001'))).status, 200);
+      const again = await s.call('POST', '/accounts', body(' 76561198000000001 '));
+      assert.equal(again.status, 409);
+      assert.match(JSON.stringify(again.body), /already connected/);
+      assert.equal((await s.call('POST', '/accounts', body('76561198000000002'))).status, 200);
+    } finally { s.stop(); }
+  });
+});
+
+describe('IOS-3: copies the iPhone sets aside for iCloud are listed and downloadable', () => {
+  test('vestigo-before-icloud-* and vestigo-from-icloud-* show in Backups as icloud', async () => {
+    const { listBackups, isBackupName } = await import('../src/services/backup.js');
+    const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ios3-'));
+    for (const n of ['vestigo-before-icloud-2026-12-11-101500.db', 'vestigo-from-icloud-2026-12-11-101600.db', 'vestigo-2026-12-11-101700.db', 'notes.txt']) fs.writeFileSync(path.join(dir, n), 'x');
+    const list = listBackups(dir);
+    assert.deepEqual(list.filter((b) => b.kind === 'icloud').map((b) => b.name).sort(), ['vestigo-before-icloud-2026-12-11-101500.db', 'vestigo-from-icloud-2026-12-11-101600.db']);
+    assert.equal(list.length, 3);
+    assert.ok(isBackupName('vestigo-from-icloud-2026-12-11-101600.db'));
+    assert.ok(!isBackupName('../vestigo-from-icloud-2026-12-11-101600.db'));
+  });
+});
