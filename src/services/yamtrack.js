@@ -117,7 +117,8 @@ export function yamtrackGames(text) {
     completed_on: g.ends.completed ? dayOf(g.ends.completed) : '',
     dropped_on: g.status === 'dropped' && g.ends.dropped ? dayOf(g.ends.dropped) : '',
     // Vestigo rates in stars (2 per star)
-    rating: g.score ? Math.max(2, Math.round(g.score / 2) * 2) : '',
+    // (a score past Yamtrack's 0-10 goes on as written: the import names it and leaves it out)
+    rating: g.score > 10 ? g.score : g.score ? Math.max(2, Math.round(g.score / 2) * 2) : '',
     notes: g.notes.join('\n\n'),
     cover_url: g.image,
     igdb_id: g.source === 'igdb' && /^\d+$/.test(g.id) ? Number(g.id) : null,

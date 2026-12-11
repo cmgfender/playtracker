@@ -10,7 +10,7 @@ import { validateSettings } from '../services/settings.js';
 import { describeSchedule, nextRun } from '../services/schedule.js';
 import { computeStats, heatmap, lifetime, yearInReview, memo, comparePeriod, periodHighlights } from '../services/stats.js';
 import { findDuplicates } from '../services/duplicates.js';
-import { importRows, exportChunks, parseCsv } from '../services/importer.js';
+import { importRows, exportChunks, readImportCsv } from '../services/importer.js';
 import { manualEntry, mergeGames, pruneEmptyGames, splitEntry, findOrCreateGame, cleanTitle } from '../services/library.js';
 import { normalizeTitle } from '../services/titles.js';
 import { reinferMany, reinferPending, relearnStyle, styleOf, INFER_VERSION } from '../services/inference.js';
@@ -1626,16 +1626,16 @@ export function registerRoutes(r, app) {
 
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
-    let rows;
-    if (c.rawType === 'csv') rows = parseCsv(c.rawBody);
+    let rows; let warnings = [];
+    if (c.rawType === 'csv') ({ rows, warnings } = readImportCsv(c.rawBody));
     else if (Array.isArray(c.body)) rows = c.body;
     else if (Array.isArray(c.body.games)) rows = c.body.games;
-    else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
+    else if (typeof c.body.csv === 'string') ({ rows, warnings } = readImportCsv(c.body.csv));
     else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
     // like every import: a copy of the library first, the way back from a file that was wrong
     const backup = rows.length ? await copyBeforeImport(c) : null;
     const out = preview(c, () => {
-      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export', warnings });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });

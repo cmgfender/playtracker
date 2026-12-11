@@ -161,22 +161,23 @@ describe('CSV import: columns, delimiters, quoting, validation', () => {
       ['title', 'playtime_hours'],
       ['Thousands Comma Hours', '1,234'],
       ['Thousands And Decimal', '1,234.5'],
-      ['Millions Comma Hours', '1,000,000'],
       ['Spaced Thousands', '1 234'],
       ['Narrow Space Thousands', '1\u202f234'],
       ['Apostrophe Thousands', "1'234"],
       ['Small Decimal Comma', '0,5'],
       ['Two Decimals Comma', '2,75'],
     ])));
-    await t.ok(t.importCsv(toCsv([['title', 'playtime_minutes'], ['Thousands Comma Minutes', '2,400'], ['Decimal Minutes', '90.4']])));
+    // (millions of minutes: a million hours is more than anyone could play, and is left out - ENGINE-7)
+    await t.ok(t.importCsv(toCsv([['title', 'playtime_minutes'], ['Thousands Comma Minutes', '2,400'], ['Decimal Minutes', '90.4'], ['Millions Comma Minutes', '1,000,000']])));
     // European spreadsheet: dots group thousands, the comma is the decimal mark
-    await t.ok(t.importCsv('title;playtime_hours\nEuropean Thousands;1.234,5\nEuropean Millions;1.000.000\n'));
+    await t.ok(t.importCsv('title;playtime_hours\nEuropean Thousands;1.234,5\n'));
+    await t.ok(t.importCsv('title;playtime_minutes\nEuropean Millions;1.000.000\n'));
     const want = {
-      'Thousands Comma Hours': 1234 * 60, 'Thousands And Decimal': 1234.5 * 60, 'Millions Comma Hours': 1000000 * 60,
+      'Thousands Comma Hours': 1234 * 60, 'Thousands And Decimal': 1234.5 * 60, 'Millions Comma Minutes': 1000000,
       'Spaced Thousands': 1234 * 60, 'Narrow Space Thousands': 1234 * 60, 'Apostrophe Thousands': 1234 * 60,
       'Small Decimal Comma': 30, 'Two Decimals Comma': 165,
       'Thousands Comma Minutes': 2400, 'Decimal Minutes': 90,
-      'European Thousands': 1234.5 * 60, 'European Millions': 1000000 * 60,
+      'European Thousands': 1234.5 * 60, 'European Millions': 1000000,
     };
     for (const [title, minutes] of Object.entries(want)) assert.equal((await t.gameByTitle(title))?.minutes, minutes, title);
     consistent(t);

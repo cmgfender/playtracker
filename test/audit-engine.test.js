@@ -76,7 +76,7 @@ test('ENGINE-6: a small GameTrack .zip that unpacks to hundreds of MB, or millio
   const rss0 = process.memoryUsage().rss;
   const r1 = await upload(h, '/import/gametrack', big, 'application/zip');
   assert.equal(r1.status, 413);
-  assert.match(r1.body.error, /unpacks to more than 64 MB/);
+  assert.match(r1.body.error, /too large: it unpacks to more than 64 MB/);
   assert.ok(process.memoryUsage().rss - rss0 < 200e6, 'never inflated');
   // 2) a games.csv of 60,000 tiny rows (2 MB): too many games, nothing added
   const rows = zip({ 'games.csv': head + Array.from({ length: 60_000 }, (_, i) => `u${i},G${i},`).join('\n') });
@@ -93,4 +93,60 @@ test('ENGINE-6: a small GameTrack .zip that unpacks to hundreds of MB, or millio
   const r4 = await upload(h, '/import', csv, 'text/csv');
   assert.equal(r4.status, 413);
   assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 0);
+});
+
+const raw = (h, method, path, body, type) => fetch(`${h.base}/api/v1${path}`, { method, body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': type || 'application/json' } })
+  .then(async (r) => ({ status: r.status, body: await r.json() }));
+
+test('ENGINE-7: imported hours no one could have played are left out and named; big ones are taken and named', async () => {
+  const h = await fresh('2025-03-01T17:00:00Z');
+  const yam = 'media_id,source,media_type,title,image,season_number,episode_number,score,progress,status,start_date,end_date,notes,progressed_at\n,manual,game,Weird,,,,99,999999h,Completed,,,,\n,manual,game,Fine,,,,8,12h,Completed,,,,\n';
+  const y = await raw(h, 'POST', '/import/yamtrack', yam, 'text/csv');
+  assert.equal(y.status, 200, JSON.stringify(y.body));
+  const c = await raw(h, 'POST', '/import', 'title,platform,playtime_hours\nSame in CSV,pc,999999\nGrinder,pc,25000\nOk,pc,10\n', 'text/csv');
+  assert.equal(c.status, 200);
+  const games = h.db.prepare('SELECT g.title, SUM(e.playtime_min) m FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id ORDER BY g.title').all();
+  assert.deepEqual(games.map((g) => [g.title, g.m]), [['Fine', 720], ['Grinder', 25000 * 60], ['Ok', 600]]);
+  const yw = (y.body.warnings || []).join('\n'); const cw = (c.body.warnings || []).join('\n');
+  assert.match(yw, /Weird: 999,999 hours is more than anyone could have played, so this game was left out/);
+  assert.match(cw, /Same in CSV: 999,999 hours is more than anyone could have played/);
+  assert.match(cw, /Grinder: 25,000 hours for one game\. Check that this is right\./);
+  assert.ok(!/Ok:/.test(cw));
+  // JSON rows and their sessions: the same cap
+  const j = await raw(h, 'POST', '/import', { games: [{ title: 'Sessions', platform: 'pc', sessions: [{ started_at: '2024-01-01T10:00:00Z', minutes: 7_000_000 }] }] });
+  assert.equal(j.status, 200);
+  assert.equal(h.db.prepare("SELECT COUNT(*) n FROM games WHERE title = 'Sessions'").get().n, 0);
+});
+
+test('WEB-19 / ENGINE-12: lenient parsing says what it did not take as written', async () => {
+  const h = await fresh('2025-03-01T17:00:00Z');
+  // "1,234" hours, a status Vestigo doesn't know, a rating past 10, a date before 1970, a date in the future
+  const r = await raw(h, 'POST', '/import?dry_run=true', 'title,platform,playtime_hours,status,rating,last_played\nCeleste,switch,"1,234",weird,11,\nOld,pc,2,,,1969-12-31\nLater,pc,2,,,2099-01-01\n', 'text/csv');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const w = r.body.warnings.join('\n');
+  assert.match(w, /Celeste: "1,234" was read as 1,234 hours\. If it means 1\.234 hours, fix the file before you import it\./);
+  assert.match(w, /Celeste: the status "weird" is not one Vestigo knows/);
+  assert.match(w, /Celeste: the rating "11" is not a number from 0 to 10, so it was left out\./);
+  assert.match(w, /Old: the last played date "1969-12-31" is before 1970, so it was left out\./);
+  assert.match(w, /Later: the last played date "2099-01-01" is in the future/);
+  const applied = await raw(h, 'POST', '/import', 'title,platform,playtime_hours,status,rating,last_played\nCeleste,switch,"1,234",weird,11,\nOld,pc,2,,,1969-12-31\n', 'text/csv');
+  assert.equal(applied.status, 200);
+  const g = h.db.prepare("SELECT g.status, g.rating, e.last_played_at FROM games g JOIN entries e ON e.game_id = g.id WHERE g.title IN ('Celeste', 'Old') ORDER BY g.title").all();
+  assert.deepEqual(g.map((x) => ({ ...x })), [{ status: 'unset', rating: null, last_played_at: null }, { status: 'unset', rating: null, last_played_at: null }]);
+  // a file with no header names the missing title column, and changes nothing
+  const nohead = await raw(h, 'POST', '/import', 'Hades,switch,12\n', 'text/csv');
+  assert.equal(nohead.status, 400);
+  assert.match(nohead.body.error, /no title column.*first line is: Hades,switch,12/);
+  // a header with no hours column: imported, and said
+  const nohours = await raw(h, 'POST', '/import?dry_run=true', 'title,platform\nHades,switch\n', 'text/csv');
+  assert.match(nohours.body.warnings.join('\n'), /no hours column/);
+  // an unbalanced quote: refused with its line, never one game titled with the rest of the file
+  const quote = await raw(h, 'POST', '/import', 'title,platform,playtime_hours\n"Halo 3,xbox360,80\nGears,xbox360,2\n', 'text/csv');
+  assert.equal(quote.status, 400);
+  assert.match(quote.body.error, /quote mark \(".*line 2 is never closed/);
+  // a TrueAchievements collection in a format this Vestigo doesn't know: imported as far as it goes, and said
+  const ta = await raw(h, 'POST', '/import/trueachievements?dry_run=true', { source: 'trueachievements', version: 99, games: [] });
+  assert.equal(ta.status, 200);
+  assert.match(ta.body.warnings.join('\n'), /newer TrueAchievements tool \(format 99\)/);
+  assert.equal(h.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE 'Halo%' OR title = 'Hades'").get().n, 0);
 });

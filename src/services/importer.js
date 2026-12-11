@@ -13,6 +13,11 @@ import { playedOn, PLAYED_ON } from './playedon.js';
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const STATUSES = new Set(['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist']);
+// hours one game can have in a file: above the first, the row is left out (more than anyone could
+// have played: a typo, or minutes in an hours column); above the second, it is taken and named
+export const IMPORT_MAX_MIN = 100_000 * 60;
+export const IMPORT_WARN_MIN = 20_000 * 60;
+const hoursText = (min) => Math.round(min / 60).toLocaleString('en-US');
 
 /**
  * A file's one delimiter: whichever of comma, semicolon or tab its header line uses most. That is
@@ -40,16 +45,18 @@ const tooMany = (n, what = 'games') => new HttpError(413, `This file has more th
 export function parseCsv(text, { commaOnly = false, maxRows = MAX_IMPORT_ROWS, what = 'rows' } = {}) {
   const rows = [];
   let row = []; let cell = ''; let q = false;
+  let line = 1; let qLine = 0;
   const src = String(text).replace(/^﻿/, '');
   const sep = commaOnly ? ',' : delimiterOf(src);
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (q) {
       if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c;
-    } else if (c === '"') q = true;
+    } else if (c === '"') { q = true; qLine = line; }
     else if (c === sep) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && src[i + 1] === '\n') i++;
+      line++;
       row.push(cell);
       // (blank lines are never kept: a file of millions of them costs nothing)
       if (row.some((x) => x.trim())) rows.push(row);
@@ -57,12 +64,37 @@ export function parseCsv(text, { commaOnly = false, maxRows = MAX_IMPORT_ROWS, w
       row = []; cell = '';
     } else cell += c;
   }
+  // a quote never closed: the rest of the file would be one value (one game titled with every
+  // line after it), so the file is refused and the line named
+  if (q) throw new HttpError(400, `A quote mark (") on line ${qLine} is never closed, so everything after it would be read as one value. Fix that line and import the file again.`);
   if (cell || row.length) { row.push(cell); rows.push(row); }
   const nonEmpty = rows.filter((r) => r.some((c) => c.trim()));
   if (nonEmpty.length > maxRows + 1) throw tooMany(maxRows, what);
   if (!nonEmpty.length) return [];
   const head = nonEmpty[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
-  return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+  const out = nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+  out.columns = head; // (the header's names, also when no row follows)
+  return out;
+}
+
+/**
+ * A CSV for the general import: its rows, and what its header lacks. A file whose first line names
+ * no title column is refused with that line shown (a file without a header reads its first game as
+ * the column names); one with no hours column is imported, and says so.
+ */
+export function readImportCsv(text) {
+  const rows = parseCsv(text);
+  const warnings = [];
+  const cols = rows.columns || [];
+  if (!cols.length) return { rows, warnings };
+  if (!cols.some((k) => ['title', 'name', 'game'].includes(k))) {
+    const first = String(text).replace(/^﻿/, '').split(/\r?\n/).find((l) => l.trim()) || '';
+    throw new HttpError(400, `The file has no title column. Its first line must name the columns, for example: title,platform,playtime_hours. Its first line is: ${first.slice(0, 120)}`);
+  }
+  if (!cols.some((k) => ['playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes', 'playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played'].includes(k))) {
+    warnings.push('The file has no hours column (playtime_hours or playtime_minutes), so its games come without playtime.');
+  }
+  return { rows, warnings };
 }
 
 // A number as a person or a spreadsheet writes it: "1,234" and "1 234" are thousands, "12,5" and
@@ -101,7 +133,7 @@ function minutesOf(row) {
  * 'baseline' (lifetime only), so a mass import never shows up as one giant burst of play.
  * Rows: { title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY[-MM[-DD]] or a timestamp), sessions?: [{date|started_at, minutes, note}] }
  */
-export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
+export function importRows(db, rows, { settings, now = Date.now(), ownExport = false, warnings = [] } = {}) {
   if (rows.length > MAX_IMPORT_ROWS) throw tooMany(MAX_IMPORT_ROWS);
   const res = {
     games: 0, entries_created: 0, entries_updated: 0, merged_synced: 0, sessions: 0, sessions_restored: 0,
@@ -109,6 +141,16 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     // synced games the file adds something to; rows that are already here in full
     synced_updated: 0, unchanged: 0,
   };
+  // what the file says that Vestigo did not take as written, in plain sentences (the preview shows
+  // them before anything changes): left out only when nothing sensible can be read from it
+  const warned = new Set();
+  const warn = (text) => {
+    if (warned.has(text)) return;
+    warned.add(text);
+    if ((res.warnings ||= []).length < 50) res.warnings.push(text);
+    else res.warnings_more = (res.warnings_more || 0) + 1;
+  };
+  for (const w of warnings) warn(w);
   const st = {
     // imports assist: they fill what is empty and never overwrite what is already set
     game: db.prepare('SELECT status, rating, notes, favorite FROM games WHERE id = ?'),
@@ -229,7 +271,14 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const said = str(row.status).toLowerCase();
     // (an imported "Playing" counts only with recent play; your own export is restored as it was)
     const status = ownExport ? said : importedStatus(db, gameId, said, { now, lastPlayed: toTime(row.last_played || row.last_played_at, { span: 'end' }) });
-    const rating = row.rating !== undefined && row.rating !== '' && Number.isFinite(numberOf(row.rating)) && numberOf(row.rating) > 0 ? Math.min(10, Math.max(0, numberOf(row.rating))) : null;
+    const said_ = numberOf(row.rating);
+    const rating = row.rating != null && row.rating !== '' && Number.isFinite(said_) && said_ > 0 && said_ <= 10 ? said_ : null;
+    if (row.rating != null && row.rating !== '' && !(Number.isFinite(said_) && said_ >= 0 && said_ <= 10)) {
+      warn(`${str(row.title || row.name || row.game).trim()}: the rating "${str(row.rating)}" is not a number from 0 to 10, so it was left out.`);
+    }
+    if (said && said !== 'unset' && !STATUSES.has(said)) {
+      warn(`${str(row.title || row.name || row.game).trim()}: the status "${str(row.status)}" is not one Vestigo knows (backlog, playing, paused, beaten, completed, dropped or wishlist), so it was left out.`);
+    }
     const notes = str(row.notes).trim();
     const next = {
       status: g.status === 'unset' && status && STATUSES.has(status) && status !== 'unset' ? status : g.status,
@@ -319,10 +368,26 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const copy = Number.isInteger(Number(row.copy)) && Number(row.copy) >= 2 && Number(row.copy) <= 99 ? Number(row.copy) : 0;
       const acc = `${str(row.account).trim().toLowerCase()}${copy ? ` (copy ${copy})` : ''}`.trim();
       const reported = minutesOf(row);
-      // never in the future (a date-only "today" is noon; a later date is no evidence)
+      // never in the future (a date-only "today" is noon; a later date is no evidence), never before 1970
       const lp = toTime(row.last_played || row.last_played_at, { span: 'end' });
-      const lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;
+      const lastPlayed = lp > 0 && lp <= now + DAY ? Math.min(lp, now) : null;
+      if (lp != null && lastPlayed == null) warn(`${title}: the last played date "${str(row.last_played || row.last_played_at)}" ${lp > 0 ? 'is in the future' : 'is before 1970'}, so it was left out.`);
       const sessions = Array.isArray(row.sessions) ? row.sessions.filter((x) => x && typeof x === 'object') : [];
+      // hours no one could have played (999,999 h: a typo, or minutes in the hours column): the row
+      // is left out and named, never 114 years added to your lifetime
+      const most = Math.max(reported, sessions.reduce((a, x) => a + Math.max(0, Math.round(Number(x.minutes)) || 0), 0));
+      if (most > IMPORT_MAX_MIN) {
+        warn(`${title}: ${hoursText(most)} hours is more than anyone could have played, so this game was left out. Fix the hours in the file and import it again.`);
+        res.skipped++;
+        continue;
+      }
+      if (most > IMPORT_WARN_MIN) warn(`${title}: ${hoursText(most)} hours for one game. Check that this is right.`);
+      // "1,234" in an hours column: a thousands comma (as read) or a decimal comma? Said, not guessed silently
+      const hoursSaid = ['playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played'].map((k) => row[k]).find((v) => v != null && v !== '');
+      const minutesSaid = ['playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes'].some((k) => row[k] != null && row[k] !== '');
+      if (!minutesSaid && typeof hoursSaid === 'string' && /^\d{1,3},\d{3}$/.test(hoursSaid.trim())) {
+        warn(`${title}: "${hoursSaid.trim()}" was read as ${hoursText(reported)} hours. If it means ${hoursSaid.trim().replace(',', '.')} hours, fix the file before you import it.`);
+      }
       res.games++;
 
       // a playthrough you typed (Vestigo's own export): a copy of its own again, once

@@ -64,6 +64,8 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
   if (!isTrueAchievements(doc)) throw new Error('Not a TrueAchievements collection (copy it with the TrueAchievements tool in Settings -> Import)');
   const res = { games: 0, matched: 0, matched_by_title: 0, matched_by_score: 0, matched_by_time: 0, created: 0, joined: 0, skipped: 0,
     achievements_imported: 0, achievements_matched: 0, achievements_updated: 0, history_minutes: 0, created_titles: [], import: null };
+  // a collection copied by a newer tool than this Vestigo knows: read as far as it goes, and said
+  if (doc.version != null && Number(doc.version) !== 1) res.warnings = [`This collection was copied with a newer TrueAchievements tool (format ${String(doc.version).slice(0, 12)}) than this Vestigo knows. What it could read was imported: update Vestigo to read the rest.`];
   return tx(db, () => {
     // the Xbox titles your accounts sync, with the console generation each was played on (Xbox
     // keeps one title per build: GTA V on 360 and on One are two titles, Civilization VI on PC and

@@ -48,7 +48,7 @@ export function readZip(buf, { maxBytes = MAX_UNZIPPED, maxFiles = 2000, only = 
     const data = buf.subarray(start, start + csize);
     // a stored file is as large as its data, whatever size the directory declares
     total += method === 0 ? data.length : usize;
-    if (total > maxBytes) throw new HttpError(413, `This ZIP unpacks to more than ${Math.round(maxBytes / 1024 / 1024)} MB, more than Vestigo reads from one file. Export it again, or split it.`);
+    if (total > maxBytes) throw new HttpError(413, `This ZIP is too large: it unpacks to more than ${maxBytes >= 1024 * 1024 ? `${Math.round(maxBytes / 1024 / 1024)} MB` : `${maxBytes} bytes`}, more than Vestigo reads from one file.`);
     let file;
     if (method === 0) file = data;
     else if (method === 8) {
