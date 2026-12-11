@@ -29,8 +29,13 @@ import { inTx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
 
-export const INFER_VERSION = 8; // 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
+export const INFER_VERSION = 9; // 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
+// a lone later visit: at most this many unlocks, this long after the last played date
+const LONE_UNLOCKS = 3;
+const LONE_GAP = 365 * 86_400_000;
+const LONE_SITTING = 60; // minutes given to that sitting (a quarter of the hours at most)
 const DAY = 86_400_000;
+const MIN = 60_000;
 // A platform time before this is a placeholder, not a date: Steam reports a last played time of
 // 1 Jan 1970 + one day for games last played before it kept the date
 const REAL_FROM = Date.UTC(1971, 0, 1);
@@ -293,7 +298,23 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     // version of the title, a console that synced late), so the history runs to the last unlock
     let stale = false;
     const unlockLast = anchors.filter((a) => a <= latest).at(-1);
-    if (e.manual?.end == null && !yours && end != null && unlockLast > end) { stale = unlockLast - end > DAY; end = unlockLast; upper = Math.max(upper, end); }
+    // ... unless those unlocks are a lone visit years later (a few unlocks within a week, over a year
+    // after the last played date): one sitting then, the history up to the last played date. Spread
+    // to the unlock, 11 hours of PUBG ran thinly over eight years.
+    const later = end != null ? anchors.filter((a) => a > end && a <= latest) : [];
+    const lone = e.manual?.end == null && !yours && later.length > 0 && later.length <= LONE_UNLOCKS
+      && later[0] - end > LONE_GAP && later.at(-1) - later[0] <= 7 * DAY;
+    if (lone) {
+      // (the sitting that ended with its last unlock: within that day's room and after a first played time)
+      const u = Math.min(T, later.at(-1));
+      const from = Math.max(startOfDay(u), hardStart ?? -Infinity);
+      const m = Math.floor(Math.min(LONE_SITTING, remaining / 4, capsFor(startOfDay(u), 1, u)[0], (u - from) / MIN));
+      if (m >= 1) {
+        result.chunks.push({ start: u - m * MIN, end: u, minutes: m, days: 1, cap: m, why: 'history', confidence: 'medium' });
+        remaining -= m;
+        result.reasons.push('An achievement unlocked long after the platform\'s last played date: one sitting then, the rest up to that date');
+      }
+    } else if (e.manual?.end == null && !yours && end != null && unlockLast > end) { stale = unlockLast - end > DAY; end = unlockLast; upper = Math.max(upper, end); }
     if (end == null && e.recent?.minutes > 0) end = upper; // known to be before the recent window
     if (end != null) end = Math.min(end, upper);
     // an end at exactly midnight (tracking began at 00:00) leaves no time on that day

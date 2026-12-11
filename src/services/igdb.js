@@ -93,13 +93,16 @@ export function tagsOf(g) {
 /**
  * IGDB's times to beat are what players sent in, and a few are nonsense (Fortnite's main story: 3,839
  * hours; Baldur's Gate 3 completed: 5,649). Minutes in, minutes out, the ones that cannot be right left
- * out (null): a main story over 200 hours or well past the game's own "with extras" time, and a
- * completion time over ten times the longer of the two (or over 1,000 hours with neither).
- * The same rules as migration 14, which cleans what was stored before.
+ * out (null): a main story over 200 hours or well past the game's own "with extras" time, a "with
+ * extras" time over 400 hours or over ten times the main story (Grand Theft Auto VI was given 8,165
+ * hours, which read as "7.6 years to finish"), and a completion time over ten times the longer of the
+ * two (or over 1,000 hours with neither).
+ * The same rules as migrations 14 and 22, which clean what was stored before.
  */
 export function saneTimes({ main = null, extra = null, complete = null } = {}) {
-  let m = main > 0 ? main : null; const e = extra > 0 ? extra : null; let c = complete > 0 ? complete : null;
+  let m = main > 0 ? main : null; let e = extra > 0 ? extra : null; let c = complete > 0 ? complete : null;
   if (m && (m > 200 * 60 || (e && m > e * 1.5))) m = null;
+  if (e && (e > 400 * 60 || (m && e > m * 10))) e = null;
   const base = Math.max(m || 0, e || 0);
   if (c && (base ? c > base * 10 : c > 1000 * 60)) c = null;
   return { main: m, extra: e, complete: c };

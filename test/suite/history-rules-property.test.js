@@ -145,6 +145,9 @@ async function live(seed) {
       const first = local(startYear, int(1, 12), int(1, 28), 12);
       const last = Math.min(first + int(1, 1500) * DAY, NOW - 30 * DAY);
       const body = { first_played_at: new Date(first).toISOString(), last_played_at: new Date(last).toISOString() };
+      // a report's background achievement reading (enrichment) may still be writing: let it finish, so the
+      // preview is the only thing that runs between the two looks (on a slow CI runner it landed in between)
+      await Promise.allSettled([...h.inst.app.sync.enriching.values()]);
       const before = { total: lifetime(), entries: entryTotals(), years: yearsOf(e.id), fp: fingerprint() };
       const dry = await call('PATCH', `/entries/${e.id}/history?dry_run=true`, body);
       if (fingerprint() !== before.fp) fail('R5', `the preview of a date fix on entry ${e.id} changed the library`);
