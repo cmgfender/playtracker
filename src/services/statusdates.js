@@ -127,8 +127,62 @@ export function stampStatusDate(db, gameId, status, { now = Date.now() } = {}) {
   // (never against the game's other dates: a start you set after that play leaves it to you)
   try { checkDates(g, { [col]: day }, { now }); } catch { return null; }
   db.prepare(`UPDATE games SET ${col} = ? WHERE id = ?`).run(day, gameId);
+  rememberStamp(db, gameId, col, day, now);
   return col;
 }
+
+// A stamp is the last play known when you set the status. Play often reaches Vestigo after that:
+// you beat a game on the console, open Vestigo and mark it Beaten while the sync that brings that
+// evening is still running (the iPhone syncs when it opens), or you log the time afterwards. The
+// stamp is remembered for RESTAMP_DAYS (beside the Still playing? answers: key
+// stamp:<game>:<column>:<day>, created_at the moment you set it); play that ended by that moment
+// and arrives later moves the date up to its day. A date you set or changed since is never moved,
+// nor one whose status you have changed since.
+export const RESTAMP_DAYS = 14;
+const STAMP_KEY = (gameId, col) => `stamp:${gameId}:${col}:`;
+
+function rememberStamp(db, gameId, col, day, now) {
+  db.prepare('DELETE FROM dismissed_duplicates WHERE key LIKE ?').run(`${STAMP_KEY(gameId, col)}%`);
+  db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET created_at = excluded.created_at').run(`${STAMP_KEY(gameId, col)}${day}`, now);
+}
+
+/**
+ * Play that ended before you set a status, synced or logged after it: the date that status gave
+ * moves up to that play's day (see RESTAMP_DAYS). Returns [{ game_id, col, from, to }].
+ */
+export function restampStatusDates(db, { now = Date.now() } = {}) {
+  const keys = db.prepare("SELECT key, created_at FROM dismissed_duplicates WHERE key LIKE 'stamp:%'").all();
+  if (!keys.length) return [];
+  const drop = db.prepare('DELETE FROM dismissed_duplicates WHERE key = ?');
+  const out = [];
+  for (const { key, created_at: at } of keys) {
+    const [, id, col, day] = key.split(':');
+    const gameId = Number(id);
+    const g = db.prepare(`SELECT status, ${DATE_FIELDS.join(', ')} FROM games WHERE id = ?`).get(gameId);
+    // gone, changed by you, the status moved on, or too long ago: forgotten
+    if (!g || g[col] !== day || STATUS_DATE[g.status] !== col || now - at > RESTAMP_DAYS * DAY) { drop.run(key); continue; }
+    const last = lastPlayOf(db, gameId, { counted: true, before: at });
+    if (!last) continue;
+    const to = dayOf(last);
+    if (to <= day) continue;
+    try { checkDates(g, { [col]: to }, { now }); } catch { continue; }
+    db.prepare(`UPDATE games SET ${col} = ? WHERE id = ? AND ${col} = ?`).run(to, gameId, day);
+    drop.run(key);
+    db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET created_at = excluded.created_at').run(`${STAMP_KEY(gameId, col)}${to}`, at);
+    out.push({ game_id: gameId, col, from: day, to });
+  }
+  return out;
+}
+
+/**
+ * The games you have finished, ever: marked Beaten or Completed now, or with a date you beat or
+ * completed it (a date is history: a beaten game you replay, or put back in the backlog to play
+ * again, was still finished). What every "finished" count goes by.
+ */
+export function everFinishedIds(db) {
+  return new Set(db.prepare("SELECT id FROM games WHERE status IN ('beaten', 'completed') OR beaten_on IS NOT NULL OR completed_on IS NOT NULL").all().map((g) => g.id));
+}
+export const EVER_FINISHED_SQL = (a = 'g') => `(${a}.status IN ('beaten', 'completed') OR ${a}.beaten_on IS NOT NULL OR ${a}.completed_on IS NOT NULL)`;
 
 /** An import knows these dates ({ started_on?, ... }): each fills only a date the game has none of. Returns how many it filled. */
 export function fillDates(db, gameId, given, { now = Date.now() } = {}) {

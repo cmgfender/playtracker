@@ -28,10 +28,10 @@ import { entrySummaries, combineSummaries, gameAchievements, withSessionAchievem
 import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, libraryOverview, yearOverYear, records, playStyle, tagStats, paceStats, TAG_KIND_NAMES } from '../services/insights.js';
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
-import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
+import { stillPlaying, answerStillPlaying, markPlayingNow, hasPlay, fulfilWishes, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
 import { statusSuggestions, suggestKey } from '../services/statussuggest.js';
 import { achievementOverview } from '../services/achoverview.js';
-import { whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS, DateError } from '../services/statusdates.js';
+import { whenWords, checkDates, writeDates, stampStatusDate, restampStatusDates, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS, DateError } from '../services/statusdates.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../services/gaps.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playedOnList, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
@@ -443,7 +443,8 @@ export function registerRoutes(r, app) {
         const e = manualEntry(db, gid, now);
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
       }
-      if (c.body.status && STATUSES.includes(c.body.status)) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
+      // (hours played before are no wish: the wish list is for games you don't have)
+      if (c.body.status && STATUSES.includes(c.body.status) && !(past && c.body.status === 'wishlist')) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
       return gid;
     }), (gid, change) => ({ ...getGame(gid), change }));
   }, {
@@ -586,7 +587,12 @@ export function registerRoutes(r, app) {
       sets.push('title = ?', 'norm_title = ?'); args.push(t, normalizeTitle(t));
     }
     if ('cover_url' in b) { sets.push('cover_url = ?'); args.push(textField(b, 'cover_url', MAX_URL)); }
-    if ('status' in b) { if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`); sets.push('status = ?'); args.push(b.status); }
+    if ('status' in b) {
+      if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
+      // (the wish list is for games you don't have yet: one with play is never a wish)
+      if (b.status === 'wishlist' && hasPlay(db, id)) throw new HttpError(400, 'This game has play on record, so it can\'t go on the wish list. To play it again, use Backlog.');
+      sets.push('status = ?'); args.push(b.status);
+    }
     if ('rating' in b) {
       const n = b.rating == null || b.rating === '' ? null : Number(b.rating);
       if (n !== null && !Number.isFinite(n)) throw new HttpError(400, 'rating must be a number from 0 to 10');
@@ -609,6 +615,9 @@ export function registerRoutes(r, app) {
       if (!sets.length) return null;
       const now = Date.now();
       db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, now, id);
+      // set to Playing: you are playing it now, so "Still playing?" waits its 90 days from here
+      // (a replay of a game last played long ago is not asked about the moment you start it)
+      if (b.status === 'playing' && cur.status !== 'playing') markPlayingNow(db, id, now);
       // you marked it Beaten, Completed or Dropped right after playing it: that play dates it
       // (a date you sent with it wins)
       return 'status' in b && b.status !== cur.status && !(STATUS_DATE[b.status] in b) ? stampStatusDate(db, id, b.status, { now }) : null;
@@ -864,7 +873,12 @@ export function registerRoutes(r, app) {
         db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
         // ("Beat it" with the session: that session dates it)
         if (was !== b.status) stampStatusDate(db, gameId, b.status, { now });
+        if (was !== b.status && b.status === 'playing') markPlayingNow(db, gameId, now);
       }
+      // play logged after you set a status (it ended before you did): the date the status gave moves up to it
+      restampStatusDates(db, { now });
+      // (logged play on a wish: you have it now)
+      fulfilWishes(db, { now });
       return Number(r2.lastInsertRowid);
     }), (id, change) => ({ ...sessionOut(id), change }));
     return logged;
@@ -1349,7 +1363,7 @@ export function registerRoutes(r, app) {
   }, { summary: 'Bring back one dismissed duplicate (undo Ignore / Not the same)', body: '{ key }' });
   r.delete('/api/v1/duplicates/dismissed', () => {
     // (the table also keeps answers that are not about duplicates: Still playing? and turned-down status suggestions)
-    db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%' AND key NOT LIKE 'suggest:%'").run();
+    db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%' AND key NOT LIKE 'suggest:%' AND key NOT LIKE 'stamp:%'").run();
     return { ok: true };
   }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
 
@@ -1652,6 +1666,8 @@ export function registerRoutes(r, app) {
     const backup = rows.length ? await copyBeforeImport(c) : null;
     const out = preview(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+      // (a wish the file gave play to is no wish: migration 12's rule)
+      fulfilWishes(db);
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
@@ -1675,6 +1691,7 @@ export function registerRoutes(r, app) {
     const backup = await copyBeforeImport(c);
     const out = preview(c, () => {
       const res = importYamtrack(db, text, { settings: settings.all() });
+      fulfilWishes(db);
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });

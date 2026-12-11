@@ -6,6 +6,8 @@
 import { dayKey, memo } from '../stats.js';
 
 const DAY = 86_400_000;
+// finished: marked Beaten or Completed, or with a date you beat or completed it (a replay, or a game
+// put back in the backlog to play again, was still finished: statusdates.js everFinishedIds)
 const FINISHED = new Set(['completed', 'beaten']);
 const PLAYING_DAYS = 30;
 
@@ -26,7 +28,7 @@ export function libraryGames(db, now) {
     const lastDay = d?.last || (g.last_played > 31536000000 ? dayKey(g.last_played) : null);
     // played without a minute on record: an older console reports unlocks and a last played date, no time
     const seen = g.minutes > 0 || g.last_played > 0 || set?.unlocked > 0;
-    const state = FINISHED.has(g.status) || complete ? 'finished' : g.status === 'dropped' ? 'dropped'
+    const state = FINISHED.has(g.status) || g.finished_on || complete ? 'finished' : g.status === 'dropped' ? 'dropped'
       : seen && (g.status === 'playing' || (lastDay && lastDay >= recent)) ? 'playing' : seen ? 'played'
         // a game only on your wish list is not yours yet: wanted, not owned
         : g.status === 'wishlist' ? 'wanted' : 'owned';
@@ -40,7 +42,7 @@ export function libraryGames(db, now) {
 }
 
 function readLibrary(db) {
-  const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
+  const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on, COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT e.platform) platforms, MAX(e.last_played_at) last_played
     FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id`).all();
   const meta = new Map(db.prepare('SELECT game_id, name, release_date FROM game_meta WHERE igdb_id IS NOT NULL').all().map((m) => [m.game_id, m]));

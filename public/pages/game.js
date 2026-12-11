@@ -259,7 +259,7 @@ export async function game(view, id, stale) {
         </div>
       </div>
       <div class="hero-act">
-        <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
+        <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).filter(([k]) => k !== 'wishlist' || g.status === 'wishlist' || !(g.minutes > 0)).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
         <div class="stars" id="g-stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
@@ -393,6 +393,8 @@ export async function game(view, id, stale) {
   const setStatus = async (st) => {
     if (st === g.status) return;
     const was = g.status;
+    // the dates as they were: Undo puts them back exactly (it never dates the old status anew)
+    const before = Object.fromEntries(DATE_ROWS.map((r) => [r.col, g.dates?.[r.kind]?.on ?? null]));
     showStatus(st);
     let res;
     try { res = await api(`/games/${id}`, { method: 'PATCH', body: { status: st } }); } catch (e) { showStatus(was); return fail(e); }
@@ -400,7 +402,10 @@ export async function game(view, id, stale) {
     const row = DATE_ROWS.find((r) => r.col === res.stamped);
     const msg = row ? `${STATUSES[st]?.label || st}, on ${dateWords(res.dates[row.kind].on)} (your last play)` : `Status: ${STATUSES[st]?.label || st}`;
     undoToast(msg, async () => {
-      const back = await api(`/games/${id}`, { method: 'PATCH', body: { status: was, ...(row ? { [row.col]: null } : {}) } });
+      // (the date the new status gave taken back, and the old status's own date sent as it was, so
+      // going back to Beaten, Completed or Dropped is not stamped with a play it never had)
+      const oldCol = ['beaten', 'completed', 'dropped'].includes(was) ? `${was}_on` : null;
+      const back = await api(`/games/${id}`, { method: 'PATCH', body: { status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) } });
       showStatus(was); redrawDates(back);
     });
   };
