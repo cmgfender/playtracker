@@ -6,7 +6,7 @@ import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.
 import { playedOn } from './services/playedon.js';
 
 /** @type {(string | ((db: DatabaseSync) => void))[]} */
-const MIGRATIONS = [
+export const MIGRATIONS = [
   // 1: initial schema
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);

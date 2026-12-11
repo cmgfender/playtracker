@@ -70,8 +70,13 @@ function lumpOf(rows) {
   };
 }
 
-/** Lumps waiting for an answer, newest first (of one game with gameId). */
-export function whichDays(db, { gameId = null } = {}) {
+/** A lump over a shorter gap than this (3 days and a half) is not asked about on Home (its game
+ * page still offers it): opening the app every few days must not bring a question each time.
+ * GameTrack asks from 4 days. */
+export const ASK_MS = 84 * HOUR;
+
+/** Lumps waiting for an answer, newest first (of one game with gameId; with all, short ones too). */
+export function whichDays(db, { gameId = null, all = !!gameId } = {}) {
   const groups = new Map();
   for (const r of lumpRows(db, { gameId })) {
     const k = `${r.entry_id}:${r.sync_id ?? ''}`;
@@ -79,6 +84,7 @@ export function whichDays(db, { gameId = null } = {}) {
     groups.get(k).push(r);
   }
   return [...groups.values()].map(lumpOf).map(({ days, ...x }) => ({ ...x, days: days.map(({ day, minutes, max }) => ({ day, minutes, max })) }))
+    .filter((x) => all || x.to - x.from >= ASK_MS)
     .sort((a, b) => b.to - a.to);
 }
 

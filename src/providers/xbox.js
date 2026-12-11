@@ -205,6 +205,8 @@ function xuidOf(d) {
 }
 
 const DEFAULT_HOURLY = 150; // OpenXBL free tier
+// playtime reads in one sync while the iOS app is in the background (a refresh has ~20 s)
+export const BACKGROUND_READS = 12;
 
 export const xbox = {
   id: 'xbox',
@@ -277,6 +279,12 @@ export const xbox = {
     const capped = titles.length >= (this.titleHistoryCap ?? TITLE_HISTORY_CAP);
     // keep ~15% of the hour for presence & retries
     let budget = Math.max(0, (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? this.hourlyLimit(account)) - Math.ceil(this.hourlyLimit(account) * 0.15));
+    // the iOS app in the background has about 20 seconds, and a library is saved only when the whole
+    // read is done: a few titles a refresh (the rest wait as deferred titles, read by the next syncs),
+    // never a long read iOS stops before anything is saved - its requests spent for nothing
+    const hourly = budget;
+    if (ctx.background?.()) budget = Math.min(budget, BACKGROUND_READS);
+    const backgroundCap = budget < hourly;
     const items = [];
     const deferredIds = [];
     let missing = 0;
@@ -500,6 +508,8 @@ export const xbox = {
     const state = { ...account.state, xuid: xuidOf(hist) || account.state.xuid };
     // only titles actually waiting for budget (not skipped apps) - they are fetched by hourly back-fill syncs
     state.deferred_titles = deferredIds.slice(0, 5000);
+    // deferred only because the app was in the background (the hour's budget had room): due again soon
+    state.deferred_by = deferredIds.length && backgroundCap && budget <= 0 ? 'background' : null;
     state.deferred_since = Object.fromEntries(state.deferred_titles.map((id) => [id, id in deferredSince ? deferredSince[id] : (account.last_sync_at ?? null)]));
     state.zero_checked = zeroChecked;
     state.read_soon = readSoon;

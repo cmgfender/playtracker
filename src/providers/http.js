@@ -9,6 +9,8 @@ export class ProviderError extends Error {
     this.final = false;
     /** a network's temporary block (403 page), not a credentials problem */
     this.blocked = false;
+    /** Steam refused the Web API key itself (wrong, revoked or missing) */
+    this.badKey = false;
     this.name = 'ProviderError';
     this.status = status;
     this.auth = auth;
@@ -144,6 +146,13 @@ export function httpError(host, status, text, type = '') {
   const body = readableBody(text, type);
   const page = /html/i.test(type || '') || HTML.test(String(text || ''));
   const name = platformOf(host);
+  // Steam answers a wrong, revoked or missing Web API key with a bare 401 or 403 page ("Access is
+  // denied. Retrying will not help. Please verify your key= parameter."): the key, not a block
+  if ((status === 401 || status === 403) && name === 'Steam' && /verify your\s*(<[^>]*>\s*)*key/i.test(String(text || ''))) {
+    const err = new ProviderError(`Steam did not accept this Web API key (${status}). Check the key at https://steamcommunity.com/dev/apikey and paste it again`, { status, auth: true });
+    err.badKey = true;
+    return err;
+  }
   if (status === 403 && page) {
     const err = new ProviderError(`${name || host} refused the request (403${body ? ` ${body}` : ''}) - a temporary block by its network, not a credentials problem; it is retried on the next check`, { status });
     err.blocked = true;

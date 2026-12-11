@@ -56,6 +56,42 @@ jobs:
       - run: npx eslint src public scripts test
       - run: npx tsc -p jsconfig.json
 
+  # The same src/ runs on the iPhone and Apple TV, bundled for JavaScriptCore by the private
+  # cmgfender/vestigo-ios repo (engine/). Its Actions don't run, so the bundle is built and tested
+  # here, against this checkout: a change that would break the phone fails before it merges.
+  # Needs the secret VESTIGO_IOS_READ (a fine-grained token: vestigo-ios, Contents read-only).
+  # Without it (or on a pull request from a fork) the job says so and passes.
+  ios-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_TOKEN: ${{ secrets.VESTIGO_IOS_READ != '' }}
+    steps:
+      - name: Is the vestigo-ios token set?
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::warning title=iPhone engine not tested::Add the VESTIGO_IOS_READ secret (read-only token for cmgfender/vestigo-ios) to build and test the iPhone engine here."
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.HAS_TOKEN == 'true'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.HAS_TOKEN == 'true'
+        with:
+          repository: cmgfender/vestigo-ios
+          token: ${{ secrets.VESTIGO_IOS_READ }}
+          path: vestigo-ios
+          submodules: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: env.HAS_TOKEN == 'true'
+        with:
+          node-version: 22
+      - name: Build the iPhone engine from this checkout and run its tests
+        if: env.HAS_TOKEN == 'true'
+        working-directory: vestigo-ios/engine
+        env:
+          VESTIGO_SERVER: ${{ github.workspace }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
   docker:
     needs: [test, lint]
     if: github.event_name != 'pull_request'
