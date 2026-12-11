@@ -14,7 +14,7 @@ import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
-import { dayKey, keptMemo } from './stats.js';
+import { dayKey, keptMemo, memo, filter } from './stats.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
 const IGDB = (size, id) => `https://images.igdb.com/igdb/image/upload/${size}/${id}.jpg`;
@@ -80,13 +80,99 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
     }));
     // when in the day play happens, over the last year (tracked play with times)
     const pc = punchcard(db, { range: '365d', weekStartsOn, now });
-    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday } : null;
+    // grid: [weekday 0 = Sunday][hour] minutes, for a week-by-hour glow
+    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday, grid: pc.minutes } : null;
     // the newest unlocks, every platform, with their icons
     const unlocks = db.prepare(`SELECT a.name, a.icon_url, a.rarity, a.unlocked_at, a.grade, a.points, e.platform, e.game_id, g.title FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
       WHERE a.unlocked = 1 AND e.excluded = 0 AND a.unlocked_at IS NOT NULL AND a.unlocked_at <= ? ORDER BY a.unlocked_at DESC LIMIT 12`).all(now)
       .map((u) => ({ ...u, icon_url: secure(u.icon_url), rarity: u.rarity != null ? Math.round(u.rarity * 10) / 10 : null }));
-    return { trophy_case: tc, records: rec, series: fr, comparisons: comparisons(tc.minutes), clock, unlocks };
+    return { trophy_case: tc, records: rec, series: fr, comparisons: comparisons(tc.minutes), clock, unlocks, rarity: raritySpread(db, { now }) };
+  });
+}
+
+/** Unlock rarity steps, as a share of players: the rarest first. */
+export const RARITY_STEPS = [[0, 1], [1, 5], [5, 10], [10, 25], [25, 50], [50, 100]];
+
+/**
+ * How rare your unlocks are: { total, steps: [{ from, to, count }] } over every unlocked achievement
+ * that has a rarity (percent of players), rarest first. null when none has one.
+ */
+export function raritySpread(db, { now = Date.now() } = {}) {
+  const counts = RARITY_STEPS.map(() => 0);
+  let total = 0;
+  for (const { r } of db.prepare(`SELECT a.rarity r FROM achievements a JOIN entries e ON e.id = a.entry_id
+    WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?)`).iterate(now)) {
+    if (!(r >= 0)) continue;
+    // a step holds from (inclusive) to (exclusive); 100% belongs to the last
+    const i = RARITY_STEPS.findIndex(([, to], k) => r < to || k === RARITY_STEPS.length - 1);
+    counts[i]++; total++;
+  }
+  return total ? { total, steps: RARITY_STEPS.map(([from, to], i) => ({ from, to, count: counts[i] })) } : null;
+}
+
+const round1 = (m) => Math.round(m * 10) / 10;
+const monthKeys = (fromKey, toKey) => {
+  const out = [];
+  let [y, m] = fromKey.split('-').map(Number);
+  const [ty, tm] = toKey.split('-').map(Number);
+  while (y < ty || (y === ty && m <= tm)) { out.push(`${y}-${String(m).padStart(2, '0')}`); m++; if (m > 12) { m = 1; y++; } }
+  return out;
+};
+
+/**
+ * The year as a race: this year's most played games (up to `limit`), each with its minutes month by
+ * month from January to this month. { year, months: [YYYY-MM], games: [{ game_id, title, cover, minutes: [per month] }] }
+ * or null before two games have play this year. Dated play only (play_days), estimates as the year's stats.
+ */
+export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now() } = {}) {
+  const today = dayKey(now);
+  return memo(db, `showcase-race:${today}:${estimates}:${limit}`, () => {
+    const year = today.slice(0, 4);
+    const f = filter('p', { fromDay: `${year}-01-01`, toDay: today, estimates });
+    const top = db.prepare(`SELECT p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) GROUP BY p.game_id HAVING m > 0 ORDER BY m DESC, p.game_id LIMIT ?`).all(...f.args, limit);
+    if (top.length < 2) return null;
+    const months = monthKeys(`${year}-01`, today.slice(0, 7));
+    const at = new Map(months.map((k, i) => [k, i]));
+    const ids = top.map((t) => t.game_id);
+    const rows = db.prepare(`SELECT p.game_id, substr(p.day, 1, 7) k, SUM(p.minutes) m ${f.sql} AND p.game_id IN (${ids.map(() => '?').join(',')}) GROUP BY p.game_id, k`).all(...f.args, ...ids);
+    const games = new Map(db.prepare(`SELECT id, title, cover_url FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((g) => [g.id, g]));
+    const per = new Map(ids.map((id) => [id, months.map(() => 0)]));
+    for (const r of rows) if (at.has(r.k)) per.get(r.game_id)[at.get(r.k)] += r.m;
+    return {
+      year: Number(year), months,
+      games: ids.map((id) => ({ game_id: id, title: games.get(id)?.title || '', cover: bigCover(games.get(id)?.cover_url) || null, minutes: per.get(id).map(round1) })),
+    };
+  }, { keep: true });
+}
+
+/**
+ * Where you played, year by year: [{ year, platforms: [{ platform, minutes }] }] oldest first, dated
+ * play only (play_days), estimates as the year's stats. Years with no play are left out; [] when fewer
+ * than two years have play.
+ */
+export function platformYears(db, { estimates = 'include', now = Date.now() } = {}) {
+  return memo(db, `showcase-platform-years:${dayKey(now)}:${estimates}`, () => {
+    const f = filter('p', { toDay: dayKey(now), estimates });
+    const rows = db.prepare(`SELECT CAST(substr(p.day, 1, 4) AS INTEGER) y, COALESCE(p.platform, 'custom') pl, SUM(p.minutes) m ${f.sql} GROUP BY y, pl HAVING m > 0 ORDER BY y, m DESC`).all(...f.args);
+    const years = new Map();
+    for (const r of rows) {
+      if (!years.has(r.y)) years.set(r.y, []);
+      years.get(r.y).push({ platform: r.pl, minutes: round1(r.m) });
+    }
+    const out = [...years.entries()].map(([year, platforms]) => ({ year, platforms }));
+    return out.length >= 2 ? out : [];
+  }, { keep: true });
+}
+
+/** Today's tracked play by hour of the day (24 numbers), for a line that grows while you play. */
+export function todayHours(db, { now = Date.now() } = {}) {
+  const today = dayKey(now);
+  return memo(db, `showcase-today-hours:${today}`, () => {
+    const f = filter('h', { fromDay: today, toDay: today, estimates: 'exclude' });
+    const hours = Array.from({ length: 24 }, () => 0);
+    for (const r of db.prepare(`SELECT h.hour, SUM(h.minutes) m ${f.sql} GROUP BY h.hour`).iterate(...f.args)) if (r.hour >= 0 && r.hour < 24) hours[r.hour] = round1(r.m);
+    return hours;
   });
 }
 
