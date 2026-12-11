@@ -236,6 +236,7 @@ export function computeStats(db, opts = {}) {
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
   return memo(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
+    const allTime = from === 0;
     if (from === 0) {
       // all time starts with the first play the rows below count (this platform or game, never
       // an excluded entry): an earlier start would add empty years to the buckets and the daily average
@@ -316,7 +317,10 @@ export function computeStats(db, opts = {}) {
       range: { from, to, label, group: g },
       total_minutes: r(total),
       sessions,
-      games_played: perGame.length,
+      // all time, the whole library and every kind of play: the games you have played, as every page
+      // counts them (playedGameIds); games_dated says how many of them have play on a day (the charts)
+      games_played: allTime && !gameId && !platform && estimates !== 'exclude' && estimates !== 'only' ? Math.max(perGame.length, playedGameIds(db).size) : perGame.length,
+      games_dated: perGame.length,
       tracked_minutes: r(tracked),
       estimated_minutes: r(estTotal),
       estimates,
@@ -357,6 +361,16 @@ export function heatmap(db, { year, gameId, estimates = 'include' } = {}) {
   });
 }
 
+/**
+ * The games you have played, the one count every page uses ("games played"): a game with play on a
+ * platform it isn't hidden from (minutes, or a last played date), or one you marked beaten, completed,
+ * playing or dropped. A game only on a wish list, or only hidden copies, is not one.
+ */
+export function playedGameIds(db) {
+  return memo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL))
+      OR (g.status IN ('beaten', 'completed', 'playing', 'dropped') AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id))`).all().map((r) => r.id)));
+}
+
 export function lifetime(db) {
   return memo(db, 'lifetime', () => {
     const tot = db.prepare(`SELECT
@@ -365,8 +379,7 @@ export function lifetime(db) {
         COUNT(DISTINCT CASE WHEN excluded = 0 AND (playtime_min > 0 OR last_played_at IS NOT NULL) THEN game_id END) played
       FROM entries`).get();
     // a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it
-    tot.played = db.prepare(`SELECT COUNT(*) n FROM games g WHERE EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL))
-      OR (g.status IN ('beaten', 'completed', 'playing', 'dropped') AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id))`).get().n;
+    tot.played = playedGameIds(db).size;
     const kinds = db.prepare('SELECT s.kind, COALESCE(SUM(s.minutes),0) m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.excluded = 0 GROUP BY s.kind').all();
     const k = Object.fromEntries(kinds.map((x) => [x.kind, x]));
     const status = db.prepare('SELECT status, COUNT(*) n FROM games GROUP BY status').all();

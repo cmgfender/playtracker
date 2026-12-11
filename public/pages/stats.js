@@ -106,7 +106,7 @@ export async function stats(view, stale) {
       <div class="kpis fade-in">
         ${kpi('Played', hoursVal(s.total_minutes), `${delta(s.total_minutes, tracked && estimates === 'exclude' ? null : pv?.total_minutes, range, fmtMin)} ${s.estimated_minutes ? `${fmtHours(s.tracked_minutes)}h tracked + ${fmtHours(s.estimated_minutes)}h estimated` : s.range.label}`, sparkline(s.series.map((x) => x.minutes)), 'feature')}
         ${kpi('Sessions', s.sessions, `${delta(s.sessions, tracked ? null : pv?.sessions, range)} avg ${fmtMin(s.avg_session_minutes)}`)}
-        ${kpi('Games', s.games_played, `${delta(s.games_played, tracked && estimates === 'exclude' ? null : pv?.games_played, range)} ${plural(s.days_played, 'day')} played`)}
+        ${kpi('Games', s.games_played.toLocaleString(), s.games_dated < s.games_played ? `${s.games_dated.toLocaleString()} with play on a date · ${plural(s.days_played, 'day')}` : `${delta(s.games_played, tracked && estimates === 'exclude' ? null : pv?.games_played, range)} ${plural(s.days_played, 'day')} played`)}
         ${kpi('Daily avg', fmtMin(s.avg_per_day_minutes), `${delta(s.avg_per_day_minutes, tracked ? null : pv?.avg_per_day_minutes, range, fmtMin)} ${s.busiest_day ? `best ${fmtDate(new Date(`${s.busiest_day.day}T12:00`).getTime())} · ${fmtMin(s.busiest_day.minutes)}` : ''}`)}
         ${s.streaks.current ? kpi('Streak', `${s.streaks.current}<small>d</small>`, `longest ${plural(s.streaks.longest, 'day')}`)
           : kpi('Longest streak', `${s.streaks.longest}<small>d</small>`, s.streaks.longest ? 'play today to start a new one' : 'days in a row with play')}

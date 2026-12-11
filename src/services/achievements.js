@@ -456,6 +456,7 @@ const bucketOf = (p) => (p <= 0 ? 0 : p >= 100 ? 5 : p < 25 ? 1 : p < 50 ? 2 : p
 export function achievementStats(db, { range = '30d', group, platform = null, weekStartsOn = 1, now = Date.now(), limit = 10 } = {}) {
   return memo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
+    const allTime = from === 0;
     const pf = platform ? 'AND e.platform = ?' : '';
     const pa = platform ? [platform] : [];
     const base = `FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 ${pf}`;
@@ -478,6 +479,14 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
       unlocked++;
       points += r.points || 0;
       if (r.grade in grades) grades[r.grade]++;
+    }
+    // all time is every unlock, also those a platform gave no date (they are on no day of the chart)
+    let undated = 0;
+    if (allTime) {
+      for (const r of db.prepare(`SELECT a.points, a.grade ${base} AND a.unlocked = 1 AND a.unlocked_at IS NULL`).iterate(...pa)) {
+        undated++; unlocked++; points += r.points || 0;
+        if (r.grade in grades) grades[r.grade]++;
+      }
     }
     const rarest = db.prepare(`SELECT a.*, e.platform, e.game_id, gm.title, gm.cover_url FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id
       WHERE e.excluded = 0 ${pf} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ? AND a.rarity IS NOT NULL ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT ?`).all(...pa, from, to, limit)
@@ -515,6 +524,7 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
     return {
       range: { from, to, label, group: g },
       unlocked,
+      undated,
       points,
       grades,
       series: [...series.values()],

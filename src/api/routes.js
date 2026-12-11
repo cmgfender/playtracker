@@ -924,7 +924,7 @@ export function registerRoutes(r, app) {
     summary: 'Aggregated stats for a range. Inferred pre-tracking history is included (and reported separately) unless estimates=exclude',
     query: { range: '7d|30d|90d|365d|week|month|year|all|year:2026|month:2026-05', group: 'day|week|month|year', game_id: '', platform: '', estimates: 'include|exclude|only',
       compare: 'true = add `previous`: the same numbers for the period before, like for like (null for all time)', highlights: 'true = add `highlights`: new games, achievements unlocked, the most varied day' },
-    returns: '{ range, total_minutes, sessions, games_played, …, previous?: { range, total_minutes, tracked_minutes, sessions, games_played, days_played, avg_session_minutes, avg_per_day_minutes, longest_session_minutes } | null, '
+    returns: '{ range, total_minutes, sessions, games_played (all time, whole library: the games you have played, as every page counts them), games_dated (games with play on a day), …, previous?: { range, total_minutes, tracked_minutes, sessions, games_played, days_played, avg_session_minutes, avg_per_day_minutes, longest_session_minutes } | null, '
       + 'highlights?: { new_games: { count, items: [{ game_id, title, cover_url, first_day }] }, achievements: { unlocked, points, games, rarest }, most_varied_day: { day, games } | null } }',
   });
   r.get('/api/v1/stats/lifetime', () => lifetime(db), { summary: 'Lifetime totals (including imported history)' });
@@ -956,7 +956,7 @@ export function registerRoutes(r, app) {
   }, {
     summary: 'Achievement / trophy stats for a range: unlocks per period, rarest unlocks, games completed, totals, completion of played games',
     query: { range: '7d|30d|90d|365d|week|month|year|all|year:2026|month:2026-05 (default 30d)', group: 'day|week|month|year (default: by the range\'s length, as /stats)', platform: 'steam|xbox|psn', limit: 'rarest / completed list length (default 10, max 100)' },
-    returns: '{ range: { from, to, label, group }, unlocked, points (gamerscore), grades: { platinum, gold, silver, bronze } - all unlocked in the range; '
+    returns: '{ range: { from, to, label, group }, unlocked, points (gamerscore), grades: { platinum, gold, silver, bronze } - all unlocked in the range (all time: also those with no date, counted in undated); undated; '
       + 'series: [{ key, unlocked, points }] per group; rarest: [achievement + { game_id, title, cover_url }] unlocked in the range, rarest first; '
       + 'completed: [{ entry_id, game_id, title, cover_url, platform, total, unlocked, platinum, completed_at }] completed in the range, newest first; completed_count; '
       + 'totals (all time): { unlocked, total, percent, points, points_total, grades, entries (titles with achievements), completed }; '
