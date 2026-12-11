@@ -1234,6 +1234,9 @@ kbd svg { width: 11px; height: 11px; }
 .wr-head h1 { font-size: 2.125rem; line-height: 1.1; }
 .wr-head p { margin: 6px 0 0; color: var(--muted); }
 .wr-head p b { color: var(--text); }
+.wr-head p.wr-story { color: var(--text); max-width: 62ch; line-height: 1.45; }
+.wr-head p.wr-story a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.brief-ago { margin-top: 4px; }
 .wr-ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
 .wr-years { gap: 2px; }
 .wr-y { min-width: 48px; text-align: center; font-size: 1.0625rem; font-weight: 800; font-variant-numeric: tabular-nums; }

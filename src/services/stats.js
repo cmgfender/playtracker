@@ -392,6 +392,55 @@ export function lifetime(db) {
   });
 }
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/**
+ * Year in review's opening, a few sentences from the year's months: what it opened with, a month one
+ * game ruled, what took its last months, and the new games and finishes. "2026 opened with The Witcher 3
+ * and Stardew Valley. Forza Horizon 5 ruled March, and Baldur's Gate 3 took the autumn. 6 new games, 3
+ * finished." Parts as a finding's: text, { g, t } a game, { b } a figure. Null for a year too thin to tell.
+ */
+function yearStory(db, y, { est, newGames, finished }) {
+  const rows = db.prepare(`SELECT substr(p.day, 6, 2) mo, p.game_id, g.title, SUM(p.minutes) m FROM play_days p JOIN games g ON g.id = p.game_id
+    WHERE p.excluded = 0 AND p.estimated ${est} AND p.day BETWEEN ? AND ? GROUP BY mo, p.game_id`).all(`${y}-01-01`, `${y}-12-31`);
+  const months = new Map(); // month index -> { total, games: [{ id, title, m }] most first }
+  for (const r of rows) {
+    const i = Number(r.mo) - 1;
+    if (!months.has(i)) months.set(i, { total: 0, games: [] });
+    const x = months.get(i); x.total += r.m; x.games.push({ id: r.game_id, title: r.title, m: r.m });
+  }
+  for (const x of months.values()) x.games.sort((a, b) => b.m - a.m || a.id - b.id);
+  const played = [...months.keys()].filter((i) => months.get(i).total >= 60).sort((a, b) => a - b);
+  if (played.length < 3) return null;
+  const G = (g) => ({ g: g.id, t: g.title });
+  const named = new Set();
+  const parts = [];
+  // the opening: the first month with play, its game (and a second one that held a good share)
+  const first = months.get(played[0]);
+  const [o1, o2] = first.games;
+  named.add(o1.id);
+  parts.push(`${y} opened with `, G(o1));
+  if (o2 && o2.m >= first.total * 0.3) { parts.push(' and ', G(o2)); named.add(o2.id); }
+  parts.push(played[0] > 0 ? ` in ${MONTH_NAMES[played[0]]}.` : '.');
+  // a month one game ruled (more than half of it), not the opening's game, the most commanding one
+  const ruled = played.slice(1, -3).map((i) => ({ i, g: months.get(i).games[0], share: months.get(i).games[0].m / months.get(i).total }))
+    .filter((x) => x.share >= 0.5 && !named.has(x.g.id)).sort((a, b) => b.share - a.share || a.i - b.i)[0];
+  // the close: the game of the last three months with play
+  const last = played.slice(-3);
+  const close = new Map();
+  for (const i of last) for (const g of months.get(i).games) close.set(g.id, { ...g, m: (close.get(g.id)?.m || 0) + g.m });
+  const c = [...close.values()].sort((a, b) => b.m - a.m || a.id - b.id)[0];
+  const season = (ms) => { const k = ms.join(','); return { '2,3,4': 'the spring', '5,6,7': 'the summer', '8,9,10': 'the autumn', '9,10,11': 'the end of the year' }[k] || `${MONTH_NAMES[ms[0]]} to ${MONTH_NAMES[ms.at(-1)]}`; };
+  const closing = c && !named.has(c.id) && (ruled ? c.id !== ruled.g.id : true);
+  if (ruled) { parts.push(' ', G(ruled.g), ` ruled ${MONTH_NAMES[ruled.i]}`); named.add(ruled.g.id); }
+  // (a year still going has no end yet: its last months are "lately")
+  const now = new Date();
+  const going = y === now.getFullYear() && last.at(-1) === now.getMonth();
+  if (closing) parts.push(ruled ? ', and ' : ' ', G(c), going ? ' has had these last months.' : ` took ${season(last)}.`);
+  else if (ruled) parts.push('.');
+  if (newGames || finished) parts.push(' ', { b: `${newGames} new game${newGames === 1 ? '' : 's'}` }, finished ? [', ', { b: `${finished} finished` }, '.'] : '.');
+  return { parts: parts.flat() };
+}
+
 export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include' } = {}) {
   const y = Number(year);
   return memo(db, `year:${y}:${weekStartsOn}:${estimates}`, () => {
@@ -446,6 +495,7 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       finished_list: done.slice(0, 50),
       // finished games with no date at all: not counted in any year until you give one
       finished_undated: undatedFinished(db),
+      story: yearStory(db, y, { est, newGames: firstPlays.length, finished: finishedList.length }),
     };
   });
 }

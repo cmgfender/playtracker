@@ -37,7 +37,8 @@ export async function wrapped(view, year, stale) {
   const head = `<div class="wr-head">
       <span class="brand-mark wr-mark">${MARK}</span>
       <div class="grow"><h1>${y} in review</h1>
-        <p>${w.total_minutes ? `The trail you left in ${y}: <b>${fmtHours(w.total_minutes)}h</b>${parts.length > 1 ? ` · ${parts.join(' + ')}` : parts.length ? ` · ${parts[0]}` : ''}.` : `Nothing recorded for ${y} yet.`}</p></div>
+        <p>${w.total_minutes ? `The trail you left in ${y}: <b>${fmtHours(w.total_minutes)}h</b>${parts.length > 1 ? ` · ${parts.join(' + ')}` : parts.length ? ` · ${parts[0]}` : ''}.` : `Nothing recorded for ${y} yet.`}</p>
+        ${w.story?.parts ? `<p class="wr-story">${storyText(w.story.parts)}</p>` : ''}</div>
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Year">${step(prev, 'prev')}<span class="wr-y" aria-current="page">${y}</span>${step(next, 'next')}</nav>
         ${w.total_minutes ? shareButton('.wrapped', `My ${y} in games`, `${fmtHours(w.total_minutes)} hours${top ? `, most of all ${top.title}` : ''}. My ${y} in games, tracked with Vestigo.`) : ''}
@@ -83,6 +84,8 @@ export async function wrapped(view, year, stale) {
 }
 
 /** The games you beat or completed (100%) that year, by the dates you gave them; and how many finished games have none. */
+/** The year's opening sentences (GET /stats/year/:y story): figures bold, games linked. */
+const storyText = (parts) => parts.map((p) => (typeof p === 'string' ? esc(p) : p.g ? `<a href="/game/${p.g}" data-link>${esc(p.t)}</a>` : `<b>${esc(p.b)}</b>`)).join('');
 function finishedCard(w, y) {
   const list = w.finished_list || [];
   const undated = w.finished_undated || 0;

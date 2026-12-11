@@ -116,3 +116,43 @@ test('milestones coming up say around when, at the last 30 days\' pace; never fo
     assert.ok(!oldG || !oldG.eta, 'no recent play: no date');
   } finally { w.a.close(); }
 });
+
+test('Year in review opens with a story: the first month, a month one game ruled, the last months, new and finished', async () => {
+  const { yearInReview } = await import('../src/services/stats.js');
+  const w = world();
+  try {
+    const y = new Date().getFullYear() - 1;
+    const day = (m, d) => new Date(y, m, d, 20).getTime();
+    const witcher = w.game('The Witcher 3');
+    const forza = w.game('Forza Horizon 5', { status: 'completed' });
+    const bg3 = w.game('Baldur\'s Gate 3');
+    w.play(witcher, day(0, 10), 600); w.play(witcher, day(1, 10), 300);
+    w.play(forza, day(2, 10), 900); w.play(witcher, day(2, 12), 100);
+    w.play(witcher, day(5, 10), 200);
+    for (const m of [8, 9, 10]) w.play(bg3, day(m, 10), 800);
+    w.done();
+    w.d.prepare("UPDATE games SET completed_on = ? WHERE title = 'Forza Horizon 5'").run(`${y}-03-20`);
+    const r = yearInReview(w.d, y);
+    const t = r.story.parts.map((p) => (typeof p === 'string' ? p : p.t ?? p.b)).join('');
+    assert.equal(t, `${y} opened with The Witcher 3. Forza Horizon 5 ruled March, and Baldur's Gate 3 took the autumn. 3 new games, 1 finished.`);
+    assert.ok(r.story.parts.some((p) => p.g === 3 && p.t === 'Baldur\'s Gate 3'), 'games are linked');
+    // a year with too little in it tells no story
+    assert.equal(yearInReview(w.d, y - 1).story, null);
+  } finally { w.a.close(); }
+});
+
+test('this week last year, on Today: the game that held it, "about" when the record is estimated', async () => {
+  const { brief } = await import('../src/services/brief.js');
+  const w = world();
+  try {
+    const e = w.game('Stardew Valley');
+    const now = w.game('Hades');
+    w.play(now, at(1, 20), 60);
+    const ago = new Date(); ago.setFullYear(ago.getFullYear() - 1); ago.setDate(ago.getDate() - 2); ago.setHours(20, 0, 0, 0);
+    w.play(e, ago.getTime(), 300);
+    w.done();
+    const b = brief(w.d);
+    assert.equal(b.last_year.parts.map((p) => (typeof p === 'string' ? p : p.t ?? p.b)).join(''), 'This week last year you were deep in Stardew Valley (5 hours).');
+    assert.equal(b.last_year.estimated, false);
+  } finally { w.a.close(); }
+});

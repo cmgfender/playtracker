@@ -472,7 +472,9 @@ function briefHead(b, greeting, d, wk) {
   const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
   const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
   if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${fmtMin(wk.total_minutes)} this week</h1><p>${weekLine(d)}</p>`;
-  return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(b.parts)}</h1><p>${sub}</p>`;
+  // (and this week a year ago, when there was one to remember)
+  const ago = b.last_year?.parts ? `<p class="brief-ago small muted">${briefText(b.last_year.parts)}</p>` : '';
+  return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(b.parts)}</h1><p>${sub}</p>${ago}`;
 }
 /** A tracking problem as a quick fix, in plain words: [what, what to do]. */
 function healthFix(h, accounts) {
