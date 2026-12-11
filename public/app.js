@@ -304,9 +304,10 @@ const TAGLINE = 'Every session leaves a trace.';
 
 /** Tile + wordmark. `sub` adds the "Game tracker" line (sidebar); `stacked` is the centred login / first-run lockup. */
 export function brand({ sub = false, stacked = false, link = true, cls = '' } = {}) {
-  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? '<small>Game tracker</small>' : ''}</span>`;
+  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? ' <small>Game tracker</small>' : ''}</span>`;
   const c = `brand${stacked ? ' brand-stack' : ''}${cls ? ` ${cls}` : ''}`;
-  return link ? `<a class="${c}" href="/" data-link aria-label="${APP} home">${inner}</a>` : `<div class="${c}">${inner}</div>`;
+  // (its name starts with the words it shows, "Vestigo Game tracker": what you see is what you say to voice control)
+  return link ? `<a class="${c}" href="/" data-link aria-label="${APP}${sub ? ' Game tracker' : ''}, home">${inner}</a>` : `<div class="${c}">${inner}</div>`;
 }
 export const tagline = () => `<p class="tagline">${TAGLINE}</p>`;
 
@@ -611,8 +612,9 @@ export function linkLabels(root) {
   }
 }
 
-// chips are toggle buttons (aria-pressed), segments radio groups (aria-checked); the state follows `.on`
-const TOGGLE = '.chip:not([data-quick]), .seg > button';
+// chips are toggle buttons (aria-pressed), segments radio groups (aria-checked); the state follows `.on`.
+// A chip that is a link (the sections bar) is no toggle: aria-current says which page it is
+const TOGGLE = '.chip:not([data-quick]):not(a), .seg > button';
 const syncToggle = (b) => b.setAttribute(b.matches('.chip') ? 'aria-pressed' : 'aria-checked', String(b.classList.contains('on')));
 function toggleStates(root) {
   for (const s of root.querySelectorAll('.seg')) s.setAttribute('role', 'radiogroup');
@@ -1127,7 +1129,19 @@ function afterRender(view) {
   scrollHints(view);
   a11y(view);
   paintSync(view);
+  requestAnimationFrame(() => scrollFocus(view));
 }
+// a box that scrolls sideways (code on the API page, a wide table) can take keyboard focus while it is
+// wider than the screen, so the arrow keys scroll it; one that fits is no extra Tab stop
+function scrollFocus(root) {
+  for (const el of root.querySelectorAll('pre.code, .scroll-x')) {
+    const over = el.scrollWidth > el.clientWidth + 1;
+    if (over && !el.hasAttribute('tabindex')) { el.tabIndex = 0; el.dataset.scrollFocus = ''; }
+    else if (!over && 'scrollFocus' in el.dataset) { el.removeAttribute('tabindex'); delete el.dataset.scrollFocus; }
+  }
+}
+let scrollFocusT = null;
+addEventListener('resize', () => { clearTimeout(scrollFocusT); scrollFocusT = setTimeout(() => { const v = $('#view'); if (v) scrollFocus(v); }, 200); });
 
 /** Where focus is in the page, as a selector that finds the same control in a re-rendered page. */
 function focusKey(el) {

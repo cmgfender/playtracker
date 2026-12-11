@@ -277,6 +277,98 @@ describe('release audit, web: the demo library', UI, () => {
       clean(h);
     } finally { await h.close(); }
   });
+
+  /** Links a screen reader would announce as just "link": shown, not hidden from assistive tech, with no text or label. */
+  const nameless = (page) => page.evaluate(() => {
+    // the text a screen reader gets: text nodes not hidden by display or visibility (rows drawn later still count)
+    const shown = (el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let t = ''; let n; while ((n = w.nextNode())) if (n.parentElement.checkVisibility({ visibilityProperty: true })) t += n.data; return t.trim(); };
+    return [...document.querySelectorAll('#view a[href]')].filter((a) => a.checkVisibility() && !a.closest('[aria-hidden="true"]')
+      && !shown(a) && !a.getAttribute('aria-label')?.trim() && !a.querySelector('img[alt]:not([alt=""])')).map((a) => a.outerHTML.slice(0, 80));
+  });
+  /** Text against what is behind it, both as painted (layers of see-through backgrounds blended): WCAG's ratio. */
+  const contrastOf = (page, sel) => page.evaluate((s) => {
+    const el = document.querySelector(s);
+    if (!el) return null;
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    const layers = []; for (let e = el; e; e = e.parentElement) layers.unshift(getComputedStyle(e).backgroundColor);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 1, 1);
+    for (const b of layers) { g.fillStyle = b; g.fillRect(0, 0, 1, 1); }
+    const bg = [...g.getImageData(0, 0, 1, 1).data];
+    g.fillStyle = getComputedStyle(el).color; g.fillRect(0, 0, 1, 1);
+    const fg = [...g.getImageData(0, 0, 1, 1).data];
+    const L = (px) => { const [r, gg, b] = px.slice(0, 3).map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * gg + 0.0722 * b; };
+    const [hi, lo] = [L(fg), L(bg)].sort((a, b) => b - a);
+    return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+  }, sel);
+
+  test('WEB-11, WEB-16: every link has a name (cover links beside the title are hidden from screen readers), section links say aria-current, not aria-pressed', async () => {
+    for (const [path, vp] of [['/sessions', DESKTOP], ['/', PHONE], ['/duplicates', DESKTOP]]) {
+      const h = await visit(S, path, { viewport: vp });
+      try {
+        assert.deepEqual(await nameless(h.page), [], `${path}: links with no name`);
+        // a link that is only a cover, beside the title's own link: no extra Tab stop
+        assert.deepEqual(await h.page.evaluate(() => [...document.querySelectorAll('#view a[href^="/game/"] > .cover:only-child')].map((c) => c.parentElement)
+          .filter((a) => a.getAttribute('tabindex') !== '-1').map((a) => a.outerHTML.slice(0, 80))), [], `${path}: cover-only links`);
+      } finally { await h.close(); }
+    }
+    const h = await visit(S, '/stats', { viewport: PHONE });
+    try {
+      assert.equal(await h.page.locator('a[aria-pressed]').count(), 0, 'no aria-pressed on a link');
+      assert.equal(await h.page.locator('.subnav a.chip[aria-current="page"]').count(), 1);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-16: names start with the words shown (brand, session links); sideways-scrolling code takes focus; counts on the accent chip and hints on a tinted status row reach 4.5:1', async () => {
+    let h = await visit(S, '/', { viewport: DESKTOP, colorScheme: 'light' });
+    try {
+      const brand = h.page.locator('.side a.brand');
+      const label = (await brand.getAttribute('aria-label')).toLowerCase().replace(/[^a-z ]/g, '');
+      const shown = (await brand.innerText()).toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+      assert.ok(label.includes(shown), `"${label}" includes "${shown}"`);
+    } finally { await h.close(); }
+    h = await visit(S, '/api', { viewport: PHONE });
+    try {
+      const over = await h.page.evaluate(() => [...document.querySelectorAll('#view pre.code')].filter((p) => p.scrollWidth > p.clientWidth + 1).map((p) => p.tabIndex));
+      assert.ok(over.length > 0, 'some code is wider than a phone');
+      assert.deepEqual(over.filter((t) => t !== 0), [], 'each one can take focus');
+    } finally { await h.close(); }
+    h = await visit(S, '/milestones', { viewport: PHONE, colorScheme: 'light' });
+    try {
+      const dim = await contrastOf(h.page, '#view .chip.on .dim');
+      assert.ok(dim >= 4.5, `the count on the accent chip: ${dim}`);
+    } finally { await h.close(); }
+    h = await visit(S, '/game/4', { viewport: PHONE, colorScheme: 'light' });
+    try {
+      const sel = '#view .sd-row.warn .muted';
+      if (await h.page.locator(sel).count()) {
+        const m = await contrastOf(h.page, sel);
+        assert.ok(m >= 4.5, `a hint on a tinted status row: ${m}`);
+      }
+      const sess = h.page.locator('#view .ach-gh-link').first();
+      if (await sess.count()) assert.ok((await sess.getAttribute('aria-label')).startsWith((await sess.innerText()).trim()), 'the session link\'s name starts with its words');
+    } finally { await h.close(); }
+  });
+
+  test('WEB-12: in the iPhone app a link inside a sentence is bolder than the words around it (its tint alone is under 3:1)', async () => {
+    const app = () => { window.vestigoApp = { mode: 'server', haptic() {}, nav() {}, share() {}, openSettings() {} }; };
+    for (const path of ['/insights', '/milestones', '/accounts']) {
+      const h = await visit(S, path, { viewport: PHONE, init: app });
+      try {
+        await h.page.evaluate(async () => { for (let i = 0; i < 6; i++) { window.scrollBy(0, 1500); await new Promise((r) => setTimeout(r, 150)); } });
+        await h.settle();
+        const same = await h.page.evaluate(() => [...document.querySelectorAll('#view a.link, #view .brief a')].filter((a) => {
+          if (!a.getClientRects().length || getComputedStyle(a).display !== 'inline') return false;
+          let p = a.parentElement; while (p && getComputedStyle(p).display === 'inline') p = p.parentElement;
+          if (!p || p.textContent.trim() === a.textContent.trim()) return false; // the whole line is the link
+          const d = getComputedStyle(a).textDecorationLine;
+          return d === 'none' && getComputedStyle(a).fontWeight === getComputedStyle(p).fontWeight;
+        }).map((a) => a.outerHTML.slice(0, 80)));
+        assert.deepEqual(same, [], `${path}: links that only their tint sets apart`);
+      } finally { await h.close(); }
+    }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {
