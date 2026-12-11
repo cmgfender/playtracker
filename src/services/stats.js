@@ -244,7 +244,10 @@ export function computeStats(db, opts = {}) {
     }
     const span = Math.max(1, (to - from) / DAY);
     const g = groupFor(span, group);
-    const range_ = { fromDay: dayKey(from), toDay: dayKey(to), gameId, platform, estimates };
+    // all time has no end: after the clock steps back (daylight saving ends, a corrected clock), play
+    // logged in the hour lived twice can lie after "now", and it is still part of all time
+    const open = range === 'all' && !opts.now;
+    const range_ = { fromDay: dayKey(from), toDay: open ? undefined : dayKey(to), gameId, platform, estimates };
     const f = filter('p', range_);
 
     const series = new Map(emptySeries(from, to, g, weekStartsOn).map((k) => [k, 0]));
@@ -301,7 +304,7 @@ export function computeStats(db, opts = {}) {
 
     // longest session: walk sessions by minutes (index) for long ranges, by time for short ones
     const lwhere = ["s.kind = 'play'", 'e.excluded = 0', 's.sort_time >= ?', 's.sort_time <= ?'];
-    const largs = [from, to]; // `to` already ends the period (or is now)
+    const largs = [from, open ? Number.MAX_SAFE_INTEGER : to]; // `to` already ends the period (or is now; all time: no end)
     if (gameId) { lwhere.push('s.entry_id IN (SELECT id FROM entries WHERE game_id = ?)'); largs.push(gameId); }
     if (platform) { lwhere.push('e.platform = ?'); largs.push(platform); }
     const idx = gameId ? '' : span > 120 ? 'INDEXED BY sessions_kind_minutes' : 'INDEXED BY sessions_kind_time';
