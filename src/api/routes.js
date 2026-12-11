@@ -11,16 +11,16 @@ import { validateSettings } from '../services/settings.js';
 import { describeSchedule, nextRun } from '../services/schedule.js';
 import { computeStats, heatmap, lifetime, yearInReview, memo, comparePeriod, periodHighlights } from '../services/stats.js';
 import { findDuplicates } from '../services/duplicates.js';
-import { importRows, exportChunks, parseCsv } from '../services/importer.js';
+import { importRows, exportChunks, readImportCsv } from '../services/importer.js';
 import { manualEntry, mergeGames, pruneEmptyGames, splitEntry, findOrCreateGame, cleanTitle } from '../services/library.js';
 import { normalizeTitle } from '../services/titles.js';
-import { reinferMany, reinferPending, relearnStyle, styleOf, INFER_VERSION } from '../services/inference.js';
+import { reinferMany, reinferPending, reinferPendingAsync, relearnStyle, styleOf, INFER_VERSION } from '../services/inference.js';
 import { historyContext, periodStart } from '../services/histcontext.js';
 import { flushRollups } from '../services/rollup.js';
 import { reconcileAssumed, assumedSummary } from '../services/assumed.js';
 import { applyLicenses } from '../services/licenses.js';
 import { readZip, isZip } from '../services/zip.js';
-import { gameTrackTables, importGameTrack } from '../services/gametrack.js';
+import { gameTrackTables, gameTrackFile, importGameTrack } from '../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../services/yamtrack.js';
 import { importTrueAchievements, isTrueAchievements } from '../services/trueachievements.js';
 import { modelFor } from '../services/model.js';
@@ -760,8 +760,27 @@ export function registerRoutes(r, app) {
     const note = textField(c.body, 'note', MAX_NOTE);
     if (total > MAX_PLAYTIME_MIN) throw new HttpError(400, `playtime_minutes cannot be more than ${MAX_PLAYTIME_MIN} (a hundred years)`);
     if (e.account_id) {
-      const res = await sync.report(e.account_id, [{ extId: e.ext_id, title: e.title, playtimeMin: total, lastPlayedAt: toTime(c.body.last_played_at) }]);
-      return res;
+      const acc = db.prepare('SELECT platform FROM accounts WHERE id = ?').get(e.account_id);
+      const report = () => sync.report(e.account_id, [{ extId: e.ext_id, title: e.title, playtimeMin: total, lastPlayedAt: toTime(c.body.last_played_at) }]);
+      if (providers[acc?.platform]?.push) return report();
+      // a platform Vestigo reads itself (Steam, Xbox, PlayStation, Nintendo): the total set here is
+      // a fix, undone from Recent fixes, and stands only until the platform reads it - a lower
+      // reading takes it back (sync.js, api_push), so the real play after it is never swallowed
+      const label = `Set ${e.title}'s total to ${+(total / 60).toFixed(1)} h through the API`;
+      if (dry(c)) return { dry_run: true, kind: 'api_total', label, delta: Math.max(0, total - e.playtime_min) };
+      const out = await correctionAsync(db, { kind: 'api_total', label, scope: { games: [e.game_id] } }, async () => {
+        const last = db.prepare('SELECT COALESCE(MAX(id), 0) n FROM sessions WHERE entry_id = ?').get(id).n;
+        const res = await report();
+        const now = db.prepare('SELECT playtime_min, hist FROM entries WHERE id = ?').get(id);
+        if (now && now.playtime_min > e.playtime_min) {
+          let prev = null; try { prev = JSON.parse(e.hist || '{}').api_push; } catch { /* unreadable: none */ }
+          const made = db.prepare('SELECT id FROM sessions WHERE entry_id = ? AND id > ?').all(id, last).map((s) => s.id);
+          const ap = { total: now.playtime_min, before: prev ? prev.before : e.playtime_min, at: Date.now(), sessions: [...(prev?.sessions || []), ...made] };
+          db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.api_push', json(?)) WHERE id = ?").run(JSON.stringify(ap), id);
+        }
+        return res;
+      });
+      return { ...out.result, change: out.change };
     }
     // local entry: record the delta directly
     const now = Date.now();
@@ -781,7 +800,7 @@ export function registerRoutes(r, app) {
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
-  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session', body: '{ playtime_minutes, last_played_at? }' });
+  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session. For an entry of an account Vestigo syncs itself (Steam, Xbox, PlayStation, Nintendo) it is a fix (undone from Recent fixes) that stands until the platform reports: a lower reading takes it back, so play the platform reports after it is counted', body: '{ playtime_minutes, last_played_at? }', query: FIX_Q, returns: `the sync report.${FIX_RET}` });
 
   // ---------- sessions ----------
   r.get('/api/v1/sessions', (c) => {
@@ -1642,16 +1661,16 @@ export function registerRoutes(r, app) {
 
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
-    let rows;
-    if (c.rawType === 'csv') rows = parseCsv(c.rawBody);
+    let rows; let warnings = [];
+    if (c.rawType === 'csv') ({ rows, warnings } = readImportCsv(c.rawBody));
     else if (Array.isArray(c.body)) rows = c.body;
     else if (Array.isArray(c.body.games)) rows = c.body.games;
-    else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
+    else if (typeof c.body.csv === 'string') ({ rows, warnings } = readImportCsv(c.body.csv));
     else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
     // like every import: a copy of the library first, the way back from a file that was wrong
     const backup = rows.length ? await copyBeforeImport(c) : null;
     const out = preview(c, () => {
-      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export', warnings });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
@@ -1661,7 +1680,7 @@ export function registerRoutes(r, app) {
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
     if (!isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
-    const tables = gameTrackTables(readZip(buf));
+    const tables = gameTrackTables(readZip(buf, { only: gameTrackFile }));
     const backup = await copyBeforeImport(c);
     const out = preview(c, () => importGameTrack(db, tables, { settings: settings.all() }));
     // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check
@@ -2101,12 +2120,20 @@ export function registerRoutes(r, app) {
       + 'conflicts: [{ kind: unlocks_before|unlocks_after|first_played_before|last_played_after|before_release, at, n?, text }] (of the window given, else of your dates) }',
   });
 
-  r.post('/api/v1/history/reinfer', () => {
-    db.prepare('UPDATE entries SET inferred_v = 0 WHERE baseline_min > 0').run();
-    flushRollups(db);
-    const n = reinferPending(db, { log: app.log?.scoped?.('inference'), settings: settings.all() });
-    flushRollups(db);
-    return { ok: true, entries: n };
+  // (a slice at a time: the server keeps answering while a big library is re-dated; a second press while
+  // one runs waits for it)
+  let reinferring = null;
+  r.post('/api/v1/history/reinfer', async () => {
+    if (!reinferring) {
+      reinferring = (async () => {
+        db.prepare('UPDATE entries SET inferred_v = 0 WHERE baseline_min > 0').run();
+        flushRollups(db);
+        const n = await reinferPendingAsync(db, { log: app.log?.scoped?.('inference'), settings: settings.all() });
+        flushRollups(db);
+        return n;
+      })().finally(() => { reinferring = null; });
+    }
+    return { ok: true, entries: await reinferring };
   }, { summary: 'Re-date all pre-tracking history with the current algorithm' });
 
   // Games whose pre-tracking history is least certain first (low-confidence + undated minutes),

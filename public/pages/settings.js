@@ -538,6 +538,12 @@ export async function settings(view, stale) {
   layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Today page'), 400); });
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
+  // what the file says that was not taken as written (hours no one could play, a rating past 10, ...)
+  const checkThese = (...rs) => {
+    const ws = rs.flatMap((r) => r?.warnings || []);
+    const more = rs.reduce((a, r) => a + (r?.warnings_more || 0), 0);
+    return ws.length ? `<div class="small" style="margin-top:6px"><b>Check these</b><ul class="small" style="margin:4px 0 0;padding-left:18px">${ws.map((w) => `<li>${esc(w)}</li>`).join('')}${more ? `<li class="muted">and ${more} more</li>` : ''}</ul></div>` : '';
+  };
   const fileSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(r.merged_synced, `${r.merged_synced} game${r.merged_synced === 1 ? '' : 's'} your synced accounts already track: their totals stay${r.synced_updated ? `, the file adds dates and details${r.sessions_restored ? ` and ${r.sessions_restored} exact past sessions (replacing estimates)` : ''}` : ''}`)}
       ${li(r.entries_created, `${r.entries_created} new game${r.entries_created === 1 ? '' : 's'} / entries`)}
@@ -547,7 +553,7 @@ export async function settings(view, stale) {
       ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} a status, rating or notes ${r.details_filled === 1 ? 'it' : 'they'} did not have (yours are never replaced)`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
       ${r.unchanged && !r.entries_created && !r.entries_updated && !r.synced_updated ? '<li>Nothing new — everything in this file is already here.</li>' : ''}
-    </ul>`;
+    </ul>${checkThese(r)}`;
   const gameTrackSummary = (r) => {
     const i = r.import || {};
     const added = r.hours_added || [];
@@ -564,7 +570,7 @@ export async function settings(view, stale) {
       ${li(r.matches, `${r.matches} game${r.matches === 1 ? '' : 's'} matched to the IGDB entry GameTrack has ${r.matches === 1 ? 'for it' : 'for them'} (details arrive with the next IGDB lookup)`)}
       ${li(r.wishlist_added, `${r.wishlist_added} wish-listed games added`)}
       ${li(r.skipped_no_playtime, `<span class="muted">${r.skipped_no_playtime} games you own in GameTrack but never played, and that are not here, left out</span>`)}
-    </ul>${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below), and importing the same file again changes nothing.</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)} (Backups, below).</div>` : ''}`;
+    </ul>${checkThese(i)}${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below), and importing the same file again changes nothing.</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)} (Backups, below).</div>` : ''}`;
   };
   const previewThenApply = async ({ label, send, summary }) => {
     const out = $('#imp-r');
@@ -594,7 +600,7 @@ export async function settings(view, stale) {
       ${li(r.skipped, `<span class="muted">${plural(r.skipped, 'game')} you own but never played left out</span>`)}
       ${li(r.skipped_apps, `<span class="muted">${plural(r.skipped_apps, 'app')} (Netflix and the like) left out</span>`)}
       ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'Xbox One / Series game')} not found under ${r.left_out === 1 ? 'its' : 'their'} TrueAchievements name left out, so no hours are counted twice: your Xbox account lists ${r.left_out === 1 ? 'it' : 'them'} under another name</span>`)}
-    </ul>${r.raised_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Hours added</summary><p class="small" style="margin:6px 0 0">${r.raised_titles.map((x) => `${esc(x.title)} ${Math.round(x.from / 60)} h to ${Math.round(x.to / 60)} h`).join(', ')}</p></details>` : ''}${r.left_out_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Left out</summary><p class="small" style="margin:6px 0 0">${r.left_out_titles.map(esc).join(', ')}</p></details>` : ''}${r.created_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Games added</summary><p class="small" style="margin:6px 0 0">${r.created_titles.map(esc).join(', ')}</p></details>` : ''}
+    </ul>${checkThese(r, r.import)}${r.raised_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Hours added</summary><p class="small" style="margin:6px 0 0">${r.raised_titles.map((x) => `${esc(x.title)} ${Math.round(x.from / 60)} h to ${Math.round(x.to / 60)} h`).join(', ')}</p></details>` : ''}${r.left_out_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Left out</summary><p class="small" style="margin:6px 0 0">${r.left_out_titles.map(esc).join(', ')}</p></details>` : ''}${r.created_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Games added</summary><p class="small" style="margin:6px 0 0">${r.created_titles.map(esc).join(', ')}</p></details>` : ''}
     ${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below), and importing the same collection again changes nothing.</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)}.</div>` : ''}`;
   const doImport = (text, name = '') => {
     let body; let headers = {};
