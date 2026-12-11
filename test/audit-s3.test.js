@@ -70,3 +70,15 @@ test('ENGINE-7: a row with more than a hundred years is left out, with a warning
     assert.match(JSON.stringify(body), /hundred years/);
   } finally { s.stop(); }
 });
+
+test('ENGINE-8: a total typed through the API on a Steam copy is refused (409), so real play is never swallowed', async () => {
+  const s = await start();
+  try {
+    const acc = Number(s.db.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('steam', 'Steam', '{}', 0, 0)").run().lastInsertRowid);
+    const g = Number(s.db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Hades', 'hades', 0, 0)").run().lastInsertRowid);
+    const e = Number(s.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, 'steam', '1145360', 'Hades', 600, 0)").run(acc, g).lastInsertRowid);
+    const r = await fetch(`${s.api}/entries/${e}/playtime`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ playtime_minutes: 900 }) });
+    assert.equal(r.status, 409);
+    assert.equal(s.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(e).m, 600);
+  } finally { s.stop(); }
+});

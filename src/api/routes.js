@@ -760,6 +760,13 @@ export function registerRoutes(r, app) {
     const note = textField(c.body, 'note', MAX_NOTE);
     if (total > MAX_PLAYTIME_MIN) throw new HttpError(400, `playtime_minutes cannot be more than ${MAX_PLAYTIME_MIN} (a hundred years)`);
     if (e.account_id) {
+      // ENGINE-8: a Steam/Xbox/PlayStation/Nintendo copy's total is what the platform says. A total
+      // typed here acted as a platform reading (no Undo), and the next real session vanished under it
+      const acct = sync.account(e.account_id);
+      // (a tool that reads the platform itself, and says so with as_platform: true, still reports as before)
+      if (acct && !providers[acct.platform]?.push && c.body.as_platform !== true) {
+        throw new HttpError(409, `${providers[acct.platform]?.label || acct.platform} reports this copy's total, so it can't be set here. Add play by hand to the game (POST /sessions), or fix the hours on the game's page.`);
+      }
       const res = await sync.report(e.account_id, [{ extId: e.ext_id, title: e.title, playtimeMin: total, lastPlayedAt: toTime(c.body.last_played_at) }]);
       return res;
     }
@@ -781,7 +788,7 @@ export function registerRoutes(r, app) {
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
-  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session', body: '{ playtime_minutes, last_played_at? }' });
+  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session. A Steam/Xbox/PlayStation/Nintendo copy is refused (409) unless as_platform: true (a tool reading that platform itself)', body: '{ playtime_minutes, last_played_at?, note?, as_platform? }' });
 
   // ---------- sessions ----------
   r.get('/api/v1/sessions', (c) => {
