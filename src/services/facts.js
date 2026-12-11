@@ -13,7 +13,7 @@
 // Each fact comes from a fixed template with the numbers behind it, and carries a score: the most
 // notable come first. Tracked play only: estimated history has no days of its own.
 
-import { memo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays } from './stats.js';
+import { memo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptMemo } from './stats.js';
 import { recordBasics } from './insights.js';
 import { backlogReality, spanText } from './forecast.js';
 import { fmtMinutes } from '../util.js';
@@ -63,7 +63,7 @@ export function facts(db, { now = Date.now(), weekStartsOn = 1, limit = 6 } = {}
  * shows four and the weekly summary reads six, one after the other on the same page.
  */
 function ranking(db, { now, today, weekStartsOn }) {
-  return memo(db, `facts-ranked:${today}:${weekStartsOn}`, () => {
+  return keptMemo(db, `facts-ranked:${today}:${weekStartsOn}`, () => {
     const out = [];
     // title_at: where the title starts in the text. A client linking the title cannot search for it:
     // a game called "You" or "A" occurs in the sentence before its title does.

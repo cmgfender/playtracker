@@ -13,7 +13,7 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { memo, dayKey, playedGameIds } from './stats.js';
+import { dayKey, playedGameIds, keptMemo } from './stats.js';
 import { franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership } from './legends/members.js';
@@ -49,7 +49,7 @@ const minutesOf = (plays) => plays.reduce((a, p) => a + p.minutes, 0);
  * first ({ total, rank: { maker: [[id, minutes]], ... } }). A legend with no time has no place.
  */
 function standings(db, now) {
-  return memo(db, `legends:standing:${dayKey(now)}`, () => {
+  return keptMemo(db, `legends:standing:${dayKey(now)}`, () => {
     const m = membership(db, { now });
     const rank = {};
     const least = { trend: TREND_MIN_GAMES, genre: GENRE_MIN_GAMES };
@@ -83,7 +83,7 @@ function offConsole(places, total) {
 export function legends(db, settings, { now = Date.now() } = {}) {
   const today = dayKey(now);
   const eras = listEras(settings);
-  return memo(db, `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`, () => {
+  return keptMemo(db, `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`, () => {
     const m = membership(db, { now });
     const card = (kind, id, name, plays, extra = {}) => ({ kind, id, name, ...extra, ...brief(plays) });
     const eraUnlocks = db.prepare(`SELECT COUNT(*) n, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
@@ -124,7 +124,7 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
   if (!LEGEND_KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${LEGEND_KINDS.join(', ')}`);
   const today = dayKey(now);
   const eras = listEras(settings);
-  return memo(db, `legends:one:${kind}:${id}:${today}:${kind === 'era' ? JSON.stringify(eras) : ''}`, () => {
+  return keptMemo(db, `legends:one:${kind}:${id}:${today}:${kind === 'era' ? JSON.stringify(eras) : ''}`, () => {
     const m = membership(db, { now });
     const L = { kind, id: String(id), today, seriesNames: m.seriesNames, window: null };
     let own = {};

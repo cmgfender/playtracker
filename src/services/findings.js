@@ -5,7 +5,7 @@
 // text, { g: game id, t: title }, { d: day, p: day|month|year }, { b: a figure }, { l: href, t: text }.
 // The most telling come first; one that the range cannot support is left out, never guessed.
 
-import { memo, dayKey, resolveRange, parseDay } from './stats.js';
+import { memo, dayKey, resolveRange, parseDay, keptMemo } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
@@ -24,7 +24,7 @@ export const engineFamily = (name) => String(name).replace(/(?:\s+(?:v?\d+(?:\.\
  * `estimates`: 'exclude' leaves history dated by inference out (tracked play only).
  */
 export function findings(db, { range = '365d', platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), limit = 8 } = {}) {
-  return memo(db, `findings:${range}:${platform}:${estimates}:${weekStartsOn}:${limit}:${dayKey(now)}`, () => {
+  return keptMemo(db, `findings:${range}:${platform}:${estimates}:${weekStartsOn}:${limit}:${dayKey(now)}`, () => {
     const r = resolveRange(range, now, weekStartsOn);
     const where = ['p.excluded = 0'];
     const args = [];

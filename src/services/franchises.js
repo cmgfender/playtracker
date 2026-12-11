@@ -21,7 +21,7 @@
 // when you played the 2019 remake; Halo 3 is in your library through The Master Chief Collection.
 
 import { normalizeTitle } from './titles.js';
-import { memo, dayKey } from './stats.js';
+import { dayKey, keptMemo } from './stats.js';
 import { seriesOf } from './series.js';
 import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
@@ -42,7 +42,7 @@ const record = (out, f) => {
 
 /** Every franchise with games of yours: Map id -> record. */
 export function franchiseIndex(db, { now = Date.now() } = {}) {
-  return memo(db, `franchises:${dayKey(now)}`, () => {
+  return keptMemo(db, `franchises:${dayKey(now)}`, () => {
     const games = libraryGames(db, now);
     const byGame = new Map(games.map((g) => [g.id, g]));
     const out = new Map();

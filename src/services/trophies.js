@@ -3,7 +3,7 @@
 // so they match the library, not the tracked-only charts. Achievements are every platform's unlocks:
 // Steam achievements, Xbox achievements and PlayStation trophies alike.
 
-import { memo, dayKey, playedGameIds } from './stats.js';
+import { dayKey, playedGameIds, keptMemo } from './stats.js';
 
 const PLATFORM = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const LOCAL = new Set(['manual', 'import', 'imported', 'custom']);
@@ -16,7 +16,7 @@ const LOCAL = new Set(['manual', 'import', 'imported', 'custom']);
  *   rarest_list: [{ name, description, icon_url, rarity, unlocked_at, grade, game_id, title, platform }] rarest first, one per game, at most 12 }
  */
 export function trophyCase(db, { now = Date.now() } = {}) {
-  return memo(db, `trophy-case:${dayKey(now)}`, () => {
+  return keptMemo(db, `trophy-case:${dayKey(now)}`, () => {
     const per = db.prepare(`SELECT e.game_id, e.platform, SUM(e.playtime_min) m FROM entries e JOIN games g ON g.id = e.game_id
       WHERE e.excluded = 0 GROUP BY e.game_id, e.platform`).all();
     const byGame = new Map(); const byPlat = new Map();

@@ -18,12 +18,14 @@ let readOnly = false;
  * Open (migrating when needed) the library at `dbFile` and start the scheduler. readOnly: a viewer
  * of a copy (Vestigo on Apple TV, showing the iCloud library): no scheduler, no syncs, and every
  * request but a GET or HEAD is refused, so the copy is never changed and never uploaded back.
+ * answersFile: where the slow answers (milestones, legends, the TV showcase) are kept between
+ * launches, for as long as the library holds what they were worked out from (services/answers.js).
  */
-export function start({ dbFile, scheduler = true, platforms = null, readOnly: ro = false } = {}) {
+export function start({ dbFile, scheduler = true, platforms = null, readOnly: ro = false, answersFile = null } = {}) {
   if (instance) return info();
   readOnly = !!ro;
   const log = { info: (m) => console.info(m), warn: (m) => console.warn(m), error: (m, e) => console.error(m, e || '') };
-  instance = createApp({ dbFile, password: '', log, scheduler: readOnly ? false : scheduler, runtime: 'ios', platforms: Array.isArray(platforms) ? platforms.map(String) : null });
+  instance = createApp({ dbFile, password: '', log, scheduler: readOnly ? false : scheduler, runtime: 'ios', platforms: Array.isArray(platforms) ? platforms.map(String) : null, answersFile: answersFile ? String(answersFile) : null });
   return info();
 }
 

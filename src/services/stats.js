@@ -80,16 +80,43 @@ export function dataVersion(db) {
   return `${c.changes.get().v - c.ignored}|${dayKey(Date.now())}`;
 }
 
-export function memo(db, key, fn) {
+/**
+ * `fn()`, worked out once per data version. keep: the answer is also kept between launches
+ * (services/answers.js), for the slow ones a new engine would otherwise work out again on every open.
+ */
+export function memo(db, key, fn, { keep = false } = {}) {
   const c = cacheOf(db);
   const ver = dataVersion(db);
   if (ver !== c.ver) { c.ver = ver; c.map = new Map(); }
   const cache = c.map;
   if (cache.has(key)) return cache.get(key);
+  const kept = keep ? c.answers : null;
+  let state = null;
+  if (kept?.ok) {
+    state = kept.state();
+    const v = kept.get(key, state);
+    if (v !== undefined) { remember(cache, key, v); return v; }
+  }
   const v = fn();
+  remember(cache, key, v);
+  // kept only when the library held still while it was worked out (no write of its own, none by
+  // another program), so the answer belongs to that state and no other
+  if (kept?.ok && state != null && dataVersion(db) === ver && kept.state() === state) kept.put(key, v, state);
+  return v;
+}
+
+/** memo(), the answer also kept between launches: for the slow answers of a whole library. */
+export const keptMemo = (db, key, fn) => memo(db, key, fn, { keep: true });
+
+function remember(cache, key, v) {
   if (cache.size > 300) cache.delete(cache.keys().next().value);
   cache.set(key, v);
-  return v;
+}
+
+/** Keep slow answers between launches in `answers` (an Answers of services/answers.js), or stop (null). */
+export function keepAnswers(db, answers) {
+  const c = cacheOf(db);
+  c.answers = answers || null;
 }
 
 /**
