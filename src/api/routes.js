@@ -19,7 +19,7 @@ import { flushRollups } from '../services/rollup.js';
 import { reconcileAssumed, assumedSummary } from '../services/assumed.js';
 import { applyLicenses } from '../services/licenses.js';
 import { readZip, isZip } from '../services/zip.js';
-import { gameTrackTables, importGameTrack } from '../services/gametrack.js';
+import { gameTrackTables, gameTrackFile, importGameTrack } from '../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../services/yamtrack.js';
 import { importTrueAchievements, isTrueAchievements } from '../services/trueachievements.js';
 import { modelFor } from '../services/model.js';
@@ -1645,7 +1645,7 @@ export function registerRoutes(r, app) {
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
     if (!isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
-    const tables = gameTrackTables(readZip(buf));
+    const tables = gameTrackTables(readZip(buf, { only: gameTrackFile }));
     const backup = await copyBeforeImport(c);
     const out = preview(c, () => importGameTrack(db, tables, { settings: settings.all() }));
     // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check

@@ -3,7 +3,7 @@ import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
-import { toTime } from '../util.js';
+import { toTime, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding } from './platforms.js';
@@ -32,7 +32,12 @@ function delimiterOf(src) {
   return n[';'] > n[','] && n[';'] >= n['\t'] ? ';' : n['\t'] > n[','] ? '\t' : ',';
 }
 
-export function parseCsv(text, { commaOnly = false } = {}) {
+// the most games one import takes (and rows a CSV may have): far beyond any real library, small
+// enough that a file can't take the server's (or the phone's) memory
+export const MAX_IMPORT_ROWS = 50_000;
+const tooMany = (n, what = 'games') => new HttpError(413, `This file has more than ${n.toLocaleString('en-US')} ${what}. Vestigo imports up to ${n.toLocaleString('en-US')} at a time: split the file and import each part.`);
+
+export function parseCsv(text, { commaOnly = false, maxRows = MAX_IMPORT_ROWS, what = 'rows' } = {}) {
   const rows = [];
   let row = []; let cell = ''; let q = false;
   const src = String(text).replace(/^﻿/, '');
@@ -45,11 +50,16 @@ export function parseCsv(text, { commaOnly = false } = {}) {
     else if (c === sep) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && src[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
+      row.push(cell);
+      // (blank lines are never kept: a file of millions of them costs nothing)
+      if (row.some((x) => x.trim())) rows.push(row);
+      if (rows.length > maxRows + 1) throw tooMany(maxRows, what);
+      row = []; cell = '';
     } else cell += c;
   }
   if (cell || row.length) { row.push(cell); rows.push(row); }
   const nonEmpty = rows.filter((r) => r.some((c) => c.trim()));
+  if (nonEmpty.length > maxRows + 1) throw tooMany(maxRows, what);
   if (!nonEmpty.length) return [];
   const head = nonEmpty[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
   return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
@@ -92,6 +102,7 @@ function minutesOf(row) {
  * Rows: { title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY[-MM[-DD]] or a timestamp), sessions?: [{date|started_at, minutes, note}] }
  */
 export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
+  if (rows.length > MAX_IMPORT_ROWS) throw tooMany(MAX_IMPORT_ROWS);
   const res = {
     games: 0, entries_created: 0, entries_updated: 0, merged_synced: 0, sessions: 0, sessions_restored: 0,
     baseline_minutes: 0, tracked_minutes: 0, skipped: 0, details_filled: 0,

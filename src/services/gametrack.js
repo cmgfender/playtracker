@@ -162,12 +162,20 @@ function mergeAchievements(db, work, res, now) {
   res.achievement_entries = entries.size;
 }
 
+// the tables an import reads; any other file in the export is never unpacked
+export const GAMETRACK_TABLES = new Set(['games', 'diary', 'game_lists', 'game_trophies', 'hidden_games', 'lists', 'nintendo_games', 'playstation_games',
+  'playthroughs', 'steam_achievements', 'steam_games', 'xbox_achievements', 'xbox_games']);
+const tableOf = (name) => { const m = /(?:^|\/)([a-z_]+)\.csv$/i.exec(name); return m && GAMETRACK_TABLES.has(m[1].toLowerCase()) ? m[1].toLowerCase() : null; };
+/** The files of an export to unpack (readZip's `only`). */
+export const gameTrackFile = (name) => tableOf(name) != null;
+
 /** Find GameTrack's CSV tables in an unzipped export (any folder depth). */
 export function gameTrackTables(files) {
   const tables = {};
   for (const [name, buf] of files) {
-    const m = /(?:^|\/)([a-z_]+)\.csv$/i.exec(name);
-    if (m) tables[m[1].toLowerCase()] = parseCsv(buf.toString('utf8'), { commaOnly: true });
+    const t = tableOf(name);
+    // (at most 50,000 games, and 250,000 rows of any other table: achievements of a big library fit)
+    if (t) tables[t] = parseCsv(buf.toString('utf8'), { commaOnly: true, ...(t === 'games' ? { what: 'games' } : { maxRows: 250_000, what: `rows in ${t}.csv` }) });
   }
   if (!tables.games) throw new HttpError(400, 'No games.csv found - is this a GameTrack export?');
   return tables;

@@ -2,6 +2,7 @@
 // ENGINE-n refers to /release-audit/results-engine.md; WEB-n to the web area's results.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
 import { clock, startApp, guardNetwork, restoreNetwork } from './suite/helpers/sessions-stats-harness.js';
 
 guardNetwork();
@@ -46,4 +47,50 @@ test('ENGINE-5: a wall clock stepping back does not make the request spacer wait
   // and it still spaces calls
   const t1 = performance.now(); await gap(); await gap();
   assert.ok(performance.now() - t1 >= 40, 'still one call per gap');
+});
+
+// a ZIP of deflated files (as GameTrack writes them)
+function zip(files) {
+  const locals = []; const central = []; let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const raw = Buffer.from(text); const data = zlib.deflateRawSync(raw, { level: 9 }); const n = Buffer.from(name);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8);
+    lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(n.length, 26);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(8, 10);
+    ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(offset, 42);
+    locals.push(lh, n, data); central.push(ch, n); offset += 30 + n.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 8); end.writeUInt16LE(central.length / 2, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+const upload = (h, path, buf, type) => fetch(`${h.base}/api/v1${path}`, { method: 'POST', body: buf, headers: { 'content-type': type } }).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+test('ENGINE-6: a small GameTrack .zip that unpacks to hundreds of MB, or millions of rows, is refused', async () => {
+  const h = await fresh('2025-03-01T12:00:00Z');
+  const head = 'uuid,title,status\n';
+  // 1) one file that inflates to 100 MB
+  const big = zip({ 'games.csv': head + 'x'.repeat(100 * 1024 * 1024) });
+  assert.ok(big.length < 1024 * 1024, `the bomb is small (${big.length} bytes)`);
+  const rss0 = process.memoryUsage().rss;
+  const r1 = await upload(h, '/import/gametrack', big, 'application/zip');
+  assert.equal(r1.status, 413);
+  assert.match(r1.body.error, /unpacks to more than 64 MB/);
+  assert.ok(process.memoryUsage().rss - rss0 < 200e6, 'never inflated');
+  // 2) a games.csv of 60,000 tiny rows (2 MB): too many games, nothing added
+  const rows = zip({ 'games.csv': head + Array.from({ length: 60_000 }, (_, i) => `u${i},G${i},`).join('\n') });
+  const r2 = await upload(h, '/import/gametrack', rows, 'application/zip');
+  assert.equal(r2.status, 413);
+  assert.match(r2.body.error, /more than 50,000 games/);
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 0);
+  // 3) other files in the export are never unpacked, however big
+  const extra = zip({ 'games.csv': `${head}u1,Hades,completed`, 'images/blob.bin': 'y'.repeat(100 * 1024 * 1024) });
+  const r3 = await upload(h, '/import/gametrack?dry_run=true', extra, 'application/zip');
+  assert.equal(r3.status, 200, JSON.stringify(r3.body));
+  // 4) a plain CSV import: the same cap on rows
+  const csv = `title,hours\n${Array.from({ length: 50_001 }, (_, i) => `G${i},1`).join('\n')}`;
+  const r4 = await upload(h, '/import', csv, 'text/csv');
+  assert.equal(r4.status, 413);
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games').get().n, 0);
 });
