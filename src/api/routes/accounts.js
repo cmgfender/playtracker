@@ -1,4 +1,5 @@
 // Platform accounts, syncs and what is being played now.
+import { duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
@@ -12,7 +13,7 @@ import { publicAccount, requireFields, MAX_PLAYTIME_MIN, objectField, boolField,
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
-  const { clamp, preview, arr, db, settings, sync, offered, signIns } = ctx;
+  const { clamp, preview, arr, db, settings, sync, offered, signIns, dry } = ctx;
 
   // ---------- accounts & syncs ----------
   r.get('/api/v1/accounts', () => db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
@@ -117,6 +118,20 @@ export function register(r, app, ctx) {
     sync.refreshNext(a.id);
     return publicAccount(sync.account(a.id), sync);
   }, { summary: 'Update an account (name, credentials, enabled, schedule override)', body: '{ name?, config?, enabled?, schedule?: { schedule_mode, schedule_every, schedule_time, … } | null }' });
+
+  // accounts linked twice (audit WEB-2): the server folds them once at start; this does it again, or previews it
+  r.get('/api/v1/accounts/duplicates', () => ({ groups: duplicateAccounts(db) }), {
+    summary: 'Accounts that are one account linked twice (the same SteamID, or the same sign-in typed twice)',
+    returns: '{ groups: [{ keep, twins: [account ids], platform, name }] }',
+  });
+  r.post('/api/v1/accounts/fold-duplicates', (c) => {
+    const out = foldDuplicateAccounts(db, { dryRun: dry(c) });
+    for (const g of out) for (const id of g.folded || []) sync.forget(id);
+    return { dry_run: dry(c), folds: out };
+  }, {
+    summary: 'Fold accounts linked twice into the oldest: copies only a twin has move to it, a copy both have is kept once. Each fold is in Recent fixes (undoable). dry_run=true measures without changing anything',
+    returns: '{ dry_run, folds: [{ keep, folded, moved, dropped, change } | { dry_run, label, effect }] }',
+  });
 
   r.delete('/api/v1/accounts/:id', (c) => {
     const id = toInt(c.params.id);

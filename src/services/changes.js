@@ -19,6 +19,8 @@ const DATE_SET = new Set(DATE_FIELDS.map((c) => `"${c}" = ?`));
 
 /** The tables a fix can touch: how each is keyed and how its rows are found for a set of games. */
 const TABLES = [
+  // only for a fix that folds accounts (accountmerge.js): first, so an undo puts the account back before its copies
+  { name: 'accounts', pk: ['id'], by: 'accounts', col: 'id' },
   { name: 'games', pk: ['id'], by: 'games', col: 'id' },
   { name: 'entries', pk: ['id'], by: 'entries', col: 'id' },
   { name: 'sessions', pk: ['id'], by: 'entries', col: 'entry_id' },
@@ -35,6 +37,7 @@ const ORDER = TABLES.map((t) => t.name);
 // highest id to the next row made, so a row a fix made (or removed) can be gone and its id now
 // another row's (a game a sync added, a session of another game). An undo never touches that row.
 const IDENTITY = {
+  accounts: ['created_at'],
   games: ['created_at'],
   entries: ['account_id', 'ext_id', 'first_seen_at'],
   sessions: ['source', 'created_at'],
@@ -74,14 +77,14 @@ function resolveScope(db, scope) {
     const g = db.prepare('SELECT e.game_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(Number(id))?.game_id;
     if (g) games.add(g);
   }
-  return { games, keys: new Set((scope.keys || []).map(String)), deep: !!scope.deep };
+  return { games, keys: new Set((scope.keys || []).map(String)), accounts: new Set((scope.accounts || []).map(Number).filter(Boolean)), deep: !!scope.deep };
 }
 
 /** Every row of the scope's tables, by table and key. */
 function capture(db, scope) {
   const gameIds = [...scope.games];
   const entryIds = gameIds.length ? db.prepare(`SELECT id FROM entries WHERE game_id IN (${inList(gameIds.length)})`).all(...gameIds).map((r) => r.id) : [];
-  const ids = { games: gameIds, entries: entryIds, keys: [...scope.keys] };
+  const ids = { games: gameIds, entries: entryIds, keys: [...scope.keys], accounts: [...(scope.accounts || [])] };
   const out = {};
   for (const t of TABLES) {
     if (t.deep && !scope.deep) continue;
@@ -293,9 +296,10 @@ export function undoChange(db, id, { settings = null } = {}) {
   // the rows put back may belong to games the fix removed: they are read (and their hours told) too
   const keys = (data.dismissed_duplicates?.before || []).concat(data.dismissed_duplicates?.after || []).map((r) => r.key);
   const deep = !!(data.achievements || data.snapshots);
+  const accounts = [...(data.accounts?.before || []), ...(data.accounts?.after || [])].map((r) => r.id);
   let kept = 0;
   const label = c.kind === 'undo' ? c.label.replace(/^Undid: /, '') : `Undid: ${c.label}`;
-  const out = correction(db, { kind: 'undo', label, scope: { games: gameIds, keys, deep }, extraGames: () => gameIds }, () => {
+  const out = correction(db, { kind: 'undo', label, scope: { games: gameIds, keys, deep, accounts }, extraGames: () => gameIds }, () => {
     const tables = TABLES.filter((t) => data[t.name]);
     // (fixes kept before dated history was left out of the journal still carry its rows: never put back)
     const maps = new Map(tables.map((t) => [t.name, {

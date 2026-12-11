@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -250,6 +251,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // only took room and held up the engine while they were made. Off unless turned on (IOS-11).
   const settings = new Settings(db, runtime === 'ios' ? { backup_mode: 'off' } : null);
   const sync = new SyncService({ db, settings, log });
+  // accounts linked twice before Connect sent one request at a time (audit WEB-2): folded into one,
+  // once, as a fix in Recent fixes (undoable there)
+  if (!settings.get('accounts_folded')) {
+    try { foldDuplicateAccounts(db, { log: log.scoped('accounts') }); settings.set({ accounts_folded: true }); } catch (e) { log.warn?.(`Folding accounts linked twice failed: ${e.message}`); }
+  }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
