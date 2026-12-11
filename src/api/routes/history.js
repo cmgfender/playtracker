@@ -1,0 +1,405 @@
+// Weekly summary, same play, playthroughs, still playing, which days, and history inference.
+import { tx } from '../../db.js';
+import { providers } from '../../providers/index.js';
+import { memo } from '../../services/stats.js';
+import { findOrCreateGame, cleanTitle } from '../../services/library.js';
+import { normalizeTitle } from '../../services/titles.js';
+import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
+import { historyContext, periodStart } from '../../services/histcontext.js';
+import { flushRollups } from '../../services/rollup.js';
+import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../../services/status.js';
+import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../../services/gaps.js';
+import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, playedOnList, playthroughQuestions, answerPlaythrough } from '../../services/playthroughs.js';
+import { weeklySummary, summaryText } from '../../services/digest.js';
+import { sendSummary } from '../../services/webhook.js';
+import { withFacts } from '../../services/facts.js';
+import { HttpError, toInt, fmtMinutes as fmtMins } from '../../util.js';
+import { STATUSES, timeField, tooLong } from './common.js';
+
+/** Registers this file's routes on r, in the order they have always had. */
+export function register(r, app, ctx) {
+  const { clamp, db, settings, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
+
+  // ---------- weekly summary ----------
+  r.get('/api/v1/summary/week', (c) => {
+    const weeksAgo = c.query.weeks_ago == null || c.query.weeks_ago === '' ? 1 : toInt(c.query.weeks_ago);
+    if (!Number.isInteger(weeksAgo) || weeksAgo < 0 || weeksAgo > 520) throw new HttpError(400, 'weeks_ago must be 0..520');
+    const s = weeklySummary(db, { weeksAgo, weekStartsOn: settings.get('week_starts_on') });
+    // last week's summary carries today's facts, as the one sent does
+    if (weeksAgo !== 1) return { ...s, text: summaryText(s) };
+    const f = withFacts(db, s, summaryText(s), { weekStartsOn: settings.get('week_starts_on') });
+    return { ...f.summary, text: f.text };
+  }, {
+    summary: 'A week in numbers: what the weekly webhook summary sends (tracked play only)',
+    query: { weeks_ago: '0 = this week so far, 1 = last week (default), …' },
+    returns: '{ week: { from, to, start_day, end_day, complete }, minutes, sessions, games_played, days_played, previous_minutes, change_percent, top_games, platforms, new_games, '
+      + 'achievements: { unlocked, points, rarest, platinums }, longest_session, busiest_day, streak_days, text }',
+  });
+  r.post('/api/v1/summary/week/send', async () => {
+    const url = settings.get('webhook_url');
+    if (!url) throw new HttpError(400, 'Set a webhook URL first');
+    const s = weeklySummary(db, { weeksAgo: 1, weekStartsOn: settings.get('week_starts_on') });
+    const f = withFacts(db, s, summaryText(s), { weekStartsOn: settings.get('week_starts_on') });
+    try { await sendSummary(url, f.summary, f.text); } catch (err) { throw new HttpError(502, err.message); }
+    return { ok: true };
+  }, { summary: "Send last week's summary to the webhook now (a test; the scheduled one still goes out)" });
+
+  // ---------- integrations ----------
+  // ---------- history inference ----------
+  const HISTORY_DOC = {
+    summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
+    body: '{ first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
+      + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
+      + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
+  };
+  HISTORY_DOC.query = FIX_Q;
+ HISTORY_DOC.returns = `the game.${FIX_RET}`;
+  // ---------- "Same play?": a file and an account gave different hours for one copy ----------
+  const lastReported = (id) => db.prepare('SELECT playtime_min m FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC, id DESC LIMIT 1').get(id)?.m;
+  r.get('/api/v1/same-play', () => {
+    const rows = db.prepare(`SELECT e.*, a.name account_name, g.title game_title FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
+      WHERE json_extract(e.hist, '$.same_play') IS NOT NULL AND json_extract(e.hist, '$.same_play.answered') IS NULL ORDER BY g.title`).all();
+    return { items: rows.map((e) => {
+      const sp = JSON.parse(e.hist).same_play;
+      return { entry_id: e.id, game_id: e.game_id, title: e.game_title, platform: e.platform, account_name: e.account_name, from: sp.from ?? null,
+        imported_min: sp.imported_min, platform_min: Math.max(sp.platform_min, lastReported(e.id) ?? 0), counted_min: e.playtime_min, at: sp.at ?? null };
+    }).concat(playthroughQuestions(db)) };
+  }, { summary: '"Same play?" questions: copies where a file and the account gave different hours (the most is counted until you answer)', returns: '{ items: [{ entry_id, game_id, title, platform, account_name, from, imported_min, platform_min, counted_min, at }] }' });
+
+  r.post('/api/v1/same-play', (c) => {
+    if (c.body.playthrough_id != null) {
+      // a playthrough you typed and an account that may count the same play
+      const pt = toInt(c.body.playthrough_id); const en = toInt(c.body.entry_id);
+      if (typeof c.body.same !== 'boolean') throw new HttpError(400, 'same must be true (the account counts this play) or false (two different plays)');
+      const p = db.prepare('SELECT game_id, meta FROM entries WHERE id = ?').get(pt);
+      if (!p) throw new HttpError(404, 'Playthrough not found');
+      const acct = db.prepare('SELECT a.name FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.id = ?').get(en)?.name || 'the account';
+      const on = JSON.parse(p.meta || '{}').played_on || 'that platform';
+      const label = c.body.same ? `Same play: ${acct} already counts the ${on} play of ${gameTitle(p.game_id)}` : `Two different plays of ${gameTitle(p.game_id)}: ${on} and ${acct}`;
+      return fix(c, { kind: 'same_play', label, scope: { games: [p.game_id] } }, () => tx(db, () => answerPlaythrough(db, pt, en, c.body.same, { settings: settings.all() })));
+    }
+    const id = toInt(c.body.entry_id);
+    const answer = String(c.body.answer || '');
+    if (!['most', 'account', 'separate'].includes(answer)) throw new HttpError(400, 'answer must be most, account or separate');
+    const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
+    if (!e) throw new HttpError(404, 'Entry not found');
+    const h = JSON.parse(e.hist || '{}');
+    if (!h.same_play) throw new HttpError(409, 'There is no "Same play?" question for this copy');
+    const account = Math.max(h.same_play.platform_min || 0, lastReported(id) ?? 0);
+    const label = answer === 'most' ? `Kept the most hours for ${entryLabel(e)} of ${gameTitle(e.game_id)}`
+      : answer === 'account' ? `Counted ${entryLabel(e)}'s own hours for ${gameTitle(e.game_id)}`
+        : `Counted the imported hours of ${gameTitle(e.game_id)} as play of their own`;
+    return fix(c, { kind: 'same_play', label, scope: { games: [e.game_id] } }, () => {
+      let made = null;
+      // (the account's own number: only hours above it are taken off, and only from the history)
+      const drop = answer === 'most' ? 0 : Math.max(0, Math.min(e.playtime_min - account, e.baseline_min));
+      if (drop > 0) db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = baseline_min - ? WHERE id = ?').run(drop, drop, id);
+      if (answer === 'separate') {
+        // the file's hours were other play: a copy of their own, beside the account's
+        const now = Date.now();
+        const plat = String(h.same_play.from || 'import').toLowerCase();
+        const ext = `import:${normalizeTitle(e.title)}${db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?').get(plat, `import:${normalizeTitle(e.title)}`) ? `:${now}` : ''}`;
+        made = Number(db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(e.game_id, plat, ext, e.title, h.same_play.imported_min, h.same_play.imported_min, now, now).lastInsertRowid);
+        db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.tracking_start', ?) WHERE id = ?").run(JSON.parse(e.hist || '{}').tracking_start || e.first_seen_at, made);
+      }
+      h.same_play = { ...h.same_play, answered: answer, answered_at: Date.now() };
+      const cur = JSON.parse(db.prepare('SELECT hist FROM entries WHERE id = ?').get(id).hist || '{}');
+      // the answer sets the total: the platform's readings count from it again, with no offset kept
+      // from before it (one left would put the hours taken off back on the next sync)
+      const { platform_offset: _o, platform_raw: _r, platform_high: _h, platform_low: _l, ...rest } = cur;
+      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...rest, same_play: h.same_play }), id);
+      reinferMany(db, [id, ...(made ? [made] : [])], { settings: settings.all() });
+      return { entry_id: id, answer, ...(made ? { new_entry_id: made } : {}) };
+    });
+  }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
+
+  // ---------- playthroughs: a time you played a game, typed ----------
+  r.get('/api/v1/playthroughs/platforms', () => ({ items: playedOnList() }),
+    { summary: 'The platforms a playthrough can name (any other name is kept as you write it), with the other names each is known by', returns: '{ items: [{ platform, label, aliases: [normalised names: "n64", "nintendo64"] }] }' });
+  r.post('/api/v1/games/:id/playthroughs', (c) => {
+    const gid = toInt(c.params.id);
+    if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
+    const now = Date.now();
+    const b = c.body || {};
+    // several plays from one sentence ("every summer from 1998 to 2001"): one fix, one Undo
+    if (b.plays != null) {
+      if (!Array.isArray(b.plays) || !b.plays.length) throw new HttpError(400, 'plays must be a list of plays');
+      if (b.plays.length > 40) throw new HttpError(400, 'At most 40 plays at a time');
+      const ps = b.plays.map((x, i) => {
+        try {
+          const p = readPlaythrough(db, gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, { now });
+          checkPlaythrough(db, gid, p);
+          return p;
+        } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
+      });
+      const mins = ps.reduce((a, p) => a + p.minutes, 0);
+      const label = ps.length === 1 ? `Added a playthrough of ${gameTitle(gid)} on ${ps[0].label}${mins ? ` (${fmtMins(mins)})` : ''}` : `Added ${ps.length} plays of ${gameTitle(gid)}${mins ? ` (${fmtMins(mins)})` : ''}`;
+      return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => {
+        const ids = ps.map((p, i) => insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
+        return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid };
+      }));
+    }
+    const p = readPlaythrough(db, gid, b, { now });
+    checkPlaythrough(db, gid, p);
+    const label = `Added a playthrough of ${gameTitle(gid)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
+    return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: gid })));
+  }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
+    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
+    returns: `{ playthrough_id, playthrough_ids? (plays), game_id }.${FIX_RET}` });
+  r.post('/api/v1/playthroughs/bulk', (c) => {
+    const rows = Array.isArray(c.body?.rows) ? c.body.rows : null;
+    if (!rows || !rows.length) throw new HttpError(400, 'Send { rows: [{ title, platform, year | first_played_at/last_played_at, minutes?, status? }] }');
+    if (rows.length > 2000) throw new HttpError(400, 'At most 2,000 rows at a time');
+    const now = Date.now();
+    // every row is read first: one bad row refuses the batch, saying which
+    const read = rows.map((row, i) => {
+      const title = typeof row?.title === 'string' ? row.title.trim() : '';
+      if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
+      tooLong(title);
+      try { return { title, p: readPlaythrough(db, null, { ...row, at_release: false }, { now }) }; } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+    });
+    const label = read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
+    return fix(c, { kind: 'playthroughs', label, scope: {}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
+      const out = [];
+      for (const [i, { title, p }] of read.entries()) {
+        const gid = findOrCreateGame(db, { title }, { autoMerge: true, now });
+        try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+        out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });
+      }
+      return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
+    }));
+  }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
+    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, status?, separate? }], separate? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+
+  // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
+  r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
+    { summary: `Games marked Playing that have not been played in ${STILL_PLAYING_DAYS} days, oldest play first`, returns: '{ items: [{ game_id, title, cover_url, last_played_at, days_idle }], days }' });
+  r.post('/api/v1/still-playing', (c) => {
+    const ids = [...new Set((Array.isArray(c.body.game_ids) ? c.body.game_ids : [c.body.game_id]).map(toInt).filter((x) => x > 0))];
+    const answer = String(c.body.answer || '');
+    if (!ids.length) throw new HttpError(400, 'Send game_id or game_ids');
+    if (!STILL_ANSWERS[answer]) throw new HttpError(400, `answer must be one of ${Object.keys(STILL_ANSWERS).join(', ')}`);
+    const found = db.prepare(`SELECT id FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.id);
+    if (found.length !== ids.length) throw new HttpError(404, 'Game not found');
+    const what = { playing: 'Still playing', paused: 'On hold', beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped', unset: 'No status' }[answer];
+    const label = ids.length === 1 ? `${what}: ${gameTitle(ids[0])}` : `${what}: ${ids.length} games`;
+    return fix(c, { kind: 'still_playing', label, scope: { games: ids } }, () => answerStillPlaying(db, ids, answer));
+  }, { query: FIX_Q, summary: 'Answer "Still playing?" for one game or many: playing (keep it, stop asking for 90 days), or the status it has now (paused, beaten, completed, dropped, unset)', body: '{ game_id | game_ids: [...], answer }', returns: `{ game_ids, answer }.${FIX_RET}` });
+
+  // ---------- "Which days did you play?": minutes a platform reported for several days at once ----------
+  const asHttp = (fn) => { try { return fn(); } catch (e) { if (e instanceof AnswerError) throw new HttpError(e.status, e.message); throw e; } };
+  r.get('/api/v1/which-days', (c) => ({ items: whichDays(db, { gameId: toInt(c.query.game_id) || null, all: c.query.all === '1' || !!toInt(c.query.game_id) }) }),
+    { summary: 'Playtime reported after several days without a sync (the app not opened, a server that was off), spread over those days as a guess until you say which days it was',
+      query: { game_id: 'only this game' },
+      returns: '{ items: [{ key, game_id, title, cover_url, platform, entry_id, minutes, from, to, last_played_at, days: [{ day: YYYY-MM-DD, minutes (the guess), max (what that day of the gap holds) }] }] }' });
+  r.post('/api/v1/which-days', (c) => {
+    const b = c.body || {};
+    const { lump } = asHttp(() => lumpFor(db, b.key));
+    if (b.answer != null && b.answer !== 'keep') throw new HttpError(400, 'answer must be "keep" (or send days)');
+    const label = b.answer === 'keep' ? `Kept the days guessed for ${fmtMins(lump.minutes)} of ${lump.title}` : `Put ${fmtMins(lump.minutes)} of ${lump.title} on the days you played`;
+    return fix(c, { kind: 'which_days', label, scope: { games: [lump.game_id] } }, () => asHttp(() => answerWhichDays(db, b.key, { days: b.days, answer: b.answer })));
+  }, { query: FIX_Q, summary: 'Answer "Which days did you play?" for one lump: the minutes of each day (they must add up to the lump), or "keep" for the guess', body: '{ key, days: { "YYYY-MM-DD": minutes } } | { key, answer: "keep" }', returns: `{ key, days | answer }.${FIX_RET}` });
+
+  r.patch('/api/v1/entries/:id/history', (c) => {
+    const id = toInt(c.params.id);
+    const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
+    if (!e) throw new HttpError(404, 'Entry not found');
+    const b = c.body || {};
+    const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
+    const label = b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
+      : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
+        : Array.isArray(b.stretches) ? `Split ${of} into ${b.stretches.length} stretches`
+        : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;
+    return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c));
+  }, HISTORY_DOC);
+  function historyPatch(c) {
+    const id = toInt(c.params.id);
+    const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
+    if (!e) throw new HttpError(404, 'Entry not found');
+    const b = c.body;
+    // a game you added by hand: the hours you played before adding it are its history (set, or
+    // changed, here); platforms report theirs
+    const byHand = e.account_id == null && (e.platform === 'manual' || isPlaythrough(e));
+    let minutes = null;
+    if ('minutes' in b) {
+      if (!byHand) throw new HttpError(400, 'Only a game added by hand takes hours played before it was added: platforms report their own');
+      minutes = Number(b.minutes);
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number of minutes, 0 or more');
+    }
+    if (!e.baseline_min && !(minutes > 0)) throw new HttpError(400, 'This entry has no pre-tracking history');
+    const h = JSON.parse(e.hist || '{}');
+    if ('mode' in b) { if (!['auto', 'undated'].includes(b.mode)) throw new HttpError(400, 'mode must be auto or undated'); h.mode = b.mode; }
+    if ('first_played_at' in b || 'last_played_at' in b) {
+      // empty / null clears the window; text that is not a date is refused (and changes nothing)
+      const start = timeField(b, 'first_played_at');
+      const end = timeField(b, 'last_played_at');
+      if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');
+      // coarse: answered as a period ("mostly 2018"), spread evenly over it - from the release
+      // on, when the period began before the game came out
+      const from = b.coarse === true ? periodStart(db, e, h, start, end) : start;
+      h.manual = from || end ? { start: from || undefined, end: end || undefined, ...(b.coarse === true ? { coarse: true } : {}) } : null;
+    }
+    if ('stretches' in b) {
+      // played in stretches: [{ first_played_at, last_played_at, minutes? }], oldest first; a
+      // stretch without minutes takes the hours the others leave (one may, at most)
+      const list = Array.isArray(b.stretches) ? b.stretches : null;
+      if (!list || list.length < 2 || list.length > 12) throw new HttpError(400, 'stretches must be a list of 2 to 12 { first_played_at, last_played_at, minutes? }');
+      const total = minutes ?? e.baseline_min;
+      const ts = h.tracking_start || e.first_seen_at;
+      const rows = list.map((x, i) => {
+        const s0 = timeField(x || {}, 'first_played_at'); const e0 = timeField(x || {}, 'last_played_at');
+        if (!s0 || !e0) throw new HttpError(400, `stretch ${i + 1} needs first_played_at and last_played_at`);
+        if (e0 < s0) throw new HttpError(400, `stretch ${i + 1} ends before it starts`);
+        if (ts && s0 >= ts) throw new HttpError(400, `stretch ${i + 1} starts after tracking began`);
+        const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
+        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `stretch ${i + 1}: minutes must be a whole number, 0 or more`);
+        return [s0, ts ? Math.min(e0, ts - 1) : e0, m];
+      }).sort((x, y) => x[0] - y[0]);
+      for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'stretches overlap');
+      const open = rows.filter((r) => r[2] == null);
+      if (open.length > 1) throw new HttpError(400, 'only one stretch can leave its minutes out (it takes the rest)');
+      const given = rows.reduce((a, r) => a + (r[2] ?? 0), 0);
+      if (open.length) open[0][2] = total - given;
+      if (open.length ? given > total : given !== total) throw new HttpError(400, `the stretches add up to ${fmtMins(given)}, the history is ${fmtMins(total)}`);
+      h.manual = { start: rows[0][0], end: rows.at(-1)[1], stretches: rows };
+      h.mode = 'auto';
+    }
+    if (b.reset) { delete h.manual; h.mode = 'auto'; }
+    if (b.acknowledge) {
+      // "keep my dates": the evidence that disagrees with them is no longer pointed out
+      if (!h.manual) throw new HttpError(400, 'There are no dates of yours to keep');
+      h.manual.ack = true;
+      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+      return getGame(e.game_id);
+    }
+    // history ends where tracking of the game began: when it was added
+    if (minutes != null && !h.tracking_start) h.tracking_start = e.first_seen_at;
+    if (b.confirm) {
+      // "looks right": keep the current estimate exactly as it is, and pin its window so
+      // later re-dating (new evidence, algorithm updates) never moves it
+      const w = h.inference?.window;
+      if (!w) throw new HttpError(400, 'There is no estimate to confirm');
+      h.manual = { start: w[0], end: w[1], confirmed: true };
+      h.mode = 'auto';
+      h.inference = { ...h.inference, confidence: 'high', reasons: ['You confirmed this estimate', ...(h.inference.reasons || []).filter((r) => r !== 'You confirmed this estimate')] };
+      tx(db, () => {
+        db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+        db.prepare("UPDATE sessions SET confidence = 'high', basis = CASE WHEN basis = 'assumed' THEN 'assumed' ELSE 'confirmed' END WHERE entry_id = ? AND source = 'inferred' AND kind = 'estimate'").run(id);
+        db.prepare("INSERT OR IGNORE INTO rollup_queue(session_id) SELECT id FROM sessions WHERE entry_id = ? AND source = 'inferred' AND kind = 'estimate'").run(id);
+        flushRollups(db);
+      });
+      return getGame(e.game_id);
+    }
+    tx(db, () => {
+      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+      if (minutes != null) db.prepare('UPDATE entries SET baseline_min = ?, playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(minutes, minutes - e.baseline_min, id);
+      flushRollups(db);
+      reinferMany(db, [id], { settings: settings.all() });
+      flushRollups(db);
+    });
+    return getGame(e.game_id);
+  }
+
+  r.get('/api/v1/entries/:id/history/context', (c) => {
+    const id = toInt(c.params.id);
+    if (!db.prepare('SELECT 1 FROM entries WHERE id = ?').get(id)) throw new HttpError(404, 'Entry not found');
+    const q = c.query;
+    const start = timeField(q, 'start');
+    const end = timeField(q, 'end');
+    if (start && end && end < start) throw new HttpError(400, 'end must be after start');
+    const ctx = historyContext(db, id, { window: start || end ? [start, end] : null });
+    if (!ctx) throw new HttpError(400, 'This entry has no pre-tracking history');
+    return ctx;
+  }, {
+    summary: 'What is known about when an entry\'s pre-tracking history was played, and where a window disagrees with it',
+    query: { start: 'a window to check (time)', end: '' },
+    returns: '{ entry_id, game_id, platform, account_name, minutes, tracking_start, mode, confidence, window, reasons, manual: { start, end, confirmed, coarse, acknowledged } | null, enrich_pending, '
+      + 'marks: [{ key: release|release_igdb|account|added|first_played|first_unlock|last_unlock|last_played|first_tracked|tracking, label, at, source?, detail? (achievement name), use: start|end }] (oldest first), '
+      + 'unlocks: { total, unlocked, before_tracking, times (unlocks before tracking, max 500), by_month: [{ key: YYYY-MM, n }] }, tracked_sessions, others: [{ entry_id, platform, account_name, minutes, window, manual }] (the game\'s other history), '
+      + 'conflicts: [{ kind: unlocks_before|unlocks_after|first_played_before|last_played_after|before_release, at, n?, text }] (of the window given, else of your dates) }',
+  });
+
+  // (a slice at a time: the server keeps answering while a big library is re-dated; a second press while
+  // one runs waits for it)
+  let reinferring = null;
+  r.post('/api/v1/history/reinfer', async () => {
+    if (!reinferring) {
+      reinferring = (async () => {
+        db.prepare('UPDATE entries SET inferred_v = 0 WHERE baseline_min > 0').run();
+        flushRollups(db);
+        const n = await reinferPendingAsync(db, { log: app.log?.scoped?.('inference'), settings: settings.all() });
+        flushRollups(db);
+        return n;
+      })().finally(() => { reinferring = null; });
+    }
+    return { ok: true, entries: await reinferring };
+  }, { summary: 'Re-date all pre-tracking history with the current algorithm' });
+
+  // Games whose pre-tracking history is least certain first (low-confidence + undated minutes),
+  // for the "Improve history" page: one quick answer per game re-dates it.
+  r.get('/api/v1/history/review', (c) => {
+    const limit = clamp(c.query.limit, 30, 1, 200);
+    const offset = clamp(c.query.offset, 0, 0, 1e9);
+    const platform = c.query.platform || null;
+    return memo(db, `hist-review:${limit}:${offset}:${platform}`, () => {
+      const where = `e.baseline_min > 0 AND e.excluded = 0 AND json_extract(e.hist, '$.manual') IS NULL
+        AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''}`;
+      const args = platform ? [platform] : [];
+      const rows = db.prepare(`SELECT * FROM (SELECT e.id, e.platform, e.baseline_min, e.hist, e.game_id, g.title, g.cover_url, a.name account_name,
+          (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
+             FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc
+        FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id WHERE ${where})
+        WHERE unc > 0 ORDER BY unc DESC, id LIMIT ? OFFSET ?`).all(...args, limit, offset);
+      const total = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(unc), 0) m FROM (SELECT (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
+          FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc FROM entries e WHERE ${where}) WHERE unc > 0`).get(...args);
+      const meter = Object.fromEntries(['high', 'medium', 'low', 'undated', 'manual'].map((k) => [k, 0]));
+      for (const r of db.prepare(`SELECT CASE WHEN json_extract(e.hist, '$.manual') IS NOT NULL THEN 'manual' WHEN s.kind = 'baseline' THEN 'undated' ELSE s.confidence END k, SUM(s.minutes) m
+          FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY k`).all()) meter[r.k || 'low'] = (meter[r.k || 'low'] || 0) + r.m;
+      const style = styleOf(db);
+      // dates of yours (or estimates you confirmed) that the evidence disagrees with, and you have
+      // not said to keep: worth a second look (on the first page only)
+      const check = offset ? [] : db.prepare(`SELECT e.id, e.game_id, e.platform, g.title, g.cover_url FROM entries e JOIN games g ON g.id = e.game_id
+          WHERE e.baseline_min > 0 AND e.excluded = 0 AND json_extract(e.hist, '$.manual') IS NOT NULL AND json_extract(e.hist, '$.manual.ack') IS NOT 1
+            AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''} ORDER BY e.baseline_min DESC`).all(...args)
+        .map((r) => ({ r, ctx: historyContext(db, r.id) })).filter((x) => x.ctx?.conflicts.length)
+        .map(({ r, ctx }) => ({
+          entry_id: r.id, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: ctx.account_name, minutes: ctx.minutes,
+          manual: ctx.manual, window: ctx.window, conflicts: ctx.conflicts, marks: ctx.marks, unlocks: { before_tracking: ctx.unlocks.before_tracking, by_month: ctx.unlocks.by_month },
+        }));
+      return {
+        total: total.n, uncertain_minutes: Math.round(total.m), meter,
+        style: style ? { games: style.games, learned_at: style.learned_at } : null,
+        check,
+        items: rows.map((r) => {
+          const h = JSON.parse(r.hist || '{}');
+          const ctx = historyContext(db, r.id);
+          return {
+            entry_id: r.id, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: r.account_name,
+            minutes: r.baseline_min, uncertain_minutes: Math.round(r.unc), confidence: h.inference?.confidence || null, window: h.inference?.window || null,
+            undated: h.inference?.undated || 0, reasons: h.inference?.reasons || [],
+            evidence: { first_played_at: h.first_played_at || null, last_played_at: h.last_played_at || null, date_added: h.date_added || null, release_at: h.release_at || null, tracking_start: h.tracking_start || null },
+            // every date it can be told from, oldest first, and the unlocks by month
+            marks: ctx.marks, unlocks: { before_tracking: ctx.unlocks.before_tracking, by_month: ctx.unlocks.by_month }, enrich_pending: ctx.enrich_pending,
+          };
+        }),
+      };
+    });
+  }, {
+    summary: 'Games whose pre-tracking history dating is least certain (for quick manual answers), and dates of yours the evidence disagrees with',
+    query: { limit: 'max 200', offset: '', platform: '' },
+    returns: '{ total, uncertain_minutes, meter, style, check: [{ entry_id, game_id, title, cover_url, platform, account_name, minutes, manual, window, conflicts, marks, unlocks }] (first page only: your dates that evidence disagrees with, '
+      + 'not yet kept with acknowledge), items: [{ entry_id, game_id, title, …, window, confidence, reasons, evidence, marks, unlocks: { before_tracking, by_month }, enrich_pending }] (see GET /entries/{id}/history/context) }',
+  });
+
+  r.get('/api/v1/history/summary', () => memo(db, 'hist-summary', () => {
+    const rows = db.prepare(`SELECT s.kind, s.confidence, COUNT(DISTINCT s.entry_id) entries, SUM(s.minutes) minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY s.kind, s.confidence`).all();
+    const style = styleOf(db);
+    // only titles that can still be enriched (as on /system): custom accounts never are
+    const enrichable = db.prepare('SELECT id, platform FROM accounts').all().filter((a) => providers[a.platform]?.enrich).map((a) => a.id);
+    const pending = enrichable.length ? db.prepare(`SELECT COUNT(*) n FROM entries WHERE baseline_min > 0 AND enriched_at IS NULL AND account_id IN (${enrichable.map(() => '?').join(',')})`).get(...enrichable).n : 0;
+    return { rows, pending_enrichment: pending, version: INFER_VERSION,
+      style: style ? { games: style.games, learned_at: style.learned_at } : null };
+  }), { summary: 'How much pre-tracking history is dated, by confidence' });
+}

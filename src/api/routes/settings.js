@@ -1,0 +1,113 @@
+// Settings, assumed history, API tokens and pairing a TV.
+import crypto from 'node:crypto';
+import { clientAddress } from './common.js';
+import { validateSettings } from '../../services/settings.js';
+import { describeSchedule, nextRun } from '../../services/schedule.js';
+import { memo } from '../../services/stats.js';
+import { reinferPending, relearnStyle } from '../../services/inference.js';
+import { flushRollups } from '../../services/rollup.js';
+import { reconcileAssumed, assumedSummary } from '../../services/assumed.js';
+import { HttpError, toInt, background } from '../../util.js';
+
+/** Registers this file's routes on r, in the order they have always had. */
+export function register(r, app, ctx) {
+  const { db, settings, sync, auth } = ctx;
+
+  // ---------- settings & tokens ----------
+  r.get('/api/v1/settings', () => {
+    const s = settings.public();
+    return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()) };
+  }, { summary: 'Get settings' });
+  r.put('/api/v1/settings', (c) => {
+    const v = validateSettings(c.body || {});
+    if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+    const prev = settings.all();
+    // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
+    // address or user drops it unless a password comes with the change, so it is never sent elsewhere.
+    if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k]) && !('yamtrack_password' in v.values)) v.values.yamtrack_password = '';
+    settings.set(v.values);
+    for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
+    // new IGDB credentials: a new token, and a pass right away
+    if (['igdb_client_id', 'igdb_client_secret', 'igdb_enabled'].some((k) => k in v.values && v.values[k] !== prev[k])) { settings.set({ igdb_token: null }); app.igdb?.kick?.(); }
+    // another Yamtrack server or user holds none of what was sent: the next send carries every game
+    if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k])) { db.prepare('DELETE FROM yamtrack_sent').run(); settings.set({ yamtrack_last: null }); }
+    // turned on: the first send starts now (GET /yamtrack/status follows it)
+    if (v.values.yamtrack_auto && !prev.yamtrack_auto && app.yamtrack?.configured()) background(app.yamtrack.send({ reason: 'auto' }), app.log, 'Yamtrack send');
+    // history caps changed -> re-date history with the new limits
+    if ('history_learn' in v.values && v.values.history_learn !== prev.history_learn) relearnStyle(db, { settings: settings.all() });
+    if (['history_max_day_minutes', 'history_max_game_day_minutes', 'use_recent_on_import'].some((k) => k in v.values && v.values[k] !== prev[k])) {
+      db.prepare('UPDATE entries SET inferred_v = 0 WHERE baseline_min > 0').run();
+      flushRollups(db);
+      reinferPending(db, { settings: settings.all() });
+      flushRollups(db);
+    }
+    // hours for games a platform reports no time for: added, or taken away again, at once
+    if ('assumed_hours' in v.values && v.values.assumed_hours !== prev.assumed_hours) reconcileAssumed(db, settings, { log: app.log });
+    const s = settings.public();
+    return { ...s, schedule_label: describeSchedule(s) };
+  }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
+  r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
+    summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
+    returns: '{ enabled, games, minutes (what the library calls for), no_typical (games IGDB has no typical time for), counted_games, counted_minutes (in your totals now), '
+      + 'by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. Each is IGDB\'s typical time for the game x the share of its achievements you unlocked, '
+      + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>, meta.assumed says how it was worked out) and history of basis "assumed".',
+  });
+
+  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read, created_at, last_used_at }]' });
+  r.post('/api/v1/tokens', (c) => auth.createToken(c.body.name, c.body.scope || 'full'), {
+    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard)', body: '{ name, scope?: full|read }', returns: '{ id, token, scope }',
+  });
+
+  // ---------- pairing a TV ----------
+  // A device with no keyboard (Vestigo on Apple TV) asks for a code, shows it, and polls; someone
+  // signed in to the web app types the code in Settings, which gives the device a read-only token.
+  // Pending pairings live in memory only, for ten minutes.
+  const PAIR_TTL = 10 * 60_000;
+  const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
+  const pairings = new Map(); // secret id -> { code, name, created, token }
+  const PAIR_HANDED = 60_000; // how long the token can be asked for again after it was first handed over
+  const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL || (p.handed && now - p.handed > PAIR_HANDED)) pairings.delete(k); };
+  r.post('/api/v1/pair', (c) => {
+    prunePairings();
+    // SEC-3: 20 pending from anyone used to lock every TV out for ten minutes. Now one address may
+    // have 3 waiting, and a full list lets the oldest go (its TV simply asks for a new code)
+    const from = clientAddress(c.req);
+    const mine = [...pairings].filter(([, p]) => p.from === from && !p.token);
+    if (mine.length >= 3) pairings.delete(mine[0][0]);
+    if (pairings.size >= 50) pairings.delete([...pairings].find(([, p]) => !p.token)?.[0] ?? [...pairings.keys()][0]);
+    const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
+    let code;
+    do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
+    while ([...pairings.values()].some((p) => p.code === code));
+    const id = crypto.randomBytes(24).toString('base64url');
+    pairings.set(id, { code, name, created: Date.now(), token: null, from });
+    return { id, code, expires_in: PAIR_TTL / 1000, poll_seconds: 2 };
+  }, {
+    summary: 'Start pairing a device (a TV): returns a code to show, and a secret id to poll GET /pair/{id} with until someone enters the code in Settings',
+    tag: 'auth', public: true, body: '{ name? (shown in the token list, e.g. "Living room Apple TV") }', returns: '{ id (secret), code (6 letters), expires_in (seconds), poll_seconds }',
+  });
+  r.get('/api/v1/pair/:id', (c) => {
+    prunePairings();
+    const p = pairings.get(c.params.id);
+    if (!p) throw new HttpError(404, 'This pairing code has expired. Start again for a new one.');
+    if (!p.token) return { status: 'pending', code: p.code };
+    // handed over, and asked for again for a minute after: a reply lost on the way left the device
+    // showing a new code and the first token unused (TV-10)
+    p.handed ??= Date.now();
+    return { status: 'paired', token: p.token, scope: 'read' };
+  }, {
+    summary: 'Poll a pairing: pending until the code is entered, then the read-only token (repeated for a minute, for a reply that was lost)', tag: 'auth', public: true,
+    returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or handed over more than a minute ago',
+  });
+  r.post('/api/v1/pair/approve', (c) => {
+    if (c.auth.via === 'token') throw new HttpError(403, 'Enter the code in Vestigo\'s Settings, signed in');
+    prunePairings();
+    const code = String(c.body.code || '').toUpperCase().replace(/[^A-Z]/g, '');
+    const p = [...pairings.values()].find((x) => x.code === code && !x.token);
+    if (!p) throw new HttpError(404, 'No device is showing that code. Check the code, or start pairing again on the device.');
+    const t = auth.createToken(p.name, 'read');
+    p.token = t.token;
+    return { ok: true, name: p.name, token_id: t.id };
+  }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code }', returns: '{ ok, name, token_id }' });
+  r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(toInt(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
+}

@@ -1,0 +1,228 @@
+// Platform accounts, syncs and what is being played now.
+import { tx } from '../../db.js';
+import { providers } from '../../providers/index.js';
+import { parseAccount } from '../../services/sync.js';
+import { validateSettings } from '../../services/settings.js';
+import { pruneEmptyGames } from '../../services/library.js';
+import { relearnStyle } from '../../services/inference.js';
+import { applyLicenses } from '../../services/licenses.js';
+import { httpJson, ProviderError } from '../../providers/http.js';
+import { HttpError, toInt, toTime, background } from '../../util.js';
+import { publicAccount, requireFields, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
+
+/** Registers this file's routes on r, in the order they have always had. */
+export function register(r, app, ctx) {
+  const { clamp, preview, arr, db, settings, sync, offered, signIns } = ctx;
+
+  // ---------- accounts & syncs ----------
+  r.get('/api/v1/accounts', () => db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
+      (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a ORDER BY a.id`).all()
+    .map(parseAccount).map((a) => publicAccount(a, sync)), { summary: 'List linked accounts' });
+
+  r.post('/api/v1/accounts/test', async (c) => {
+    const platform = String(c.body.platform || '');
+    if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
+    const config = objectField(c.body, 'config') || {};
+    requireFields(platform, config);
+    const p = providers[platform];
+    if (p.push) return { ok: true, games: 0 };
+    const warnings = [];
+    let calls = 0;
+    const ctx = {
+      http: (url, opts, cfg = {}) => httpJson(url, opts, { ...cfg, onResult: () => { calls++; } }),
+      // a test only samples: never spend an hourly budget (Xbox) before the real import runs
+      getEntry: () => null, warn: (m) => warnings.push(m), remainingBudget: (limit) => Math.ceil(limit * 0.15) + 3, stopped: () => false, signIns,
+    };
+    const fake = { id: 0, platform, config, state: {} };
+    let res;
+    try {
+      res = await p.fetchLibrary(fake, ctx);
+    } catch (err) {
+      // the platform said no: never relay its status (its 401 is not a Vestigo login, a
+      // missing one is not an internal error) - rejected credentials 422, anything else 502
+      if (!(err instanceof ProviderError)) throw err;
+      throw new HttpError(err.auth ? 422 : 502, err.message);
+    }
+    let presence = null;
+    if (p.presence) {
+      try { const pr = await p.presence({ ...fake, state: res.state || {} }, ctx); presence = pr ? (pr.unavailable || `ok (${pr.playing.length ? `playing ${pr.playing.map((x) => x.title || x.extId).join(', ')}` : 'not playing'})`) : 'skipped'; } catch (err) { presence = `unavailable: ${err.message}`; }
+    }
+    const withDates = res.items.filter((i) => i.lastPlayedAt || i.firstPlayedAt).length;
+    return {
+      ok: true, games: res.items.length, played: res.items.filter((i) => i.playtimeMin > 0).length, minutes: res.items.reduce((a, i) => a + (i.playtimeMin || 0), 0),
+      with_dates: withDates, presence, api_calls: calls,
+      warning: [res.info?.deferred ? `Sampled a few of ${res.info.titles} titles; the full import runs within the hourly API limit after saving` : res.warning, ...warnings].filter(Boolean).join('; ') || null,
+      account_created_at: res.state?.account_created_at || null, sample: res.items.slice(0, 5).map((i) => i.title),
+    };
+  }, { summary: 'Test credentials without saving', body: '{ platform, config }' });
+
+  r.post('/api/v1/accounts', (c) => {
+    const platform = String(c.body.platform || '');
+    if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
+    const config = objectField(c.body, 'config') || {};
+    requireFields(platform, config);
+    const name = String(c.body.name || providers[platform].label).slice(0, 80);
+    const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
+    let schedule = null;
+    if (objectField(c.body, 'schedule')) {
+      const v = validateSettings(c.body.schedule);
+      if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+      schedule = JSON.stringify(v.values);
+    }
+    // WEB-2: the same Steam account twice (a double click, a retry on a slow network) is one account,
+    // never a second one that counts every hour again. (Only Steam names the account itself: the
+    // other platforms' fields are sign-in tokens, which change and say nothing about who it is; the
+    // Connect button sends one request at a time for every platform.)
+    const idKey = { steam: 'steam_id' }[platform];
+    const idOf = (cfg) => (String(cfg?.[idKey] ?? '').trim() ? `${String(cfg[idKey]).trim()}|${String(cfg.api_key ?? '').trim()}`.toLowerCase() : '');
+    if (idKey && idOf(config)) {
+      for (const other of db.prepare('SELECT id, name, config FROM accounts WHERE platform = ?').all(platform)) {
+        let cfg; try { cfg = JSON.parse(other.config || '{}'); } catch { cfg = {}; }
+        if (idOf(cfg) === idOf(config)) throw new HttpError(409, `This ${providers[platform].label} account is already connected (as "${other.name}"). Its games are counted once.`);
+      }
+    }
+    const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
+    if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
+    return publicAccount(sync.account(id), sync);
+  }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
+
+  r.patch('/api/v1/accounts/:id', (c) => {
+    const a = sync.account(toInt(c.params.id));
+    if (!a) throw new HttpError(404, 'Account not found');
+    const b = c.body;
+    const config = { ...a.config };
+    const enabled = 'enabled' in b ? boolField(b, 'enabled') : (a.enabled ? 1 : 0);
+    objectField(b, 'schedule');
+    for (const [k, v] of Object.entries(objectField(b, 'config') || {})) {
+      if (typeof v === 'string' && v.startsWith('••••••')) continue; // masked, unchanged
+      config[k] = v;
+    }
+    let state = a.state;
+    // credentials changed -> drop cached tokens (other settings, e.g. presence, keep what the account learned)
+    const creds = (cfg) => JSON.stringify((providers[a.platform]?.fields || []).filter((f) => f.required || f.type === 'password').map((f) => cfg[f.key] ?? null));
+    if (b.config && creds(config) !== creds(a.config)) state = {};
+    // a newly declared last-played meaning starts its calibration over (learned votes would override it)
+    else if (b.config && (config.last_played_meaning || null) !== (a.config.last_played_meaning || null)) { const { calibration, ...rest } = state || {}; state = rest; }
+    let schedule = a.schedule;
+    if ('schedule' in b) {
+      if (b.schedule) {
+        const v = validateSettings(b.schedule);
+        if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+        schedule = v.values;
+      } else schedule = null;
+    }
+    db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
+      .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
+    sync.refreshNext(a.id);
+    return publicAccount(sync.account(a.id), sync);
+  }, { summary: 'Update an account (name, credentials, enabled, schedule override)', body: '{ name?, config?, enabled?, schedule?: { schedule_mode, schedule_every, schedule_time, … } | null }' });
+
+  r.delete('/api/v1/accounts/:id', (c) => {
+    const id = toInt(c.params.id);
+    if (!sync.account(id)) throw new HttpError(404, 'Account not found');
+    tx(db, () => {
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+      // ids are reused: an account linked later must not inherit this one's API usage
+      db.prepare('DELETE FROM api_usage WHERE account_id = ?').run(id);
+      pruneEmptyGames(db);
+    });
+    sync.forget(id);
+    return { ok: true };
+  }, { summary: 'Unlink an account and delete its data' });
+
+  r.post('/api/v1/accounts/:id/sync', async (c) => {
+    const id = toInt(c.params.id);
+    if (!sync.account(id)) throw new HttpError(404, 'Account not found');
+    if (c.query.wait === 'true' || c.body.wait) return sync.sync(id, 'manual');
+    background(sync.sync(id, 'manual'), app.log, 'Sync');
+    return { ok: true, started: true };
+  }, { summary: 'Sync now (?wait=true to wait for the result)', query: { wait: 'true' } });
+
+  r.post('/api/v1/accounts/:id/report', async (c) => {
+    const id = toInt(c.params.id);
+    if (!sync.account(id)) throw new HttpError(404, 'Account not found');
+    const games = c.body.games || c.body.items;
+    if (!Array.isArray(games)) throw new HttpError(400, 'games must be an array');
+    const items = [];
+    games.forEach((g, i) => {
+      // entries that are not objects or name no game are skipped (never a game called "undefined")
+      if (!g || typeof g !== 'object' || Array.isArray(g)) return;
+      const ext = g.id ?? g.ext_id ?? g.title ?? g.name;
+      if (ext == null || ext === '') return;
+      // an id is text or a number: an object or a list would be stored as "[object Object]" or "",
+      // and every report would make another game of it
+      if (!['string', 'number'].includes(typeof ext) || !String(ext).trim()) throw new HttpError(400, `games[${i}].id must be text or a number`);
+      for (const k of ['playtime_minutes', 'playtime_hours']) {
+        if (g[k] != null && !(Number.isFinite(Number(g[k])) && Number(g[k]) >= 0)) throw new HttpError(400, `games[${i}].${k} must be a non-negative number`);
+        const max = k === 'playtime_hours' ? MAX_PLAYTIME_MIN / 60 : MAX_PLAYTIME_MIN;
+        if (g[k] != null && Number(g[k]) > max) throw new HttpError(400, `games[${i}].${k} cannot be more than ${max} (a hundred years)`);
+      }
+      const playtimeMin = g.playtime_minutes != null ? Number(g.playtime_minutes) : g.playtime_hours != null ? Math.round(Number(g.playtime_hours) * 60) : 0;
+      items.push({
+        extId: String(ext),
+        title: textOr(g.title) || textOr(g.name) || String(ext),
+        playtimeMin,
+        lastPlayedAt: toTime(g.last_played_at),
+        firstPlayedAt: toTime(g.first_played_at),
+        dateAdded: toTime(g.date_added),
+        playCount: g.play_count != null ? toInt(g.play_count) : null,
+        recentMin: g.recent_minutes != null ? toInt(g.recent_minutes) : null, // absent = unknown, not zero
+        recentWindowDays: clamp(g.recent_days, 14, 1, 365),
+        devices: g.device ? { [String(g.device)]: playtimeMin } : undefined,
+        coverUrl: textOr(g.cover_url),
+        iconUrl: textOr(g.icon_url),
+        backfill: !!g.backfill,
+      });
+    });
+    return sync.report(id, items);
+  }, { summary: 'Push lifetime totals for an account; deltas become sessions. Optional dates/play counts are used to date history on the first report.', body: '{ games: [{ id, title, playtime_minutes, last_played_at?, first_played_at?, date_added?, play_count?, recent_minutes?, recent_days?, device?, cover_url?, backfill? }] }', bigBody: true });
+
+  r.post('/api/v1/accounts/:id/presence', (c) => {
+    const a = sync.account(toInt(c.params.id));
+    if (!a) throw new HttpError(404, 'Account not found');
+    const playing = arr(c.body.playing, 'playing').filter((p) => p && typeof p === 'object' && (p.id ?? p.ext_id ?? p.title) != null).map((p) => ({ extId: String(p.id ?? p.ext_id ?? p.title), title: textOr(p.title), device: textOr(p.device) }));
+    return sync.applyPresence(a, playing, { intervalSec: toInt(c.body.interval_sec, 120) });
+  }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times', body: '{ playing: [{ id, title? }], interval_sec? }' });
+
+  r.post('/api/v1/accounts/:id/enrich', async (c) => {
+    const a = sync.account(toInt(c.params.id));
+    if (!a) throw new HttpError(404, 'Account not found');
+    if (c.body.reset) db.prepare('UPDATE entries SET enriched_at = NULL WHERE account_id = ?').run(a.id);
+    const p = sync.enrich(a.id);
+    if (c.query.wait === 'true') return (await p) || { updated: 0 };
+    background(p, app.log, 'Enrichment');
+    return { ok: true, started: true };
+  }, {
+    summary: 'Fetch achievement times / release dates now to date pre-tracking history, and read due achievements / trophies',
+    body: '{ reset?: boolean }', query: { wait: 'true' },
+    returns: 'with wait=true: { updated, anchored, remaining (history titles left), achievements: { read, backfilled, pending, played_since, api_calls, retry_in } | undefined }',
+  });
+
+  r.post('/api/v1/accounts/:id/licenses', (c) => {
+    const a = sync.account(toInt(c.params.id));
+    if (!a) throw new HttpError(404, 'Account not found');
+    const text = c.rawType === 'csv' ? c.rawBody : c.body.text;
+    if (!text || typeof text !== 'string') throw new HttpError(400, 'Send { text } with the table copied from store.steampowered.com/account/licenses');
+    return preview(c, () => {
+      const res = applyLicenses(db, a.id, text, { settings: settings.all() });
+      relearnStyle(db, { settings: settings.all() });
+      return res;
+    });
+  }, { query: { dry_run: 'true = preview only' }, summary: 'Paste Steam\'s licenses page (date added per product) to bound pre-tracking history', body: '{ text } (or the table itself as text/plain)', bodyType: ['text/plain'], bigBody: true });
+
+  r.get('/api/v1/now-playing', () => sync.nowPlaying(), { summary: 'Games currently being played (from presence)' });
+
+  r.post('/api/v1/sync', () => {
+    const ids = db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1').all().filter((a) => !providers[a.platform]?.push).map((a) => a.id);
+    for (const id of ids) background(sync.sync(id, 'manual'), app.log, 'Sync');
+    return { ok: true, started: ids.length };
+  }, { summary: 'Sync all enabled accounts now' });
+
+  r.get('/api/v1/syncs', (c) => {
+    const where = []; const args = [];
+    if (c.query.account_id) { where.push('s.account_id = ?'); args.push(toInt(c.query.account_id)); }
+    return db.prepare(`SELECT s.*, a.name account_name, a.platform FROM syncs s LEFT JOIN accounts a ON a.id = s.account_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY s.id DESC LIMIT ?`)
+      .all(...args, clamp(c.query.limit, 50, 1, 500)).map((r) => ({ ...r, details: r.details ? JSON.parse(r.details) : null }));
+  }, { summary: 'Sync history', query: { account_id: '', limit: '' } });
+}

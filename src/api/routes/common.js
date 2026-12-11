@@ -1,0 +1,203 @@
+// Helpers and API doc strings shared by the route files in this folder (src/api/routes.js lists them).
+import { env } from '../../env.js';
+import { providers } from '../../providers/index.js';
+import { describeSchedule } from '../../services/schedule.js';
+import { modelFor } from '../../services/model.js';
+import { DateError } from '../../services/statusdates.js';
+import { HttpError, toTime } from '../../util.js';
+
+/** The statuses Vestigo may suggest (services/statussuggest.js). */
+export const SUGGESTED = ['completed', 'playing', 'backlog'];
+
+export const MIN = 60_000;
+export const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
+
+export function mask(v) {
+  const s = String(v ?? '');
+  if (!s) return '';
+  return s.length <= 6 ? '••••••' : `••••••${s.slice(-4)}`;
+}
+
+export function publicAccount(a, sync) {
+  const p = providers[a.platform];
+  const config = {};
+  for (const [k, v] of Object.entries(a.config)) {
+    const f = p?.fields.find((x) => x.key === k);
+    config[k] = f?.type === 'password' ? mask(v) : v;
+  }
+  return {
+    id: a.id, platform: a.platform, name: a.name, enabled: a.enabled, config,
+    schedule: a.schedule, schedule_label: describeSchedule(sync.scheduleFor(a)),
+    last_sync_at: a.last_sync_at, next_sync_at: a.next_sync_at, last_status: a.last_status, last_error: a.last_error,
+    syncing: sync.isRunning(a.id), push: !!p?.push, created_at: a.created_at,
+    games: a.games ?? undefined, minutes: a.minutes ?? undefined,
+    presence: p?.presence || p?.push ? { enabled: sync.presenceEnabled(a), interval_sec: p.profile?.presence?.interval_sec || null, ...(sync.presenceInfo(a.id) || {}) } : null,
+    api_usage_hour: sync.usage(a.id),
+    // what the API itself last reported about the quota (shared with anything else using the key)
+    api_quota: sync.quota?.get(a.id) ? { ...sync.quota.get(a.id) } : null,
+    hourly_limit: p?.hourlyLimit ? p.hourlyLimit(a) : null,
+    // outlines of platform responses that had no playtime (diagnostics)
+    missing_minutes_samples: a.state?.missing_minutes_samples || undefined,
+    history_model: p ? modelFor(p, a).describe() : null,
+    profile: a.state?.persona ? { name: a.state.persona, avatar: a.state.avatar, account_created_at: a.state.account_created_at || null } : null,
+    // problem: the platform turned the saved sign-in or key down (the last sync failed on it: sign in
+    // again in the account's form); expires_at: when a sign-in Vestigo keeps renewing runs out for
+    // good (PlayStation's, about two months after the token was pasted), so it can be renewed before
+    sign_in: { problem: a.last_status === 'error' && !!sync.signInProblem?.(a.id), expires_at: signInEnds(a) },
+  };
+}
+
+/** Where sign-in links handed out wait for their pasted answer (an hour at most): private settings. */
+export function signInStore(settings) {
+  return { get: () => settings.get('nintendo_sign_ins') || {}, set: (v) => settings.set({ nintendo_sign_ins: v }) };
+}
+
+/** When an account's sign-in can no longer be renewed (PlayStation's refresh token), or null. */
+export function signInEnds(a) {
+  const t = Number(a.state?.refresh_expires_at);
+  return a.state?.refresh_token && Number.isFinite(t) && t > 0 ? t : null;
+}
+
+// response shapes documented in the OpenAPI document (`returns`), shared by the routes carrying them
+export const ACH_SUMMARY_DOC = '{ total, unlocked, percent (0-100, floored to 0.1), points, points_total (Xbox gamerscore; null elsewhere), '
+  + 'grades ({ platinum, gold, silver, bronze } unlocked; PlayStation, null elsewhere), last_unlocked_at, completed (everything unlocked, or the PlayStation platinum), '
+  + 'completed_at, fetched_at (when the platform was last read) } | null (never read, or not a platform title)';
+export const ACH_ITEM_DOC = '{ id (platform id: Steam apiname, Xbox achievement id, PlayStation "<npCommunicationId>:<trophyId>"; unique per entry), entry_id, platform, name, description, '
+  + 'icon_url, icon_locked_url, unlocked, unlocked_at (null: locked, or the platform has no time), rarity (% of players), points (Xbox gamerscore), '
+  + 'grade (PlayStation bronze|silver|gold|platinum), hidden, group (PlayStation trophy group) }';
+export const SESSION_ACH_DOC = 'achievements: { count, items: [{ id, entry_id, name, icon_url, rarity, points, grade, unlocked_at }] } - the unlocks that belong to the session (by time; see GET /games/{id}/achievements)';
+export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform, account_id, account_name, source, kind, minutes, window_start, window_end, started_at, ended_at, precise, confidence, device, note, sync_id, created_at, basis (tracked|imported|confirmed|anchored|estimated; null for undated history), '
+  + `${SESSION_ACH_DOC} }`;
+
+export const ESTIMATES = new Set(['include', 'exclude', 'only']);
+export const estimatesParam = (q, settings) => (ESTIMATES.has(q.estimates) ? q.estimates : settings.get('stats_estimates') || 'include');
+
+export function requireFields(platform, config) {
+  const p = providers[platform];
+  if (!p) throw new HttpError(400, `Unknown platform "${platform}". Use one of: ${Object.keys(providers).join(', ')}`);
+  const missing = p.fields.filter((f) => f.required && !String(config[f.key] ?? '').trim()).map((f) => f.label);
+  if (missing.length) throw new HttpError(400, `Missing: ${missing.join(', ')}`);
+  const problem = p.checkConfig?.(config);
+  if (problem) throw new HttpError(400, problem);
+}
+
+export function gameRow(g) {
+  return {
+    id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, rating: g.rating, notes: g.notes,
+    favorite: !!g.favorite, hidden: !!g.hidden, merge_locked: !!g.merge_locked,
+    minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
+    platforms: g.platforms ? String(g.platforms).split(',').filter(Boolean) : [],
+    entry_count: g.entry_count ?? 0,
+    last_played_at: Math.max(g.last_played_entry || 0, g.last_session || 0) || null,
+    created_at: g.created_at, updated_at: g.updated_at,
+  };
+}
+/** A date error as the API answers it (400, the plain sentence). */
+export const dateHttp = (fn) => { try { return fn(); } catch (e) { if (e instanceof DateError) throw new HttpError(400, e.message); throw e; } };
+
+// Library listing: per-game aggregates come from the (indexed) entries table and the
+// per-day rollup, never from scanning sessions, so it stays fast for huge libraries.
+export const RECENT_DAYS = 14;
+export function recentFromDay() {
+  const d = new Date(); d.setDate(d.getDate() - (RECENT_DAYS - 1)); // calendar days (DST-safe)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+export const GAME_LIST = `WITH agg AS (
+    SELECT game_id,
+      COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes,
+      GROUP_CONCAT(DISTINCT platform) platforms,
+      COUNT(*) entry_count,
+      MAX(COALESCE(last_played_at, 0)) last_played_entry,
+      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session
+    FROM entries GROUP BY game_id),
+  rec AS (
+    SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND day >= ? GROUP BY game_id)
+  SELECT g.*, agg.minutes, agg.platforms, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
+  FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
+
+export const GAME_SORTS = {
+  recent: 'MAX(agg.last_session, agg.last_played_entry) DESC, agg.minutes DESC, g.id',
+  playtime: 'agg.minutes DESC, g.id', title: 'g.title COLLATE NOCASE ASC, g.id', added: 'g.created_at DESC, g.id',
+  rating: 'COALESCE(g.rating, -1) DESC, agg.minutes DESC, g.id', trending: 'recent_minutes DESC, agg.minutes DESC, g.id',
+  released: '(SELECT release_date FROM game_meta WHERE game_id = g.id) IS NULL, (SELECT release_date FROM game_meta WHERE game_id = g.id) DESC, g.id',
+};
+
+export function sessionRow(s) {
+  return {
+    id: s.id, game_id: s.game_id, entry_id: s.entry_id, title: s.title, cover_url: s.cover_url, platform: s.platform,
+    account_id: s.account_id, account_name: s.account_name, source: s.source, kind: s.kind, minutes: s.minutes,
+    window_start: s.window_start, window_end: s.window_end, started_at: s.started_at, ended_at: s.ended_at,
+    precise: !!(s.started_at && s.ended_at), confidence: s.confidence || (s.started_at && s.ended_at ? 'pinned' : s.kind === 'play' ? 'window' : null),
+    device: s.device || null, note: s.note, sync_id: s.sync_id, created_at: s.created_at,
+    // what it rests on: tracked | imported (play), confirmed | anchored | estimated (estimate), null otherwise
+    basis: s.kind === 'play' ? (s.source === 'import' ? 'imported' : 'tracked') : s.kind === 'estimate' ? (s.basis || 'estimated') : null,
+  };
+}
+
+export const SESSION_SELECT = `SELECT s.*, e.game_id, e.platform, e.account_id, a.name account_name, g.title, g.cover_url
+  FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id`;
+
+/** tag=a|b: the items, with "\\|" and "\\\\" inside a name standing for | and \\ (names are free text). */
+export function splitTags(v) {
+  const out = []; let cur = '';
+  const s = String(v || '');
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && i + 1 < s.length) cur += s[++i];
+    else if (s[i] === '|') { out.push(cur); cur = ''; } else cur += s[i];
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+
+// strict booleans (as in settings and imports): "false" or "0" must never read as true
+export const flag = (v) => (v === true || v === 'true' || v === 1 || v === '1' ? 1 : 0);
+// A lifetime total above this is a mistake (seconds or a timestamp sent as minutes), and one past
+// 2^53 could not be read back at all: every page reading the entry would fail from then on.
+export const MAX_PLAYTIME_MIN = 100 * 366 * 1440; // a hundred years
+// search text for `LIKE ? ESCAPE '\'`: % and _ are literal characters, not wildcards
+export const likeText = (s) => `%${String(s).replace(/[\\%_]/g, '\\$&')}%`;
+/** toTime() of a body field; a value that is given but is not a time is a 400, never "no time". */
+export function timeField(b, k) {
+  const t = toTime(b[k]);
+  if (t == null && b[k] != null && b[k] !== '') throw new HttpError(400, `${k} is not a valid time`);
+  return t;
+}
+/** A body field that is text, or null when empty; anything else is a 400 (an object or a number cannot be stored as text). */
+export function textField(b, k, max = 0) {
+  if (b[k] == null || b[k] === '') return null;
+  if (typeof b[k] !== 'string') throw new HttpError(400, `${k} must be text`);
+  if (max && b[k].length > max) throw new HttpError(400, `${k} is at most ${max.toLocaleString('en-US')} characters`);
+  return b[k];
+}
+// What a body's free text may hold: a title is matched against every series and every other game
+// (100,000 characters of one took five seconds, and five more on each page that lists series)
+export const MAX_TITLE = 300;
+export const MAX_URL = 2000;
+export const MAX_NOTE = 2000;
+export const tooLong = (title) => { if (title.length > MAX_TITLE) throw new HttpError(400, `title is at most ${MAX_TITLE} characters`); };
+/** An account's config or schedule in a body: an object when given (a string would be stored letter by letter). */
+export function objectField(b, k) {
+  if (b[k] != null && (typeof b[k] !== 'object' || Array.isArray(b[k]))) throw new HttpError(400, `${k} must be an object`);
+  return b[k] || null;
+}
+/** A strict boolean in a body: "false" and "0" are false, anything that is neither true nor false is a 400. */
+export function boolField(b, k) {
+  if (![true, false, 'true', 'false', 1, 0, '1', '0'].includes(b[k])) throw new HttpError(400, `${k} must be true or false`);
+  return flag(b[k]);
+}
+/** A pushed value kept only when it is text (push clients send what they have). */
+export const textOr = (v, def = null) => (typeof v === 'string' && v ? v : def);
+/** A from/to query bound: a date (YYYY-MM-DD) covers that whole local day. */
+export function dayBound(v, end) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + (end ? 1 : 0)).getTime() - (end ? 1 : 0) : toTime(v);
+}
+
+/**
+ * The address a request came from: behind a proxy (TRUST_PROXY=true), the last one it added to
+ * X-Forwarded-For (the ones before it are whatever the client claimed); else the socket's.
+ */
+export function clientAddress(req) {
+  const fwd = env('TRUST_PROXY') === 'true' ? String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) : null;
+  return fwd || req.socket?.remoteAddress || '?';
+}
