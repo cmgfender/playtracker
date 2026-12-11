@@ -336,6 +336,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       const allowed = cors && req.headers.origin === cors;
       if (originHost !== host && !allowed) return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
     }
+    // SEC-7: a write with no Origin (older browsers) is still refused when the browser says it came
+    // from another site
+    if (who.via !== 'token' && !['GET', 'HEAD'].includes(req.method) && !req.headers.origin && req.headers['sec-fetch-site'] === 'cross-site' && !env('CORS_ORIGIN')) {
+      return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
+    }
 
     flushRollups(db); // no-op unless sessions changed outside a request (cheap queue check)
     let sent = false;

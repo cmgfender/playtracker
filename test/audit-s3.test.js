@@ -157,3 +157,27 @@ test('SEC-4: changing the password revokes full-access API tokens, and keeps rea
     assert.equal((await fetch(`${s.api}/stats/lifetime`, { headers: { authorization: `Bearer ${read.token}` } })).status, 200);
   } finally { s.stop(); }
 });
+
+test('SEC-7: a cookie/open write without Origin but marked cross-site is refused', async () => {
+  const s = await start();
+  try {
+    const r = await fetch(`${s.api}/settings`, { method: 'PUT', headers: { 'content-type': 'text/plain', 'sec-fetch-site': 'cross-site' }, body: JSON.stringify({ week_starts_on: 1 }) });
+    assert.equal(r.status, 403);
+    const ok = await fetch(`${s.api}/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ week_starts_on: 1 }) });
+    assert.equal(ok.status, 200);
+  } finally { s.stop(); }
+});
+
+test('SEC-6: a webhook that redirects is not followed', async () => {
+  const http = await import('node:http');
+  const { sendSummary } = await import('../src/services/webhook.js');
+  let followed = 0;
+  const target = http.createServer((req, res) => { followed++; res.end('ok'); });
+  await new Promise((r) => target.listen(0, '127.0.0.1', r));
+  const hop = http.createServer((req, res) => { req.resume(); res.writeHead(307, { location: `http://127.0.0.1:${target.address().port}/inside` }); res.end(); });
+  await new Promise((r) => hop.listen(0, '127.0.0.1', r));
+  try {
+    await assert.rejects(sendSummary(`http://127.0.0.1:${hop.address().port}/hook`, {}, 'A week'), /redirect/);
+    assert.equal(followed, 0);
+  } finally { target.close(); hop.close(); }
+});
