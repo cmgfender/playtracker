@@ -30,6 +30,9 @@ const ACH_STALE_AFTER = 30 * 24 * 3_600_000;
 // Xbox titles with fewer unlocks stored than Xbox reports: read again this often, this many per run
 const XBOX_SHORT_EVERY = 7 * 24 * 3_600_000;
 const XBOX_SHORT_MAX = 3;
+// a total lower than ours this many reports in a row, over a day or more, is the platform's own
+// correction, not a glitch (see applyItems: platform_offset)
+const LOW_SYNCS = 3;
 const PIN_MAX = 360; // a single delta up to 6h is treated as one continuous session
 // Xbox services on a PC report games started from Steam too, and can keep reporting one for hours
 // after it closes, or report it again later with nothing running. A run of PC sightings of a game
@@ -275,6 +278,12 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   const markGap = db.prepare("UPDATE sessions SET basis = 'gap' WHERE id IN (SELECT value FROM json_each(?)) AND confidence IS NOT 'exact'");
   const unpin = db.prepare("UPDATE sessions SET started_at = NULL, ended_at = NULL, window_start = ?, window_end = ?, confidence = 'window', note = ? WHERE id = ?");
   const continueSession = db.prepare('UPDATE sessions SET minutes = ?, started_at = ?, ended_at = ?, window_start = MIN(window_start, ?), window_end = MAX(window_end, ?), confidence = ? WHERE id = ?');
+  // what the engine keeps about a copy's platform readings, in its hist (null removes a key)
+  const setHist = (id, kv) => {
+    const sets = Object.entries(kv).map(([k]) => `'$.${k}', json(?)`);
+    db.prepare(`UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), ${sets.join(', ')}) WHERE id = ?`).run(...Object.values(kv).map((v) => JSON.stringify(v)), id);
+    db.prepare(`UPDATE entries SET hist = json_remove(hist, ${Object.entries(kv).filter(([, v]) => v == null).map(([k]) => `'$.${k}'`).join(', ') || "'$.__none'"}) WHERE id = ?`).run(id);
+  };
   const toInfer = new Set();
   const gapSpans = []; // [from, to] of lumps spread over days (their history neighbours are dated again)
   const seen = [];
@@ -733,8 +742,22 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     seen.push(entry.id);
     // totals of presence-tracked titles (no platform playtime) are ours: a report fetched before a
     // presence session was recorded must never take it away
-    if (account.state?.unmetered?.[extId] && !it.backfill) playtime = Math.max(playtime, entry.playtime_min);
-    const delta = playtime - entry.playtime_min;
+    const unmetered = !!account.state?.unmetered?.[extId];
+    if (unmetered && !it.backfill) playtime = Math.max(playtime, entry.playtime_min);
+    // A platform that lowered a total for good (see LOW_SYNCS): its readings are counted from where
+    // our total stood when it did, so play after it is new play again - until the platform's own
+    // number comes back (a jump no play could make), when its readings are taken as they are.
+    const eh = readable && !unmetered && !it.backfill ? safeJson(entry.hist, {}) : null;
+    let offset = eh?.platform_offset > 0 ? eh.platform_offset : 0;
+    if (offset) {
+      // (back: in one report it reached the number it stood at before it dropped, by a jump as big
+      // as the drop - play since then would climb there step by step)
+      const back = eh.platform_high != null && playtime >= eh.platform_high && eh.platform_raw != null && playtime - eh.platform_raw >= 0.9 * offset;
+      if (back) { offset = 0; setHist(entry.id, { platform_offset: null, platform_raw: null, platform_high: null }); }
+      else { if (eh.platform_raw !== playtime) setHist(entry.id, { platform_raw: playtime }); playtime += offset; }
+    }
+    let delta = playtime - entry.playtime_min;
+    if (eh && delta >= 0 && eh.platform_low) setHist(entry.id, { platform_low: null });
     if (delta === 0 || (delta > 0 && delta < minSession)) {
       // Nothing (or too little) changed. Keep the old snapshot time when a small delta is
       // pending so it accumulates into the next real session.
@@ -752,7 +775,21 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // at its high-water mark and only play above it is new.
       touchEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null, entry.id);
       stats.decreases = (stats.decreases || 0) + 1;
-      continue;
+      // ... unless it stays lower, report after report, for a day: the platform corrected itself
+      // (a reset stat, a merged save) and play after it would never be counted. Our total stands
+      // (what was counted stays counted); the platform's readings count on from it.
+      if (!eh) continue;
+      const raw = playtime - offset;
+      const low = { since: eh.platform_low?.since ?? now, n: (eh.platform_low?.n || 0) + 1, raw0: eh.platform_low?.raw0 ?? raw };
+      if (!(low.n >= LOW_SYNCS && now - low.since >= DAY)) { setHist(entry.id, { platform_low: low }); continue; }
+      // counted from the first lower reading: what was played while it stayed lower is play too
+      const high = entry.playtime_min - offset;
+      offset = entry.playtime_min - Math.min(low.raw0, raw);
+      setHist(entry.id, { platform_low: null, platform_offset: offset, platform_raw: raw, platform_high: high });
+      stats.rebased = (stats.rebased || 0) + 1;
+      playtime = raw + offset;
+      delta = playtime - entry.playtime_min;
+      if (delta <= 0 || delta < minSession) continue;
     }
 
     const prevMeta = safeJson(entry.meta, {});

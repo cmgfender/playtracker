@@ -6,6 +6,7 @@
 import { memo, dayKey } from './stats.js';
 import { membership } from './legends/members.js';
 import { hrs } from './legends/story.js';
+import { fmtMinutes } from '../util.js';
 
 const DAY = 86_400_000;
 const B = (text) => ({ b: text });
@@ -130,8 +131,9 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   if (ses.c >= 2) {
     const big = db.prepare(`SELECT s.minutes, COALESCE(s.started_at, s.ended_at, s.window_end) t FROM sessions s INDEXED BY sessions_entry_kind_time JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play' AND s.source != 'inferred'
       ORDER BY s.minutes DESC, s.id LIMIT 1`).get(id);
-    chapter('played', 'How you play it', B(count(ses.c, 'session')), ` on record, ${hrs(ses.m / ses.c)} at a time.`,
-      big && big.minutes >= 60 ? [' The longest: ', B(hrs(big.minutes)), big.t ? [' on ', { d: dayKey(big.t), p: 'day' }] : '', '.'] : '');
+    chapter('played', 'How you play it', B(count(ses.c, 'session')), ` on record, ${fmtMinutes(ses.m / ses.c)} at a time.`,
+      // (as the figures above it on the game page put them: "1h 12m", never "1.2 hours" beside it)
+      big && big.minutes >= 60 ? [' The longest: ', B(fmtMinutes(big.minutes)), big.t ? [' on ', { d: dayKey(big.t), p: 'day' }] : '', '.'] : '');
   } else if (g.dated >= 600 && span.months >= 2 && g.dated / span.months >= 120) {
     // (history an estimate spread thin over many years - 36 hours in 55 months - has no monthly pace worth telling)
     const per = g.dated / span.months;

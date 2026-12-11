@@ -183,6 +183,8 @@ export async function dashboard(view, stale) {
   const d = await summary;
   if (stale()) return;
   const hasData = d.lifetime.games > 0;
+  // before the first import there is nothing to tidy: the sidebar leaves that group out until then
+  document.documentElement.classList.toggle('no-data', !hasData);
   const greeting = (() => { const h = new Date().getHours(); return h < 5 ? 'Late night session?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; })();
   const syncing = d.accounts.some((a) => a.syncing);
 
@@ -241,7 +243,8 @@ export async function dashboard(view, stale) {
       ${kpi('This week', fmtMin(wk.total_minutes), noTracked ? 'Sessions appear after you play' : `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, sparkline(Array.from({ length: 7 }, (_, i) => wk.series[i]?.minutes ?? 0)), 'feature')}
       ${kpi('Today', fmtMin(d.today.total_minutes), d.today.top_games[0] ? esc(d.today.top_games[0].title) : 'Nothing yet')}
       ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), `${fmtMin(mo.avg_per_day_minutes)}/day avg${mo.estimated_minutes ? ` · +${fmtHours(mo.estimated_minutes)}h est.` : ''}`)}
-      ${kpi('Streak', `${streak}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)}
+      ${streak ? kpi('Streak', `${streak}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
+        : kpi('Best streak', `${mo.streaks.longest}<small> day${mo.streaks.longest === 1 ? '' : 's'}</small>`, mo.streaks.longest ? 'Play today to start a new one' : 'Days in a row with play')}
       ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h assumed` : ''}`)}
     </div>`,
     live: () => (d.playing_now?.length ? `<div class="card live-card"><div class="row wrap">${d.playing_now.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
@@ -253,7 +256,7 @@ export async function dashboard(view, stale) {
     top: () => `<div class="card"><div class="card-h"><h2>Top this month</h2></div>
         ${mo.top_games.length ? topList(mo.top_games, { coverFn: (g) => cover(g), limit: 6 }) : '<p class="muted">No play in the last 30 days.</p>'}</div>`,
     recent: () => `<div class="card"><div class="card-h"><h2>Recent sessions</h2><a href="/sessions" data-link>All sessions${arrow()}</a></div>
-        <div class="list dated" id="dash-recent">${d.recent_sessions.length ? groupByDay(d.recent_sessions).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${grp.items.map((s) => sessionItem(s, { dated: true })).join('')}`).join('') : '<p class="muted">No sessions yet — they appear after the next sync detects new playtime.</p>'}</div></div>`,
+        <div class="list dated" id="dash-recent">${d.recent_sessions.length ? groupByDay(d.recent_sessions.slice(0, 6)).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${grp.items.map((s) => sessionItem(s, { dated: true })).join('')}`).join('') : '<p class="muted">No sessions yet — they appear after the next sync detects new playtime.</p>'}</div></div>`,
     accounts: () => `<div class="card"><div class="card-h"><h2>Accounts</h2><a href="/accounts" data-link>Manage${arrow()}</a></div>
         <div class="list">${d.accounts.map((a) => `<div class="item">${platIcon(a.platform)}
           <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : a.last_status === 'error' ? `<span style="color:var(--bad)">Error · ${esc(a.last_error || '')}</span>`
@@ -442,7 +445,7 @@ function recapCard(w) {
     a.rarest && `Rarest unlock: <a class="link" href="/game/${a.rarest.game_id}" data-link>${esc(a.rarest.name || 'Hidden')}</a> (${a.rarest.rarity < 10 ? a.rarest.rarity.toFixed(1) : Math.round(a.rarest.rarity)}%)`,
     w.busiest_day && `Busiest: ${esc(w.busiest_day.weekday)}, ${fmtMin(w.busiest_day.minutes)}`,
   ].filter(Boolean);
-  return `<div class="card recap"><div class="card-h"><h2>Last week</h2><a href="/sessions?from=${w.week.start_day}&to=${w.week.end_day}" data-link>${span}${arrow()}</a></div>
+  return `<div class="card recap"><div class="card-h"><h2>Week of ${fmtDate(day(w.week.start_day))}</h2><a href="/sessions?from=${w.week.start_day}&to=${w.week.end_day}" data-link>${span}${arrow()}</a></div>
     ${w.minutes ? `<div class="recap-b">
       <div><div class="kpis k4 strip">
         ${kpi('Played', hoursVal(w.minutes), change)}
@@ -509,5 +512,6 @@ function weekCard(b) {
       ${b.days.map((x, i) => `<div class="wk7-c"><i class="${i === b.days.length - 1 ? 'on' : ''}" style="height:${x.minutes ? Math.max(3, (x.minutes / top) * 100) : 0}%"></i></div>`).join('')}
     </div>
     <div class="wk7-d">${b.days.map((x) => `<span>${wd(x.day).slice(0, 2)}</span>`).join('')}</div>
-    <p class="small muted" style="margin:10px 0 0">${usual ? `The dashed line is your usual day, about ${fmtMin(usual)}.` : 'After two weeks of play, a line shows your usual day.'}</p></div>`;
+    <p class="small muted" style="margin:10px 0 0">${usual ? `The dashed line is your usual day, about ${fmtMin(usual)}.` : 'After two weeks of play, a line shows your usual day.'}</p>
+    ${b.games?.length ? `<ol class="wk7-top" aria-label="Most played in the last 7 days">${b.games.slice(0, 3).map((g) => `<li><a href="/game/${g.game_id}" data-link class="ellipsis">${esc(g.title)}</a><span>${fmtMin(g.minutes)}</span></li>`).join('')}</ol>` : ''}</div>`;
 }

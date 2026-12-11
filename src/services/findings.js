@@ -95,12 +95,15 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     }
 
     // the day that carries the week
-    const wd = db.prepare(`SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m FROM play_days p WHERE ${W} AND p.day >= ? AND p.day <= ? GROUP BY w`).all(...args, fromDay, toDay);
+    // tracked play only, whatever `estimates` says: history dated by inference has no real weekdays,
+    // and this has to name the same day as the favourite weekday on Today and in Year in review
+    const wd = db.prepare(`SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m FROM play_days p WHERE ${W} AND p.estimated = 0 AND p.day >= ? AND p.day <= ? GROUP BY w`).all(...args, fromDay, toDay);
+    const wdTotal = wd.reduce((a, x) => a + x.m, 0);
     const spanDays = Math.round((parseDay(toDay) - parseDay(fromDay)) / DAY) + 1;
     if (wd.length >= 5 && spanDays >= 28) {
       const best = wd.reduce((a, x) => (x.m > a.m ? x : a)); const worst = wd.reduce((a, x) => (x.m < a.m ? x : a));
       const x = worst.m > 0 ? Math.round((best.m / worst.m) * 10) / 10 : null;
-      if (x && x >= 1.6) add('weekday', 'Your day', 40 + Math.min(30, x * 5), B(`${WEEKDAYS[best.w]}s`), ` carry ${pct(best.m, total)}% of your play, ${x}× your quietest day (${WEEKDAYS[worst.w]}).`);
+      if (x && x >= 1.6) add('weekday', 'Your day', 40 + Math.min(30, x * 5), B(`${WEEKDAYS[best.w]}s`), ` carry ${pct(best.m, wdTotal)}% of your tracked play, ${x}× your quietest day (${WEEKDAYS[worst.w]}).`);
     }
 
     // after midnight (tracked play with exact hours only)

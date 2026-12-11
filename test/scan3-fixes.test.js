@@ -1,0 +1,220 @@
+// Bugs found by the third server bug scan (Dec 2026), each proved first and kept fixed here:
+// Undo that kept the minutes it took back, Undo that removed rows which had taken an old id, Undo
+// that left a game with no copy, an export whose playthrough could not come back, dates read from
+// a year or a stray number, a platform total that dropped for good, and settings / pushed ids
+// that could not mean anything.
+process.env.TZ = process.env.TZ || 'America/New_York';
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { clock, local, startApp, guardNetwork, restoreNetwork, totalsMismatch, rollupMismatch, DAY, HOUR } from './suite/helpers/sessions-stats-harness.js';
+import { toTime } from '../src/util.js';
+
+const q = (h, sql, ...a) => h.db.prepare(sql).all(...a);
+const lastChange = (h) => q(h, 'SELECT MAX(id) m FROM changes')[0].m;
+const adds = (h) => { assert.deepEqual(totalsMismatch(h.db), [], 'every copy adds up'); assert.deepEqual(rollupMismatch(h.db), { bad: [], orphans: 0, stale: 0, pending: 0 }); };
+const noEmptyGame = (h) => assert.equal(q(h, 'SELECT COUNT(*) n FROM games g WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id)')[0].n, 0, 'no game without a copy');
+
+describe('Undo takes back only what its fix did', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('undoing the first of two logged sessions takes its minutes out of the total', async () => {
+    const g = (await h.post('/games', { title: 'Stardew Valley', merge: false })).id;
+    await h.post('/sessions', { game_id: g, minutes: 171, started_at: clock.now - 30 * HOUR });
+    const first = lastChange(h);
+    await h.post('/sessions', { game_id: g, minutes: 192, started_at: clock.now - 6 * HOUR });
+    await h.post(`/changes/${first}/undo`, {});
+    assert.deepEqual(q(h, 'SELECT minutes FROM sessions WHERE entry_id IN (SELECT id FROM entries WHERE game_id = ?)', g).map((r) => r.minutes), [192]);
+    assert.equal((await h.get(`/games/${g}`)).summary.total_minutes, 192, 'the game is the session left, not 363');
+    adds(h);
+  });
+
+  test('a removed session whose id another session took is not put back onto it, and its minutes go', async () => {
+    const g = (await h.post('/games', { title: 'DARK SOULS III', merge: false })).id;
+    await h.post('/sessions', { game_id: g, minutes: 81, started_at: clock.now - 20 * HOUR });
+    const sid = q(h, 'SELECT MAX(id) m FROM sessions')[0].m;
+    await h.del(`/sessions/${sid}`);
+    const deleted = lastChange(h);
+    // a new session of another game takes the freed id
+    const other = (await h.post('/games', { title: 'Celeste', merge: false })).id;
+    await h.post('/sessions', { game_id: other, minutes: 45, started_at: clock.now - 3 * HOUR });
+    assert.equal(q(h, 'SELECT MAX(id) m FROM sessions')[0].m, sid, '(the id was reused)');
+    await h.post(`/changes/${deleted}/undo`, {});
+    assert.deepEqual(q(h, 'SELECT entry_id, minutes FROM sessions WHERE id = ?', sid).map((r) => r.minutes), [45], 'Celeste keeps its session');
+    adds(h);
+  });
+});
+
+describe('Undo never removes a row that took an old id', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('undoing "Added" a game deleted since leaves the synced game that took its ids', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'a', config: {} });
+    await h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'a', title: 'Hades', playtime_minutes: 600 }] });
+    const added = (await h.post('/games', { title: 'Celeste', merge: false })).id;
+    const addChange = lastChange(h);
+    await h.del(`/games/${added}`);
+    clock.advance(DAY);
+    await h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'a', title: 'Hades', playtime_minutes: 600 }, { id: 'b', title: 'Portal 2', playtime_minutes: 300 }] });
+    clock.advance(DAY);
+    await h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'a', title: 'Hades', playtime_minutes: 600 }, { id: 'b', title: 'Portal 2', playtime_minutes: 420, last_played_at: clock.now - HOUR }] });
+    assert.equal(q(h, "SELECT game_id FROM entries WHERE ext_id = 'b'")[0].game_id, added, '(Portal 2 took the deleted game\'s id)');
+    const sessionsOf = () => q(h, "SELECT s.id, s.minutes FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.ext_id = 'b' AND s.kind = 'play' ORDER BY s.id");
+    const had = sessionsOf();
+    await h.post(`/changes/${addChange}/undo`, {});
+    assert.equal((await h.get('/stats/lifetime')).total_minutes, 1020, 'Portal 2 and its 7 hours are still here');
+    assert.deepEqual(sessionsOf(), had, 'and every session of it');
+    adds(h); noEmptyGame(h);
+  });
+
+  test('undoing a logged session deleted since leaves the synced session that took its id', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'b', config: {} });
+    await h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'x', title: 'Outer Wilds', playtime_minutes: 600 }] });
+    const g = (await h.post('/games', { title: 'Tetris Effect', merge: false })).id;
+    clock.advance(HOUR);
+    await h.post('/sessions', { game_id: g, minutes: 90, started_at: clock.now - 3 * HOUR });
+    const logged = lastChange(h);
+    const sid = q(h, 'SELECT MAX(id) m FROM sessions')[0].m;
+    await h.del(`/sessions/${sid}`);
+    clock.advance(DAY);
+    await h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'x', title: 'Outer Wilds', playtime_minutes: 700, last_played_at: clock.now - HOUR }] });
+    assert.equal(q(h, "SELECT s.id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.ext_id = 'x' AND s.kind = 'play'")[0].id, sid, '(the id was reused)');
+    await h.post(`/changes/${logged}/undo`, {});
+    assert.equal(q(h, "SELECT COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.ext_id = 'x' AND s.kind = 'play'")[0].n, 1, 'Outer Wilds keeps its tracked session');
+    adds(h);
+  });
+});
+
+describe('Undo leaves no game without a copy', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('a session logged on a game whose synced copy moved away: undone, the game goes', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'a', config: {} });
+    await h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'g9', title: 'Hades', playtime_minutes: 99 }, { id: 'g4', title: 'Outer Wilds', playtime_minutes: 150 }] });
+    const hades = q(h, "SELECT game_id FROM entries WHERE ext_id = 'g9'")[0].game_id;
+    const wilds = q(h, "SELECT game_id FROM entries WHERE ext_id = 'g4'")[0].game_id;
+    await h.post('/sessions', { game_id: hades, minutes: 107, started_at: clock.now - 5 * HOUR });
+    const logged = lastChange(h);
+    const synced = q(h, "SELECT id FROM entries WHERE ext_id = 'g9'")[0].id;
+    await h.post(`/entries/${synced}/move`, { game_id: wilds });
+    await h.post(`/changes/${logged}/undo`, {});
+    noEmptyGame(h); adds(h);
+    assert.equal((await h.get('/stats/lifetime')).total_minutes, 249);
+  });
+});
+
+describe('an export always comes back whole', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 6, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('a playthrough whose dates were set into the future comes back, undated, with its hours', async () => {
+    const g = (await h.post('/games', { title: 'Halo: Reach', merge: false })).id;
+    const pt = (await h.post(`/games/${g}/playthroughs`, { platform: 'PS2', year: 2021, minutes: 112, separate: true })).playthrough_id;
+    const r = await h.call('PATCH', `/entries/${pt}/history`, { first_played_at: clock.now + 30 * DAY });
+    assert.ok(r.status < 500);
+    const life = (await h.get('/stats/lifetime')).total_minutes;
+    const fresh = await startApp();
+    try {
+      const res = await fresh.post('/import', await h.get('/export'));
+      assert.equal(res.skipped, 0);
+      assert.equal((await fresh.get('/stats/lifetime')).total_minutes, life, 'the 112 minutes are not lost');
+    } finally { await fresh.close(); }
+  });
+});
+
+describe('dates read from a file', () => {
+  before(() => clock.install(local(2025, 6, 6, 12)));
+  after(() => clock.uninstall());
+
+  test('a year or a month stands for its span; stray numbers and impossible days are no date', () => {
+    const at = (t) => (t == null ? null : new Date(t).toString().slice(4, 21));
+    assert.equal(at(toTime('2009')), 'Jul 01 2009 12:00');
+    assert.equal(at(toTime(2009, { span: 'start' })), 'Jan 01 2009 12:00');
+    assert.equal(at(toTime('2009', { span: 'end' })), 'Dec 31 2009 20:00');
+    assert.equal(at(toTime('2009-03', { span: 'end' })), 'Mar 31 2009 20:00');
+    assert.equal(toTime('2025', { span: 'end' }), clock.now, 'this year ends now at the latest');
+    for (const v of ['1.5', ' 60 ', '12', '-5', '2025-02-30', '2025-13-01', 'abc', true, {}]) assert.equal(toTime(v), null, JSON.stringify(v));
+    assert.equal(at(toTime('2024-02-29')), 'Feb 29 2024 12:00');
+    assert.equal(toTime(1700000000), 1700000000000, 'seconds');
+    assert.equal(toTime('1700000000000'), 1700000000000, 'ms');
+    assert.equal(toTime(0), 0);
+  });
+
+  test('an imported row of years is dated within them, never in 1970', async () => {
+    guardNetwork();
+    const h = await startApp();
+    try {
+      await h.call('POST', '/import', 'title,platform,hours,first played,last played\nHalo 3,xbox,40,2008,2009\n', { 'content-type': 'text/csv' });
+      const e = q(h, 'SELECT last_played_at, hist FROM entries')[0];
+      assert.equal(new Date(e.last_played_at).getFullYear(), 2009);
+      assert.equal(new Date(JSON.parse(e.hist).first_played_at).getFullYear(), 2008);
+      const years = q(h, "SELECT DISTINCT substr(day, 1, 4) y FROM play_days ORDER BY y").map((r) => r.y);
+      assert.ok(years.length && years.every((y) => y === '2008' || y === '2009'), `dated in 2008-2009: ${years}`);
+    } finally { await h.close(); restoreNetwork(); }
+  });
+});
+
+describe('a platform total that drops', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+  const played = (id) => q(h, "SELECT COALESCE(SUM(s.minutes), 0) m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.ext_id = ? AND s.kind = 'play'", id)[0].m;
+
+  test('for good: play after it is counted, the hours counted before stay', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'a', config: {} });
+    const rep = (m) => h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'a', title: 'Hades', playtime_minutes: m, last_played_at: clock.now - HOUR }] });
+    await rep(1000); clock.advance(DAY); await rep(700);
+    for (let i = 1; i <= 5; i++) { clock.advance(DAY); await rep(700 + 60 * i); }
+    assert.equal(played('a'), 300, 'five hours played after the platform lowered its count');
+    assert.equal(q(h, "SELECT playtime_min m FROM entries WHERE ext_id = 'a'")[0].m, 1300);
+    adds(h);
+  });
+
+  test('for a while (a glitch): when the number comes back nothing is counted twice', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'b', config: {} });
+    const rep = (m) => h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'b', title: 'Celeste', playtime_minutes: m, last_played_at: clock.now - HOUR }] });
+    await rep(1000);
+    for (let i = 0; i < 6; i++) { clock.advance(10 * HOUR); await rep(0); }
+    clock.advance(2 * DAY); await rep(1060);
+    clock.advance(DAY); await rep(1120);
+    assert.equal(q(h, "SELECT playtime_min m FROM entries WHERE ext_id = 'b'")[0].m, 1120);
+    assert.equal(played('b'), 120);
+    adds(h);
+  });
+
+  test('one low report is still a glitch: the total holds', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'c', config: {} });
+    const rep = (m) => h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'c', title: 'Portal 2', playtime_minutes: m, last_played_at: clock.now - HOUR }] });
+    await rep(500); clock.advance(DAY); await rep(0); clock.advance(DAY); await rep(560);
+    assert.equal(q(h, "SELECT playtime_min m FROM entries WHERE ext_id = 'c'")[0].m, 560);
+    assert.equal(played('c'), 60);
+  });
+});
+
+describe('values that cannot mean anything are refused', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('a minimum session of more than two hours', async () => {
+    assert.equal((await h.call('PUT', '/settings', { min_session_minutes: 1e9 })).status, 400);
+    assert.equal((await h.call('PUT', '/settings', { min_session_minutes: 120 })).status, 200);
+    assert.equal((await h.call('PUT', '/settings', { max_overage_minutes: 1e9 })).status, 400);
+  });
+
+  test('a pushed game id that is an object, a list or blank', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'push', config: {} });
+    for (const id of [{}, [], true, '   ']) {
+      const r = await h.call('POST', `/accounts/${acc.id}/report`, { games: [{ id, title: 'Hades', playtime_minutes: 10 }] });
+      assert.equal(r.status, 400, JSON.stringify(id));
+    }
+    assert.equal(q(h, "SELECT COUNT(*) n FROM entries WHERE ext_id IN ('[object Object]', '', 'true')")[0].n, 0);
+    assert.equal((await h.call('POST', `/accounts/${acc.id}/report`, { games: [{ id: 42, title: 'Hades', playtime_minutes: 10 }] })).status, 200);
+  });
+});

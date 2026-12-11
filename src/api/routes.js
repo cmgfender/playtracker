@@ -492,11 +492,14 @@ export function registerRoutes(r, app) {
 
   r.get('/api/v1/games/:id', (c) => {
     const game = getGame(toInt(c.params.id));
-    const sessions = db.prepare(`${SESSION_SELECT} WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind IN ('play', 'baseline') ORDER BY s.sort_time DESC, s.id DESC LIMIT 300`).all(game.id).map(sessionRow);
+    // sessions=n: the newest n only (the TV draws 8); 300 at most, as always
+    const sessionLimit = clamp(c.query.sessions, 300, 0, 300);
+    const sessions = db.prepare(`${SESSION_SELECT} WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind IN ('play', 'baseline') ORDER BY s.sort_time DESC, s.id DESC LIMIT ?`).all(game.id, sessionLimit).map(sessionRow);
     const stats = computeStats(db, { range: 'all', gameId: game.id, group: 'month', weekStartsOn: settings.get('week_starts_on'), topLimit: 1 });
-    return { ...game, sessions, sessions_truncated: game.summary && game.summary.sessions > 300, series: stats.series, weekday: stats.weekday, story: gameStory(db, game.id) };
+    return { ...game, sessions, sessions_truncated: game.summary && game.summary.sessions > sessionLimit, series: stats.series, weekday: stats.weekday, story: gameStory(db, game.id) };
   }, {
     summary: 'Game detail with entries, latest 300 sessions, monthly history, achievement summaries',
+    query: { sessions: '0..300: how many of the newest sessions to send (default 300)' },
     returns: `The game (as in GET /games) plus entries[] (each with history and achievements), achievements (the game's counted entries together: counts add up, completed when any entry is), summary, sessions, series, weekday. story: { standing: { rank, of (its place among the games you played, by hours), share (% of all your time), years: [{ year, rank, of, minutes }] (the years it was among your ten most played), platform: { id, rank, of } | null, series: { id, name, rank, of, share } | null }, span: { first_day, last_day, first_estimated, days, months, years, busiest: { key, minutes } | null }, chapters: [{ id, title, parts }] (told like a legend's) } | null (a game only on the wish list). achievements: ${ACH_SUMMARY_DOC}. The full list: GET /games/{id}/achievements.`,
   });
 
@@ -507,10 +510,13 @@ export function registerRoutes(r, app) {
     if (!['all', 'unlocked', 'locked'].includes(state)) throw new HttpError(400, 'state must be all, unlocked or locked');
     const entryId = c.query.entry_id ? toInt(c.query.entry_id) : null;
     if (c.query.entry_id && !db.prepare('SELECT 1 FROM entries WHERE id = ? AND game_id = ?').get(entryId, id)) throw new HttpError(404, 'Entry not found in this game');
-    return gameAchievements(db, id, { entryId, state });
+    const out = gameAchievements(db, id, { entryId, state });
+    // limit: the first n items only (the TV draws its newest 12); total still counts them all
+    if (c.query.limit != null && out && Array.isArray(out.items)) return { ...out, items: out.items.slice(0, clamp(c.query.limit, 100, 1, 10000)) };
+    return out;
   }, {
     summary: 'A game\'s achievements / trophies: unlocked first (newest first), then locked in the platform\'s order, each with the session it was unlocked in',
-    query: { entry_id: 'only this entry (platform copy) of the game', state: 'all (default) | unlocked | locked' },
+    query: { entry_id: 'only this entry (platform copy) of the game', state: 'all (default) | unlocked | locked', limit: 'only the first n items (total still counts every one)' },
     returns: `{ game_id, summary: ${ACH_SUMMARY_DOC} (the counted entries together), entries: [{ entry_id, platform, account_id, account_name, title, excluded, achievements: summary }], total, `
       + `items: [${ACH_ITEM_DOC.slice(0, -2)}, session: { id, started_at, ended_at, precise } | null, session_kind: 'tracked' | 'history' | null }] }. `
       + 'The session is found by time: the tracked play session whose span holds the unlock (exact times first, else its sync window; 10 minutes of slack after the end), else the dated history estimate whose window holds it (session_kind history), else null. precise = false: started_at / ended_at are the window.',
@@ -1319,6 +1325,9 @@ export function registerRoutes(r, app) {
       if (!g || typeof g !== 'object' || Array.isArray(g)) return;
       const ext = g.id ?? g.ext_id ?? g.title ?? g.name;
       if (ext == null || ext === '') return;
+      // an id is text or a number: an object or a list would be stored as "[object Object]" or "",
+      // and every report would make another game of it
+      if (!['string', 'number'].includes(typeof ext) || !String(ext).trim()) throw new HttpError(400, `games[${i}].id must be text or a number`);
       for (const k of ['playtime_minutes', 'playtime_hours']) {
         if (g[k] != null && !(Number.isFinite(Number(g[k])) && Number(g[k]) >= 0)) throw new HttpError(400, `games[${i}].${k} must be a non-negative number`);
         const max = k === 'playtime_hours' ? MAX_PLAYTIME_MIN / 60 : MAX_PLAYTIME_MIN;

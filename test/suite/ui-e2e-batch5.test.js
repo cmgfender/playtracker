@@ -239,7 +239,7 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       const groups = await card.locator('.ach-g').evaluateAll((els) => els.map((g) => ({ head: g.querySelector('.ach-gh').textContent.trim(), names: [...g.querySelectorAll('.ach-row .ttl')].map((t) => t.textContent.trim()) })));
       const tracked = api.items.filter((x) => x.session_kind === 'tracked');
       assert.equal(tracked.length, 2, 'the fixture: two unlocks in a tracked session');
-      assert.match(groups[0].head, /^Earned during the session on /);
+      assert.match(groups[0].head, /^Session · /);
       assert.deepEqual(groups[0].names, ['Paraglider', 'Shrine Seeker'], 'newest first, both in one session group');
       const hist = api.items.filter((x) => x.session_kind === 'history');
       if (hist.length) assert.ok(groups.some((g) => /^Before tracking/.test(g.head) && g.names.includes('Old Friend')), 'history unlocks: "Before tracking"');
@@ -605,7 +605,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
     const h = await visit(S, `/wrapped/${YEAR}`);
     const { page } = h;
     try {
-      assert.equal(await h1(page), `Your ${YEAR} trail`);
+      assert.equal(await h1(page), `${YEAR} in review`);
       assert.equal(await page.title(), `${YEAR} in review · Vestigo`);
       const big = () => page.locator('.wcard.g1 .big').innerText();
       const w = await S.ok(`/stats/year/${YEAR}`);
@@ -626,7 +626,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       await page.locator(`.wr-years a[href="/wrapped/${prev}"]`).click();
       await waitUntil(() => new URL(page.url()).pathname === `/wrapped/${prev}`, { message: 'previous year' });
       await waitView(page);
-      assert.equal(await h1(page), `Your ${prev} trail`);
+      assert.equal(await h1(page), `${prev} in review`);
       const wp = await S.ok(`/stats/year/${prev}`);
       assert.equal(await big(), `${Math.round(wp.total_minutes / 60).toLocaleString()} hours`);
       await page.goto(`${S.origin}/wrapped/${YEAR}`);

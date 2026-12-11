@@ -80,7 +80,8 @@ describe('Vestigo web UI: milestones', UI, () => {
         assert.equal((await h.page.locator('h1').innerText()).trim(), 'Trophy case');
         assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^\d+ trophies earned$/);
         assert.match(await h.page.locator('.tc-case .tc-sub').innerText(), /^From 60 hours, /);
-        assert.equal(await h.page.locator('.tc-tally li').count(), 4, 'platinum, gold, silver, bronze');
+        const metals = Object.entries(want.grades || {}).filter(([, n]) => n > 0).length;
+        assert.equal(await h.page.locator('.tc-tally li').count(), metals, 'only the metals earned: no row of zeros');
         assert.ok(await h.page.locator('.tc-shelf-trophies .tc-tr', { hasText: '60 hours' }).count() === 0, 'no milestone below its rung');
         assert.ok(await h.page.locator('.tc-shelf-trophies .tc-tr').count() >= 1);
         assert.ok(await h.page.locator('#tc-records .tc-rec', { hasText: 'Most played' }).isVisible());

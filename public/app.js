@@ -168,6 +168,31 @@ export function cover(g, cls = '', style = '') {
   return `<div class="cover ${cls}" style="--ph-h:${coverHue(title)};${style}"><div class="ph"><span class="full">${esc(full)}</span><span class="ini">${esc(monogram(title))}</span></div>${img}</div>`;
 }
 
+/**
+ * A cover that would not load, swapped for its tinted monogram instead of a blank box: in a
+ * .fr-covers strip the strip closes up, and once none is left it becomes the placeholder
+ * (data-mono, data-h on the strip); a lone image takes data-mono, data-h and data-ph (its
+ * placeholder's class) from itself. Called from onerror="vgImgFail(this)".
+ */
+window.vgImgFail = (img) => {
+  const box = img.closest('.fr-covers');
+  if (box) {
+    img.remove();
+    const n = box.querySelectorAll('img').length;
+    if (n) { box.classList.remove('n2', 'n3', 'n4'); if (n > 1) box.classList.add(`n${n}`); return; }
+    box.className = 'fr-covers ph';
+    box.style.setProperty('--ph-h', box.dataset.h || 0);
+    box.innerHTML = `<span>${esc(box.dataset.mono || '')}</span>`;
+    return;
+  }
+  const span = document.createElement('span');
+  span.className = img.dataset.ph || 'ph';
+  span.style.setProperty('--ph-h', img.dataset.h || 0);
+  span.textContent = img.dataset.mono || '';
+  span.setAttribute('aria-hidden', 'true');
+  img.replaceWith(span);
+};
+
 // ---------- icons (inline, stroke-based) ----------
 const P = {
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
@@ -248,9 +273,9 @@ export const APP = 'Vestigo';
 export const MARK = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='4.2' stroke-linecap='round' aria-hidden='true'><path d='M4.06 4.16 5.53 7.01' opacity='.55'/><path d='M7.96 11.72 9.43 14.56' opacity='.8'/><path d='M14.57 14.56 16.04 11.72M18.47 7.01 19.94 4.16'/><circle cx='12' cy='19.54' r='2.4' fill='currentColor' stroke='none'/></svg>";
 const TAGLINE = 'Every session leaves a trace.';
 
-/** Tile + wordmark. `sub` adds the "Media tracker" line (sidebar); `stacked` is the centred login / first-run lockup. */
+/** Tile + wordmark. `sub` adds the "Game tracker" line (sidebar); `stacked` is the centred login / first-run lockup. */
 export function brand({ sub = false, stacked = false, link = true, cls = '' } = {}) {
-  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? '<small>Media tracker</small>' : ''}</span>`;
+  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? '<small>Game tracker</small>' : ''}</span>`;
   const c = `brand${stacked ? ' brand-stack' : ''}${cls ? ` ${cls}` : ''}`;
   return link ? `<a class="${c}" href="/" data-link aria-label="${APP} home">${inner}</a>` : `<div class="${c}">${inner}</div>`;
 }
@@ -686,7 +711,7 @@ function shell() {
       ${brand({ sub: true })}
       <button class="side-search" data-action="palette" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
       <nav class="side-nav" aria-label="Main">
-        ${NAV_GROUPS.map((g, i) => `<div class="nav-sec" role="group" aria-labelledby="ng-${i}"><div class="nav-group" id="ng-${i}">${g}</div>
+        ${NAV_GROUPS.map((g, i) => `<div class="nav-sec" data-sec="${g.toLowerCase().replace(/\W+/g, '-')}" role="group" aria-labelledby="ng-${i}"><div class="nav-group" id="ng-${i}">${g}</div>
           ${items.filter((n) => n.group === g).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}${badge(n)}`)).join('')}</div>`).join('')}
       </nav>
       <div class="side-foot col">
@@ -932,7 +957,41 @@ export function scrollHints(root) {
 document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg')) scrollHint(e.target); }, true);
 window.addEventListener('resize', () => $$('#view .chips, #view .seg').forEach(scrollHint));
 
+// Sideways rows (Jump back in, library shelves, the trophy case's shelves): with a mouse there is no
+// sideways swipe, so a row that runs past its edge gets a back and a forward button (CSS shows them
+// only where the pointer is fine and hovers). Each moves the row by most of its width.
+const ROW_SEL = '.carousel, .shelf-row, .tc-shelf, .fr-eras';
+function rowEnds(row) {
+  const w = row.parentElement;
+  if (!w?.classList.contains('hs-wrap')) return;
+  const over = row.scrollWidth > row.clientWidth + 4;
+  w.classList.toggle('hs-over', over);
+  w.querySelector('.hs-prev').disabled = !over || row.scrollLeft <= 2;
+  w.querySelector('.hs-next').disabled = !over || row.scrollLeft + row.clientWidth >= row.scrollWidth - 2;
+}
+export function rowArrows(root) {
+  for (const row of root.querySelectorAll(ROW_SEL)) {
+    if (row.parentElement?.classList.contains('hs-wrap')) { rowEnds(row); continue; }
+    const wrap = document.createElement('div');
+    wrap.className = 'hs-wrap';
+    row.before(wrap);
+    wrap.append(row);
+    wrap.insertAdjacentHTML('beforeend', `<button type="button" class="hs-btn hs-prev" aria-label="Scroll back" tabindex="-1">${icon('back')}</button><button type="button" class="hs-btn hs-next" aria-label="Scroll forward" tabindex="-1">${icon('chevR')}</button>`);
+    rowEnds(row);
+  }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('.hs-btn');
+  if (!b) return;
+  const row = b.parentElement.querySelector(ROW_SEL);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  row.scrollBy({ left: (b.classList.contains('hs-next') ? 1 : -1) * row.clientWidth * 0.8, behavior: reduce ? 'auto' : 'smooth' });
+});
+document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches(ROW_SEL)) rowEnds(e.target); }, true);
+window.addEventListener('resize', () => document.querySelectorAll(`#view ${ROW_SEL}`).forEach(rowEnds));
+
 function afterRender(view) {
+  rowArrows(view);
   toolbarRO?.disconnect();
   const tb = view.querySelector(':scope > .toolbar');
   if (tb && toolbarRO) toolbarRO.observe(tb);

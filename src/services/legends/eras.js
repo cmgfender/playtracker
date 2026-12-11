@@ -135,7 +135,7 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
         const g = title.get(id);
         const minutes = Math.round(run.reduce((a, r) => a + r.minutes, 0));
         const going = run.at(-1).n >= nowYm - 1;
-        if (g) out.push({ key: `game:${id}:${Math.floor(run[0].n / 12)}`, name: `The ${g.title} ${len >= 18 ? 'years' : 'months'}`, from: `${ymKey(run[0].n)}-01`, to: going ? null : lastDay(ymKey(run.at(-1).n)), minutes,
+        if (g) out.push({ key: `game:${id}:${Math.floor(run[0].n / 12)}`, name: `${/^the\s/i.test(g.title) ? '' : 'The '}${g.title} ${len >= 18 ? 'years' : 'months'}`, from: `${ymKey(run[0].n)}-01`, to: going ? null : lastDay(ymKey(run.at(-1).n)), minutes,
           why: `Your most played game for ${len} months`, game: g });
       }
       run = [];

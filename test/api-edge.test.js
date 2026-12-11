@@ -169,3 +169,26 @@ describe('API edges: accounts', () => {
     assert.equal((await h.patch(`/accounts/${acc.id}`, { schedule: null })).schedule, null);
   });
 });
+
+describe('API edges: a shorter game page', () => {
+  let h; let game;
+  before(async () => {
+    guardNetwork();
+    h = await startApp();
+    game = await addGame(h, 'Often Played');
+    for (let d = 5; d >= 1; d--) await logSession(h, game, Date.now() - d * DAY, 30 + d);
+  });
+  after(async () => { await h?.close(); restoreNetwork(); });
+
+  test('sessions=n sends the newest n and says the list is cut; totals stay whole', async () => {
+    const page = await h.get(`/games/${game}`);
+    assert.equal(page.sessions.length, 5);
+    assert.equal(page.sessions_truncated, false);
+    const two = await h.get(`/games/${game}?sessions=2`);
+    assert.deepEqual(two.sessions.map((s) => s.id), page.sessions.slice(0, 2).map((s) => s.id), 'the newest two');
+    assert.equal(two.sessions_truncated, true);
+    assert.deepEqual([two.minutes, two.summary.sessions], [page.minutes, page.summary.sessions]);
+    assert.deepEqual((await h.get(`/games/${game}?sessions=0`)).sessions, []);
+    assert.equal((await h.get(`/games/${game}?sessions=9999`)).sessions.length, 5, 'more than 300 is read as 300');
+  });
+});
