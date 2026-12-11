@@ -162,6 +162,9 @@ test('without a password, backups are kept but only downloadable from this machi
     const dl = await away(`/backups/${made.name}`);
     assert.equal(dl.status, 403);
     assert.match(dl.body.toString(), /Set a password/);
+    const now = await away('/backup');
+    assert.equal(now.status, 403, 'the SQLite backup download too');
+    assert.equal((await fetch(`${base}/backup`)).status, 200, 'still from this machine');
   } finally {
     inst.server.closeAllConnections?.();
     inst.close();

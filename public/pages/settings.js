@@ -407,7 +407,7 @@ export async function settings(view, stale) {
           <div id="imp-r" class="small" style="margin-top:10px" aria-live="polite"></div>
         </div>
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
-          <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a><a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a></div>
+          <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a>${bk?.can_download === false ? '' : `<a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a>`}</div>${bk?.can_download === false ? '<p class="small muted" style="margin:6px 0 0">The SQLite backup and the kept backups download once a password is set (Security): each holds your account keys.</p>' : ''}
           <p class="small muted">Everything is stored in the container’s <code>/data</code> volume — on Unraid, map it to a folder under <code>/mnt/user/appdata</code>. <a href="/system" data-link class="link">System</a> shows the database file in use.</p>
           ${bk ? `<h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
           ${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, bk.dir ? `Copies of the database in <code>${esc(bk.dir)}</code>${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}` : 'Not available: this instance keeps its database in memory')}
