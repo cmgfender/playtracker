@@ -465,7 +465,9 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
     return b;
   };
   const assumedWords = (mins) => (!hint.assumed || !mins ? '' : `The ${fmtMin(hint.assumed)} assumed from its achievements go: the game counts your ${fmtMin(mins)} instead.`);
-  const links = [{ label: 'Fill in a form instead', form: true }, ...alt];
+  // a game you have not played yet (a wishlist or backlog game) is one tap away wherever the + opens
+  const addOnly = { label: 'Add a game without play (wishlist, backlog)', run: (typed) => import('./when.js').then((m) => m.addGameModal({ title: typed || '' })).catch(fail) };
+  const links = [{ label: 'Fill in a form instead', form: true }, ...alt, ...(game ? [] : [addOnly])];
   return fixSheet({
     title: game ? `Add play: ${esc(game.title)}` : 'Add play',
     choices: [{
@@ -520,7 +522,8 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
           if (!b) return;
           const l = links[Number(b.dataset.alt)];
           el.querySelector('.mh [data-close]').click();
-          setTimeout(() => (l.form ? logSessionModal(picked, onDone) : l.run()), 0);
+          const typed = picked ? '' : (gp?.value || '').trim();
+          setTimeout(() => (l.form ? logSessionModal(picked, onDone) : l.run(typed)), 0);
         });
       },
       request: async (dry) => {

@@ -186,7 +186,7 @@ export async function legendPage(view, kind, id, stale) {
     ${standingLine(l)}
     <div class="card lg-story" style="margin-top:16px"><div class="card-h"><h2>The story</h2></div>
       ${l.chapters.length ? l.chapters.map((c) => `<div class="lg-ch" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('')
-    : `<p class="muted">${kind === 'era' ? 'Nothing you played is dated to this era yet. History from before tracking fills in as its dates are set (Improve history).' : 'There is nothing to tell yet: none of it has been played.'}</p>`}</div>
+    : `<p class="muted">${kind === 'era' ? 'Nothing you played is dated to this era yet. History from before tracking fills in as its dates are set (Date old games, under More).' : 'There is nothing to tell yet: none of it has been played.'}</p>`}</div>
     ${timeChart(l)}
     ${kind === 'era' ? eraCompare(l) : ''}
     ${kind === 'era' && l.milestones?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Milestones reached in it</h2><a class="small" href="/milestones" data-link>All milestones${icon('arrowR', 'ic-inline')}</a></div>

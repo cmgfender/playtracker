@@ -127,7 +127,7 @@ function savedTick(at, what) {
  * The sections, in the groups the list shows them, as iOS Settings does: [id, name, icon, tile colour, more words search knows them by].
  * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
  */
-const SECTIONS = [
+export const SETTINGS_INDEX = [
   ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription icloud device']]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', '#7656ff', 'theme dark light black auto colour color accent density compact time format hours week monday sunday start page install app'],
@@ -168,7 +168,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst }) {
   const narrow = matchMedia('(max-width: 860px)');
   const panes = [...view.querySelectorAll('.set-pane')];
   const has = (id) => panes.some((p) => p.id === id);
-  const groups = SECTIONS.map(([g, rows]) => [g, rows.filter(([id]) => has(id))]).filter(([, rows]) => rows.length);
+  const groups = SETTINGS_INDEX.map(([g, rows]) => [g, rows.filter(([id]) => has(id))]).filter(([, rows]) => rows.length);
   const meta = Object.fromEntries(groups.flatMap(([g, rows]) => rows.map(([id, name, ic, c, kw]) => [id, { id, name, ic, c, kw, group: g }])));
   const warn = (t) => `<span class="set-val warn">${t}</span>`;
   // what each row says on its right, as iOS shows a setting's value
@@ -449,6 +449,7 @@ export async function settings(view, stale) {
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
+          <p class="small muted" style="margin-top:-6px">Messages from this server to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link.${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ' Alerts on an iPhone are set in the Vestigo iPhone app.'}</p>
           <div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with ntfy, Gotify bridges, Home Assistant, n8n…</div></div>
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
           ${sw('weekly_summary', 'Weekly summary', `Last week’s hours, top games, new games and achievements, sent on ${WEEKDAY[s.week_starts_on ?? 1]}s (the first day of your week)`)}

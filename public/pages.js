@@ -9,7 +9,7 @@ import { stats } from './pages/stats.js';
 import { wrapped } from './pages/wrapped.js';
 import { duplicates } from './pages/duplicates.js';
 import { accounts } from './pages/accounts.js';
-import { settings } from './pages/settings.js';
+import { settings, SETTINGS_INDEX } from './pages/settings.js';
 import { apidocs, system } from './pages/system.js';
 import { historyPage } from './pages/history.js';
 import { more } from './pages/more.js';
@@ -24,3 +24,4 @@ export { layoutModal } from './pages/dashboard.js';
 export const pages = { dashboard, library, game, sessions, stats, insights, wrapped, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
   // (before Legends a series had a page of its own: it is its legend now)
   franchise: (view, key, stale) => legendPage(view, 'series', key, stale) };
+export { SETTINGS_INDEX };

@@ -8,6 +8,7 @@ import { hourLabel, emptyState, fmtRarity, achIcon, shareButton, bindShare } fro
 // Year in review
 // =====================================================================
 export async function wrapped(view, year, stale) {
+  try { localStorage.setItem(`vestigo-wr-seen-${year}`, '1'); } catch { /* private mode */ }
   const est = new URLSearchParams(location.search).get('estimates') === 'exclude' ? 'exclude' : 'include';
   const y = Number(year);
   const opt = (u) => api(u).catch(() => null);
@@ -41,11 +42,11 @@ export async function wrapped(view, year, stale) {
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Year">${step(prev, 'prev')}<span class="wr-y" aria-current="page">${y}</span>${step(next, 'next')}</nav>
         ${w.total_minutes ? shareButton('.wrapped', `My ${y} in games`, `${fmtHours(w.total_minutes)} hours${top ? `, most of all ${top.title}` : ''}. My ${y} in games, tracked with Vestigo.`) : ''}
-        <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Before tracking</label>
+        <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Hours before Vestigo</label>
       </div>
     </div>`;
   if (!w.total_minutes) {
-    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No tracks in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Before tracking" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Improve history</a>`)}</div></div>`;
+    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No tracks in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Hours before Vestigo" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Date old games</a>`)}</div></div>`;
     bindWrapped();
     return;
   }

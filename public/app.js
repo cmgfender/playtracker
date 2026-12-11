@@ -1,4 +1,4 @@
-import { pages, addPlaySheet, layoutModal } from './pages.js';
+import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 
 // ---------- tiny helpers ----------
@@ -592,7 +592,7 @@ const NAV = [
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
   { path: '/duplicates', label: 'Duplicates', icon: 'dupes', group: 'Tidy up', badge: 'dupes' },
-  { path: '/history', label: 'Improve history', icon: 'history', group: 'Tidy up' },
+  { path: '/history', label: 'Date old games', icon: 'history', group: 'Tidy up' },
   { path: '/fixes', label: 'Recent fixes', icon: 'undo', group: 'Tidy up' },
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
@@ -749,7 +749,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Improve history', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -1316,7 +1316,14 @@ if (window.vestigoApp) {
 }
 
 // ---------- command palette and keyboard shortcuts ----------
-const SETTINGS_SECTIONS = [['Appearance', 'appearance'], ['Library', 'library'], ['Today page', 'home'], ['Sync schedule', 'schedule'], ['Sessions', 'detection'], ['Games with no hours', 'assumed'], ['Import', 'import'], ['Export & backups', 'export'], ['Game details', 'metadata'], ['Yamtrack', 'yamtrack'], ['Notifications', 'notifications'], ['Password', 'security'], ['API tokens & TV', 'tokens']];
+/** Settings sections with the words their own search knows ("dark", "csv"): the palette finds them by those too. */
+const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => id !== 'ios-app' || window.vestigoApp);
+/** Words people search for that a page's name does not say. */
+const PAGE_WORDS = {
+  '/': 'home dashboard brief week', '/library': 'games collection owned', '/milestones': 'trophy case milestones awards medals',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in',
+  '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
+};
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
 async function toggleTheme() {
@@ -1336,6 +1343,7 @@ function download(href) {
 }
 const ACTIONS = () => [
   { label: 'Add play', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
+  { label: 'Add a game', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
   { label: 'What should I play?', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Sync all', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
@@ -1346,12 +1354,15 @@ const ACTIONS = () => [
 ];
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
-  ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group })),
+  ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'You'],
-    ['Legends', 'book', '/legends', 'You'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You']].map(([label, ic, href, sub]) => ({ label, icon: ic, href, sub })),
-  ...SETTINGS_SECTIONS.map(([label, id]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup' })),
+    ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
+  // a status word opens the library on those games ("backlog", "wishlist", "finished")
+  ...Object.entries(STATUSES).filter(([k]) => k !== 'unset').map(([k, v]) => ({ label: `Library: ${v.label}`, icon: 'library', href: `/library?status=${k}`, sub: 'Games with this status', kw: STATUS_WORDS[k] || '' })),
+  ...SETTINGS_SECTIONS().map(([id, label, , , kw]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup', kw })),
 ];
+const STATUS_WORDS = { wishlist: 'want to play wish', backlog: 'to play pile shame', beaten: 'finished done', completed: 'finished 100% platinum done', playing: 'now current', dropped: 'abandoned gave up quit', paused: 'on hold' };
 /** Does every word of the query start a word of `text` (or appear in it)? */
 const matches = (text, q) => { const t = text.toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
 
@@ -1397,7 +1408,9 @@ export function palette() {
       const search = () => {
         const q = input.value.trim();
         const my = ++seq;
-        const pagesHit = (q ? PAGES().filter((p) => matches(`${p.label} ${p.sub}`, q)) : navItems().slice(0, 6).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group }))).slice(0, 6);
+        // a page's name first, then pages found only by their words
+        const named = (p) => matches(`${p.label} ${p.sub}`, q);
+        const pagesHit = (q ? [...PAGES().filter(named), ...PAGES().filter((p) => !named(p) && p.kw && matches(p.kw, q))] : navItems().slice(0, 6).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group }))).slice(0, 6);
         const actionsHit = q ? ACTIONS().filter((a) => matches(a.label, q)) : ACTIONS().slice(0, 4);
         const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : 'Unplayed'}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
@@ -1405,7 +1418,10 @@ export function palette() {
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
         pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q } : {}), limit: '6', hidden: 'all', sort: 'recent' })}`), series]).then(([r, fr]) => {
           if (my !== seq || !el.isConnected) return;
-          draw([{ id: 'games', title: q ? 'Games' : 'Recently played', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]);
+          // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
+          const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
+          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Not in your library: add it, played or not', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
+          draw([{ id: 'games', title: q ? 'Games' : 'Recently played', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
         }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
         return pending;
       };
