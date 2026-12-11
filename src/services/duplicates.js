@@ -1,5 +1,5 @@
 import { matchScore, normalizeTitle, similarity } from './titles.js';
-import { RULES } from './franchises/match.js';
+import { RULES, entryOf } from './franchises/match.js';
 
 // What may follow a game's title and still be that game: an edition (one that names itself in up to two
 // words: "Expanded Edition", "Game of the Year Edition" is already gone from the normalised title), a
@@ -30,6 +30,22 @@ function cores(title) {
   }
   return out;
 }
+/** The title with a store's build name taken off, normalised ("Cities: Skylines - Windows 10 Edition" -> "cities skylines"). */
+const PLATFORM_TAIL = tail('(?:windows 10|windows pc|xbox series x ?\\| ?s|xbox one|xbox 360|console|pc|ps4|ps5)(?: edition| version)?|for (?:xbox one|xbox series x ?\\| ?s|xbox 360|pc|windows 10)');
+export function baseOf(g) {
+  if (g.base != null) return g.base;
+  let t = String(g.title || '').trim();
+  for (let i = 0; i < 2; i++) { const cut = t.replace(PLATFORM_TAIL, '').trim(); if (!cut || cut === t) break; t = cut; }
+  return normalizeTitle(t);
+}
+
+/** Both titles are curated releases, and not the same one. */
+function curatedApart(a, b) {
+  const x = entryOf({ title: a.title }); if (!x?.e) return false;
+  const y = entryOf({ title: b.title }); if (!y?.e) return false;
+  return x.e !== y.e;
+}
+
 /** Not the game: a beta, a demo, bonus content, a soundtrack. */
 const notTheGame = (title) => RULES.test.test(title) || RULES.bonus.test(title);
 
@@ -47,6 +63,14 @@ const notTheGame = (title) => RULES.test.test(title) || RULES.bonus.test(title);
 export function sameGame(a, b) {
   if (a.norm_title === b.norm_title) return 1;
   if (notTheGame(a.title) !== notTheGame(b.title)) return 0;
+  // two releases the series pages know apart are two games: a remaster, remake or collection that
+  // came out on its own (Oblivion / Oblivion Remastered, Mass Effect / Legendary Edition, Call of
+  // Duty: Modern Warfare (2019) / Modern Warfare Remastered). A store's "Remastered" build of the same
+  // release (Cities: Skylines - Remastered) is none of these and stays a copy.
+  if (curatedApart(a, b)) return 0;
+  // the same title once a store's build name is off ("Cities: Skylines - Windows 10 Edition",
+  // "Battlefield 2042 Xbox Series X|S"): asked before the numbers, whose "10" is no sequel's
+  if (baseOf(a) === baseOf(b)) return 0.9;
   const score = matchScore(a.norm_title, b.norm_title);
   if (score <= 0.5) return 0; // (different numbers: a sequel)
   // one is the other in another edition, build or remaster
@@ -90,6 +114,7 @@ function compute(db, threshold, limit) {
       COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT e.platform) platforms, COUNT(e.id) entries
     FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id`).all();
+  for (const g of games) g.base = baseOf(g);
 
   // Sorted-neighbourhood comparison: titles that only differ by a suffix (editions,
   // subtitles) sort next to each other, so comparing each title with its next few
@@ -102,7 +127,7 @@ function compute(db, threshold, limit) {
     if (a.id === b.id) return;
     // scored first: the pair's key is only built for the few that match (a pair both passes
     // compare is scored twice, which is cheaper than a key for every comparison)
-    if (matchScore(a.norm_title, b.norm_title) < threshold) return; // (cheap: most pairs end here)
+    if (matchScore(a.norm_title, b.norm_title) < threshold && a.base !== b.base) return; // (cheap: most pairs end here)
     const score = sameGame(a, b);
     if (score < threshold) return;
     // a game you only wish for, never played, is not a copy of another game you have: "Fable" (the new

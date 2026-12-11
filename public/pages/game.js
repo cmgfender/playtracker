@@ -832,7 +832,8 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   if (g.status === 'completed' || (ach?.completed && ach.total)) out.push(ach?.completed ? 'Completed, every achievement.' : 'Completed.');
   else if (g.status === 'beaten') out.push(typical && total ? `Finished, in ${(Math.round((total / typical) * 10) / 10).toLocaleString()}× its typical length.` : 'Finished.');
   else if (fc?.available && fc.state === 'playing') {
-    const span = fc.text.match(/^(.*?) to finish/)?.[1];
+    // (the forecast's own words start "About ...": said once)
+    const span = fc.text.match(/^(?:about )?(.*?) to finish/i)?.[1];
     out.push(`About <b>${esc(span)}</b> to finish at your pace, around ${fmtDate(new Date(`${fc.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`);
   } else if (fc?.available && fc.state === 'idle' && !long) {
     // how far from the end, and how long it has been quiet ("about": the hours played are mostly assumed)

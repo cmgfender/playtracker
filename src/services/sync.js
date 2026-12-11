@@ -21,6 +21,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 // a lifetime total above a hundred years is a bad reading (a value in seconds or ms), not play
 const MAX_READING_MIN = 100 * 366 * 1440;
+const CRUMB_MIN = 2; // a remainder this small after a recorded sitting is its rounding, not other play
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
 const DAY = 24 * HOUR;
 // bumped when Xbox titles read wrongly before must be read again once (rereadShortXbox)
@@ -343,6 +344,27 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     return { spans, pending };
   };
 
+  // A session credited more minutes than presence saw it run (the platform's counter is the
+  // truth for how long; presence polls join a sitting late) begins that much earlier - but never
+  // before this account's previous session ended. Otherwise a sitting reads "9:47 - 10:12 AM, 34m".
+  const prevEndBefore = db.prepare(`SELECT MAX(s.ended_at) t FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.ended_at IS NOT NULL AND s.ended_at <= ?`);
+  const moveStart = db.prepare('UPDATE sessions SET started_at = ?, window_start = MIN(window_start, ?) WHERE id = ?');
+  const fitStart = (id) => {
+    const s = id ? sessionRow.get(id) : null;
+    if (!s?.started_at || !s.ended_at) return;
+    const need = s.ended_at - s.minutes * MIN;
+    if (need >= s.started_at - MIN) return;
+    const floor = prevEndBefore.get(account.id, s.id, s.started_at)?.t;
+    const start = Math.min(s.started_at, Math.max(need, floor ?? -Infinity));
+    if (start < s.started_at) moveStart.run(start, start, s.id);
+  };
+
+  // Seen first by a sync after this account's first one, with no history from before: everything it
+  // has was played while tracked
+  const firstSyncAt = db.prepare('SELECT MIN(started_at) t FROM syncs WHERE account_id = ? AND id != ?').get(account.id, syncId ?? -1).t;
+  const trackedFromStart = (entry) => firstSyncAt != null && entry.first_seen_at > firstSyncAt + 60 * MIN && !(entry.baseline_min > 0);
+
   let curExt = null;
   const recordDelta = (entry, it, delta, ws, we, prevMeta) => {
     curExt = String(it.extId);
@@ -352,7 +374,15 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     let remaining = delta;
 
     // 1) live presence spans -> exact sessions (a session reported over several syncs stays one session)
-    const { spans, pending } = watched(entry, String(it.extId), ws, we);
+    const seen = watched(entry, String(it.extId), ws, we);
+    const { pending } = seen;
+    // One sitting seen as two spans (two polls opening it seconds apart, one of them without a
+    // device): a span lying inside another is that one's, never a session of its own beside it
+    // (GTA VI: 2:23-3:28 PM with 86 minutes and 2:23-2:44 PM with 21 more).
+    const endOf = (sp) => sp.ended_at ?? sp.last_seen_at;
+    const within = (a, b) => a !== b && a.started_at >= b.started_at - 2 * MIN && endOf(a) <= endOf(b) + 2 * MIN;
+    const twins = seen.spans.filter((a) => !a.session_id && seen.spans.some((b) => within(a, b) && (!within(b, a) || b.id < a.id || b.session_id)));
+    const spans = seen.spans.filter((sp) => !twins.includes(sp));
     if (spans.length || pending.length) {
       const credit = (sp, m, wsFor, weFor) => {
         if (m <= 0) return;
@@ -365,14 +395,19 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
           const id = play(entry, title, { minutes: m, windowStart: wsFor, windowEnd: weFor, started: sp.started_at, ended: end, confidence: 'exact', device: sp.device || device, note: baseNote });
           if (id) { linkSpan.run(id, sp.id); sp.session_id = id; }
         }
+        fitStart(sp.session_id);
       };
       const caps = spans.map((sp) => Math.max(1, spanLen(sp) - spanUsed(sp)));
       const total = caps.reduce((a, x) => a + x, 0);
+      // more launches reported than presence saw sittings: the minutes beyond what it saw are those
+      // other sittings', never slack stretched onto the ones it saw
+      const launched = model.play_count && it.playCount != null && entry.play_count != null ? it.playCount - entry.play_count : 0;
+      const slackOk = launched <= spans.length;
       let covered;
       if (!pending.length) {
         // (over days without a sync, minutes beyond what presence saw are other days' play: only
         // a poll's worth of slack per sitting, the rest is spread over the gap below)
-        covered = Math.min(remaining, Math.round(isGap(ws, we) ? total + 5 * spans.length + 5 : total * 1.25 + 5));
+        covered = Math.min(remaining, !slackOk ? Math.round(total) : Math.round(isGap(ws, we) ? total + 5 * spans.length + 5 : total * 1.25 + 5));
         intSplit(covered, caps).forEach((m, i) => credit(spans[i], m, ws, we));
       } else {
         // what presence saw in this window, then the earlier sessions (newest first, each up to
@@ -386,8 +421,12 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
           credit(sp, m, sp.started_at, sp.ended_at);
           covered += m;
         }
-        const slack = spans.length ? Math.min(remaining - covered, Math.round(total * 0.25 + 5)) : 0;
+        const slack = spans.length && slackOk ? Math.min(remaining - covered, Math.round(total * 0.25 + 5)) : 0;
         if (slack > 0) { intSplit(slack, caps).forEach((m, i) => credit(spans[i], m, ws, we)); covered += slack; }
+      }
+      for (const t of twins) {
+        const host = spans.find((b) => within(t, b) && b.session_id);
+        if (host) linkSpan.run(host.session_id, t.id);
       }
       // learn what this platform's last-played timestamp really marks
       if (it.lastPlayedAt) {
@@ -831,9 +870,23 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     const unpaid = [...seenBy.spans, ...seenBy.pending].reduce((a, sp) => a + Math.max(0, Math.floor(spanLen(sp) - spanUsed(sp))), 0);
     const capacity = Math.max(model.capacityMin(ws, we), unpaid);
     // within tolerance -> all of it; beyond -> only what fits in the window
-    const p = inWindow <= capacity + overage ? inWindow : Math.max(0, Math.floor(capacity));
-    const excess = late + (inWindow - p);
+    let p = inWindow <= capacity + overage ? inWindow : Math.max(0, Math.floor(capacity));
+    let excess = late + (inWindow - p);
+    // a minute or two over: the rounding of a sitting just recorded, not play from another time
+    if (excess > 0 && excess <= CRUMB_MIN && p > 0) { p += excess; excess = 0; }
     if (p > 0) recordDelta(entry, it, p, ws, we, prevMeta);
+    // a game first seen after tracking began has no time from before it: what does not fit this
+    // window belongs to its sittings since (offline, or credited late), so the latest one takes it
+    // instead of an undated lump (GTA VI, released after tracking began, had 1h 55m "undated")
+    if (excess > 0 && trackedFromStart(entry)) {
+      const last = lastPlay.get(entry.id);
+      if (last && now - (last.ended_at ?? last.window_end ?? 0) <= 7 * DAY) {
+        extendSession.run(Math.round(excess), last.ended_at ?? last.window_end, last.window_end ?? last.ended_at, last.id);
+        fitStart(last.id);
+        stats.minutes_added += Math.round(excess);
+        excess = 0;
+      }
+    }
     if (excess > 0) {
       // more playtime than the window can hold: played earlier, reported late (offline play / back-fill)
       insSession.run(entry.id, syncId, source, 'baseline', excess, null, now, null, null, null, null, late ? 'Played earlier and uploaded late (outside the recent-play window) - undated' : 'Reported late by the platform (offline play / back-fill) - undated', now);
@@ -1557,10 +1610,13 @@ export class SyncService {
     const entry = db.prepare('SELECT game_id, title FROM entries WHERE account_id = ? AND ext_id = ?').get(account.id, span.ext_id);
     const norm = normalizeTitle(entry?.title || span.title || '') || null;
     // (a Steam span still open runs on past its last poll)
-    return !!db.prepare(`SELECT 1 FROM presence p JOIN accounts a ON a.id = p.account_id AND a.platform = 'steam'
+    // The same game, or one whose title is the other's and more: the Xbox app on a PC reported
+    // "Tetris Effect" while Steam ran "Tetris Effect: Connected" - one sitting, counted twice.
+    const steam = db.prepare(`SELECT e.game_id, g.norm_title FROM presence p JOIN accounts a ON a.id = p.account_id AND a.platform = 'steam'
       JOIN entries e ON e.account_id = p.account_id AND e.ext_id = p.ext_id JOIN games g ON g.id = e.game_id
-      WHERE (e.game_id = ? OR g.norm_title = ?) AND p.started_at < ? AND COALESCE(p.ended_at, p.last_seen_at + ?) > ? LIMIT 1`)
-      .get(entry?.game_id ?? -1, norm, span.ended_at ?? span.last_seen_at, 10 * MIN, from);
+      WHERE p.started_at < ? AND COALESCE(p.ended_at, p.last_seen_at + ?) > ?`)
+      .all(span.ended_at ?? span.last_seen_at, 10 * MIN, from);
+    return steam.some((x) => x.game_id === entry?.game_id || (norm && x.norm_title && sameTitleFamily(norm, x.norm_title)));
   }
 
   /**
@@ -1772,6 +1828,18 @@ export class SyncService {
  * (a session there, or that account's live presence)? Then a presence-only session for `entry`
  * would count the same play twice.
  */
+/**
+ * Two normalised titles of one game on two stores: the same, or one is the other and more words
+ * ("tetris effect" / "tetris effect connected"). Only asked of play seen at the same time on one PC,
+ * so a sequel or spin-off sharing the first words is not at stake; a one-word title ("halo") is
+ * too short to say.
+ */
+export function sameTitleFamily(a, b) {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.includes(' ') && short.length >= 6 && long.startsWith(`${short} `);
+}
+
 function playedElsewhere(db, entry, from, to) {
   return !!db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
       WHERE e.game_id = ? AND e.id != ? AND e.excluded = 0 AND s.kind = 'play'
