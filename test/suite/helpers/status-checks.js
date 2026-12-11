@@ -27,7 +27,7 @@ export async function statusDisagreements(db, get, { now = Date.now(), playingSi
   const ever = everFinishedIds(db);
   for (const g of games) {
     if (!datesInOrder(g)) out.push(`${g.title}: dates out of order ${JSON.stringify(g)}`);
-    if (g.status === 'wishlist' && db.prepare('SELECT 1 FROM entries WHERE game_id = ? AND (playtime_min > 0 OR last_played_at IS NOT NULL)').get(g.id)) {
+    if (g.status === 'wishlist' && db.prepare('SELECT 1 FROM entries WHERE game_id = ? AND excluded = 0 AND playtime_min > 0').get(g.id)) {
       out.push(`${g.title}: a wish with play on record`);
     }
   }

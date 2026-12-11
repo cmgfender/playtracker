@@ -30,6 +30,13 @@ export function paceRatio(db) {
 }
 
 /** Tracked minutes from `fromDay` on, of one game or of all. */
+/** The first day after a stored date's period: '2025' -> '2026-01-01', '2025-06' -> '2025-07-01', a day -> the next. */
+function periodAfter(on) {
+  if (/^\d{4}$/.test(on)) return `${Number(on) + 1}-01-01`;
+  if (/^\d{4}-\d{2}$/.test(on)) { const [y, m] = on.split('-').map(Number); return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`; }
+  const d = new Date(`${on}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10);
+}
+
 function trackedSince(db, fromDay, gameId = null) {
   const f = filter('p', { fromDay, gameId, estimates: 'exclude' });
   return db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${f.sql}`).get(...f.args).m;
@@ -62,7 +69,7 @@ export function quietText(lastDay, idleDays) {
  */
 export function finishForecast(db, gameId, { now = Date.now() } = {}) {
   return memo(db, `forecast:${gameId}:${dayKey(now)}`, () => {
-    const g = db.prepare(`SELECT g.id, g.title, g.status, m.ttb_main, m.ttb_extra,
+    const g = db.prepare(`SELECT g.id, g.title, g.status, g.beaten_on, g.completed_on, m.ttb_main, m.ttb_extra,
         (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes,
         (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND ${assumedSql('e')}) assumed,
         (SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND e.last_played_at <= ${Number(now)}) last_at
@@ -74,11 +81,17 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
     if (!typical) return { available: false, reason: 'no_typical_time', game_id: g.id };
     const pace = paceRatio(db);
     const expected = Math.round(typical * pace.ratio);
-    const played = Math.round(g.minutes);
+    // a replay (finished once, now played again) counts only the play after that finish: the first
+    // run's hours are not progress on this one
+    const finishedOn = [g.beaten_on, g.completed_on].filter(Boolean).map(periodAfter).sort().at(-1) || null;
+    const replay = finishedOn && finishedOn <= dayKey(now);
+    const played = Math.round(replay
+      ? (() => { const f = filter('p', { fromDay: finishedOn, gameId: g.id, estimates: 'include' }); return db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${f.sql}`).get(...f.args).m; })()
+      : g.minutes);
     const remaining = Math.max(0, expected - played);
     // its pace: the last four weeks, or since its first day when it was started within them (a game
     // begun on Friday has had three days to be played in, not twenty-eight); a week at the least
-    const f0 = filter('p', { gameId: g.id, estimates: 'exclude' });
+    const f0 = filter('p', { gameId: g.id, estimates: 'exclude', fromDay: replay ? finishedOn : undefined });
     const first = db.prepare(`SELECT MIN(p.day) d ${f0.sql}`).get(...f0.args).d;
     const since = first ? Math.round((Date.parse(`${dayKey(now)}T12:00:00`) - Date.parse(`${first}T12:00:00`)) / DAY) + 1 : PACE_DAYS;
     const span = Math.min(PACE_DAYS, Math.max(7, since));
@@ -99,6 +112,7 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
       weekly_minutes: Math.round(weekly), weeks: null, finish_day: null,
       state: !remaining ? 'past' : weekly < MIN_WEEKLY ? 'idle' : 'playing',
       // the last play and the days since; how much of the time played is assumed from achievements
+      replay: !!replay, replay_since: replay ? finishedOn : null,
       last_played_day: lastDay, idle_days: idleDays, assumed_minutes: Math.round(g.assumed),
       quiet: null,
     };
@@ -109,7 +123,7 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
     }
     const length = `${fmtMinutes(expected)}${pace.personal ? ' at your pace' : ' typical'}`;
     // (hours assumed from achievements are a guess: a forecast resting mostly on them says so)
-    const guess = played > 0 && g.assumed * 2 >= played ? (g.assumed >= played ? ' The time played is assumed from its achievements.' : ' Most of the time played is assumed from its achievements.') : '';
+    const guess = !replay && played > 0 && g.assumed * 2 >= played ? (g.assumed >= played ? ' The time played is assumed from its achievements.' : ' Most of the time played is assumed from its achievements.') : '';
     out.text = (out.state === 'past' ? `Past the ${length}: ${fmtMinutes(played)} played.`
       : out.state === 'idle' ? `About ${fmtMinutes(remaining)} left of ${length}. ${out.quiet}`
         : `${spanText(out.weeks).replace(/^./, (c) => c.toUpperCase())} to finish: ${fmtMinutes(remaining)} left of ${length}, at ${fmtMinutes(out.weekly_minutes)} a week.`) + guess;

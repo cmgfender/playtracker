@@ -24,7 +24,6 @@ export const assumedSql = (alias = 'e') => `(${alias}.account_id IS NULL AND ${a
 // IGDB's typical times for an endless game run to thousands of hours: no single game is assumed longer
 export const MAX_TYPICAL = 200 * 60;
 const MIN_MINUTES = 15;
-const FINISHED = new Set(['completed', 'beaten']);
 
 /**
  * The hours assumed for one game: { minutes, typical_minutes, typical ('complete' | 'extra' | 'main'), share, floor }.
@@ -38,7 +37,7 @@ export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_
   const t = Math.min(MAX_TYPICAL, { complete, extra, main }[typical]);
   const share = Math.min(1, unlocked / total);
   let minutes = share * t;
-  // a game you marked finished took at least its main story
+  // a game you finished (its status, or a beaten or 100% date kept while you replay it) took at least its main story
   const floor = finished && main > 0 && Math.min(MAX_TYPICAL, main) > minutes;
   if (floor) minutes = Math.min(MAX_TYPICAL, main);
   minutes = Math.max(MIN_MINUTES, Math.round(minutes / 5) * 5);
@@ -65,6 +64,7 @@ function xboxGen(e) {
 
 export function planAssumed(db) {
   const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.last_played_at, e.first_seen_at, g.status,
+      (g.status IN ('beaten', 'completed') OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL) ever_finished,
       m.ttb_main, m.ttb_extra, m.ttb_complete, m.release_date,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1) unlocked,
@@ -91,7 +91,7 @@ export function planAssumed(db) {
       const gen = xboxGen(r);
       if (gen && timed.all(r.game_id, r.platform, r.id).some((x) => xboxGen(x) === gen)) continue;
     }
-    const a = assume({ ...r, finished: FINISHED.has(r.status) && r.game_minutes === 0 });
+    const a = assume({ ...r, finished: !!r.ever_finished && r.game_minutes === 0 });
     if (!a) { noTypical++; continue; }
     const anchors = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now).slice(-500);
     const last = realTime(r.last_played_at) ?? anchors.at(-1) ?? null;

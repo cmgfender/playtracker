@@ -120,6 +120,7 @@ export function register(r, app, ctx) {
       }
       // (hours played before are no wish: the wish list is for games you don't have)
       if (c.body.status && STATUSES.includes(c.body.status) && !(past && c.body.status === 'wishlist')) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
+      if (c.body.status === 'playing') markPlayingNow(db, gid, now);
       return gid;
     }), (gid, change) => ({ ...getGame(gid), change }));
   }, {
