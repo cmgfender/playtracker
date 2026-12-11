@@ -128,6 +128,15 @@ export class Settings {
 
 const VALID_MODES = ['off', 'hourly', 'hours', 'daily', 'days', 'weekly', 'monthly'];
 
+/** An address on the link-local network (169.254.0.0/16, fe80::/10): a cloud machine's metadata service lives there. */
+export function linkLocal(url) {
+  let h;
+  try { h = new URL(/^https?:\/\//i.test(url) ? url : `http://${url}`).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
+  if (/^169\.254\./.test(h) || /^fe[89ab][0-9a-f]:/.test(h) || h === 'metadata.google.internal') return true;
+  const mapped = /^::ffff:(?:169\.254\.|a9fe:)/.test(h); // IPv4-mapped (URL writes it in hex)
+  return mapped;
+}
+
 export function validateSettings(patch) {
   const out = {};
   const errors = [];
@@ -168,6 +177,9 @@ export function validateSettings(patch) {
     if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
     try { const x = new URL(u); out.yamtrack_url = `${x.origin}${x.pathname.replace(/\/+$/, '')}`; } catch { errors.push('yamtrack_url must be an address like http://yamtrack.local:8000'); }
   }
+  // a home network's addresses are fine (Yamtrack usually runs there); a cloud machine's own
+  // metadata service (link-local, 169.254.x.x) never is: it hands out the machine's credentials
+  for (const k of ['webhook_url', 'yamtrack_url']) if (out[k] && linkLocal(out[k])) errors.push(`${k} cannot be a link-local address (169.254.x.x)`);
   for (const [k, allowed] of Object.entries(ENUMS)) if (k in out && !allowed.includes(out[k])) errors.push(`${k} must be one of ${allowed.join(', ')}`);
   if ('accent' in out && !/^#[0-9a-f]{6}$/i.test(out.accent)) errors.push('accent must be a #rrggbb color');
   if ('dashboard_layout' in out) {

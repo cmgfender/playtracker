@@ -38,6 +38,7 @@ async function post(url, text, json) {
   if (/discord(app)?\.com\/api\/webhooks/.test(url)) body = { content: clip(text, DISCORD_MAX), username: 'Vestigo' };
   else if (/hooks\.slack\.com/.test(url)) body = { text };
   else body = json;
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
+  // never followed to another address (a redirect is an error): the address checked in Settings is the one posted to
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`webhook responded ${res.status}`);
 }

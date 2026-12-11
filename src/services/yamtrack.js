@@ -277,7 +277,9 @@ export class YamtrackClient {
         headers: { 'User-Agent': 'Vestigo', Accept: 'text/html,*/*', Cookie: this.cookies.header(), ...(method === 'POST' ? { Origin: new URL(this.base).origin, Referer: url } : {}), ...headers },
       });
     } catch (err) {
-      const why = err.name === 'TimeoutError' ? 'did not answer in time' : (err.cause?.code || err.message);
+      // (in words, not the system's error code: what this says about an address that is not Yamtrack stays little)
+      const code = err.cause?.code || '';
+      const why = err.name === 'TimeoutError' ? 'did not answer in time' : /ENOTFOUND|EAI_AGAIN/.test(code) ? 'no server has that name' : 'the connection failed';
       throw new YamtrackError(`Could not reach Yamtrack at ${this.base} (${why})`, { kind: 'unreachable' });
     }
     this.cookies.take(res);
@@ -300,7 +302,8 @@ export class YamtrackClient {
       if (/accounts\/login/.test(to) || !/^\//.test(to)) throw new YamtrackError('Yamtrack sends its sign-in elsewhere (single sign-on). The send needs a Yamtrack username and password.', { kind: 'auth', status: 400 });
     }
     const html = await page.text();
-    if (page.status !== 200 || !/csrfmiddlewaretoken/.test(html)) throw new YamtrackError(`${this.base} did not answer like Yamtrack (HTTP ${page.status}). Check the address.`, { kind: 'address', status: 400 });
+    // (what another server answered, its status included, is never repeated: the address may be any machine on the network)
+    if (page.status !== 200 || !/csrfmiddlewaretoken/.test(html)) throw new YamtrackError(`${this.base} did not answer like Yamtrack. Check the address.`, { kind: 'address', status: 400 });
     const token = YamtrackClient.formToken(html) || this.cookies.get('csrftoken');
     const form = new URLSearchParams({ csrfmiddlewaretoken: token, login: this.username, password: this.password, remember: 'on' });
     const res = await this.request('/accounts/login/', { method: 'POST', body: form.toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
