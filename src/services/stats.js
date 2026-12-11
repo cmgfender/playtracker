@@ -237,7 +237,7 @@ export function streakDays(db, { gameId, platform } = {}) {
     const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.basis = 'gap' gap
       ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p ON p.session_id = s.id')}
         -- (+kind: a scan of the table beats the kind index, which would look up every play row)
-        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`).all(...f.args);
+        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`).iterate(...f.args); // (read as it goes: a big library has 100k+)
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
     for (const r of rows) {
       // a gap's spread stands: it goes by what the platform says about those days (sync.js step

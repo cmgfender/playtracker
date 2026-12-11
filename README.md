@@ -301,6 +301,7 @@ Main endpoints:
 | `PUID` / `PGID` | `99` / `100` | User and group the container runs as. It starts as root, fixes `/data` ownership, then drops to this user. |
 | `VESTIGO_PORT_FALLBACK` | `true` | With host networking, move to the next free port if the chosen one is taken |
 | `VESTIGO_MDNS` | `true` | Advertise the server on the local network (Bonjour, `_vestigo._tcp`) so the iPhone app finds it. Needs host networking; in a bridge network the app finds the server on port 7720 instead. Set to `false` to turn it off. |
+| `VESTIGO_KEEP_ANSWERS` | `true` | Keep the slow answers (milestones, legends, the Apple TV showcase) in `vestigo.db.answers` beside the library, so the first page after a restart or an update is quick on a big library. They are used only while the library is unchanged. Set to `false` to turn it off. |
 
 Every `VESTIGO_` variable (here and in the logging table above) also works under its PlayTracker name, so existing containers need no change:
 
