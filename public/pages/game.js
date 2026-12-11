@@ -381,6 +381,9 @@ export async function game(view, id, stale) {
   /** The progress card drawn again in place (a status that dates itself, an undo). */
   const redrawDates = (game) => {
     Object.assign(g, { status: game.status, dates: game.dates });
+    // the line under the title says where you are with it ("Completed.", "Set aside."): said anew
+    const vEl = $('#g-verdict');
+    if (vEl) { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); if (v) vEl.innerHTML = v; }
     const card = $('#g-dates');
     if (!card) return;
     card.outerHTML = datesCard(g);
@@ -408,6 +411,23 @@ export async function game(view, id, stale) {
       const back = await api(`/games/${id}`, { method: 'PATCH', body: { status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) } });
       showStatus(was); redrawDates(back);
     });
+    // moved down from Completed (not a replay): its 100% date still counts (Year in review, Legends),
+    // and that is most often a correction - one tap clears it (a fix: its own Undo)
+    const done = before.completed_on;
+    if (was === 'completed' && st !== 'playing' && done) {
+      toast(`Still counted as 100% ${done.length === 10 ? 'on' : 'in'} ${dateWords(done)}`, {
+        action: {
+          label: 'Clear the 100% date',
+          run: async () => {
+            try {
+              const r = await api(`/games/${id}/dates`, { method: 'PATCH', body: { completed_on: null } });
+              redrawDates({ status: g.status, dates: r.dates });
+              changeToast(r.change, async () => redrawDates(await api(`/games/${id}`)), '100% date cleared');
+            } catch (e) { fail(e); }
+          },
+        },
+      });
+    }
   };
   statusSel.addEventListener('change', (e) => setStatus(e.target.value));
   const stars = $$('#g-stars button');
