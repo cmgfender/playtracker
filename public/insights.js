@@ -127,7 +127,7 @@ export async function insights(view, stale) {
         ${kpi('Median', fmtMin(sl.median_minutes), plural(sl.sessions, 'session'))}
         ${kpi('90% under', fmtMin(sl.p90_minutes), `mean ${fmtMin(sl.mean_minutes)}`)}
         ${kpi('Longest', L ? fmtMin(L.minutes) : '—', L ? `<a class="link" href="/game/${L.game_id}" data-link>${esc(L.title)}</a>` : '')}
-        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions} with exact times` : 'all exact')}
+        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions} of ${sl.sessions} sessions timed exactly` : 'all exact')}
       </div>${histogram({ buckets: sl.buckets, median: sl.median_minutes, p90: sl.p90_minutes }, { keys: 'Sessions by length; arrow keys read each bar' })}`
       : none('No tracked sessions in this range.');
     return `<div class="grid grid-2 ins-grid">

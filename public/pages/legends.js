@@ -3,7 +3,7 @@
 // an era of your own - from where it began to where it stands, and says where it stands among its kind.
 import { esc, fmtMin, fmtDate, plat, platDot, icon, api, plural, setTitle, cover, coverHue, monogram, navigate, modal, toast, fail, confirmBox, imgSrc } from '../app.js';
 import { barChart, mountCharts, BASIS_FILL } from '../charts.js';
-import { emptyState, prose } from './shared.js';
+import { emptyState, prose, mainGamesWords } from './shared.js';
 import { franchiseBody } from './franchises.js';
 
 const KIND = { series: 'Series', maker: 'Maker', generation: 'Console generation', trend: 'Trend', genre: 'Genre', platform: 'Platform', era: 'Your era', career: 'Career' };
@@ -32,7 +32,7 @@ function card(c) {
     <div class="fr-body">
       <div class="row between" style="gap:8px"><span class="ttl">${esc(platName(c))}</span><b class="nowrap">${c.minutes ? hours(c.minutes) : ''}</b></div>
       ${when ? `<div class="tiny muted lg-tag">${esc(when)}</div>` : ''}
-      <div class="sub">${c.kind === 'series' && c.mainline ? `${c.mainline.played} of ${plural(c.mainline.total, 'main game')} played` : c.kind === 'era' ? eraGames(c) : plural(c.games, 'game')}${c.kind !== 'era' && span(c.from, c.to) ? ` · played ${span(c.from, c.to)}` : ''}</div>
+      <div class="sub">${c.kind === 'series' && c.mainline?.total ? mainGamesWords(c.mainline, c.played) : c.kind === 'era' ? eraGames(c) : plural(c.games, 'game')}${c.kind !== 'era' && span(c.from, c.to) ? ` · played ${span(c.from, c.to)}` : ''}</div>
       ${c.top ? `<div class="tiny muted ellipsis">Most of all: ${esc(c.top)}</div>` : c.your_era ? `<div class="tiny muted ellipsis">Your era: ${esc(c.your_era)}</div>` : ''}
     </div></a>`;
 }

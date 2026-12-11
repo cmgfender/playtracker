@@ -784,6 +784,7 @@ let renderSeq = 0;
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
   if (state.needLogin) return render();
+  document.body.classList.remove('fab-away');
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
   const p = current();
@@ -836,7 +837,12 @@ export async function route({ focus = false } = {}) {
 // ---------- page chrome: sticky offsets, sideways scrollers ----------
 // day headers and the bulk bar stick below the toolbar: --toolbar-h follows its height
 const toolbarRO = typeof ResizeObserver === 'function'
-  ? new ResizeObserver((es) => es.forEach((e) => e.target.closest('.main')?.style.setProperty('--toolbar-h', `${e.target.offsetHeight}px`))) : null;
+  ? new ResizeObserver((es) => es.forEach((e) => {
+    // a bar that would hold a quarter of the screen (the largest text on a small phone) scrolls away with the page
+    const tall = e.target.offsetHeight > window.innerHeight * 0.25;
+    e.target.classList.toggle('tall', tall);
+    e.target.closest('.main')?.style.setProperty('--toolbar-h', `${tall ? 0 : e.target.offsetHeight}px`);
+  })) : null;
 /** .more-r fades the right edge of a chip / segment row while more of it is off to the right. */
 const scrollHint = (el) => el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
 /** Centre the chosen chip / segment in its row and mark rows that scroll on. */
@@ -1111,6 +1117,22 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'logout') api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); });
 });
 window.addEventListener('popstate', () => route({ focus: true }));
+// the floating + steps aside while the page scrolls down (it sat over buttons and numbers) and comes back on the way up or at the end
+// (only for scrolling a person does: a page that scrolls itself to a card, or a focused field, leaves it in place)
+{
+  let lastY = 0; let handAt = 0;
+  const hand = () => { handAt = Date.now(); };
+  for (const t of ['touchmove', 'wheel']) window.addEventListener(t, hand, { passive: true });
+  window.addEventListener('keydown', (e) => { if (/^(PageDown|PageUp|ArrowDown|ArrowUp|Space| |End|Home)$/.test(e.key)) hand(); });
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    const end = y + window.innerHeight >= document.documentElement.scrollHeight - 8;
+    if (Math.abs(y - lastY) < 6 && !end) return;
+    const away = Date.now() - handAt < 600 && y > lastY && y > 80 && !end;
+    if (away || !document.body.classList.contains('fab-away') || y < lastY || end) document.body.classList.toggle('fab-away', away);
+    lastY = y;
+  }, { passive: true });
+}
 
 // ---------- command palette and keyboard shortcuts ----------
 const SETTINGS_SECTIONS = [['Appearance', 'appearance'], ['Sync schedule', 'schedule'], ['Session detection', 'detection'], ['Import', 'import'], ['Export & backup', 'export'], ['Notifications', 'notifications'], ['Security', 'security'], ['API tokens', 'tokens']];
