@@ -8,6 +8,7 @@ import {
   chromium, installFetchGuard, startApp, openPage, waitView, waitUntil, toast, invariantViolations, DESKTOP, PHONE, skipReason,
 } from './helpers/ui-e2e-harness.js';
 import { seedDemo } from '../../src/demo.js';
+import { FakeSteam, KEY, STEAMID } from './helpers/steam-sync-harness.js';
 
 const UI = { skip: skipReason || false };
 const NOW = Date.now();
@@ -74,6 +75,66 @@ describe('release audit, web: the demo library', UI, () => {
       // a click outside still closes it
       await page.locator('#view h1').click();
       await page.locator('#lib-menu-platform').waitFor({ state: 'detached' });
+      clean(h);
+    } finally { await h.close(); }
+  });
+});
+
+describe('release audit, web: connecting an account', UI, () => {
+  let S; let prevFetch;
+  before(async () => {
+    const steam = new FakeSteam();
+    steam.game(1145360, { name: 'Hades', playtime_forever: 600 });
+    steam.game(570, { name: 'Dota 2', playtime_forever: 1234 });
+    // Steam answers from the fake; every other host stays blocked by the guard
+    prevFetch = globalThis.fetch;
+    globalThis.fetch = async (url, o) => {
+      const u = new URL(typeof url === 'string' ? url : url.url ?? String(url));
+      return u.host.endsWith('steampowered.com') ? steam.handle(u, o) : prevFetch(url, o);
+    };
+    S = await startApp();
+  });
+  after(() => { globalThis.fetch = prevFetch; S?.close(); });
+  const steamForm = async (page, key) => {
+    await page.locator('#acc-add:visible, #acc-add2:visible').first().click();
+    await page.locator('.plat-pick button', { hasText: 'Steam' }).click();
+    await page.locator('#acc-f').waitFor();
+    await page.locator('[name=cfg_api_key]').fill(key);
+    await page.locator('[name=cfg_steam_id]').fill(STEAMID);
+  };
+
+  test('WEB-7: a key Steam refuses: nothing is saved, the sheet stays open with what Steam said, no "Connected" toast', async () => {
+    const h = await visit(S, '/accounts', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await steamForm(page, 'BADKEY');
+      await page.locator('#acc-save').click();
+      await page.locator('#acc-test-r [role=alert]', { hasText: 'Not connected' }).waitFor();
+      assert.match(await page.locator('#acc-test-r').innerText(), /Steam/);
+      assert.equal(await page.locator('[name=cfg_api_key]').inputValue(), 'BADKEY', 'what was typed stays, to correct');
+      assert.equal(await page.locator('#toasts .toast', { hasText: 'Connected' }).count(), 0);
+      assert.deepEqual((await S.ok('/accounts')), [], 'no account');
+      // corrected: it connects
+      await page.locator('[name=cfg_api_key]').fill(KEY);
+      await page.locator('#acc-save').click();
+      await toast(page, 'Connected');
+      assert.equal((await S.ok('/accounts')).length, 1);
+      clean(h, [422]);
+    } finally { await h.close(); }
+  });
+
+  test('WEB-2: a double click on "Connect & import" over a slow network links the account once', async () => {
+    for (const a of await S.ok('/accounts')) await S.ok(`/accounts/${a.id}`, { method: 'DELETE' });
+    const h = await visit(S, '/accounts', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.route('**/api/v1/accounts', async (r) => { if (r.request().method() === 'POST') await new Promise((x) => setTimeout(x, 700)); return r.continue(); });
+      await steamForm(page, KEY);
+      await page.locator('#acc-save').dblclick();
+      assert.equal(await page.locator('#acc-save').isDisabled(), true, 'the button waits for the first request');
+      await toast(page, 'Connected');
+      await page.waitForTimeout(900);
+      assert.equal((await S.ok('/accounts')).length, 1, 'one Steam account');
       clean(h);
     } finally { await h.close(); }
   });
