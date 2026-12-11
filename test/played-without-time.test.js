@@ -51,8 +51,12 @@ describe('games played with no time on record', () => {
   test('your legends: the career and the platform count it', async () => {
     const l = await h.get('/legends');
     assert.equal(l.career.played, 3);
-    const xbox = l.platforms.find((p) => p.id === 'xbox');
-    assert.deepEqual([xbox.games, xbox.played], [3, 2]);
+    // platforms are consoles: the three 360-era games are the Xbox 360's, the unplayed one owned there
+    // (the console of its release), not on a Series X it never saw
+    const x360 = l.platforms.find((p) => p.id === 'x360');
+    assert.deepEqual([x360.games, x360.played], [3, 2]);
+    assert.equal((await h.get('/legends/platform/x360')).totals.played, 2);
+    // the store's own id still opens its story
     const story = await h.get('/legends/platform/xbox');
     assert.equal(story.totals.played, 2);
   });

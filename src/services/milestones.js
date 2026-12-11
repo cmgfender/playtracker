@@ -171,7 +171,7 @@ const later = (a, b) => (a == null ? b : b == null ? a : a > b ? a : b);
  * { day, first_day, total, notable_total, counts: { kind: n }, categories: { category: n }, years: [{ year, n }],
  *   reached: [{ id, kind, category, text, value, tier, grade (bronze|silver|gold|platinum), notable, day (YYYY-MM-DD) | null, precision: day|month|year|null,
  *     basis: tracked|estimated|unlock|platform|undated, subject?, game_id?, title?, detail? }] newest first, undated last,
- *   coming: [{ id, kind, category, text, target, current, percent, subject?, game_id?, title? }] nearest first }
+ *   coming: [{ id, kind, category, text, target, current, percent, subject?, game_id?, title?, eta? (YYYY-MM-DD: around when, at the last 30 days' pace) }] nearest first }
  * `reached` holds the notable ones unless `all`; `category` keeps one category; `limit` cuts the list.
  */
 export function milestones(db, { now = Date.now(), limit = 60, all = false, category = null } = {}) {
@@ -472,6 +472,27 @@ function career(db, now, today) {
     for (const k of ['genre', 'series']) {
       for (const { x } of nearest(`${k}_hours`, [...groups[k]].map(([name, s]) => ({ key: name, value: s.minutes / 60, last: s.last })), 2)) ahead(`${k}_hours`, x.value, x.key);
       for (const { x } of nearest(`${k}_games`, [...groups[k]].map(([name, s]) => ({ key: name, value: s.games, last: s.last })), 2)) ahead(`${k}_games`, x.value, x.key);
+    }
+
+    // ---- when the hour marks coming up fall at your pace: the last 30 days of tracked play, for the whole
+    // record, this year, a game and a platform (no date when it is more than half a year off, or never
+    // without play lately; this year's must fall in the year)
+    const since = dayKey(parseDay(today) - 29 * DAY);
+    const paceAll = { m: 0 }; const paceGame = new Map(); const pacePlat = new Map();
+    for (const r of rows) {
+      if (r.day < since || r.day > today || r.basis !== 0) continue;
+      paceAll.m += r.m;
+      paceGame.set(r.game_id, (paceGame.get(r.game_id) || 0) + r.m);
+      const pn = platformName(r.platform); pacePlat.set(pn, (pacePlat.get(pn) || 0) + r.m);
+    }
+    for (const c of coming) {
+      const recent = c.kind === 'hours' || c.kind === 'year_hours' ? paceAll.m : c.kind === 'game_hours' ? paceGame.get(c.game_id) || 0 : c.kind === 'platform_hours' ? pacePlat.get(c.subject) || 0 : 0;
+      if (!(recent >= 60)) continue;
+      const days = Math.ceil(((c.target - c.current) * 60) / (recent / 30));
+      if (!(days >= 1) || days > 183) continue;
+      const eta = dayKey(parseDay(today) + days * DAY);
+      if (c.kind === 'year_hours' && eta.slice(0, 4) !== today.slice(0, 4)) continue;
+      c.eta = eta;
     }
 
     // ---- notable: of each kind, the highest rungs reached, and every career first
