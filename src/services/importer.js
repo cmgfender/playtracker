@@ -319,6 +319,11 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const copy = Number.isInteger(Number(row.copy)) && Number(row.copy) >= 2 && Number(row.copy) <= 99 ? Number(row.copy) : 0;
       const acc = `${str(row.account).trim().toLowerCase()}${copy ? ` (copy ${copy})` : ''}`.trim();
       const reported = minutesOf(row);
+      // ENGINE-12: a quote left open swallows the rest of the file into one title
+      if (title.length > 300 || /[\r\n]/.test(title)) {
+        (res.warnings ||= []).push(`A row whose title runs over several lines (${title.slice(0, 40).replace(/\s+/g, ' ')}…) was left out: a quote in the file may be left open`);
+        res.skipped++; continue;
+      }
       if (reported > MAX_ROW_MINUTES) {
         (res.warnings ||= []).push(`${title.slice(0, 80)}: ${Math.round(reported / 60).toLocaleString('en-US')} hours is more than a hundred years, so this row was left out`);
         res.skipped++; continue;

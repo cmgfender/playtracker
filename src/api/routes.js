@@ -1668,6 +1668,10 @@ export function registerRoutes(r, app) {
     else if (Array.isArray(c.body.games)) rows = c.body.games;
     else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
     else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
+    // ENGINE-12: a file with no title column imported nameless rows under whatever came first
+    if (rows.length && !rows.some((x) => x && typeof x === 'object' && ['title', 'name', 'game'].some((k) => k in x))) {
+      throw new HttpError(400, 'This file has no title column. Name the column with the game titles "title" (see Settings › Import for the columns Vestigo reads).');
+    }
     // like every import: a copy of the library first, the way back from a file that was wrong
     const backup = rows.length ? await copyBeforeImport(c) : null;
     const out = preview(c, () => {
@@ -1709,6 +1713,8 @@ export function registerRoutes(r, app) {
 
   r.post('/api/v1/import/trueachievements', async (c) => {
     if (!isTrueAchievements(c.body)) throw new HttpError(400, 'Send the TrueAchievements collection the TrueAchievements tool copied ({ source: "trueachievements", games: [...] })');
+    // ENGINE-12: a file from a newer version of the tool may mean something else by its fields
+    if (Number(c.body.version) > 1) throw new HttpError(400, `This TrueAchievements file was made by a newer version of the tool (version ${Number(c.body.version)}). Update Vestigo, then import it again.`);
     const backup = await copyBeforeImport(c);
     const out = preview(c, () => {
       const res = importTrueAchievements(db, c.body, { settings: settings.all() });

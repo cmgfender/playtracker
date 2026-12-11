@@ -103,3 +103,18 @@ test('ENGINE-9: achievements only a file had come back from Vestigo\'s own expor
     assert.equal(b.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 3);
   } finally { b.stop(); }
 });
+
+test('ENGINE-12: a file with no title column, an open quote, or a newer TrueAchievements file is not taken quietly', async () => {
+  const s = await start();
+  try {
+    const post = (p, body, type = 'text/csv') => fetch(`${s.api}${p}`, { method: 'POST', headers: { 'content-type': type }, body });
+    const noTitle = await post('/import', 'hours,minutes\n4,30\n');
+    assert.equal(noTitle.status, 400);
+    const open = await post('/import', 'title,playtime_hours\n"Broken,4\nCeleste,5\nHades,6\n');
+    assert.equal(open.status, 200);
+    assert.match(JSON.stringify(await open.json()), /quote/);
+    assert.equal(s.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE '%Celeste%'").get().n, 0);
+    const ta = await post('/import/trueachievements', JSON.stringify({ source: 'trueachievements', version: 99, games: [] }), 'application/json');
+    assert.equal(ta.status, 400);
+  } finally { s.stop(); }
+});
