@@ -1,0 +1,147 @@
+// Logs, system details, the TV showcase and the widget numbers.
+import { providers } from '../../providers/index.js';
+import { parseAccount } from '../../services/sync.js';
+import { computeStats, heatmap, lifetime, memo } from '../../services/stats.js';
+import { achievementStats, achievementProgress } from '../../services/achievements.js';
+import { facts } from '../../services/facts.js';
+import { milestones } from '../../services/milestones.js';
+import { showcaseExtras, gameArt, lookback, legendsShowcase } from '../../services/showcase.js';
+import fsp from 'node:fs';
+import { toInt, toTime } from '../../util.js';
+import { publicAccount, estimatesParam, gameRow, recentFromDay, GAME_LIST, SESSION_SELECT } from './common.js';
+
+/** Registers this file's routes on r, in the order they have always had. */
+export function register(r, app, ctx) {
+  const { clamp, db, settings, sync, auth, version, revision } = ctx;
+
+  // ---------- logs & diagnostics ----------
+  r.get('/api/v1/logs', (c) => {
+    const q = c.query;
+    const where = []; const args = [];
+    if (q.level) { const lv = q.level.split(','); where.push(`level IN (${lv.map(() => '?').join(',')})`); args.push(...lv); }
+    if (q.source) { where.push('source LIKE ?'); args.push(`${q.source}%`); }
+    if (q.q) { // literal text: % and _ are not wildcards
+      const like = `%${q.q.replace(/[\\%_]/g, '\\$&')}%`;
+      where.push("(message LIKE ? ESCAPE '\\' OR context LIKE ? ESCAPE '\\')"); args.push(like, like);
+    }
+    if (q.since) { where.push('time >= ?'); args.push(toTime(q.since)); }
+    if (q.before) { where.push('id < ?'); args.push(toInt(q.before)); }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    // (older versions stored oversized contexts cut off mid-JSON)
+    const context = (s) => { try { return s ? JSON.parse(s) : null; } catch { return { truncated: true, preview: s.slice(0, 2000) }; } };
+    const items = db.prepare(`SELECT * FROM logs ${w} ORDER BY id DESC LIMIT ?`).all(...args, clamp(q.limit, 200, 1, 1000))
+      .map((l) => ({ ...l, context: context(l.context) }));
+    const counts = db.prepare('SELECT level, COUNT(*) n FROM logs WHERE time > ? GROUP BY level').all(Date.now() - 86_400_000);
+    return { items, counts_24h: Object.fromEntries(counts.map((x) => [x.level, x.n])), next: items.length ? items.at(-1).id : null };
+  }, { summary: 'Persisted warnings and errors (30 days)', query: { level: 'warn,error', source: 'sync, presence, api, …', q: 'search', since: '', before: 'cursor (id)', limit: '' } });
+
+  r.delete('/api/v1/logs', () => { db.prepare('DELETE FROM logs').run(); return { ok: true }; }, { summary: 'Clear the error log' });
+
+  r.get('/api/v1/system', () => {
+    const size = (f) => { try { return fsp.statSync(f).size; } catch { return 0; } };
+    const dbFile = app.dbFile;
+    const count = (sql, ...a) => db.prepare(sql).get(...a).n;
+    const hour = Math.floor(Date.now() / 3_600_000);
+    const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => {
+      const day = db.prepare('SELECT COALESCE(SUM(calls),0) calls, COALESCE(SUM(errors),0) errors, COALESCE(SUM(rate_limited),0) rate_limited FROM api_usage WHERE account_id = ? AND hour > ?').get(a.id, hour - 24);
+      const last = db.prepare('SELECT status, error, duration_ms, started_at, trigger FROM syncs WHERE account_id = ? ORDER BY id DESC LIMIT 1').get(a.id);
+      const fails = count("SELECT COUNT(*) n FROM syncs WHERE account_id = ? AND status = 'error' AND started_at > ?", a.id, Date.now() - 7 * 86_400_000);
+      return {
+        ...publicAccount(a, sync), api_usage_24h: day, last_sync: last || null, failed_syncs_7d: fails,
+        can_enrich: !!providers[a.platform]?.enrich,
+        enrichment_pending: providers[a.platform]?.enrich ? count('SELECT COUNT(*) n FROM entries WHERE account_id = ? AND baseline_min > 0 AND enriched_at IS NULL', a.id) : 0,
+        // how far reading achievements / trophies has got (null: the platform has none)
+        achievements: providers[a.platform]?.achievements ? achievementProgress(db, a.id) : null,
+        capabilities: providers[a.platform]?.capabilities || null,
+      };
+    });
+    const mem = process.memoryUsage();
+    return {
+      version, revision, node: process.version, platform: `${process.platform}/${process.arch}`, pid: process.pid, uid: process.getuid?.() ?? null,
+      uptime_s: Math.round(process.uptime()), started_at: app.http?.started_at,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, tz_env: process.env.TZ || null,
+      data_dir: dbFile === ':memory:' ? null : dbFile, db_bytes: size(dbFile) + size(`${dbFile}-wal`), memory_mb: Math.round(mem.rss / 1048576), heap_mb: Math.round(mem.heapUsed / 1048576),
+      http: app.http || null,
+      auth_enabled: auth.enabled(),
+      counts: {
+        games: count('SELECT COUNT(*) n FROM games'), entries: count('SELECT COUNT(*) n FROM entries'),
+        sessions_tracked: count("SELECT COUNT(*) n FROM sessions WHERE kind = 'play'"),
+        sessions_estimated: count("SELECT COUNT(*) n FROM sessions WHERE kind = 'estimate'"),
+        rollup_rows: count('SELECT COUNT(*) n FROM play_days'), rollup_queue: count('SELECT COUNT(*) n FROM rollup_queue'),
+        snapshots: count('SELECT COUNT(*) n FROM snapshots'), presence_spans: count('SELECT COUNT(*) n FROM presence'),
+        logs: count('SELECT COUNT(*) n FROM logs'), achievements: count('SELECT COUNT(*) n FROM achievements'),
+      },
+      backups: app.backups ? (({ files, ...b }) => ({ ...b, before_upgrade: files.filter((f) => f.kind === 'before-upgrade').length, kept: files.length }))(app.backups.status()) : null,
+      igdb: app.igdb ? (({ configured, running, last_run_at, last_error, last_counts, coverage, samples }) => ({ configured, running, last_run_at, last_error, last_counts, coverage, samples: samples || [] }))(app.igdb.status()) : null,
+      weekly_summary: { enabled: !!(settings.get('weekly_summary') && settings.get('webhook_url')), time: settings.get('weekly_summary_time'), last_sent_week: settings.get('weekly_summary_sent') || null },
+      errors_24h: count("SELECT COUNT(*) n FROM logs WHERE level = 'error' AND time > ?", Date.now() - 86_400_000),
+      warnings_24h: count("SELECT COUNT(*) n FROM logs WHERE level = 'warn' AND time > ?", Date.now() - 86_400_000),
+      accounts,
+      console: app.log?.recent?.().slice(-80) || [],
+    };
+  }, {
+    summary: 'Diagnostics: versions, storage, per-account health, API usage & rate limits, recent console output',
+    returns: 'accounts[].achievements (Steam, Xbox, PlayStation; null elsewhere): { titles (played titles), done, pending (not read yet), pending_with_history (of those, read by the history enrichment; the rest by the one-time back-fill), '
+      + 'refresh_due (played since last read: read after the next sync), achievements, unlocked, last_read_at, version }',
+  });
+
+  r.get('/api/v1/showcase', () => {
+    const weekStartsOn = settings.get('week_starts_on');
+    const year = new Date().getFullYear();
+    const estimates = estimatesParam({}, settings);
+    // like the dashboard: today and this week are tracked play only; the year and the heatmap
+    // follow the estimates setting
+    const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
+    const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
+    const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
+    const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const ms = milestones(db, { limit: 5 });
+    const playing = sync.nowPlaying();
+    const extras = showcaseExtras(db, { weekStartsOn });
+    const tc = extras.trophy_case;
+    const artFor = [...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
+      tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id];
+    return {
+      generated_at: Date.now(), year,
+      lifetime: lifetime(db),
+      today: { total_minutes: today.total_minutes, sessions: today.sessions, games_played: today.games_played },
+      week, year_stats: thisYear,
+      heatmap: heatmap(db, { year, estimates }),
+      playing_now: playing,
+      recent_games: recent,
+      achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
+      facts: facts(db, { weekStartsOn, limit: 6 }),
+      milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
+      ...extras,
+      lookback: lookback(db),
+      ...legendsShowcase(db, settings),
+      art: gameArt(db, artFor),
+    };
+  }, {
+    summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
+      + 'achievements of the last 30 days, facts for today, recent and coming milestones',
+    tag: 'stats',
+    returns: '{ generated_at, year, lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played }, week (as /stats?range=week&group=day&estimates=exclude), '
+      + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
+      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) }, '
+      + 'trophy_case (as /stats/trophy-case), records: { longest_session, biggest_day, best_week, highlights } (all time, tracked play), '
+      + 'series: [{ id, name, games, played, finished, minutes, first_year, last_year, covers }] (3 most played), comparisons: [{ id, text, value }] (lifetime hours as things you can picture), '
+      + 'clock: { hours[24], weekday[7] } (minutes by hour of day and weekday, last 365 days) | null, unlocks: [{ name, icon_url, rarity, unlocked_at, grade, points, platform, game_id, title }] (12 newest), '
+      + 'lookback: { month: { name, years: [{ year, years_ago, minutes, games, top: [{ game_id, title, minutes, cover }] }] }, season: { name, years: [{ year, label, years_ago, minutes, games, top }] } } (this month and season in years before), '
+      + 'eras: [{ id, name, from_day, to_day, minutes, games, top, covers, why?, suggested }] (yours, or found in your play), legends: [{ kind, id, name, tagline, minutes, games, from, to, top, covers, share }], '
+      + 'chapters: [{ kind (game|variety|break), game_id, title, name ("The Witcher 3 months": a game chapter\'s name; null otherwise), cover, from, to (YYYY-MM), months, minutes, total_minutes, share, ordinal, games: [{ game_id, title, minutes, cover }] }] (the career as timeline eras, last 12), '
+      + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
+  });
+
+  r.get('/api/v1/widget', () => {
+    const l = lifetime(db);
+    // today / this week use tracked play only, like the dashboard KPIs
+    const w = computeStats(db, { range: 'week', weekStartsOn: settings.get('week_starts_on'), estimates: 'exclude' });
+    const t = computeStats(db, { range: '1d', estimates: 'exclude' });
+    const last = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 ORDER BY s.sort_time DESC LIMIT 1`).get();
+    return {
+      today_hours: +(t.total_minutes / 60).toFixed(1), week_hours: +(w.total_minutes / 60).toFixed(1), lifetime_hours: Math.round(l.total_minutes / 60),
+      games: l.games, sessions: l.sessions, streak_days: w.streaks.current, top_game_week: w.top_games[0]?.title || null, last_played: last?.title || null,
+    };
+  }, { summary: 'Flat numbers for dashboards (Homepage, Homarr, Home Assistant)' });
+}

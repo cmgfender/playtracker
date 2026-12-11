@@ -1,0 +1,72 @@
+// Health, platforms and signing in to Vestigo itself.
+import { env } from '../../env.js';
+import { providers, providerInfo } from '../../providers/index.js';
+import { HttpError } from '../../util.js';
+
+/** Registers this file's routes on r, in the order they have always had. */
+export function register(r, app, ctx) {
+  const { auth, version, revision, runtime, offered, signIns } = ctx;
+
+  // ---------- meta ----------
+  r.get('/api/v1/health', () => ({ ok: true, app: 'vestigo', runtime, version, revision, time: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { summary: 'Health check', public: true });
+  r.get('/api/v1/platforms', () => providerInfo(offered), { summary: 'Supported platforms and their credential fields' });
+  r.get('/api/v1/platforms/:id/sign-in', (c) => {
+    const p = providers[c.params.id];
+    if (!p?.signInUrl) throw new HttpError(404, 'This platform has no sign-in link');
+    return p.signInUrl(Date.now(), signIns);
+  }, { summary: 'A sign-in link for a platform account (Nintendo): open it, sign in, and paste the link it ends on into the account\'s sign-in field', returns: '{ url, expires_at }' });
+
+  // ---------- auth ----------
+  // password_env (the variable that sets the password) is configuration detail: signed-in callers only
+  r.get('/api/v1/auth/status', (c) => ({
+    auth_enabled: auth.enabled(), authenticated: c.auth.ok, via: c.auth.via, password_source: auth.passwordSource(), runtime,
+    ...(c.auth.ok ? { password_env: auth.passwordEnv() } : {}),
+  }), { summary: 'Auth status', public: true });
+  // failed logins per client address: after 5 within 15 minutes, wait (grows up to 15 minutes)
+  const failures = new Map();
+  // behind a reverse proxy (VESTIGO_TRUST_PROXY=true) every request comes from the proxy: wrong
+  // passwords are counted per address the proxy saw, the last one it added to X-Forwarded-For (the
+  // ones before it are whatever the client claimed). Off by default: without a proxy in front, the
+  // header is the client's own word, and trusting it would let anyone dodge the count.
+  const behindProxy = env('TRUST_PROXY') === 'true';
+  const clientAddress = (req) => {
+    const fwd = behindProxy ? String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) : null;
+    return fwd || req.socket?.remoteAddress || '?';
+  };
+  r.post('/api/v1/auth/login', (c) => {
+    if (!auth.enabled()) return { ok: true };
+    const ip = clientAddress(c.req);
+    const now = Date.now();
+    const f = failures.get(ip);
+    if (f && f.blockedUntil > now) throw new HttpError(429, `Too many attempts - try again in ${Math.ceil((f.blockedUntil - now) / 1000)}s`);
+    const pw = typeof c.body.password === 'string' ? c.body.password : '';
+    if (pw.length > 1024 || !auth.checkPassword(pw)) {
+      const rec = f && now - f.first < 15 * 60_000 ? f : { first: now, count: 0, blockedUntil: 0 };
+      rec.count++;
+      if (rec.count >= 5) rec.blockedUntil = now + Math.min(15 * 60_000, 30_000 * 2 ** (rec.count - 5));
+      failures.delete(ip); // re-added last: the oldest are the ones let go when there are too many
+      failures.set(ip, rec);
+      for (const k of failures.keys()) { if (failures.size <= 10_000) break; failures.delete(k); }
+      throw new HttpError(401, 'Wrong password');
+    }
+    failures.delete(ip);
+    const s = auth.createLoginSession();
+    c.setCookie('pt_session', s.token, s.maxAge);
+    return { ok: true };
+  }, { summary: 'Log in (sets a cookie)', body: '{ password }', public: true });
+  r.post('/api/v1/auth/logout', (c) => {
+    auth.destroyLoginSession(c.cookies.pt_session);
+    c.setCookie('pt_session', '', 0);
+    return { ok: true };
+  }, { summary: 'Log out', public: true });
+  r.put('/api/v1/auth/password', (c) => {
+    for (const k of ['current', 'password']) if (c.body[k] != null && typeof c.body[k] !== 'string') throw new HttpError(400, `${k} must be a string`);
+    if (auth.enabled() && !auth.checkPassword(String(c.body.current || ''))) throw new HttpError(401, 'Current password is wrong');
+    auth.setPassword(c.body.password ? String(c.body.password) : '');
+    if (c.body.password) {
+      const s = auth.createLoginSession();
+      c.setCookie('pt_session', s.token, s.maxAge);
+    }
+    return { ok: true, auth_enabled: auth.enabled() };
+  }, { summary: 'Set, change or remove (empty) the UI password', body: '{ current?, password }' });
+}
