@@ -629,7 +629,8 @@ describe('upgrading a PlayTracker install in place', () => {
       ok(await srv.api('/api/v1/games', { method: 'POST', headers: bearer, body: { title: 'Added After The Update' } }), 'write');
     } finally { await srv.stop(); }
     assert.equal(exists(dir, 'vestigo.db'), false);
-    assert.deepEqual(fs.readdirSync(dir).filter((f) => !/-(wal|shm)$/.test(f)).sort(), before.filter((f) => !/-(wal|shm)$/.test(f)), 'nothing renamed, moved or added');
+    // (but the slow answers kept beside the library, <db>.answers: ENGINE-10)
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => !/-(wal|shm)$/.test(f) && !/\.db\.answers$/.test(f)).sort(), before.filter((f) => !/-(wal|shm)$/.test(f)), 'nothing renamed, moved or added');
     H.inspect(file, (db) => {
       assert.deepEqual(db.prepare('SELECT title FROM games ORDER BY id').all().map((g) => g.title), ['Old Faithful', 'Added After The Update'], 'writes go to the old file');
       H.assertHealthy(assert, db, 'upgraded in place');

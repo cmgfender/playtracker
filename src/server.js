@@ -569,7 +569,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   tightenModes(dataDir(), 0o666 & ~mask, log);
   let instance;
   try {
-    instance = createApp({ log });
+    // the slow answers (milestones, legends, the TV showcase) kept beside the library, so the first
+    // load after a restart or an update of the image is not seconds on a big library (ENGINE-10).
+    // VESTIGO_KEEP_ANSWERS=false turns it off.
+    const dbFile = resolveDbFile({ log: log.scoped('db') });
+    const keep = String(env('KEEP_ANSWERS', 'true')).toLowerCase() !== 'false';
+    instance = createApp({ log, dbFile, answersFile: keep ? `${dbFile}.answers` : null });
   } catch (err) {
     log.error('Failed to start (database could not be opened or migrated)', err);
     process.exit(1);
