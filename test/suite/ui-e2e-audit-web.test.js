@@ -338,3 +338,27 @@ describe('release audit, web: connecting an account', UI, () => {
     } finally { await h.close(); }
   });
 });
+
+describe('release audit, web: toasts', UI, () => {
+  let S;
+  before(async () => { S = await startApp({ password: 'right-one' }); });
+  after(() => S?.close());
+
+  test('WEB-18: four wrong passwords show one "Wrong password" toast, not four stacked', async () => {
+    const h = await openPage(browser, S.origin, { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.goto(S.origin);
+      const pw = page.locator('input[type=password]');
+      await pw.waitFor();
+      for (let i = 0; i < 4; i++) {
+        await pw.fill(`nope${i}`);
+        await page.keyboard.press('Enter');
+        await page.locator('#toasts .toast', { hasText: 'Wrong password' }).first().waitFor();
+        await page.waitForTimeout(150);
+      }
+      assert.equal(await page.locator('#toasts .toast:not(.out)', { hasText: 'Wrong password' }).count(), 1);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+});

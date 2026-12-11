@@ -430,6 +430,12 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
   el.addEventListener('focusin', pause);
   el.addEventListener('pointerleave', () => { if (!timer && !el.contains(document.activeElement)) start(); });
   el.addEventListener('focusout', (e) => { if (!timer && !el.contains(e.relatedTarget) && !el.matches(':hover')) start(); });
+  // the same words again take the place of the toast saying them (five wrong passwords: one "Wrong
+  // password", not five stacked), and no more than three stay at once: the oldest go first
+  el.dataset.msg = msg;
+  for (const old of $$('#toasts .toast:not(.out)')) if (old.dataset.msg === msg && !old.querySelector('.toast-act')) old.remove();
+  const shown = $$('#toasts .toast:not(.out)');
+  for (const old of shown.slice(0, Math.max(0, shown.length - 2))) if (!old.contains(document.activeElement)) old.remove();
   $('#toasts').append(el);
   if (bad) {
     // the same text twice in a row is still announced: clear first, fill on the next frame
