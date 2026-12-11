@@ -1642,7 +1642,8 @@ export function registerRoutes(r, app) {
   const PAIR_TTL = 10 * 60_000;
   const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
   const pairings = new Map(); // secret id -> { code, name, created, token, from }
-  const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL) pairings.delete(k); };
+  const PAIR_HANDED = 60_000; // how long the token can be asked for again after it was first handed over
+  const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL || (p.handed && now - p.handed > PAIR_HANDED)) pairings.delete(k); };
   // anyone on the network may ask for a code, so asking never locks out a real TV: an address keeps
   // its newest few codes, and when too many are waiting, the oldest code of the address waiting with
   // the most goes (a device whose code went just asks again: the TV shows a new one)
@@ -1680,11 +1681,13 @@ export function registerRoutes(r, app) {
     const p = pairings.get(c.params.id);
     if (!p) throw new HttpError(404, 'This pairing code has expired. Start again for a new one.');
     if (!p.token) return { status: 'pending', code: p.code };
-    pairings.delete(c.params.id); // the token is handed over once
+    // handed over, and asked for again for a minute after: a reply lost on the way left the device
+    // showing a new code and the first token unused (TV-10)
+    p.handed ??= Date.now();
     return { status: 'paired', token: p.token, scope: 'read' };
   }, {
-    summary: 'Poll a pairing: pending until the code is entered, then the read-only token, once', tag: 'auth', public: true,
-    returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or already handed over',
+    summary: 'Poll a pairing: pending until the code is entered, then the read-only token (repeated for a minute, for a reply that was lost)', tag: 'auth', public: true,
+    returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or handed over more than a minute ago',
   });
   r.post('/api/v1/pair/approve', (c) => {
     if (c.auth.via === 'token') throw new HttpError(403, 'Enter the code in Vestigo\'s Settings, signed in');
@@ -1847,7 +1850,7 @@ export function registerRoutes(r, app) {
   };
   r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
-    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade, at, bytes }] }',
+    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|icloud, at, bytes }] }',
   });
   r.post('/api/v1/backups', () => {
     const b = backups();

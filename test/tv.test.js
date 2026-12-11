@@ -73,8 +73,8 @@ test('pairing a TV by code', async () => {
   const done = await call(`/pair/${start.data.id}`, { auth: false });
   assert.equal(done.data.status, 'paired');
   assert.equal(done.data.scope, 'read');
-  // handed over once
-  assert.equal((await call(`/pair/${start.data.id}`, { auth: false })).status, 404);
+  // asked again (a reply lost on the way): the same token, for a minute (test/ios-audit-fixes.test.js)
+  assert.equal((await call(`/pair/${start.data.id}`, { auth: false })).data.token, done.data.token);
   assert.equal((await call('/showcase', { token: done.data.token })).status, 200);
   assert.equal((await call('/settings', { token: done.data.token })).status, 403);
   // a token cannot approve a pairing
