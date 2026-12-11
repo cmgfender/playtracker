@@ -156,7 +156,8 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await rows.first().locator('[data-bk-del]').click();
       await page.locator('.modal button', { hasText: 'Delete' }).click();
       await waitUntil(() => !fs.existsSync(path.join(dir, 'backups', name)), { message: 'deleted' });
-      // preview the summary
+      // preview the summary (in Notifications, the next section)
+      await page.locator('.set-row[data-open="notifications"]').click();
       await page.locator('#wk-preview').click();
       const pre = page.locator('.modal pre');
       await pre.waitFor();

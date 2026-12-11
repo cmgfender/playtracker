@@ -5,7 +5,7 @@ import { icon, api, state, plural, NAV_GROUPS, navItems, applyBadges } from '../
 // =====================================================================
 const MORE_DESC = {
   '/insights': 'What the data shows', '/milestones': 'The big numbers, reached and close', '/legends': 'Series, makers, eras: your stories', '/duplicates': 'Games counted twice', '/history': 'Say when you played older games', '/accounts': 'Steam, Xbox, PlayStation, custom',
-  '/settings': 'Schedule, import/export, security', '/system': 'Error log, API usage, diagnostics', '/api': 'Tokens, push endpoint, docs',
+  '/settings': 'Appearance, sync, import, backups, password', '/system': 'Error log, API usage, diagnostics', '/api': 'Tokens, push endpoint, docs',
 };
 /** The phone's More tab: the sidebar's groups minus the tabs (setup, tidying up, advanced), with what needs a look counted on each row. */
 export async function more(view, stale) {
