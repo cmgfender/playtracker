@@ -8,6 +8,7 @@ import { arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityTex
 import { whenDialog, conflictList, sureWord, addGameModal } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
+import { datesCard, datesSheet, bindDates, statusGuide, dateWords, DATE_ROWS } from './statusdates.js';
 
 // =====================================================================
 // Game detail
@@ -257,7 +258,7 @@ export async function game(view, id, stale) {
         </div>
       </div>
       <div class="hero-act">
-        <select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+        <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
         <div class="stars" id="g-stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <span class="grow"></span>
@@ -346,7 +347,8 @@ export async function game(view, id, stale) {
     const seriesCard = franchiseCard(g.franchise);
     if (seriesCard) R += 150;
     // the story leads; Activity follows the curve in the wide column (a year of days reads best at that width)
-    const left = [storyCard, curveCard, heatCard]; const right = [seriesCard, about, hasAch ? achBlock(ach) : ''];
+    const left = [storyCard, curveCard, heatCard]; const right = [datesCard(g), seriesCard, about, hasAch ? achBlock(ach) : ''];
+    if (g.dates) R += 210;
     for (const [card, h] of [[platCard, srcH]]) {
       if (!card) continue;
       if (L <= R) { left.push(card); L += h; } else { right.push(card); R += h; }
@@ -361,6 +363,7 @@ export async function game(view, id, stale) {
   balance();
   bindSessionEdits(view);
   $('#g-meta-fix')?.addEventListener('click', () => metaModal(g));
+  bindDates(view, g);
   const patch = async (body, msg) => { try { await api(`/games/${id}`, { method: 'PATCH', body }); if (msg) toast(msg); } catch (e) { fail(e); } };
   /**
    * Status, rating, favourite and hidden change in place at once, are saved, and their toast can
@@ -374,7 +377,32 @@ export async function game(view, id, stale) {
   };
   const statusSel = $('#g-status-sel');
   const showStatus = (st) => { statusSel.value = st; };
-  const setStatus = (st) => { if (st !== g.status) undoable('status', st, showStatus, `Status: ${STATUSES[st]?.label || st}`); };
+  /** The progress card drawn again in place (a status that dates itself, an undo). */
+  const redrawDates = (game) => {
+    Object.assign(g, { status: game.status, dates: game.dates });
+    const card = $('#g-dates');
+    if (!card) return;
+    card.outerHTML = datesCard(g);
+    bindDates(view, g);
+  };
+  /**
+   * A status changes at once and is saved. Marked Beaten, Completed or Dropped right after playing,
+   * the server dates it to that play and the toast says so; its Undo takes the date back too.
+   */
+  const setStatus = async (st) => {
+    if (st === g.status) return;
+    const was = g.status;
+    showStatus(st);
+    let res;
+    try { res = await api(`/games/${id}`, { method: 'PATCH', body: { status: st } }); } catch (e) { showStatus(was); return fail(e); }
+    redrawDates(res);
+    const row = DATE_ROWS.find((r) => r.col === res.stamped);
+    const msg = row ? `${STATUSES[st]?.label || st}, on ${dateWords(res.dates[row.kind].on)} (your last play)` : `Status: ${STATUSES[st]?.label || st}`;
+    undoToast(msg, async () => {
+      const back = await api(`/games/${id}`, { method: 'PATCH', body: { status: was, ...(row ? { [row.col]: null } : {}) } });
+      showStatus(was); redrawDates(back);
+    });
+  };
   statusSel.addEventListener('change', (e) => setStatus(e.target.value));
   const stars = $$('#g-stars button');
   const showRating = (r) => stars.forEach((x) => { x.classList.toggle('on', !!r && Number(x.dataset.r) <= r); x.setAttribute('aria-checked', String(Number(x.dataset.r) === r)); });
@@ -675,7 +703,8 @@ function fixPanel(g) {
     const h = e.history;
     const warn = !!(h.conflicts?.length && !h.acknowledged && h.mode !== 'undated');
     return row(`hist:${e.id}`, icon('history'), `${fmtMin(h.minutes, { short: h.minutes >= 600 })} ${e.kind === 'playthrough' ? '' : 'from before tracking '}· ${esc(entryName(e))}`, datedLine(e), { warn });
-  }).concat(row('addpt', icon('plus'), 'Add a time you played it', 'On another console, at release, years ago: where, when, roughly how long'))]);
+  }).concat(row('addpt', icon('plus'), 'Add a time you played it', 'On another console, at release, years ago: where, when, roughly how long'))
+    .concat(g.dates ? [row('dates', icon('trophy'), 'When you started, beat or 100% it', DATE_ROWS.filter((r) => g.dates[r.kind]?.on).map((r) => `${r.label} ${esc(dateWords(g.dates[r.kind].on))}`).join(' · ') || 'No dates yet')] : [])]);
   // the game itself
   groups.push(['The game itself', [
     row('name', icon('edit'), 'Name and cover', esc(g.title)),
@@ -696,6 +725,7 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   if (kind === 'still') return stillPlayingSheet([g.still_playing]);
   if (kind === 'days') return whichDaysSheet(g.which_days[Number(idStr)]);
   if (kind === 'addpt') return playthroughSheet(g);
+  if (kind === 'dates') return datesSheet(g);
   if (kind === 'samept') {
     const [, pid, eid] = what.split(':').map(Number);
     const q = g.same_play_questions.find((x) => x.playthrough_id === pid && x.entry_id === eid);
@@ -830,7 +860,7 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   }
   // where you are with it
   if (g.status === 'completed' || (ach?.completed && ach.total)) out.push(ach?.completed ? 'Completed, every achievement.' : 'Completed.');
-  else if (g.status === 'beaten') out.push(typical && total ? `Finished, in ${(Math.round((total / typical) * 10) / 10).toLocaleString()}× its typical length.` : 'Finished.');
+  else if (g.status === 'beaten') out.push(typical && total ? `Beaten, in ${(Math.round((total / typical) * 10) / 10).toLocaleString()}× its typical length.` : 'Beaten.');
   else if (fc?.available && fc.state === 'playing') {
     // (the forecast's own words start "About ...": said once)
     const span = fc.text.match(/^(?:about )?(.*?) to finish/i)?.[1];

@@ -4,6 +4,7 @@
 // only you (or Undo) change them. When an account here could already hold the same play (the
 // platform family reports it and has hours from before tracking), adding it is refused with an
 // offer to date those hours instead, unless you say it was another play (separate).
+import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
 import { familyOf } from './platforms.js';
 import { HttpError } from '../util.js';
 import { reinferMany } from './inference.js';
@@ -53,7 +54,9 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   let start = t(b.first_played_at, 'first_played_at');
   let end = t(b.last_played_at, 'last_played_at');
   let coarse = b.coarse === true;
+  let yearOnly = false;
   if (b.year != null && !start && !end) {
+    yearOnly = true;
     const y = Number(b.year);
     if (!Number.isInteger(y) || y < 1950 || y > new Date(now).getFullYear()) throw new HttpError(400, 'year must be a year, 1950 or later');
     start = new Date(y, 0, 1, 12).getTime(); end = Math.min(now, new Date(y, 11, 31, 20).getTime()); coarse = true;
@@ -71,10 +74,20 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   const on = playedOn(b.platform ?? b.played_on);
   // what you typed, when the play came from your own words ("at release during the summer for 100 hours")
   const said = typeof b.said === 'string' && b.said.trim() ? b.said.trim().slice(0, 300) : null;
-  return { ...on, start, end, coarse, minutes, said, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null, keep_assumed: b.keep_assumed === true };
+  return { ...on, start, end, coarse, minutes, said, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null, year_only: yearOnly, keep_assumed: b.keep_assumed === true };
 }
 
 /** Add a checked playthrough as a copy of the game; returns its entry id. */
+/** The day, month or year a play ended, as precisely as it was given. */
+export function playEndDate(p) {
+  const end = new Date(p.end || p.start);
+  const start = p.start ? new Date(p.start) : null;
+  const wholeYear = start && p.coarse && start.getFullYear() === end.getFullYear() && start.getMonth() === 0 && start.getDate() === 1 && (end.getMonth() === 11 && end.getDate() === 31);
+  if (p.year_only || wholeYear) return String(end.getFullYear());
+  const day = dayOf(end.getTime());
+  return p.coarse ? day.slice(0, 7) : day;
+}
+
 export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [] } = {}) {
   const title = db.prepare('SELECT title FROM games WHERE id = ?').get(gameId)?.title || 'Playthrough';
   const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ?');
@@ -86,6 +99,9 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}) }), JSON.stringify(hist)).lastInsertRowid);
   if (p.status && statuses.includes(p.status)) db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'").run(p.status, now, gameId);
+  // "beat it in 2004": the play's end dates it, as precisely as the play was given (a year, a
+  // stretch spread evenly: its month, else its day), only where the game has no date of that kind
+  if (p.status && STATUS_DATE[p.status] && (p.end || p.start)) fillDates(db, gameId, { [STATUS_DATE[p.status]]: playEndDate(p) }, { now });
   // hours you give replace the hours assumed from achievements (planAssumed skips a game with
   // hours by hand from now on): removed here, so they never count twice until the next sync.
   // keep_assumed: you say they were other play, and both count (planAssumed does not skip for it)

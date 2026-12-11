@@ -4,6 +4,7 @@
 // The spreading happens once at write time (see rollup.js -> play_days / play_hours); every
 // query here is an indexed SQL aggregate, so stats stay fast with millions of sessions.
 
+import { finishedIn, undatedFinished } from './statusdates.js';
 import { HttpError } from '../util.js';
 
 const MIN = 60_000;
@@ -406,10 +407,11 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
     // with Insights' records, which are tracked)
     const byTracked = s.tracked_minutes > 0;
     const best = [...s.series].sort((a, b) => (byTracked ? (b.minutes - b.estimated) - (a.minutes - a.estimated) : b.minutes - a.minutes) || (a.key < b.key ? -1 : 1))[0];
-    // finished that year: Completed or Beaten, and last played that year. There is no date a game was
-    // marked finished, and the row's updated_at moves with every edit or sync, not with the finish
-    const completed = db.prepare(`SELECT COUNT(*) n FROM games g WHERE g.status IN ('completed', 'beaten')
-      AND (SELECT MAX(p.day) FROM play_days p WHERE p.game_id = g.id AND p.excluded = 0) BETWEEN ? AND ?`).get(from, to).n;
+    // games beaten or completed (100%) this year, by the date of it (statusdates.js), never by when
+    // the record was last edited; a game marked Completed with every achievement and no date of
+    // yours counts on the day the last one unlocked
+    const done = finishedIn(db, from, to);
+    const finishedList = [...new Map(done.map((x) => [x.game_id, x])).values()];
     let longestStreak = 0; let run = 0; let prev = null;
     for (const k of Object.keys(heatmap(db, { year: y, estimates: 'exclude' }).days).sort()) {
       const t = parseDay(k);
@@ -435,7 +437,12 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       weekday: s.weekday,
       new_games: firstPlays.length,
       new_game_list: firstPlays.slice(0, 20).map((r) => ({ ...r, first: parseDay(r.first) })),
-      completed,
+      completed: new Set(done.filter((x) => x.kind === 'completed').map((x) => x.game_id)).size,
+      beaten: new Set(done.filter((x) => x.kind === 'beaten').map((x) => x.game_id)).size,
+      finished: finishedList.length,
+      finished_list: done.slice(0, 50),
+      // finished games with no date at all: not counted in any year until you give one
+      finished_undated: undatedFinished(db),
     };
   });
 }

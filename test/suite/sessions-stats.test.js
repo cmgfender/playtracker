@@ -1203,17 +1203,22 @@ describe('heatmap, year in review, years', () => {
     }
   });
 
-  test('a finished game counts in the year it was last played, not the year its row was last edited', async () => {
-    // Beta was last played in July 2025 and is marked Completed now, in 2026; Beaten counts too
-    await h.patch(`/games/${G.Beta}`, { status: 'completed' });
+  test('completed games are counted in the year they were completed, by its date, never by when the game was edited', async () => {
+    // marked Completed with no date and no recent play: in no year (the page asks when)
+    await h.patch(`/games/${G.Beta}`, { status: 'completed', completed_on: null });
+    const before = await h.get('/stats/year/2026');
+    assert.equal(before.completed, 0);
+    assert.ok(before.finished_undated >= 1);
+    await h.call('PATCH', `/games/${G.Beta}/dates`, { completed_on: '2025-06' });
+    assert.equal((await h.get('/stats/year/2026')).completed, 0);
+    const y25 = await h.get('/stats/year/2025');
+    assert.equal(y25.completed, 1);
+    assert.equal(y25.finished, 1);
+    assert.deepEqual(y25.finished_list.map((x) => [x.game_id, x.kind, x.on, x.from]), [[G.Beta, 'completed', '2025-06', 'set']]);
+    // editing the game later never moves it
+    await h.patch(`/games/${G.Beta}`, { notes: 'edited in 2026' });
     assert.equal((await h.get('/stats/year/2025')).completed, 1);
-    assert.equal((await h.get('/stats/year/2026')).completed, 0);
-    await h.patch(`/games/${G.Beta}`, { rating: 8 });
-    assert.equal((await h.get('/stats/year/2025')).completed, 1, 'a later edit does not move it');
-    assert.equal((await h.get('/stats/year/2026')).completed, 0);
-    await h.patch(`/games/${G.Beta}`, { status: 'beaten' });
-    assert.equal((await h.get('/stats/year/2025')).completed, 1, 'Beaten is finished too');
-    await h.patch(`/games/${G.Beta}`, { status: 'unset', rating: null });
+    await h.call('PATCH', `/games/${G.Beta}/dates`, { completed_on: null });
   });
 
   test('years with data, newest first, always including the current year', async () => {

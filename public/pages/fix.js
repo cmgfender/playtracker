@@ -113,7 +113,7 @@ export function changesToast(changes, msg, after = rerender) {
  * The fix sheet.
  *  title     the question, in plain words ("Is this copy counted twice?")
  *  lead      one or two sentences of context (html)
- *  choices   [{ id, label, desc, cta, danger?, current? (what is so now: shown, not offered), input? (html), ready?(el) (false: not yet), request(dry, el): an api promise, done?(res) }]
+ *  choices   [{ id, label, desc, cta, danger?, current? (what is so now: shown, not offered), input? (html), ready?(el) (false: not yet), request(dry, el): an api promise, preview?(p) (html for "What changes" from the dry run), done?(res) }]
  *            one choice: no cards, the sheet is a review of that one fix
  *  pick      the choice selected first
  *  extra     html under the choices (a link to a related fix)
@@ -158,7 +158,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         try {
           const p = await sel.request(true, el);
           if (my !== seq || !el.isConnected) return;
-          out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${effectHtml(p.effect, p.kind)}`;
+          out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${sel.preview ? sel.preview(p) : effectHtml(p.effect, p.kind)}`;
           out.style.minHeight = '';
         } catch (e) { if (my === seq && el.isConnected) { out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; out.style.minHeight = ''; } }
       };
@@ -258,7 +258,7 @@ export function stillPlayingSheet(items, { onDone = rerender } = {}) {
     choices: [
       { id: 'unset', label: one ? 'Not playing it' : 'Not playing any of them', desc: `Clear the status. Your hours and dates stay as they are.`, cta: 'Clear the status', request: call('unset') },
       { id: 'paused', label: 'On hold', desc: `Mark ${them} On hold, to come back to.`, cta: 'Put on hold', request: call('paused') },
-      { id: 'beaten', label: 'Finished', desc: `Mark ${them} Finished.`, cta: 'Mark finished', request: call('beaten') },
+      { id: 'beaten', label: 'Beaten', desc: `Mark ${them} Beaten: you saw the ending.`, cta: 'Mark beaten', request: call('beaten') },
       { id: 'playing', label: 'Still playing', desc: 'Keep Playing. Vestigo asks again only after 3 more months without play.', cta: 'Keep playing', request: call('playing') },
     ],
     onDone,

@@ -1,3 +1,4 @@
+import { statusGuide } from './statusdates.js';
 import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, modal, navigate, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
@@ -191,7 +192,8 @@ export async function library(view, stale) {
       return TAG_MENU.filter(([k]) => tagList(k).length).map(([k, l]) => `<fieldset><legend>${l}</legend>${tagList(k).slice(0, k === 'theme' ? 12 : 30).map((t) => check('tag', tagItem(k, t.name), st.tag.includes(tagItem(k, t.name)), esc(t.name), `<span class="tiny muted">${t.games}</span>`)).join('')}</fieldset>`).join('')
         || '<p class="small muted">No genres yet: IGDB is still matching your games.</p>';
     }
-    if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>`;
+    if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
+      <button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>`;
     return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>`;
   };
   const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
@@ -236,6 +238,7 @@ export async function library(view, stale) {
     if (focus) m.btn.focus();
   };
   const bindMenu = (root, kind) => {
+    root.querySelector('[data-status-guide]')?.addEventListener('click', statusGuide);
     root.addEventListener('change', (e) => {
       const i = e.target;
       if (!i.matches('input')) return;

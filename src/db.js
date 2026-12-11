@@ -481,6 +481,14 @@ const MIGRATIONS = [
   `
   UPDATE game_meta SET ttb_extra = NULL WHERE ttb_extra > 24000 OR (ttb_main > 0 AND ttb_extra > ttb_main * 10);
   `,
+  // 23: when you started, beat, completed (100%) and dropped a game (services/statusdates.js): a
+  //     local day, month or year. Year in review counted "completed" by the day a game's record was
+  //     last edited; it counts these. Nothing that is here changes: no date is guessed for a game
+  //     already finished (its page asks, and an import that knows the dates fills them)
+  (db) => {
+    const have = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
+    for (const col of ['started_on', 'beaten_on', 'completed_on', 'dropped_on']) if (!have.has(col)) db.exec(`ALTER TABLE games ADD COLUMN ${col} TEXT`);
+  },
 ];
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */

@@ -1,6 +1,7 @@
 import { $, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, navigate, plural, MARK } from '../app.js';
 import { topList, mountCharts, dayName } from '../charts.js';
 import { eraStrip } from '../insights.js';
+import { dateWords, statusGuide } from './statusdates.js';
 import { hourLabel, emptyState, fmtRarity, achIcon, shareButton, bindShare } from './shared.js';
 
 // =====================================================================
@@ -54,7 +55,7 @@ export async function wrapped(view, year, stale) {
       <div class="wcard g1"><div class="muted">You played</div><div class="big">${fmtHours(w.total_minutes)} hours</div><div class="muted">${w.sessions ? `${w.estimated_minutes ? `${fmtHours(w.tracked_minutes)}h ` : ''}in ${plural(w.sessions, 'tracked session')} on ${plural(w.days_played, 'day')}` : 'before tracking began'}${w.estimated_minutes && w.sessions ? ` + ${fmtHours(w.estimated_minutes)}h dated from your history` : ''}</div></div>
       ${top ? `<a class="wcard g2" href="/game/${top.game_id}" data-link style="display:flex;gap:16px;align-items:center">${cover(top, '', 'width:90px;')}<div style="min-width:0"><div class="muted">Game of the year</div><div class="wr-gotm">${esc(top.title)}</div><div class="muted">${fmtMin(top.minutes)}${top.sessions ? ` · ${plural(top.sessions, 'session')}` : ''}</div></div></a>` : ''}
       ${w.tracked_minutes ? `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${fmtDate(new Date(`${w.busiest_day.day}T12:00`).getTime(), { month: 'long', day: 'numeric' })} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
-      <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${w.new_games} started fresh this year · ${w.completed} completed</div></div>
+      <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${w.new_games} started fresh this year · ${w.finished ?? w.completed ?? 0} finished</div></div>
       <div class="wcard"><div class="muted">${w.best_month?.basis === 'tracked' && w.estimated_minutes ? 'Best tracked month' : 'Best month'}</div><div class="big">${w.best_month ? L1(w.best_month.month).toLocaleDateString(undefined, { month: 'long' }) : '—'}</div><div class="muted">${w.best_month ? fmtMin(w.best_month.minutes) : ''}</div>
         <div class="wr-months" aria-hidden="true">${months12.map((m) => `<div title="${m.month}: ${fmtMin(m.minutes)}"><i style="height:${m.minutes ? Math.max(4, (m.minutes / maxM) * 46) : 0}px" class="${m.month === w.best_month?.month ? 'best' : ''}"></i><span>${L1(m.month).toLocaleDateString(undefined, { month: 'narrow' })}</span></div>`).join('')}</div></div>
       ${favDay ? `<div class="wcard"><div class="muted">Favourite time</div><div class="big wr-mid">${dayName(favDay.weekday, 'long')}${favDay.nights ? ' night' : ''}s</div><div class="muted">${tod ? `${tod.value}% of timed play in the ${esc(tod.part)} (${hourLabel(tod.from_hour)}–${hourLabel(tod.to_hour % 24)})` : pc?.busiest_hour ? `Busiest hour ${hourLabel(pc.busiest_hour.hour)}–${hourLabel((pc.busiest_hour.hour + 1) % 24)}` : 'No sessions with exact times this year'}</div></div>` : ''}
@@ -66,7 +67,8 @@ export async function wrapped(view, year, stale) {
         ${rarest ? `<div class="wr-rare">${achIcon(rarest, { size: 30 })}<div style="min-width:0"><div class="ellipsis"><b>${esc(rarest.name || 'Hidden achievement')}</b></div><div class="small muted">${esc(rarest.title)} · the rarest, ${fmtRarity(rarest.rarity ?? 0)} of players</div></div></div>` : ''}</div>` : ''}
     </div>
     ${tl?.eras?.length ? `<div class="card wr-eras" style="margin-top:16px"><div class="card-h"><h2>The reigns of ${y}</h2><span class="tiny muted">who led each month</span></div>${eraStrip(tl, { through: `${y}-12` })}</div>` : ''}
-    ${ach?.completed?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Completed in ${y}</h2></div><div class="list">${ach.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { month: 'long', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div></div>` : ''}
+    ${finishedCard(w, y)}
+    ${ach?.completed?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Every achievement in ${y}</h2><span class="tiny muted">from the platforms</span></div><div class="list">${ach.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { month: 'long', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div></div>` : ''}
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card"><div class="card-h"><h2>Top 10</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>
       <div class="card"><div class="card-h"><h2>New this year</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || '<p class="muted">—</p>'}</div></div>
@@ -75,6 +77,19 @@ export async function wrapped(view, year, stale) {
   bindWrapped();
   function bindWrapped() {
     bindShare(view);
+    view.querySelector('[data-status-guide]')?.addEventListener('click', statusGuide);
     $('#wr-est').addEventListener('change', (e) => navigate(`/wrapped/${y}${e.target.checked ? '' : '?estimates=exclude'}`, { replace: true }));
   }
+}
+
+/** The games you beat or completed (100%) that year, by the dates you gave them; and how many finished games have none. */
+function finishedCard(w, y) {
+  const list = w.finished_list || [];
+  const undated = w.finished_undated || 0;
+  if (!list.length && !undated) return '';
+  const KIND = { beaten: ['Beaten', ''], completed: ['100%', 'good'] };
+  const items = list.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${esc(dateWords(x.on))}${x.from === 'achievements' ? ' · the day the last achievement unlocked' : ''}</div></div><span class="badge ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span></a>`).join('');
+  return `<div class="card" id="wr-finished" style="margin-top:16px"><div class="card-h"><h2>Finished in ${y}</h2><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}Beaten or 100%?</button></div>
+    ${items ? `<div class="list">${items}</div>` : `<p class="muted">No game has a beaten or completed date in ${y}.</p>`}
+    ${undated ? `<p class="small muted" style="margin:10px 0 0">${plural(undated, 'finished game')} ${undated === 1 ? 'has' : 'have'} no date yet, so ${undated === 1 ? 'it counts' : 'they count'} in no year. Add one on each game’s page, under Your progress: a year is enough.</p>` : ''}</div>`;
 }
