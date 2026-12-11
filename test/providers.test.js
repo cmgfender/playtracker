@@ -163,8 +163,11 @@ test('psn: first/last played + play count give high-confidence history; play cou
   assert.ok(h.window[0] >= NOW - 201 * DAY && h.window[1] <= NOW - 19 * DAY, 'inside first..last played');
   // later: +3 launches, +3h -> 3 sessions, last one pinned
   state.psnTitles[0] = { ...state.psnTitles[0], playDuration: 'PT43H', playCount: 33, lastPlayedDateTime: new Date().toISOString() };
-  app.app.db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(NOW - 2 * DAY, acc.id);
-  app.app.db.prepare('UPDATE entries SET last_synced_at = ? WHERE account_id = ?').run(NOW - 2 * DAY, acc.id);
+  // the last sync two days ago at 9 AM: one that came late in the evening drops its own short day
+  // (its play was most likely counted then), which made this test fail when run after 6 PM
+  const prevSync = new Date(NOW - 2 * DAY); prevSync.setHours(9, 0, 0, 0);
+  app.app.db.prepare('UPDATE accounts SET last_sync_at = ? WHERE id = ?').run(prevSync.getTime(), acc.id);
+  app.app.db.prepare('UPDATE entries SET last_synced_at = ? WHERE account_id = ?').run(prevSync.getTime(), acc.id);
   const r2 = await call(`/accounts/${acc.id}/sync?wait=true`, { method: 'POST' });
   assert.equal(r2.sessions_created, 3);
   assert.equal(r2.minutes_added, 180);
