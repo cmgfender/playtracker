@@ -331,7 +331,7 @@ function placeGenerations(db, games, tags, sets) {
  * The platform legends: every copy's play by where it was played - the console (a PS4 game played on
  * the PS5 you had by then is the PS5's, as for generations), else the copy's own place (Steam, a PC);
  * all of it, in any year (an N64 dusted off in 2005 is still the N64's). A copy never played counts as
- * owned on the newest console it can stand for. Play that names neither (logged by hand for a game
+ * owned on the console of its release, else the newest it can stand for. Play that names neither (logged by hand for a game
  * with no console) is no platform's. Returns { placeUnits: Map uid -> a game's play there (the shape
  * of a game, as genUnits), placeSets: Map place -> [uids] }.
  */
@@ -362,11 +362,14 @@ function placeLegends(games, byGame, rows) {
     if (r.l > yr.last) yr.last = r.l;
     u.years.set(y, yr);
   }
-  // copies owned and never played: on the newest console they can stand for, else their own place
+  // copies owned and never played: on the console of their release (else the newest they can stand for), else their own place
   for (const [gid, cs] of byGame) {
     for (const c of cs) {
       if (placedCopies.has(c)) continue;
-      const place = (c.consoles.keys.length ? pickByDay(c.consoles.keys, null) : null) ?? c.consoles.place;
+      // (the console of its release when that is known: a 2012 Xbox game unplayed is a 360 copy)
+      const rel = games.get(gid)?.release_at;
+      const day = rel ? dayOf(rel) : null;
+      const place = (c.consoles.keys.length ? pickByDay(c.consoles.keys, day) : null) ?? c.consoles.place;
       if (!place) continue;
       const u = at(place, gid);
       if (!u.plat.has(c.e.platform)) u.plat.set(c.e.platform, 0);
