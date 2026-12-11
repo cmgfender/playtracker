@@ -202,6 +202,22 @@ describe('release audit, web: the demo library', UI, () => {
       assert.deepEqual(h.rec.consoleErrors.filter((x) => !/ERR_CONNECTION_REFUSED/.test(x)), [], 'only the refused requests');
     } finally { await h.close(); }
   });
+
+  test('WEB-15: Add play\'s preview for an ordinary session says the hours, not "2 copies (was 1)"', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      const id = await gameId(S, 'Hollow Knight');
+      assert.equal((await S.ok(`/games/${id}`)).entries.filter((e) => e.source === 'manual' || e.account_id == null).length, 0, 'no by-hand copy yet');
+      await openAddPlay(page);
+      await page.locator('#add-say').fill('2 hours of Hollow Knight yesterday');
+      const prev = page.locator('.fx-preview .fx-rows');
+      await prev.waitFor();
+      await page.locator('.fx-preview .fx-pill', { hasText: '+2h' }).first().waitFor();
+      assert.doesNotMatch(await page.locator('.fx-preview').innerText(), /cop(y|ies)/);
+      clean(h);
+    } finally { await h.close(); }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {
