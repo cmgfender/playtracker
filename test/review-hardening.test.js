@@ -168,3 +168,33 @@ test('without a password, backups are kept but only downloadable from this machi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a write by another connection (sqlite3, a restored copy) drops cached answers too', async () => {
+  const { memo, dataVersion } = await import('../src/services/stats.js');
+  const { DatabaseSync } = await import('node:sqlite');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vg-dv-')), 'v.db');
+  const db = openDb(file);
+  db.exec('CREATE TABLE IF NOT EXISTS t (v INTEGER)');
+  let calls = 0;
+  const count = () => memo(db, 'count-t', () => { calls++; return db.prepare('SELECT COUNT(*) n FROM t').get().n; });
+  assert.equal(count(), 0);
+  assert.equal(count(), 0);
+  assert.equal(calls, 1);
+  const before = dataVersion(db);
+  const other = new DatabaseSync(file);
+  other.exec('INSERT INTO t VALUES (1)');
+  other.close();
+  assert.notEqual(dataVersion(db), before);
+  assert.equal(count(), 1, 'the other program\'s row is seen');
+  db.close();
+});
+
+test('cached answers are frozen under the test runner, so a caller cannot change them for everyone', async () => {
+  const { memo } = await import('../src/services/stats.js');
+  const db = openDb(':memory:');
+  const v = memo(db, 'frozen', () => ({ items: [{ a: 1 }] }));
+  assert.throws(() => { v.items[0].a = 2; }, TypeError);
+  assert.throws(() => { v.items.push(1); }, TypeError);
+  assert.equal(memo(db, 'frozen', () => null).items[0].a, 1);
+  db.close();
+});

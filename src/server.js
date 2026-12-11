@@ -176,16 +176,18 @@ async function readBody(req, limit = 256 * 1024 * 1024) {
   return Buffer.concat(chunks);
 }
 
+// bodies past this are compressed on the thread pool: gzip of a few MB (an export, the TV showcase
+// of a big library) would otherwise hold every other request for tens of milliseconds
+const ASYNC_GZIP_BYTES = 64 * 1024;
+
 function sendJson(req, res, status, data) {
-  let body = Buffer.from(JSON.stringify(data));
+  const body = Buffer.from(JSON.stringify(data));
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
-  if (body.length > 1024 && acceptsEncoding(req.headers['accept-encoding'], 'gzip')) {
-    body = zlib.gzipSync(body, { level: 5 });
-    headers['Content-Encoding'] = 'gzip';
-  }
-  headers['Content-Length'] = body.length;
-  res.writeHead(status, headers);
-  res.end(body);
+  const send = (b) => { headers['Content-Length'] = b.length; res.writeHead(status, headers); res.end(b); };
+  if (body.length <= 1024 || !acceptsEncoding(req.headers['accept-encoding'], 'gzip')) return send(body);
+  headers['Content-Encoding'] = 'gzip';
+  if (body.length < ASYNC_GZIP_BYTES) return send(zlib.gzipSync(body, { level: 5 }));
+  return gzip(body, { level: 5 }).then(send, () => { delete headers['Content-Encoding']; send(body); });
 }
 
 export const DEFAULT_PORT = 7720;

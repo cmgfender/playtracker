@@ -24,6 +24,14 @@ const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9 };
 const ROMAN_HIGH = { xi: 11, xii: 12, xiii: 13, xiv: 14, xv: 15, xvi: 16, xvii: 17, xviii: 18, xix: 19, xx: 20 };
 const ROMAN_HIGH_RE = /(?<![\p{L}\p{N}\p{M}])(?:xi|xii|xiii|xiv|xv|xvi|xvii|xviii|xix|xx)(?![\p{L}\p{N}\p{M}])/gu;
 
+/**
+ * The version of normalizeTitle's rules. Bump it whenever a change gives any title another
+ * normalized form: on open, a library stored under other rules has its keys normalized again
+ * (db.js titleRules), so its games are found by the titles that now group with them. A test
+ * (test/title-rules.test.js) fails when the output changes and this number did not.
+ */
+export const TITLE_RULES = 1;
+
 // the library-wide views (series, franchises, a game's standing) normalise every title again after
 // each write: a pure function of the title, so its answers are kept (cleared past a bound)
 const NORM_CACHE = new Map();

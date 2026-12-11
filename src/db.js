@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeTitle, importedAccount } from './services/titles.js';
+import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
 
 const MIGRATIONS = [
@@ -546,8 +546,33 @@ export function openDb(file) {
   // keeping the size a big import or index rebuild once grew it to
   db.exec('PRAGMA cache_size = -8192; PRAGMA journal_size_limit = 33554432;');
   migrate(db);
+  titleRules(db);
   plannerStats(db);
   return db;
+}
+
+/**
+ * Stored title keys follow the title rules of this build (services/titles.js TITLE_RULES): a library
+ * keyed under other rules (or under rules a version changed without saying so) is keyed again, once.
+ * Schema migrations used to do this, one per change of the rules; now a change of the number does.
+ */
+export function titleRules(db) {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'title_rules'").get();
+    if (row && Number(row.value) === TITLE_RULES) return false;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      renormalizeTitles(db);
+      db.prepare("INSERT INTO settings(key, value) VALUES ('title_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(TITLE_RULES));
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    return true;
+  } catch {
+    return false; // a read-only copy (the Apple TV's): keyed by the device that writes it
+  }
 }
 
 /**
