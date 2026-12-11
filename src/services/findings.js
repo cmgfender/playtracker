@@ -6,7 +6,7 @@
 // The most telling come first; one that the range cannot support is left out, never guessed.
 
 import { memo, dayKey, resolveRange, parseDay } from './stats.js';
-import { membership } from './legends/members.js';
+import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
 
@@ -37,7 +37,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     const whole = r.from === 0;
     // the range in words, where a finding would otherwise say "here": "in the last 365 days", "in 2026"
     const span = whole ? 'in all' : /^\d{4}(-\d{2})?$/.test(r.label) ? `in ${r.label}` : `in ${r.label.charAt(0).toLowerCase()}${r.label.slice(1)}`.replace(/^in last /, 'in the last ');
-    const { games, units, seriesNames } = membership(db, { now });
+    const { games, units, seriesNames } = careerGames(db, { now });
     // a game holding two releases (an original and its remake): each entry's play goes with its own release
     const unitOfEntry = new Map();
     for (const u of units?.values() || []) for (const id of u.part.entries) unitOfEntry.set(id, u);

@@ -4,7 +4,7 @@
 // Play dated from history before tracking is told by the month, with "around".
 
 import { memo, dayKey } from './stats.js';
-import { membership } from './legends/members.js';
+import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { fmtMinutes } from '../util.js';
 
@@ -22,7 +22,7 @@ const PLATFORM = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: '
 /** Every game's place: by lifetime minutes, by the minutes of each year, by the minutes on each platform. */
 function places(db, now) {
   return memo(db, `gamestory:places:${dayKey(now)}`, () => {
-    const m = membership(db, { now });
+    const m = careerGames(db, { now });
     const played = [...m.games.values()].filter((g) => g.minutes > 0).sort((a, b) => b.minutes - a.minutes || a.id - b.id);
     const rank = new Map(played.map((g, i) => [g.id, i + 1]));
     const years = new Map(); // year -> [[id, minutes]] most played first
@@ -61,7 +61,7 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   // its series: its place among the games of it, and its share of the series' time
   let series = null;
   if (g.series) {
-    const ids = [...new Set(P.m.sets.series.get(g.series) || [])].map((x) => P.m.games.get(x)).filter((x) => x && x.minutes > 0).sort((a, b) => b.minutes - a.minutes);
+    const ids = [...new Set(P.m.seriesSets.get(g.series) || [])].map((x) => P.m.games.get(x)).filter((x) => x && x.minutes > 0).sort((a, b) => b.minutes - a.minutes);
     const sum = ids.reduce((a, x) => a + x.minutes, 0);
     if (ids.length > 1 && g.minutes > 0) series = { id: g.series, name: P.m.seriesNames.get(g.series) || g.series, rank: ids.findIndex((x) => x.id === id) + 1, of: ids.length, share: Math.round((g.minutes / sum) * 100) };
   }

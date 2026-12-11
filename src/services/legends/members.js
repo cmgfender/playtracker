@@ -35,6 +35,54 @@ const STUDIO_MIN_GAMES = 3;
  */
 export function membership(db, { now = Date.now() } = {}) {
   return memo(db, `legends:members:${dayKey(now)}`, () => {
+    const { games, units, seriesNames, seriesSets } = careerGames(db, { now });
+    const tags = new Map(); // game id -> { developer: [], publisher: [], platform: [], genre: [], theme: [] }
+    for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('developer', 'publisher', 'platform', 'genre', 'theme')").all()) {
+      if (!tags.has(t.game_id)) tags.set(t.game_id, { developer: [], publisher: [], platform: [], genre: [], theme: [] });
+      tags.get(t.game_id)[t.kind].push(t.name);
+    }
+    const sets = { series: seriesSets, maker: new Map(), generation: new Map(), trend: new Map(), genre: new Map(), platform: new Map() };
+    const put = (kind, id, gameId) => { const m = sets[kind]; if (!m.has(id)) m.set(id, []); m.get(id).push(gameId); };
+    const studioGames = new Map(); // IGDB developer -> [game ids] of developers no curated maker claims
+    for (const g of games.values()) {
+      const t = tags.get(g.id) || { developer: [], publisher: [], platform: [], genre: [], theme: [] };
+      // (IGDB's companies of what it matched a series' app to are not the app's: the series decides)
+      // a game its own maker publishes, with a Japanese house among IGDB's publishers: that one sold it
+      // in Japan (Square Enix for Overwatch and Call of Duty) and made no part of it
+      const own = MAKER_LIST.filter((m) => t.developer.some((c) => isMakers(m, c)) && t.publisher.some((c) => isMakers(m, c)));
+      const publishers = (own.length ? t.publisher.filter((c) => !JAPAN_PUBLISHERS.some((id) => MAKER_BY_ID.has(id) && !own.some((m) => m.id === id) && isMakers(MAKER_BY_ID.get(id), c))) : t.publisher)
+        .filter((c) => !STUDIOS.some((m) => isMakers(m, c)));
+      const makers = makersOf(g.series, g.hubYear ? [] : [...t.developer, ...publishers], g.hubYear ?? g.entry?.year ?? g.release_year);
+      for (const m of makers) put('maker', m.id, g.id);
+      for (const d of t.developer) {
+        if (MAKER_LIST.some((m) => isMakers(m, d))) continue;
+        if (!studioGames.has(d)) studioGames.set(d, []);
+        studioGames.get(d).push(g.id);
+      }
+      for (const tr of trendsOf(g.title, g.series, g.entry?.title)) put('trend', tr.id, g.id);
+      // (what IGDB matched a series' app to says nothing of the games it holds)
+      if (!g.hubYear) for (const ge of genresOf(t.genre, t.theme)) put('genre', ge.id, g.id);
+      for (const p of g.platforms) put('platform', p, g.id);
+    }
+    const { genUnits, places, genEnds, consoleEnds: cEnds } = placeGenerations(db, games, tags, sets);
+    const studios = new Map();
+    for (const [name, ids] of studioGames) {
+      if (ids.length < STUDIO_MIN_GAMES) continue;
+      const id = `studio-${slug(name)}`;
+      studios.set(id, name);
+      sets.maker.set(id, ids);
+    }
+    return { games, units, genUnits, places, genEnds, consoleEnds: cEnds, sets, studios, seriesNames };
+  });
+}
+
+/**
+ * The part of membership() a game page and Insights need, worked out without the rest (makers, trends,
+ * genres, consoles and generations): { games, units, seriesNames, seriesSets: Map series id -> [game ids] }.
+ * Its games are the same objects membership() hands out (it builds on this), so the two always agree.
+ */
+export function careerGames(db, { now = Date.now() } = {}) {
+  return memo(db, `legends:core:${dayKey(now)}`, () => {
     // (a game only on your wish list is no part of your career: it is left out)
     const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, gen: null, years: [], dated: 0 }]));
     // dated play, by game and year
@@ -49,13 +97,9 @@ export function membership(db, { now = Date.now() } = {}) {
     for (const g of games.values()) { g.plat = new Map(); g.unlocked = 0; }
     for (const r of db.prepare('SELECT game_id, platform, SUM(playtime_min) m FROM entries WHERE excluded = 0 GROUP BY game_id, platform').all()) games.get(r.game_id)?.plat.set(r.platform, r.m);
     for (const r of db.prepare('SELECT e.game_id, SUM(a.unlocked) u FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 GROUP BY e.game_id').all()) { const g = games.get(r.game_id); if (g) g.unlocked = r.u || 0; }
-    const tags = new Map(); // game id -> { developer: [], publisher: [], platform: [], genre: [], theme: [] }
-    for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('developer', 'publisher', 'platform', 'genre', 'theme')").all()) {
-      if (!tags.has(t.game_id)) tags.set(t.game_id, { developer: [], publisher: [], platform: [], genre: [], theme: [] });
-      tags.get(t.game_id)[t.kind].push(t.name);
-    }
-    const sets = { series: new Map(), maker: new Map(), generation: new Map(), trend: new Map(), genre: new Map(), platform: new Map() };
-    const put = (kind, id, gameId) => { const m = sets[kind]; if (!m.has(id)) m.set(id, []); m.get(id).push(gameId); };
+    const seriesSets = new Map();
+    const put = (_kind, id, gameId) => { if (!seriesSets.has(id)) seriesSets.set(id, []); seriesSets.get(id).push(gameId); };
+    const sets = { series: seriesSets };
     // series: the franchise pages' own placing (entries, versions, betas, launchers, the rest of the series)
     const seriesNames = new Map();
     const partsOf = new Map(); // game id -> [{ uid, entries, year, title, main }]
@@ -110,36 +154,7 @@ export function membership(db, { now = Date.now() } = {}) {
         }
       }
     }
-    const studioGames = new Map(); // IGDB developer -> [game ids] of developers no curated maker claims
-    for (const g of games.values()) {
-      const t = tags.get(g.id) || { developer: [], publisher: [], platform: [], genre: [], theme: [] };
-      // (IGDB's companies of what it matched a series' app to are not the app's: the series decides)
-      // a game its own maker publishes, with a Japanese house among IGDB's publishers: that one sold it
-      // in Japan (Square Enix for Overwatch and Call of Duty) and made no part of it
-      const own = MAKER_LIST.filter((m) => t.developer.some((c) => isMakers(m, c)) && t.publisher.some((c) => isMakers(m, c)));
-      const publishers = (own.length ? t.publisher.filter((c) => !JAPAN_PUBLISHERS.some((id) => MAKER_BY_ID.has(id) && !own.some((m) => m.id === id) && isMakers(MAKER_BY_ID.get(id), c))) : t.publisher)
-        .filter((c) => !STUDIOS.some((m) => isMakers(m, c)));
-      const makers = makersOf(g.series, g.hubYear ? [] : [...t.developer, ...publishers], g.hubYear ?? g.entry?.year ?? g.release_year);
-      for (const m of makers) put('maker', m.id, g.id);
-      for (const d of t.developer) {
-        if (MAKER_LIST.some((m) => isMakers(m, d))) continue;
-        if (!studioGames.has(d)) studioGames.set(d, []);
-        studioGames.get(d).push(g.id);
-      }
-      for (const tr of trendsOf(g.title, g.series, g.entry?.title)) put('trend', tr.id, g.id);
-      // (what IGDB matched a series' app to says nothing of the games it holds)
-      if (!g.hubYear) for (const ge of genresOf(t.genre, t.theme)) put('genre', ge.id, g.id);
-      for (const p of g.platforms) put('platform', p, g.id);
-    }
-    const { genUnits, places, genEnds, consoleEnds: cEnds } = placeGenerations(db, games, tags, sets);
-    const studios = new Map();
-    for (const [name, ids] of studioGames) {
-      if (ids.length < STUDIO_MIN_GAMES) continue;
-      const id = `studio-${slug(name)}`;
-      studios.set(id, name);
-      sets.maker.set(id, ids);
-    }
-    return { games, units, genUnits, places, genEnds, consoleEnds: cEnds, sets, studios, seriesNames };
+    return { games, units, seriesNames, seriesSets };
   });
 }
 
