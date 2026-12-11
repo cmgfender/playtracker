@@ -1753,7 +1753,18 @@ export function registerRoutes(r, app) {
     summary: 'The Yamtrack send: whether it is set up and on, the last send, and how many games changed since',
     returns: '{ configured, auto, url, username, password_set, last: { at, ok, sent, reason, error?, titles? } | null, pending, busy }',
   });
-  r.post('/api/v1/yamtrack/test', () => app.yamtrack.test().catch(ytFail), { summary: 'Sign in to Yamtrack with the saved address, username and password', returns: '{ ok, url }' });
+  r.post('/api/v1/yamtrack/test', (c) => {
+    // details sent with it are tried as they are, nothing saved: the form saves them only once they work
+    const b = c.body && typeof c.body === 'object' ? c.body : {};
+    const given = ['yamtrack_url', 'yamtrack_username', 'yamtrack_password'].some((k) => k in b)
+      ? { url: String(b.yamtrack_url ?? '').trim(), username: String(b.yamtrack_username ?? '').trim(), password: String(b.yamtrack_password ?? '') } : null;
+    if (given?.url) {
+      const v = validateSettings({ yamtrack_url: given.url }); // the address as saving would read it
+      if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+      given.url = v.values.yamtrack_url;
+    }
+    return app.yamtrack.test(given).catch(ytFail);
+  }, { summary: 'Sign in to Yamtrack with the saved address, username and password, or with the ones sent (nothing is saved)', body: '{ yamtrack_url?, yamtrack_username?, yamtrack_password? } (left out: the saved ones)', returns: '{ ok, url }' });
   r.post('/api/v1/yamtrack/send', async (c) => {
     await app.yamtrack.send({ all: c.query.all === 'true' || c.query.all === '1', reason: 'manual' }).catch(ytFail);
     return app.yamtrack.status();
