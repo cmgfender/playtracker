@@ -118,6 +118,8 @@ export function windowWords(a, b, short = false) {
   // rounded outward (a window from 3:45 reads "3:30", never "4"), and an end on a later day says so
   const from = roughTime(a, Math.floor); const to = roughTime(b, Math.ceil);
   const later = new Date(b).toDateString() !== new Date(a).toDateString();
+  // a window most of a day long (a daily sync) says nothing a person can use as a time: "~3:30 AM–3:30 AM +1"
+  if (short && b - a >= 12 * 3600e3) return 'time unknown';
   return short ? `~${from}–${to}${later ? ' +1' : ''}` : `sometime between ${from} and ${to}${later ? ' the next day' : ''}`;
 }
 // notes Vestigo writes on sessions it had to split: how it worked them out, shown in the "≈" badge's tip, not the row
@@ -186,21 +188,66 @@ function sourceBadge(s) {
 /** When a session began, for the day it belongs to: last night's session that ran past midnight is last night's. */
 export const sessionStart = (s) => s.started_at || s.window_start || s.ended_at || s.window_end || s.created_at;
 
-export function sessionItem(s, { showGame = true, selectable = false, selected = false, platLabel = true, dated = false } = {}) {
+export function sessionItem(s, { showGame = true, selectable = false, selected = false, platLabel = true, dated = false, launches = null } = {}) {
   const t = sessionStart(s);
-  const day = dated ? `${['Today', 'Yesterday'].includes(dayLabel(t)) ? dayLabel(t) : fmtDate(t)} · ` : '';
+  // the day never breaks inside its word ("Yesterday" at the largest text): it is its own unbreakable piece
+  const day = dated ? `<span class="nowrap">${esc(['Today', 'Yesterday'].includes(dayLabel(t)) ? dayLabel(t) : fmtDate(t))}</span> · ` : '';
+  if (launches) return launchesItem(s, launches, { showGame, platLabel, day });
   return `<div class="item sess ${selected ? 'sel' : ''}" data-sid="${s.id}">
     ${selectable ? `<input type="checkbox" class="check" data-sel="${s.id}" ${selected ? 'checked' : ''} aria-label="Select ${esc(s.title)}, ${esc(fmtMin(s.minutes))}">` : ''}
     ${showGame ? `<a href="/game/${s.game_id}" data-link>${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${esc(day + sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
+      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>
     ${selectable ? '' : `<button class="btn ghost sm icon" data-edit-session="${s.id}" aria-label="Edit session">${icon('edit')}</button>`}
   </div>`;
 }
+
+/** Sessions one sync split from several launches over the same window: equal parts, no times of their own. */
+const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
+  && a.kind === 'play' && b.kind === 'play' && a.window_start && a.window_start === b.window_start && a.window_end === b.window_end && a.source !== 'manual' && b.source !== 'manual';
+/**
+ * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read
+ * like a count three times over) folded into one row that opens to show them. Selecting lists every row.
+ */
+export function sessionRows(items, opts = {}) {
+  const out = [];
+  for (let i = 0; i < items.length; i++) {
+    let j = i + 1;
+    if (!opts.selectable) while (j < items.length && sameLaunches(items[i], items[j])) j++;
+    out.push(j - i > 1 ? sessionItem(items[i], { ...opts, launches: items.slice(i, j) }) : sessionItem(items[i], opts));
+    i = j - 1;
+  }
+  return out.join('');
+}
+function launchesItem(s, parts, { showGame, platLabel, day }) {
+  const total = parts.reduce((a, x) => a + x.minutes, 0);
+  const seen = Number(/^(\d+) launches in this window/.exec(s.note || '')?.[1]) || 0;
+  const what = seen > parts.length ? `${parts.length} of ${seen} launches` : `${parts.length} launches`;
+  const id = `ln-${s.id}`;
+  return `<div class="item sess sess-group" data-sid="${s.id}">
+    ${showGame ? `<a href="/game/${s.game_id}" data-link>${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
+    <div class="grow">
+      ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
+      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span><span class="badge launches" title="${esc('One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
+    </div>
+    <div class="amt">${fmtMin(total)}</div>
+    <button class="btn ghost sm icon" data-launches="${id}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(`Show the ${parts.length} launches`)}">${icon('chevD')}</button>
+  </div>
+  <div class="launch-parts" id="${id}" hidden>${parts.map((x, k) => sessionItem({ ...x, note: `Launch ${k + 1} of ${parts.length}` }, { showGame: false, platLabel: false })).join('')}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-launches]');
+  if (!b) return;
+  const box = document.getElementById(b.dataset.launches);
+  if (!box) return;
+  box.hidden = !box.hidden;
+  b.setAttribute('aria-expanded', String(!box.hidden));
+  b.classList.toggle('open', !box.hidden);
+});
 
 /**
  * Sessions by the day they began (one that ran past midnight is under the evening it started), in the
@@ -223,6 +270,16 @@ const TRAIL = '<svg class="em-trail" viewBox="0 0 80 28" width="80" height="28" 
 /** An empty page or list: the trail, an icon tile, a heading, a line and its actions (buttons in a row). */
 export function emptyState(ic, title, text, actions = '') {
   return `<div class="empty">${TRAIL}<div class="em-ic">${icon(ic)}</div><h2>${title}</h2><p style="max-width:460px;margin:0 auto 16px">${text}</p>${actions ? `<div class="row wrap em-act">${actions}</div>` : ''}</div>`;
+}
+
+/**
+ * A series' main games in words: "2 of 8 main games played". Hours in it but none of its main games
+ * (Rebirth is part of the remake trilogy, not one of Final Fantasy's 19) says so, not "0 of 19".
+ */
+export function mainGamesWords(m, played = 0) {
+  if (!m?.total) return '';
+  if (!m.played && !m.in_played && played > 0) return `${played === 1 ? '1 game' : `${played} games`} played, none of its ${m.total} main ones`;
+  return `${m.played} of ${m.total} main game${m.total === 1 ? '' : 's'} played`;
 }
 
 // ---------- achievements ----------

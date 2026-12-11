@@ -898,7 +898,7 @@ describe('Vestigo web UI (no password)', UI, () => {
   test('settings appearance: theme black/light/auto, density, cover size, titles, time format and accent apply and persist', async () => {
     const fmt = await S.ok('/games', { method: 'POST', body: { title: 'Format Lab' } });
     await S.ok('/sessions', { method: 'POST', body: { game_id: fmt.id, minutes: 90, ended_at: NOW - 4 * HOUR } });
-    const h = await visit('/settings', { colorScheme: 'light' });
+    const h = await visit('/settings#appearance', { colorScheme: 'light' });
     const { page } = h;
     const root = (k) => page.evaluate((key) => document.documentElement.dataset[key], k);
     const seg = (key, v) => page.locator(`[data-seg="${key}"] [data-v="${v}"]`);
@@ -911,6 +911,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const n = await page.evaluate(() => getComputedStyle(document.querySelector('.lib-grid')).gridTemplateColumns.split(' ').length);
       await page.locator('.side a.nav-link', { hasText: 'Settings' }).click();
       await waitH1(page, 'Settings');
+      await page.locator('.set-row[data-open="library"]').click(); // cover settings live in the Library section
       return n;
     };
     try {
@@ -962,12 +963,13 @@ describe('Vestigo web UI (no password)', UI, () => {
       await seg('cover_titles', 'always').click();
       await waitUntil(async () => (await root('coverTitles')) === 'always', { message: 'titles on covers' });
 
+      await page.locator('.set-row[data-open="appearance"]').click();
       await seg('time_format', 'decimal').click();
       await waitUntil(async () => (await S.ok('/settings')).time_format === 'decimal', { message: 'decimal saved' });
       await page.goto(`${S.origin}/game/${fmt.id}`);
       await waitView(page);
       assert.equal(await page.locator('.hero .big').innerText(), '1.5h', '90 minutes in decimal format');
-      await page.goto(`${S.origin}/settings`);
+      await page.goto(`${S.origin}/settings#appearance`);
       await waitView(page);
       await seg('time_format', 'hm').click();
       await waitUntil(async () => (await S.ok('/settings')).time_format === 'hm', { message: 'hm saved' });
@@ -975,7 +977,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await waitView(page);
       assert.equal(await page.locator('.hero .big').innerText(), '1h 30m', '90 minutes in h/m format');
 
-      await page.goto(`${S.origin}/settings`);
+      await page.goto(`${S.origin}/settings#appearance`);
       await waitView(page);
       await page.locator('[data-accent="#34d399"]').click();
       await page.locator('.setting:has(#accent-t) .saved').waitFor(); // a tick beside it, not a toast
@@ -1000,13 +1002,14 @@ describe('Vestigo web UI (no password)', UI, () => {
   });
 
   test('settings: home sections editor autosaves; start page opens Library only when launching at /', async () => {
-    const h = await visit('/settings');
+    const h = await visit('/settings#home');
     const { page } = h;
     try {
       await page.locator('#set-layout .layout-row', { hasText: 'Up next' }).locator('label.switch span').click();
       await page.locator('#lay-h .saved').waitFor();
-      assert.match(await page.locator('#set-st').innerText(), /Home sections saved/, 'the live line says what was saved');
+      assert.match(await page.locator('#set-st').innerText(), /Today page saved/, 'the live line says what was saved');
       assert.match((await S.ok('/settings')).dashboard_layout, /(^|,)backlog(,|$)/);
+      await page.locator('.set-row[data-open="appearance"]').click();
       await page.locator('[data-str="start_page"]').selectOption('library');
       await waitUntil(async () => (await S.ok('/settings')).start_page === 'library', { message: 'start page saved' });
       clean(h);
@@ -1116,6 +1119,12 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['focus ring: time', '#dash-suggest .seg button.on', 3, true, { ring: true }],
         ],
         settings: [
+          ['section name', '#set-list .set-row:not(.on) .ttl', 4.5, false],
+          ['open section name', '#set-list .set-row.on .ttl', 4.5, true],
+          ['section value', '#set-list .set-val:not(.warn):not(:empty)', 4.5, false],
+          ['section chevron', '#set-list .set-row .chev', 3, false],
+          ['settings group label', '#set-list .nav-group', 4.5, false],
+          ['focus ring: section', '#set-list .set-row', 3, true, { ring: true }],
           ['primary button', '#pw-f .btn.primary', 4.5, true],
           ['link (.link)', '#view a.link', 4.5, true],
           ['badge.accent', '#sched-label', 4.5, true],
@@ -1226,6 +1235,8 @@ describe('Vestigo web UI (no password)', UI, () => {
               await h.page.goto(`${S.origin}${PATHS[key]}`);
               await waitView(h.page);
               await h.settle();
+              // Settings opens one section at a time: every section on screen at once, so each control is measured
+              if (key === 'settings') { await h.page.evaluate(() => document.querySelectorAll('.set-pane').forEach((p) => p.classList.add('on'))); await h.settle(); }
               // the toast goes to the bottom right corner, clear of the controls measured on the page
               // (on a phone, Today's pick sits right above the tab bar: brought clear of it)
               if (key === 'home' && vp === 'phone') { await h.page.locator('#dash-suggest .sg-act .btn.primary').evaluate((e) => e.scrollIntoView({ block: 'center' })); await h.settle(); }
@@ -1302,7 +1313,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     });
     try {
       await S.ok('/settings', { method: 'PUT', body: { accent: '#7c5cff' } });
-      const h = await visit('/settings');
+      const h = await visit('/settings#appearance');
       const { page } = h;
       try {
         assert.deepEqual({ ...(await root(page)), ink: '' }, { accent: '#7656ff', on: 'light', onAccent: '#fff', ink: '' });
@@ -1332,7 +1343,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       } finally { await h.close(); }
       // any other custom accent is kept as it is
       await S.ok('/settings', { method: 'PUT', body: { accent: '#1e3a8a' } });
-      const c = await visit('/settings');
+      const c = await visit('/settings#appearance');
       try {
         assert.equal((await root(c.page)).accent, '#1e3a8a');
         assert.equal(await c.page.locator('#accent-custom').inputValue(), '#1e3a8a');
@@ -1396,7 +1407,11 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     try {
       const stops = [];
-      for (let i = 0; i < 300; i++) {
+      // Settings shows the list and one section at a time: tab through the list and a few sections that hold every kind of control
+      for (const sec of ['appearance', 'detection', 'export', 'yamtrack', 'notifications']) {
+      await page.goto(`${S.origin}/settings#${sec}`);
+      await waitView(page);
+      for (let i = 0, start = stops.length; i < 300; i++) {
         await page.keyboard.press('Tab');
         const s = await page.evaluate(() => {
           const el = document.activeElement;
@@ -1411,8 +1426,9 @@ describe('Vestigo web UI (no password)', UI, () => {
             ring: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 2 && cs.outlineColor !== 'rgba(0, 0, 0, 0)',
           };
         });
-        if (!s || (s.skip && stops.length)) break; // past the last control
+        if (!s || (s.skip && stops.length > start)) break; // past the last control
         stops.push(s);
+      }
       }
       assert.ok(stops.length > 40, `tabbed through ${stops.length} controls`);
       for (const kind of ['switch', 'segment', 'swatch', 'button', 'link', 'input', 'select']) assert.ok(stops.some((s) => s.kind === kind), `reached a ${kind}`);
@@ -1997,7 +2013,7 @@ describe('Vestigo web UI (no password)', UI, () => {
   test('import preview of an already-imported file says "Nothing new"', async () => {
     const csv = 'title,platform,playtime_hours,last_played,status,rating\nRepeat Me,import,3,2026-02-01,beaten,7\n';
     await S.ok('/import', { method: 'POST', body: csv });
-    const h = await visit('/settings');
+    const h = await visit('/settings#import');
     try {
       await h.page.locator('#imp-paste summary').click();
       await h.page.locator('#imp-text').fill(csv);
@@ -2013,7 +2029,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     // saying "Celeste: 1h total" is the same play; joined, the lifetime must stay 2h 15m (totals only
     // grow, never shrink) - the same rule the importer applies to synced games.
     const before = await game(D.ids.celeste);
-    const h = await visit('/settings');
+    const h = await visit('/settings#import');
     try {
       await h.page.locator('#imp-paste summary').click();
       await h.page.locator('#imp-text').fill('title,platform,playtime_hours\nCeleste,,1\n');
@@ -2034,7 +2050,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const bad = path.join(dir, 'broken.json');
     fs.writeFileSync(good, JSON.stringify({ games: [{ title: 'Inscryption', platform: 'switch', playtime_minutes: 300, sessions: [{ date: '2026-03-01', minutes: 120 }] }] }));
     fs.writeFileSync(bad, '{ "games": [ { "title": ');
-    const h = await visit('/settings');
+    const h = await visit('/settings#import');
     const { page } = h;
     const out = page.locator('#imp-r');
     try {
@@ -2675,7 +2691,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         [`/game/${D.ids.celeste}`, ['#g-more', '#g-edit'], 'Name and cover'], [`/game/${D.ids.celeste}`, '[data-fx^="copy:"]', null, () => h.settle()], [`/game/${D.ids.celeste}`, ['#g-more', '#g-merge'], 'Same game as', () => h.settle()],
         ['/library', '#lib-add', 'Add a game'], ['/', '[data-action="palette"]', 'Search', async () => { await page.keyboard.type('ce'); await page.locator('#pal-list [role=option]').first().waitFor(); }],
         ['/insights', '[data-action="palette"]', 'Search'],
-        [`/game/${D.ids.zelda}`, '[data-fx^="hist:"]', 'When did you play these', () => h.settle()], ['/accounts', '[data-edit]', 'Edit'], ['/settings', '#tok-new', 'New API token'],
+        [`/game/${D.ids.zelda}`, '[data-fx^="hist:"]', 'When did you play these', () => h.settle()], ['/accounts', '[data-edit]', 'Edit'], ['/settings#tokens', '#tok-new', 'New API token'],
         ['/accounts', '#acc-add', 'Connect', async () => { await page.locator('[data-p="custom"]').click(); await page.locator('.modal', { hasText: 'Connect Custom' }).waitFor(); }],
       ];
       for (const [path, sel, title, then] of dialogs) {
@@ -3110,7 +3126,7 @@ describe('Vestigo web UI with a password', UI, () => {
     const PW = 'correct-horse-9';
     const a = await openPage(browser, S.origin);
     try {
-      await a.page.goto(`${S.origin}/settings`);
+      await a.page.goto(`${S.origin}/settings#security`);
       await waitView(a.page);
       const form = a.page.locator('#pw-f');
       assert.match(await form.innerText(), /No password set/);
@@ -3190,7 +3206,7 @@ describe('Vestigo web UI with a password', UI, () => {
     // change it back: wrong current password refused, empty new password removes it
     const c = await openPage(browser, S.origin);
     try {
-      await c.page.goto(`${S.origin}/settings`);
+      await c.page.goto(`${S.origin}/settings#security`);
       await login(c.page, PW);
       await waitH1(c.page, 'Settings');
       const form = c.page.locator('#pw-f');
@@ -3210,9 +3226,9 @@ describe('Vestigo web UI with a password', UI, () => {
   test('a password from the environment gates the UI and cannot be changed in Settings; Settings names the variable in use', async () => {
     const E = await startApp({ password: 'env-secret-77' });
     const h = await openPage(browser, E.origin);
-    const security = () => h.page.locator('.card', { has: h.page.locator('h2', { hasText: 'Security' }) }).innerText();
+    const security = () => h.page.locator('.card', { has: h.page.locator('h2', { hasText: 'Password' }) }).innerText();
     try {
-      await h.page.goto(`${E.origin}/settings`);
+      await h.page.goto(`${E.origin}/settings#security`);
       await loginForm(h.page).waitFor();
       await login(h.page, 'env-secret-77');
       await waitH1(h.page, 'Settings');
