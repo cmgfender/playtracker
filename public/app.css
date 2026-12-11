@@ -88,6 +88,10 @@ html.in-app body { touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) { .top-title { transition: none; } }
 .top-back { margin-left: -8px; }
 html.in-app .page-back { display: none; }
+/* the floating + is a + in the top bar inside the app (it covered buttons and rows); the page keeps its usual end padding */
+html.in-app .fab { display: none !important; }
+html.in-app .main:has(.fab) { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 24px); }
+html.in-app body:has(#view .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 16px); }
 html.in-app :is(button, .btn, .chip, .seg, .tabbar, .topbar, a.card, .tile, .attn-card, .more-row, .more-feature, .fix-item, .fx-choice, .shelf-tile, summary, label, .switch, svg) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 html, body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
 body { font: 0.9375rem/1.45 var(--font); }
@@ -515,6 +519,17 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(.96); } }
 @keyframes up { from { transform: translateY(40%); opacity: .5; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-out { to { opacity: 0; transform: scale(.97); } }
+@keyframes down { to { transform: translateY(100%); } }
+.overlay.closing { animation: fade-out .2s ease-in forwards; pointer-events: none; }
+.overlay.closing .modal { animation: pop-out .16s ease-in forwards; }
+@media (max-width: 600px) {
+  .overlay.closing .modal { animation: down .22s cubic-bezier(.4, 0, 1, 1) forwards; }
+  /* the sheet's top bar is its handle: a drag there moves the sheet, not the page */
+  .modal .mh { touch-action: none; }
+  .modal:not(.dragging) { transition: transform .25s cubic-bezier(.2, .9, .3, 1); }
+}
 .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--safe-b) + 16px); z-index: 200; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; width: max-content; max-width: calc(100vw - 32px); }
 @media (min-width: 861px) { .toasts { bottom: 24px; } }
 /* on a phone page with the floating button, toasts sit above it instead of covering it */
@@ -1654,6 +1669,11 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
   .tabbar a { font-size: min(0.6875rem, 13px); }
   .tabbar a > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topbar .brand-word { font-size: min(1.0625rem, 22px); }
+  /* a pushed page's title in the bar is chrome too */
+  .topbar .top-title { font-size: min(1.0625rem, 22px); }
+  /* fields grow with their text instead of cutting it ("Se…" for Search at the largest sizes) */
+  .input, select.input { height: auto; min-height: 44px; padding-block: 6px; }
+  .input.sm { height: auto; min-height: 36px; padding-block: 4px; }
 }
 /* the brief was sized in px, so it stayed small while the line under it grew: rem, like the rest of the page */
 .dash-h h1.brief { font-size: clamp(1.375rem, 1.1rem + 1.2vw, 1.875rem); }
@@ -1668,6 +1688,22 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
   .seg { flex-wrap: wrap; max-width: 100%; }
   .hero-life, .ach-meta { flex-wrap: wrap; }
 }
+/* the accessibility text sizes (html.big-type: a root font of 24px or more, set by app.js): words longer
+   than the column break instead of pushing the page sideways, and rows of headings and buttons wrap */
+html.big-type :is(#view, .modal) { overflow-wrap: anywhere; hyphens: auto; }
+html.big-type :is(.page-h .row, .shelf-h, .ach-row, .card-h) { flex-wrap: wrap; }
+html.big-type .ach-meta { flex: 1 1 auto; align-items: flex-start; }
+html.big-type select.input, html.big-type .setting > select { min-width: 0; max-width: 100%; }
+/* and whatever is still too wide (a chart's labels) is cut at the page's edge rather than scroll the page */
+html.big-type .main { overflow-x: clip; }
+/* the library's search takes a line of its own; a game's cover stands above its title */
+html.big-type .lib-row1 { flex-wrap: wrap; }
+html.big-type .lib-row1 .search { flex: 1 1 100%; }
+html.big-type .hero > .in { flex-direction: column; align-items: flex-start; }
+/* links that are addresses or paths break anywhere at every size */
+:is(#view, .modal) a:is([href^="http"], [href^="/tools/"]) { overflow-wrap: anywhere; }
+/* Accounts: on a phone the card's four actions sit in an even grid */
+@media (max-width: 600px) { .acct-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .acct-acts .btn { justify-content: flex-start; } }
 /* Settings › Yamtrack: the saved sign-in as one row that opens to change it */
 .yt-acct > summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; min-height: 44px; }
 .yt-acct > summary::-webkit-details-marker { display: none; }

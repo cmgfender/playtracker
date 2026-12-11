@@ -5,8 +5,9 @@
 // follow the console too: "The Nintendo 64 years", "The PlayStation and Nintendo 64 years".
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { generationEnds } from '../src/services/legends/members.js';
+import { consoleEnds, generationEnds } from '../src/services/legends/members.js';
 import { copyConsoles, gameConsoles, playConsole, playGeneration, playPlace } from '../src/services/legends/consoles.js';
+import { lifeEras } from '../src/services/legends/eras.js';
 import { GENERATIONS } from '../src/data/legends/generations.js';
 import { PLAYED_ON } from '../src/services/playedon.js';
 import { readFileSync } from 'node:fs';
@@ -61,18 +62,33 @@ describe('the console a play was on', () => {
   });
 });
 
-describe('when a generation ended for you', () => {
-  const at = (pairs) => new Map(pairs.map(([ym, by]) => [ym, new Map(Object.entries(by).map(([k, v]) => [GENERATIONS.findIndex((g) => g.id === k), v]))]));
-  const end = (monthly, id) => generationEnds(monthly)[GENERATIONS.findIndex((g) => g.id === id)];
-  test('when your play moved to newer consoles, never before they came out, at most two years after', () => {
-    // the PS2 all through 2006 (the 360 was out), then the 360 from March 2007
-    const kept = at([['2006-06', { gen6: 600 }], ['2007-01', { gen6: 300 }], ['2007-03', { gen6: 100, gen7: 900 }]]);
-    assert.equal(end(kept, 'gen6'), '2007-03-01');
-    // a 360 bought before the PS3 era began cannot end the PS2's before its day
-    assert.equal(end(at([['2005-11', { gen6: 10, gen7: 600 }]]), 'gen6'), '2005-11-22');
-    // never moved on: two years after the next consoles came out
-    assert.equal(end(at([['2006-06', { gen6: 600 }]]), 'gen6'), '2007-11-22');
-    assert.equal(end(at([]), 'gen9'), null, 'the current one is still going');
+describe('when a console\'s era ended for you', () => {
+  const at = (pairs) => new Map(pairs.map(([ym, by]) => [ym, new Map(Object.entries(by))]));
+  test('when your play moved to the next console in its line for good, never before it came out, at most two years after', () => {
+    // the PS2 all through 2006 (the PS3 came out in November), then the PS3 from March 2007
+    assert.equal(consoleEnds(at([['2006-06', { ps2: 600 }], ['2007-01', { ps2: 300 }], ['2007-03', { ps2: 100, ps3: 900 }], ['2007-04', { ps3: 900 }], ['2007-05', { ps3: 900 }]])).get('ps2'), '2007-03-01');
+    // a PS3 bought on its day cannot end the PS2's before it came out
+    assert.equal(consoleEnds(at([['2006-11', { ps2: 10, ps3: 600 }], ['2006-12', { ps3: 600 }], ['2007-01', { ps3: 600 }]])).get('ps2'), '2006-11-11');
+    // never moved on: two years after its successor came out
+    assert.equal(consoleEnds(at([['2007-06', { ps2: 600 }]])).get('ps2'), '2008-11-11');
+    assert.equal(consoleEnds(at([])).get('ps5'), null, 'the current one is still going');
+  });
+  test('a weekend with a new console is not a move; play on another line is not either', () => {
+    // a PS5 for Astro\'s Playroom in December, then back to the PS4 for a year
+    const back = at([['2020-11', { ps4: 900 }], ['2020-12', { ps5: 480 }], ...['2021-01', '2021-02', '2021-03', '2021-04'].map((m) => [m, { ps4: 600 }]), ['2022-02', { ps5: 600 }], ['2022-03', { ps5: 600 }], ['2022-04', { ps5: 600 }]]);
+    assert.equal(consoleEnds(back).get('ps4'), '2022-02-01');
+    // the last months on record lead the newer way: moved on, though fewer than three are left
+    assert.equal(consoleEnds(at([['2021-01', { ps4: 600 }], ['2021-02', { ps5: 600 }]])).get('ps4'), '2021-02-01');
+    // a Switch and a PS5 side by side: the PS5 is no Switch of yours
+    assert.equal(consoleEnds(at([['2021-01', { switch: 60, ps5: 900 }], ['2021-02', { switch: 60, ps5: 900 }], ['2021-03', { switch: 60, ps5: 900 }]])).get('switch'), '2027-06-05');
+  });
+  test('a generation ends with the last of its consoles you played', () => {
+    const ends = consoleEnds(at([['2014-01', { '3ds': 600, ps3: 60 }], ['2014-02', { ps4: 600, '3ds': 60 }], ['2014-03', { ps4: 600 }], ['2014-04', { ps4: 600 }]]));
+    const gen = generationEnds(ends, new Set(['3ds', 'ps3', 'ps4']));
+    const of = (id) => gen[GENERATIONS.findIndex((g) => g.id === id)];
+    assert.equal(of('gen7'), '2014-02-01', 'the PS3: when the PS4 took over');
+    assert.equal(of('gen8'), '2022-11-12', 'the PS4 never gave way, and the 3DS is the Switch\'s line: the later of their two years');
+    assert.equal(of('gen6'), '2005-11-22', 'not played: its own time');
   });
 });
 
@@ -145,5 +161,83 @@ describe('generations and found eras in a library', () => {
     ].sort());
     assert.deepEqual(await h.post('/legends/eras/suggestions/dismiss', { key: 'generation:gen5:1996' }), { ok: true });
     assert.ok(!(await h.get('/legends')).suggested.some((x) => x.key === 'generation:gen5:1996'));
+  });
+});
+
+describe('handhelds, the Switch, and old games on new consoles', () => {
+  let h; const id = {};
+  before(async () => {
+    guardNetwork();
+    clock.install(local(2026, 11, 10, 15));
+    h = await startApp();
+    const meta = h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)");
+    let n = 1;
+    const add = async (title, year) => { const g = await addGame(h, title); meta.run(g, n++, title, Date.UTC(year, 5, 15)); return g; };
+    const play = (g, platform, from, to, hours) => h.post(`/games/${g}/playthroughs`, { platform, first_played_at: from, last_played_at: to, minutes: hours * 60 });
+    id.red = await add('Pokemon Red', 1998); await play(id.red, 'gb', '1998-10-01T12:00', '1999-06-30T12:00', 120);
+    id.gold = await add('Pokemon Gold', 2000); await play(id.gold, 'gbc', '2000-10-15T12:00', '2001-05-30T12:00', 150);
+    id.mk = await add('Mario Kart DS', 2005); await play(id.mk, 'nds', '2005-01-01T12:00', '2005-10-30T12:00', 80);
+    id.oot = await add('Ocarina of Time 3D', 2011); await play(id.oot, '3ds', '2011-07-01T12:00', '2012-08-30T12:00', 60);
+    id.land = await add('Nintendo Land', 2012); await play(id.land, 'wiiu', '2012-12-01T12:00', '2013-10-30T12:00', 50);
+    id.totk = await add('Tears of the Kingdom', 2023); await play(id.totk, 'switch', '2023-05-12T12:00', '2024-12-30T12:00', 250);
+    // a PS5 from December 2020 (a weekend of Astro's Playroom), then a PS4 game from PlayStation's list until 2023:
+    // PlayStation names the game's format, and you had a PS5 by then
+    id.astro = await add("Astro's Playroom", 2020); await play(id.astro, 'ps5', '2020-12-01T12:00', '2020-12-31T12:00', 8);
+    id.gow = await add('God of War', 2018);
+    // an Xbox One from 2014, and an Xbox 360 game from Xbox's list last played in 2016
+    id.forza = await add('Forza Horizon 2', 2014); await play(id.forza, 'xone', '2014-01-01T12:00', '2014-12-31T12:00', 100);
+    id.fable = await add('Fable II', 2008);
+    const ins = h.db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, meta) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)');
+    ins.run(id.gow, 'psn', 'gow', 'God of War', 200 * 60, local(2023, 3, 30, 20), local(2026, 11, 10, 15), JSON.stringify({ category: 'ps4_game' }));
+    ins.run(id.fable, 'xbox', 'fable', 'Fable II', 30 * 60, local(2016, 5, 1, 20), local(2026, 11, 10, 15), JSON.stringify({ devices: ['Xbox360'] }));
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('every handheld and the Switch in its own years: the Game Boy is the 16-bit era\'s, the Switch the PS4 era\'s until the Switch 2', async () => {
+    const games = async (gid) => (await h.get(`/legends/generation/${gid}`)).games.map((x) => x.title).sort();
+    assert.deepEqual(await games('gen4'), ['Pokemon Red']);
+    assert.deepEqual(await games('gen5'), ['Pokemon Gold']);
+    assert.deepEqual(await games('gen7'), ['Mario Kart DS'], 'the DS in 2005, the year before the Xbox 360 generation began');
+    assert.deepEqual(await games('gen8'), ['Fable II', 'Forza Horizon 2', 'Nintendo Land', 'Ocarina of Time 3D', 'Tears of the Kingdom']);
+  });
+
+  test('a PS4 game once you had a PS5, and an Xbox 360 game once you had an Xbox One, are the newer console\'s', async () => {
+    const g9 = await h.get('/legends/generation/gen9');
+    assert.deepEqual(g9.games.map((x) => [x.title, x.minutes]).sort(), [["Astro's Playroom", 480], ['God of War', 12000]]);
+    const g8 = await h.get('/legends/generation/gen8');
+    assert.ok(g8.games.some((x) => x.title === 'Fable II'), 'Fable II on the Xbox One');
+    const l = await h.get('/legends');
+    const inGens = l.generations.reduce((a, g) => a + g.minutes, 0);
+    assert.equal(inGens, l.career.minutes, 'every hour on a console is in a generation');
+    assert.equal(l.off_console, null, 'nothing played on a computer');
+  });
+
+  test('a generation says what came next: the first game on later consoles', async () => {
+    const g = await h.get('/legends/generation/gen8');
+    const next = g.chapters.find((c) => c.id === 'next');
+    assert.equal(next.parts.map((p) => (typeof p === 'string' ? p : p.t ?? p.b ?? `<${p.d}>`)).join(''), "The next consoles came into your life in <2020-12-01>: Astro's Playroom on the PlayStation 5.");
+    assert.ok(!(await h.get('/legends/generation/gen9')).chapters.some((c) => c.id === 'next'), 'the current one has no next');
+  });
+});
+
+describe('eras the hours mark by themselves', () => {
+  const life = (fill, today = '2022-01-15') => {
+    const m = new Map();
+    for (let y = 2017; y <= 2021; y++) for (let mo = 1; mo <= 12; mo++) m.set(`${y}-${String(mo).padStart(2, '0')}`, { total: fill(y, mo) * 60 });
+    return lifeEras(m, today);
+  };
+  test('a busy spring, and quiet months you came back from', () => {
+    const out = life((y, mo) => (y === 2018 && mo >= 3 && mo <= 11 ? 1 : y === 2020 && mo >= 3 && mo <= 5 ? 90 : 30));
+    assert.deepEqual(out.map((e) => [e.key, e.name, e.from, e.to]), [
+      ['surge:all:2020', 'The busy spring of 2020', '2020-03-01', '2020-05-31'],
+      ['quiet:all:2018', 'The quiet months of 2018', '2018-03-01', '2018-11-30'],
+    ]);
+    assert.equal(out[0].why, '3 times your usual month: 90 hours a month against 30 hours');
+    assert.match(out[1].why, /^Only 9 hours in 9 months, against 30 hours in a usual month\. You came back in December 2018$/);
+  });
+  test('not a busy pair of months, nor the quiet you are still in, nor a record too short or too light to have a usual', () => {
+    assert.deepEqual(life((y, mo) => (y === 2020 && mo <= 2 ? 90 : 30)), []);
+    assert.deepEqual(life((y) => (y === 2021 ? 0 : 30)), []);
+    assert.deepEqual(life(() => 2), []);
   });
 });

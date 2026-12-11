@@ -40,7 +40,7 @@ export function trophyCase(db, { now = Date.now() } = {}) {
       GROUP BY e.id HAVING COUNT(*) >= 5 AND (SUM(a.unlocked) = COUNT(*) OR SUM(a.unlocked = 1 AND a.grade = 'platinum') > 0))`).get().n;
     const rare = db.prepare(`SELECT a.name, a.description, a.icon_url, a.rarity, a.unlocked_at, e.game_id, g.title, e.platform FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at LIMIT 1`).get();
+      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get();
     // the shelf of finished sets: one per game (its best copy), a platinum before a 100%, newest first
     const sets = db.prepare(`SELECT e.game_id, g.title, g.cover_url, e.platform, COUNT(*) n, SUM(a.unlocked) got,
         SUM(a.unlocked = 1 AND a.grade = 'platinum') plat, MAX(a.unlocked_at) last_at
@@ -56,7 +56,7 @@ export function trophyCase(db, { now = Date.now() } = {}) {
     // the rarest unlocks: one per game, so one hard game does not fill the shelf
     const rares = db.prepare(`SELECT a.name, a.description, a.icon_url, a.rarity, a.unlocked_at, a.grade, e.game_id, g.title, e.platform FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at LIMIT 200`).all();
+      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 200`).all();
     const rarestSeen = new Set(); const rarest = [];
     for (const r of rares) {
       if (rarestSeen.has(r.game_id)) continue;

@@ -55,13 +55,13 @@ export async function stats(view, stale) {
   let weekdayMode = 'avg';
   if (!lt.total_minutes) {
     // nothing played at all: no zero KPIs or blank charts
-    view.innerHTML = `<div class="page-h"><div><h1>Stats</h1><p>Playtime, sessions and streaks, once there is play to count.</p></div></div>
+    view.innerHTML = `<div class="page-h"><div><h1>Activity</h1><p>Playtime, sessions and streaks, once there is play to count.</p></div></div>
       <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect Steam, Xbox or PlayStation and Vestigo picks up your library — and every hour you’ve already played.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
     $('#st-log').addEventListener('click', () => addPlaySheet());
     return;
   }
   view.innerHTML = `
-    <div class="page-h"><div><h1>Stats</h1><p title="Tracked = seen by Vestigo. From before tracking = play before Vestigo started, dated from first/last played, achievements and release dates. Undated = no dates available (lifetime only).">${[`Lifetime ${fmtHours(lt.total_minutes)}h`, `${fmtHours(lt.tracked_minutes)}h tracked`, lt.estimated_minutes ? `${fmtHours(lt.estimated_minutes)}h from before tracking` : '', lt.baseline_minutes ? `${fmtHours(lt.baseline_minutes)}h undated` : ''].filter(Boolean).join(' · ')}</p></div>
+    <div class="page-h"><div><h1>Activity</h1><p title="Tracked = seen by Vestigo. From before tracking = play before Vestigo started, dated from first/last played, achievements and release dates. Undated = no dates available (lifetime only).">${[`Lifetime ${fmtHours(lt.total_minutes)}h`, `${fmtHours(lt.tracked_minutes)}h tracked`, lt.estimated_minutes ? `${fmtHours(lt.estimated_minutes)}h from before tracking` : '', lt.baseline_minutes ? `${fmtHours(lt.baseline_minutes)}h undated` : ''].filter(Boolean).join(' · ')}</p></div>
       <div class="row wrap"><a class="btn" href="/insights" data-link>${icon('insights')}Insights</a><a class="btn" href="/wrapped/${years[0]}" data-link>${icon('trail')}${years[0]} in review</a></div></div>
     <div class="toolbar"><div class="row wrap">
       <div class="row wrap" style="gap:8px">

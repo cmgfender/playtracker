@@ -8,6 +8,7 @@
 import { memo, dayKey, resolveRange, parseDay } from './stats.js';
 import { membership } from './legends/members.js';
 import { hrs } from './legends/story.js';
+import { weekdayMinutes } from './insights.js';
 
 const DAY = 86_400_000;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -34,6 +35,8 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     let fromDay = dayKey(r.from);
     if (r.from === 0) fromDay = db.prepare(`SELECT MIN(p.day) d FROM play_days p WHERE ${W}`).get(...args).d || toDay;
     const whole = r.from === 0;
+    // the range in words, where a finding would otherwise say "here": "in the last 365 days", "in 2026"
+    const span = whole ? 'in all' : /^\d{4}(-\d{2})?$/.test(r.label) ? `in ${r.label}` : `in ${r.label.charAt(0).toLowerCase()}${r.label.slice(1)}`.replace(/^in last /, 'in the last ');
     const { games, units, seriesNames } = membership(db, { now });
     // a game holding two releases (an original and its remake): each entry's play goes with its own release
     const unitOfEntry = new Map();
@@ -76,14 +79,14 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       const lag = Math.round((lagSum / lagMin) * 10) / 10;
       add('lag', lag < 1 ? 'Right on release' : 'Behind the release calendar', 62 + Math.min(20, lag * 3),
         lag < 1 ? ['You play games ', B('the year they come out'), `: ${lag === 0 ? 'none' : `${lag} years`} behind, on average.`] : ['On average you get to a game ', B(`${lag} year${lag === 1 ? '' : 's'}`), ' after it came out.'],
-        oldest && oldest.year < new Date(parseDay(toDay)).getFullYear() - 5 ? [' The oldest thing here: ', G(oldest.game), ` (${oldest.year}).`] : '');
+        oldest && oldest.year < new Date(parseDay(toDay)).getFullYear() - 5 ? [' The oldest of them: ', G(oldest.game), ` (${oldest.year}).`] : '');
     }
 
     // one game, or many
     if (played.length >= 4) {
       const p1 = pct(played[0].minutes, total); const p3 = pct(played.slice(0, 3).reduce((a, x) => a + x.minutes, 0), total);
       if (p1 >= 25) add('concentration', 'One game', 45 + p1 / 2, G(played[0].game), ' alone is ', B(`${p1}%`), ` of it; your top three make ${p3}%.`);
-      else if (p3 <= 40) add('concentration', 'Spread thin', 50, 'No game owns this: your most played, ', G(played[0].game), ', is only ', B(`${p1}%`), ` of it, and it took ${count(played.length, 'game')} to fill the rest.`);
+      else if (p3 <= 40) add('concentration', 'Spread thin', 50, 'No game owns this: your most played, ', G(played[0].game), ', is only ', B(`${p1}%`), ` of it; ${count(played.length - 1, 'other game')} share the rest.`);
     }
 
     // one series
@@ -97,13 +100,16 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     // the day that carries the week
     // tracked play only, whatever `estimates` says: history dated by inference has no real weekdays,
     // and this has to name the same day as the favourite weekday on Today and in Year in review
-    const wd = db.prepare(`SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m FROM play_days p WHERE ${W} AND p.estimated = 0 AND p.day >= ? AND p.day <= ? GROUP BY w`).all(...args, fromDay, toDay);
+    // (a night running to 5 a.m.: Friday's session past midnight is Friday's, see weekdayMinutes)
+    const wm = weekdayMinutes(db, { fromDay, toDay, platform });
+    const wd = wm.minutes.map((m, w) => ({ w, m })).filter((x) => x.m >= 0.5);
     const wdTotal = wd.reduce((a, x) => a + x.m, 0);
     const spanDays = Math.round((parseDay(toDay) - parseDay(fromDay)) / DAY) + 1;
     if (wd.length >= 5 && spanDays >= 28) {
       const best = wd.reduce((a, x) => (x.m > a.m ? x : a)); const worst = wd.reduce((a, x) => (x.m < a.m ? x : a));
       const x = worst.m > 0 ? Math.round((best.m / worst.m) * 10) / 10 : null;
-      if (x && x >= 1.6) add('weekday', 'Your day', 40 + Math.min(30, x * 5), B(`${WEEKDAYS[best.w]}s`), ` carry ${pct(best.m, wdTotal)}% of your tracked play, ${x}× your quietest day (${WEEKDAYS[worst.w]}).`);
+      const day = (w) => (wm.nights ? `${WEEKDAYS[w]} night` : WEEKDAYS[w]);
+      if (x && x >= 1.6) add('weekday', wm.nights ? 'Your night' : 'Your day', 40 + Math.min(30, x * 5), B(`${day(best.w)}s`), ` carry ${pct(best.m, wdTotal)}% of your tracked play, ${x}× your quietest (${day(worst.w)}).`);
     }
 
     // after midnight (tracked play with exact hours only)
@@ -112,8 +118,8 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       FROM play_hours h WHERE ${hf} AND h.day >= ? AND h.day <= ?`).get(...(platform ? [platform] : []), fromDay, toDay);
     if (hours.total >= 600) {
       const late = pct(hours.late, hours.total); const morning = pct(hours.morning, hours.total);
-      if (late >= 10) add('late', 'After midnight', 50 + late / 2, B(`${late}%`), ` of your tracked play happens between midnight and 5 a.m.: ${hrs(hours.late)} of it.`);
-      else if (morning >= 25) add('late', 'Before noon', 48 + morning / 3, B(`${morning}%`), ' of your tracked play happens before noon.');
+      if (late >= 10) add('late', 'After midnight', 50 + late / 2, B(`${late}%`), ` of your play with exact times happens between midnight and 5 a.m.: ${hrs(hours.late)} of it.`);
+      else if (morning >= 25) add('late', 'Before noon', 48 + morning / 3, B(`${morning}%`), ' of your play with exact times happens before noon.');
     }
 
     // old favourites and new (a range that is not the whole record)
@@ -131,7 +137,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     const started = played.filter((x) => whole || (x.game.years[0]?.first || x.first) >= fromDay);
     if (started.length >= 5) {
       const done = started.filter((x) => x.game.state === 'finished').length;
-      add('finish', 'Starting and finishing', 46 + (done ? 0 : 6), `You started ${count(started.length, 'game')} ${whole ? 'in all' : 'here'} and finished `, done ? [`${done}: `, B(`1 in ${Math.round((started.length / done) * 10) / 10}`), '.'] : [B('none of them'), ' yet.']);
+      add('finish', 'Starting and finishing', 46 + (done ? 0 : 6), whole ? `You have played ${count(started.length, 'game')} and finished ` : `${count(started.length, 'game')} ${started.length === 1 ? 'was' : 'were'} new to you ${span} (play from before tracking counts). You have finished `, done ? [`${done}: `, B(`1 in ${Math.round((started.length / done) * 10) / 10}`), '.'] : [B('none of them'), ' yet.']);
     }
 
     // a taste and no more (the whole record: games left for good)
@@ -148,9 +154,9 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       .get(t0, t1, ...(platform ? [platform] : [])).n;
     if (rare >= 1) {
       const top = db.prepare(`SELECT a.name, a.rarity, e.game_id FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 AND a.unlocked = 1 AND a.rarity IS NOT NULL AND a.unlocked_at >= ? AND a.unlocked_at < ?${platform ? ' AND e.platform = ?' : ''}
-        ORDER BY a.rarity, a.unlocked_at LIMIT 1`).get(t0, t1, ...(platform ? [platform] : []));
+        ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(t0, t1, ...(platform ? [platform] : []));
       const g = top && games.get(top.game_id);
-      add('rare', 'Rare company', 48 + Math.min(20, rare), B(count(rare, 'unlock')), ` here ${rare === 1 ? 'is one' : 'are ones'} fewer than 1 in 20 players have.`,
+      add('rare', 'Rare company', 48 + Math.min(20, rare), rare === 1 ? ['One of your unlocks ', span, ' is one fewer than 1 in 20 players have.'] : [B(`${rare.toLocaleString('en-US')} of your unlocks`), ` ${span} are ones fewer than 1 in 20 players have.`],
         g && top.name ? [' The rarest: ', B(top.name), ' in ', G(g), ` (${top.rarity < 1 ? top.rarity.toFixed(1) : Math.round(top.rarity)}%).`] : '');
     }
 

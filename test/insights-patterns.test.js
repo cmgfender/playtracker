@@ -42,7 +42,7 @@ describe('records: patterns', () => {
     assert.deepEqual(pat(r, 'typical_day'), { id: 'typical_day', text: 'A day with play is typically 1h 30m.', value: 90, unit: 'minutes' });
     // 8 weekend days with 360 minutes (45 a day), 22 weekdays with 110 (5 a day)
     assert.deepEqual(pat(r, 'weekend'), { id: 'weekend', text: 'A weekend day gets 9 times the play of a weekday (45m against 5m).', value: 9, unit: 'times', lean: 'weekend', weekday_minutes: 5, weekend_minutes: 45 });
-    assert.deepEqual(pat(r, 'longest_break'), { id: 'longest_break', text: 'Longest break: 12 days without play (2026-02-23 to 2026-03-06).', value: 12, unit: 'days', from: '2026-02-23', to: '2026-03-06', day: '2026-03-06' });
+    assert.deepEqual(pat(r, 'longest_break'), { id: 'longest_break', text: 'Longest break: 12 days without play (February 23, 2026 to March 6, 2026).', value: 12, unit: 'days', from: '2026-02-23', to: '2026-03-06', day: '2026-03-06' });
   });
 
   test('the highlights are as they were: patterns are a list of their own', async () => {
