@@ -89,13 +89,15 @@ export function badge(x) {
   </div>`;
 }
 
+/** How far along, rounded as totals are elsewhere (216.6h is "217h" on the game too), but never the target itself before it is reached. */
+const shownSoFar = (cur, target) => Math.min(Math.round(cur), cur < target ? Math.ceil(target) - 1 : Infinity);
 function comingTile(x) {
   const g = GRADE[x.grade] || GRADE.bronze;
   const unit = /hours$/.test(x.kind) ? 'h' : '';
   return `<div class="ms-next" style="--mc:var(--m-${g.key})">
     <div class="row" style="gap:10px;align-items:flex-start"><span class="tc-ghost" title="${g.label}">${cup(g.key, 'ghost')}</span><span class="ms-t grow">${words(x)}<span class="tc-metal">${g.label}</span></span></div>
     <div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div>
-    <div class="tiny muted">${Math.floor(x.current).toLocaleString()}${unit} of ${x.target.toLocaleString()}${unit} · ${x.percent}%</div></div>`;
+    <div class="tiny muted">${shownSoFar(x.current, x.target).toLocaleString()}${unit} of ${x.target.toLocaleString()}${unit} · ${x.percent}%</div></div>`;
 }
 
 const num = (x) => Number(x || 0).toLocaleString();
