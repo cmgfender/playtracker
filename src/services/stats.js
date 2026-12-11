@@ -477,7 +477,9 @@ function yearStory(db, y, { est, newGames, finished }) {
   const going = y === now.getFullYear() && last.at(-1) === now.getMonth();
   if (closing) parts.push(ruled ? ', and ' : ' ', G(c), going ? ' has had these last months.' : ` took ${season(last)}.`);
   else if (ruled) parts.push('.');
-  if (newGames || finished) parts.push(' ', { b: `${newGames} new game${newGames === 1 ? '' : 's'}` }, finished ? [', ', { b: `${finished} finished` }, '.'] : '.');
+  // (no new games: only the finishes are said)
+  if (newGames) parts.push(' ', { b: `${newGames} new game${newGames === 1 ? '' : 's'}` }, finished ? [', ', { b: `${finished} finished` }, '.'] : '.');
+  else if (finished) parts.push(' ', { b: `${finished} game${finished === 1 ? '' : 's'} finished` }, '.');
   return { parts: parts.flat() };
 }
 
