@@ -6,6 +6,8 @@
 import { createApp } from './server.js';
 import { SCHEMA_VERSION } from './db.js';
 import { snapshot as snapshotDb } from './services/backup.js';
+import { DatabaseSync } from 'node:sqlite';
+import { takeSecrets, putSecrets } from './services/secrets.js';
 
 let instance = null;
 
@@ -125,6 +127,32 @@ export function setForeground(foreground) {
 export function snapshot(dest) {
   if (!instance) throw new Error('The library is not open');
   return snapshotDb({ db: instance.app.db, dbFile: instance.app.dbFile, dest });
+}
+
+/**
+ * Take the sign-ins out of a copy of the library at `file` (made by snapshot or the app's own
+ * VACUUM INTO, about to go to iCloud) and return them as JSON text, for the app to keep in the
+ * iCloud Keychain. The library itself keeps its own. Throws when the copy cannot be changed: it must
+ * not be uploaded then.
+ */
+export function takeCopySecrets(file) {
+  // (uncounted: the copy's writes are no change to the library)
+  const copy = new DatabaseSync(String(file), /** @type {any} */ ({ uncounted: true }));
+  try {
+    return JSON.stringify(takeSecrets(copy));
+  } finally { copy.close(); }
+}
+
+/**
+ * Put the sign-ins from the Keychain (JSON text from takeCopySecrets) back into the open library,
+ * only where it has none: after a copy from iCloud is taken, and on every start (the Keychain may
+ * arrive later than the library). Returns how many values were put back.
+ */
+export function restoreSecrets(json) {
+  if (!instance || readOnly) return 0;
+  const n = putSecrets(instance.app.db, String(json || ''));
+  if (n) instance.app.settings.cache = null;
+  return n;
 }
 
 /** Seed a demo library (App Store screenshots, a first look without accounts). */
