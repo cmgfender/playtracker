@@ -69,9 +69,11 @@ export const hasPlay = (db, gameId) => !!db.prepare('SELECT 1 FROM entries WHERE
  * it): they are no wish any more. Playing when that play is recent (PLAYING_DAYS), else no status.
  * Returns the ids changed.
  */
-export function fulfilWishes(db, { now = Date.now() } = {}) {
+export function fulfilWishes(db, { now = Date.now(), gameIds = null } = {}) {
+  if (gameIds && !gameIds.length) return [];
+  const only = gameIds ? ` AND g.id IN (${gameIds.map(() => '?').join(',')})` : '';
   const ids = db.prepare(`SELECT DISTINCT g.id FROM games g JOIN entries e ON e.game_id = g.id
-    WHERE g.status = 'wishlist' AND e.excluded = 0 AND e.playtime_min > 0`).all().map((r) => r.id);
+    WHERE g.status = 'wishlist' AND e.excluded = 0 AND e.playtime_min > 0${only}`).all(...(gameIds || []).map(Number)).map((r) => r.id);
   const set = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'wishlist'");
   for (const id of ids) {
     const st = importedStatus(db, id, 'playing', { now }) || 'unset';

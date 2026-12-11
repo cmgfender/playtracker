@@ -221,7 +221,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const rating = row.rating !== undefined && row.rating !== '' && Number.isFinite(numberOf(row.rating)) && numberOf(row.rating) > 0 ? Math.min(10, Math.max(0, numberOf(row.rating))) : null;
     const notes = str(row.notes).trim();
     const next = {
-      status: g.status === 'unset' && status && STATUSES.has(status) && status !== 'unset' ? status : g.status,
+      status: (g.status === 'unset' || g.status === 'wishlist') && status && STATUSES.has(status) && status !== 'unset' ? status : g.status,
       rating: g.rating == null && rating != null ? rating : g.rating,
       // notes are added to yours (once), never replace them
       notes: !notes ? g.notes : !g.notes ? notes : String(g.notes).includes(notes) ? g.notes : `${g.notes}\n\n${notes}`,
