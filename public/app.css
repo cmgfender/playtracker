@@ -118,7 +118,7 @@ html.in-app .brief a { color: var(--accent-ink); }
 /* ...and a link inside a sentence is a little bolder than the words around it: its tint alone is not
    enough to tell it apart (WCAG 1.4.1: under 3:1 against the text) */
 html.in-app :is(.link, .brief a, .acc-steps a, .wr-story a) { font-weight: 600; }
-html.in-app :is(.tc-capt, .tc-what, .ms-t) .link { font-weight: 750; } /* (in a line that is semibold already) */
+html.in-app :is(.tc-capt, .tc-what, .ms-t) .link { font-weight: 800; } /* (in a line that is semibold already) */
 /* a pop-up menu's ⌃⌄ mark rather than a web select's single down arrow */
 html.in-app select.input { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='16' viewBox='0 0 12 16' fill='none' stroke='%238e8e93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6 6 2.5 9.5 6M2.5 10 6 13.5 9.5 10'/%3E%3C/svg%3E"); background-size: 10px 14px; background-position: right 11px center; }
 html, body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
@@ -1763,6 +1763,9 @@ html.big-type .row.between > .nowrap { white-space: normal; }
 html.big-type .sg-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cover" "info" "act"; }
 html.big-type .sg-cover { width: 112px; }
 html.big-type .sg-why { grid-template-columns: minmax(0, 1fr); }
+/* an achievement's game, date and points wrap under one another */
+html.big-type .ach-row .sub.ach-sub { flex-wrap: wrap; white-space: normal; }
+html.big-type .ach-sub > span:last-child { flex: 0 1 auto; min-width: 0; }
 /* a session's row: the hours and the button go under the title rather than squeeze it to a sliver, and its
    line of when and badges wraps instead of cutting a badge ("2 of 3 launches") */
 html.big-type .item.sess { flex-wrap: wrap; }
