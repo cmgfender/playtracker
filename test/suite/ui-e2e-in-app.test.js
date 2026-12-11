@@ -125,6 +125,135 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await close(); }
   });
 
+  test('a section is a segmented control under the large title, and the tab stays lit', async () => {
+    const { page, close } = await inApp('/you');
+    try {
+      const r = await page.evaluate(() => {
+        const nav = document.querySelector('#view .subnav');
+        const h = document.querySelector('#view .page-h');
+        const chips = [...nav.querySelectorAll('.chip')];
+        return { after: !!(h.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING), labels: chips.map((c) => c.textContent),
+          fits: chips.every((c) => c.scrollWidth <= c.clientWidth + 1), right: nav.getBoundingClientRect().right <= innerWidth };
+      });
+      assert.equal(r.after, true, 'under the title');
+      assert.deepEqual(r.labels, ['Overview', 'Insights', 'Legends', 'Year']);
+      assert.equal(r.fits, true, 'no label cut');
+      assert.equal(r.right, true);
+    } finally { await close(); }
+  });
+
+  test('the gear opens More on top of the page, with Back to it, and the tab stays lit', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.tap('.topbar a.top-more');
+      await waitUntil(() => page.evaluate(() => location.pathname === '/more'));
+      await waitView(page);
+      await waitUntil(async () => (await bar(page)).back, { message: 'Back on More' });
+      assert.equal((await bar(page)).backLabel, 'Library');
+      assert.equal(await page.evaluate(() => document.querySelector('.tabbar a.active')?.dataset.nav), '/library');
+      await page.tap('.top-back');
+      await waitUntil(() => page.evaluate(() => location.pathname === '/library'), { message: 'back on Library' });
+    } finally { await close(); }
+  });
+
+  test('search: no auto-capitals, Cancel in view, no outlined first row', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.tap('.topbar [data-action=palette]');
+      await page.waitForSelector('#pal-q');
+      const r = await page.evaluate(() => {
+        const q = document.querySelector('#pal-q');
+        const c = document.querySelector('.pal-q [data-close]').getBoundingClientRect();
+        const sel = document.querySelector('.pal-opt.sel');
+        return { cap: q.getAttribute('autocapitalize'), cancel: c.right <= innerWidth && c.width > 0, ring: sel ? getComputedStyle(sel).boxShadow : 'none' };
+      });
+      assert.equal(r.cap, 'none');
+      assert.equal(r.cancel, true);
+      assert.equal(r.ring, 'none');
+    } finally { await close(); }
+  });
+
+  test('a sheet sits above the keyboard and its action is full width', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.tap('.topbar .top-add');
+      await page.waitForSelector('.overlay .modal .mf .btn.primary');
+      await page.evaluate(() => { const s = document.documentElement.style; s.setProperty('--kb', '300px'); s.setProperty('--vvh', `${innerHeight - 300}px`); });
+      await page.waitForTimeout(350);
+      const r = await page.evaluate(() => {
+        const m = document.querySelector('.overlay .modal').getBoundingClientRect();
+        const btn = document.querySelector('.overlay .modal .mf .btn.primary').getBoundingClientRect();
+        return { bottom: Math.round(m.bottom), limit: innerHeight - 300, wide: btn.width / m.width };
+      });
+      assert.ok(r.bottom <= r.limit + 1, `sheet bottom ${r.bottom} above the keyboard at ${r.limit}`);
+      assert.ok(r.wide > 0.5, 'action button takes most of the width');
+    } finally { await close(); }
+  });
+
+  test('links on the dark Trophy case card stay light in the app', async () => {
+    const { page, close } = await inApp('/milestones');
+    try {
+      const c = await page.evaluate(() => { const a = document.querySelector('.tc-case .link'); return a && getComputedStyle(a).color; });
+      if (c) assert.equal(c, 'rgb(201, 194, 255)');
+    } finally { await close(); }
+  });
+
+  test('the + is not left grey after its sheet closes', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.tap('.topbar .top-add');
+      await page.waitForSelector('.overlay .modal .mf [data-close]');
+      await page.tap('.overlay .modal .mf [data-close]');
+      await waitUntil(() => page.evaluate(() => !document.querySelector('.overlay')), { message: 'sheet gone' });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.topbar .top-add')).backgroundColor), 'rgba(0, 0, 0, 0)');
+    } finally { await close(); }
+  });
+
+  test('accessibility text sizes: words are not hyphenated, Back is the chevron alone', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.addStyleTag({ content: 'html.in-app{font-size:28px !important}' });
+      await page.evaluate(() => dispatchEvent(new Event('resize')));
+      await waitUntil(() => page.evaluate(() => document.documentElement.classList.contains('big-type')), { message: 'big-type' });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#view')).hyphens), 'manual');
+      await page.locator('#view a[href^="/game/"]').first().tap();
+      await waitUntil(async () => (await bar(page)).back, { message: 'Back shown' });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.top-back .bl')).display), 'none');
+      assert.equal(await page.getAttribute('.top-back', 'aria-label'), 'Back to Library');
+    } finally { await close(); }
+  });
+
+  test('typing in a sheet (the app shrinks the page above the keyboard): the field is in view, not under the buttons', async () => {
+    const h = await openPage(browser, S.origin, { viewport: { width: 390, height: 430 }, colorScheme: 'light' });
+    try {
+      await h.page.addInitScript(() => { window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} }); });
+      await h.page.goto(`${S.origin}/library`);
+      await waitView(h.page);
+      await h.page.addStyleTag({ content: 'html.in-app{font-size:28px !important}' });
+      await h.page.tap('.topbar .top-add');
+      await h.page.waitForSelector('.overlay .modal textarea');
+      await h.page.focus('.overlay .modal textarea');
+      await h.page.waitForTimeout(500);
+      const r = await h.page.evaluate(() => {
+        const t = document.querySelector('.overlay .modal textarea').getBoundingClientRect();
+        const m = document.querySelector('.overlay .modal').getBoundingClientRect();
+        const f = document.querySelector('.overlay .modal .mf');
+        const fr = f.getBoundingClientRect();
+        return { top: t.top, bottom: t.bottom, mTop: m.top, mBottom: m.bottom, footer: getComputedStyle(f).position, overlap: fr.top < t.bottom && fr.bottom > t.top };
+      });
+      assert.equal(r.footer, 'static');
+      assert.ok(r.top >= r.mTop - 1 && r.bottom <= r.mBottom + 1, `field ${r.top}-${r.bottom} inside the sheet ${r.mTop}-${r.mBottom}`);
+      assert.equal(r.overlap, false, 'buttons not over the field');
+      // the action is in the header while typing, the same label as the footer's
+      const twin = await h.page.evaluate(() => { const t = document.querySelector('.overlay .modal .mh .mh-go'); const r = t.getBoundingClientRect(); return { shown: getComputedStyle(t).display !== 'none', text: t.textContent, top: r.top, bottom: r.bottom, foot: document.querySelector('.overlay .modal .mf .btn.primary').textContent.trim() }; });
+      assert.equal(twin.shown, true);
+      assert.equal(twin.text, twin.foot);
+      assert.ok(twin.bottom <= 430 && twin.top >= 0, 'header action on screen');
+      await h.page.evaluate(() => document.activeElement.blur());
+      assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector('.overlay .modal .mh-go')).display), 'none', 'gone when not typing');
+    } finally { await h.close(); }
+  });
+
   test('outside the app nothing changes: the logo stays and links keep their underline', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
     try {
