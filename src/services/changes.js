@@ -15,6 +15,7 @@ import { tx, inTx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { reinferMany } from './inference.js';
 import { DATE_FIELDS, datesInOrder } from './statusdates.js';
+import { fulfilWishes } from './status.js';
 const DATE_SET = new Set(DATE_FIELDS.map((c) => `"${c}" = ?`));
 
 /** The tables a fix can touch: how each is keyed and how its rows are found for a set of games. */
@@ -233,6 +234,8 @@ export function correction(db, spec, fn) {
     const result = fn();
     flushRollups(db);
     const sc = afterScope(db, scope, before, spec.extraGames?.(result));
+    // a fix that brings play back to a game on the wish list (a copy counted again, an undo) ends the wish
+    fulfilWishes(db, { gameIds: [...sc.games] });
     const after = capture(db, sc);
     const m1 = measure(db, sc.games);
     const change = save(db, { kind: spec.kind, label: typeof spec.label === 'function' ? spec.label(result) : spec.label, scope: sc, before, after, ids, m0, m1 });
@@ -250,6 +253,8 @@ export async function correctionAsync(db, spec, fn) {
   return tx(db, () => {
     flushRollups(db);
     const sc = afterScope(db, scope, before, spec.extraGames?.(result));
+    // a fix that brings play back to a game on the wish list (a copy counted again, an undo) ends the wish
+    fulfilWishes(db, { gameIds: [...sc.games] });
     const after = capture(db, sc);
     const m1 = measure(db, sc.games);
     const change = save(db, { kind: spec.kind, label: typeof spec.label === 'function' ? spec.label(result) : spec.label, scope: sc, before, after, ids, m0, m1 });
@@ -270,6 +275,8 @@ function preview(db, spec, scope, fn) {
     const result = fn();
     flushRollups(db);
     const sc = afterScope(db, scope, before, spec.extraGames?.(result));
+    // a fix that brings play back to a game on the wish list (a copy counted again, an undo) ends the wish
+    fulfilWishes(db, { gameIds: [...sc.games] });
     const m1 = measure(db, sc.games);
     return { dry_run: true, kind: spec.kind, label: typeof spec.label === 'function' ? spec.label(result) : spec.label, effect: effectOf(m0, m1) };
   } finally {

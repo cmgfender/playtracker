@@ -85,7 +85,7 @@ function libraryRows(db, now) {
         FROM play_days WHERE excluded = 0 AND estimated = 0 AND day >= ? GROUP BY game_id),
       d AS (SELECT game_id, MAX(day) last_day FROM play_days INDEXED BY play_days_game WHERE excluded = 0 GROUP BY game_id),
       a AS (SELECT en.game_id, COUNT(*) total, SUM(ac.unlocked) unlocked FROM achievements ac JOIN entries en ON en.id = ac.entry_id WHERE en.excluded = 0 GROUP BY en.game_id)
-      SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at,
+      SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at, COALESCE(g.beaten_on, g.completed_on) finished_on,
         e.all_excluded, e.minutes, e.platforms, e.lp, e.added, e.steam_app,
         COALESCE(r.m60, 0) m60, COALESCE(r.m14, 0) m14, COALESCE(r.m3, 0) m3, r.last_tracked, d.last_day,
         a.total ach_total, a.unlocked ach_unlocked, gm.ttb_main
@@ -193,7 +193,8 @@ function signals(g, ctx) {
   }
 
   // no achievements to go by: how far into IGDB's typical main story (when known)
-  if (s.finish == null && g.ttb_main > 0 && g.minutes >= 60 && g.minutes < g.ttb_main && !['completed', 'beaten', 'dropped'].includes(g.status)) {
+  // (not on a replay: the hours played include the first run, so they say nothing of how far this one is)
+  if (s.finish == null && g.ttb_main > 0 && g.minutes >= 60 && g.minutes < g.ttb_main && !g.finished_on && !['completed', 'beaten', 'dropped'].includes(g.status)) {
     const p = g.minutes / g.ttb_main;
     s.finish = p * p * 0.8;
     why.finish = { text: `About ${fmt(roughly(g.ttb_main - g.minutes))} left of a typical main story (${fmt(roughly(g.ttb_main))})`, value: Math.round(p * 100), id: 'time_to_beat' };
