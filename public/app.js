@@ -679,7 +679,7 @@ const navActive = (p, path) => {
 const SECTIONS = [
   { label: 'Activity', match: /^\/(stats|sessions)$/, items: () => [['/stats', 'Charts', /^\/stats$/], ['/sessions', 'Sessions', /^\/sessions$/]] },
   { label: 'You', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/, items: () => [['/you', 'Overview', /^\/you$/], ['/insights', 'Insights', /^\/insights$/],
-    ['/legends', 'Legends', /^\/(legends|legend\/|franchise)/], [`/wrapped/${state.latestYear || new Date().getFullYear()}`, 'Year in review', /^\/wrapped/]] },
+    ['/legends', 'Legends', /^\/(legends|legend\/|franchise)/], [`/wrapped/${state.latestYear || new Date().getFullYear()}`, window.vestigoApp ? 'Year' : 'Year in review', /^\/wrapped/]] },
 ];
 /** The section bar for path `p`, or ''. */
 function sectionBar(p) {
@@ -690,8 +690,10 @@ function sectionBar(p) {
 
 /** Move the highlight in the sidebar and tab bar (the shell stays: rebuilding it would drop focus and the leaving view). */
 function markNav(p) {
+  // in the iOS app the tab bar shows the tab these pages belong to (a page pushed from Today keeps Today lit)
+  const tab = window.vestigoApp && history.state?.tab;
   $$('.side-nav a, .tabbar a, .topbar .top-more').forEach((a) => {
-    const on = navActive(p, a.dataset.nav);
+    const on = tab && a.closest('.tabbar') ? a.dataset.nav === tab : navActive(p, a.dataset.nav);
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
@@ -919,7 +921,8 @@ export async function route({ focus = false } = {}) {
     $('#app').innerHTML = shell();
     applyBadges();
     paintOffline();
-  } else markNav(p);
+  }
+  markNav(p);
   syncShell();
   paintSync($('#app .shell'));
   const view = beginView();
@@ -938,7 +941,12 @@ export async function route({ focus = false } = {}) {
     }, 150);
     try {
       await pages[name](view, ...m.slice(1), stale);
-      if (!stale() && !isPushed(name)) { const bar = sectionBar(p); if (bar) view.insertAdjacentHTML('afterbegin', bar); }
+      if (!stale() && !isPushed(name)) {
+        const bar = sectionBar(p);
+        // in the iOS app it's a segmented control under the page's large title, not tabs above it
+        const head = window.vestigoApp && view.querySelector(':scope > .page-h');
+        if (bar) (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', bar);
+      }
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
       view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
@@ -1239,8 +1247,10 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-link]');
   if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey && a.target !== '_blank') {
     e.preventDefault();
-    const tab = !!a.closest('.tabbar, .top-more');
     const href = a.getAttribute('href');
+    // in the iOS app the gear opens More on top of the page you're on, with Back to it (as a settings button does)
+    if (window.vestigoApp && a.closest('.top-more')) { haptic('selection'); if (current() !== '/more') navigate(href); return; }
+    const tab = !!a.closest('.tabbar, .top-more');
     if (tab) haptic('selection');
     // in the iOS app each tab keeps its own pages, as a native tab bar does (Back never crosses tabs)
     if (tab && window.vestigoApp) { switchTab(href); return; }
@@ -1289,6 +1299,30 @@ if (window.vestigoApp) {
     armed = false;
     haptic('success');
     syncAll();
+  }, { passive: true });
+}
+// The keyboard in the iOS app: a sheet sits on top of it (--kb, its height; --vvh, what's left of the screen),
+// and dragging a sheet's content puts it away, as a sheet with .scrollDismissesKeyboard does
+if (window.vestigoApp && window.visualViewport) {
+  const vv = window.visualViewport;
+  const fit = () => {
+    const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    const root = document.documentElement.style;
+    root.setProperty('--kb', `${kb > 80 ? kb : 0}px`);
+    root.setProperty('--vvh', `${Math.round(vv.height)}px`);
+    document.querySelectorAll('.overlay').forEach((o) => o.classList.toggle('kb-up', kb > 80));
+    // the field being typed in stays in view above the keyboard
+    const f = document.activeElement;
+    if (kb > 80 && f?.closest?.('.modal') && f.matches('input, textarea, select, [contenteditable]')) f.scrollIntoView({ block: 'nearest' });
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
+  let startY = null;
+  document.addEventListener('touchstart', (e) => { startY = e.target.closest?.('.modal') ? e.touches[0].clientY : null; }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (startY == null || Math.abs(e.touches[0].clientY - startY) < 12) return;
+    const f = document.activeElement;
+    if (f?.closest?.('.modal') && f.matches('input, textarea, [contenteditable]') && !f.contains(e.target)) { f.blur(); startY = null; }
   }, { passive: true });
 }
 // as an iOS bar's scroll-edge look: clear over the top of the page, frosted with a hairline once the page scrolls under it
@@ -1370,7 +1404,7 @@ export function palette() {
     title: 'Search',
     cls: 'palette',
     autofocus: true,
-    body: `<div class="pal-q"><div class="search grow">${icon('search')}<input class="input" id="pal-q" type="text" placeholder="Search games, series, pages and actions" aria-label="Search games, series, pages and actions" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"></div><button class="btn ghost sm" data-close>Cancel</button></div>
+    body: `<div class="pal-q"><div class="search grow">${icon('search')}<input class="input" id="pal-q" type="${window.vestigoApp ? 'search' : 'text'}" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="${window.vestigoApp ? 'Games, pages and actions' : 'Search games, series, pages and actions'}" aria-label="Search games, series, pages and actions" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"></div><button class="btn ghost sm" data-close>Cancel</button></div>
       <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
       <div class="pal-foot tiny muted" aria-hidden="true"><span>${kbd(icon('up', 'ic-inline'))}${kbd(icon('down', 'ic-inline'))} move</span><span>${kbd('Enter')} open</span><span>${kbd('Shift')}+${kbd('Enter')} log a session</span><span>${kbd('Esc')} close</span></div>
       <div class="vh" aria-live="polite" id="pal-live"></div>`,
