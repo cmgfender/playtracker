@@ -203,7 +203,7 @@ test('xbox: testing credentials only samples; deferred titles are back-filled ho
     assert.ok(stats <= 3, `test spent ${stats} stat calls`);
     assert.match(t.warning, /Sampled a few of 40 titles/);
     // a real sync with a tiny hourly limit defers most titles and schedules a back-fill within the hour
-    const acc = await call('/accounts', { method: 'POST', body: { platform: 'xbox', name: 'X2', config: { api_key: 'k', hourly_limit: '20' }, sync: false } });
+    const acc = await call('/accounts', { method: 'POST', body: { platform: 'xbox', name: 'X2', config: { api_key: 'k-x2', hourly_limit: '20' }, sync: false } }); // its own key: the same sign-in twice is refused
     await call(`/accounts/${acc.id}/sync?wait=true`, { method: 'POST' });
     const a = app.app.sync.account(acc.id);
     assert.ok(a.state.deferred_titles.length > 20, `${a.state.deferred_titles.length} deferred`);

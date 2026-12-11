@@ -1408,6 +1408,12 @@ export function registerRoutes(r, app) {
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = objectField(c.body, 'config') || {};
     requireFields(platform, config);
+    let schedule = null;
+    if (objectField(c.body, 'schedule')) {
+      const v = validateSettings(c.body.schedule);
+      if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+      schedule = JSON.stringify(v.values);
+    }
     refuseTwice(platform, config);
     // check: true (the Connect sheet) tries the sign-in first, as Test does: one the platform refuses
     // is not saved (422, or 502 when the platform could not be reached), and nothing is imported
@@ -1417,12 +1423,6 @@ export function registerRoutes(r, app) {
     }
     const name = String(c.body.name || providers[platform].label).slice(0, 80);
     const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
-    let schedule = null;
-    if (objectField(c.body, 'schedule')) {
-      const v = validateSettings(c.body.schedule);
-      if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
-      schedule = JSON.stringify(v.values);
-    }
     const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
     if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
