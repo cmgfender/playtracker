@@ -1,3 +1,4 @@
+// @ts-check
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -31,6 +32,7 @@ const LEGACY_DB_NAME = 'playtracker.db'; // what PlayTracker created; used in pl
 const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
 
 /** Games in a database file, read through a read-only connection; -1 when it cannot be read. */
+/** @returns {number} games in the file, -1 when unreadable */
 function countGames(file) {
   if (fs.statSync(file).size === 0) return 0; // an empty file is an empty database
   // a read-only look still creates the WAL side files; remove the ones only this look created
@@ -38,7 +40,7 @@ function countGames(file) {
   let db;
   try {
     db = new DatabaseSync(file, { readOnly: true });
-    return db.prepare('SELECT COUNT(*) n FROM games').get().n;
+    return Number(db.prepare('SELECT COUNT(*) n FROM games').get().n);
   } catch {
     return -1; // not a database, or not one of ours (no games table)
   } finally {
@@ -55,6 +57,7 @@ function countGames(file) {
  * With both files present (an old database copied into a new install, or a rollback) the one with
  * more games is used, a tie goes to vestigo.db, and the choice is logged. Nothing is moved or renamed.
  */
+/** @param {{ dir?: string, log?: { warn: (msg: string) => void } }} [opts] */
 export function resolveDbFile({ dir = dataDir(), log } = {}) {
   const explicit = env('DB');
   if (explicit) return explicit;

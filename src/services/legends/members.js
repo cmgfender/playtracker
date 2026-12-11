@@ -23,7 +23,7 @@ const STUDIO_MIN_GAMES = 3;
  * { games: Map id -> game, sets: { series, maker, generation, trend, genre, platform }: Map legend id -> [game ids],
  *   studios: Map id -> name (makers found in IGDB's developers, not curated), seriesNames: Map id -> name }
  * A game: the library's (id, title, cover_url, minutes, state, platforms, first_day, last_day, release_at,
- * release_year) plus series (id | null), gen (id | null), years: [{ year, minutes, estimated, first, last, days }]
+ * release_year) plus series (id | null), years: [{ year, minutes, estimated, first, last, days }]
  * (dated play), dated (minutes with a date), plat (Map platform -> lifetime minutes), unlocked (achievements).
  * units: Map uid -> a game's part, for a game holding two releases of a series entry (an original and
  * its remake, see franchises/parts.js): the same shape, with only its entries' play and its own release.
@@ -85,7 +85,7 @@ export function membership(db, { now = Date.now() } = {}) {
 export function careerGames(db, { now = Date.now() } = {}) {
   return memo(db, `legends:core:${dayKey(now)}`, () => {
     // (a game only on your wish list is no part of your career: it is left out)
-    const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, gen: null, years: [], dated: 0 }]));
+    const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, years: [], dated: 0 }]));
     // dated play, by game and year
     for (const r of db.prepare(`SELECT game_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
         FROM play_days WHERE excluded = 0 GROUP BY game_id, y ORDER BY game_id, y`).all()) {
@@ -309,7 +309,6 @@ function placeGenerations(db, games, tags, sets) {
       if (r.l > yr.last) yr.last = r.l;
       u.years.set(y, yr);
     }
-    let best = null;
     for (const [i, u] of per) {
       if (!(u.minutes > 0) && !u.seen) continue;
       const id = GENS[i].id;
@@ -318,9 +317,7 @@ function placeGenerations(db, games, tags, sets) {
       out.set(uid, { ...g, uid, minutes: u.minutes, years: ys, dated: ys.reduce((a, y) => a + y.minutes, 0), plat: u.plat, consoles: u.consoles, unlocked: u.unlocked, platforms: [...u.plat.keys()], gen: id });
       if (!sets.generation.has(id)) sets.generation.set(id, []);
       sets.generation.get(id).push(uid);
-      if (!best || u.minutes > best.m) best = { id, m: u.minutes };
     }
-    g.gen = best?.id ?? null;
   }
   const genEnds = new Map(GENS.map((x, i) => [x.id, ends[i]]));
   const { placeUnits, placeSets } = placeLegends(games, byGame, rows);

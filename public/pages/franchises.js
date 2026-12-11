@@ -24,7 +24,7 @@ const played = (f) => years(f.first_day?.slice(0, 4), f.last_day?.slice(0, 4));
 function covers(f) {
   const c = f.covers.slice(0, 4);
   if (!c.length) return `<div class="fr-covers ph" style="--ph-h:${coverHue(f.name)}"><span>${esc(monogram(f.name))}</span></div>`;
-  return `<div class="fr-covers n${c.length}" data-h="${coverHue(f.name)}" data-mono="${esc(monogram(f.name))}">${c.map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" onerror="vgImgFail(this)">`).join('')}</div>`;
+  return `<div class="fr-covers n${c.length}" data-h="${coverHue(f.name)}" data-mono="${esc(monogram(f.name))}">${c.map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" data-fail="vg">`).join('')}</div>`;
 }
 
 function card(f) {
@@ -106,7 +106,7 @@ function versionsLine(it) {
 function item(it, i, { showYear = true } = {}) {
   const g = it.game;
   const [label, cls] = it.via ? [viaLabel(it), (STATE[it.state] || STATE.missing)[1]] : STATE[it.state] || STATE.missing;
-  const thumb = g?.cover_url ? `<img class="fr-thumb" ${imgSrc(g.cover_url)} alt="" loading="lazy" data-ph="fr-thumb ph" data-h="${coverHue(it.title)}" data-mono="${esc(monogram(it.title))}" onerror="vgImgFail(this)">`
+  const thumb = g?.cover_url ? `<img class="fr-thumb" ${imgSrc(g.cover_url)} alt="" loading="lazy" data-ph="fr-thumb ph" data-h="${coverHue(it.title)}" data-mono="${esc(monogram(it.title))}" data-fail="vg">`
     : `<span class="fr-thumb ph" style="--ph-h:${coverHue(it.title)}">${esc(monogram(it.title))}</span>`;
   const href = g ? `/game/${g.id}` : it.via?.game_id ? `/game/${it.via.game_id}` : null;
   const title = href ? `<a class="ttl link-plain" href="${href}" data-link>${esc(it.title)}</a>` : `<span class="ttl">${esc(it.title)}</span>`;

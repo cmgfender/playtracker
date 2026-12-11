@@ -1,3 +1,4 @@
+// @ts-check
 import crypto from 'node:crypto';
 import { unmemoized } from './services/stats.js';
 

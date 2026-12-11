@@ -1,4 +1,4 @@
-import { esc, fmtMin, plat, platDot, cover, icon, api, toast, fail, confirmBox, rerender, plural } from '../app.js';
+import { esc, fmtMin, plat, platDot, cover, icon, api, fail, confirmBox, rerender, plural } from '../app.js';
 import { fixSheet, fixCall, changeToast, changesToast } from './fix.js';
 
 // =====================================================================

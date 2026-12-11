@@ -2,7 +2,7 @@
 // A main pick with its reasons and two alternates for the time and mood chosen; Pick again draws
 // the next ones without repeating, Not now snoozes a game for a week, Never leaves it out for good
 // (both undone from the toast or from "Set aside").
-import { $, esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate } from './app.js';
+import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate } from './app.js';
 import { logSessionModal } from './pages.js';
 
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice

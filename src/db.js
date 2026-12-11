@@ -1,9 +1,11 @@
+// @ts-check
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeTitle, importedAccount } from './services/titles.js';
+import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
 
+/** Shipped steps never change (test/migrations-order.test.js), so their text is not type-checked. @type {any[]} */
 export const MIGRATIONS = [
   // 1: initial schema
   `
@@ -546,8 +548,33 @@ export function openDb(file) {
   // keeping the size a big import or index rebuild once grew it to
   db.exec('PRAGMA cache_size = -8192; PRAGMA journal_size_limit = 33554432;');
   migrate(db);
+  titleRules(db);
   plannerStats(db);
   return db;
+}
+
+/**
+ * Stored title keys follow the title rules of this build (services/titles.js TITLE_RULES): a library
+ * keyed under other rules (or under rules a version changed without saying so) is keyed again, once.
+ * Schema migrations used to do this, one per change of the rules; now a change of the number does.
+ */
+export function titleRules(db) {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'title_rules'").get();
+    if (row && Number(row.value) === TITLE_RULES) return false;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      renormalizeTitles(db);
+      db.prepare("INSERT INTO settings(key, value) VALUES ('title_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(TITLE_RULES));
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    return true;
+  } catch {
+    return false; // a read-only copy (the Apple TV's): keyed by the device that writes it
+  }
 }
 
 /**
@@ -590,7 +617,8 @@ function migrate(db) {
   for (let v = version; v < MIGRATIONS.length; v++) {
     db.exec('BEGIN');
     try {
-      if (typeof MIGRATIONS[v] === 'function') MIGRATIONS[v](db); else db.exec(MIGRATIONS[v]);
+      const step = MIGRATIONS[v];
+      if (typeof step === 'function') step(db); else db.exec(step);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
     } catch (err) {
@@ -603,13 +631,35 @@ function migrate(db) {
 /** Inside a transaction? (db.isTransaction from Node 22.16; tx()'s own depth before that) */
 export const inTx = (db) => db.isTransaction ?? (db._inTx > 0);
 
+let savepoints = 0;
+const thenable = (v) => v != null && typeof v.then === 'function';
+const notAsync = () => new Error('tx() takes a synchronous function: an async one would commit before its awaits ran');
+
+/**
+ * Run fn in a transaction: committed when it returns, rolled back when it throws. Nested calls get
+ * a savepoint of their own, so an inner step that fails (and is caught by its caller) leaves none
+ * of its writes behind, while the outer transaction still commits or rolls back everything.
+ */
 export function tx(db, fn) {
-  // nested: join the outer transaction (it commits or rolls back everything)
-  if (inTx(db)) return fn();
+  if (inTx(db)) {
+    const sp = `tx_${++savepoints}`;
+    db.exec(`SAVEPOINT ${sp}`);
+    try {
+      const out = fn();
+      if (thenable(out)) throw notAsync();
+      db.exec(`RELEASE ${sp}`);
+      return out;
+    } catch (err) {
+      // (an error that already ended the whole transaction leaves no savepoint to go back to)
+      try { db.exec(`ROLLBACK TO ${sp}`); db.exec(`RELEASE ${sp}`); } catch { /* gone with the transaction */ }
+      throw err;
+    }
+  }
   db.exec('BEGIN IMMEDIATE');
   db._inTx = 1;
   try {
     const out = fn();
+    if (thenable(out)) throw notAsync();
     db.exec('COMMIT');
     return out;
   } catch (err) {

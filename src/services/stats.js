@@ -64,20 +64,35 @@ export function spreadByDay(s, from = -Infinity, to = Infinity) {
   return out;
 }
 
-// ---------- small result cache, invalidated by any write on the connection ----------
-// Answers are kept for one data version (the connection's change count, less the writes that no
-// cached answer reads - see unmemoized) and one local day; a new version drops the old answers
-// at once, so stale ones never pile up in memory.
+// ---------- small result cache, invalidated by any write ----------
+// Answers are kept for one data version and one local day; a new version drops the old answers at
+// once, so stale ones never pile up in memory. The version is this connection's change count, less
+// the writes no cached answer reads (see unmemoized), and SQLite's data_version, which moves when
+// another connection or program commits to the file (an edit with the sqlite3 tool, a restored
+// copy): those writes do not show in this connection's count.
 const caches = new WeakMap();
 function cacheOf(db) {
   let c = caches.get(db);
-  if (!c) caches.set(db, c = { changes: db.prepare('SELECT total_changes() v'), ignored: 0, ver: null, map: new Map() });
+  if (!c) caches.set(db, c = { changes: db.prepare('SELECT total_changes() v, (SELECT data_version FROM pragma_data_version) dv'), ignored: 0, ver: null, map: new Map() });
   return c;
 }
 /** The data version cached answers belong to: it changes with every write they may read, and every day. */
 export function dataVersion(db) {
   const c = cacheOf(db);
-  return `${c.changes.get().v - c.ignored}|${dayKey(Date.now())}`;
+  const r = c.changes.get();
+  return `${r.v - c.ignored}|${r.dv}|${dayKey(Date.now())}`;
+}
+
+// Under the test runner every cached answer is frozen, deep: a caller that changes one (and would
+// change it for every later caller) fails at once instead of corrupting the cache quietly.
+const FREEZE = typeof process !== 'undefined' && !!process.env?.NODE_TEST_CONTEXT;
+function deepFreeze(v, seen = new Set()) {
+  if (v === null || typeof v !== 'object' || seen.has(v) || Object.isFrozen(v)) return v;
+  seen.add(v);
+  if (ArrayBuffer.isView(v)) return v; // typed arrays cannot be frozen
+  for (const k of Reflect.ownKeys(v)) deepFreeze(v[k], seen);
+  if (v instanceof Map || v instanceof Set) for (const x of v instanceof Map ? [...v.keys(), ...v.values()] : v) deepFreeze(x, seen);
+  return Object.freeze(v);
 }
 
 /**
@@ -95,9 +110,9 @@ export function memo(db, key, fn, { keep = false } = {}) {
   if (kept?.ok) {
     state = kept.state();
     const v = kept.get(key, state);
-    if (v !== undefined) { remember(cache, key, v); return v; }
+    if (v !== undefined) { remember(cache, key, FREEZE ? deepFreeze(v) : v); return v; }
   }
-  const v = fn();
+  const v = FREEZE ? deepFreeze(fn()) : fn();
   remember(cache, key, v);
   // kept only when the library held still while it was worked out (no write of its own, none by
   // another program), so the answer belongs to that state and no other

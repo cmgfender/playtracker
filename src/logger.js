@@ -1,3 +1,4 @@
+// @ts-check
 import fs from 'node:fs';
 import path from 'node:path';
 import { env } from './env.js';
@@ -14,7 +15,8 @@ const COLORS = { debug: '\x1b[90m', info: '\x1b[36m', warn: '\x1b[33m', error: '
 
 function serializeError(err) {
   if (!(err instanceof Error)) return err;
-  return { name: err.name, message: err.message, stack: err.stack, status: err.status, code: err.code };
+  const e = /** @type {Error & { status?: number, code?: string }} */ (err);
+  return { name: e.name, message: e.message, stack: e.stack, status: e.status, code: e.code };
 }
 
 /**
@@ -92,6 +94,7 @@ export function createLogger({
     }
     const out = lvl === 'error' || lvl === 'warn' ? process.stderr : process.stdout;
     if (!quiet) out.write((tty ? `${COLORS[lvl]}${line}\x1b[0m` : line) + '\n');
+    // eslint-disable-next-line no-control-regex -- the terminal colour codes this logger adds
     writeFile(json ? line : line.replace(/\x1b\[[0-9;]*m/g, ''));
     recent.push(line.slice(0, 2000));
     if (recent.length > 300) recent.shift();

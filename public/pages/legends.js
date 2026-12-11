@@ -25,7 +25,7 @@ const eraGames = (c) => [c.played || !c.unlocks ? plural(c.played, 'game') : nul
 /** A legend's card: up to three covers, its name, what it is, and how much of your time is in it. */
 function card(c) {
   const covers = (c.covers || []).slice(0, 3);
-  const art = covers.length ? `<div class="fr-covers n${covers.length}" data-h="${coverHue(c.name)}" data-mono="${esc(monogram(platName(c)))}">${covers.map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" onerror="vgImgFail(this)">`).join('')}</div>`
+  const art = covers.length ? `<div class="fr-covers n${covers.length}" data-h="${coverHue(c.name)}" data-mono="${esc(monogram(platName(c)))}">${covers.map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" data-fail="vg">`).join('')}</div>`
     : `<div class="fr-covers ph" style="--ph-h:${coverHue(c.name)}"><span>${esc(monogram(platName(c)))}</span></div>`;
   const when = c.kind === 'era' ? `${monthYear(c.from_day)} – ${c.to_day ? monthYear(c.to_day) : 'today'}` : c.tagline || '';
   return `<a class="card fr-card lg-card" href="${href(c)}" data-link>
@@ -53,7 +53,7 @@ export async function legendsPage(view, stale) {
   // eras found in the play itself: a name and its months, to adopt as they are or set aside
   const range = (s) => `${monthYear(s.from)} – ${s.to ? monthYear(s.to) : 'today'}`;
   const suggested = (l.suggested || []).length ? `<div class="lg-sug" id="lg-suggested"><div class="tiny muted lg-sug-h">Found in your play</div>
-    ${l.suggested.map((s, i) => `<div class="lg-sug-row" data-sug="${i}">${s.game?.cover_url ? `<img ${imgSrc(s.game.cover_url)} alt="" loading="lazy" data-ph="lg-sug-ph" data-h="${coverHue(s.name)}" data-mono="${esc(monogram(s.name.replace(/^The /, '')))}" onerror="vgImgFail(this)">` : `<span class="lg-sug-ph" style="--ph-h:${coverHue(s.name)}">${esc(monogram(s.name.replace(/^The /, '')))}</span>`}
+    ${l.suggested.map((s, i) => `<div class="lg-sug-row" data-sug="${i}">${s.game?.cover_url ? `<img ${imgSrc(s.game.cover_url)} alt="" loading="lazy" data-ph="lg-sug-ph" data-h="${coverHue(s.name)}" data-mono="${esc(monogram(s.name.replace(/^The /, '')))}" data-fail="vg">` : `<span class="lg-sug-ph" style="--ph-h:${coverHue(s.name)}">${esc(monogram(s.name.replace(/^The /, '')))}</span>`}
       <div class="grow"><div class="ttl">${esc(s.name)}</div><div class="tiny muted">${esc(range(s))} · ${hours(s.minutes)} · ${esc(s.why)}</div></div>
       <button class="btn sm" data-sug-add="${i}">${icon('plus')}Add</button><button class="btn sm ghost icon" data-sug-no="${i}" aria-label="Not an era: ${esc(s.name)}" title="Not an era">${icon('x')}</button></div>`).join('')}</div>` : '';
   const eras = l.eras.length ? `<div class="fr-grid">${l.eras.map(card).join('')}</div>`
