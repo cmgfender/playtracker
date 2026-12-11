@@ -51,7 +51,8 @@ export const dayWords = (s) => { const [y, m, d] = parts(s); return `${d} ${MONT
 const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, eighty: 80, hundred: 100, 'a hundred': 100, 'a couple': 2, 'a couple of': 2, couple: 2, 'a few': 3, few: 3, several: 5, dozens: 30, 'dozens of': 30, hundreds: 200, 'hundreds of': 200, 'a dozen': 12, dozen: 12 };
 const VAGUE = new Set(['a couple', 'a couple of', 'couple', 'a few', 'few', 'several', 'dozens', 'dozens of', 'hundreds', 'hundreds of']);
 const NUMRE = '(\\d[\\d,]*(?:\\.\\d+)?|a hundred|a couple of|a couple|couple|a few|few|several|dozens of|dozens|hundreds of|hundreds|a dozen|dozen|an|a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|eighty|hundred)';
-const num = (w) => (/^\d/.test(w) ? Number(w.replace(/,/g, '')) : NUMW[w]);
+// "1,234" is a thousand and more; "1,5" and "2,25" (one or two digits after the comma) are a decimal comma: 1.5, 2.25
+const num = (w) => (/^\d/.test(w) ? Number(/^\d+,\d{1,2}$/.test(w) ? w.replace(',', '.') : w.replace(/,/g, '')) : NUMW[w]);
 const MONRE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const monOf = (w) => MON.indexOf(w.slice(0, 3)) + 1;
 const YRE = "(\\d{4}|'\\d{2})";
