@@ -115,7 +115,7 @@ function helpCard(health) {
     ? 'Send diagnostics, in App settings, writes an email to help with the app’s version and recent errors. You see all of it before anything is sent, and it leaves out keys, passwords and addresses.'
     : 'Download them from <a class="link" href="/system" data-link>System</a> and attach the file to your email. Look it over first: it holds your server’s error log and account names.'}</div></div>${inApp ? `<button class="btn sm" data-app-settings>${icon('settings')}App settings</button>` : ''}</div>
     <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}</div></div></div>
-    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. <a class="link" href="https://github.com/cmgfender/playtracker/blob/main/docs/PRIVACY.md" target="_blank" rel="noopener">Privacy policy</a></div></div></div>
+    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. Nothing is sent to the developer unless you email us yourself.</div></div></div>
   </div>`;
 }
 
