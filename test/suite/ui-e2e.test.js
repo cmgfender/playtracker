@@ -1801,7 +1801,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     try {
       const sel = g.page.locator('#g-status-sel');
       assert.ok(await sel.isVisible());
-      assert.deepEqual(await sel.locator('option').allInnerTexts(), ['No status', 'Playing', 'Backlog', 'Paused', 'Beaten', 'Completed', 'Dropped', 'Wishlist']);
+      assert.deepEqual(await sel.locator('option').allInnerTexts(), ['No status', 'Playing', 'Backlog', 'Paused', 'Beaten', 'Completed (100%)', 'Dropped', 'Wishlist']);
       await sel.selectOption('dropped');
       await waitUntil(async () => (await game(g0.id)).status === 'dropped', { message: 'status saved from the select' });
       const o = await overflow(g.page, PHONE.width);
@@ -2521,11 +2521,14 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       assert.equal((await S.ok(`/games/${g0.id}`)).minutes, 45);
       assert.deepEqual(invariantViolations(S.db), [], 'after undoing a delete: sessions add up to every lifetime total');
 
+      // (played just now: Beaten dates itself to that play, and Undo takes the date back with the status)
       await page.locator('#g-status-sel').selectOption('beaten');
-      await toast(page, 'Status: Beaten');
+      await toast(page, 'Beaten, on');
       await waitUntil(async () => (await S.ok(`/games/${g0.id}`)).status === 'beaten', { message: 'status saved' });
-      await undo('Status: Beaten');
+      assert.ok((await S.ok(`/games/${g0.id}`)).dates.beaten.on, 'dated to the last play');
+      await undo('Beaten, on');
       await waitUntil(async () => (await S.ok(`/games/${g0.id}`)).status === 'unset', { message: 'status back' });
+      assert.equal((await S.ok(`/games/${g0.id}`)).dates.beaten.on, null, 'and its date gone');
       assert.equal(await page.locator('#g-status-sel').inputValue(), 'unset');
 
       await page.locator('#g-fav').click();
@@ -3065,7 +3068,7 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
   // The page's height on a phone is what the session list would run away with (150 rows are 9,600px).
   // These 20 "Long Game N" are a series, so the page also carries its series card (about 180px with
   // its gap): about 3,130px on the CI machine, 3,230px with a Mac's fonts.
-  test('game page: the 10 most recent sessions and a link to all of them; under 4,300px tall on a 390px phone (its story leads, three chapters of it)', async () => {
+  test('game page: the 10 most recent sessions and a link to all of them; under 4,700px tall on a 390px phone (its story leads, three chapters of it)', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
     try {
@@ -3076,7 +3079,7 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       const rows = await page.locator('#g-sessions .item').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
       assert.ok(Math.max(...rows) <= 64.5, `rows ${Math.max(...rows)}px`);
       const tall = await page.evaluate(() => document.documentElement.scrollHeight);
-      assert.ok(tall < 4300, `the game page is ${tall}px tall`); // (4,300: Fix this game has "Add a time you played it")
+      assert.ok(tall < 4700, `the game page is ${tall}px tall`); // (4,300: Fix this game has "Add a time you played it"; 4,700: and Your progress)
       assert.equal(await page.locator('#g-franchise h2').innerText(), 'Long Game', 'with its series card');
       // the verdict: the game in a sentence before any number, in words (no stray values)
       const verdict = (await page.locator('#g-verdict').innerText()).trim();
