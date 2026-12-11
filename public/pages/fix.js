@@ -737,7 +737,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
  */
 const SUGGEST_GROUPS = [
   ['completed', 'Completed (100%)', 'Every achievement unlocked. Counted as finished on the day the last one unlocked.'],
-  ['playing', 'Playing', 'Played in the last 3 weeks.'],
+  ['playing', 'Playing', 'Played in the last 3 weeks (or, from your Backlog or On hold, on several days of them).'],
   ['backlog', 'Backlog', 'Owned and never played. Not ticked, since bundles and free games land here too: tick the ones you mean to play.'],
 ];
 export function statusSuggestSheet(data, { onDone = rerender } = {}) {

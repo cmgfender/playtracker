@@ -8,11 +8,14 @@
 //   backlog    owned on a platform and never played
 //
 // Only games with no status, not hidden, with at least one counted copy from a platform, are
-// suggested. A game that fits more than one takes the first above (a 100% game you still play
+// suggested; and Playing for a game in the Backlog or On hold played on MOVED_DAYS days lately. A game that fits more than one takes the first above (a 100% game you still play
 // is Completed: the status guide says Completed is "everything done").
 import { entrySummaries, combineSummaries } from './achievements.js';
+import { dayKey } from './stats.js';
 
 export const PLAYING_DAYS = 21;
+/** Days of play in the last PLAYING_DAYS that make a Backlog or On hold game one you are playing. */
+export const MOVED_DAYS = 3;
 /** The key that keeps a suggestion you turned down from being made again. */
 export const suggestKey = (gameId, status) => `suggest:${gameId}:${status}`;
 const DAY = 86_400_000;
@@ -33,7 +36,6 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
     FROM games g JOIN entries e ON e.game_id = g.id
     WHERE g.status = 'unset' AND g.hidden = 0
     GROUP BY g.id`).all();
-  if (!rows.length) return { items: [], counts: { completed: 0, playing: 0, backlog: 0 }, total: 0 };
   const entries = db.prepare(`SELECT e.id, e.game_id, e.ach_v, e.ach_at, e.ach_total, e.meta FROM entries e JOIN games g ON g.id = e.game_id
     WHERE g.status = 'unset' AND g.hidden = 0 AND e.excluded = 0`).all();
   const sums = entrySummaries(db, entries);
@@ -64,6 +66,22 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
       why = 'Owned, never played';
     }
     if (status && !skipped.has(suggestKey(r.id, status))) items.push({ game_id: r.id, title: r.title, cover_url: r.cover_url, status, why, last_played_at: last, minutes });
+  }
+  // games in the Backlog or On hold that you have taken up again: play on MOVED_DAYS or more days in
+  // the last PLAYING_DAYS, the last of them this week (tracked or logged play, never estimates).
+  // Suggested as Playing beside the rest (from: what they say now)
+  const moved = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COUNT(DISTINCT p.day) days, MAX(p.day) last_day,
+      SUM(p.minutes) recent
+    FROM games g JOIN play_days p ON p.game_id = g.id AND p.excluded = 0 AND p.estimated = 0 AND p.day >= ? AND p.day <= ?
+    WHERE g.status IN ('backlog', 'paused') AND g.hidden = 0
+    GROUP BY g.id HAVING days >= ? AND last_day >= ?`).all(dayKey(now - (PLAYING_DAYS - 1) * DAY), dayKey(now), MOVED_DAYS, dayKey(now - 6 * DAY));
+  for (const r of moved) {
+    if (skipped.has(suggestKey(r.id, 'playing'))) continue;
+    const said = r.status === 'backlog' ? 'In your Backlog' : 'On hold';
+    const lastAt = db.prepare(`SELECT MAX(COALESCE(s.ended_at, s.started_at)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play'`).get(r.id).t || null;
+    items.push({ game_id: r.id, title: r.title, cover_url: r.cover_url, status: 'playing', from: r.status,
+      why: `${said}, but played on ${r.days} days in the last 3 weeks`, last_played_at: lastAt, minutes: Math.round(r.recent) });
   }
   const order = { completed: 0, playing: 1, backlog: 2 };
   items.sort((a, b) => order[a.status] - order[b.status] || (b.last_played_at || 0) - (a.last_played_at || 0) || a.title.localeCompare(b.title));
