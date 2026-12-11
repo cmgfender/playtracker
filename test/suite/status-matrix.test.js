@@ -156,3 +156,48 @@ test('exclude: a copy counted again (or its exclusion undone) ends a wish, as pl
     assert.notEqual((await game(forza)).status, 'wishlist');
   } finally { await h.close(); }
 });
+
+test('session edit: play moved to a later day before you marked it Beaten moves the date with it', async () => {
+  const { h, game } = await lib();
+  try {
+    const gid = (await h.post('/games', { title: 'Tunic' })).body.id;
+    const s = await h.post('/sessions', { game_id: gid, minutes: 60, ended_at: new Date(at(1, 22)).toISOString() });
+    assert.equal(s.status, 200, s.text);
+    assert.equal((await h.patch(`/games/${gid}`, { status: 'beaten' })).body.stamped, 'beaten_on');
+    assert.equal((await game(gid)).beaten, '2026-11-01');
+    // it was the evening after: the session's time corrected
+    const r = await h.patch(`/sessions/${s.body.id}`, { started_at: new Date(at(2, 7)).toISOString(), ended_at: new Date(at(2, 8)).toISOString() });
+    assert.equal(r.status, 200, r.text);
+    assert.equal((await game(gid)).beaten, '2026-11-02');
+    // and Undo of that edit puts both back
+    await h.post(`/changes/${r.body.change.id}/undo`, {});
+    assert.equal((await game(gid)).beaten, '2026-11-01');
+  } finally { await h.close(); }
+});
+
+test('year boundary: beaten at 11:50 PM on New Year’s Eve, marked after midnight, counts in the old year', async () => {
+  const h = await setup({ now: new Date(2026, 11, 31, 23, 55).getTime() });
+  try {
+    const gid = (await h.post('/games', { title: 'Hades II' })).body.id;
+    await h.post('/sessions', { game_id: gid, minutes: 110, ended_at: new Date(2026, 11, 31, 23, 50).toISOString() });
+    clock.set(new Date(2027, 0, 1, 0, 20).getTime());
+    const r = await h.patch(`/games/${gid}`, { status: 'beaten' });
+    assert.equal(r.body.stamped, 'beaten_on');
+    assert.equal((await h.get(`/games/${gid}`)).dates.beaten.on, '2026-12-31');
+    const y26 = await h.get('/stats/year/2026'); const y27 = await h.get('/stats/year/2027');
+    assert.equal(y26.finished, 1);
+    assert.equal(y27.finished ?? 0, 0);
+    assert.deepEqual(await statusDisagreements(h.db, h.get, { years: [2026, 2027] }), []);
+  } finally { await h.close(); }
+});
+
+test('games played: a game beaten once and put back in the backlog, with no hours, still counts as played', async () => {
+  const { h } = await lib();
+  try {
+    const before = (await h.get('/stats/lifetime')).games_played;
+    const gid = (await h.post('/games', { title: 'Okami', status: 'backlog' })).body.id;
+    await h.call('PATCH', `/games/${gid}/dates`, { beaten_on: '2010' });
+    assert.equal((await h.get('/stats/lifetime')).games_played, before + 1);
+    assert.deepEqual(await statusDisagreements(h.db, h.get, { years: [2010] }), []);
+  } finally { await h.close(); }
+});
