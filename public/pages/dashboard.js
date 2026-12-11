@@ -46,7 +46,7 @@ function trackingHealth(accounts) {
   if (late.length) return { level: 'warn', text: `Last sync ${ago(late[0].a.last_sync_at)} (expected ${late[0].every[1]})` };
   const last = Math.max(0, ...on.map((a) => a.last_sync_at || 0));
   const next = Math.min(...pulled.map((a) => a.next_sync_at || Infinity));
-  return { level: 'good', text: ['Up to date', last ? `${pulled.length ? 'synced' : 'last report'} ${ago(last)}` : 'waiting for the first sync', Number.isFinite(next) && `next ${soon(next)}`].filter(Boolean).join(' · ') };
+  return { level: 'good', text: ['Up to date', last ? `${pulled.length ? 'synced' : 'last report'} ${ago(last)}` : 'waiting for the first sync', Number.isFinite(next) && `next\u00a0${soon(next).replace(/ /g, '\u00a0')}`].filter(Boolean).join(' · ') };
 }
 
 // ---------- first run: a checklist of what is really there ----------
@@ -253,7 +253,7 @@ export async function dashboard(view, stale) {
   const jump = d.now_playing.some((g) => g.recent_minutes >= JUMP_MIN) ? d.now_playing.filter((g) => g.recent_minutes >= JUMP_MIN) : d.now_playing;
   const html = {
     kpis: () => `<div class="kpis fade-in">
-      ${kpi('This week', fmtMin(wk.total_minutes), noTracked ? 'Sessions appear after you play' : `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, sparkline(Array.from({ length: 7 }, (_, i) => wk.series[i]?.minutes ?? 0)), 'feature')}
+      ${kpi(wk.range?.from && new Date().getDay() !== new Date(wk.range.from).getDay() ? `Since ${new Date(wk.range.from).toLocaleDateString(undefined, { weekday: 'long' })}` : 'This week', fmtMin(wk.total_minutes), noTracked ? 'Sessions appear after you play' : `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, sparkline(Array.from({ length: 7 }, (_, i) => wk.series[i]?.minutes ?? 0)), 'feature')}
       ${kpi('Today', fmtMin(d.today.total_minutes), d.today.top_games[0] ? esc(d.today.top_games[0].title) : 'Nothing yet')}
       ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), mo.estimated_minutes ? `tracked only · ${fmtMin(mo.avg_per_day_minutes)}/day · +${fmtHours(mo.estimated_minutes)}h est.` : `${fmtMin(mo.avg_per_day_minutes)}/day avg`)}
       ${streak ? kpi('Streak', `${streak}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
