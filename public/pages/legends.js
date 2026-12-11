@@ -37,6 +37,8 @@ function card(c) {
     </div></a>`;
 }
 
+// play on a computer or a phone: beside the generations, in none of them
+const offConsole = (o) => (o ? `<p class="small muted lg-off" id="lg-off-console">Alongside them: <b>${hours(o.minutes)}</b> on ${esc(o.places.slice(0, 3).map((p) => p.name).join(', ').replace(/, ([^,]+)$/, ' and $1'))}${o.share != null ? ` (${o.share < 1 ? o.share : Math.round(o.share)}% of your play)` : ''}${o.from ? `, ${o.from === o.to ? o.from : `${o.from}–${o.to}`}` : ''}. Play on a computer or a phone belongs to no console generation.</p>` : '');
 const section = (id, title, line, body, action = '') => `<section class="lg-sec" id="lg-${id}"><div class="row wrap between lg-h"><div><h2>${title}</h2><p class="small muted">${line}</p></div>${action}</div>${body}</section>`;
 
 export async function legendsPage(view, stale) {
@@ -64,7 +66,7 @@ export async function legendsPage(view, stale) {
     ${c.games ? section('eras', 'Your eras', 'Stretches of your life, and what you played in them', eras + suggested, l.eras.length ? `<button class="btn sm" data-era-add>${icon('plus')}Add an era</button>` : '') : ''}
     ${l.series.length ? section('series', 'Series', 'The franchises you followed, each with its timeline and the games you have not played yet', grid(l.series),
       `<a class="btn sm ghost" href="/legends/series" data-link>${l.series_total > l.series.length ? `All ${l.series_total} series` : 'All series'}${icon('arrowR', 'ic-inline')}</a>`) : ''}
-    ${l.generations.length ? section('generations', 'Console generations', 'What you played on each era\'s consoles, whenever you played it', grid(l.generations)) : ''}
+    ${l.generations.length || l.off_console ? section('generations', 'Console generations', 'What you played on each generation\'s consoles, from when you got one until most of your play moved to the next.', grid(l.generations) + offConsole(l.off_console)) : ''}
     ${l.trends.length ? section('trends', 'Trends', 'The things games were into for a while, and whether you were there', grid(l.trends, 'trends')) : ''}
     ${(l.genres || []).length ? section('genres', 'Genres and worlds', 'The kinds of games you keep choosing, each with its own career', grid(l.genres, 'genres')) : ''}
     ${l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers')) : ''}
