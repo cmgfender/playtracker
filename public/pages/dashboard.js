@@ -5,7 +5,7 @@ import {
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
-import { accountModal } from './accounts.js';
+import { accountModal, signInNote } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet } from './fix.js';
 
 // =====================================================================
@@ -230,11 +230,14 @@ export async function dashboard(view, stale) {
   const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
   const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
   const attention = [
-    health && health.level !== 'good' && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
+    // a sign-in to renew (turned down, or running out within 10 days): its own fix, in its own words
+    ...d.accounts.map((a) => [a, signInNote(a)]).filter(([, n]) => n).map(([, n]) => ['/accounts', 'info', esc(n.title), esc(n.todo), n.level === 'bad' ? 'bad' : '']),
+    health && health.level !== 'good' && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
+      && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
     nDupes && ['/duplicates', 'dupes', nDupes === 1 ? 'A game may be counted twice' : `${nDupes} games may be counted twice`, 'Merge them or leave one out'],
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
-    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread evenly until you say`],
+    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
     // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
     sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 && ['#status-suggest', 'library', `${sugg.total} games could use a status`, suggestLine(sugg.counts)],
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],

@@ -4,6 +4,28 @@ import {
 } from '../app.js';
 import { WD, emptyState, clockWords } from './shared.js';
 
+const DAY_MS = 86_400_000;
+/**
+ * What an account's sign-in needs from you, or null: the platform turned the saved sign-in or key
+ * down (bad), or a sign-in Vestigo renews runs out for good within 10 days or has (PlayStation's,
+ * about two months after the token was pasted). { level: 'bad' | 'warn', text (plain), act }.
+ */
+export function signInNote(a, now = Date.now()) {
+  if (!a?.enabled) return null;
+  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : a.platform === 'steam' ? 'check the Web API key' : 'sign in again';
+  const todo = `${what.charAt(0).toUpperCase()}${what.slice(1)} to keep syncing`;
+  if (a.sign_in?.problem) {
+    const title = `${a.name} turned down the saved ${a.platform === 'steam' ? 'key' : 'sign-in'}`;
+    return { level: 'bad', title, todo, text: `${title}: ${what} to keep syncing`, act: a.platform === 'steam' ? 'Check the key' : 'Sign in again' };
+  }
+  const end = a.sign_in?.expires_at;
+  if (!end || end - now > 10 * DAY_MS) return null;
+  if (end <= now) return { level: 'bad', title: `${a.name}'s sign-in has ended`, todo, text: `${a.name}'s sign-in has ended: ${what} to keep syncing`, act: 'Sign in again' };
+  const days = Math.ceil((end - now) / DAY_MS);
+  const title = `${a.name}'s sign-in ends ${days <= 1 ? 'within a day' : `in ${days} days`}`;
+  return { level: 'warn', title, todo: `${what.charAt(0).toUpperCase()}${what.slice(1)} before ${fmtDate(end)} to keep syncing`, text: `${title} (${fmtDate(end)}): ${what} before then to keep syncing`, act: 'Sign in again' };
+}
+
 /** Escaped text with its web addresses as links (a trailing full stop stays outside the link). */
 const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s)]+?)(?=[.,]?(?:\s|$))/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
 
@@ -161,6 +183,13 @@ export async function accounts(view, stale) {
         <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : esc(clockWords(a.schedule_label))}${a.schedule ? ' <span class="badge">custom</span>' : ''}</div></div>
         ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
       ${a.last_error ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(a.last_error)}</div>` : ''}
+      ${(() => {
+        const n = signInNote(a);
+        if (!n) return '';
+        // a turned-down sign-in: the error above already says what happened, the button is the fix
+        const said = a.sign_in?.problem && a.last_error;
+        return `<div class="small row wrap acct-signin" style="gap:8px;color:var(--${n.level === 'bad' ? 'bad' : 'warn'})">${said ? '<span class="grow"></span>' : `<span class="grow">${esc(n.text)}.</span>`}<button class="btn sm primary" data-edit="${a.id}">${icon('key')}${esc(n.act)}</button></div>`;
+      })()}
       ${a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
       ${a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(a.presence.error)}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>Live presence every ${Math.round(a.presence.interval_sec / 60) || 1} min${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}

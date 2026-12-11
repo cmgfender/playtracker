@@ -248,7 +248,8 @@ test('random gaps (2-14 days, any evenings): sound guesses, and the true days on
       assert.ok(Object.keys(d).every((k) => k >= key(at(MON, 12)) && k <= key(last - 1)), `inside the gap, never after the last play: ${label}`);
       assert.ok(d[key(last - 1)] > 0, `the last-played day has play: ${label}`);
       assert.ok(Object.values(d).every((m) => m <= 600), `no day over 10 h: ${label}`);
-      const q = (await h.get('/which-days')).items;
+      // (all=1: a gap shorter than 3 and a half days is not asked about on Home, but can be answered)
+      const q = (await h.get('/which-days?all=1')).items;
       if (total < 30) { assert.equal(q.length, 0, label); continue; }
       assert.equal(q.length, 1, label);
       const r = await h.post('/which-days', { key: q[0].key, days: truth });

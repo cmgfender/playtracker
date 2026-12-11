@@ -1,5 +1,5 @@
-// "Days in a row" and "days with tracked play" count only days you are known to have played on:
-// minutes spread over days without a sync are a guess until answered, and a sync window across
+// "Days in a row" and "days with tracked play": minutes spread over days without a sync count on
+// the days they were spread over (step G uses what the platform says), and a sync window across
 // midnight is one day, not two. When every day with play is in the streak, the coming milestone is
 // said once. Imported Xbox history (TrueAchievements) never lands in this year's hours.
 import { test } from 'node:test';
@@ -34,7 +34,9 @@ function world() {
 }
 const habits = (d, now) => milestones(d, { now, all: true }).coming.filter((c) => c.kind === 'days' || c.kind === 'streak');
 
-test('days spread over a gap without a sync are not days with play, nor a streak, until answered', () => {
+test('days a gap without a sync was spread over count as days with play and keep the streak', () => {
+  // (they go by what the platform says about those days and long gaps are asked about; leaving them
+  // out broke the streak of everyone who opens the iPhone app every other day)
   const w = world();
   try {
     const t0 = evening();
@@ -44,14 +46,9 @@ test('days spread over a gap without a sync are not days with play, nor a streak
     w.exact(t0);
     w.done();
     const now = t0 + 2 * H;
-    const days = habits(w.d, now).find((c) => c.kind === 'days');
-    assert.equal(days.current, 5, 'four days played, then today');
-    assert.ok(!habits(w.d, now).some((c) => c.kind === 'streak'), 'a 1-day streak is not coming up');
-    assert.equal(computeStats(w.d, { range: 'all', now }).streaks.current, 1);
-    assert.equal(computeStats(w.d, { range: 'all', now }).streaks.longest, 4);
-    // "it's right": the guess is kept and its days count
-    w.d.prepare("UPDATE sessions SET basis = NULL WHERE basis = 'gap'").run();
+    assert.equal(habits(w.d, now).find((c) => c.kind === 'days').current, 10);
     assert.equal(computeStats(w.d, { range: 'all', now }).streaks.current, 10);
+    assert.equal(computeStats(w.d, { range: 'all', now }).streaks.longest, 10);
   } finally { w.a.close(); }
 });
 
