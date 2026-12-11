@@ -317,7 +317,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // a playthrough you typed (Vestigo's own export): a copy of its own again, once
       if (row.kind === 'playthrough') {
         let p;
-        const said = { platform: row.played_on || row.platform, first_played_at: row.history?.start, last_played_at: row.history?.end, coarse: row.history?.coarse === true, minutes: Math.round(reported || 0) };
+        // (a CSV row has the dates as columns)
+        const said = { platform: row.played_on || row.platform, first_played_at: row.history?.start ?? (str(row.history_start) || undefined), last_played_at: row.history?.end ?? (str(row.history_end) || undefined), coarse: row.history?.coarse === true || flag(row.history_coarse), minutes: Math.round(reported || 0) };
         try {
           p = readPlaythrough(db, null, said, { now });
         } catch {
@@ -495,7 +496,9 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 
 // columns added later go at the end, so whatever reads the export by position keeps working
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
-  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'];
+  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
+  // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
+  'copy', 'kind', 'played_on', 'history_coarse'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -544,13 +547,20 @@ export function* exportChunks(db, format = 'json') {
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
     let buf = '';
+    const seenCsv = new Map();
     for (const r of rows.iterate()) {
+      const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
+      const copy = (seenCsv.get(key) || 0) + 1;
+      seenCsv.set(key, copy);
       const rec = { title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
         last_played: iso(r.last_played_at), status: r.status, rating: r.rating, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
       const hx = historyOf(r);
       Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end });
+      if (copy > 1) rec.copy = copy;
+      const pt = playthroughOf(r);
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }

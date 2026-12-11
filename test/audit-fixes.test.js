@@ -81,3 +81,29 @@ describe('ENGINE-4: one console typed several ways is one console', () => {
     } finally { s2.close(); }
   });
 });
+
+describe('ENGINE-3: a CSV export restores every copy', () => {
+  test('a playthrough on the same console, and a second copy, survive CSV export then import', async () => {
+    const a = await start();
+    let csv; let before; let rowsBefore;
+    try {
+      await fetch(`${a.api}/import`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: 'title,platform,playtime_hours,last_played\nHalo 3,xbox360,80,2008-01-02\n' });
+      const g = a.inst.app.db.prepare("SELECT id FROM games WHERE title = 'Halo 3'").get().id;
+      const p = await a.call('POST', `/games/${g}/playthroughs`, { platform: 'Xbox 360', year: 2008, minutes: 900, separate: true });
+      assert.ok(p.status < 300, JSON.stringify(p.body));
+      before = (await a.call('GET', '/stats/lifetime')).body.total_minutes;
+      rowsBefore = a.inst.app.db.prepare('SELECT platform, playtime_min FROM entries ORDER BY platform, playtime_min').all().map((x) => `${x.platform}:${x.playtime_min}`);
+      csv = await (await fetch(`${a.api}/export?format=csv`)).text();
+    } finally { a.stop(); }
+    assert.equal(before, 5700);
+    const b = await start();
+    try {
+      const r = await fetch(`${b.api}/import`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
+      assert.equal(r.status, 200);
+      assert.equal((await b.call('GET', '/stats/lifetime')).body.total_minutes, before);
+      assert.deepEqual(b.inst.app.db.prepare('SELECT platform, playtime_min FROM entries ORDER BY platform, playtime_min').all().map((x) => `${x.platform}:${x.playtime_min}`), rowsBefore);
+      const pt = b.inst.app.db.prepare("SELECT ext_id FROM entries WHERE ext_id LIKE 'playthrough:%'").get();
+      assert.ok(pt, 'the playthrough comes back as a playthrough');
+    } finally { b.stop(); }
+  });
+});
