@@ -356,7 +356,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
-- `src/api/routes.js` holds every `/api/v1` route; `src/db.js` the schema and its migrations.
+- `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/db.js` holds the schema and its migrations.
 - `src/providers/*` contains the Steam, Xbox, PSN and Nintendo clients.
 - `public/` holds the vanilla-JS single-page app.
 
