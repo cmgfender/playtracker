@@ -1723,7 +1723,7 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 }
 /* the accessibility text sizes (html.big-type: a root font of 24px or more, set by app.js): words longer
    than the column break instead of pushing the page sideways, and rows of headings and buttons wrap */
-html.big-type :is(#view, .modal) { overflow-wrap: anywhere; hyphens: auto; }
+html.big-type :is(#view, .modal) { overflow-wrap: break-word; hyphens: manual; -webkit-hyphens: manual; }
 html.big-type :is(.page-h .row, .shelf-h, .ach-row, .card-h) { flex-wrap: wrap; }
 html.big-type .ach-meta { flex: 1 1 auto; align-items: flex-start; }
 html.big-type select.input, html.big-type .setting > select { min-width: 0; max-width: 100%; }
@@ -2121,9 +2121,14 @@ html.in-app .set-back { display: none; }
 /* ---------- the iOS app: sheets, search, section tabs, bars (Dec 10 simulator pass) ---------- */
 @media (max-width: 600px) {
   /* a sheet sits on the keyboard, not under it (--kb: the keyboard's height, from visualViewport) */
-  html.in-app .overlay { padding-bottom: var(--kb, 0px); transition: padding-bottom .25s cubic-bezier(.2,.9,.3,1); }
+  html.in-app .overlay { inset: auto 0 auto 0; top: var(--vvt, 0px); height: var(--vvh, 100%); }
   html.in-app .modal { max-height: calc(var(--vvh, 100dvh) - env(safe-area-inset-top, 0px) - 8px); }
   html.in-app .overlay.kb-up .modal .mf { padding-bottom: 12px; }
+  /* with the keyboard up, only the footer stays pinned: the field scrolls clear of it */
+  html.in-app .overlay.kb-up .modal .mh { position: static; }
+  html.in-app .modal :is(input, textarea, select) { scroll-margin: 16px 0 96px; }
+  /* a side safe area (landscape, a Duo's camera strip) keeps a sheet's edges clear */
+  html.in-app .modal :is(.mh, .mb, .mf) { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
   /* its buttons as an iOS sheet has them: the action full width, Cancel a plain word beside it */
   html.in-app .modal .mf { justify-content: stretch; align-items: center; gap: 8px; border-top: 0; }
   html.in-app .modal .mf .btn { min-height: 50px; border-radius: 14px; font-size: 1.0625rem; }
@@ -2144,7 +2149,7 @@ html.in-app .set-back { display: none; }
   html.in-app .subnav .chip.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .12), 0 0 0 .5px rgb(0 0 0 / .04); }
   :root.in-app:not([data-theme="light"]) .subnav .chip.on { background: color-mix(in srgb, var(--text) 22%, var(--panel)); }
   /* a sticky filter row is a full-width bar, frosted, with a hairline: not a panel floating over the cards */
-  html.in-app .toolbar:not(.tall) { margin-inline: calc(-1 * max(14px, env(safe-area-inset-left))); padding-inline: max(14px, env(safe-area-inset-left)); border-bottom: .5px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--bg) 86%, transparent); }
+  html.in-app .toolbar:not(.tall) { margin-inline: calc(-1 * max(14px, env(safe-area-inset-left))); padding-inline: max(14px, env(safe-area-inset-left)); border-bottom: .5px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--bg) 95%, transparent); }
   /* no coloured glows under buttons and cards: iOS buttons are flat */
   html.in-app .btn.primary, html.in-app .more-feature { box-shadow: none; }
 }
@@ -2154,6 +2159,12 @@ html.in-app .more-feature .mi { background: var(--accent); color: var(--on-accen
 html.in-app .more-feature .sub { color: var(--muted); }
 html.in-app .more-feature .chev { color: var(--dim); }
 @media (max-width: 600px) {
-  html.in-app .ov-palette { padding-bottom: 0; place-items: start stretch; }
-  html.in-app .modal.palette { height: calc(100dvh - var(--kb, 0px)); }
+  html.in-app .ov-palette { place-items: stretch; }
+  html.in-app .modal.palette { height: 100%; }
+  html.in-app .modal.palette .mb { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  html.in-app .modal.palette #pal-q { height: auto; min-height: 40px; padding-block: 6px; }
 }
+/* iOS has no hover: a button tapped (then focused again when a sheet closes) doesn't stay grey */
+html.in-app .btn.ghost:is(:hover, :focus):not(:active):not(:focus-visible) { background: transparent; }
+/* at the accessibility sizes Back is the chevron alone, as UIKit drops a long back title */
+html.in-app.big-type .top-back .bl { display: none; }

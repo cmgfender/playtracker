@@ -1310,12 +1310,14 @@ if (window.vestigoApp && window.visualViewport) {
     const root = document.documentElement.style;
     root.setProperty('--kb', `${kb > 80 ? kb : 0}px`);
     root.setProperty('--vvh', `${Math.round(vv.height)}px`);
+    root.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
     document.querySelectorAll('.overlay').forEach((o) => o.classList.toggle('kb-up', kb > 80));
     // the field being typed in stays in view above the keyboard
     const f = document.activeElement;
-    if (kb > 80 && f?.closest?.('.modal') && f.matches('input, textarea, select, [contenteditable]')) f.scrollIntoView({ block: 'nearest' });
+    if (kb > 80 && f?.closest?.('.modal') && f.matches('input, textarea, select, [contenteditable]')) requestAnimationFrame(() => f.scrollIntoView({ block: 'nearest' }));
   };
   vv.addEventListener('resize', fit);
+  fit();
   vv.addEventListener('scroll', fit);
   let startY = null;
   document.addEventListener('touchstart', (e) => { startY = e.target.closest?.('.modal') ? e.touches[0].clientY : null; }, { passive: true });

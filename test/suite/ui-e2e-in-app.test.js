@@ -197,6 +197,31 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await close(); }
   });
 
+  test('the + is not left grey after its sheet closes', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.tap('.topbar .top-add');
+      await page.waitForSelector('.overlay .modal .mf [data-close]');
+      await page.tap('.overlay .modal .mf [data-close]');
+      await waitUntil(() => page.evaluate(() => !document.querySelector('.overlay')), { message: 'sheet gone' });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.topbar .top-add')).backgroundColor), 'rgba(0, 0, 0, 0)');
+    } finally { await close(); }
+  });
+
+  test('accessibility text sizes: words are not hyphenated, Back is the chevron alone', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.addStyleTag({ content: 'html.in-app{font-size:28px !important}' });
+      await page.evaluate(() => dispatchEvent(new Event('resize')));
+      await waitUntil(() => page.evaluate(() => document.documentElement.classList.contains('big-type')), { message: 'big-type' });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#view')).hyphens), 'manual');
+      await page.locator('#view a[href^="/game/"]').first().tap();
+      await waitUntil(async () => (await bar(page)).back, { message: 'Back shown' });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.top-back .bl')).display), 'none');
+      assert.equal(await page.getAttribute('.top-back', 'aria-label'), 'Back to Library');
+    } finally { await close(); }
+  });
+
   test('outside the app nothing changes: the logo stays and links keep their underline', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
     try {
