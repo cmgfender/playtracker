@@ -2,7 +2,7 @@
 // the first day of the next week and shown on Home. Tracked play only (no estimated history).
 
 import { computeStats, dayKey, parseDay, resolveRange, memo, firstPlayedIn } from './stats.js';
-import { fmtMinutes } from '../util.js';
+import { fmtMinutes, background } from '../util.js';
 
 const DAY = 86_400_000;
 const LATE_DAYS = 3; // a summary missed for longer (the server was off) is skipped, not sent late
@@ -147,7 +147,7 @@ export class WeeklySummary {
   }
 
   start() {
-    this.timer = setInterval(() => this.tick().catch(() => {}), 60_000);
+    this.timer = setInterval(() => background(this.tick(), this.log, 'Weekly summary'), 60_000);
     this.timer.unref?.();
   }
 

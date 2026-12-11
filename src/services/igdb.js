@@ -1,3 +1,4 @@
+import { background } from '../util.js';
 // Optional game metadata from IGDB (igdb.com, run by Twitch): genres, themes, modes,
 // perspectives, franchises, developers, publishers, release dates, ratings and typical times
 // to beat. Nothing here runs until a Twitch client id and secret are set (Settings, or
@@ -470,7 +471,7 @@ export class Igdb {
         if (!c || !c.looked) return;
       }
     };
-    this.kick = () => { if (!this.state.running) go().catch(() => {}); };
+    this.kick = () => { if (!this.state.running) background(go(), this.log, 'IGDB matching'); };
     this.first = setTimeout(this.kick, 90_000);
     this.first.unref?.();
     this.timer = setInterval(this.kick, 3600_000);

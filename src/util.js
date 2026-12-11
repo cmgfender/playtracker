@@ -67,3 +67,15 @@ export function toTime(v, { span = 'mid' } = {}) {
   const t = Date.parse(s);
   return Number.isFinite(t) ? t : null;
 }
+
+/**
+ * Let a promise run on its own, its failure logged instead of lost. An error marked `logged`
+ * (the sync logs its own failures, with the account) is not logged a second time.
+ */
+export function background(promise, log, what) {
+  promise?.catch?.((err) => {
+    if (err?.logged) return;
+    log?.warn?.(`${what} failed: ${err?.message || err}`, err instanceof Error ? err : undefined);
+  });
+  return promise;
+}

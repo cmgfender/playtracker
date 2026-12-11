@@ -29,7 +29,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
         onResult?.({ url, host, status: res.status, ms: Date.now() - t0, ok: res.status < 400, rateLimited, rate });
         return res;
       }
-      const text = await res.text();
+      const text = await readText(res, host);
       // some APIs (OpenXBL) put the quota reset in the 429 body instead of a header
       const header = retryAfterSeconds(res.headers.get('retry-after'));
       if (rateLimited && !rate.resetAt) rate.resetAt = bodyResetAt(text) || (header ? Date.now() + header * 1000 : null);
@@ -67,6 +67,29 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
     }
   }
   throw lastErr;
+}
+
+// no platform answer comes near this: a response past it is a fault (or a proxy's endless page),
+// and reading it whole could take the server's memory with it
+export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+
+/** The body as text, refused past MAX_RESPONSE_BYTES (streamed where the fetch can stream). */
+async function readText(res, host, max = MAX_RESPONSE_BYTES) {
+  const tooBig = () => new ProviderError(`${host} sent more than ${Math.round(max / 1048576)} MB: not read`, { status: res.status });
+  if (Number(res.headers?.get?.('content-length')) > max) { try { await res.body?.cancel?.(); } catch { /* already gone */ } throw tooBig(); }
+  const reader = res.body?.getReader?.();
+  if (!reader) return res.text(); // (a fetch without streams, as on iPhone: its own limits apply)
+  const dec = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) { try { await reader.cancel(); } catch { /* already gone */ } throw tooBig(); }
+    text += dec.decode(value, { stream: true });
+  }
+  return text + dec.decode();
 }
 
 const PLATFORM_HOSTS = [[/playstation|sony|psn/i, 'PlayStation Network'], [/xbl\.io|xboxlive|xbox/i, 'Xbox'], [/steam/i, 'Steam']];

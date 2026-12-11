@@ -1,3 +1,4 @@
+import { background } from '../util.js';
 import { tx } from '../db.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
@@ -1196,7 +1197,7 @@ export class SyncService {
         unmemoized(db, db.prepare("UPDATE accounts SET last_status = 'warning', last_error = ? WHERE id = ?").run(note, account.id));
         this.refreshNext(account.id);
         this.log.warn(`${label}: ${note}`, { account_id: account.id, trigger });
-        throw Object.assign(err, { syncId, status: 429 });
+        throw Object.assign(err, { syncId, status: 429, logged: true });
       }
       const status = err?.auth ? 'auth' : 'error';
       unmemoized(db, db.prepare("UPDATE syncs SET finished_at = ?, status = 'error', error = ?, duration_ms = ?, details = ? WHERE id = ?")
@@ -1206,7 +1207,7 @@ export class SyncService {
       // the same failure as last time is no news: one message when it starts, not one per retry
       const prev = db.prepare("SELECT status, error FROM syncs WHERE account_id = ? AND id < ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(account.id, syncId, INTERRUPTED);
       if (!(prev?.status === 'error' && prev.error === msg)) this.notify(account, null, msg);
-      throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: 502 });
+      throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: 502, logged: true });
     }
   }
 
@@ -1462,7 +1463,7 @@ export class SyncService {
       }
     });
     if (updated) this.log.info(`Found cover art for ${updated} ${account.platform} titles`);
-    if (todo.length > checked.length && checked.length && !this.stopping) setTimeout(() => this.resolveCovers(accountId).catch(() => {}), 60_000).unref?.();
+    if (todo.length > checked.length && checked.length && !this.stopping) setTimeout(() => background(this.resolveCovers(accountId), this.log, 'Cover lookup'), 60_000).unref?.();
     return { updated, remaining: todo.length - checked.length };
   }
 
@@ -1777,7 +1778,7 @@ export class SyncService {
           if (!(streak.failures && now - streak.last < retryDelay(streak.failures))) {
             const soon = this.soonFor(a, now);
             const trigger = soon != null && soon <= now ? 'session-end' : a.state?.deferred_titles?.length ? 'backfill' : 'schedule';
-            this.sync(a.id, trigger).catch(() => {});
+            background(this.sync(a.id, trigger), this.log, `Sync of ${a.platform}/${a.name}`);
           }
         }
         if (!this.presencePaused && provider?.presence && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {

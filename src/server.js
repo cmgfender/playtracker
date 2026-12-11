@@ -440,19 +440,27 @@ export function prepareDataDir(dir, log) {
   const uid = Number(process.env.PUID);
   const gid = Number(process.env.PGID);
   if (isRoot && Number.isInteger(uid) && Number.isInteger(gid) && process.env.PUID !== '0') {
+    // lstat, never following a link: a link in the data folder must not hand its target (or, with a
+    // loop, recurse forever); the link itself is re-owned, what it points at is not
     const chownTree = (p) => {
-      try { fs.chownSync(p, uid, gid); } catch { /* best effort (e.g. NFS) */ }
       let st;
-      try { st = fs.statSync(p); } catch { return; }
+      try { st = fs.lstatSync(p); } catch { return; }
+      try { fs.lchownSync(p, uid, gid); } catch { /* best effort (e.g. NFS) */ }
       if (st.isDirectory()) for (const f of fs.readdirSync(p)) chownTree(path.join(p, f));
     };
-    chownTree(dir);
+    // (the data folder itself may be a link to where the data lives: that one is followed)
+    let root = dir;
+    try { root = fs.realpathSync(dir); } catch { /* kept as given */ }
+    chownTree(root);
     try {
+      // root's supplementary groups (root, disk, wheel, ...) go too: setgid/setuid leave them
+      process.setgroups?.([gid]);
       process.setgid(gid);
       process.setuid(uid);
       log.info(`Running as uid ${uid} / gid ${gid}`);
     } catch (err) {
-      log.warn(`Could not switch to PUID ${uid} / PGID ${gid} (${err.message}); continuing as root`);
+      // (a container started with its capabilities dropped cannot switch, and ran like this before)
+      log.warn(`Could not switch to PUID ${uid} / PGID ${gid} (${err.message}); continuing as root. Set PUID=0 to run as root on purpose.`);
     }
   }
   try { fs.accessSync(dir, fs.constants.W_OK); } catch {
