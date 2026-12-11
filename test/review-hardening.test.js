@@ -135,3 +135,36 @@ test('the data folder walk re-owns links, never what they point at, and survives
   assert.equal(fs.statSync(outside).uid, 0);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+test('without a password, backups are kept but only downloadable from this machine', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-bk-'));
+  const inst = createApp({ dbFile: path.join(dir, 'vestigo.db'), log: QUIET, scheduler: false, password: '' });
+  await new Promise((r) => inst.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${inst.server.address().port}/api/v1`;
+  try {
+    const made = await (await fetch(`${base}/backups`, { method: 'POST' })).json();
+    assert.ok(made.name);
+    // from this machine: as before
+    assert.equal((await (await fetch(`${base}/backups`)).json()).can_download, true);
+    assert.equal((await fetch(`${base}/backups/${made.name}`)).status, 200);
+    // from elsewhere on the network (the handler as another address would reach it)
+    const away = async (p) => {
+      const { Readable } = await import('node:stream');
+      const req = Object.assign(Readable.from([]), { method: 'GET', url: `/api/v1${p}`, headers: { host: '192.168.1.20:7720' }, socket: { remoteAddress: '192.168.1.50' } });
+      let status = 0; let body = '';
+      const res = { headersSent: false, setHeader() {}, getHeader() {}, writeHead(s) { status = s; this.headersSent = true; }, write(b) { body += b; }, end(b) { if (b) body += b; }, on() {}, once() {}, emit() {} };
+      await inst.handler(req, res);
+      return { status, body };
+    };
+    const st = await away('/backups');
+    assert.equal(st.status, 200);
+    assert.equal(JSON.parse(st.body.toString()).can_download, false);
+    const dl = await away(`/backups/${made.name}`);
+    assert.equal(dl.status, 403);
+    assert.match(dl.body.toString(), /Set a password/);
+  } finally {
+    inst.server.closeAllConnections?.();
+    inst.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

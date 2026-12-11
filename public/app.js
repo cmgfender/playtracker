@@ -151,20 +151,43 @@ export function sized(url, w = 360) {
 /** `src` (and where it was scaled, the address as it was: the image falls back to it if the scaled one fails). */
 export const imgSrc = (url, w = 360) => { const s = sized(url, w); return `src="${esc(s)}"${s !== url ? ` data-full="${esc(url)}"` : ''}`; };
 // a scaled image its host refuses: once more as it was, before whatever the image does when it fails
+// What an image does when it loads or fails, named in data attributes rather than inline onload /
+// onerror handlers, so the page can run under a Content-Security-Policy that refuses inline script:
+// data-fade (add .ok once loaded), data-fail = remove | hide | vg (vgImgFail) | ini (its monogram).
+const IMG_FAIL = {
+  remove: (img) => img.remove(),
+  hide: (img) => { img.style.visibility = 'hidden'; },
+  vg: (img) => window.vgImgFail(img),
+  ini: (img) => img.replaceWith(Object.assign(document.createElement('span'), { className: 'tc-ini', textContent: img.dataset.ini })),
+};
 document.addEventListener('error', (e) => {
   const t = e.target;
-  if (t?.tagName !== 'IMG' || !t.dataset.full) return;
-  const full = t.dataset.full;
-  delete t.dataset.full;
-  e.stopPropagation();
-  t.src = full;
+  if (t?.tagName !== 'IMG') return;
+  // a scaled image its host refuses: once more as it was, before whatever the image does when it fails
+  if (t.dataset.full) {
+    const full = t.dataset.full;
+    delete t.dataset.full;
+    t.src = full;
+    return;
+  }
+  IMG_FAIL[t.dataset.fail]?.(t);
+}, true);
+document.addEventListener('load', (e) => {
+  if (e.target?.tagName === 'IMG' && 'fade' in e.target.dataset) e.target.classList.add('ok');
+}, true);
+// buttons and links that used inline onclick: data-reload, data-back (history back when there is one)
+document.addEventListener('click', (e) => {
+  const el = e.target.closest?.('[data-reload],[data-back]');
+  if (!el) return;
+  if ('reload' in el.dataset) { location.reload(); return; }
+  if (history.length > 1) { e.preventDefault(); e.stopPropagation(); history.back(); }
 }, true);
 
 /** Cover art, or a tinted placeholder (colours from app.css, per theme) with the title and a monogram. */
 export function cover(g, cls = '', style = '') {
   const title = g.title || '';
   const full = title.length > 28 ? title.split(/\s+/).slice(0, 4).join(' ') : title;
-  const img = g.cover_url ? `<img loading="lazy" decoding="async" ${imgSrc(g.cover_url)} alt="" onload="this.classList.add('ok')" onerror="this.remove()">` : '';
+  const img = g.cover_url ? `<img loading="lazy" decoding="async" ${imgSrc(g.cover_url)} alt="" data-fade data-fail="remove">` : '';
   return `<div class="cover ${cls}" style="--ph-h:${coverHue(title)};${style}"><div class="ph"><span class="full">${esc(full)}</span><span class="ini">${esc(monogram(title))}</span></div>${img}</div>`;
 }
 
@@ -172,7 +195,7 @@ export function cover(g, cls = '', style = '') {
  * A cover that would not load, swapped for its tinted monogram instead of a blank box: in a
  * .fr-covers strip the strip closes up, and once none is left it becomes the placeholder
  * (data-mono, data-h on the strip); a lone image takes data-mono, data-h and data-ph (its
- * placeholder's class) from itself. Called from onerror="vgImgFail(this)".
+ * placeholder's class) from itself. Called from data-fail="vg".
  */
 window.vgImgFail = (img) => {
   const box = img.closest('.fr-covers');
@@ -967,7 +990,7 @@ export async function route({ focus = false } = {}) {
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
       view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
-        : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Reload</button></div>`;
+        : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
     }
     clearTimeout(timer);
     if (stale()) return;

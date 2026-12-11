@@ -302,7 +302,7 @@ export function rarityText(x) {
 /** An achievement's icon over a trophy (PlayStation grades tinted); a locked one shows a lock. */
 export function achIcon(x, { size = 36, locked = false } = {}) {
   const src = locked ? x.icon_locked_url || x.icon_url : x.icon_url;
-  return `<span class="ach-ic${x.grade ? ` g-${x.grade}` : ''}${locked ? ' locked' : ''}" style="width:${size}px;height:${size}px" aria-hidden="true">${icon(locked ? 'lock' : 'trophy')}${src ? `<img ${imgSrc(src, 128)} alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span>`;
+  return `<span class="ach-ic${x.grade ? ` g-${x.grade}` : ''}${locked ? ' locked' : ''}" style="width:${size}px;height:${size}px" aria-hidden="true">${icon(locked ? 'lock' : 'trophy')}${src ? `<img ${imgSrc(src, 128)} alt="" loading="lazy" decoding="async" data-fail="remove">` : ''}</span>`;
 }
 /** "3 achievements · 1 rare (4.2%)" with up to three tiny icons, under a session row that has unlocks. */
 function sessionAchLine(s) {

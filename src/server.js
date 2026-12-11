@@ -97,6 +97,30 @@ const gzip = promisify(zlib.gzip);
  * browser asks for it, on the thread pool (brotli at quality 9 takes about a quarter of a second
  * for the whole app, which would otherwise hold up every request after a restart).
  */
+/**
+ * The page's Content-Security-Policy: scripts only from this server (and the page's own inline boot
+ * script, by its hash), so markup that slipped into a game title or a note can never run as script.
+ * Images may come from any platform's CDN; inline style attributes stay allowed (layout uses them).
+ */
+export function pageCsp(html) {
+  const hashes = [...String(html).matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
+    .map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
+  return [
+    "default-src 'self'",
+    `script-src 'self' ${hashes.join(' ')}`.trim(),
+    "style-src 'self' 'unsafe-inline'",
+    'img-src * data: blob:',
+    "connect-src 'self'",
+    "font-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+  ].join('; ');
+}
+
 function staticServer(dir, { dev }) {
   const cache = new Map();
   const load = (file) => {
@@ -108,6 +132,7 @@ function staticServer(dir, { dev }) {
       raw, type: MIME[ext] || 'application/octet-stream',
       compressible: /text|json|svg|javascript|manifest/.test(MIME[ext] || ''),
       etag: `"${raw.length.toString(36)}-${Buffer.from(String(fs.statSync(file).mtimeMs)).toString('base64url').slice(-8)}"`,
+      csp: ext === '.html' ? pageCsp(raw.toString('utf8')) : null,
     };
     cache.set(file, entry);
     return entry;
@@ -125,6 +150,7 @@ function staticServer(dir, { dev }) {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
       // app code revalidates (ETag) so a container update reaches browsers immediately
       'Cache-Control': /\.(html|js|css|webmanifest)$/.test(rel) ? 'no-cache' : 'public, max-age=3600',
+      ...(f.csp ? { 'Content-Security-Policy': f.csp } : {}),
     };
     if (etagMatches(req.headers['if-none-match'], f.etag)) { res.writeHead(304, headers); res.end(); return true; }
     const ae = req.headers['accept-encoding'];

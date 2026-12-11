@@ -263,6 +263,7 @@ export function registerRoutes(r, app) {
   }), { summary: 'Auth status', public: true });
   // failed logins per client address: after 5 within 15 minutes, wait (grows up to 15 minutes)
   const failures = new Map();
+  const isLoopback = (a) => a == null || a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
   // behind a reverse proxy (VESTIGO_TRUST_PROXY=true) every request comes from the proxy: wrong
   // passwords are counted per address the proxy saw, the last one it added to X-Forwarded-For (the
   // ones before it are whatever the client claimed). Off by default: without a proxy in front, the
@@ -1749,9 +1750,10 @@ export function registerRoutes(r, app) {
     if (!fs.existsSync(file)) throw new HttpError(404, 'No such backup');
     return file;
   };
-  r.get('/api/v1/backups', () => backups().status(), {
+  const canDownload = (c) => runtime !== 'server' || auth.enabled() || isLoopback(c.req.socket?.remoteAddress);
+  r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
-    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade, at, bytes }] }',
+    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade, at, bytes }] }',
   });
   r.post('/api/v1/backups', () => {
     const b = backups();
@@ -1760,6 +1762,11 @@ export function registerRoutes(r, app) {
     return b.runAsync({ reason: 'manual' });
   }, { summary: 'Make a backup now (kept with the scheduled ones)', returns: '{ name, bytes, removed: [names] }' });
   r.get('/api/v1/backups/:name', (c) => {
+    // a backup is the whole library, the platform keys in it too: with no password, anyone on the
+    // network could take them. Downloads then need a password, or a request from this machine.
+    if (!canDownload(c)) {
+      throw new HttpError(403, 'Set a password to download backups: a backup holds your account keys, and without a password anyone on your network could take them. The backups themselves are still made and kept.');
+    }
     const file = backupFile(c.params.name);
     c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': fs.statSync(file).size });
     fs.createReadStream(file).on('error', () => c.res.destroy()).pipe(c.res);
