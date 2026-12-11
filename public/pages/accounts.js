@@ -4,6 +4,28 @@ import {
 } from '../app.js';
 import { WD, emptyState, clockWords } from './shared.js';
 
+const DAY_MS = 86_400_000;
+/**
+ * What an account's sign-in needs from you, or null: the platform turned the saved sign-in or key
+ * down (bad), or a sign-in Vestigo renews runs out for good within 10 days or has (PlayStation's,
+ * about two months after the token was pasted). { level: 'bad' | 'warn', text (plain), act }.
+ */
+export function signInNote(a, now = Date.now()) {
+  if (!a?.enabled) return null;
+  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : a.platform === 'steam' ? 'check the Web API key' : 'sign in again';
+  const todo = `${what.charAt(0).toUpperCase()}${what.slice(1)} to keep syncing`;
+  if (a.sign_in?.problem) {
+    const title = `${a.name} turned down the saved ${a.platform === 'steam' ? 'key' : 'sign-in'}`;
+    return { level: 'bad', title, todo, text: `${title}: ${what} to keep syncing`, act: a.platform === 'steam' ? 'Check the key' : 'Sign in again' };
+  }
+  const end = a.sign_in?.expires_at;
+  if (!end || end - now > 10 * DAY_MS) return null;
+  if (end <= now) return { level: 'bad', title: `${a.name}'s sign-in has ended`, todo, text: `${a.name}'s sign-in has ended: ${what} to keep syncing`, act: 'Sign in again' };
+  const days = Math.ceil((end - now) / DAY_MS);
+  const title = `${a.name}'s sign-in ends ${days <= 1 ? 'within a day' : `in ${days} days`}`;
+  return { level: 'warn', title, todo: `${what.charAt(0).toUpperCase()}${what.slice(1)} before ${fmtDate(end)} to keep syncing`, text: `${title} (${fmtDate(end)}): ${what} before then to keep syncing`, act: 'Sign in again' };
+}
+
 /** Escaped text with its web addresses as links (a trailing full stop stays outside the link). */
 const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s)]+?)(?=[.,]?(?:\s|$))/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
 
@@ -62,8 +84,8 @@ export async function accountModal(platforms, existing = null) {
             : `<input class="input" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${esc(a.config[f.key] ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? 'Checks what you are playing while Vestigo is open, so those sessions get exact start and end times.' : f.help)}</div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
-        <div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
-        <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}
+        ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
+        <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}`}
         <div id="acc-test-r" class="small"></div>
         ${existing || info.push ? '' : `<div class="acc-next small"><b>What happens next</b><ol>
           <li>Vestigo checks the details, then brings in your library and every hour you’ve played. That takes a minute or two.</li>
@@ -88,8 +110,10 @@ export async function accountModal(platforms, existing = null) {
           const f = el.querySelector('#acc-f');
           const config = {};
           for (const fl of info.fields) config[fl.key] = f[`cfg_${fl.key}`].value.trim();
-          const own = el.querySelector('#acc-own')?.checked;
-          return { platform: p, name: f.name.value.trim() || info.label, config, schedule: own ? readSchedule(el, 'a_') : null };
+          const ownBox = el.querySelector('#acc-own');
+          // (on the iPhone there is no per-account schedule to show: one set on a server is kept)
+          const schedule = !ownBox ? (a.schedule ?? null) : ownBox.checked ? readSchedule(el, 'a_') : null;
+          return { platform: p, name: f.name.value.trim() || info.label, config, schedule };
         };
         el.querySelector('#acc-test')?.addEventListener('click', async (ev) => {
           const b = ev.currentTarget; b.disabled = true; b.textContent = 'Testing…';
@@ -130,7 +154,7 @@ export async function accountModal(platforms, existing = null) {
     title: 'Connect an account',
     body: `<p class="small muted" style="margin:0 0 12px">Vestigo reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like.</p>
       <div class="plat-pick">${platforms.filter((p) => !p.push).map((p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${esc(p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`).join('')}</div>
-      ${platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games by hand and log sessions.</p>`).join('')}`,
+      ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? Add games by hand and log your sessions, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games by hand and log sessions.</p>`).join('')}`,
     onMount(el, close) { el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { close(); pick(b.dataset.p); })); },
   });
 }
@@ -138,6 +162,8 @@ export async function accountModal(platforms, existing = null) {
 /** The schedule as a sentence: "Checks every account daily at 4:00 AM", "Checks only when you ask". */
 export function scheduleWords(label) {
   if (!label) return '';
+  // on the iPhone a schedule is a wish: iOS decides when the app may check in the background
+  if (state.runtime === 'ios') return /^Manual/.test(clockWords(label)) ? 'Checks your accounts only when you ask' : 'Checks while the app is open, and in the background when iOS allows';
   label = clockWords(label);
   if (/^Manual/.test(label)) return 'Checks your accounts only when you ask';
   return `Checks every account ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
@@ -157,6 +183,13 @@ export async function accounts(view, stale) {
         <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : esc(clockWords(a.schedule_label))}${a.schedule ? ' <span class="badge">custom</span>' : ''}</div></div>
         ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
       ${a.last_error ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(a.last_error)}</div>` : ''}
+      ${(() => {
+        const n = signInNote(a);
+        if (!n) return '';
+        // a turned-down sign-in: the error above already says what happened, the button is the fix
+        const said = a.sign_in?.problem && a.last_error;
+        return `<div class="small row wrap acct-signin" style="gap:8px;color:var(--${n.level === 'bad' ? 'bad' : 'warn'})">${said ? '<span class="grow"></span>' : `<span class="grow">${esc(n.text)}.</span>`}<button class="btn sm primary" data-edit="${a.id}">${icon('key')}${esc(n.act)}</button></div>`;
+      })()}
       ${a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
       ${a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(a.presence.error)}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>Live presence every ${Math.round(a.presence.interval_sec / 60) || 1} min${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
@@ -171,7 +204,7 @@ export async function accounts(view, stale) {
     <details class="card" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted">— and how Vestigo uses it</span></summary>
       <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
     </details>
-    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Sync history</h2></div>
+    <div class="card${syncs.length ? '' : ' hide'}" style="margin-top:16px"><div class="card-h"><h2>Sync history</h2></div>
       <div class="scroll-x"><table class="tbl sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
       ${syncs.map((s) => `<tr${quiet(s) ? ' class="sh-q"' : ''}><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>
         <td class="nowrap">${platDot(s.platform || 'custom')} ${esc(s.account_name || '—')}</td>

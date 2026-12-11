@@ -1,7 +1,11 @@
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 
+/** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
+export const CONTACT = { help: 'help@philappdelphia.com', info: 'info@philappdelphia.com' };
+
 // ---------- tiny helpers ----------
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -259,6 +263,7 @@ const P = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   // Customize: sliders (the gear is Settings)
   sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
@@ -612,13 +617,13 @@ const NAV = [
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
   { path: '/system', label: 'System', icon: 'system', group: 'Advanced', badge: 'errors' },
-  { path: '/api', label: 'API', icon: 'code', group: 'Advanced' },
+  { path: '/api', label: 'API', icon: 'code', group: 'Advanced', server: true }, // (no API to call on the iPhone's own engine)
 ];
 export const NAV_GROUPS = ['Track', 'Tidy up', 'Setup', 'Advanced'];
 /** The palette's modifier key as the keyboard shows it. */
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl ';
 /** The navigation entries with their current links (the More page lists them too). */
-export const navItems = () => NAV.map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
+export const navItems = () => NAV.filter((n) => !(n.server && state.runtime === 'ios')).map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
 
 /** Go to `path`; focus moves to the new page's heading (`focus: false` leaves it, e.g. a redirect on launch). */
 export function navigate(path, { replace = false, focus = true, root = false } = {}) {
@@ -1380,8 +1385,8 @@ if (window.vestigoApp) {
 const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => id !== 'ios-app' || window.vestigoApp);
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
-  '/': 'home dashboard brief week', '/library': 'games collection owned', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in',
+  '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
   '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
@@ -1674,6 +1679,9 @@ async function boot({ focus = false } = {}) {
   let started = false;
   try { started = !!sessionStorage.getItem('pt-started'); sessionStorage.setItem('pt-started', '1'); } catch { /* ignore */ }
   if (start && current() === '/' && !started) history.replaceState({}, '', start);
+  // before the first import there is nothing to tidy: the sidebar and More leave that group out
+  // (Today keeps this up to date after a sync; here it is right on whatever page opens first)
+  api('/games?limit=1&hidden=all').then((r) => document.documentElement.classList.toggle('no-data', !r.total)).catch(() => {});
   await route({ focus });
   watchSync({ refresh: true });
   refreshDupeBadge();

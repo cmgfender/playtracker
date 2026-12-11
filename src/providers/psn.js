@@ -68,10 +68,30 @@ async function getToken(account, ctx) {
   if (s.refresh_token && s.refresh_expires_at > now) {
     try {
       return keep(await tokenRequest(ctx, { refresh_token: s.refresh_token, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE }));
-    } catch (err) { ctx.warn?.(`PSN token refresh failed, falling back to NPSSO: ${err.message}`); }
+    } catch (err) {
+      // only a refused refresh (400 invalid_grant, 401) is a reason to sign in with the pasted token
+      // again: an outage or a network error is tried again on the next sync. Falling back then
+      // swapped a passing hiccup for "PSN rejected the NPSSO token" once the pasted one had expired
+      if (!refusedRefresh(err)) throw err;
+      ctx.warn?.(`PSN token refresh failed, falling back to NPSSO: ${err.message}`);
+    }
   }
-  if (!account.config.npsso) throw new ProviderError('An NPSSO token is required', { auth: true });
-  return keep(await exchangeNpsso(ctx, account.config.npsso.trim()));
+  const npsso = readNpsso(account.config.npsso);
+  if (!npsso) throw new ProviderError('An NPSSO token is required', { auth: true });
+  return keep(await exchangeNpsso(ctx, npsso));
+}
+
+/** Sony turned the refresh token down (rather than failing to answer). */
+const refusedRefresh = (err) => err?.status === 400 || err?.status === 401 || (err?.auth && !err?.blocked);
+
+/**
+ * The NPSSO from what was pasted: the 64 characters themselves, or the whole page
+ * ca.account.sony.com/api/v1/ssocookie shows ({"npsso":"…"}), with or without its quotes.
+ */
+export function readNpsso(v) {
+  const s = String(v ?? '').trim();
+  const m = /"?npsso"?\s*[:=]\s*"?([A-Za-z0-9_-]{20,})/i.exec(s);
+  return (m ? m[1] : s.replace(/^"+|"+$/g, '')).trim();
 }
 
 /** Earned-trophy timestamps from a trophies payload. */

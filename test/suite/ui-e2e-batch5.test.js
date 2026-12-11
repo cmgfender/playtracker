@@ -722,11 +722,12 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
     const { page } = h;
     try {
       for (const [path, title, buttons] of [
-        ['/library', 'No tracks yet', ['Connect an account', 'Import CSV / JSON']],
+        ['/library', 'Nothing played yet', ['Connect an account', 'Import CSV / JSON']],
         ['/sessions', 'No sessions yet', ['Add play']],
         ['/stats', 'No play to chart yet', ['Connect an account', 'Add play']],
-        ['/insights', 'No tracks yet', ['Connect an account', 'Import CSV / JSON']],
-        [`/wrapped/${YEAR}`, `No tracks in ${YEAR}`, ['Date old games']],
+        ['/insights', 'Nothing played yet', ['Connect an account', 'Import CSV / JSON']],
+        // (with no game at all, the year's way in is connecting an account, not dating old play)
+        [`/wrapped/${YEAR}`, `No play in ${YEAR}`, ['Connect an account', 'Import CSV / JSON']],
       ]) {
         await page.goto(`${S.origin}${path}`);
         await waitView(page);

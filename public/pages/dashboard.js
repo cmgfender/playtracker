@@ -5,7 +5,7 @@ import {
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
-import { accountModal } from './accounts.js';
+import { accountModal, signInNote } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet } from './fix.js';
 
 // =====================================================================
@@ -230,14 +230,17 @@ export async function dashboard(view, stale) {
   const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
   const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
   const attention = [
-    health && health.level !== 'good' && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
+    // a sign-in to renew (turned down, or running out within 10 days): its own fix, in its own words
+    ...d.accounts.map((a) => [a, signInNote(a)]).filter(([, n]) => n).map(([, n]) => ['/accounts', 'info', esc(n.title), esc(n.todo), n.level === 'bad' ? 'bad' : '']),
+    health && health.level !== 'good' && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
+      && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
     // only a real double count says "counted twice": merge suggestions are separate copies, each counted once
     nDupes && ['/duplicates', 'dupes', dupes.counts.double_counted
       ? (dupes.counts.double_counted === 1 ? 'A game may be counted twice' : `${dupes.counts.double_counted} games may be counted twice`)
       : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Merge them or leave one out' : 'Merge copies of one game, or keep them apart'],
     nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
-    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread evenly until you say`],
+    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
     // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
     sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 && ['#status-suggest', 'library', `${sugg.total} games could use a status`, suggestLine(sugg.counts)],
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
@@ -255,7 +258,7 @@ export async function dashboard(view, stale) {
       ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), mo.estimated_minutes ? `tracked only · ${fmtMin(mo.avg_per_day_minutes)}/day · +${fmtHours(mo.estimated_minutes)}h est.` : `${fmtMin(mo.avg_per_day_minutes)}/day avg`)}
       ${streak ? kpi('Streak', `${streak}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
         : kpi('Best streak', `${mo.streaks.longest}<small> day${mo.streaks.longest === 1 ? '' : 's'}</small>`, mo.streaks.longest ? 'Play today to start a new one' : 'Days in a row with play')}
-      ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h assumed` : ''}`)}
+      ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
     live: () => (d.playing_now?.length ? `<div class="card live-card"><div class="row wrap">${d.playing_now.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
     suggest: () => '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
@@ -302,7 +305,7 @@ export async function dashboard(view, stale) {
         <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Add play</button></div></div>
     <div class="dash">
     ${ck ? `<div class="card checklist-card" id="checklist">${checklist(ck)}</div>` : ''}
-    ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow">${attention.length === 1 ? '' : 'to keep your numbers right'}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
+    ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow fx-sub">${attention.length === 1 ? '' : `${attention[0][2].replace(/<[^>]*>/g, '')}, and ${attention.length - 1} more`}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
       <div class="attn" role="group" aria-label="Quick fixes">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
         ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
         : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div></details>` : ''}
@@ -488,7 +491,7 @@ function reviewLink() {
 }
 /** What the suggested statuses are, as the quick fix's second line: "3 finished, 5 playing, 12 waiting". */
 function suggestLine(n) {
-  const parts = [n.completed && `${n.completed} at 100%`, n.playing && `${n.playing} you are playing`, n.backlog && `${n.backlog} never played`].filter(Boolean);
+  const parts = [n.completed && `${n.completed} at 100%`, n.playing && `${n.playing} you are playing`, n.backlog && `${n.backlog} you own but never played`].filter(Boolean);
   return `${parts.join(', ')}: your platforms already say so`;
 }
 /** The brief's parts (GET /summary/brief) as markup: figures bold, games linked. */

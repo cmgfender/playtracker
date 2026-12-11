@@ -250,7 +250,7 @@ export async function game(view, id, stale) {
           ${(() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}
           <div class="hero-life">${s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })}</span><span class="muted">lifetime</span>`
     : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${ach.summary.total.toLocaleString()} achievements · its platform reported no playtime</span>`}</div>
-          <div class="hero-line small muted">${nSessions ? `${plural(nSessions, 'session')} · ` : ''}${g.last_played_at ? `played ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked play yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'not played yet'}</div>
+          <div class="hero-line small muted">${nSessions ? `${plural(nSessions, 'session')} · ` : ''}${g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked play yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'not played yet'}</div>
           ${stand.length ? `<div class="lg-stand hero-stand" id="g-stand">${stand.join('')}</div>` : ''}
           ${s.total_minutes ? `<div class="hero-split">
             <div class="split-bar">${parts.map(([m, , st, cls]) => `<i ${st ? `style="width:${pct(m)}%;${st}"` : `class="${cls === 'hatch' ? 'hatch-bg' : cls}" style="width:${pct(m)}%"`}></i>`).join('')}</div>
@@ -706,7 +706,7 @@ function fixPanel(g) {
   }
   // marked Playing, not played in 3 months
   if (g.which_days?.length) {
-    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, spread evenly. Say which days you played`, { warn: true }))]);
+    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, Vestigo guessed the days. Say which days you played`, { warn: true }))]);
   }
   if (g.still_playing) {
     const sp = g.still_playing;
@@ -922,6 +922,8 @@ const IGDB_LATER = 'vestigo-igdb-later';
 const IGDB_LATER_DAYS = 60;
 function igdbSetupCard(g, ig) {
   if (g.meta || !ig || ig.configured || ig.from_env) return '';
+  // (not on the iPhone's own engine: setting it up means a Twitch developer account, a desk job)
+  if (state.runtime === 'ios') return '';
   try { if (Date.now() - Number(localStorage.getItem(IGDB_LATER) || 0) < IGDB_LATER_DAYS * 86_400_000) return ''; } catch { /* private mode */ }
   // (one row: the game page has a height budget on a phone)
   return `<div class="card igdb-setup" id="g-igdb-setup"><span class="mi">${icon('info', 'ic-18')}</span><a class="grow" href="/settings#metadata" data-link><b>Add time to beat and genres</b><span class="small muted igdb-why"> · free from IGDB, about 2 minutes</span></a><button type="button" class="btn icon ghost sm" data-igdb-later aria-label="Not now" title="Not now">${icon('x')}</button></div>`;

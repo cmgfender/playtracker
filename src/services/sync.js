@@ -10,7 +10,7 @@ import { sendWebhook } from './webhook.js';
 import { flushRollups } from './rollup.js';
 import { unmemoized } from './stats.js';
 import { allocate } from './inference.js';
-import { isGap, GAP_ASK_MIN } from './gaps.js';
+import { isGap, GAP_ASK_MIN, ASK_MS } from './gaps.js';
 import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './inference.js';
 import { reconcileAssumed } from './assumed.js';
 import { asLogger } from '../logger.js';
@@ -77,6 +77,11 @@ function safeJson(s, fallback) {
 }
 
 function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
+/** Local midnight of a bare 'YYYY-MM-DD' date (a platform's own day), or null. */
+function localDay(s) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null; }
+// what one game (and all the games of one sync) may be given on one day of a gap
+const GAP_DAY_MAX = 600;
+const GAP_ALL_MAX = 720;
 function addDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); }
 
 /**
@@ -117,14 +122,20 @@ const INTERRUPTED = 'Interrupted by a restart';
 export function failureStreak(db, accountId) {
   let failures = 0;
   let last = null;
+  let network = true;
   for (const s of db.prepare("SELECT started_at, status, error FROM syncs WHERE account_id = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 12").all(accountId)) {
     if (s.status === 'error' && s.error === INTERRUPTED) continue;
     if (s.status !== 'error') break;
     failures++;
     last ??= s.started_at;
+    if (!NETWORK_ERROR.test(s.error || '')) network = false;
   }
-  return { failures, last };
+  // network: every one of them failed to reach the platform at all (no network on this device: the
+  // iPhone opened on a plane, abroad). That says nothing about the account
+  return { failures, last, network: failures > 0 && network };
 }
+// a sync that never reached the platform (providers/http.js)
+const NETWORK_ERROR = /^Network error talking to /;
 
 export const lapseAfter = (intervalSec) => Math.max(intervalSec * 3000, 2 * 3600_000);
 
@@ -286,6 +297,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     db.prepare(`UPDATE entries SET hist = json_remove(hist, ${Object.entries(kv).filter(([, v]) => v == null).map(([k]) => `'$.${k}'`).join(', ') || "'$.__none'"}) WHERE id = ?`).run(id);
   };
   const toInfer = new Set();
+  const gapJobs = []; // lumps of days without a sync, spread once every title is read (step G)
+  const gapLoad = new Map(); // local day -> minutes lumps of this sync were spread onto (all games)
   const gapSpans = []; // [from, to] of lumps spread over days (their history neighbours are dated again)
   const seen = [];
   // only tracked play is certain enough to subtract (estimates are approximate -> never over-flag)
@@ -467,7 +480,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     const spanDays = (we - ws) / DAY;
 
     // 2) several launches in the window (launch counter): k sessions, the last one pinned
-    if (k > 1) {
+    //    (over days without a sync, the launches say how many days had play instead: G below)
+    if (k > 1 && !(isGap(ws, we) && remaining >= GAP_ASK_MIN)) {
       const parts = intSplit(remaining, Array(k).fill(1));
       const last = model.pin(parts[k - 1], ws, we, it.lastPlayedAt);
       for (let i = 0; i < k; i++) {
@@ -527,11 +541,13 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
 
     // G) days without a sync (the iPhone app not opened, a server that was off): one lump for
-    //    several days. Never all on one day: spread evenly over days of the gap (the last-played
-    //    day always one of them, its share the sitting that ended then; not the days presence
-    //    watched), and the lump is asked about ("Which days did you play?", services/gaps.js).
-    //    One launch is one sitting.
-    if (isGap(ws, we) && !oneLaunch && remaining >= GAP_ASK_MIN) {
+    //    several days. Never all on one day: spread over days of the gap (the last-played day
+    //    always one of them, its share the sitting that ended then; not the days presence
+    //    watched), using what the platform says about those days: Nintendo's minutes for each of
+    //    its last 7 days and its count of days played, Steam's last-2-weeks minutes, PlayStation's
+    //    launch count. Long lumps are asked about ("Which days did you play?", services/gaps.js).
+    //    One launch of up to 6 hours is one sitting.
+    if (isGap(ws, we) && !(oneLaunch && remaining <= PIN_MAX) && remaining >= GAP_ASK_MIN) {
       const ids = [];
       const keep = (id) => { if (id) ids.push(id); };
       const lp = it.lastPlayedAt;
@@ -539,55 +555,128 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       const total = Math.round(remaining);
       // the gap runs to the last play (the sync's own time without one)
       const end = anchor ? (model.lastPlayed === 'start' ? Math.min(we, anchor + Math.min(total, typical.median) * MIN) : anchor) : we;
-      const d0 = startOfDay(ws);
-      const n = Math.max(1, Math.round((startOfDay(end - 1) - d0) / DAY) + 1);
-      const part = (i) => [Math.max(ws, addDays(d0, i)), Math.min(end, addDays(d0, i + 1))];
-      // a lump that fits one ordinary sitting is that sitting (the guess; it is still asked)
-      const one = anchor && total <= typical.median;
-      let alloc;
-      if (one) alloc = Array.from({ length: n }, (_, i) => (i === n - 1 ? total : 0));
-      else {
-        // How many days had play: about one a day for a sitting a little under this player's
-        // median (days with play outnumber long sittings), more when that would pass 10 h a day,
-        // never more than the gap has days. They are spaced evenly over the gap and always
-        // include the last-played day, the one day known to have play. Days presence watched
-        // already have what it saw.
+      // ... and never from before the title was first played
+      const from = it.firstPlayedAt && it.firstPlayedAt > ws && it.firstPlayedAt < end - MIN ? it.firstPlayedAt : ws;
+      // (run after every title of the report, the one that ended soonest first: it has the fewest
+      // days to go on, and the others then keep off the days it fills)
+      const ext = curExt;
+      gapJobs.push({ end, run: () => {
+        curExt = ext;
         const watchedDays = new Set(spans.map((sp) => startOfDay(sp.started_at)));
-        let room = Array.from({ length: n }, (_, i) => { const [ds, de] = part(i); return Math.max(0, Math.min(600, Math.floor((de - ds) / MIN))); });
-        const open = room.map((r, i) => (watchedDays.has(addDays(d0, i)) ? 0 : r));
-        if (open.reduce((a, x) => a + x, 0) >= total) room = open;
-        const avail = room.map((r, i) => (r > 0 ? i : -1)).filter((i) => i >= 0);
-        const sitting = Math.max(30, Math.round(typical.median * 0.75));
-        let k = Math.min(avail.length, Math.max(1, Math.ceil(total / 600), Math.round(total / sitting)));
-        let chosen;
-        for (;;) {
-          chosen = new Set(Array.from({ length: k }, (_, j) => avail[avail.length - 1 - (k === 1 ? 0 : Math.round((j * (avail.length - 1)) / (k - 1)))]));
-          if (k >= avail.length || [...chosen].reduce((a, i) => a + room[i], 0) >= total) break;
-          k++;
+        const learned = typical !== TYPICAL_SESSION;
+        const pinOn = (m, ds) => (anchor ? model.pin(m, ds, we, lp) : null);
+        const place = (m, ds, de, last, note) => {
+          if (m <= 0 || de <= ds) return;
+          const day = startOfDay(ds);
+          gapLoad.set(day, (gapLoad.get(day) || 0) + m);
+          const pin = last ? pinOn(m, ds) : null;
+          if (pin) keep(play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }));
+          else keep(play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? note }));
+        };
+        // `minutes` over the days of [a, b): `days` of them had play when the platform says how many
+        const spread = (minutes, a, b, { last = false, days = null } = {}) => {
+          if (minutes <= 0) return 0;
+          if (b <= a) b = a + MIN;
+          const d0 = startOfDay(a);
+          const n = Math.max(1, Math.round((startOfDay(b - 1) - d0) / DAY) + 1);
+          const part = (i) => [Math.max(a, addDays(d0, i)), Math.min(b, addDays(d0, i + 1))];
+          // a lump that fits one ordinary sitting (of this player's, learned from sessions presence
+          // watched) is that sitting; it is still asked about when the gap is long
+          // (90 minutes until it is learned: one evening, while two evenings of an hour - someone
+          // who opens the app every other day - are two days)
+          if (last && anchor && !(days > 1) && minutes <= (learned ? typical.median : 90)) {
+            const [ds, de] = part(n - 1);
+            place(minutes, ds, de, true, 'Spread over the days since the last sync');
+            return minutes;
+          }
+          // what each day can hold: 10 h of one game, 12 h of all the games this sync spreads
+          const free = (i) => { const [ds, de] = part(i); return Math.max(0, Math.min(GAP_DAY_MAX, GAP_ALL_MAX - (gapLoad.get(startOfDay(ds)) || 0), Math.floor((de - ds) / MIN))); };
+          let room = Array.from({ length: n }, (_, i) => free(i));
+          const open = room.map((r, i) => (watchedDays.has(addDays(d0, i)) ? 0 : r));
+          if (open.reduce((x, y) => x + y, 0) >= minutes) room = open;
+          if (room.reduce((x, y) => x + y, 0) < minutes) room = Array.from({ length: n }, (_, i) => { const [ds, de] = part(i); return Math.max(0, Math.min(1440, Math.floor((de - ds) / MIN))); });
+          let avail = room.map((r, i) => (r > 0 ? i : -1)).filter((i) => i >= 0);
+          if (!avail.length) return 0;
+          // the day the gap began on, when the sync before it came late in the evening: its play was
+          // most likely before that sync (counted then) - only when the other days can hold the lump
+          const short = (i) => { const [ds, de] = part(i); return de - ds < 6 * HOUR; };
+          if (avail.length > 1 && avail[0] === 0 && n > 1 && short(0) && avail.slice(1).reduce((x, i) => x + room[i], 0) >= minutes) avail = avail.slice(1);
+          // How many days had play: what the platform says, else about one a day for a sitting a
+          // little under this player's usual one (45 minutes until it is learned), more when that
+          // would pass the day's room, never more than the gap has days. Spaced evenly over the
+          // gap, always with the last-played day; a day other games of this sync already fill gives
+          // way to an emptier neighbour.
+          // (a short gap, not asked about, leans to every day: someone who opens the app every other
+          // day plays most days, and a missed day would break their streak)
+          const sitting = learned ? Math.max(30, Math.round(typical.median * 0.75)) : end - from < ASK_MS ? 45 : 90;
+          let k = Math.min(avail.length, Math.max(1, Math.ceil(minutes / GAP_DAY_MAX), days > 0 ? Math.round(days) : Math.round(minutes / sitting)));
+          let chosen;
+          for (;;) {
+            chosen = new Set(Array.from({ length: k }, (_, j) => avail[avail.length - 1 - (k === 1 ? 0 : Math.round((j * (avail.length - 1)) / (k - 1)))]));
+            for (const i of [...chosen]) {
+              if (last && i === avail[avail.length - 1]) continue;
+              const load = (x) => gapLoad.get(addDays(d0, x)) || 0;
+              if (!load(i)) continue;
+              const alt = [i - 1, i + 1].find((x) => avail.includes(x) && !chosen.has(x) && load(x) < load(i));
+              if (alt != null) { chosen.delete(i); chosen.add(alt); }
+            }
+            if (k >= avail.length || [...chosen].reduce((x, i) => x + room[i], 0) >= minutes) break;
+            k++;
+          }
+          // (days other games of this sync already fill take less of it)
+          const loaded = avail.some((i) => gapLoad.get(addDays(d0, i)));
+          const w = room.map((r, i) => (chosen.has(i) ? (loaded ? r : 1) : 0));
+          const alloc = intSplit(minutes, allocate(minutes, w, { cap: room.map((c, i) => (w[i] ? c : 0)), minDay: 1 }));
+          // (the odd minutes go to the last-played day: it is never below the others)
+          for (let guard = 0; last && anchor && guard < 50 && alloc[n - 1] < room[n - 1]; guard++) {
+            const uneven = alloc.some((m, j) => j < n - 1 && m > 0 && m < alloc[n - 1]);
+            const i = alloc.findIndex((m, j) => j < n - 1 && (m > alloc[n - 1] || (m === alloc[n - 1] && uneven)));
+            if (i < 0) break;
+            alloc[i]--; alloc[n - 1]++;
+          }
+          let put = 0;
+          alloc.forEach((m, i) => { const [ds, de] = part(i); if (m > 0 && de > ds) { place(m, ds, de, last && i === n - 1, 'Spread over the days since the last sync'); put += m; } });
+          return put;
+        };
+
+        let rest = total;
+        let restTo = end;
+        // the launch counter (PlayStation) and Nintendo's days-played count: how many days had play
+        const launches = pcDelta > 1 ? pcDelta : null;
+        const daysBefore = Number(prevMeta?.played_days); const daysNow = Number(it.meta?.played_days);
+        let playedDays = Number.isFinite(daysBefore) && Number.isFinite(daysNow) && daysNow > daysBefore ? daysNow - daysBefore : launches;
+        // Nintendo: the minutes of each of the last days, as the platform dated them. The days after
+        // the one the gap began on are placed as they are; the rest of the lump is from before them
+        // (the platform's recent days have no other play).
+        const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
+        const recentDays = it.recentWindowDays || model.recent?.days || 14;
+        const byDay = (it.recentByDay || []).map((d) => ({ start: localDay(d.day), minutes: Math.max(0, Math.round(Number(d.minutes) || 0)) }))
+          .filter((d) => d.start != null && d.minutes > 0 && d.start > startOfDay(ws) && d.start <= startOfDay(end - 1)).sort((a, b) => a.start - b.start);
+        const exact = byDay.reduce((x, d) => x + d.minutes, 0);
+        if (byDay.length && exact <= rest) {
+          const lastDay = startOfDay(end - 1);
+          for (const d of byDay) place(d.minutes, Math.max(ws, d.start), Math.min(we, addDays(d.start, 1)), d.start === lastDay, 'The day Nintendo says it was played');
+          rest -= exact;
+          if (playedDays) playedDays = Math.max(0, playedDays - byDay.length);
+          // the recent days Nintendo lists, played or not: earlier play is before them
+          const firstListed = localDay(it.recentFrom) ?? byDay[0].start;
+          restTo = Math.max(from + MIN, Math.min(end, firstListed));
+        } else if (model.recent?.strict && recent != null && recent < rest && now - from > recentDays * DAY) {
+          // Steam: the minutes of the last 2 weeks are in the last 2 weeks; the rest is from before
+          const cut = now - recentDays * DAY;
+          if (recent > 0 && end > cut) {
+            rest -= spread(recent, Math.max(from, cut), end, { last: true });
+            restTo = cut;
+          } else restTo = Math.min(end, cut);
         }
-        const cap = avail.length && room.reduce((a, x) => a + x, 0) >= total ? room : 1440;
-        const w = room.map((r, i) => (chosen.has(i) || !avail.length ? 1 : 0));
-        alloc = intSplit(total, allocate(total, w, { cap: Array.isArray(cap) ? cap.map((c, i) => (w[i] ? c : 0)) : cap, minDay: 1 }));
-        // (the odd minutes go to the last-played day: it is never below the others)
-        const lastRoom = Array.isArray(cap) ? cap[n - 1] : cap;
-        for (let guard = 0; anchor && guard < 50 && alloc[n - 1] < lastRoom; guard++) {
-          // (an even split stays even)
-          const uneven = alloc.some((m, j) => j < n - 1 && m > 0 && m < alloc[n - 1]);
-          const i = alloc.findIndex((m, j) => j < n - 1 && (m > alloc[n - 1] || (m === alloc[n - 1] && uneven)));
-          if (i < 0) break;
-          alloc[i]--; alloc[n - 1]++;
+        if (rest > 0) {
+          const lastPart = restTo >= end;
+          const put = spread(rest, from, restTo, { last: lastPart, days: playedDays });
+          // (nothing fitted before the exact days: the rest joins the gap's own days)
+          if (put < rest) spread(rest - put, from, end, { last: true });
         }
-      }
-      alloc.forEach((m, i) => {
-        if (m <= 0) return;
-        const [ds, de] = part(i);
-        if (de <= ds) return;
-        // the last-played day's share is the sitting that ended (or began) then
-        const pin = anchor && i === n - 1 ? model.pin(m, ds, we, lp) : null;
-        if (pin) keep(play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }));
-        else keep(play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? 'Spread over the days since the last sync' }));
-      });
-      if (ids.length) { markGap.run(JSON.stringify(ids)); gapSpans.push([ws, end]); }
+        if (ids.length) { markGap.run(JSON.stringify(ids)); gapSpans.push([Math.min(ws, from), end]); }
+      } });
       return;
     }
 
@@ -897,6 +986,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
   }
 
+  for (const j of gapJobs.sort((x, y) => x.end - y.end)) j.run();
+
   // one game at a time per account: a later launch (of any game) caps the previous pinned
   // session; minutes that don't fit move to an earlier sitting of that game
   if (model.single_title && model.lastPlayed === 'start' && stats.new_sessions.length > 1) {
@@ -982,7 +1073,8 @@ export class SyncService {
     let scheduled = nextRun(this.scheduleFor(account), account.last_sync_at, Date.now());
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
-      const backfill = account.last_sync_at + HOUR + 2 * MIN;
+      // (held back only because the iOS app was in the background, not by the hour's budget: soon)
+      const backfill = account.last_sync_at + (account.state.deferred_by === 'background' ? 2 * MIN : HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
     const soon = this.soonFor(account);
@@ -1035,6 +1127,13 @@ export class SyncService {
   usage(accountId) {
     const hour = Math.floor(Date.now() / HOUR);
     return this.db.prepare('SELECT calls, errors, rate_limited FROM api_usage WHERE account_id = ? AND hour = ?').get(accountId, hour) || { calls: 0, errors: 0, rate_limited: 0 };
+  }
+
+  /** Did the account's last finished sync fail because the platform refused its sign-in or key? */
+  signInProblem(accountId) {
+    const s = this.db.prepare("SELECT status, details FROM syncs WHERE account_id = ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(accountId, INTERRUPTED);
+    if (s?.status !== 'error' || !s.details) return false;
+    try { return !!JSON.parse(s.details).auth; } catch { return false; }
   }
 
   /** Until when an account's API quota is exhausted (0 when it isn't). */
@@ -1090,6 +1189,8 @@ export class SyncService {
       },
       warn: (m) => { warnings?.push(m); this.log.warn(m, { account: `${account.platform}/${account.name}` }); },
       stopped: () => this.stopping || !live(),
+      // the iOS app in the background: a refresh has seconds, so a sync reads only a little and saves it
+      background: () => this.presencePaused,
       // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
       keepState: (fields) => {
         if (!live() || !fields || typeof fields !== 'object') return;
@@ -1098,6 +1199,8 @@ export class SyncService {
       // achievements already stored for an entry (providers skip details they have)
       knownAchievements: (entryId) => knownAchievements(this.db, entryId),
       cache: this.platformCache,
+      // sign-in links handed out (Nintendo's verifier), kept in private settings past a restart
+      signIns: { get: () => this.settings.get('nintendo_sign_ins') || {}, set: (v) => this.settings.set({ nintendo_sign_ins: v }) },
     };
   }
 
@@ -1764,7 +1867,10 @@ export class SyncService {
       flushRollups(this.db);
     } catch (e) { this.log.error('History inference failed', e); }
     this.assume();
-    const tick = async () => {
+    // returning: the iPhone app came back to the foreground or background refresh ran (syncDue).
+    // Failures that never reached the network then don't hold the sync back: the device is very
+    // likely online again, and a trip's worth of offline opens otherwise delayed it by up to 6 hours
+    const tick = async ({ returning = false } = {}) => {
       const rows = this.db.prepare('SELECT * FROM accounts WHERE enabled = 1').all().map(parseAccount);
       const now = Date.now();
       for (const a of rows) {
@@ -1774,7 +1880,7 @@ export class SyncService {
         if (next != null && next <= now && !this.running.has(a.id)) {
           // back off after failed attempts: longer with each one in a row (see retryDelay)
           const streak = failureStreak(this.db, a.id);
-          if (!(streak.failures && now - streak.last < retryDelay(streak.failures))) {
+          if (!(streak.failures && now - streak.last < retryDelay(streak.failures)) || (returning && streak.network)) {
             const soon = this.soonFor(a, now);
             const trigger = soon != null && soon <= now ? 'session-end' : a.state?.deferred_titles?.length ? 'backfill' : 'schedule';
             this.sync(a.id, trigger).catch(() => {});
@@ -1819,7 +1925,7 @@ export class SyncService {
     if (!this.tickOnce || this.stopping) return { ran: 0 };
     while (this.ticking) await new Promise((r) => setTimeout(r, 100));
     this.ticking = true;
-    try { await this.tickOnce(); } finally { this.ticking = false; }
+    try { await this.tickOnce({ returning: true }); } finally { this.ticking = false; }
     const pending = [...this.running.values()];
     await Promise.allSettled(pending);
     return { ran: pending.length };
