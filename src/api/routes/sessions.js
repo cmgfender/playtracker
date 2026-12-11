@@ -3,7 +3,8 @@ import { tx } from '../../db.js';
 import { memo } from '../../services/stats.js';
 import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library.js';
 import { withSessionAchievements } from '../../services/achievements.js';
-import { stampStatusDate } from '../../services/statusdates.js';
+import { stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
+import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
 import { MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
@@ -157,7 +158,12 @@ export function register(r, app, ctx) {
         db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
         // ("Beat it" with the session: that session dates it)
         if (was !== b.status) stampStatusDate(db, gameId, b.status, { now });
+        if (was !== b.status && b.status === 'playing') markPlayingNow(db, gameId, now);
       }
+      // play logged after you set a status (it ended before you did): the date the status gave moves up to it
+      restampStatusDates(db, { now });
+      // (logged play on a wish: you have it now)
+      fulfilWishes(db, { now });
       return Number(r2.lastInsertRowid);
     }), (id, change) => ({ ...sessionOut(id), change }));
     return logged;

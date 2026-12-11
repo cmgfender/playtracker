@@ -6,6 +6,7 @@ import { memo, filter, dayKey } from './stats.js';
 import { paceStats } from './insights.js';
 import { fmtMinutes } from '../util.js';
 import { assumedSql } from './assumed.js';
+import { finishedIn } from './statusdates.js';
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -147,9 +148,10 @@ export function backlogReality(db, { now = Date.now() } = {}) {
     const since = now - RATE_DAYS * DAY;
     const rates = oldest && oldest < since - 30 * DAY;
     const added = rates ? db.prepare('SELECT COUNT(*) n FROM games WHERE hidden = 0 AND created_at >= ?').get(since).n : null;
-    // finished: marked Completed or Beaten and last played (tracked) in the window - there is no date for the status itself
-    const finished = rates ? db.prepare(`SELECT COUNT(*) n FROM games g WHERE g.status IN ('completed', 'beaten')
-      AND (SELECT MAX(p.day) FROM play_days p WHERE p.game_id = g.id AND p.excluded = 0 AND p.estimated = 0) >= ?`).get(dayKey(since)).n : null;
+    // finished: beaten or completed in the window, by the date of it (statusdates.js finishedIn, as Year
+    // in review counts), a game once; never by when it was last played (a replay of a game beaten
+    // years ago is not a game finished this month)
+    const finished = rates ? new Set(finishedIn(db, dayKey(since), dayKey(now)).map((x) => x.game_id)).size : null;
     const perMonth = (n) => (n == null ? null : round1(n / (RATE_DAYS / 30.4)));
 
     const out = {

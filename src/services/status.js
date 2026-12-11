@@ -14,15 +14,26 @@ export const STILL_PLAYING_DAYS = 90;
 // (changes.js) already takes them back
 const KEY = (gameId) => `still:${gameId}`;
 
-/** The last time a game was really played: copies' last-played dates and logged or synced sessions (never Vestigo's own date guesses). */
-export function lastPlayOf(db, gameId, { counted = false } = {}) {
+/**
+ * The last time a game was really played: copies' last-played dates, logged or synced sessions and
+ * play the app saw live (presence: watched before its minutes reach a sync), never Vestigo's own
+ * date guesses.
+ */
+export function lastPlayOf(db, gameId, { counted = false, before = null } = {}) {
   // counted: only copies that count (a copy you set to not count says nothing of when you played)
   const ex = counted ? ' AND excluded = 0' : '';
+  // before: only play that ended by then (what had happened at that moment)
+  // (and only days known: the days a lump over a gap was spread on are Vestigo's guess, not when you played)
+  const by = (t) => (before == null ? '' : ` AND ${t} <= ${Math.floor(Number(before))}${t === end ? " AND COALESCE(s.basis, '') <> 'gap'" : ''}`);
+  const end = 'COALESCE(s.ended_at, s.started_at, s.window_end)';
   const r = db.prepare(`SELECT MAX(t) t FROM (
-      SELECT MAX(last_played_at) t FROM entries WHERE game_id = ? AND last_played_at > 0${ex}
+      SELECT MAX(last_played_at) t FROM entries WHERE game_id = ? AND last_played_at > 0${ex}${by('last_played_at')}
       UNION ALL
-      SELECT MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
-        WHERE e.game_id = ? AND s.source <> 'inferred' AND s.minutes > 0${counted ? ' AND e.excluded = 0' : ''})`).get(gameId, gameId);
+      SELECT MAX(${end}) t FROM sessions s JOIN entries e ON e.id = s.entry_id
+        WHERE e.game_id = ? AND s.source <> 'inferred' AND s.minutes > 0${counted ? ' AND e.excluded = 0' : ''}${by(end)}
+      UNION ALL
+      SELECT MAX(p.last_seen_at) t FROM presence p JOIN entries e ON e.account_id = p.account_id AND e.ext_id = p.ext_id
+        WHERE e.game_id = ?${counted ? ' AND e.excluded = 0' : ''}${by('p.last_seen_at')})`).get(gameId, gameId, gameId);
   return r?.t || null;
 }
 
@@ -48,6 +59,31 @@ export function stillPlaying(db, { now = Date.now(), gameId = null } = {}) {
     out.push({ game_id: g.id, title: g.title, cover_url: g.cover_url, last_played_at: last, days_idle: last ? Math.floor((now - last) / DAY) : null });
   }
   return out.sort((a, b) => (a.last_played_at || 0) - (b.last_played_at || 0));
+}
+
+/** Has the game play on record (minutes on a copy that counts)? A game that has is never a wish. */
+export const hasPlay = (db, gameId) => !!db.prepare('SELECT 1 FROM entries WHERE game_id = ? AND excluded = 0 AND playtime_min > 0 LIMIT 1').get(gameId);
+
+/**
+ * Play has reached games on your wish list (you bought one and played it, a sync found it, you logged
+ * it): they are no wish any more. Playing when that play is recent (PLAYING_DAYS), else no status.
+ * Returns the ids changed.
+ */
+export function fulfilWishes(db, { now = Date.now() } = {}) {
+  const ids = db.prepare(`SELECT DISTINCT g.id FROM games g JOIN entries e ON e.game_id = g.id
+    WHERE g.status = 'wishlist' AND e.excluded = 0 AND e.playtime_min > 0`).all().map((r) => r.id);
+  const set = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'wishlist'");
+  for (const id of ids) {
+    const st = importedStatus(db, id, 'playing', { now }) || 'unset';
+    set.run(st, now, id);
+    if (st === 'playing') markPlayingNow(db, id, now);
+  }
+  return ids;
+}
+
+/** You set a game to Playing just now: "Still playing?" counts its days from here, as after a "yes". */
+export function markPlayingNow(db, gameId, now = Date.now()) {
+  db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET created_at = excluded.created_at').run(KEY(gameId), now);
 }
 
 export const STILL_ANSWERS = { playing: 'playing', paused: 'paused', beaten: 'beaten', completed: 'completed', dropped: 'dropped', unset: 'unset' };

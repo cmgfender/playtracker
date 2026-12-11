@@ -11,6 +11,8 @@ import { flushRollups } from './rollup.js';
 import { unmemoized } from './stats.js';
 import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './inference.js';
 import { reconcileAssumed } from './assumed.js';
+import { restampStatusDates } from './statusdates.js';
+import { fulfilWishes } from './status.js';
 import { asLogger } from '../logger.js';
 import { modelFor, intSplit } from './model.js';
 import { ACH_VERSION, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
@@ -598,6 +600,10 @@ export class SyncService {
       });
       this.refreshNext(account.id);
       this.presenceSessions(account.id, { fallbacks: items.filter((i) => i.unmeteredPlayAt).map((i) => ({ extId: String(i.extId), at: i.unmeteredPlayAt, prev: i.prevPlayedAt })) });
+      // play this sync brought that ended before you marked a game Beaten, Completed or Dropped: the date it gave moves up
+      restampStatusDates(db, { now: Date.now() });
+      // play on a game on your wish list: bought and played, no wish any more
+      fulfilWishes(db, { now: Date.now() });
       // once per account: sittings an earlier version recorded as two or three sessions (see joinSittings)
       if (!this.account(account.id)?.state?.sittings_joined) {
         const joined = joinSittings(db, account);
