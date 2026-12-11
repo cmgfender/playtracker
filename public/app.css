@@ -2129,3 +2129,13 @@ html.in-app .set-back { display: none; }
 .ss-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
 .ss-list input[type=checkbox], .ss-group legend input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
 .ss-list .fx-li label { min-height: 44px; cursor: pointer; }
+/* Achievements: every unlock across games */
+.ao-total { --mc: var(--accent); }
+.ao-grid { --mc: var(--accent); margin-top: 16px; }
+.ao-big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ao-big b { font-size: 2.5rem; line-height: 1; letter-spacing: -0.02em; }
+.ao-big span { color: var(--muted); }
+.ao-facts { gap: 4px 14px; margin-top: 10px; color: var(--muted); font-size: 0.875rem; }
+.ao-plats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 22px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ao-plat { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.page-h .tc-about .link { color: var(--accent-ink); }

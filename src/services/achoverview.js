@@ -1,0 +1,63 @@
+// Every achievement and trophy you have, across games: what an Xbox or PlayStation player looks for
+// first (a lifetime count per platform, Gamerscore, the platinums, the latest unlocks, the rarest,
+// the games closest to 100%). GET /achievements/overview. Counted copies only (an excluded copy is
+// left out, as everywhere), hidden games included: hiding a game takes it out of the library view,
+// not out of what you earned.
+import { entrySummaries, itemOf } from './achievements.js';
+
+/**
+ * { totals: { unlocked, total, percent, points, points_total, platinum, games, completed },
+ *   platforms: [{ platform, unlocked, total, percent, points, points_total, platinum, games }],
+ *   recent: [item + { game_id, title, cover_url }], rarest: [...], closest: [{ game_id, title, cover_url, platform, unlocked, total, percent, left }],
+ *   completed: [{ game_id, title, cover_url, platform, total, platinum, completed_at }] }
+ */
+export function achievementOverview(db, { limit = 12 } = {}) {
+  const entries = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ach_v, e.ach_at, e.ach_total, e.meta, g.title, g.cover_url
+    FROM entries e JOIN games g ON g.id = e.game_id WHERE e.excluded = 0`).all();
+  const sums = entrySummaries(db, entries);
+  const plats = new Map();
+  const closest = [];
+  const completed = [];
+  const games = new Set();
+  for (const e of entries) {
+    const s = sums.get(e.id);
+    if (!s || !s.total) continue;
+    games.add(e.game_id);
+    const p = plats.get(e.platform) || { platform: e.platform, unlocked: 0, total: 0, points: 0, points_total: 0, scored: false, platinum: 0, games: 0, completed: 0 };
+    p.unlocked += s.unlocked; p.total += s.total; p.games++;
+    if (s.points_total != null) { p.scored = true; p.points += s.points || 0; p.points_total += s.points_total; }
+    p.platinum += s.grades?.platinum || 0;
+    if (s.completed) {
+      p.completed++;
+      completed.push({ game_id: e.game_id, title: e.title, cover_url: e.cover_url, platform: e.platform, total: s.total, platinum: !!s.grades?.platinum, completed_at: s.completed_at });
+    } else if (s.unlocked > 0) {
+      closest.push({ game_id: e.game_id, title: e.title, cover_url: e.cover_url, platform: e.platform, unlocked: s.unlocked, total: s.total, percent: s.percent, left: s.total - s.unlocked });
+    }
+    plats.set(e.platform, p);
+  }
+  const pct = (u, t) => (t ? Math.round((u * 1000) / t) / 10 : 0);
+  const platforms = [...plats.values()].map(({ scored, ...p }) => ({ ...p, percent: pct(p.unlocked, p.total), points: scored ? p.points : null, points_total: scored ? p.points_total : null }))
+    .sort((a, b) => b.unlocked - a.unlocked);
+  const sum = (k) => platforms.reduce((a, p) => a + (p[k] || 0), 0);
+  const scored = platforms.some((p) => p.points_total != null);
+  const totals = {
+    unlocked: sum('unlocked'), total: sum('total'), percent: pct(sum('unlocked'), sum('total')),
+    points: scored ? sum('points') : null, points_total: scored ? sum('points_total') : null,
+    platinum: sum('platinum'), games: games.size, completed: completed.length,
+  };
+  // closest to 100%: the fewest left first, then the highest share (a game one away beats one at 99% of 500)
+  closest.sort((a, b) => a.left - b.left || b.percent - a.percent || a.title.localeCompare(b.title));
+  completed.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0));
+  const rows = (where, order) => db.prepare(`SELECT a.*, e.platform, e.game_id, g.title, g.cover_url FROM achievements a
+    JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
+    WHERE e.excluded = 0 AND a.unlocked = 1 ${where} ORDER BY ${order} LIMIT ?`).all(limit)
+    .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url }));
+  return {
+    totals,
+    platforms,
+    recent: rows('AND a.unlocked_at IS NOT NULL', 'a.unlocked_at DESC, a.id DESC'),
+    rarest: rows('AND a.rarity IS NOT NULL', 'a.rarity ASC, a.unlocked_at DESC'),
+    closest: closest.slice(0, limit),
+    completed: completed.slice(0, limit * 2),
+  };
+}
