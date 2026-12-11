@@ -109,7 +109,7 @@ describe('ENGINE-3: a CSV export restores every copy', () => {
 });
 
 describe('WEB-2: the same sign-in twice is one account', () => {
-  test('a second Steam account with the same SteamID is refused (409); another SteamID is fine', async () => {
+  test('a second Steam account with the same SteamID and key is refused (409); another SteamID is fine', async () => {
     const s = await start();
     try {
       const body = (id) => ({ platform: 'steam', name: 'Steam', config: { api_key: 'ABCDEF0123456789ABCDEF0123456789', steam_id: id }, sync: false });
