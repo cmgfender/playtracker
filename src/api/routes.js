@@ -28,6 +28,8 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
+import { statusSuggestions, suggestKey } from '../services/statussuggest.js';
+import { achievementOverview } from '../services/achoverview.js';
 import { whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS, DateError } from '../services/statusdates.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../services/gaps.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playedOnList, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
@@ -48,6 +50,9 @@ import { showcaseExtras, gameArt, lookback, legendsShowcase } from '../services/
 import fsp from 'node:fs';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../util.js';
+
+/** The statuses Vestigo may suggest (services/statussuggest.js). */
+const SUGGESTED = ['completed', 'playing', 'backlog'];
 
 const MIN = 60_000;
 const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
@@ -622,6 +627,43 @@ export function registerRoutes(r, app) {
     returns: '{ statuses: [{ id, label, short, text, date? (the date column it keeps) }], notes: [{ id, text }], dates: { started, beaten, completed, dropped: column }, stamp_days }',
   });
 
+  // suggested statuses (a new library has none): what the platforms already say, for you to accept
+  r.get('/api/v1/statuses/suggestions', () => memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db)), {
+    summary: 'Statuses Vestigo would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played). Nothing is stored',
+    returns: '{ items: [{ game_id, title, cover_url, status, why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }',
+  });
+  r.post('/api/v1/statuses/suggestions/apply', (c) => {
+    const read = (list, name) => {
+      const out = new Map();
+      for (const x of arr(list ?? [], name)) {
+        const id = Number(x?.game_id);
+        if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, `${name}[].game_id must be a game id`);
+        if (!SUGGESTED.includes(x.status)) throw new HttpError(400, `${name}[].status must be ${SUGGESTED.join(', ')}`);
+        out.set(id, x.status);
+      }
+      return out;
+    };
+    const want = read(c.body.items, 'items');
+    const skip = read(c.body.skip, 'skip');
+    if (!want.size && !skip.size) throw new HttpError(400, 'items or skip must name at least one game');
+    // only what is still suggested: a status set meanwhile (here or on another device) is never overwritten
+    const now = Date.now();
+    const still = new Map(statusSuggestions(db, { now }).items.map((x) => [x.game_id, x.status]));
+    const ids = [...want].filter(([id, st]) => still.get(id) === st).map(([id]) => id);
+    const skips = [...skip].filter(([id, st]) => still.get(id) === st && !want.has(id)).map(([id, st]) => suggestKey(id, st));
+    const n = ids.length;
+    const label = n ? `Set the status of ${n} game${n === 1 ? '' : 's'} from suggestions` : `Stopped suggesting a status for ${skips.length} game${skips.length === 1 ? '' : 's'}`;
+    return fix(c, { kind: 'statuses', label, scope: { games: ids, keys: skips } }, () => {
+      const set = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'");
+      const keep = db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING');
+      let count = 0;
+      // no date is stamped: a Completed from every achievement counts on the day the last one unlocked
+      for (const id of ids) if (set.run(want.get(id), now, id).changes) count++;
+      for (const k of skips) keep.run(k, now);
+      return { ok: true, count, skipped: skips.length, stale: want.size - count };
+    });
+  }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still with no status and still suggested that status gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
+
   r.delete('/api/v1/games/:id', (c) => {
     const id = toInt(c.params.id);
     const synced = db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ? AND account_id IS NOT NULL').get(id).n;
@@ -912,6 +954,11 @@ export function registerRoutes(r, app) {
     if (!ys.includes(cur)) ys.unshift(cur);
     return ys;
   }, { summary: 'Years that have play data' });
+  r.get('/api/v1/achievements/overview', (c) => memo(db, `ach-overview:${c.query.limit || ''}`, () => achievementOverview(db, { limit: clamp(c.query.limit, 12, 1, 50) })), {
+    summary: 'Every achievement and trophy across games: lifetime totals and per platform (Gamerscore, platinums), the latest and the rarest unlocks, the games closest to 100% and the ones completed',
+    query: { limit: 'list length (default 12, max 50)' },
+    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, completed }, platforms: [...], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, total, platinum, completed_at }] }',
+  });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');
     return achievementStats(db, { range: c.query.range, group: c.query.group, platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100) });

@@ -2119,3 +2119,31 @@ html.in-app .set-back { display: none; }
   .set-split.in .set-pane > .card-h h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .set-split.in .set-pane > .card-h:not(:has(> :not(h2))) { display: none; }
 }
+.you-life { margin: 6px 0 0; color: var(--text); }
+.dash-year { color: var(--accent-ink); font-weight: 600; }
+.dash-year .ic-inline { margin-right: 4px; }
+.dash-year .ic-inline:last-child { margin: 0 0 0 2px; }
+.note-on { color: var(--accent-ink); }
+.page-h .tc-about { margin-top: 6px; max-width: 60ch; }
+/* suggested statuses: a group per status, each game a checkbox row */
+.ss-group { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+.ss-group legend { padding: 0; margin-bottom: 2px; }
+.ss-list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.ss-list input[type=checkbox], .ss-group legend input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.ss-list .fx-li label { min-height: 44px; cursor: pointer; }
+/* Achievements: every unlock across games */
+.ao-total { --mc: var(--accent); }
+.ao-grid { --mc: var(--accent); margin-top: 16px; }
+.ao-big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ao-big b { font-size: 2.5rem; line-height: 1; letter-spacing: -0.02em; }
+.ao-big span { color: var(--muted); }
+.ao-facts { gap: 4px 14px; margin-top: 10px; color: var(--muted); font-size: 0.875rem; }
+.ao-plats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 22px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ao-plat { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.page-h .tc-about .link { color: var(--accent-ink); }
+/* the game page's one-row offer of IGDB details */
+.igdb-setup { display: flex; align-items: center; gap: 10px; padding: 0 0 0 14px; min-height: 46px; }
+.igdb-setup .mi { color: var(--accent-ink); display: flex; }
+.igdb-setup a { display: block; min-width: 0; padding: 12px 0; color: inherit; text-decoration: none; }
+@media (max-width: 640px) { .igdb-setup .igdb-why { display: none; } }
+.igdb-setup a:hover b { text-decoration: underline; }
