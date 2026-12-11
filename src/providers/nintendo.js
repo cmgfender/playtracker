@@ -108,14 +108,20 @@ export function parsePlayHistory(data, now = Date.now()) {
   const recent = new Map();
   // the days each title was played on lately: Nintendo dates every day (playedDate, a bare date)
   const days = new Map();
+  // and the minutes of each of those days (a gap's lump is placed on them: sync.js step G)
+  const perDay = new Map();
+  let listedFrom = null;
   for (const day of data?.recentPlayHistories || []) {
     const on = time(day?.playedDate);
+    const bare = /^\d{4}-\d{2}-\d{2}/.test(String(day?.playedDate || '')) ? String(day.playedDate).slice(0, 10) : null;
+    if (bare && (!listedFrom || bare < listedFrom)) listedFrom = bare;
     for (const t of day?.dailyPlayHistories || []) {
       const id = key(t);
       if (!id) continue;
       const min = Number(t.totalPlayedMinutes) || 0;
       recent.set(id, (recent.get(id) || 0) + min);
       if (on != null && min > 0) days.set(id, [...(days.get(id) || []), on]);
+      if (bare && min > 0) perDay.set(id, [...(perDay.get(id) || []), { day: bare, minutes: min }]);
     }
   }
   const out = new Map();
@@ -146,6 +152,7 @@ export function parsePlayHistory(data, now = Date.now()) {
   // not placed day by day; history spreads their total over the window.)
   const EARLIEST = 14 * 3_600_000;
   for (const it of out.values()) {
+    if (perDay.has(it.extId)) { it.recentByDay = perDay.get(it.extId); it.recentFrom = listedFrom; }
     const on = days.get(it.extId);
     if (!on?.length) continue;
     const first = Math.min(...on) - EARLIEST; const last = Math.max(...on) - EARLIEST;

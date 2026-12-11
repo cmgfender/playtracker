@@ -1931,7 +1931,7 @@ export function registerRoutes(r, app) {
 
   // ---------- "Which days did you play?": minutes a platform reported for several days at once ----------
   const asHttp = (fn) => { try { return fn(); } catch (e) { if (e instanceof AnswerError) throw new HttpError(e.status, e.message); throw e; } };
-  r.get('/api/v1/which-days', (c) => ({ items: whichDays(db, { gameId: toInt(c.query.game_id) || null }) }),
+  r.get('/api/v1/which-days', (c) => ({ items: whichDays(db, { gameId: toInt(c.query.game_id) || null, all: c.query.all === '1' || !!toInt(c.query.game_id) }) }),
     { summary: 'Playtime reported after several days without a sync (the app not opened, a server that was off), spread over those days as a guess until you say which days it was',
       query: { game_id: 'only this game' },
       returns: '{ items: [{ key, game_id, title, cover_url, platform, entry_id, minutes, from, to, last_played_at, days: [{ day: YYYY-MM-DD, minutes (the guess), max (what that day of the gap holds) }] }] }' });

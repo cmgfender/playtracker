@@ -216,7 +216,7 @@ export function dailyTotals(db, { gameId, platform } = {}) {
 export function streakDays(db, { gameId, platform } = {}) {
   return memo(db, `streakdays:${gameId}:${platform}`, () => {
     // the tracked days (indexed, already spread), then only the few sittings without real times
-    // re-placed: a gap's spread taken off, a window's minutes moved onto its largest day
+    // re-placed: a window's minutes moved onto its largest day
     const out = new Map(dailyTotals(db, { gameId, platform }));
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.basis = 'gap' gap
@@ -225,8 +225,11 @@ export function streakDays(db, { gameId, platform } = {}) {
         AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`).all(...f.args);
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
     for (const r of rows) {
-      out.set(r.day, (out.get(r.day) || 0) - r.minutes);
+      // a gap's spread stands: it goes by what the platform says about those days (sync.js step
+      // G) and is asked about when long. Leaving it out broke the streak of everyone who opens the
+      // iPhone app every other day
       if (r.gap) continue;
+      out.set(r.day, (out.get(r.day) || 0) - r.minutes);
       const t = top.get(r.sid);
       if (!t || r.minutes > t[1]) top.set(r.sid, [r.day, r.minutes, r.total]);
     }

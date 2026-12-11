@@ -204,27 +204,59 @@ export function whichDaysSheet(item, { onDone = rerender } = {}) {
   const id = 'wd';
   const day = (k) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   const days = item.days;
-  const last = days.length - 1;
-  const rows = days.map((d, i) => `<div class="row wd-row" style="gap:10px;align-items:center;margin:6px 0">
-      <label class="grow" for="${id}-${i}">${esc(day(d.day))}${i === last && item.last_played_at ? ' <span class="small muted">· last played</span>' : ''}</label>
-      ${i === last ? `<output class="wd-rest" id="${id}-${i}" data-day="${d.day}" aria-live="polite">${fmtMin(d.minutes)}</output><span class="small muted" style="min-width:5.5em">the rest</span>`
-        : `<input class="input" style="width:6.5em" id="${id}-${i}" data-day="${d.day}" type="number" min="0" max="${d.max}" step="15" inputmode="numeric" value="${d.minutes}" aria-describedby="${id}-unit"><span class="small muted" style="min-width:5.5em">min</span>`}
+  // More than two weeks back nobody remembers single days: then a row for each week, its minutes
+  // spread evenly over that week's days. The last row takes what is left either way.
+  const byWeek = days.length > 14;
+  const groups = byWeek ? Array.from({ length: Math.ceil(days.length / 7) }, (_, w) => days.slice(w * 7, w * 7 + 7)) : days.map((d) => [d]);
+  const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
+  const last = groups.length - 1;
+  const label = (g, i) => (byWeek ? (g.length > 1 ? `${day(g[0].day)} – ${day(g.at(-1).day)}` : day(g[0].day)) : day(g[0].day))
+    + (i === last && item.last_played_at ? ' <span class="small muted">· last played</span>' : '');
+  const rows = groups.map((g, i) => `<div class="row wd-row" style="gap:10px;align-items:center;margin:6px 0">
+      <label class="grow" for="${id}-${i}">${label(g, i)}</label>
+      ${i === last ? `<output class="wd-rest" id="${id}-${i}" aria-live="polite">${fmtMin(sum(g, (d) => d.minutes))}</output><span class="small muted" style="min-width:5.5em">the rest</span>`
+        : `<input class="input" style="width:6.5em" id="${id}-${i}" data-group="${i}" type="number" min="0" max="${sum(g, (d) => d.max)}" step="15" inputmode="numeric" value="${sum(g, (d) => d.minutes)}" aria-describedby="${id}-unit"><span class="small muted" style="min-width:5.5em">min</span>`}
     </div>`).join('');
-  const read = (el) => {
-    const out = {}; let used = 0;
-    el.querySelectorAll(`[data-input="days"] input[data-day]`).forEach((x) => { const m = Math.max(0, Math.round(Number(x.value) || 0)); out[x.dataset.day] = m; used += m; });
-    const rest = item.minutes - used;
-    out[days[last].day] = rest;
-    return { out, rest };
+  // a row's minutes over its days: evenly, as each day has room (the last day of the gap takes the odd ones)
+  const share = (g, m, out) => {
+    let left = m;
+    const open = g.map((d) => d.max);
+    for (let pass = 0; left > 0 && pass < 8; pass++) {
+      const n = open.filter((x) => x > 0).length;
+      if (!n) break;
+      const each = Math.floor(left / n) || 1;
+      for (let j = g.length - 1; j >= 0 && left > 0; j--) {
+        if (open[j] <= 0) continue;
+        const put = Math.min(open[j], each, left);
+        out[g[j].day] = (out[g[j].day] || 0) + put; open[j] -= put; left -= put;
+      }
+    }
+    for (const d of g) out[d.day] ??= 0;
+    return left;
   };
-  const fits = (el) => { const { out, rest } = read(el); return rest >= 0 && rest <= days[last].max && days.every((d) => (out[d.day] ?? 0) <= d.max); };
+  const read = (el) => {
+    const out = {}; let used = 0; let over = false;
+    el.querySelectorAll('[data-input="days"] input[data-group]').forEach((x) => {
+      const g = groups[Number(x.dataset.group)];
+      const m = Math.max(0, Math.round(Number(x.value) || 0));
+      if (share(g, m, out) > 0) over = true;
+      used += m;
+    });
+    const rest = item.minutes - used;
+    if (rest >= 0 && share(groups[last], rest, out) > 0) over = true;
+    return { out, rest, over };
+  };
+  const fits = (el) => { const { rest, over } = read(el); return rest >= 0 && !over; };
+  const spreadText = days.filter((d) => d.minutes > 0).length === 1
+    ? `Vestigo put it all on ${esc(day(days.find((d) => d.minutes > 0).day))}, as one sitting.`
+    : 'Vestigo spread it over those days.';
   return fixSheet({
     title: `Which days did you play ${esc(item.title)}?`,
-    lead: `Your ${esc(plat(item.platform).label)} account reported <b>${fmtMin(item.minutes)}</b> at once, for ${days.length} days without a sync. Vestigo spread it evenly over those days. Say how much was each day if you remember.`,
+    lead: `Your ${esc(plat(item.platform).label)} account reported <b>${fmtMin(item.minutes)}</b> at once, for ${days.length} days without a sync. ${spreadText} ${byWeek ? 'Say about how much was each week if you remember.' : 'Say how much was each day if you remember.'}`,
     choices: [
-      { id: 'days', label: 'I’ll say which days', desc: 'Minutes for each day. The last day gets what is left.', cta: 'Save these days',
-        input: `<p class="small muted" id="${id}-unit" style="margin:0 0 4px">Minutes played each day</p>${rows}`,
-        ready: fits, waiting: 'The days add up to more than the platform reported.',
+      { id: 'days', label: byWeek ? 'I’ll say which weeks' : 'I’ll say which days', desc: `Minutes for each ${byWeek ? 'week' : 'day'}. The last ${byWeek ? 'week' : 'day'} gets what is left.`, cta: byWeek ? 'Save these weeks' : 'Save these days',
+        input: `<p class="small muted" id="${id}-unit" style="margin:0 0 4px">Minutes played each ${byWeek ? 'week' : 'day'}</p>${rows}`,
+        ready: fits, waiting: 'That is more than the platform reported, or more than those days can hold.',
         mount(el, refresh) {
           const box = el.querySelector('[data-input="days"]');
           let t;
@@ -237,7 +269,7 @@ export function whichDaysSheet(item, { onDone = rerender } = {}) {
           });
         },
         request: (dry, el) => fixCall('/which-days', { body: { key: item.key, days: read(el).out } })(dry) },
-      { id: 'keep', label: 'Spread evenly is fine', desc: 'Keep it as it is and stop asking.', cta: 'Keep it', request: fixCall('/which-days', { body: { key: item.key, answer: 'keep' } }) },
+      { id: 'keep', label: 'Leave it as it is', desc: 'Keep Vestigo’s guess and stop asking.', cta: 'Keep it', request: fixCall('/which-days', { body: { key: item.key, answer: 'keep' } }) },
     ],
     pick: 'days',
     onDone,

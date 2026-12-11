@@ -706,7 +706,7 @@ function fixPanel(g) {
   }
   // marked Playing, not played in 3 months
   if (g.which_days?.length) {
-    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, spread evenly. Say which days you played`, { warn: true }))]);
+    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, Vestigo guessed the days. Say which days you played`, { warn: true }))]);
   }
   if (g.still_playing) {
     const sp = g.still_playing;
