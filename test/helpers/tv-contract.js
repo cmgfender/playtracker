@@ -25,7 +25,7 @@ const period = {
 export const SHOWCASE = {
   'generated_at?': 'num', 'year?': 'int',
   lifetime: { total_minutes: 'num', sessions: 'int', games: 'int', games_played: 'int', platforms: [platformMinutes] },
-  today: { total_minutes: 'num', sessions: 'int', games_played: 'int' },
+  today: { total_minutes: 'num', sessions: 'int', games_played: 'int', 'hours?': ['num'] },
   week: period,
   year_stats: period,
   heatmap: { year: 'int', days: { '*': 'num' }, 'estimated_days?': { '*': 'num' } },
@@ -51,7 +51,10 @@ export const SHOWCASE = {
   'series?': [{ id: 'str', name: 'str', games: 'int', 'played?': 'int', 'finished?': 'int', minutes: 'num', 'first_year?': 'int', 'last_year?': 'int', 'covers?': ['str'] }],
   'comparisons?': [{ id: 'str', text: 'str', value: 'num' }],
   'art?': { '*': { 'hero?': 'str', 'hero_alt?': 'str', 'logo?': 'str', 'cover?': 'str' } },
-  'clock?': { hours: ['num'], 'weekday?': ['num'] },
+  'clock?': { hours: ['num'], 'weekday?': ['num'], 'grid?': [['num']] },
+  'year_race?': { year: 'int', months: ['str'], games: [{ game_id: 'int', title: 'str', 'cover?': 'str', minutes: ['num'] }] },
+  'platform_years?': [{ year: 'int', platforms: [{ platform: 'str', minutes: 'num' }] }],
+  'rarity?': { total: 'int', steps: [{ from: 'num', to: 'num', count: 'int' }] },
   'unlocks?': [{ 'name?': 'str', 'icon_url?': 'str', 'rarity?': 'num', 'unlocked_at?': 'num', 'grade?': 'str', 'points?': 'num', 'platform?': 'str', 'game_id?': 'int', 'title?': 'str' }],
   'lookback?': {
     'month?': { name: 'str', years: [{ year: 'int', 'label?': 'str', years_ago: 'int', minutes: 'num', games: 'int', top: [pick] }] },
