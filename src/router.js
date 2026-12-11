@@ -1,3 +1,4 @@
+// @ts-check
 export class Router {
   constructor() {
     this.routes = [];

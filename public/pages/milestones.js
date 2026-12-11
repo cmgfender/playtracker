@@ -8,7 +8,7 @@
 // achievement unlocks, "around March 2015" or "in 2015" for estimated history, "date unknown" for
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
-import { esc, fmtDate, fmtMin, icon, api, plural, plat, cover, imgSrc, monogram } from '../app.js';
+import { esc, fmtDate, fmtMin, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare, fmtRarity } from './shared.js';
 
 export const CATS = [
@@ -72,7 +72,7 @@ const rarityMetal = (r) => (r < 1 ? 'platinum' : r < 5 ? 'gold' : r < 15 ? 'silv
 function medal(a) {
   const k = rarityMetal(a.rarity);
   const face = a.icon_url
-    ? `<img loading="lazy" decoding="async" ${imgSrc(a.icon_url, 128)} alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'tc-ini',textContent:this.dataset.ini}))" data-ini="${esc(monogram(a.name || a.title))}">`
+    ? `<img loading="lazy" decoding="async" ${imgSrc(a.icon_url, 128)} alt="" data-fail="ini" data-ini="${esc(monogram(a.name || a.title))}">`
     : `<span class="tc-ini">${esc(monogram(a.name || a.title))}</span>`;
   return `<span class="tc-medal" style="--mc:var(--m-${k})"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="url(#tm-${k})"/><circle cx="32" cy="32" r="24" fill="none" stroke="${CAST[k][2]}" stroke-opacity=".6" stroke-width="1.5"/></svg>${face}</span>`;
 }

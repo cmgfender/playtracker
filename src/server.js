@@ -97,6 +97,30 @@ const gzip = promisify(zlib.gzip);
  * browser asks for it, on the thread pool (brotli at quality 9 takes about a quarter of a second
  * for the whole app, which would otherwise hold up every request after a restart).
  */
+/**
+ * The page's Content-Security-Policy: scripts only from this server (and the page's own inline boot
+ * script, by its hash), so markup that slipped into a game title or a note can never run as script.
+ * Images may come from any platform's CDN; inline style attributes stay allowed (layout uses them).
+ */
+export function pageCsp(html) {
+  const hashes = [...String(html).matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
+    .map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
+  return [
+    "default-src 'self'",
+    `script-src 'self' ${hashes.join(' ')}`.trim(),
+    "style-src 'self' 'unsafe-inline'",
+    'img-src * data: blob:',
+    "connect-src 'self' data: blob:", // (data: and blob: are the page's own bytes: a picture being made, a test reading one)
+    "font-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+  ].join('; ');
+}
+
 function staticServer(dir, { dev }) {
   const cache = new Map();
   const load = (file) => {
@@ -108,6 +132,7 @@ function staticServer(dir, { dev }) {
       raw, type: MIME[ext] || 'application/octet-stream',
       compressible: /text|json|svg|javascript|manifest/.test(MIME[ext] || ''),
       etag: `"${raw.length.toString(36)}-${Buffer.from(String(fs.statSync(file).mtimeMs)).toString('base64url').slice(-8)}"`,
+      csp: ext === '.html' ? pageCsp(raw.toString('utf8')) : null,
     };
     cache.set(file, entry);
     return entry;
@@ -125,6 +150,7 @@ function staticServer(dir, { dev }) {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
       // app code revalidates (ETag) so a container update reaches browsers immediately
       'Cache-Control': /\.(html|js|css|webmanifest)$/.test(rel) ? 'no-cache' : 'public, max-age=3600',
+      ...(f.csp ? { 'Content-Security-Policy': f.csp } : {}),
     };
     if (etagMatches(req.headers['if-none-match'], f.etag)) { res.writeHead(304, headers); res.end(); return true; }
     const ae = req.headers['accept-encoding'];
@@ -150,16 +176,18 @@ async function readBody(req, limit = 256 * 1024 * 1024) {
   return Buffer.concat(chunks);
 }
 
+// bodies past this are compressed on the thread pool: gzip of a few MB (an export, the TV showcase
+// of a big library) would otherwise hold every other request for tens of milliseconds
+const ASYNC_GZIP_BYTES = 64 * 1024;
+
 function sendJson(req, res, status, data) {
-  let body = Buffer.from(JSON.stringify(data));
+  const body = Buffer.from(JSON.stringify(data));
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
-  if (body.length > 1024 && acceptsEncoding(req.headers['accept-encoding'], 'gzip')) {
-    body = zlib.gzipSync(body, { level: 5 });
-    headers['Content-Encoding'] = 'gzip';
-  }
-  headers['Content-Length'] = body.length;
-  res.writeHead(status, headers);
-  res.end(body);
+  const send = (b) => { headers['Content-Length'] = b.length; res.writeHead(status, headers); res.end(b); };
+  if (body.length <= 1024 || !acceptsEncoding(req.headers['accept-encoding'], 'gzip')) return send(body);
+  headers['Content-Encoding'] = 'gzip';
+  if (body.length < ASYNC_GZIP_BYTES) return send(zlib.gzipSync(body, { level: 5 }));
+  return gzip(body, { level: 5 }).then(send, () => { delete headers['Content-Encoding']; send(body); });
 }
 
 export const DEFAULT_PORT = 7720;
@@ -440,19 +468,27 @@ export function prepareDataDir(dir, log) {
   const uid = Number(process.env.PUID);
   const gid = Number(process.env.PGID);
   if (isRoot && Number.isInteger(uid) && Number.isInteger(gid) && process.env.PUID !== '0') {
+    // lstat, never following a link: a link in the data folder must not hand its target (or, with a
+    // loop, recurse forever); the link itself is re-owned, what it points at is not
     const chownTree = (p) => {
-      try { fs.chownSync(p, uid, gid); } catch { /* best effort (e.g. NFS) */ }
       let st;
-      try { st = fs.statSync(p); } catch { return; }
+      try { st = fs.lstatSync(p); } catch { return; }
+      try { fs.lchownSync(p, uid, gid); } catch { /* best effort (e.g. NFS) */ }
       if (st.isDirectory()) for (const f of fs.readdirSync(p)) chownTree(path.join(p, f));
     };
-    chownTree(dir);
+    // (the data folder itself may be a link to where the data lives: that one is followed)
+    let root = dir;
+    try { root = fs.realpathSync(dir); } catch { /* kept as given */ }
+    chownTree(root);
     try {
+      // root's supplementary groups (root, disk, wheel, ...) go too: setgid/setuid leave them
+      process.setgroups?.([gid]);
       process.setgid(gid);
       process.setuid(uid);
       log.info(`Running as uid ${uid} / gid ${gid}`);
     } catch (err) {
-      log.warn(`Could not switch to PUID ${uid} / PGID ${gid} (${err.message}); continuing as root`);
+      // (a container started with its capabilities dropped cannot switch, and ran like this before)
+      log.warn(`Could not switch to PUID ${uid} / PGID ${gid} (${err.message}); continuing as root. Set PUID=0 to run as root on purpose.`);
     }
   }
   try { fs.accessSync(dir, fs.constants.W_OK); } catch {

@@ -1,3 +1,4 @@
+// @ts-check
 // Answers kept between launches. The memo in stats.js keeps the slow answers (milestones, legends,
 // the TV showcase) only for as long as the process lives: the iPhone app and the Apple TV start a
 // new engine every time they open, so they worked them out afresh each time, seconds on a big

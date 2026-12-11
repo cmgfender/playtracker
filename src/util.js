@@ -1,3 +1,4 @@
+// @ts-check
 export function fmtMinutes(min) {
   const m = Math.round(Number(min) || 0);
   if (m < 60) return `${m}m`;
@@ -66,4 +67,16 @@ export function toTime(v, { span = 'mid' } = {}) {
   } else if (!/\d{4}/.test(s) && !/\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(s)) return null; // no year in it: not a date
   const t = Date.parse(s);
   return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * Let a promise run on its own, its failure logged instead of lost. An error marked `logged`
+ * (the sync logs its own failures, with the account) is not logged a second time.
+ */
+export function background(promise, log, what) {
+  promise?.catch?.((err) => {
+    if (err?.logged) return;
+    log?.warn?.(`${what} failed: ${err?.message || err}`, err instanceof Error ? err : undefined);
+  });
+  return promise;
 }

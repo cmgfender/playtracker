@@ -1,3 +1,4 @@
+import { env } from '../env.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { pipeline } from 'node:stream';
@@ -49,7 +50,7 @@ import { brief } from '../services/brief.js';
 import { showcaseExtras, gameArt, lookback, legendsShowcase } from '../services/showcase.js';
 import fsp from 'node:fs';
 import { httpJson, ProviderError } from '../providers/http.js';
-import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../util.js';
+import { HttpError, toInt, toTime, fmtMinutes as fmtMins, background } from '../util.js';
 
 /** The statuses Vestigo may suggest (services/statussuggest.js). */
 const SUGGESTED = ['completed', 'playing', 'backlog'];
@@ -279,9 +280,23 @@ export function registerRoutes(r, app) {
   }), { summary: 'Auth status', public: true });
   // failed logins per client address: after 5 within 15 minutes, wait (grows up to 15 minutes)
   const failures = new Map();
+  const isLoopback = (a) => a == null || a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+  // a database copy is the whole library, the platform keys in it too: with no password, anyone on
+  // the network could take them. Then a copy leaves the server only for a request from this machine.
+  const canDownload = (c) => runtime !== 'server' || auth.enabled() || isLoopback(c.req.socket?.remoteAddress);
+  const NEEDS_PASSWORD = 'Set a password to download backups: a backup holds your account keys, and without a password anyone on your network could take them. The backups themselves are still made and kept.';
+  // behind a reverse proxy (VESTIGO_TRUST_PROXY=true) every request comes from the proxy: wrong
+  // passwords are counted per address the proxy saw, the last one it added to X-Forwarded-For (the
+  // ones before it are whatever the client claimed). Off by default: without a proxy in front, the
+  // header is the client's own word, and trusting it would let anyone dodge the count.
+  const behindProxy = env('TRUST_PROXY') === 'true';
+  const clientAddress = (req) => {
+    const fwd = behindProxy ? String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) : null;
+    return fwd || req.socket?.remoteAddress || '?';
+  };
   r.post('/api/v1/auth/login', (c) => {
     if (!auth.enabled()) return { ok: true };
-    const ip = c.req.socket.remoteAddress || '?';
+    const ip = clientAddress(c.req);
     const now = Date.now();
     const f = failures.get(ip);
     if (f && f.blockedUntil > now) throw new HttpError(429, `Too many attempts - try again in ${Math.ceil((f.blockedUntil - now) / 1000)}s`);
@@ -290,8 +305,9 @@ export function registerRoutes(r, app) {
       const rec = f && now - f.first < 15 * 60_000 ? f : { first: now, count: 0, blockedUntil: 0 };
       rec.count++;
       if (rec.count >= 5) rec.blockedUntil = now + Math.min(15 * 60_000, 30_000 * 2 ** (rec.count - 5));
+      failures.delete(ip); // re-added last: the oldest are the ones let go when there are too many
       failures.set(ip, rec);
-      if (failures.size > 10_000) failures.clear();
+      for (const k of failures.keys()) { if (failures.size <= 10_000) break; failures.delete(k); }
       throw new HttpError(401, 'Wrong password');
     }
     failures.delete(ip);
@@ -1394,7 +1410,7 @@ export function registerRoutes(r, app) {
     }
     const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
-    if (!providers[platform].push && c.body.sync !== false) sync.sync(id, 'initial').catch(() => {});
+    if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
     return publicAccount(sync.account(id), sync);
   }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
 
@@ -1446,7 +1462,7 @@ export function registerRoutes(r, app) {
     const id = toInt(c.params.id);
     if (!sync.account(id)) throw new HttpError(404, 'Account not found');
     if (c.query.wait === 'true' || c.body.wait) return sync.sync(id, 'manual');
-    sync.sync(id, 'manual').catch(() => {});
+    background(sync.sync(id, 'manual'), app.log, 'Sync');
     return { ok: true, started: true };
   }, { summary: 'Sync now (?wait=true to wait for the result)', query: { wait: 'true' } });
 
@@ -1502,7 +1518,7 @@ export function registerRoutes(r, app) {
     if (c.body.reset) db.prepare('UPDATE entries SET enriched_at = NULL WHERE account_id = ?').run(a.id);
     const p = sync.enrich(a.id);
     if (c.query.wait === 'true') return (await p) || { updated: 0 };
-    p.catch(() => {});
+    background(p, app.log, 'Enrichment');
     return { ok: true, started: true };
   }, {
     summary: 'Fetch achievement times / release dates now to date pre-tracking history, and read due achievements / trophies',
@@ -1526,7 +1542,7 @@ export function registerRoutes(r, app) {
 
   r.post('/api/v1/sync', () => {
     const ids = db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1').all().filter((a) => !providers[a.platform]?.push).map((a) => a.id);
-    for (const id of ids) sync.sync(id, 'manual').catch(() => {});
+    for (const id of ids) background(sync.sync(id, 'manual'), app.log, 'Sync');
     return { ok: true, started: ids.length };
   }, { summary: 'Sync all enabled accounts now' });
 
@@ -1553,7 +1569,7 @@ export function registerRoutes(r, app) {
     // another Yamtrack server or user holds none of what was sent: the next send carries every game
     if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k])) { db.prepare('DELETE FROM yamtrack_sent').run(); settings.set({ yamtrack_last: null }); }
     // turned on: the first send starts now (GET /yamtrack/status follows it)
-    if (v.values.yamtrack_auto && !prev.yamtrack_auto && app.yamtrack?.configured()) app.yamtrack.send({ reason: 'auto' }).catch(() => {});
+    if (v.values.yamtrack_auto && !prev.yamtrack_auto && app.yamtrack?.configured()) background(app.yamtrack.send({ reason: 'auto' }), app.log, 'Yamtrack send');
     // history caps changed -> re-date history with the new limits
     if ('history_learn' in v.values && v.values.history_learn !== prev.history_learn) relearnStyle(db, { settings: settings.all() });
     if (['history_max_day_minutes', 'history_max_game_day_minutes', 'use_recent_on_import'].some((k) => k in v.values && v.values[k] !== prev[k])) {
@@ -1734,6 +1750,7 @@ export function registerRoutes(r, app) {
   });
 
   r.get('/api/v1/backup', async (c) => {
+    if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
     const tmp = path.join(os.tmpdir(), `vestigo-backup-${Date.now()}.db`);
     // a read-only connection of its own: SQLite refuses VACUUM while a statement is running on the
     // app's connection (an export still downloading); either way it copies one consistent snapshot.
@@ -1759,9 +1776,9 @@ export function registerRoutes(r, app) {
     if (!fs.existsSync(file)) throw new HttpError(404, 'No such backup');
     return file;
   };
-  r.get('/api/v1/backups', () => backups().status(), {
+  r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
-    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade, at, bytes }] }',
+    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade, at, bytes }] }',
   });
   r.post('/api/v1/backups', () => {
     const b = backups();
@@ -1770,6 +1787,7 @@ export function registerRoutes(r, app) {
     return b.runAsync({ reason: 'manual' });
   }, { summary: 'Make a backup now (kept with the scheduled ones)', returns: '{ name, bytes, removed: [names] }' });
   r.get('/api/v1/backups/:name', (c) => {
+    if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
     const file = backupFile(c.params.name);
     c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': fs.statSync(file).size });
     fs.createReadStream(file).on('error', () => c.res.destroy()).pipe(c.res);

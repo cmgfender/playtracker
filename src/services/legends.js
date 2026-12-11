@@ -18,7 +18,7 @@ import { franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership } from './legends/members.js';
 import { isConsole } from './legends/consoles.js';
-import { GENS, GEN_BY_ID, MAKER_LIST, MAKER_BY_ID, TREND_LIST, TREND_BY_ID, GENRE_LIST, GENRE_BY_ID } from './legends/catalog.js';
+import { GENS, GEN_BY_ID, MAKER_BY_ID, TREND_LIST, TREND_BY_ID, GENRE_LIST, GENRE_BY_ID } from './legends/catalog.js';
 import { listEras, suggestEras, dismissedEras } from './legends/eras.js';
 import { careerPlays, windowPlays, platformPlays, brief, tell } from './legends/story.js';
 
