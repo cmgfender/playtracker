@@ -28,6 +28,7 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { gameMeta } from '../services/igdb.js';
 import { correction, correctionAsync, undoChange, listChanges, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../services/status.js';
+import { checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS, DateError } from '../services/statusdates.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../services/gaps.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, PLAYED_ON, playedOnList, playthroughQuestions, answerPlaythrough } from '../services/playthroughs.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../services/suggest.js';
@@ -116,6 +117,8 @@ function gameRow(g) {
     created_at: g.created_at, updated_at: g.updated_at,
   };
 }
+/** A date error as the API answers it (400, the plain sentence). */
+const dateHttp = (fn) => { try { return fn(); } catch (e) { if (e instanceof DateError) throw new HttpError(400, e.message); throw e; } };
 
 // Library listing: per-game aggregates come from the (indexed) entries table and the
 // per-day rollup, never from scanning sessions, so it stays fast for huge libraries.
@@ -417,7 +420,7 @@ export function registerRoutes(r, app) {
     if (!g) {
       const bare = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
       if (!bare) throw new HttpError(404, 'Game not found');
-      return { ...gameRow(bare), entries: [], achievements: null, meta: gameMeta(db, id) };
+      return { ...gameRow(bare), entries: [], achievements: null, meta: gameMeta(db, id), dates: gameDates(db, id, { summary: null }) };
     }
     const rows = db.prepare(`SELECT e.*, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? ORDER BY e.playtime_min DESC`).all(id);
     const ach = entrySummaries(db, rows);
@@ -452,6 +455,7 @@ export function registerRoutes(r, app) {
     const agg = db.prepare(`SELECT s.kind, COUNT(*) n, COALESCE(SUM(s.minutes),0) m, MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, MAX(s.minutes) longest
       FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 GROUP BY s.kind`).all(id);
     const k = Object.fromEntries(agg.map((x) => [x.kind, x]));
+    const gameAch = combineSummaries(entries.filter((e) => !e.excluded).map((e) => e.achievements));
     const firstSeen = Math.min(...entries.map((e) => e.first_seen_at));
     return {
       ...gameRow(g),
@@ -465,7 +469,9 @@ export function registerRoutes(r, app) {
       // its franchise, its place in it (release order) and the entries either side
       franchise: gameFranchise(db, id),
       // the game's achievements: its counted entries together (completed when any of them is)
-      achievements: combineSummaries(entries.filter((e) => !e.excluded).map((e) => e.achievements)),
+      achievements: gameAch,
+      // when you started, beat, completed and dropped it, each with a clue when it has no date
+      dates: gameDates(db, id, { summary: gameAch }),
       summary: {
         total_minutes: g.minutes,
         tracked_minutes: k.play?.m || 0,
@@ -550,17 +556,62 @@ export function registerRoutes(r, app) {
       sets.push('notes = ?'); args.push(b.notes ? b.notes.slice(0, 10000) : null);
     }
     for (const f of ['favorite', 'hidden', 'merge_locked']) if (f in b) { sets.push(`${f} = ?`); args.push(flag(b[f])); }
-    const run = () => { if (sets.length) db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, Date.now(), id); };
+    // dates sent with a status (the status toast's Undo takes back the date the status gave):
+    // checked like any change of dates (PATCH /games/{id}/dates is the fix that keeps them undoable)
+    const cur = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
+    const dated = DATE_FIELDS.filter((f) => f in b);
+    if (dated.length) {
+      const { set } = dateHttp(() => checkDates(cur, Object.fromEntries(dated.map((f) => [f, b[f]]))));
+      for (const [col, v] of Object.entries(set)) { sets.push(`${col} = ?`); args.push(v); }
+    }
+    const run = () => {
+      if (!sets.length) return null;
+      const now = Date.now();
+      db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, now, id);
+      // you marked it Beaten, Completed or Dropped right after playing it: that play dates it
+      // (a date you sent with it wins)
+      return 'status' in b && b.status !== cur.status && !(STATUS_DATE[b.status] in b) ? stampStatusDate(db, id, b.status, { now }) : null;
+    };
     // a correction (its name, cover, hidden, kept apart) is kept so it can be undone; notes, status and the rest are not fixes
     const fixed = ['title', 'cover_url', 'hidden', 'merge_locked'].filter((k) => k in b);
-    if (!fixed.length) { run(); return getGame(id); }
+    if (!fixed.length) { const stamped = run(); return { ...getGame(id), stamped }; }
     const was = gameTitle(id);
     const label = 'title' in b && cleanTitle(b.title) !== was ? `Renamed ${was} to ${cleanTitle(b.title)}`
       : 'hidden' in b ? `${flag(b.hidden) ? 'Hid' : 'Showed'} ${was} ${flag(b.hidden) ? 'from' : 'in'} the library`
         : 'merge_locked' in b ? `${flag(b.merge_locked) ? 'Kept new copies of' : 'Let new copies join'} ${was}${flag(b.merge_locked) ? ' apart' : ''}`
           : `Changed the cover of ${was}`;
     return fix(c, { kind: 'edit_game', label, scope: { games: [id] } }, () => { run(); return getGame(id); });
-  }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover', body: '{ status?, rating?, notes?, favorite?, hidden?, title?, cover_url?, merge_locked? }', query: FIX_Q, returns: `the game. A change of title, cover_url, hidden or merge_locked is a fix:${FIX_RET}` });
+  }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover',
+    body: '{ status?, rating?, notes?, favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
+    query: FIX_Q,
+    returns: `the game, and stamped: the date column a new status filled (status beaten / completed / dropped with play in the last ${STAMP_DAYS} days and no date yet: the day of that play) | null. A change of title, cover_url, hidden or merge_locked is a fix:${FIX_RET}` });
+
+  // ---------- when you started, beat, completed (100%) and dropped a game ----------
+  r.patch('/api/v1/games/:id/dates', (c) => {
+    const id = toInt(c.params.id);
+    const cur = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
+    if (!cur) throw new HttpError(404, 'Game not found');
+    const b = c.body || {};
+    const dated = DATE_FIELDS.filter((f) => f in b);
+    if (!dated.length) throw new HttpError(400, `Send one or more of ${DATE_FIELDS.join(', ')} (YYYY, YYYY-MM or YYYY-MM-DD; null clears it)`);
+    const { set, dates } = dateHttp(() => checkDates(cur, Object.fromEntries(dated.map((f) => [f, b[f]]))));
+    const WORDS = { started_on: 'started', beaten_on: 'beat', completed_on: 'completed (100%)', dropped_on: 'dropped' };
+    const changed = Object.keys(set).filter((col) => set[col] !== (cur[col] ?? null));
+    const said = changed.map((col) => (set[col] ? `${WORDS[col]} ${set[col]}` : `no ${col === 'beaten_on' ? 'beaten' : WORDS[col].replace(' (100%)', '')} date`));
+    const label = said.length ? `${cur.title}: ${said.join(', ')}` : `${cur.title}: dates unchanged`;
+    const shape = { before: Object.fromEntries(DATE_FIELDS.map((f) => [f, cur[f] ?? null])), after: dates };
+    if (dry(c)) return { ...fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => writeDates(db, id, set)), dates: shape };
+    return fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => { writeDates(db, id, set); return { dates: gameDates(db, id) }; });
+  }, {
+    summary: 'Set when you started, beat, completed (100%) or dropped a game: a day, a month or just a year. A fix: previewed with dry_run, undoable',
+    body: '{ started_on?, beaten_on?, completed_on?, dropped_on? } each YYYY | YYYY-MM | YYYY-MM-DD, or null to clear. Refused (400): a date in the future or before 1950, a day that does not exist, beaten / completed / dropped before started, completed before beaten (compared as far as both are known: 2024 and 2024-03 agree)',
+    query: FIX_Q,
+    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
+  });
+  r.get('/api/v1/statuses', () => ({ statuses: STATUS_GUIDE, notes: GUIDE_NOTES, dates: DATE_COL, stamp_days: STAMP_DAYS }), {
+    summary: 'What each status means (Beaten vs Completed (100%) vs every achievement), and the date each one keeps',
+    returns: '{ statuses: [{ id, label, short, text, date? (the date column it keeps) }], notes: [{ id, text }], dates: { started, beaten, completed, dropped: column }, stamp_days }',
+  });
 
   r.delete('/api/v1/games/:id', (c) => {
     const id = toInt(c.params.id);
@@ -724,7 +775,12 @@ export function registerRoutes(r, app) {
       const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
         .run(e.id, minutes, started, ended, started, ended, note, now);
       db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), last_synced_at = ? WHERE id = ?').run(minutes, ended, now, e.id);
-      if (b.status && STATUSES.includes(b.status)) db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
+      if (b.status && STATUSES.includes(b.status)) {
+        const was = db.prepare('SELECT status FROM games WHERE id = ?').get(gameId).status;
+        db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
+        // ("Beat it" with the session: that session dates it)
+        if (was !== b.status) stampStatusDate(db, gameId, b.status, { now });
+      }
       return Number(r2.lastInsertRowid);
     }), (id, change) => ({ ...sessionOut(id), change }));
     return logged;
@@ -834,7 +890,10 @@ export function registerRoutes(r, app) {
   r.get('/api/v1/stats/year/:year', (c) => {
     if (!/^\d{4}$/.test(c.params.year)) throw new HttpError(400, 'year must be YYYY');
     return yearInReview(db, toInt(c.params.year), { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
-  }, { summary: 'Year in review', query: { estimates: 'include|exclude' } });
+  }, { summary: 'Year in review', query: { estimates: 'include|exclude' },
+    returns: '{ year, total_minutes, ..., completed (games completed (100%) in the year), beaten (games beaten in it), finished (beaten or completed, a game once), '
+      + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
+      + 'finished_undated (finished games with no date: in no year until one is given) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
   r.get('/api/v1/stats/years', () => {
     // years with play that counts (an excluded entry's play is in no stats)
     const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)').get().d;

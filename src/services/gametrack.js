@@ -14,6 +14,7 @@
 //  - the diary's play sessions are dated evidence too, for the platform they came from
 //  - status, rating and cover fill in only where Vestigo has none; wish-listed games are added
 //  - the achievements / trophies themselves join the platforms' lists (see gameTrackAchievements)
+import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
 import { importedStatus } from './status.js';
 import { tx } from '../db.js';
 import { normalizeTitle } from './titles.js';
@@ -174,7 +175,7 @@ export function gameTrackTables(files) {
 
 export function importGameTrack(db, tables, { settings = null, now = Date.now() } = {}) {
   const res = {
-    gametrack_games: tables.games.length, anchored_entries: 0, anchors: 0, statuses: 0, ratings: 0, covers: 0,
+    gametrack_games: tables.games.length, anchored_entries: 0, anchors: 0, statuses: 0, dates: 0, ratings: 0, covers: 0,
     wishlist_added: 0, imported_titles: 0, skipped_synced: 0, skipped_no_playtime: 0, hidden: 0,
     // the games whose hours are added as history, for the preview to name (the part that adds time)
     hours_added: [], already_imported: 0,
@@ -212,6 +213,13 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     if (v) stampCount.set(v, (stampCount.get(v) || 0) + 1);
   }
   const real = (v) => (v && (stampCount.get(String(v).slice(0, 16)) || 0) <= 5 ? t(v) : null);
+  // GameTrack's own start and finish dates: when you started it, and (by its status) beat, completed
+  // or dropped it. Its stamped dates are no dates (real)
+  const datesOf = (g, status) => {
+    const start = real(g.start_date); const finish = real(g.finish_date);
+    const col = STATUS_DATE[status];
+    return { started_on: start ? dayOf(start) : null, ...(col && finish ? { [col]: dayOf(finish) } : {}) };
+  };
 
   // what Vestigo already tracks
   const synced = db.prepare('SELECT e.id, e.platform, e.ext_id, e.title, e.game_id FROM entries e WHERE e.account_id IS NOT NULL').all();
@@ -392,6 +400,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         if (st && cur.status === 'unset' && !(st === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(st, now, id).changes) res.statuses++;
         if (rating && cur.rating == null && setRating.run(rating, now, id).changes) res.ratings++;
         if (cover && !cur.cover_url && setCover.run(cover, id).changes) res.covers++;
+        res.dates += fillDates(db, id, datesOf(g, status), { now });
         takeMatch(id, g.igdb_id);
       }
     }
@@ -422,6 +431,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
       if (status && status !== 'wishlist' && setStatus.run(status, now, id).changes) res.statuses++; // (imported with time: no wish)
       if (Number(g.user_rating) > 0 && setRating.run(Math.min(10, Number(g.user_rating)), now, id).changes) res.ratings++;
       if (/^https?:\/\//.test(g.poster_url || '') && setCover.run(g.poster_url, id).changes) res.covers++;
+      res.dates += fillDates(db, id, datesOf(g, STATUS.find(([re]) => re.test(g.status || ''))?.[1]), { now });
       takeMatch(id, g.igdb_id);
     }
     flushRollups(db);

@@ -1,4 +1,5 @@
 import { normalizeTitle } from './titles.js';
+import { fillDates, DATE_FIELDS } from './statusdates.js';
 
 // Helpers for games / entries shared by sync, import and the API.
 
@@ -58,6 +59,8 @@ export function mergeGames(db, targetId, sourceIds) {
       notes = CASE WHEN COALESCE(notes,'') = '' THEN ? WHEN COALESCE(?, '') = '' THEN notes ELSE notes || char(10) || ? END,
       favorite = MAX(favorite, ?), status = CASE WHEN status = 'unset' THEN ? ELSE status END, updated_at = ?
       WHERE id = ?`).run(src.cover_url, src.rating, src.notes, src.notes, src.notes, src.favorite, src.status, now, targetId);
+    // when you started, beat, completed or dropped it: the target's own dates win, the other's fill gaps
+    fillDates(db, targetId, Object.fromEntries(DATE_FIELDS.map((f) => [f, src[f]])), { now });
     // "Not now" / "Never suggest" follow the game into the merge (the target's own choice wins)
     db.prepare('UPDATE OR IGNORE suggest_feedback SET game_id = ? WHERE game_id = ?').run(targetId, sid);
     // IGDB metadata too, when the target has none of its own

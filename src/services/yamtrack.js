@@ -14,6 +14,7 @@
 // only gains (time played only goes up, the status only moves forward, empty score, notes and
 // dates are filled), nothing there is deleted or replaced. Only games whose time, status, rating or
 // notes changed since the last send are sent.
+import { dayOf } from './statusdates.js';
 import crypto from 'node:crypto';
 import { parseCsv, importRows } from './importer.js';
 import { normalizeTitle } from './titles.js';
@@ -82,7 +83,7 @@ export function yamtrackGames(text) {
     const source = String(r.source || '').toLowerCase();
     const id = String(r.media_id || '').trim();
     const key = id ? `${source}:${id}` : `title:${title.toLowerCase()}`;
-    const g = games.get(key) || { title, source, id, image: '', minutes: 0, status: null, score: null, notes: [], first: null, last: null };
+    const g = games.get(key) || { title, source, id, image: '', minutes: 0, status: null, score: null, notes: [], first: null, last: null, ends: {} };
     g.minutes += yamtrackMinutes(r.progress);
     const st = FROM_YAMTRACK[String(r.status || '').trim().toLowerCase()];
     if (st && (!g.status || RANK[st] > RANK[g.status])) g.status = st;
@@ -92,6 +93,9 @@ export function yamtrackGames(text) {
     if (note && !g.notes.includes(note)) g.notes.push(note);
     const start = date(r.start_date);
     if (start && (!g.first || start < g.first)) g.first = start;
+    // its end date says when that status was reached (the first completion, the first drop)
+    const end = date(r.end_date);
+    if (st && end && (!g.ends[st] || end < g.ends[st])) g.ends[st] = end;
     for (const v of [r.end_date, r.progressed_at]) {
       const t = date(v);
       if (t && (!g.last || t > g.last)) g.last = t;
@@ -108,6 +112,10 @@ export function yamtrackGames(text) {
     last_played: g.minutes > 0 && g.last ? isoOf(g.last) : '',
     first_played: g.minutes > 0 && g.first ? isoOf(g.first) : '',
     status: g.status || '',
+    // when you started it, completed it, dropped it: as Yamtrack's start and end dates say
+    started_on: g.first ? dayOf(g.first) : '',
+    completed_on: g.ends.completed ? dayOf(g.ends.completed) : '',
+    dropped_on: g.status === 'dropped' && g.ends.dropped ? dayOf(g.ends.dropped) : '',
     // Vestigo rates in stars (2 per star)
     rating: g.score ? Math.max(2, Math.round(g.score / 2) * 2) : '',
     notes: g.notes.join('\n\n'),

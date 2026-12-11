@@ -4,6 +4,7 @@
 // The spreading happens once at write time (see rollup.js -> play_days / play_hours); every
 // query here is an indexed SQL aggregate, so stats stay fast with millions of sessions.
 
+import { finishedIn, undatedFinished } from './statusdates.js';
 import { HttpError } from '../util.js';
 
 const MIN = 60_000;
@@ -402,7 +403,11 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       FROM played pl JOIN games g ON g.id = pl.game_id`).all(from, to).filter((r) => r.first >= from).sort((a, b) => a.first.localeCompare(b.first));
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const best = [...s.series].sort((a, b) => b.minutes - a.minutes)[0];
-    const completed = db.prepare("SELECT COUNT(*) n FROM games WHERE status = 'completed' AND updated_at >= ? AND updated_at < ?").get(new Date(y, 0, 1).getTime(), new Date(y + 1, 0, 1).getTime()).n;
+    // games beaten or completed (100%) this year, by the date of it (statusdates.js), never by when
+    // the record was last edited; a game marked Completed with every achievement and no date of
+    // yours counts on the day the last one unlocked
+    const done = finishedIn(db, from, to);
+    const finishedList = [...new Map(done.map((x) => [x.game_id, x])).values()];
     let longestStreak = 0; let run = 0; let prev = null;
     for (const k of Object.keys(heatmap(db, { year: y, estimates: 'exclude' }).days).sort()) {
       const t = parseDay(k);
@@ -427,7 +432,12 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       weekday: s.weekday,
       new_games: firstPlays.length,
       new_game_list: firstPlays.slice(0, 20).map((r) => ({ ...r, first: parseDay(r.first) })),
-      completed,
+      completed: new Set(done.filter((x) => x.kind === 'completed').map((x) => x.game_id)).size,
+      beaten: new Set(done.filter((x) => x.kind === 'beaten').map((x) => x.game_id)).size,
+      finished: finishedList.length,
+      finished_list: done.slice(0, 50),
+      // finished games with no date at all: not counted in any year until you give one
+      finished_undated: undatedFinished(db),
     };
   });
 }

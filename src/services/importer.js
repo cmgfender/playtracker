@@ -1,4 +1,5 @@
 import { importedStatus } from './status.js';
+import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
@@ -88,7 +89,7 @@ function minutesOf(row) {
 /**
  * Import games + optional session history. Totals not covered by explicit sessions become a
  * 'baseline' (lifetime only), so a mass import never shows up as one giant burst of play.
- * Rows: { title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{date|started_at, minutes, note}] }
+ * Rows: { title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY[-MM[-DD]] or a timestamp), sessions?: [{date|started_at, minutes, note}] }
  */
 export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
   const res = {
@@ -226,12 +227,17 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       notes: !notes ? g.notes : !g.notes ? notes : String(g.notes).includes(notes) ? g.notes : `${g.notes}\n\n${notes}`,
       favorite: Math.max(g.favorite || 0, flag(row.favorite) ? 1 : 0),
     };
+    // when you started, beat, completed or dropped it: only dates the game has none of
+    // (started / beaten / completed / dropped are read too: a spreadsheet's own column names)
+    const dated = fillDates(db, gameId, {
+      started_on: row.started_on ?? row.started, beaten_on: row.beaten_on ?? row.beaten, completed_on: row.completed_on ?? row.completed, dropped_on: row.dropped_on ?? row.dropped,
+    }, { now });
     if (next.status !== g.status || next.rating !== g.rating || next.notes !== g.notes || next.favorite !== (g.favorite || 0)) {
       st.setGame.run(next.status, next.rating, next.notes, next.favorite, now, gameId);
       res.details_filled++;
       return true;
     }
-    return false;
+    return dated > 0;
   };
 
   /** Dates from the file, as evidence: fill gaps, keep the earliest first-played. */
@@ -489,7 +495,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 
 // columns added later go at the end, so whatever reads the export by position keeps working
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
-  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end'];
+  'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -502,7 +508,7 @@ const iso = (t) => (Number.isFinite(t) && t && Math.abs(t) <= 8.64e15 ? new Date
  */
 export function* exportChunks(db, format = 'json') {
   const rows = db.prepare(`SELECT e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name,
-      g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url
+      g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
     ORDER BY (+g.title) COLLATE NOCASE, e.id`);
@@ -527,6 +533,8 @@ export function* exportChunks(db, format = 'json') {
         : null;
     return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice };
   };
+  // when you started, beat, completed or dropped it (only those it has)
+  const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
   // a playthrough you typed: where, and its dates as you set them (an import makes it a playthrough again)
   const playthroughOf = (r) => {
     if (r.account_id != null || !String(r.ext_id || '').startsWith('playthrough:')) return {};
@@ -539,7 +547,8 @@ export function* exportChunks(db, format = 'json') {
     for (const r of rows.iterate()) {
       const rec = { title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
         last_played: iso(r.last_played_at), status: r.status, rating: r.rating, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
-        excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes };
+        excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
+        started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
       const hx = historyOf(r);
       Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
@@ -562,7 +571,7 @@ export function* exportChunks(db, format = 'json') {
     const rec = {
       title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
-      excluded: !!r.excluded, cover_url: r.cover_url, ...historyOf(r), ...playthroughOf(r),
+      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({
         started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end),
         minutes: s.minutes, source: s.source, note: s.note,
