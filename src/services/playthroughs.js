@@ -98,7 +98,9 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}) }), JSON.stringify(hist)).lastInsertRowid);
-  if (p.status && statuses.includes(p.status)) db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'").run(p.status, now, gameId);
+  // (a time you played it takes a game off the wish list: you had it. Its status, if you gave one, else none)
+  if (p.status && statuses.includes(p.status) && p.status !== 'wishlist') db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist')").run(p.status, now, gameId);
+  db.prepare("UPDATE games SET status = 'unset', updated_at = ? WHERE id = ? AND status = 'wishlist'").run(now, gameId);
   // "beat it in 2004": the play's end dates it, as precisely as the play was given (a year, a
   // stretch spread evenly: its month, else its day), only where the game has no date of that kind
   if (p.status && STATUS_DATE[p.status] && (p.end || p.start)) fillDates(db, gameId, { [STATUS_DATE[p.status]]: playEndDate(p) }, { now });
