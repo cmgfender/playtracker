@@ -78,6 +78,37 @@ describe('release audit, web: the demo library', UI, () => {
       clean(h);
     } finally { await h.close(); }
   });
+
+  test('WEB-3: Log a session: a game picked, then its name retyped, is no longer the game logged', async () => {
+    const h = await visit(S, '/', { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      const hades = await minutesOf(S, 'Hades'); const balatro = await minutesOf(S, 'Balatro');
+      await openAddPlay(page);
+      await page.locator('[data-alt="0"]').click();
+      await page.locator('#gp').waitFor();
+      await page.locator('#gp').pressSequentially('Hades');
+      await page.locator('#gp-list [data-pick]').first().waitFor();
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+      await page.locator('#log-form .vh', { hasText: 'Hades picked' }).waitFor({ state: 'attached' });
+      await page.locator('#gp').fill('');
+      await page.locator('#gp').pressSequentially('Balatro');
+      await page.locator('#gp-list [data-pick]', { hasText: 'Balatro' }).waitFor();
+      await page.keyboard.press('Escape'); // the list closes, nothing picked
+      await page.locator('#log-save').click();
+      await toast(page, 'Pick a game first');
+      assert.equal(await minutesOf(S, 'Hades'), hades, 'Hades unchanged');
+      // picked: it is Balatro that gets the hour
+      await page.locator('#gp').fill('Balatr');
+      await page.locator('#gp-list [data-pick]').first().waitFor();
+      await page.locator('#gp-list [data-pick]').first().click();
+      await page.locator('#log-save').click();
+      await toast(page, 'Logged 1h of Balatro');
+      assert.equal(await minutesOf(S, 'Balatro'), balatro + 60);
+      assert.equal(await minutesOf(S, 'Hades'), hades);
+      clean(h);
+    } finally { await h.close(); }
+  });
 });
 
 describe('release audit, web: connecting an account', UI, () => {

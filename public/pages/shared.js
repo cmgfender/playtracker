@@ -333,8 +333,9 @@ function sessionAchLine(s) {
  * option (aria-activedescendant), Enter picks it, Escape closes the list (not the dialog); a hidden
  * live line says how many games were found and which one was picked.
  */
-function gamePicker(input, onPick) {
+function gamePicker(input, onPick, onClear = null) {
   let timer; let seq = 0; let active = -1;
+  let chosen = null; // the title picked: once the text says something else, nothing is picked
   const box = document.createElement('div');
   box.className = 'list card gp-list';
   box.id = 'gp-list';
@@ -373,11 +374,15 @@ function gamePicker(input, onPick) {
   const pick = async (o) => {
     const g = o.dataset.pick ? await api(`/games/${o.dataset.pick}`) : await api('/games', { method: 'POST', body: { title: input.value.trim() } });
     input.value = g.title;
+    chosen = g.title;
     open(false);
     live.textContent = `${g.title} picked`;
     onPick(g);
   };
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160); });
+  input.addEventListener('input', () => {
+    if (chosen != null && input.value.trim() !== chosen) { chosen = null; onClear?.(); }
+    clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160);
+  });
   input.addEventListener('keydown', async (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -421,7 +426,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="log-save">Save session</button>',
     autofocus: !game, // the search is what you came for, keyboard and all
     onMount(el, close) {
-      if (!game) gamePicker(el.querySelector('#gp'), (g) => { picked = g; });
+      if (!game) gamePicker(el.querySelector('#gp'), (g) => { picked = g; }, () => { picked = null; });
       el.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
         const m = Number(b.dataset.quick);
         el.querySelector('[name=h]').value = Math.floor(m / 60);
@@ -561,7 +566,8 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         box.addEventListener('input', follow);
         gameNames().then((xs) => { names = xs; if (box.value.trim()) { say.redo(); follow(); } });
         if (gp) {
-          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); });
+          // a game picked here and then retyped is no longer picked: Add play waits for a pick again
+          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => { picked = null; hint = {}; say.setGame(null, {}); show(); });
           // clearing the search lets the sentence name the game again
           gp.addEventListener('input', () => { if (!gp.value.trim() && byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
         }
