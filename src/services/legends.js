@@ -17,6 +17,7 @@ import { memo, dayKey } from './stats.js';
 import { franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership } from './legends/members.js';
+import { isConsole } from './legends/consoles.js';
 import { GENS, GEN_BY_ID, MAKER_LIST, MAKER_BY_ID, TREND_LIST, TREND_BY_ID, GENRE_LIST, GENRE_BY_ID } from './legends/catalog.js';
 import { listEras, suggestEras, dismissedEras } from './legends/eras.js';
 import { careerPlays, windowPlays, platformPlays, brief, tell } from './legends/story.js';
@@ -31,6 +32,8 @@ const GENRE_MIN_GAMES = 3;
 const PLATFORM_NAMES = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
 // (a console you typed by its key: its own name, Xbox 360 and not X360)
 const platformName = (p) => PLATFORM_NAMES[p] || (p !== 'xbox' && PLAYED_ON[p]) || (/^(?:pc|gog|ea|vr|ps[1-5])$/.test(p) ? p.toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
+// a place play happened: a console by its own name (a Switch you played on is not "imported games"), else the platform's
+const placeName = (p) => (isConsole(p) ? PLAYED_ON[p] : platformName(p));
 
 // (a generation's members are a game's play on its consoles; a series' can be parts of a game - see legends/members.js)
 const playsOf = (m, ids) => careerPlays((ids || []).map((id) => m.genUnits?.get(id) ?? m.units?.get(id) ?? m.games.get(id)).filter(Boolean));
@@ -81,7 +84,7 @@ export function legends(db, settings, { now = Date.now() } = {}) {
         const plays = windowPlays(db, m.games, w.from, w.to);
         return card('era', String(e.id), e.name, plays, { from_day: e.from, to_day: e.to, note: e.note, unlocks: u.n, unlock_games: u.games, weekly: round1(minutesOf(plays) / 60 / weeksOf(w)) });
       }),
-      suggested: suggestEras(db, settings, { today, platformName, places: m.places, genEnds: m.genEnds }),
+      suggested: suggestEras(db, settings, { today, platformName: placeName, places: m.places, consoleEnds: m.consoleEnds }),
       series: fr.items.map((f) => ({ kind: 'series', id: f.id, name: f.name, games: f.games, played: f.played, minutes: f.minutes, from: f.first_day ? Number(f.first_day.slice(0, 4)) : null, to: f.last_day ? Number(f.last_day.slice(0, 4)) : null,
         covers: f.covers.slice(0, 3), mainline: f.mainline, your_era: f.your_era?.name || null })),
       series_total: fr.total,
@@ -121,7 +124,11 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
       if (!g) return null;
       // (yourTo: when it ended for you - your play moved to the next consoles; see legends/members.js)
       const yourTo = m.genEnds?.get(id) ?? null;
-      Object.assign(L, { name: g.name, tagline: g.note, gen: { ...g, yourTo }, plays: playsOf(m, m.sets.generation.get(id)) });
+      // the consoles of it you played on, the most played first
+      const cons = new Map();
+      for (const uid of m.sets.generation.get(id) || []) for (const [k, v] of m.genUnits.get(uid)?.consoles || []) cons.set(k, (cons.get(k) || 0) + v);
+      Object.assign(L, { name: g.name, tagline: g.note, gen: { ...g, yourTo }, plays: playsOf(m, m.sets.generation.get(id)),
+        consoles: [...cons].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => PLAYED_ON[k] || k) });
       own = { generation: { short: g.short, from_day: g.fromDay, to_day: g.toDay, your_to_day: yourTo } };
     } else if (kind === 'trend') {
       const t = TREND_BY_ID.get(id);
@@ -177,7 +184,9 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
     const st = standings(db, now);
     const list = st.rank[kind] || null;
     const at = list ? list.findIndex((x) => x[0] === L.id) : -1;
-    const standing = { share: st.total > 0 && kind !== 'career' ? round1((story.totals.minutes / st.total) * 100) : null, rank: at >= 0 ? at + 1 : null, of: at >= 0 ? list.length : null,
+      // (first of one is no place: left out)
+    const ranked = at >= 0 && list.length > 1;
+    const standing = { share: st.total > 0 && kind !== 'career' ? round1((story.totals.minutes / st.total) * 100) : null, rank: ranked ? at + 1 : null, of: ranked ? list.length : null,
       achievements: L.achievements || 0, weekly: kind === 'era' ? round1(story.totals.minutes / 60 / weeksOf(L.window)) : null };
     return { kind, id: L.id, name: L.name, tagline: L.tagline || null, window: L.window, standing, ...story, ...own };
   });

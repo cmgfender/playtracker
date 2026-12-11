@@ -1,6 +1,8 @@
 // Console generations, for Legends: a generation is what you played on its consoles (see
-// services/legends/consoles.js), whenever you played it - not what came out in its years.
+// services/legends/consoles.js) in each console's own years, as you lived them - not what came out in its years.
 //   from       the day the generation's first major console launched; it runs until the next one's
+//              (each console also keeps its own life, launch to successor: services/legends/consoles.js -
+//              the Game Boy is the 16-bit era's handheld, the Switch the PS4 era's until the Switch 2)
 //   keys       its hardware, as Vestigo keys a console you played on (services/playedon.js)
 //   consoles   its hardware, as IGDB names the platforms (for play that names no console)
 export const GENERATIONS = [
@@ -8,14 +10,14 @@ export const GENERATIONS = [
     keys: ['atari2600'],
     consoles: ['Atari 2600', 'Atari 5200', 'Intellivision', 'ColecoVision', 'Odyssey'] },
   { id: 'gen3', name: 'The 8-bit era', short: 'NES · Master System', from: '1983-07-15', note: 'The Famicom and NES rebuild the business after the crash',
-    keys: ['nes', 'sms', 'gb'],
-    consoles: ['Nintendo Entertainment System', 'Family Computer', 'Family Computer Disk System', 'Sega Master System/Mark III', 'Atari 7800', 'Game Boy'] },
+    keys: ['nes', 'sms'],
+    consoles: ['Nintendo Entertainment System', 'Family Computer', 'Family Computer Disk System', 'Sega Master System/Mark III', 'Atari 7800'] },
   { id: 'gen4', name: 'The 16-bit era', short: 'Super NES · Genesis', from: '1988-10-29', note: 'Super NES against Genesis, and the Game Boy in every pocket',
-    keys: ['snes', 'genesis', 'gbc'],
-    consoles: ['Super Nintendo Entertainment System', 'Super Famicom', 'Sega Mega Drive/Genesis', 'Sega CD', 'Sega 32X', 'TurboGrafx-16/PC Engine', 'Neo Geo AES', 'Neo Geo MVS', 'Sega Game Gear', 'Game Boy Color'] },
+    keys: ['snes', 'genesis', 'gb'],
+    consoles: ['Super Nintendo Entertainment System', 'Super Famicom', 'Sega Mega Drive/Genesis', 'Sega CD', 'Sega 32X', 'TurboGrafx-16/PC Engine', 'Neo Geo AES', 'Neo Geo MVS', 'Sega Game Gear', 'Game Boy'] },
   { id: 'gen5', name: 'The PlayStation and N64 era', short: 'PlayStation · N64 · Saturn', from: '1994-12-03', note: 'Games go 3D and move to discs',
-    keys: ['ps1', 'n64', 'saturn'],
-    consoles: ['PlayStation', 'Nintendo 64', 'Sega Saturn', '3DO Interactive Multiplayer', 'Atari Jaguar', 'Virtual Boy'] },
+    keys: ['ps1', 'n64', 'saturn', 'gbc'],
+    consoles: ['PlayStation', 'Nintendo 64', 'Sega Saturn', '3DO Interactive Multiplayer', 'Atari Jaguar', 'Virtual Boy', 'Game Boy Color'] },
   { id: 'gen6', name: 'The PS2, Xbox and GameCube era', short: 'PS2 · Xbox · GameCube · Dreamcast', from: '2000-03-04', note: 'The PlayStation 2 takes over the living room, the Xbox arrives, the Dreamcast bows out',
     keys: ['ps2', 'xbox_og', 'gamecube', 'dreamcast', 'gba'],
     consoles: ['PlayStation 2', 'Xbox', 'Nintendo GameCube', 'Dreamcast', 'Game Boy Advance'] },

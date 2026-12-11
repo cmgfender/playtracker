@@ -32,13 +32,38 @@ const XBOX_DEVICE = (d) => {
   return s === 'xbox360' ? 'x360' : s === 'xboxone' ? 'xone' : s.startsWith('xboxseries') || s === 'scarlett' ? 'xsx' : null;
 };
 
-/** The day a console came out (its first launch anywhere); else its generation's first day. */
+/** The day a console came out (its first launch anywhere). */
 const LAUNCH = {
-  ps1: '1994-12-03', saturn: '1994-11-22', n64: '1996-06-23', dreamcast: '1998-11-27', ps2: '2000-03-04', gamecube: '2001-09-14', xbox_og: '2001-11-15',
-  x360: '2005-11-22', ps3: '2006-11-11', wii: '2006-11-19', wiiu: '2012-11-18', ps4: '2013-11-15', xone: '2013-11-22', switch: '2017-03-03',
+  atari2600: '1977-09-11', nes: '1983-07-15', sms: '1985-10-20', genesis: '1988-10-29', gb: '1989-04-21', snes: '1990-11-21',
+  ps1: '1994-12-03', saturn: '1994-11-22', n64: '1996-06-23', gbc: '1998-10-21', dreamcast: '1998-11-27', ps2: '2000-03-04', gba: '2001-03-21',
+  gamecube: '2001-09-14', xbox_og: '2001-11-15', nds: '2004-11-21', psp: '2004-12-12',
+  x360: '2005-11-22', ps3: '2006-11-11', wii: '2006-11-19', '3ds': '2011-02-26', vita: '2011-12-17', wiiu: '2012-11-18', ps4: '2013-11-15', xone: '2013-11-22', switch: '2017-03-03',
   xsx: '2020-11-10', ps5: '2020-11-12', switch2: '2025-06-05',
 };
 const launchOf = (k) => LAUNCH[k] || GENS[KEY_GEN.get(k)].fromDay;
+/** The console you would move on to from each one, in its own line (the Switch follows both the Wii U and the 3DS). */
+const NEXT = {
+  nes: 'snes', snes: 'n64', n64: 'gamecube', gamecube: 'wii', wii: 'wiiu', wiiu: 'switch', switch: 'switch2',
+  gb: 'gbc', gbc: 'gba', gba: 'nds', nds: '3ds', '3ds': 'switch',
+  sms: 'genesis', genesis: 'saturn', saturn: 'dreamcast',
+  ps1: 'ps2', ps2: 'ps3', ps3: 'ps4', ps4: 'ps5', psp: 'vita',
+  xbox_og: 'x360', x360: 'xone', xone: 'xsx',
+};
+/** The end of a line: the day the console was retired, with nothing of its own to move on to. */
+const RETIRED = { atari2600: '1992-01-01', dreamcast: '2001-03-31', vita: '2019-03-01' };
+
+/** The day a console came out. */
+export const consoleLaunch = (k) => (KEY_GEN.has(k) ? launchOf(k) : null);
+/** When a console's time ended: its successor's launch (or the day it was retired); null for one still current. */
+export const consoleSuccessorDay = (k) => (NEXT[k] ? launchOf(NEXT[k]) : RETIRED[k] || null);
+/** The consoles that came after one in its own line (the PS5 after the PS4, the 3DS and Switch after the DS). */
+export function consoleLine(k) {
+  const out = []; const seen = new Set([k]);
+  for (let x = NEXT[k]; x && !seen.has(x); x = NEXT[x]) { seen.add(x); out.push(x); }
+  return out;
+}
+/** Every console Vestigo knows, by key. */
+export const CONSOLE_KEYS = [...KEY_GEN.keys()];
 
 /** The newest of `keys` (consoles) already out on `day`; the oldest when none was yet. Null for none. */
 export function pickByDay(keys, day) {
