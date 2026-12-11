@@ -362,3 +362,27 @@ describe('release audit, web: toasts', UI, () => {
     } finally { await h.close(); }
   });
 });
+
+describe('release audit, web: On this iPhone', UI, () => {
+  let S;
+  before(async () => { S = await startApp({ runtime: 'ios' }); seedDemo(S.db, { now: NOW }); });
+  after(() => S?.close());
+  const device = () => { window.vestigoApp = { mode: 'device', haptic() {}, nav() {}, share() {}, openSettings() {} }; };
+
+  test('WEB-17: Settings shows no clock time for the sync schedule ("Daily at 4:00 AM"); Steam\'s steps don\'t say "$5"', async () => {
+    const h = await visit(S, '/settings', { viewport: PHONE, init: device });
+    const { page } = h;
+    try {
+      const v = (await page.locator('[data-val="schedule"]').innerText()).trim();
+      assert.equal(v, 'While the app is open');
+      assert.doesNotMatch(await page.locator('#set-list').innerText(), /Daily at|4:00/);
+      await page.goto(`${S.origin}/accounts?add=1`); await waitView(page);
+      await page.locator('.plat-pick button', { hasText: 'Steam' }).click();
+      await page.locator('#acc-f').waitFor();
+      const form = await page.locator('#acc-f').innerText();
+      assert.doesNotMatch(form, /\$5/);
+      assert.match(form, /bought something in the Steam store/);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+});

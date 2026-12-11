@@ -198,7 +198,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
   const values = (st) => ({
     appearance: `${THEME_NAME[st.theme] || 'Auto'} · ${(ACCENTS.find(([c]) => c === accentOf(st))?.[1] || 'Custom').replace(' (default)', '')}`,
     library: st.library_view === 'list' ? 'List' : 'Covers',
-    schedule: esc(clockWords(st.schedule_label)),
+    // (on the iPhone checks come while the app is open and when iOS allows: a clock time it can't keep is not shown)
+    schedule: state.runtime === 'ios' ? 'While the app is open' : esc(clockWords(st.schedule_label)),
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
     export: { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
