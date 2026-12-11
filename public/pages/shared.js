@@ -214,7 +214,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
 }
 
 /** Sessions one sync split from several launches over the same window: equal parts, no times of their own. */
-const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
+export const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
   && a.kind === 'play' && b.kind === 'play' && a.window_start && a.window_start === b.window_start && a.window_end === b.window_end && a.source !== 'manual' && b.source !== 'manual';
 /**
  * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read

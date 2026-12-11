@@ -402,7 +402,10 @@ export function registerRoutes(r, app) {
         // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
         const p = readPlaythrough(db, gid, { platform: playedOn, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
         checkPlaythrough(db, gid, p);
-        insertPlaythrough(db, gid, p, { now, settings: settings.all() });
+        // a status that dates itself (Beaten, Completed, Dropped) is dated by the end of that play,
+        // as a typed playthrough is ("beat it in 2004")
+        if (STATUS_DATE[c.body.status]) p.status = c.body.status;
+        insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES });
       } else {
         const e = manualEntry(db, gid, now);
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
@@ -579,7 +582,11 @@ export function registerRoutes(r, app) {
     };
     // a correction (its name, cover, hidden, kept apart) is kept so it can be undone; notes, status and the rest are not fixes
     const fixed = ['title', 'cover_url', 'hidden', 'merge_locked'].filter((k) => k in b);
-    if (!fixed.length) { const stamped = run(); return { ...getGame(id), stamped }; }
+    if (!fixed.length) {
+      // (a preview changes nothing: measured and rolled back like any fix's)
+      if (dry(c)) return fix(c, { kind: 'edit_game', label: `Changed ${gameTitle(id)}`, scope: { games: [id] } }, () => { run(); return getGame(id); });
+      const stamped = run(); return { ...getGame(id), stamped };
+    }
     const was = gameTitle(id);
     const label = 'title' in b && cleanTitle(b.title) !== was ? `Renamed ${was} to ${cleanTitle(b.title)}`
       : 'hidden' in b ? `${flag(b.hidden) ? 'Hid' : 'Showed'} ${was} ${flag(b.hidden) ? 'from' : 'in'} the library`
@@ -603,6 +610,8 @@ export function registerRoutes(r, app) {
     const WORDS = { started_on: 'started', beaten_on: 'beaten', completed_on: 'completed (100%)', dropped_on: 'dropped' };
     const changed = Object.keys(set).filter((col) => set[col] !== (cur[col] ?? null));
     const said = changed.map((col) => (set[col] ? `${WORDS[col]} ${whenWords(set[col])}` : `no ${WORDS[col].replace(' (100%)', '')} date`));
+    // the dates as they are: nothing to do, and no fix on record for it
+    if (!changed.length && !dry(c)) return { dates: gameDates(db, id), unchanged: true };
     const label = said.length ? `${cur.title}: ${said.join(', ')}` : `${cur.title}: dates unchanged`;
     const shape = { before: Object.fromEntries(DATE_FIELDS.map((f) => [f, cur[f] ?? null])), after: dates };
     if (dry(c)) return { ...fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => writeDates(db, id, set)), dates: shape };
@@ -611,7 +620,7 @@ export function registerRoutes(r, app) {
     summary: 'Set when you started, beat, completed (100%) or dropped a game: a day, a month or just a year. A fix: previewed with dry_run, undoable',
     body: '{ started_on?, beaten_on?, completed_on?, dropped_on? } each YYYY | YYYY-MM | YYYY-MM-DD, or null to clear. Refused (400): a date in the future or before 1950, a day that does not exist, beaten / completed / dropped before started, completed before beaten (compared as far as both are known: 2024 and 2024-03 agree)',
     query: FIX_Q,
-    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
+    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. Dates the game already has: { dates, unchanged: true } and no fix. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
   });
   r.get('/api/v1/statuses', () => ({ statuses: STATUS_GUIDE, notes: GUIDE_NOTES, dates: DATE_COL, stamp_days: STAMP_DAYS }), {
     summary: 'What each status means (Beaten vs Completed (100%) vs every achievement), and the date each one keeps',
@@ -935,7 +944,7 @@ export function registerRoutes(r, app) {
   }, { summary: 'Year in review', query: { estimates: 'include|exclude' },
     returns: '{ year, total_minutes, ..., completed (games completed (100%) in the year), beaten (games beaten in it), finished (beaten or completed, a game once), '
       + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
-      + 'finished_undated (finished games with no date: in no year until one is given) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
+      + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
   r.get('/api/v1/stats/years', () => {
     // years with play that counts (an excluded entry's play is in no stats)
     const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)').get().d;
@@ -1751,7 +1760,8 @@ export function registerRoutes(r, app) {
     summary: "Home's opening line: the last 7 days (today included) set against your usual week, in words, with the games behind it (tracked play only)",
     returns: '{ day, minutes, days: [{ day, minutes }] (the last 7, oldest first), usual_week_minutes | null (the average of up to 8 weeks before; null under 2 weeks of tracking), usual_day_minutes | null, '
       + 'compare: far_below|below|usual|above|far_above|null, games_played, games: [{ game_id, title, minutes }] (top 5), today: { minutes, game_id?, title? }, last_played: { game_id, title, day } | null, '
-      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked) }',
+      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked), '
+      + 'last_year: { from, to, minutes, game_id, title, game_minutes, estimated, parts } | null (the same 7 days a year ago, when one game held an hour of them; estimated history said with "about") }',
   });
   // ---------- weekly summary ----------
   r.get('/api/v1/summary/week', (c) => {

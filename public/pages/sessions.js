@@ -1,5 +1,5 @@
 import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, toast, undoToast, fail, confirmBox, state, plural } from '../app.js';
-import { sessionItem, sessionRows, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
+import { sessionItem, sessionRows, sameLaunches, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
 
 // =====================================================================
@@ -135,7 +135,9 @@ export async function sessions(view, stale) {
     if (my !== seq || stale()) return;
     const more = !reset && all.length;
     all = (reset ? [] : all).concat(r.items); total = r.total; totalMin = r.total_minutes; cursor = r.next;
-    if (more) drawMore(r.items); else draw();
+    // a fold of launches that the page join cut in two is drawn again whole (rare: one redraw)
+    const cut = more && !selecting && r.items.length && sameLaunches(all[all.length - r.items.length - 1], r.items[0]);
+    if (more && !cut) drawMore(r.items); else draw();
   };
   // the next page loads as the end of the list comes near
   const checkMore = () => {

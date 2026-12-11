@@ -81,6 +81,11 @@ const NAME = { started_on: 'started', beaten_on: 'beaten', completed_on: 'comple
 /** The order dates must keep: each pair [earlier, later]. */
 const ORDER = [['started_on', 'beaten_on'], ['started_on', 'completed_on'], ['started_on', 'dropped_on'], ['beaten_on', 'completed_on']];
 
+/** A game's dates ({ started_on, beaten_on, ... }) keep their order (ORDER): each earlier one on or before its later one. */
+export function datesInOrder(d) {
+  return ORDER.every(([a, b]) => !d[a] || !d[b] || compareDates(d[b], d[a]) >= 0);
+}
+
 /**
  * A change of dates checked against the game's other dates. body: { started_on?, beaten_on?,
  * completed_on?, dropped_on? } (null clears). Returns { set: { col: value }, dates: all four after }.
@@ -116,7 +121,7 @@ export function stampStatusDate(db, gameId, status, { now = Date.now() } = {}) {
   if (!col) return null;
   const g = db.prepare(`SELECT ${DATE_FIELDS.join(', ')} FROM games WHERE id = ?`).get(gameId);
   if (!g || g[col]) return null;
-  const last = lastPlayOf(db, gameId);
+  const last = lastPlayOf(db, gameId, { counted: true });
   if (!last || last > now + DAY || now - last > STAMP_DAYS * DAY) return null;
   const day = dayOf(Math.min(last, now));
   // (never against the game's other dates: a start you set after that play leaves it to you)
@@ -167,7 +172,7 @@ export function gameDates(db, gameId, { summary = undefined } = {}) {
   const g = db.prepare(`SELECT status, ${DATE_FIELDS.join(', ')} FROM games WHERE id = ?`).get(gameId);
   if (!g) return null;
   const firstPlay = db.prepare('SELECT MIN(day) d, MIN(CASE WHEN estimated = 0 THEN day END) t FROM play_days WHERE game_id = ? AND excluded = 0 AND minutes > 0').get(gameId);
-  const last = lastPlayOf(db, gameId);
+  const last = lastPlayOf(db, gameId, { counted: true });
   const ach = summary !== undefined ? summary : achSummary(db, gameId);
   const clue = {
     started_on: firstPlay?.d ? { on: firstPlay.d, from: firstPlay.t === firstPlay.d ? 'first_play' : 'first_play_estimated' } : null,
@@ -221,7 +226,7 @@ export function finishedIn(db, fromDay, toDay) {
 /** Finished games (beaten or completed) that have no date: what Year in review cannot place. */
 export function undatedFinished(db) {
   // (marked Completed with every achievement: it has a day, the last one's)
-  return db.prepare("SELECT id, status FROM games WHERE status IN ('beaten', 'completed') AND beaten_on IS NULL AND completed_on IS NULL AND hidden = 0").all()
+  return db.prepare("SELECT id, status FROM games WHERE status IN ('beaten', 'completed') AND beaten_on IS NULL AND completed_on IS NULL").all()
     .filter((g) => g.status !== 'completed' || !(achSummary(db, g.id)?.completed_at)).length;
 }
 
