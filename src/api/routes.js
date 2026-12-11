@@ -397,7 +397,10 @@ export function registerRoutes(r, app) {
         // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
         const p = readPlaythrough(db, gid, { platform: playedOn, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
         checkPlaythrough(db, gid, p);
-        insertPlaythrough(db, gid, p, { now, settings: settings.all() });
+        // a status that dates itself (Beaten, Completed, Dropped) is dated by the end of that play,
+        // as a typed playthrough is ("beat it in 2004")
+        if (STATUS_DATE[c.body.status]) p.status = c.body.status;
+        insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES });
       } else {
         const e = manualEntry(db, gid, now);
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
@@ -574,7 +577,11 @@ export function registerRoutes(r, app) {
     };
     // a correction (its name, cover, hidden, kept apart) is kept so it can be undone; notes, status and the rest are not fixes
     const fixed = ['title', 'cover_url', 'hidden', 'merge_locked'].filter((k) => k in b);
-    if (!fixed.length) { const stamped = run(); return { ...getGame(id), stamped }; }
+    if (!fixed.length) {
+      // (a preview changes nothing: measured and rolled back like any fix's)
+      if (dry(c)) return fix(c, { kind: 'edit_game', label: `Changed ${gameTitle(id)}`, scope: { games: [id] } }, () => { run(); return getGame(id); });
+      const stamped = run(); return { ...getGame(id), stamped };
+    }
     const was = gameTitle(id);
     const label = 'title' in b && cleanTitle(b.title) !== was ? `Renamed ${was} to ${cleanTitle(b.title)}`
       : 'hidden' in b ? `${flag(b.hidden) ? 'Hid' : 'Showed'} ${was} ${flag(b.hidden) ? 'from' : 'in'} the library`
@@ -598,6 +605,8 @@ export function registerRoutes(r, app) {
     const WORDS = { started_on: 'started', beaten_on: 'beaten', completed_on: 'completed (100%)', dropped_on: 'dropped' };
     const changed = Object.keys(set).filter((col) => set[col] !== (cur[col] ?? null));
     const said = changed.map((col) => (set[col] ? `${WORDS[col]} ${whenWords(set[col])}` : `no ${WORDS[col].replace(' (100%)', '')} date`));
+    // the dates as they are: nothing to do, and no fix on record for it
+    if (!changed.length && !dry(c)) return { dates: gameDates(db, id), unchanged: true };
     const label = said.length ? `${cur.title}: ${said.join(', ')}` : `${cur.title}: dates unchanged`;
     const shape = { before: Object.fromEntries(DATE_FIELDS.map((f) => [f, cur[f] ?? null])), after: dates };
     if (dry(c)) return { ...fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => writeDates(db, id, set)), dates: shape };
@@ -606,7 +615,7 @@ export function registerRoutes(r, app) {
     summary: 'Set when you started, beat, completed (100%) or dropped a game: a day, a month or just a year. A fix: previewed with dry_run, undoable',
     body: '{ started_on?, beaten_on?, completed_on?, dropped_on? } each YYYY | YYYY-MM | YYYY-MM-DD, or null to clear. Refused (400): a date in the future or before 1950, a day that does not exist, beaten / completed / dropped before started, completed before beaten (compared as far as both are known: 2024 and 2024-03 agree)',
     query: FIX_Q,
-    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
+    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. Dates the game already has: { dates, unchanged: true } and no fix. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
   });
   r.get('/api/v1/statuses', () => ({ statuses: STATUS_GUIDE, notes: GUIDE_NOTES, dates: DATE_COL, stamp_days: STAMP_DAYS }), {
     summary: 'What each status means (Beaten vs Completed (100%) vs every achievement), and the date each one keeps',

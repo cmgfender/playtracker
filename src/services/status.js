@@ -15,12 +15,14 @@ export const STILL_PLAYING_DAYS = 90;
 const KEY = (gameId) => `still:${gameId}`;
 
 /** The last time a game was really played: copies' last-played dates and logged or synced sessions (never Vestigo's own date guesses). */
-export function lastPlayOf(db, gameId) {
+export function lastPlayOf(db, gameId, { counted = false } = {}) {
+  // counted: only copies that count (a copy you set to not count says nothing of when you played)
+  const ex = counted ? ' AND excluded = 0' : '';
   const r = db.prepare(`SELECT MAX(t) t FROM (
-      SELECT MAX(last_played_at) t FROM entries WHERE game_id = ? AND last_played_at > 0
+      SELECT MAX(last_played_at) t FROM entries WHERE game_id = ? AND last_played_at > 0${ex}
       UNION ALL
       SELECT MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
-        WHERE e.game_id = ? AND s.source <> 'inferred' AND s.minutes > 0)`).get(gameId, gameId);
+        WHERE e.game_id = ? AND s.source <> 'inferred' AND s.minutes > 0${counted ? ' AND e.excluded = 0' : ''})`).get(gameId, gameId);
   return r?.t || null;
 }
 

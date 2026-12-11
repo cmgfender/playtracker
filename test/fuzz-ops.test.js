@@ -2,7 +2,7 @@
 // reports from a platform (more time, less time, a new title, a game gone), sessions logged, edited,
 // converted and deleted, games merged, entries moved, split and excluded, history dated by hand and
 // reset, settings switched, the clock moving on, fixes undone (the newest and old ones), playthroughs
-// typed and questions answered (Same play?, Which days?, Still playing?). Each seed is one library's life; a failure names the
+// typed and questions answered (Same play?, Which days?, Still playing?), statuses and their dates set. Each seed is one library's life; a failure names the
 // seed and the step, so it can be replayed (FUZZ_SEED=7 FUZZ_STEPS=400 node --test test/fuzz-ops.test.js).
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { clock, local, startApp, guardNetwork, restoreNetwork, totalsMismatch, rollupMismatch, DAY, HOUR, MIN } from './suite/helpers/sessions-stats-harness.js';
 import { violations } from './helpers/tv-contract.js';
 
-const SEEDS = process.env.FUZZ_SEED ? [Number(process.env.FUZZ_SEED)] : [1, 2, 3, 4, 5, 6];
+const SEEDS = process.env.FUZZ_SEED ? [Number(process.env.FUZZ_SEED)] : process.env.FUZZ_FROM ? Array.from({ length: Number(process.env.FUZZ_N || 10) }, (_, i) => Number(process.env.FUZZ_FROM) + i) : [1, 2, 3, 4, 5, 6];
 const STEPS = Number(process.env.FUZZ_STEPS || 140);
 const TITLES = ['Halo 3', 'Halo: Reach', 'Hades', 'Celeste', 'Portal 2', 'Stardew Valley', 'DARK SOULS III', 'Tetris Effect', 'Outer Wilds', 'Forza Horizon 5', 'Mass Effect 2', 'The Witcher 3: Wild Hunt'];
 
@@ -30,6 +30,7 @@ for (const seed of SEEDS) {
       const pick = (xs) => xs[Math.floor(r() * xs.length)];
       const int = (a, b) => a + Math.floor(r() * (b - a + 1));
       const log = [];
+      const dayStr = () => { const d = new Date(clock.now - Math.floor(r() * 400) * DAY); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
       const accounts = [];
       const reported = new Map(); // account id -> Map ext -> { title, minutes }
       const q = (sql, ...a) => h.db.prepare(sql).all(...a);
@@ -86,13 +87,13 @@ for (const seed of SEEDS) {
           return `delete session ${s.id} -> ${(await call('DELETE', `/sessions/${s.id}`)).status}`;
         },
         async bulk() {
-          const ids = q("SELECT id FROM sessions WHERE source != 'inferred' ORDER BY RANDOM() LIMIT 3").map((x) => x.id);
+          const all = q("SELECT id FROM sessions WHERE source != 'inferred' ORDER BY id").map((x) => x.id); const ids = [...new Set([pick(all), pick(all), pick(all)])].filter((x) => x != null);
           if (!ids.length) return 'skip';
           const action = pick(['baseline', 'play', 'delete']);
           return `bulk ${action} ${ids} -> ${(await call('POST', '/sessions/bulk', { ids, action })).status}`;
         },
         async merge() {
-          const gs = q('SELECT id FROM games ORDER BY RANDOM() LIMIT 2');
+          const ga = q('SELECT id FROM games ORDER BY id'); const a1 = pick(ga); const gs = ga.length < 2 ? [] : [a1, pick(ga.filter((x) => x !== a1))];
           if (gs.length < 2) return 'skip';
           return `merge ${gs[1].id} into ${gs[0].id} -> ${(await call('POST', `/games/${gs[0].id}/merge`, { source_ids: [gs[1].id] })).status}`;
         },
@@ -233,6 +234,22 @@ for (const seed of SEEDS) {
           reported.delete(acc);
           return `delete account ${acc} -> ${(await call('DELETE', `/accounts/${acc}${r() < 0.5 ? '?keep=true' : ''}`)).status}`;
         },
+        async statusOp() {
+          const gs = h.db.prepare('SELECT id FROM games ORDER BY id').all(); if (!gs.length) return 'skip'; const g = pick(gs);
+          const st = pick(['backlog', 'playing', 'paused', 'beaten', 'completed', 'dropped', 'wishlist', 'unset']);
+          const body = { status: st };
+          if (r() < 0.3) body[pick(['started_on', 'beaten_on', 'completed_on', 'dropped_on'])] = pick([null, '2019', '2024-03', '2024-03-07', dayStr()]);
+          const res = await call('PATCH', `/games/${g.id}`, body);
+          return `status ${g.id} ${JSON.stringify(body)} -> ${res.status}`;
+        },
+        async datesOp() {
+          const gs = h.db.prepare('SELECT id FROM games ORDER BY id').all(); if (!gs.length) return 'skip'; const g = pick(gs);
+          const body = {};
+          for (const k of ['started_on', 'beaten_on', 'completed_on', 'dropped_on']) if (r() < 0.4) body[k] = pick([null, '2018', '2019-06', '2020-01-15', '2024', dayStr()]);
+          if (!Object.keys(body).length) body.beaten_on = '2021';
+          const res = await call('PATCH', `/games/${g.id}/dates`, body);
+          return `dates ${g.id} ${JSON.stringify(body)} -> ${res.status}`;
+        },
         // two things at once (a sync finishing while a session is logged)
         async parallel() {
           const names = [pick(['report', 'session', 'presence', 'editSession', 'game', 'history', 'playtime']), pick(['report', 'session', 'presence', 'exclude', 'merge', 'move'])];
@@ -242,8 +259,9 @@ for (const seed of SEEDS) {
       };
       const weighted = ['report', 'report', 'report', 'report', 'session', 'session', 'session', 'wait', 'wait', 'wait', 'add', 'editSession', 'editSession', 'deleteSession', 'bulk', 'merge', 'move', 'split', 'exclude', 'playtime',
         'history', 'history', 'game', 'game', 'deleteGame', 'settings', 'reinfer', 'era', 'account',
-        'presence', 'presence', 'presence', 'importRows', 'importRows', 'restart', 'longWait', 'deleteAccount', 'parallel', 'parallel', 'undo', 'undo', 'undoOld', 'playthrough', 'samePlay', 'whichDays', 'stillPlaying'];
+        'presence', 'presence', 'presence', 'importRows', 'importRows', 'restart', 'longWait', 'deleteAccount', 'parallel', 'parallel', 'undo', 'undo', 'undoOld', 'playthrough', 'samePlay', 'whichDays', 'stillPlaying', 'statusOp', 'statusOp', 'datesOp', 'datesOp', 'undo', 'undoOld'];
 
+      if (process.env.FUZZ_FOCUS) { weighted.length = 0; weighted.push(...process.env.FUZZ_FOCUS.split(',')); }
       const check = async (step) => {
         const where = `seed ${seed}, step ${step}:\n${log.slice(-8).join('\n')}\n`;
         assert.deepEqual(totalsMismatch(h.db), [], `entry totals equal their sessions; ${where}`);
@@ -264,7 +282,14 @@ for (const seed of SEEDS) {
           console.log('LOG', log.filter((l) => /presence|report|longWait|restart|wait/.test(l)).slice(-14).join('\n'));
         }
         assert.deepEqual(backwards.map((x) => ({ ...x })), [], `no session ending before it starts (now ${clock.now}); ${where}`);
+        { const cmp = (a, b) => { const n = Math.min(a.length, b.length); return a.slice(0, n) < b.slice(0, n) ? -1 : a.slice(0, n) > b.slice(0, n) ? 1 : 0; };
+          for (const g of h.db.prepare('SELECT id, started_on s, beaten_on b, completed_on c, dropped_on d FROM games').all()) {
+            for (const [x, y] of [['s', 'b'], ['s', 'c'], ['s', 'd'], ['b', 'c']]) if (g[x] && g[y]) assert.ok(cmp(g[y], g[x]) >= 0, `dates in order ${JSON.stringify(g)}; ${where}`);
+            for (const k of ['s', 'b', 'c', 'd']) if (g[k]) assert.match(g[k], /^\d{4}(-\d{2}(-\d{2})?)?$/, `date shape; ${where}`);
+          } }
         if (step % 10 && step !== STEPS) return;
+        { const pl = (await call('GET', '/stats/lifetime')).body.games_played; const tc = (await call('GET', '/stats/trophy-case')).body.games; const lg = (await call('GET', '/legends')).body.career.played; const sa = (await call('GET', '/stats?range=all')).body.games_played;
+          assert.deepEqual([tc, lg, sa], [pl, pl, pl], `games played agree (lifetime, trophies, legends, stats all); ${where}`); }
         // the pages agree with the database and with each other
         const sum = one('SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE excluded = 0').m;
         const life = (await call('GET', '/stats/lifetime')).body;
