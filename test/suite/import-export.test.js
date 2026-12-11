@@ -795,7 +795,8 @@ describe('rows for games a synced Steam account tracks join it', () => {
     // a real tracked Hades session, reported through the API
     const [h] = t.entriesOf('Hades');
     const at = Date.now() - 40 * MIN;
-    await t.ok(t.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1230, last_played_at: iso(at) }));
+    // (Steam's report, as a sync makes it: POST /entries/:id/playtime refuses a Steam copy, ENGINE-8)
+    await t.sync.report(h.account_id, [{ extId: h.ext_id, title: h.title, playtimeMin: 1230, lastPlayedAt: at }]);
     steam.set(1145360, { minutes: 1230, lastPlayed: at });
     const synced = t.sessionsOf(h.id, 'play');
     assert.equal(synced.length, 1);
@@ -974,7 +975,7 @@ describe('linking an account later adopts imported copies', () => {
       await a.linkSteam(m1);
       const [h] = a.entriesOf('Hades');
       const at = Date.now() - 40 * MIN;
-      await a.ok(a.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1230, last_played_at: iso(at) }));
+      await a.sync.report(h.account_id, [{ extId: h.ext_id, title: h.title, playtimeMin: 1230, lastPlayedAt: at }]);
       m1.set(1145360, { minutes: 1230, lastPlayed: at });
       await a.ok(a.importJson({ games: [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 900, sessions: [{ started_at: iso(ago(300, 2)), minutes: 120 }] }] }));
       const mc = await a.ok(a.post('/games', { title: 'Minecraft', status: 'playing' }));
@@ -1168,7 +1169,7 @@ describe('export (streamed JSON / CSV), round trips and SQLite backup', () => {
     await a.linkSteam(steam);
     const [h] = a.entriesOf('Hades');
     const at = Date.now() - 50 * MIN;
-    await a.ok(a.post(`/entries/${h.id}/playtime`, { playtime_minutes: 1245, last_played_at: iso(at) }));
+    await a.sync.report(h.account_id, [{ extId: h.ext_id, title: h.title, playtimeMin: 1245, lastPlayedAt: at }]);
     steam.set(1145360, { minutes: 1245, lastPlayed: at });
     const mc = await a.ok(a.post('/games', { title: 'Minecraft', status: 'playing' }));
     await a.ok(a.post('/sessions', { game_id: mc.id, minutes: 120, started_at: iso(ago(3, 4)), note: 'base, "castle"' }));

@@ -150,3 +150,22 @@ test('WEB-19 / ENGINE-12: lenient parsing says what it did not take as written',
   assert.match(ta.body.warnings.join('\n'), /newer TrueAchievements tool \(format 99\)/);
   assert.equal(h.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE 'Halo%' OR title = 'Hades'").get().n, 0);
 });
+
+test('ENGINE-8: a total set through the API on a copy Steam syncs is refused, so later real play is never swallowed', async () => {
+  const h = await fresh('2025-03-01T17:00:00Z');
+  // a Steam copy as a sync leaves it (no network here: the rows a sync writes)
+  const acc = h.db.prepare("INSERT INTO accounts(platform, name, created_at) VALUES ('steam', 'Steam', ?) RETURNING id").get(Date.now()).id;
+  const gid = (await h.post('/games', { title: 'Portal 2', merge: false })).id;
+  const e = h.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_synced_at) VALUES (?, ?, 'steam', '620', 'Portal 2', 600, 600, ?, ?) RETURNING id").get(acc, gid, Date.now(), Date.now()).id;
+  h.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, created_at) VALUES (?, 'sync', 'baseline', 600, ?)").run(e, Date.now());
+  const r = await h.call('POST', `/entries/${e}/playtime`, { playtime_minutes: 900 });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.match(r.body.error, /Steam reports Portal 2's time itself, so its total can't be set here/);
+  assert.equal(h.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(e).m, 600, 'unchanged');
+  // a push account reports this way, as before
+  const push = await h.post('/accounts', { platform: 'custom', name: 'Deck', config: {} });
+  await h.post(`/accounts/${push.id}/report`, { games: [{ id: 'b', title: 'Balatro', playtime_minutes: 500 }] });
+  const pe = h.db.prepare('SELECT id FROM entries WHERE account_id = ?').get(push.id).id;
+  assert.equal((await h.call('POST', `/entries/${pe}/playtime`, { playtime_minutes: 545 })).status, 200);
+  assert.equal(h.db.prepare('SELECT playtime_min m FROM entries WHERE id = ?').get(pe).m, 545);
+});

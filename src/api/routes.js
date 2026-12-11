@@ -744,6 +744,13 @@ export function registerRoutes(r, app) {
     const note = textField(c.body, 'note', MAX_NOTE);
     if (total > MAX_PLAYTIME_MIN) throw new HttpError(400, `playtime_minutes cannot be more than ${MAX_PLAYTIME_MIN} (a hundred years)`);
     if (e.account_id) {
+      // a platform Vestigo reads itself (Steam, Xbox, PlayStation, Nintendo) owns this copy's total: one
+      // set here was no report of play, could not be undone, and swallowed the real play that came next
+      // (a total above the platform's is its high-water mark). Only a push account reports this way.
+      const acc = db.prepare('SELECT platform, name FROM accounts WHERE id = ?').get(e.account_id);
+      if (!providers[acc?.platform]?.push) {
+        throw new HttpError(409, `${providers[acc?.platform]?.label || acc?.name || 'The platform'} reports ${e.title}'s time itself, so its total can't be set here: the next sync would take it back. Log missing play as a session on the game (POST /api/v1/sessions with its game_id), or fix its history.`);
+      }
       const res = await sync.report(e.account_id, [{ extId: e.ext_id, title: e.title, playtimeMin: total, lastPlayedAt: toTime(c.body.last_played_at) }]);
       return res;
     }
@@ -765,7 +772,7 @@ export function registerRoutes(r, app) {
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
-  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session', body: '{ playtime_minutes, last_played_at? }' });
+  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session. For an entry of an account Vestigo syncs itself (Steam, Xbox, PlayStation, Nintendo) it is refused (409): the platform owns that total', body: '{ playtime_minutes, last_played_at? }' });
 
   // ---------- sessions ----------
   r.get('/api/v1/sessions', (c) => {
