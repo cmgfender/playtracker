@@ -115,6 +115,7 @@ export async function accountModal(platforms, existing = null) {
           const schedule = !ownBox ? (a.schedule ?? null) : ownBox.checked ? readSchedule(el, 'a_') : null;
           return { platform: p, name: f.name.value.trim() || info.label, config, schedule };
         };
+        el.querySelector('#acc-f').addEventListener('input', () => { const sv = el.querySelector('#acc-save'); if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent = 'Connect & import'; } });
         el.querySelector('#acc-test')?.addEventListener('click', async (ev) => {
           const b = ev.currentTarget; b.disabled = true; b.textContent = 'Testing…';
           const out = el.querySelector('#acc-test-r');
@@ -138,8 +139,19 @@ export async function accountModal(platforms, existing = null) {
               await api(`/accounts/${existing.id}`, { method: 'PATCH', body });
               toast('Account saved');
             } else {
+              // WEB-7: wrong details are caught before the account is made, and the sheet keeps what you typed.
+              // (Not for a sign-in link: a one-time code would be spent by the check. Connect anyway skips it.)
+              if (!info.push && !info.fields.some((f) => f.sign_in) && !b.dataset.anyway) {
+                const out = el.querySelector('#acc-test-r');
+                try { await api('/accounts/test', { method: 'POST', body }); } catch (e) {
+                  out.innerHTML = `<div class="card" role="alert" style="padding:12px;border-color:var(--bad)"><b style="color:var(--bad)">Not connected yet.</b> ${esc(e.message)}<div class="muted">Check the details and try again. If ${esc(info.label)} is only down for now, Connect anyway and Vestigo keeps trying.</div></div>`;
+                  out.scrollIntoView?.({ block: 'nearest' });
+                  b.dataset.anyway = '1'; b.disabled = false; b.textContent = 'Connect anyway';
+                  return;
+                }
+              }
               await api('/accounts', { method: 'POST', body });
-              toast(info.push ? 'Account created' : 'Connected — importing your library…');
+              toast(info.push ? 'Account created' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
               syncStarted();
               setTimeout(() => watchSync(), 1000);
             }
