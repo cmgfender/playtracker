@@ -130,7 +130,7 @@ function savedTick(at, what) {
 export const SETTINGS_INDEX = [
   ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription icloud device']]],
   ['Display', [
-    ['appearance', 'Appearance', 'theme', '#7656ff', 'theme dark light black auto colour color accent density compact time format hours week monday sunday start page install app'],
+    ['appearance', 'Appearance', 'theme', '#7656ff', 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
     ['home', 'Today page', 'home', '#f59e0b', 'home dashboard sections order show hide'],
   ]],
@@ -374,7 +374,7 @@ export async function settings(view, stale) {
           <div id="set-layout"></div>
         </div>
         <div class="card set-pane" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
-          <p class="small muted" style="margin-top:-6px">How often Vestigo checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.</p>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? 'How often Vestigo checks your accounts while the app is open. In the background iOS chooses when it may check, so those checks can come later than this. The playtime added between two checks becomes one session. Saved as you change it.' : 'How often Vestigo checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.'}</p>
           <form class="stack" id="sched-f">${scheduleFields(s)}</form>
         </div>
         <div class="card set-pane" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
@@ -408,9 +408,9 @@ export async function settings(view, stale) {
         </div>
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a><a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a></div>
-          <p class="small muted">Everything is stored in the container’s <code>/data</code> volume — on Unraid, map it to a folder under <code>/mnt/user/appdata</code>. <a href="/system" data-link class="link">System</a> shows the database file in use.</p>
+          <p class="small muted">${onDevice ? 'Your library is kept on this iPhone and in your iCloud. The files above are copies you can keep anywhere, or move to a Vestigo server.' : 'Everything is stored in the container’s <code>/data</code> volume — on Unraid, map it to a folder under <code>/mnt/user/appdata</code>. <a href="/system" data-link class="link">System</a> shows the database file in use.'}</p>
           ${bk ? `<h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
-          ${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, bk.dir ? `Copies of the database in <code>${esc(bk.dir)}</code>${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}` : 'Not available: this instance keeps its database in memory')}
+          ${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, bk.dir ? `${onDevice ? 'Copies of your library kept on this iPhone' : `Copies of the database in <code>${esc(bk.dir)}</code>`}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}` : 'Not available: this instance keeps its database in memory')}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
           <div class="setting"><div><div class="t">Keep</div><div class="d">The oldest are removed beyond this many. A copy made before an update changes the database, or before an import, is kept apart (the last 3 of each).</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
           <div id="bk-box">${backupBox(bk)}</div>` : ''}
@@ -449,7 +449,7 @@ export async function settings(view, stale) {
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
-          <p class="small muted" style="margin-top:-6px">Messages from this server to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link.${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ' Alerts on an iPhone are set in the Vestigo iPhone app.'}</p>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? 'Messages to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link, sent when this iPhone checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.' : 'Messages from this server to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link.'}${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ' Alerts on an iPhone are set in the Vestigo iPhone app.'}</p>
           <div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with ntfy, Gotify bridges, Home Assistant, n8n…</div></div>
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
           ${sw('weekly_summary', 'Weekly summary', `Last week’s hours, top games, new games and achievements, sent on ${WEEKDAY[s.week_starts_on ?? 1]}s (the first day of your week)`)}

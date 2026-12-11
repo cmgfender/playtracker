@@ -91,7 +91,16 @@ test('what you finish by length: only with IGDB\'s times to beat for enough game
     const long = [0, 1, 2].map((i) => w.game(`Long ${i}`, { status: i < 1 ? 'beaten' : 'unset', ttb: 80 * 60 }));
     for (const e of [...short, ...long]) w.play(e, at(10, 20), 120);
     w.done();
-    assert.equal(text(find(w.d, '365d', 'finish_length')), 'You finished 3 of 4 games under 20 hours you played, and 1 of 3 over 60.');
+    // all time: every finished game, dated or not
+    assert.equal(text(find(w.d, 'all', 'finish_length')), 'You finished 3 of 4 games under 20 hours you played, and 1 of 3 over 60.');
+    // a range: only games finished in it, by the dates Year in review counts (none dated yet: not said)
+    assert.equal(find(w.d, '365d', 'finish_length'), undefined, 'finished, but not on a day in the range');
+    const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    w.d.prepare("UPDATE games SET completed_on = ? WHERE status = 'completed'").run(day(at(10, 20)));
+    w.d.prepare("UPDATE games SET beaten_on = ? WHERE status = 'beaten'").run(day(at(10, 20)));
+    // (finished long ago and played again now: not finished in this range)
+    w.d.prepare("UPDATE games SET completed_on = '2001-05-01' WHERE title = 'Short 0'").run();
+    assert.equal(text(find(w.d, '365d', 'finish_length')), 'In the last 365 days, you finished 2 of 4 games under 20 hours you played, and 1 of 3 over 60.');
     w.d.prepare('DELETE FROM game_meta').run();
     assert.equal(find(w.d, '365d', 'finish_length'), undefined, 'no times to beat: not said');
   } finally { w.a.close(); }
