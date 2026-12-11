@@ -168,6 +168,24 @@ describe('Vestigo web UI: what a new user finds', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('without IGDB a game page says time to beat and genres can be had, links to the setting, and "Not now" puts it off', async () => {
+    const h = await openPage(browser, S.origin, { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/game/${id['Lately Played']}`);
+      await waitView(page);
+      const card = page.locator('#g-igdb-setup');
+      await card.waitFor();
+      assert.equal(await card.locator('a[href="/settings#metadata"]').count(), 1);
+      await card.getByRole('button', { name: 'Not now' }).click();
+      assert.equal(await card.count(), 0);
+      await page.reload();
+      await waitView(page);
+      assert.equal(await page.locator('#g-igdb-setup').count(), 0, 'put off on this device');
+      clean(h);
+    } finally { await h.close(); }
+  });
+
   test('Share on a desktop browser saves a 1080x1350 picture of the year, not a link to a private server', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });
     const { page } = h;

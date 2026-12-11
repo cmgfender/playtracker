@@ -169,11 +169,12 @@ export async function game(view, id, stale) {
   const fcP = api(`/games/${id}/forecast`).catch(() => null);
   const below = Promise.all([api(`/stats/records?range=all&game_id=${id}`).catch(() => null), import('../insights.js'), fcP]);
   below.catch(() => {});
-  const [g, ach, curve, fc] = await Promise.all([
+  const [g, ach, curve, fc, ig] = await Promise.all([
     api(`/games/${id}`),
     api(`/games/${id}/achievements`).catch(() => null),
     api(`/games/${id}/stats`).catch(() => null),
     fcP,
+    api('/igdb/status').catch(() => null),
   ]);
   if (stale()) return;
   setTitle(g.title);
@@ -342,7 +343,7 @@ export async function game(view, id, stale) {
     let L = (storyCard ? 90 + story.chapters.length * 62 : 0) + (heatCard ? 260 : 0) + (curveCard ? 360 : 0) + 90 + Math.max(1, recent.length) * 66 + new Set(recent.map((x) => dayKey(x.ended_at || x.window_end || x.created_at))).size * 40 + baselines.length * 50;
     let R = (hasAch ? 230 + shown * 64 + (shown ? 40 : 0) + (ach.items.some((x) => !x.unlocked) ? 50 : 0) : 0) + 190;
     const srcH = 130 + g.entries.length * 92 + g.entries.filter((e) => e.history).length * 50;
-    const about = aboutCard(g);
+    const about = aboutCard(g) || igdbSetupCard(g, ig);
     if (about) R += 240;
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
@@ -428,6 +429,11 @@ export async function game(view, id, stale) {
     if (cards.length) notes.insertAdjacentHTML('afterend', cards.join(''));
   }).catch(() => { /* the page stands without them */ });
   let nt;
+  view.querySelector('[data-igdb-later]')?.addEventListener('click', (e) => {
+    try { localStorage.setItem(IGDB_LATER, String(Date.now())); } catch { /* private mode */ }
+    e.target.closest('.card')?.remove();
+    toast('Okay. It stays in Settings, under Game details.');
+  });
   // the notes sit far down the page: the pencil beside the stars goes there and puts the cursor in them
   $('#g-note-go')?.addEventListener('click', () => {
     const t = $('#g-notes');
@@ -907,6 +913,20 @@ function forecastCard(f) {
 const BY = { steam: 'its Steam id', title: 'its title', manual: 'you', import: 'the app you imported it from' };
 const tagLink = (kind, name) => `<a class="chip" href="${tagHref(kind, name)}" data-link>${esc(name)}</a>`;
 const hrs = (m) => fmtMin(m, { short: m >= 600 });
+
+/**
+ * Without IGDB the game page has no time to beat, genres or release date, and nothing says they could
+ * be there: one card says what they are and where to turn them on, until it is set up or put off.
+ */
+const IGDB_LATER = 'vestigo-igdb-later';
+const IGDB_LATER_DAYS = 60;
+function igdbSetupCard(g, ig) {
+  if (g.meta || !ig || ig.configured || ig.from_env) return '';
+  try { if (Date.now() - Number(localStorage.getItem(IGDB_LATER) || 0) < IGDB_LATER_DAYS * 86_400_000) return ''; } catch { /* private mode */ }
+  return `<div class="card" id="g-igdb-setup"><div class="card-h"><h2>Time to beat, genres and more</h2></div>
+    <p class="small muted" style="margin:0 0 12px">How long it takes to beat, its genres, release date and developer come from IGDB, which is free with a Twitch account. Setting it up takes about 2 minutes, and only game titles and Steam ids are sent.</p>
+    <div class="row wrap" style="gap:8px"><a class="btn sm" href="/settings#metadata" data-link>${icon('info')}Set it up</a><button type="button" class="btn sm ghost" data-igdb-later>Not now</button></div></div>`;
+}
 
 /** About: genres and the rest of the IGDB record, the typical time to beat against yours. Nothing without IGDB. */
 function aboutCard(g) {
