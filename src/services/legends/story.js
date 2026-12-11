@@ -229,7 +229,9 @@ export function tell(L) {
       : n === 1 ? [nPlayed ? (finished ? 'One game, and you finished it.' : 'One game so far.') : 'One game, not played yet.']
         : [n === nPlayed ? `${count(n, 'game')}, all of them played` : `${count(n, 'game')} in all, ${nPlayed} played`, finished ? `, ${finished} finished.` : '.'];
     const sr = L.kind !== 'series' && series.length > 1 ? [` They span ${series.length} series, `, B(series[0].name), ` (${hrs(series[0].minutes)}) and `, B(series[1].name), ` (${hrs(series[1].minutes)}) most of all.`] : '';
-    const pl = platforms.length > 1 && L.kind !== 'platform' ? ` ${platforms.length} platforms carried it.` : '';
+    const and = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+    // (a generation: the consoles you played it on, not the accounts - a PS5 and an Xbox Series, not PlayStation and Xbox)
+    const pl = L.consoles?.length ? ` You played it on ${and(L.consoles)}.` : platforms.length > 1 && L.kind !== 'platform' ? ` ${platforms.length} platforms carried it.` : '';
     chapter('reach', 'How far it went', reach, sr, pl, L.achievements ? [' ', B(count(L.achievements, 'achievement')), ' came with it.'] : '');
   }
 
@@ -243,7 +245,11 @@ export function tell(L) {
       eraStats && L.series.eras.length > 1 ? [' The era you know best: ', B(era.name), ` (${hrs(eraStats.minutes)}).`] : '',
       L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : ' There is nothing in it left for you to start.');
   }
-  // (a generation holds only play in its own years: nothing came after)
+  // (a generation holds only play in its own years: nothing came after - but your play went somewhere)
+  if (L.kind === 'generation' && L.next) {
+    const firstHere = plays.map((p) => p.first).filter(Boolean).sort()[0];
+    if (!firstHere || L.next.day > firstHere) chapter('next', 'What came next', 'The next consoles came into your life in ', { d: L.next.day, p: 'month' }, ': ', G(L.next.game), ' on the ', B(L.next.name), '.');
+  }
   if (L.kind === 'trend' && L.trend.to) {
     // how much of it you played in its day, and how much after
     const endYear = L.trend.to;

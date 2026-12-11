@@ -1,5 +1,5 @@
 import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, toast, undoToast, fail, confirmBox, state, plural } from '../app.js';
-import { sessionItem, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
+import { sessionItem, sessionRows, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
 
 // =====================================================================
@@ -72,7 +72,7 @@ export async function sessions(view, stale) {
   const spansWeeks = () => { const r = range(); return !r.from || !r.to || (new Date(`${r.to}T12:00`) - new Date(`${r.from}T12:00`)) / D >= 7; };
   const weekText = (w) => `Week of ${fmtDate(w)} · ${plural(weeks.get(w).n, 'session')} · ${fmtMin(weeks.get(w).minutes)}`;
   const dayHead = (grp) => `<div class="day-h" data-day="${grp.day}">${selecting ? `<input type="checkbox" class="check" data-day-sel="${grp.day}" aria-label="Select every session of ${esc(dayLabel(grp.day))}">` : ''}<span class="grow">${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>`;
-  const rows = (items) => items.map((s) => sessionItem(s, { selectable: selecting, selected: sel.has(s.id) })).join('');
+  const rows = (items) => (selecting ? items.map((s) => sessionItem(s, { selectable: true, selected: sel.has(s.id) })).join('') : sessionRows(items));
   const html = (groups) => {
     let out = '';
     for (const grp of groups) {

@@ -817,7 +817,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // ... unless it stays lower, report after report, for a day: the platform corrected itself
       // (a reset stat, a merged save) and play after it would never be counted. Our total stands
       // (what was counted stays counted); the platform's readings count on from it.
-      if (!eh) continue;
+      // (not while "Same play?" waits: our total is then an imported copy's, above the platform's by
+      // design - the answer settles it, and a rebase would put the hours back after it)
+      if (!eh || (eh.same_play && !eh.same_play.answered)) continue;
       const raw = playtime - offset;
       const low = { since: eh.platform_low?.since ?? now, n: (eh.platform_low?.n || 0) + 1, raw0: eh.platform_low?.raw0 ?? raw };
       if (!(low.n >= LOW_SYNCS && now - low.since >= DAY)) { setHist(entry.id, { platform_low: low }); continue; }
@@ -1237,8 +1239,9 @@ export class SyncService {
       if (entries.length) {
         const counters = { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} };
         const t0 = Date.now();
-        const { updates, state } = await provider.enrich(account, entries, this.ctxFor(account, { counters }));
+        const { updates: replies, state } = await provider.enrich(account, entries, this.ctxFor(account, { counters }));
         if (!live()) return null; // the account was deleted meanwhile
+        const updates = this.stillThere(account.id, entries, replies);
         let anchored = 0;
         tx(this.db, () => {
           // refreshed tokens (PSN) are kept
@@ -1281,6 +1284,17 @@ export class SyncService {
       this.log.error(`Enrichment of ${account.platform}/${account.name} failed: ${err.message}`, err);
       throw err;
     }
+  }
+
+  /**
+   * The replies of a provider's slow reads (enrichment, achievements: minutes of spaced requests)
+   * whose entry is still the title they were read for. One deleted meanwhile may have had its id
+   * taken by a new entry (ids are reused): what was read for it must not land on another game.
+   */
+  stillThere(accountId, asked, updates = []) {
+    const ext = new Map(asked.map((e) => [e.id, String(e.ext_id)]));
+    const row = this.db.prepare('SELECT ext_id FROM entries WHERE id = ? AND account_id = ?');
+    return updates.filter((u) => ext.has(u.entryId) && row.get(u.entryId, accountId)?.ext_id === ext.get(u.entryId));
   }
 
   // ---------- achievements / trophies (background) ----------
@@ -1362,8 +1376,9 @@ export class SyncService {
     if (played.length || back.length) {
       const live = this.lease(account.id);
       const isBack = new Set(back.map((e) => e.id));
-      const { updates = [], state } = await provider.achievements(account, [...played, ...back], ctx, { maxCalls: pace.calls });
+      const { updates: replies = [], state } = await provider.achievements(account, [...played, ...back], ctx, { maxCalls: pace.calls });
       if (!live()) return null; // the account was deleted meanwhile
+      const updates = this.stillThere(account.id, [...played, ...back], replies);
       tx(db, () => {
         if (state) db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ...state }), account.id);
         for (const u of updates) {

@@ -82,7 +82,7 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       await waitUntil(() => new URL(page.url()).pathname === `/game/${D.ids.hollow}`, { message: 'Hollow Knight opened' });
       await waitView(page);
       assert.equal(await h1(page), 'Hollow Knight');
-      assert.equal(await page.locator('.overlay').count(), 0, 'the palette closed');
+      assert.equal(await page.locator('.overlay:not(.closing)').count(), 0, 'the palette closed (it may still be fading out)');
       // the sidebar button opens it too; it is a labelled combobox over a listbox in groups
       await page.locator('.side [data-action="palette"]').click();
       const q = page.locator('#pal-q');
@@ -265,7 +265,8 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.equal(await secret.count(), 1);
       assert.match(await secret.locator('.ttl .blur').evaluate((e) => getComputedStyle(e).filter), /blur/);
       assert.equal(await secret.locator('.ttl .blur').getAttribute('aria-hidden'), 'true');
-      assert.equal(await secret.locator('.ttl .vh').innerText(), 'Hidden achievement');
+      // (innerText reads the rendered text, so it waits for the opened list to be laid out)
+      await waitUntil(async () => (await secret.locator('.ttl .vh').innerText()) === 'Hidden achievement', { message: 'the hidden one is named "Hidden achievement" for screen readers' });
       await secret.locator('[data-reveal]').click();
       assert.equal(await secret.locator('.ttl .blur').evaluate((e) => getComputedStyle(e).filter), 'none');
       assert.equal(await secret.locator('.ttl').innerText(), 'Secret Ending');
@@ -609,7 +610,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       const big = () => page.locator('.wcard.g1 .big').innerText();
       const w = await S.ok(`/stats/year/${YEAR}`);
       assert.equal(await big(), `${Math.round(w.total_minutes / 60).toLocaleString()} hours`);
-      for (const t of ['Achievements', 'Favourite time', 'Longest session', 'Best month', 'Game of the year']) assert.equal(await page.locator('.wcard', { hasText: t }).count(), 1, t);
+      for (const t of ['Achievements', 'Favourite time', 'Longest session', /Best (tracked )?month/, 'Game of the year']) assert.equal(await page.locator('.wcard', { hasText: t }).count(), 1, String(t));
       assert.ok(await page.locator('.wr-eras .chart.erastrip [data-tip]').count() >= 2, 'the eras of the year');
       const tl = await S.ok(`/stats/timeline?range=year:${YEAR}&group=month`);
       assert.equal(await page.locator('.wr-eras .era-row').count(), tl.eras.length, 'a row per era');

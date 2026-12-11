@@ -128,9 +128,9 @@ describe('legends in a library', () => {
     assert.equal(l.makers[0].id, 'xbox', 'most played first');
     // generations oldest first, each with what was played on its consoles: logged by hand, a game's
     // consoles are IGDB's (Halo 3 and Gears: Xbox 360; Breath of the Wild: Switch); a game that came
-    // out on PC too (Halo Infinite) or names no console (Bastion, Hades) is no generation's, and an era
-    // holds only its own years: Breath of the Wild in 2025 is long after the Switch's generation
-    assert.deepEqual(l.generations.map((g) => [g.id, g.games]), [['gen7', 2]]);
+    // out on PC too (Halo Infinite) or names no console (Bastion, Hades) is no generation's; each console
+    // keeps its own years: Breath of the Wild on a Switch in 2025, before the Switch 2, is still the Switch's
+    assert.deepEqual(l.generations.map((g) => [g.id, g.games]), [['gen7', 2], ['gen8', 1]]);
     assert.equal(l.generations[0].tagline, 'Xbox 360 · PS3 · Wii');
     const marines = l.trends.find((t) => t.id === 'space-marines');
     assert.deepEqual([marines.games, marines.minutes, marines.peak], [3, 1440, { from: 2001, to: 2013 }]);
@@ -164,7 +164,7 @@ describe('legends in a library', () => {
     assert.equal(chapter(g, 'began'), 'It ran from <2005-11-22:month> to <2013-11-15:month>. You played 2 games on its consoles in its day. The first on record: Halo 3, on <2011-10-01:day>.');
     assert.equal(chapter(g, 'after'), null, 'Halo 3 in 2020 is after its era: not in it');
     assert.match(chapter(g, 'reach'), /^2 games, all of them played\. They span 2 series, Halo \(15 hours\) and Gears of War \(4 hours\) most of all\./);
-    assert.deepEqual(g.generation, { short: 'Xbox 360 · PS3 · Wii', from_day: '2005-11-22', to_day: '2013-11-15', your_to_day: '2015-11-15' }, 'never moved on to newer consoles: two years after they came out');
+    assert.deepEqual(g.generation, { short: 'Xbox 360 · PS3 · Wii', from_day: '2005-11-22', to_day: '2013-11-15', your_to_day: '2015-11-22' }, 'never moved on to newer consoles: two years after the Xbox One came out');
     const t = await h.get('/legends/trend/space-marines');
     assert.equal(chapter(t, 'began'), 'It was at its height from 2001 to 2013. Your way in: Halo 3, on <2011-10-01:day>.');
     assert.match(chapter(t, 'after'), /79% was played in its day, the rest after 2013\./);
@@ -181,7 +181,7 @@ describe('legends in a library', () => {
     const sh = await h.get('/legends/genre/shooters');
     assert.deepEqual([sh.name, sh.tagline, sh.totals.games, chapter(sh, 'began')], ['Shooters', 'Down the sights, from corridors to open maps', 3, 'The first of them on record: Halo 3, on <2011-10-01:day>.']);
     // where each stands: its place among its kind by hours, its share of all the time on record
-    assert.deepEqual(sh.standing, { share: 47.7, rank: 1, of: 1, achievements: 0, weekly: null });
+    assert.deepEqual(sh.standing, { share: 47.7, rank: null, of: null, achievements: 0, weekly: null }, 'the only genre: first of one is no place');
     assert.deepEqual([m.standing.rank, m.standing.of, m.standing.share], [4, l.makers.length, 22.5], 'Supergiant, behind Xbox, Bungie and Nintendo');
     assert.deepEqual([(await h.get('/legends/maker/xbox')).standing.rank, (await h.get('/legends/series/halo')).standing.rank, (await h.get('/legends/series/zelda')).standing.rank], [1, 1, 2]);
     assert.deepEqual([c.standing.share, c.standing.rank], [null, null], 'the career is all of it');
@@ -194,8 +194,8 @@ describe('legends in a library', () => {
     const by = Object.fromEntries(f.findings.map((x) => [x.id, text(x.parts)]));
     assert.equal(by.concentration, 'Halo 3 alone is 33% of it; your top three make 79%.');
     assert.equal(by.series, 'Halo is 40% of it, across 2 games.');
-    assert.equal(by.finish, 'You started 7 games in all and finished 1: 1 in 7.');
-    assert.match(by.lag, /^On average you get to a game [\d.]+ years after it came out\. The oldest thing here: Halo 3 \(2007\)\.$/);
+    assert.equal(by.finish, 'You have played 7 games and finished 1: 1 in 7.');
+    assert.match(by.lag, /^On average you get to a game [\d.]+ years after it came out\. The oldest of them: Halo 3 \(2007\)\.$/);
     assert.deepEqual(f.findings.map((x) => x.score), [...f.findings.map((x) => x.score)].sort((a, b) => b - a), 'the most telling first');
     const series = f.findings.find((x) => x.id === 'series').parts[0];
     assert.deepEqual(series, { l: '/legend/series/halo', t: 'Halo' }, 'a series is a link to its legend');
@@ -262,16 +262,17 @@ describe('eras found in the play', () => {
     id.big = await addGame(h, 'Destiny 2');
     id.side = await addGame(h, 'Stardew Valley');
     id.short = await addGame(h, 'Firewatch');
-    // Destiny 2 leads January to September 2019 (a month off in May); Stardew leads four months of 2021: too short
+    // Destiny 2 leads January to September 2019 (a month off in May: one era, as the timeline's two chapters of it
+    // a month apart); Stardew leads three months of 2021: too short
     for (const m of [1, 2, 3, 4, 6, 7, 8, 9]) { await logSession(h, id.big, local(2019, m, 5, 20), 600); await logSession(h, id.side, local(2019, m, 9, 20), 120); }
-    for (const m of [2, 3, 4, 5]) await logSession(h, id.side, local(2021, m, 5, 20), 600);
+    for (const m of [2, 3, 4]) await logSession(h, id.side, local(2021, m, 5, 20), 600);
     await logSession(h, id.short, local(2019, 3, 20, 20), 240);
   });
   after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
 
   test('the months one game led are suggested as an era; adopted or set aside, they are not suggested again', async () => {
     const l = await h.get('/legends');
-    assert.deepEqual(l.suggested.map((s) => [s.key, s.name, s.from, s.to, s.minutes, s.why, s.game.id]), [[`game:${id.big}:2019`, 'The Destiny 2 months', '2019-01-01', '2019-09-30', 4800, 'Your most played game for 9 months', id.big]]);
+    assert.deepEqual(l.suggested.map((s) => [s.key, s.name, s.from, s.to, s.minutes, s.why, s.game.id]), [[`game:${id.big}:2019`, 'The Destiny 2 months', '2019-01-01', '2019-09-30', 4800, 'Your most played game every month you played, 80% of your play then', id.big]]);
     // set aside: gone, and the settings do not carry the list
     assert.equal((await h.call('POST', '/legends/eras/suggestions/dismiss', { key: 'nonsense' })).status, 400);
     assert.deepEqual(await h.post('/legends/eras/suggestions/dismiss', { key: l.suggested[0].key }), { ok: true });

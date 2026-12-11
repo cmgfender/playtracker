@@ -876,7 +876,7 @@ export function registerRoutes(r, app) {
     returns: '{ range: { from, to, label }, estimates: "exclude" (always: estimated history and sync-window sessions have no reliable time of day), week_starts_on, '
       + 'minutes: number[7][24] (index 0 = Sunday, as getDay(); local hours; a session is split across the hours and days it covers), weekday: number[7], hours: number[24], '
       + 'days: number[7] (how many of each weekday the range holds, for averages), total_minutes (in the grid), tracked_minutes (all tracked play in the range), '
-      + 'untimed_minutes (tracked play without exact times, not in the grid), busiest: { weekday, hour, minutes } | null, busiest_weekday: { weekday, minutes } | null, busiest_hour: { hour, minutes } | null }',
+      + 'untimed_minutes (tracked play without exact times, not in the grid), busiest: { weekday, hour, minutes } | null, busiest_weekday: { weekday, minutes } | null, busiest_hour: { hour, minutes } | null, favorite_weekday: the favourite day as Findings, Today and Year in review name it (all tracked play, a night running to 5 a.m.; nights: a night owl, say "Friday nights") | null }',
   });
   r.get('/api/v1/stats/session-lengths', (c) => sessionLengths(db, { range: c.query.range, exact: c.query.exact === 'true' || c.query.exact === '1', ...insightOpts(c) }), {
     summary: 'Distribution of tracked session lengths for a range: histogram, median, p90, longest',
@@ -1489,19 +1489,22 @@ export function registerRoutes(r, app) {
   r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(toInt(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
 
   // ---------- import / export / backup ----------
-  r.post('/api/v1/import', (c) => {
+  r.post('/api/v1/import', async (c) => {
     let rows;
     if (c.rawType === 'csv') rows = parseCsv(c.rawBody);
     else if (Array.isArray(c.body)) rows = c.body;
     else if (Array.isArray(c.body.games)) rows = c.body.games;
     else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
     else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
-    return preview(c, () => {
+    // like every import: a copy of the library first, the way back from a file that was wrong
+    const backup = rows.length ? await copyBeforeImport(c) : null;
+    const out = preview(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
-  }, { query: { dry_run: 'true = report what would happen without changing anything' }, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
+    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+  }, { query: { dry_run: 'true = report what would happen without changing anything' }, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
@@ -1728,7 +1731,10 @@ export function registerRoutes(r, app) {
       }
       h.same_play = { ...h.same_play, answered: answer, answered_at: Date.now() };
       const cur = JSON.parse(db.prepare('SELECT hist FROM entries WHERE id = ?').get(id).hist || '{}');
-      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...cur, same_play: h.same_play }), id);
+      // the answer sets the total: the platform's readings count from it again, with no offset kept
+      // from before it (one left would put the hours taken off back on the next sync)
+      const { platform_offset: _o, platform_raw: _r, platform_high: _h, platform_low: _l, ...rest } = cur;
+      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...rest, same_play: h.same_play }), id);
       reinferMany(db, [id, ...(made ? [made] : [])], { settings: settings.all() });
       return { entry_id: id, answer, ...(made ? { new_entry_id: made } : {}) };
     });
@@ -2130,7 +2136,7 @@ export function registerRoutes(r, app) {
       + 'clock: { hours[24], weekday[7] } (minutes by hour of day and weekday, last 365 days) | null, unlocks: [{ name, icon_url, rarity, unlocked_at, grade, points, platform, game_id, title }] (12 newest), '
       + 'lookback: { month: { name, years: [{ year, years_ago, minutes, games, top: [{ game_id, title, minutes, cover }] }] }, season: { name, years: [{ year, label, years_ago, minutes, games, top }] } } (this month and season in years before), '
       + 'eras: [{ id, name, from_day, to_day, minutes, games, top, covers, why?, suggested }] (yours, or found in your play), legends: [{ kind, id, name, tagline, minutes, games, from, to, top, covers, share }], '
-      + 'chapters: [{ kind (game|variety|break), game_id, title, cover, from, to (YYYY-MM), months, minutes, total_minutes, share, ordinal, games: [{ game_id, title, minutes, cover }] }] (the career as timeline eras, last 12), '
+      + 'chapters: [{ kind (game|variety|break), game_id, title, name ("The Witcher 3 months": a game chapter\'s name; null otherwise), cover, from, to (YYYY-MM), months, minutes, total_minutes, share, ordinal, games: [{ game_id, title, minutes, cover }] }] (the career as timeline eras, last 12), '
       + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
   });
 

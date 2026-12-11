@@ -117,9 +117,10 @@ export async function insights(view, stale) {
   async function when() {
     const [pc, sl] = await Promise.all([api(`/stats/punchcard?${params()}`), api(`/stats/session-lengths?${params()}`)]);
     const ws = state.settings?.week_starts_on ?? 1;
-    const busy = pc.busiest_weekday;
+    // the favourite day as Findings, Today and Year in review name it (a night running to 5 a.m.)
+    const busy = pc.favorite_weekday;
     const punch = pc.total_minutes ? `${punchcard({ minutes: pc.minutes, weekStartsOn: ws }, { hourLabel, keys: 'Play by weekday and hour; arrow keys read each hour' })}
-        <div class="legend"><span>${icon('clock', 'ic-14')}${fmtMin(pc.total_minutes)} of ${fmtMin(pc.tracked_minutes)} tracked has exact times</span>${busy ? `<span>Most on ${dayName(busy.weekday, 'long')}s</span>` : ''}${pc.busiest_hour ? `<span>Busiest hour ${hourLabel(pc.busiest_hour.hour)}–${hourLabel((pc.busiest_hour.hour + 1) % 24)}</span>` : ''}</div>
+        <div class="legend"><span>${icon('clock', 'ic-14')}${fmtMin(pc.total_minutes)} of ${fmtMin(pc.tracked_minutes)} tracked has exact times</span>${busy ? `<span>Most on ${dayName(busy.weekday, 'long')}${busy.nights ? ' night' : ''}s</span>` : ''}${pc.busiest_hour ? `<span>Busiest hour ${hourLabel(pc.busiest_hour.hour)}–${hourLabel((pc.busiest_hour.hour + 1) % 24)}</span>` : ''}</div>
         ${pc.untimed_minutes ? note(`${fmtMin(pc.untimed_minutes)} of tracked play is only known to a sync window, so it has no hour and is left out.`) : ''}`
       : none(pc.tracked_minutes ? `None of the ${fmtMin(pc.tracked_minutes)} tracked in this range has exact times. Live presence, or sessions you log yourself, fill this grid.` : 'No tracked play in this range.');
     const L = sl.longest;
@@ -127,7 +128,7 @@ export async function insights(view, stale) {
         ${kpi('Median', fmtMin(sl.median_minutes), plural(sl.sessions, 'session'))}
         ${kpi('90% under', fmtMin(sl.p90_minutes), `mean ${fmtMin(sl.mean_minutes)}`)}
         ${kpi('Longest', L ? fmtMin(L.minutes) : '—', L ? `<a class="link" href="/game/${L.game_id}" data-link>${esc(L.title)}</a>` : '')}
-        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions} with exact times` : 'all exact')}
+        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions} of ${sl.sessions} sessions timed exactly` : 'all exact')}
       </div>${histogram({ buckets: sl.buckets, median: sl.median_minutes, p90: sl.p90_minutes }, { keys: 'Sessions by length; arrow keys read each bar' })}`
       : none('No tracked sessions in this range.');
     return `<div class="grid grid-2 ins-grid">
@@ -182,7 +183,7 @@ export async function insights(view, stale) {
       ['faded', 'Faded', 'var(--muted)', ''], ['tried', 'Only tried', 'var(--line-strong)', ''], ['dropped', 'Dropped', 'var(--bad)', 'bad']];
     const outLabel = Object.fromEntries(OUT.map(([k, l, , cls]) => [k, [l.replace(/ \(.*/, ''), cls]]));
     const maxO = Math.max(1, ...Object.values(st.outcomes));
-    const starts = st.count ? `<p class="ins-lead">You started <b>${plural(st.count, 'game')}</b>${st.outcomes.finished ? `, finished ${st.outcomes.finished}` : ''}${st.outcomes.tried ? `, only tried ${st.outcomes.tried}` : ''}. A typical start gets ${fmtMin(st.median_minutes)} over ${plural(Math.round(st.median_days), 'day')}.</p>
+    const starts = st.count ? `<p class="ins-lead">Since tracking began you started <b>${plural(st.count, 'game')}</b>${st.outcomes.finished ? `, finished ${st.outcomes.finished}` : ''}${st.outcomes.tried ? `, only tried ${st.outcomes.tried}` : ''}. A typical start gets ${fmtMin(st.median_minutes)} over ${plural(Math.round(st.median_days), 'day')}.</p>
       ${OUT.filter(([k]) => st.outcomes[k]).map(([k, l, color]) => meterRow(esc(l), st.outcomes[k], maxO, plural(st.outcomes[k], 'game'), color)).join('')}
       <div class="list" style="margin-top:8px">${st.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">since ${fmtDate(day(x.first_day))} · ${plural(x.days, 'day')} played${x.early_share >= 0.5 && x.days > 1 ? ` · ${pct(x.early_share)} in the first week` : ''}</div></div><div class="amt">${fmtMin(x.minutes, { short: x.minutes >= 600 })}<div><span class="badge ${outLabel[x.outcome][1]}">${outLabel[x.outcome][0]}</span></div></div></a>`).join('')}</div>
       ${st.count > st.items.length ? note(`The latest ${st.items.length} of ${st.count} starts.`) : ''}`
@@ -197,7 +198,7 @@ export async function insights(view, stale) {
       : none(`No comebacks in this range: a return to a game after ${s.rules.gap}+ days without it.`);
     return cols([
       `<div class="card"><div class="card-h"><h3>Focus</h3><span class="tiny muted">${esc(s.range.label)} · games per week</span></div>${focus}</div>`,
-      `<div class="card"><div class="card-h"><h3>Games you started</h3><span class="tiny muted">${esc(s.range.label)}</span></div>${starts}</div>`,
+      `<div class="card"><div class="card-h"><h3>Games you started while tracking</h3><span class="tiny muted">${esc(s.range.label)}</span></div>${starts}</div>`,
     ], [
       `<div class="card"><div class="card-h"><h3>Staying power</h3></div>${staying}</div>`,
       `<div class="card"><div class="card-h"><h3>Comebacks</h3><span class="tiny muted">back after ${s.rules.gap}+ days</span></div>${comebacks}</div>`,
@@ -641,7 +642,7 @@ function highlight(h, r) {
     case 'best_week': return `<b>${fmtMin(h.value)}</b> in the week of ${longDay(h.day)}, your best week.`;
     case 'longest_streak': return `<b>${plural(h.value, 'day')}</b> in a row, your longest streak (to ${longDay(h.day)}).`;
     case 'most_played': return `<b>${h.value}%</b> of your play went to ${g(h.game_id)}${esc(r.most_played?.title || '')}${h.game_id ? '</a>' : ''} (${fmtMin(h.minutes, { short: h.minutes >= 600 })}).`;
-    case 'favorite_weekday': return `<b>${h.value}%</b> of tracked play falls on ${dayName(h.weekday, 'long')}s, your favourite day.`;
+    case 'favorite_weekday': return `<b>${h.value}%</b> of tracked play falls on ${dayName(h.weekday, 'long')}${h.nights ? ' night' : ''}s, your favourite ${h.nights ? 'night' : 'day'}.`;
     case 'time_of_day': return `<b>${h.value}%</b> of timed play is in the ${esc(h.part)} (${hourLabel(h.from_hour)}–${hourLabel(h.to_hour % 24)}).`;
     case 'first_session': return `${h.first_ever === false ? 'Your first session in this range was' : 'Your trail starts'} on ${longDay(h.day)}: ${g(h.game_id)}${esc(r.first_session?.title || '')}${h.game_id ? '</a>' : ''}, ${fmtMin(h.value)}.`;
     default: return h.text ? esc(h.text) : '';

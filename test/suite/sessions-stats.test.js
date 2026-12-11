@@ -1162,7 +1162,7 @@ describe('heatmap, year in review, years', () => {
     assert.equal(y.months.length, 12);
     assert.deepEqual(y.months.map((x) => x.minutes), [0, 0, 180, 0, 0, 0, 450, 60, 0, 0, 0, 60]);
     assert.equal(y.months[0].month, 'Jan');
-    assert.deepEqual(y.best_month, { month: 'Jul', minutes: 450 });
+    assert.deepEqual(y.best_month, { month: 'Jul', minutes: 450, basis: 'tracked' });
     assert.deepEqual(y.busiest_day, { day: '2025-07-10', minutes: 240 });
     assert.equal(y.longest_session.minutes, 240);
     assert.equal(y.longest_session.title, 'Alpha');
@@ -1203,10 +1203,17 @@ describe('heatmap, year in review, years', () => {
     }
   });
 
-  test('completed games are counted in the year they were completed', async () => {
+  test('a finished game counts in the year it was last played, not the year its row was last edited', async () => {
+    // Beta was last played in July 2025 and is marked Completed now, in 2026; Beaten counts too
     await h.patch(`/games/${G.Beta}`, { status: 'completed' });
-    assert.equal((await h.get('/stats/year/2026')).completed, 1);
-    assert.equal((await h.get('/stats/year/2025')).completed, 0);
+    assert.equal((await h.get('/stats/year/2025')).completed, 1);
+    assert.equal((await h.get('/stats/year/2026')).completed, 0);
+    await h.patch(`/games/${G.Beta}`, { rating: 8 });
+    assert.equal((await h.get('/stats/year/2025')).completed, 1, 'a later edit does not move it');
+    assert.equal((await h.get('/stats/year/2026')).completed, 0);
+    await h.patch(`/games/${G.Beta}`, { status: 'beaten' });
+    assert.equal((await h.get('/stats/year/2025')).completed, 1, 'Beaten is finished too');
+    await h.patch(`/games/${G.Beta}`, { status: 'unset', rating: null });
   });
 
   test('years with data, newest first, always including the current year', async () => {

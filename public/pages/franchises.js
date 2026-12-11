@@ -5,7 +5,7 @@
 // the games they are versions of, what to play next, the order you played them in, and - where the
 // story is told out of order - the story order.
 import { esc, fmtMin, fmtDate, platDot, icon, api, plural, coverHue, monogram, imgSrc } from '../app.js';
-import { emptyState } from './shared.js';
+import { emptyState, mainGamesWords } from './shared.js';
 import { addGameModal } from './when.js';
 
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
@@ -34,7 +34,7 @@ function card(f) {
     ${covers(f)}
     <div class="fr-body">
       <div class="row between" style="gap:8px"><span class="ttl">${esc(f.name)}</span><b class="nowrap">${f.minutes ? fmtMin(f.minutes, { short: f.minutes >= 600 }) : ''}</b></div>
-      <div class="sub">${m ? `${m.played} of ${plural(m.total, 'main game')} played` : plural(f.games, 'game')}${played(f) ? ` · played ${played(f)}` : ''}</div>
+      <div class="sub">${(m && mainGamesWords(m, f.played)) || plural(f.games, 'game')}${played(f) ? ` · played ${played(f)}` : ''}</div>
       ${pct != null ? `<div class="ms-bar" role="img" aria-label="${pct}% of the main games played"><i style="width:${pct}%;background:var(--accent-mark)"></i></div>` : ''}
       ${f.next ? `<div class="tiny muted ellipsis">Next: ${esc(f.next.title)} (${f.next.year})</div>` : ''}
       ${f.era_count > 1 && f.your_era ? `<div class="tiny muted ellipsis">Your era: ${esc(f.your_era.name)} (${years(f.your_era.from, f.your_era.to)})</div>` : ''}
@@ -46,7 +46,7 @@ const FIRST = 36;
 export async function franchises(view, stale) {
   const r = await api('/franchises');
   if (stale()) return;
-  view.innerHTML = `<a href="/legends" data-link class="btn ghost sm" style="margin:-4px 0 10px -6px">${icon('back')}Legends</a>
+  view.innerHTML = `<a href="/legends" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}Legends</a>
     <div class="page-h"><div><h1>Series</h1><p>${r.total ? `${plural(r.total, 'series', 'series')} in your library · ${r.curated} of the big ones, with every entry in the order it came out` : 'The series your games belong to'}</p></div></div>
     <div id="fr-host"></div>`;
   const host = view.querySelector('#fr-host');

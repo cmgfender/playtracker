@@ -256,8 +256,10 @@ const P = {
   // What should I play?: a compass (the card), play, pick again, not now, never
   compass: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
   shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   // Customize: sliders (the gear is Settings)
   sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
@@ -298,7 +300,9 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   } catch (err) {
     // the server is out of reach (away from home): the last answer this page had, with the offline bar
     const copy = keep && await offlineCopy(path);
-    if (!copy) throw err;
+    // no copy: a plain "can't reach" (never the browser's "Failed to fetch" / "Load failed"); the
+    // on-device library has no network between the page and its engine, so its errors stay as they are
+    if (!copy) throw window.vestigoApp?.mode === 'device' ? err : Object.assign(new Error(window.vestigoApp ? 'Can’t reach your server' : 'Can’t reach the server'), { offline: true, cause: err });
     setOffline(copy.at);
     return copy.data;
   }
@@ -371,7 +375,7 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
     clearTimeout(timer);
     if (!el.isConnected) return;
     // keyboard focus on the toast goes back into the page instead of to <body>
-    if (el.contains(document.activeElement)) ($('.overlay .modal') || $('#view h1') || $('#view'))?.focus({ preventScroll: true });
+    if (el.contains(document.activeElement)) ($('.overlay:not(.closing) .modal') || $('#view h1') || $('#view'))?.focus({ preventScroll: true });
     el.classList.add('out');
     setTimeout(() => el.remove(), 300);
   };
@@ -424,6 +428,8 @@ let modalSeq = 0;
  * first field, but on a touch screen its title (no keyboard popping up) unless `autofocus`.
  */
 export function modal({ title, body, foot = '', onMount, wide = false, autofocus = false, cls = '' }) {
+  // a sheet still sliding away goes at once: the new one may reuse its ids
+  document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
   const opener = document.activeElement;
   const hid = `mh-${++modalSeq}`;
   const ov = document.createElement('div');
@@ -432,14 +438,23 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
     <div class="mh"><h2 id="${hid}" tabindex="-1">${title}</h2><button class="btn ghost icon" data-close aria-label="Close">${icon('x')}</button></div>
     <div class="mb">${body}</div>${foot ? `<div class="mf">${foot}</div>` : ''}</div>`;
   const m = ov.querySelector('.modal');
-  const top = () => [...document.querySelectorAll('.overlay')].pop() === ov;
+  const top = () => [...document.querySelectorAll('.overlay:not(.closing)')].pop() === ov;
   const close = () => {
-    if (!ov.isConnected) return;
-    ov.remove();
+    if (!ov.isConnected || ov.classList.contains('closing')) return;
     document.removeEventListener('keydown', onKey);
-    if (!$('.overlay')) { $('#app').inert = false; document.documentElement.style.overflow = ''; }
+    // a sheet slides back down (and the dimming fades) before it goes; with Reduce Motion it goes at once
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still) ov.remove();
+    else {
+      ov.classList.add('closing');
+      ov.inert = true;
+      const gone = () => ov.remove();
+      m.addEventListener('animationend', gone, { once: true });
+      setTimeout(gone, 300);
+    }
+    if (!$('.overlay:not(.closing)')) { $('#app').inert = false; document.documentElement.style.overflow = ''; }
     // back to the opener; if a re-render took it, to the page heading
-    const back = opener?.isConnected && opener !== document.body ? opener : ($('.overlay .modal') || $('#view h1'));
+    const back = opener?.isConnected && opener !== document.body ? opener : ($('.overlay:not(.closing) .modal') || $('#view h1'));
     back?.focus({ preventScroll: true });
   };
   const onKey = (e) => {
@@ -454,6 +469,31 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
     if (e.shiftKey && (a === first || !f.includes(a))) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
   };
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+  // a bottom sheet (phone width) follows a drag down from its top bar, and closes past a third of its
+  // height or on a quick flick; let go sooner and it springs back
+  const mh = m.querySelector('.mh');
+  let drag = null;
+  mh.addEventListener('pointerdown', (e) => {
+    if (!matchMedia('(max-width: 600px)').matches || e.button > 0 || e.target.closest('button, a, input, select, textarea')) return;
+    drag = { y: e.clientY, t: performance.now(), dy: 0 };
+    mh.setPointerCapture?.(e.pointerId);
+    m.classList.add('dragging');
+  });
+  mh.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    drag.dy = Math.max(0, e.clientY - drag.y);
+    m.style.transform = drag.dy ? `translateY(${drag.dy}px)` : '';
+  });
+  const release = () => {
+    if (!drag) return;
+    const { dy, t } = drag;
+    drag = null;
+    m.classList.remove('dragging');
+    const flick = dy > 40 && dy / Math.max(1, performance.now() - t) > 0.6;
+    if (dy > m.offsetHeight / 3 || flick) { haptic('light'); close(); } else m.style.transform = '';
+  };
+  mh.addEventListener('pointerup', release);
+  mh.addEventListener('pointercancel', release);
   document.addEventListener('keydown', onKey);
   document.body.append(ov);
   $('#app').inert = true;
@@ -532,6 +572,11 @@ if (window.vestigoApp) {
   // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
   document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
 }
+// the accessibility text sizes (Dynamic Type in the app, a large browser text size): html.big-type (app.css)
+const bigType = () => document.documentElement.classList.toggle('big-type', parseFloat(getComputedStyle(document.documentElement).fontSize) >= 24);
+bigType();
+addEventListener('resize', bigType);
+document.addEventListener('visibilitychange', bigType); // Dynamic Type changed in Settings while the app was away
 // WebKit on iOS shows :active (the pressed look of buttons, tabs and cards) only once a touch listener exists
 document.addEventListener('touchstart', () => {}, { passive: true });
 export const state = { needLogin: false, authEnabled: false, settings: null, syncing: false, syncNames: [], view: null, offline: null, badges: {}, latestYear: new Date().getFullYear(), installPrompt: null };
@@ -562,11 +607,58 @@ export const navItems = () => NAV.map((n) => ({ ...n, href: typeof n.href === 'f
 
 /** Go to `path`; focus moves to the new page's heading (`focus: false` leaves it, e.g. a redirect on launch). */
 export function navigate(path, { replace = false, focus = true, root = false } = {}) {
-  // n: how many pages deep from a tab (the iOS app's Back and swipe-back go only that far)
+  // n: how many pages deep from a tab (the iOS app's Back and swipe-back go only that far);
+  // tab: which tab's pages these are, so the app's tabs each keep their own (see switchTab)
   const n = root ? 0 : replace ? (history.state?.n || 0) : (history.state?.n || 0) + 1;
-  if (replace || root) history.replaceState({ n }, '', path); else history.pushState({ n }, '', path);
+  const tab = root ? tabOf(path) : history.state?.tab;
+  if (!replace && !root) keepPlace(); // where this page was scrolled to, for Back
+  if (replace || root) history.replaceState({ n, tab }, '', path); else history.pushState({ n, tab }, '', path);
   route({ focus });
   window.scrollTo({ top: 0 });
+}
+
+// ---------- the iOS app's tabs: each keeps its own pages and scroll, as a native tab bar does ----------
+// A tab's pages are kept as a list of { p: path, y: scroll } (sessionStorage: a reload keeps them).
+// Switching back to a tab rebuilds its pages as history entries, so Back and swipe-back still walk them.
+const TAB_PATHS = () => [...NAV.filter((n) => n.tab).map((n) => n.path), '/more'];
+/** The tab a path belongs to when nothing says otherwise (a launch, a link from a widget). */
+function tabOf(path) {
+  const p = path.split('?')[0].replace(/\/+$/, '') || '/';
+  if (p === '/more') return '/more';
+  return NAV.find((n) => n.tab && (n.match ? n.match.test(p) : n.path === p))?.path || '/more';
+}
+let tabStacks = {};
+try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
+/** Note this page, and how far down it is, as the current tab's page at its depth. */
+function keepPlace() {
+  if (!window.vestigoApp) return;
+  const y = Math.round(window.scrollY);
+  history.replaceState({ ...history.state, y }, '');
+  const tab = history.state?.tab || tabOf(current());
+  const n = history.state?.n || 0;
+  const stack = (tabStacks[tab] ||= []);
+  stack.length = Math.min(stack.length, n + 1);
+  stack[n] = { p: location.pathname + location.search, y };
+  try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
+}
+/**
+ * A tap on a tab in the iOS app. Another tab: back where you left it (its page and scroll). The tab
+ * you're on: from a page below it, back to its first page; at its first page, to the top.
+ */
+async function switchTab(href) {
+  const here = history.state?.tab || tabOf(current());
+  if (href === here) {
+    if ((history.state?.n || 0) > 0 || current() !== href) { tabStacks[href] = []; navigate(href, { root: true }); return; }
+    window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    return;
+  }
+  keepPlace();
+  const stack = (tabStacks[href] || []).filter(Boolean);
+  if (!stack.length) { navigate(href, { root: true }); return; }
+  history.replaceState({ n: 0, tab: href, y: stack[0].y }, '', stack[0].p);
+  for (let i = 1; i < stack.length; i++) history.pushState({ n: i, tab: href, y: stack[i].y }, '', stack[i].p);
+  await route({ focus: true });
+  window.scrollTo({ top: stack[stack.length - 1].y });
 }
 
 function current() {
@@ -631,6 +723,7 @@ function shell() {
       <button class="btn icon ghost top-back" data-action="back" aria-label="Back" hidden>${icon('back')}</button>
       <div class="top-title grow" hidden></div>
       ${brand({ cls: 'grow' })}
+      <button class="btn icon ghost top-add" data-action="add-play" aria-label="Add play" title="Add play" hidden>${icon('plus')}</button>
       <button class="btn icon ghost" data-action="palette" aria-label="Search" title="Search">${icon('search')}</button>
       <button class="btn icon ghost" data-action="sync-all" aria-label="Sync all" title="Sync all">${icon('sync')}</button>
       <a class="btn icon ghost top-more${navActive(p, '/more') ? ' active' : ''}" href="/more" data-link data-nav="/more" aria-label="Settings and more" title="Settings and more"${navActive(p, '/more') ? ' aria-current="page"' : ''}>${icon('settings')}<span class="pip hide" aria-hidden="true"></span></a>
@@ -656,7 +749,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Stats', insights: 'Insights', milestones: 'Trophy case', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Improve history', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Improve history', fixes: 'Recent fixes',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -736,20 +829,26 @@ function focusPage(view) {
   (h || view).focus({ preventScroll: true });
 }
 
-const offlineState = () => `<div class="empty"><div class="em-ic">${icon('offline')}</div><h2>You’re offline</h2>
-  <p style="max-width:440px;margin:0 auto 16px">This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.</p>
+const offlineState = () => {
+  // the iPhone app with a server: the phone may be online and only the server out of reach (away from home)
+  const server = window.vestigoApp?.mode === 'server' && navigator.onLine;
+  return `<div class="empty"><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : 'You’re offline'}</h2>
+  <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.' : 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'}</p>
   <button class="btn" data-action="retry">Retry</button></div>`;
+};
 
 // ---------- the iOS app's top bar: a page below a tab gets its title and a Back chevron ----------
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
-const ROOT_VIEWS = new Set(['dashboard', 'library', 'milestones', 'stats', 'sessions', 'you', 'insights', 'legends', 'more']);
+const ROOT_VIEWS = new Set(['dashboard', 'library', 'milestones', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
 const PARENT = { game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
+/** In the iOS app: a page below a tab's first page (Back in the bar; no section chips or in-page Back). */
+const isPushed = (name) => !!window.vestigoApp && !!name && (!ROOT_VIEWS.has(name) || (history.state?.n || 0) > 0);
 function appChrome(name) {
   if (!window.vestigoApp) return;
   const bar = $('#app .topbar');
   if (!bar) return;
-  const pushed = !!name && !ROOT_VIEWS.has(name);
+  const pushed = isPushed(name);
   const back = bar.querySelector('.top-back');
   const title = bar.querySelector('.top-title');
   back.hidden = !pushed;
@@ -757,9 +856,14 @@ function appChrome(name) {
   bar.querySelector('.brand').hidden = pushed;
   if (pushed) title.textContent = document.title.replace(new RegExp(` · ${APP}$`), '');
   bar.classList.toggle('pushed', pushed);
+  // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
+  bar.querySelector('.top-add').hidden = !$('#view .fab');
   watchTitle(bar, title, pushed);
-  // swipe-back follows the same rule: only as far as the pages opened from this tab
-  try { window.vestigoApp.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
+  appCanGoBack();
+}
+/** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
+export function appCanGoBack() {
+  try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
 }
 /** As an iOS large title: the bar's small title only shows once the page's own heading has
  *  scrolled up under the bar, so the name is never on screen twice. */
@@ -784,9 +888,13 @@ let renderSeq = 0;
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
   if (state.needLogin) return render();
+  document.body.classList.remove('fab-away');
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
+  state.onPop = null;
   const p = current();
+  // the iOS app: a page opened with nothing behind it (launch, reload, a widget's link) starts its tab
+  if (window.vestigoApp && !history.state?.tab) history.replaceState({ ...history.state, n: history.state?.n || 0, tab: tabOf(p) }, '');
   if (!$('#app .shell')) {
     $('#app').innerHTML = shell();
     applyBadges();
@@ -810,7 +918,7 @@ export async function route({ focus = false } = {}) {
     }, 150);
     try {
       await pages[name](view, ...m.slice(1), stale);
-      if (!stale()) { const bar = sectionBar(p); if (bar) view.insertAdjacentHTML('afterbegin', bar); }
+      if (!stale() && !isPushed(name)) { const bar = sectionBar(p); if (bar) view.insertAdjacentHTML('afterbegin', bar); }
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
       view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
@@ -822,6 +930,7 @@ export async function route({ focus = false } = {}) {
     view.removeAttribute('aria-busy');
     afterRender(view);
     appChrome(name);
+    keepPlace();
     if (focus) focusPage(view);
     return;
   }
@@ -836,7 +945,12 @@ export async function route({ focus = false } = {}) {
 // ---------- page chrome: sticky offsets, sideways scrollers ----------
 // day headers and the bulk bar stick below the toolbar: --toolbar-h follows its height
 const toolbarRO = typeof ResizeObserver === 'function'
-  ? new ResizeObserver((es) => es.forEach((e) => e.target.closest('.main')?.style.setProperty('--toolbar-h', `${e.target.offsetHeight}px`))) : null;
+  ? new ResizeObserver((es) => es.forEach((e) => {
+    // a bar that would hold a quarter of the screen (the largest text on a small phone) scrolls away with the page
+    const tall = e.target.offsetHeight > window.innerHeight * 0.25;
+    e.target.classList.toggle('tall', tall);
+    e.target.closest('.main')?.style.setProperty('--toolbar-h', `${tall ? 0 : e.target.offsetHeight}px`);
+  })) : null;
 /** .more-r fades the right edge of a chip / segment row while more of it is off to the right. */
 const scrollHint = (el) => el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
 /** Centre the chosen chip / segment in its row and mark rows that scroll on. */
@@ -1032,7 +1146,7 @@ async function syncDone(accounts, refresh) {
   syncSince = 0;
   refreshDupeBadge();
   const runs = (await api(`/syncs?limit=${Math.max(1, accounts.length)}`).catch(() => [])).filter((s) => s.started_at >= since);
-  const inPlace = ['dashboard', 'accounts'].includes(state.view) && !$('.overlay') && !document.activeElement?.matches('input, textarea, select');
+  const inPlace = ['dashboard', 'accounts'].includes(state.view) && !$('.overlay:not(.closing)') && !document.activeElement?.matches('input, textarea, select');
   const failed = runs.filter((s) => s.status === 'error');
   if (failed.length) {
     const a = accounts.find((x) => x.id === failed[0].account_id);
@@ -1053,7 +1167,11 @@ async function syncAll() {
     toast(`Syncing ${plural(r.started, 'account')}…`);
     syncStarted();
     setTimeout(() => watchSync(), 800);
-  } catch (e) { fail(e); }
+  } catch (e) {
+    // out of reach: say so plainly, not as a red error
+    if (e.offline) toast(window.vestigoApp ? 'Can’t sync right now: your server is out of reach' : 'Can’t sync right now: the server is out of reach');
+    else fail(e);
+  }
 }
 
 /** Sidebar badges, the phone More tab's dot and name, and the counts on the More page. */
@@ -1090,6 +1208,11 @@ async function refreshYear() {
 }
 
 // ---------- global events ----------
+// a selection tick, as iOS gives one, when a choice changes: a segmented control, a switch, an accent
+document.addEventListener('click', (e) => {
+  if (window.vestigoApp && e.target.closest?.('.seg button:not(.on):not([disabled]), .swatch')) haptic('selection');
+}, true);
+document.addEventListener('change', (e) => { if (window.vestigoApp && e.target.closest?.('.switch, .chip, select')) haptic('selection'); }, true);
 document.addEventListener('click', (e) => {
   // the skip link moves focus without navigating: following #view would fire popstate and rebuild the shell
   if (e.target.closest('a.skip')) { e.preventDefault(); $('#view')?.focus(); return; }
@@ -1097,9 +1220,13 @@ document.addEventListener('click', (e) => {
   if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey && a.target !== '_blank') {
     e.preventDefault();
     const tab = !!a.closest('.tabbar, .top-more');
+    const href = a.getAttribute('href');
     if (tab) haptic('selection');
-    // in the iOS app a tab starts its own stack, as a native tab bar does (Back never crosses tabs)
-    if (a.getAttribute('href') !== location.pathname + location.search) navigate(a.getAttribute('href'), { root: tab && !!window.vestigoApp });
+    // in the iOS app each tab keeps its own pages, as a native tab bar does (Back never crosses tabs)
+    if (tab && window.vestigoApp) { switchTab(href); return; }
+    // and a section's chips (Charts and Sessions, You's four) swap in place, like a segmented control
+    if (window.vestigoApp && a.closest('.subnav')) { haptic('selection'); if (href !== location.pathname + location.search) navigate(href, { replace: true }); return; }
+    if (href !== location.pathname + location.search) navigate(href);
     return;
   }
   const act = e.target.closest('[data-action]');
@@ -1107,13 +1234,38 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'sync-all') syncAll();
   if (act.dataset.action === 'palette') palette();
   if (act.dataset.action === 'back') goBack();
+  if (act.dataset.action === 'add-play') $('#view .fab')?.click();
   if (act.dataset.action === 'retry') rerender();
   if (act.dataset.action === 'logout') api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); });
 });
-window.addEventListener('popstate', () => route({ focus: true }));
+// Back: in the iOS app the page goes back to where it was scrolled (kept in the history entry).
+// A page that moves within itself (Settings opening a section) answers Back on its own: state.onPop returns true.
+window.addEventListener('popstate', async () => {
+  if (state.onPop?.()) return;
+  const y = history.state?.y;
+  await route({ focus: true });
+  if (window.vestigoApp && y != null) window.scrollTo({ top: y });
+});
+if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
+// the floating + steps aside while the page scrolls down (it sat over buttons and numbers) and comes back on the way up or at the end
+// (only for scrolling a person does: a page that scrolls itself to a card, or a focused field, leaves it in place)
+{
+  let lastY = 0; let handAt = 0;
+  const hand = () => { handAt = Date.now(); };
+  for (const t of ['touchmove', 'wheel']) window.addEventListener(t, hand, { passive: true });
+  window.addEventListener('keydown', (e) => { if (/^(PageDown|PageUp|ArrowDown|ArrowUp|Space| |End|Home)$/.test(e.key)) hand(); });
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    const end = y + window.innerHeight >= document.documentElement.scrollHeight - 8;
+    if (Math.abs(y - lastY) < 6 && !end) return;
+    const away = Date.now() - handAt < 600 && y > lastY && y > 80 && !end;
+    if (away || !document.body.classList.contains('fab-away') || y < lastY || end) document.body.classList.toggle('fab-away', away);
+    lastY = y;
+  }, { passive: true });
+}
 
 // ---------- command palette and keyboard shortcuts ----------
-const SETTINGS_SECTIONS = [['Appearance', 'appearance'], ['Sync schedule', 'schedule'], ['Session detection', 'detection'], ['Import', 'import'], ['Export & backup', 'export'], ['Notifications', 'notifications'], ['Security', 'security'], ['API tokens', 'tokens']];
+const SETTINGS_SECTIONS = [['Appearance', 'appearance'], ['Library', 'library'], ['Today page', 'home'], ['Sync schedule', 'schedule'], ['Sessions', 'detection'], ['Games with no hours', 'assumed'], ['Import', 'import'], ['Export & backups', 'export'], ['Game details', 'metadata'], ['Yamtrack', 'yamtrack'], ['Notifications', 'notifications'], ['Password', 'security'], ['API tokens & TV', 'tokens']];
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
 async function toggleTheme() {
@@ -1142,7 +1294,8 @@ const ACTIONS = () => [
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
 ];
 const PAGES = () => [
-  ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group })),
+  // (the tabs need no group line under them: "Track" said nothing)
+  ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group })),
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'You'],
     ['Legends', 'book', '/legends', 'You'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You']].map(([label, ic, href, sub]) => ({ label, icon: ic, href, sub })),
@@ -1152,13 +1305,15 @@ const PAGES = () => [
 const matches = (text, q) => { const t = text.toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
 
 let paletteOpen = null;
+/** The open palette, not one still sliding away. */
+const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
 /**
  * Search games, series, pages and actions in one box (a dialog; a full-height sheet on a phone). A
  * combobox over a listbox of groups: arrow keys move the active option, Enter opens it, Shift+Enter
  * on a game logs a session for it.
  */
 export function palette() {
-  if (paletteOpen) return paletteOpen;
+  if (livePalette()) return paletteOpen;
   let seq = 0; let timer = null; let active = 0; let opts = []; let pending = Promise.resolve();
   const m = modal({
     title: 'Search',
@@ -1191,7 +1346,7 @@ export function palette() {
       const search = () => {
         const q = input.value.trim();
         const my = ++seq;
-        const pagesHit = (q ? PAGES().filter((p) => matches(`${p.label} ${p.sub}`, q)) : navItems().slice(0, 6).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group }))).slice(0, 6);
+        const pagesHit = (q ? PAGES().filter((p) => matches(`${p.label} ${p.sub}`, q)) : navItems().slice(0, 6).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group }))).slice(0, 6);
         const actionsHit = q ? ACTIONS().filter((a) => matches(a.label, q)) : ACTIONS().slice(0, 4);
         const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : 'Unplayed'}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
@@ -1230,7 +1385,7 @@ export function palette() {
   });
   paletteOpen = m;
   m.el.querySelector('#pal-q').focus(); // at once: what is typed right after Ctrl+K lands in the field
-  const obs = new MutationObserver(() => { if (!m.el.isConnected) { obs.disconnect(); paletteOpen = null; } });
+  const obs = new MutationObserver(() => { if (!m.el.isConnected) { obs.disconnect(); if (paletteOpen === m) paletteOpen = null; } });
   obs.observe(document.body, { childList: true });
   return m;
 }
@@ -1252,12 +1407,12 @@ document.addEventListener('keydown', (e) => {
   const k = e.key;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k.toLowerCase() === 'k') {
     e.preventDefault();
-    if (paletteOpen) paletteOpen.close(); else if (!$('.overlay')) palette();
+    if (livePalette()) paletteOpen.close(); else if (!$('.overlay:not(.closing)')) palette();
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
   // never while typing, or with a dialog open
-  if (e.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || $('.overlay')) { gAt = 0; return; }
+  if (e.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || $('.overlay:not(.closing)')) { gAt = 0; return; }
   if (gAt && Date.now() - gAt < 1500) {
     gAt = 0;
     const to = GO[k.toLowerCase()];

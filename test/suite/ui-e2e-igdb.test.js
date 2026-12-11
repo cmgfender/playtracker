@@ -123,7 +123,7 @@ describe('IGDB metadata in the UI', UI, () => {
     try {
       const card = h.page.locator('#metadata');
       await card.waitFor();
-      assert.match(await card.innerText(), /Game metadata/);
+      assert.match(await card.innerText(), /Game details/);
       assert.equal(await card.locator('#ig-secret').getAttribute('type'), 'password');
       assert.equal(await card.locator('#ig-secret').inputValue(), '');
       assert.match(await card.locator('#ig-st').innerText(), /^$|games have metadata/);

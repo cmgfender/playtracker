@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, state, applyTheme, paintAccent, plat, plural,
-  accentOf, scrollMotion,
+  accentOf, scrollMotion, appCanGoBack,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
@@ -95,7 +95,7 @@ function segSetting(key, title, opts, s, desc = '') {
 function appCard() {
   const a = window.vestigoApp;
   const where = a.mode === 'device' ? 'On this iPhone, kept in your iCloud' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
-  return `<div class="card" id="ios-app"><div class="card-h"><h2>iPhone app</h2></div>
+  return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>iPhone app</h2></div>
     <div class="setting"><div><div class="t">Your library</div><div class="d">${where}</div></div><button class="btn sm" data-app-settings>${icon('settings')}App settings</button></div></div>`;
 }
 
@@ -123,6 +123,209 @@ function savedTick(at, what) {
   setTimeout(() => tick.remove(), 1900);
 }
 
+/**
+ * The sections, in the groups the list shows them, as iOS Settings does: [id, name, icon, tile colour, more words search knows them by].
+ * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
+ */
+const SECTIONS = [
+  ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription icloud device']]],
+  ['Display', [
+    ['appearance', 'Appearance', 'theme', '#7656ff', 'theme dark light black auto colour color accent density compact time format hours week monday sunday start page install app'],
+    ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
+    ['home', 'Today page', 'home', '#f59e0b', 'home dashboard sections order show hide'],
+  ]],
+  ['Tracking', [
+    ['schedule', 'Sync schedule', 'sync', '#22c55e', 'how often check accounts interval hourly daily weekly automatic'],
+    ['detection', 'Sessions', 'clock', '#14b8a6', 'session detection shortest minutes impossible playtime overage steam two weeks recent import learn play pattern group same titles merge'],
+    ['assumed', 'Games with no hours', 'history', '#64748b', 'assumed estimate playtime xbox 360 ps3 vita achievements zero'],
+  ]],
+  ['Your data', [
+    ['import', 'Import', 'upload', '#0ea5e9', 'csv json gametrack trueachievements yamtrack switch spreadsheet paste file zip'],
+    ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy'],
+    ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
+    ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
+  ]],
+  ['Alerts & access', [
+    ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify home assistant n8n weekly summary alerts'],
+    ['security', 'Password', 'lock', '#6b7280', 'security login sign in protect reverse proxy'],
+    ['tokens', 'API tokens & TV', 'key', '#eab308', 'apple tv pair token api scripts home assistant homepage playnite revoke'],
+  ]],
+];
+const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' };
+
+/**
+ * Settings as a list of sections that open one at a time: beside the list on a wide screen, in its
+ * place on a phone (a step in history, so Back and the app's swipe-back return to the list). The #hash
+ * names the open section, so links, a reload and rerender() land on it. Search finds any one setting.
+ */
+function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst }) {
+  const split = view.querySelector('#set-split');
+  const list = view.querySelector('#set-list');
+  const hits = view.querySelector('#set-hits');
+  const q = view.querySelector('#set-q');
+  const h1 = view.querySelector('#set-h1');
+  const backBtn = view.querySelector('.set-back');
+  const narrow = matchMedia('(max-width: 860px)');
+  const panes = [...view.querySelectorAll('.set-pane')];
+  const has = (id) => panes.some((p) => p.id === id);
+  const groups = SECTIONS.map(([g, rows]) => [g, rows.filter(([id]) => has(id))]).filter(([, rows]) => rows.length);
+  const meta = Object.fromEntries(groups.flatMap(([g, rows]) => rows.map(([id, name, ic, c, kw]) => [id, { id, name, ic, c, kw, group: g }])));
+  const warn = (t) => `<span class="set-val warn">${t}</span>`;
+  // what each row says on its right, as iOS shows a setting's value
+  const values = (st) => ({
+    appearance: `${THEME_NAME[st.theme] || 'Auto'} · ${(ACCENTS.find(([c]) => c === accentOf(st))?.[1] || 'Custom').replace(' (default)', '')}`,
+    library: st.library_view === 'list' ? 'List' : 'Covers',
+    schedule: esc(clockWords(st.schedule_label)),
+    detection: `Shortest ${st.min_session_minutes} min`,
+    assumed: st.assumed_hours ? 'On' : 'Off',
+    export: { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
+    metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
+    yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
+    notifications: st.webhook_url ? (st.weekly_summary ? 'Webhook · weekly' : 'Webhook') : 'Off',
+    security: auth.password_source === 'env' ? 'Set by the server' : auth.auth_enabled ? 'On' : warn('Not set'),
+    tokens: tokens.length ? plural(tokens.length, 'token') : 'None',
+  });
+  const row = ({ id, name, ic, c }, v) => `<button type="button" class="item set-row" data-open="${id}"><span class="mi set-ic" style="--c:${c}">${icon(ic, 'ic-16')}</span><span class="grow ttl">${esc(name)}</span><span class="set-val" data-val="${id}">${v[id] || ''}</span>${icon('chevR', 'ic-16 chev')}</button>`;
+  const v0 = values(s);
+  list.innerHTML = `${secFirst ? `<button type="button" class="set-alert" data-open="security">${icon('lock', 'ic-16')}<span><b>No password set.</b> Anyone on your network can open Vestigo. Set one.</span></button>` : ''}
+    ${groups.map(([g, rows], i) => `<section class="set-group"${g ? ` aria-labelledby="sg-${i}"` : ''}>${g ? `<h2 class="nav-group" id="sg-${i}">${g}</h2>` : ''}<div class="card pad-0">${rows.map(([id]) => row(meta[id], v0)).join('')}</div></section>`).join('')}`;
+  const rows = [...list.querySelectorAll('.set-row')];
+
+  // ---- search: every row, field, button and heading of every section, found by its words or the section's
+  const index = [];
+  const seen = new Set();
+  const add = (pane, el, title, more = '') => {
+    title = title.replace(/\s+/g, ' ').replace(/Saved$/, '').trim();
+    if (!title || seen.has(`${pane.id}|${title}`)) return;
+    seen.add(`${pane.id}|${title}`);
+    const m = meta[pane.id];
+    index.push({ pane: pane.id, el, title, sec: m.name, text: `${title} ${more} ${m.name} ${m.kw}`.toLowerCase(), own: `${title} ${more}`.toLowerCase() });
+  };
+  for (const p of panes) {
+    if (!meta[p.id]) continue;
+    add(p, null, meta[p.id].name);
+    p.querySelectorAll('.setting').forEach((el) => add(p, el, el.querySelector('.t')?.textContent || '', el.querySelector('.d')?.textContent || ''));
+    p.querySelectorAll('.field').forEach((el) => add(p, el, el.querySelector('label')?.textContent || '', el.querySelector('.help')?.textContent || ''));
+    p.querySelectorAll('h3, .btn, label.btn').forEach((el) => { if (!el.closest('.setting, .field, .item')) add(p, el, el.textContent || el.getAttribute('aria-label') || ''); });
+  }
+  const find = (text) => {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return null;
+    const score = (x) => (x.title.toLowerCase().startsWith(words[0]) ? 0 : words.every((w) => x.own.includes(w)) ? 1 : 2) + (x.el ? 0.5 : 0);
+    return index.filter((x) => words.every((w) => x.text.includes(w))).sort((a, b) => score(a) - score(b)).slice(0, 30);
+  };
+  let found = [];
+  const search = () => {
+    const res = find(q.value);
+    hits.hidden = !res;
+    list.hidden = !!res;
+    if (!res) return;
+    found = res;
+    hits.innerHTML = res.length
+      ? `<div class="card pad-0" role="list">${res.map((x, i) => `<button type="button" role="listitem" class="item set-hit" data-hit="${i}"><span class="mi set-ic" style="--c:${meta[x.pane].c}">${icon(meta[x.pane].ic, 'ic-16')}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="sub">${x.el ? esc(x.sec) : 'Section'}</span></span>${icon('chevR', 'ic-16 chev')}</button>`).join('')}</div>`
+      : `<p class="small muted set-none">No setting matches “${esc(q.value.trim())}”.</p>`;
+    $('#set-st').textContent = res.length ? `${plural(res.length, 'result')}` : 'No results';
+  };
+  q.addEventListener('input', search);
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; search(); }
+    if (e.key === 'Enter' && found.length && !hits.hidden) { e.preventDefault(); hits.querySelector('.set-hit')?.click(); }
+  });
+
+  // ---- opening and closing a section
+  const defaultId = secFirst ? 'security' : has('ios-app') ? 'ios-app' : 'appearance';
+  let last = null;
+  const fromHash = () => {
+    let id = '';
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { /* a broken hash: the list */ }
+    const el = id ? view.querySelector(`#${CSS.escape(id)}`) : null;
+    const pane = el?.closest('.set-pane');
+    return pane && meta[pane.id] ? { id: pane.id, el: el === pane ? null : el } : null;
+  };
+  const show = (id) => {
+    const want = id || (narrow.matches ? null : defaultId);
+    const inside = !!id && narrow.matches;
+    split.classList.toggle('in', inside);
+    panes.forEach((p) => p.classList.toggle('on', p.id === want));
+    rows.forEach((r) => { const on = r.dataset.open === want; r.classList.toggle('on', on); if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); });
+    backBtn.hidden = !inside;
+    h1.textContent = inside ? meta[id].name : 'Settings';
+    const top = document.querySelector('#app .top-title');
+    if (top) top.textContent = h1.textContent;
+    if (want) last = want;
+  };
+  const flash = (el) => {
+    const behavior = scrollMotion();
+    el.scrollIntoView({ behavior, block: 'center' });
+    el.classList.remove('set-flash');
+    void el.offsetWidth;
+    el.classList.add('set-flash');
+    setTimeout(() => el.classList.remove('set-flash'), 1800);
+    el.querySelector('input:not([type=hidden]), select, textarea, button, summary')?.focus({ preventScroll: true });
+  };
+  const open = (id, target) => {
+    if (!meta[id]) return;
+    if (narrow.matches) history.pushState({ n: (history.state?.n || 0) + 1, tab: history.state?.tab, set: id }, '', `/settings#${id}`);
+    else history.replaceState(history.state, '', `/settings#${id}`);
+    show(id);
+    appCanGoBack();
+    if (target) { flash(target); return; }
+    if (narrow.matches) {
+      window.scrollTo({ top: 0 });
+      h1.tabIndex = -1;
+      h1.focus({ preventScroll: true });
+    } else if (window.scrollY > split.offsetTop) window.scrollTo({ top: 0, behavior: scrollMotion() });
+  };
+  const back = () => {
+    if (history.state?.set) { history.back(); return; }
+    history.replaceState({ n: history.state?.n || 0, tab: history.state?.tab }, '', '/settings');
+    toList();
+  };
+  const toList = () => {
+    show(null);
+    appCanGoBack();
+    window.scrollTo({ top: 0 });
+    list.querySelector(`[data-open="${last}"]`)?.focus({ preventScroll: true });
+  };
+  list.addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) open(b.dataset.open); });
+  hits.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hit]');
+    const x = b && found[b.dataset.hit];
+    if (x) open(x.pane, x.el);
+  });
+  backBtn.addEventListener('click', back);
+  // a link within the page to another section (#metadata) opens it in place
+  view.querySelector('.set-panes').addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#"]');
+    if (!a) return;
+    const el = view.querySelector(a.getAttribute('href'));
+    const pane = el?.closest('.set-pane');
+    if (!pane) return;
+    e.preventDefault();
+    open(pane.id, el === pane ? null : el);
+  });
+  // Back, swipe-back and the browser's own Back move between the list and a section without loading the page again
+  state.onPop = () => {
+    if (stale() || !split.isConnected || (location.pathname.replace(/\/+$/, '') || '/') !== '/settings') return false;
+    const h = fromHash();
+    if (h) show(h.id); else toList();
+    return true;
+  };
+  const onWidth = () => { if (stale() || !split.isConnected) { narrow.removeEventListener('change', onWidth); return; } show(fromHash()?.id); };
+  narrow.addEventListener('change', onWidth);
+  return {
+    start() {
+      const h = fromHash() || (new URLSearchParams(location.search).has('pair') && has('tokens') ? { id: 'tokens' } : null);
+      show(h?.id);
+      if (h?.el) setTimeout(() => flash(h.el), 60);
+    },
+    refresh(st) {
+      const v = values(st);
+      for (const el of list.querySelectorAll('[data-val]')) if (el.dataset.val in v) el.innerHTML = v[el.dataset.val];
+    },
+  };
+}
+
 export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
   const [s, tokens, auth, bk, ig, yt] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null)]);
@@ -132,44 +335,49 @@ export async function settings(view, stale) {
   const sw = (key, title, desc) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''} aria-label="${esc(title)}"><span></span></label></div>`;
   const accent = accentOf(s);
   // Security: first on the page while anyone on the network can open Vestigo, else in its place
-  const securityCard = onDevice ? '' : `<div class="card" id="security"><div class="card-h"><h2>Security</h2></div>
+  const securityCard = onDevice ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
           <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : '<p class="small muted" style="margin:0">No password set — anyone on your network can open Vestigo. Set one before exposing it through a reverse proxy.</p>'}
             <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
             <div><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
         </div>`;
   const secFirst = !onDevice && !auth.auth_enabled && auth.password_source !== 'env';
-  // the page is long: a row of links to its sections, each scrolled to in place
-  const JUMP = [['appearance', 'Appearance'], ['schedule', 'Sync'], ['detection', 'Sessions'], ['import', 'Import'], ['export', 'Export & backups'], ['yamtrack', 'Yamtrack'], ['metadata', 'Game metadata'], ['notifications', 'Notifications'], ['security', 'Security'], ['tokens', 'API tokens']];
   view.innerHTML = `
-    <div class="page-h"><div><h1>Settings</h1></div><span class="vh" role="status" id="set-st"></span></div>
-    <nav class="chips set-jump" aria-label="Settings sections">${JUMP.map(([id, l]) => `<button type="button" class="chip" data-jump="${id}">${l}</button>`).join('')}</nav>
-    ${secFirst ? `<div class="set-first">${securityCard}</div>` : ''}
-    <div class="grid grid-2">
-      <div class="stack">
+    <div class="page-h set-head"><div><button type="button" class="set-back" hidden>${icon('back', 'ic-16')}Settings</button><h1 id="set-h1">Settings</h1></div><span class="vh" role="status" id="set-st"></span></div>
+    <div class="set-split" id="set-split">
+      <nav class="set-nav" aria-label="Settings sections">
+        <div class="search set-search">${icon('search', 'ic-16')}<input class="input" type="search" id="set-q" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" enterkeyhint="search"></div>
+        <div id="set-hits" class="set-hits" hidden></div>
+        <div id="set-list" class="set-list"></div>
+      </nav>
+      <div class="set-panes">
         ${window.vestigoApp ? appCard() : ''}
-        <div class="card" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">saved for every device</span></div>
+        <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">saved for every device</span></div>
           ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens')}
           <div class="setting"><div><div class="t" id="accent-t">Accent</div></div><div class="row wrap" role="group" aria-labelledby="accent-t">${ACCENTS.map(([c, name]) => `<button class="swatch" data-accent="${c}" style="--c:${c}" aria-label="${name}" title="${name}" aria-pressed="${accent === c}"></button>`).join('')}
             <input type="color" class="swatch" id="accent-custom" value="${esc(accent)}" title="Custom color" aria-label="Custom accent color"></div></div>
           ${segSetting('ui_density', 'Density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], s, 'Compact fits more on screen')}
           ${segSetting('time_format', 'Time format', [['hm', '1h 5m'], ['decimal', '1.1h']], s)}
-          <div class="setting"><div><div class="t">Start page</div><div class="d">What opens when you launch Vestigo</div></div><select class="input" data-str="start_page" style="width:auto">${[['home', 'Home'], ['library', 'Library'], ['sessions', 'Sessions'], ['stats', 'Stats']].map(([v, l]) => `<option value="${v}" ${s.start_page === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div class="setting"><div><div class="t">Week starts on</div><div class="d">For “this week”, weekly charts, the weekly summary and weekly backups</div></div><select class="input" data-num="week_starts_on" style="width:auto"><option value="1" ${s.week_starts_on === 1 ? 'selected' : ''}>Monday</option><option value="0" ${s.week_starts_on === 0 ? 'selected' : ''}>Sunday</option></select></div>
+          <div class="setting"><div><div class="t">Start page</div><div class="d">What opens when you launch Vestigo</div></div><select class="input" data-str="start_page" style="width:auto">${[['home', 'Today'], ['library', 'Library'], ['stats', 'Activity'], ['sessions', 'Sessions']].map(([v, l]) => `<option value="${v}" ${s.start_page === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           ${window.vestigoApp ? '' : installRow()}
-          <h3 style="margin:16px 0 2px">Library</h3>
+        </div>
+        <div class="card set-pane" id="library"><div class="card-h"><h2>Library</h2></div>
           ${segSetting('library_view', 'Default view', [['grid', 'Covers'], ['list', 'List']], s)}
           ${segSetting('cover_size', 'Cover size', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], s)}
           ${segSetting('cover_titles', 'Titles on covers', [['auto', 'No art'], ['always', 'Always'], ['never', 'Never']], s, '“No art” only labels games without a cover image')}
           <div class="setting"><div class="t">Default sort</div><select class="input" data-str="default_library_sort" style="width:auto">${[['recent', 'Recently played'], ['playtime', 'Most played'], ['title', 'A–Z'], ['trending', 'Trending'], ['added', 'Recently added'], ['rating', 'Top rated']].map(([v, l]) => `<option value="${v}" ${s.default_library_sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           ${sw('library_hide_unplayed', 'Hide never-played games', 'Owned games you have never launched stay out of the library unless you ask for them')}
-          <h3 style="margin:16px 0 8px" id="lay-h">Home sections</h3>
+        </div>
+        <div class="card set-pane" id="home"><div class="card-h"><h2>Today page</h2></div>
+          <p class="small muted" style="margin-top:-6px" id="lay-h">Which sections the Today page shows, and in what order.</p>
           <div id="set-layout"></div>
         </div>
-        <div class="card" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
+        <div class="card set-pane" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
           <p class="small muted" style="margin-top:-6px">How often Vestigo checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.</p>
           <form class="stack" id="sched-f">${scheduleFields(s)}</form>
         </div>
-        <div class="card" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
+        <div class="card set-pane" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
           <p class="small muted" style="margin-top:-6px">Xbox 360, PS3 and PS Vita games report your achievements and when you last played, but no hours. They sit at 0h in every total and chart.</p>
           <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from its typical length and how many of its achievements you unlocked. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
           <div id="as-info">${assumedInfo(assumed, ig)}</div>
@@ -181,17 +389,14 @@ export async function settings(view, stale) {
               <li><b>Nothing reported is changed:</b> with this off, no assumed hour is left anywhere. One game drops its own when its platform reports time or you add its hours by hand; to leave one game out, use “Fix this game” on its page.</li>
             </ul></details>
         </div>
-        <div class="card" id="detection"><div class="card-h"><h2>Session detection</h2></div>
+        <div class="card set-pane" id="detection"><div class="card-h"><h2>Sessions</h2></div>
           <div class="setting"><div><div class="t">Shortest session</div><div class="d">Less new play than this many minutes waits and joins the next session</div></div><input class="input" type="number" min="0" max="120" data-num="min_session_minutes" value="${s.min_session_minutes}" style="width:90px"></div>
           <div class="setting"><div><div class="t">Impossible playtime</div><div class="d">When a platform reports more new play than time has passed since the last check, plus this many minutes, the extra counts as older history</div></div><input class="input" type="number" min="0" max="600" data-num="max_overage_minutes" value="${s.max_overage_minutes}" style="width:90px"></div>
           ${sw('use_recent_on_import', 'Use Steam “last 2 weeks” on import', 'On a first import, Steam’s two-week playtime becomes a real session instead of history')}
           ${sw('history_learn', 'Learn my play pattern', 'Games tracked from first session to last teach how you spread play over a game; pre-tracking history is dated the same way')}
           ${sw('auto_merge_titles', 'Auto-group same titles', 'Same game on Steam/Xbox/PSN becomes one library entry (editions & platform tags ignored)')}
-          <div class="setting"><div><div class="t">Week starts on</div></div><select class="input" data-num="week_starts_on" style="width:auto"><option value="1" ${s.week_starts_on === 1 ? 'selected' : ''}>Monday</option><option value="0" ${s.week_starts_on === 0 ? 'selected' : ''}>Sunday</option></select></div>
         </div>
-      </div>
-      <div class="stack">
-        <div class="card" id="import"><div class="card-h"><h2>Import</h2></div>
+        <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted" style="margin-top:-6px">Bring in play from a spreadsheet, another tracker, a Switch and so on. Hours without sessions become <b>history</b>: counted in your lifetime, never as a burst in your charts.</p>
           <details style="margin:-4px 0 12px"><summary class="small muted" style="cursor:pointer">CSV columns</summary><p class="small muted" style="margin:6px 0 0"><code>title</code>, <code>platform</code>, <code>playtime_hours</code> or <code>playtime_minutes</code>, <code>last_played</code>, <code>status</code>, <code>rating</code>, <code>notes</code>, and to date the hours <code>first_played</code>, <code>date_added</code> and <code>play_count</code>. JSON may include per-game <code>sessions</code>.</p></details>
           <label class="btn" style="cursor:pointer">${icon('upload')}Choose CSV / JSON / GameTrack .zip / Yamtrack CSV<input type="file" id="imp-file" class="vh" accept=".csv,.json,.txt,.zip,text/csv,application/json,application/zip"></label>
@@ -201,7 +406,7 @@ export async function settings(view, stale) {
           <details id="imp-paste" style="margin-top:12px"><summary class="small muted" style="cursor:pointer">…or paste</summary><textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" placeholder="title,platform,playtime_hours,status&#10;Hades,switch,42,completed" style="margin-top:8px"></textarea><button class="btn sm" id="imp-go" style="margin-top:8px">Import pasted data</button></details>
           <div id="imp-r" class="small" style="margin-top:10px" aria-live="polite"></div>
         </div>
-        <div class="card" id="export"><div class="card-h"><h2>Export & backups</h2></div>
+        <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a><a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a></div>
           <p class="small muted">Everything is stored in the container’s <code>/data</code> volume — on Unraid, map it to a folder under <code>/mnt/user/appdata</code>. <a href="/system" data-link class="link">System</a> shows the database file in use.</p>
           ${bk ? `<h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
@@ -210,7 +415,7 @@ export async function settings(view, stale) {
           <div class="setting"><div><div class="t">Keep</div><div class="d">The oldest are removed beyond this many. A copy made before an update changes the database, or before an import, is kept apart (the last 3 of each).</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
           <div id="bk-box">${backupBox(bk)}</div>` : ''}
         </div>
-        <div class="card" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
+        <div class="card set-pane" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
           <p class="small muted" style="margin-top:-6px">Keep your <a class="link" href="https://github.com/FuzzyGrim/Yamtrack" target="_blank" rel="noopener">Yamtrack</a> in step with what you play. Vestigo sends each game’s time, status, rating and notes to your Yamtrack server after a sync. Yamtrack merges them in: time only goes up and nothing you set there is replaced.</p>
           ${onDevice ? '' : `${yt?.configured ? `<details id="yt-acct" class="yt-acct"><summary><span class="grow"><span class="t">Signed in as ${esc(yt.username)}</span><span class="d mono">${esc(yt.url.replace(/^https?:\/\//, ''))}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary>` : ''}<form class="stack" id="yt-f" autocomplete="off"${yt?.configured ? ' style="margin-top:12px"' : ''}>
             <div class="field"><label for="yt-url">Yamtrack address</label><input class="input" id="yt-url" type="url" inputmode="url" value="${esc(s.yamtrack_url || '')}" placeholder="http://192.168.1.10:8000" spellcheck="false"></div>
@@ -231,7 +436,7 @@ export async function settings(view, stale) {
               <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so Vestigo signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
             </ul></details>
         </div>
-        ${ig ? `<div class="card" id="metadata"><div class="card-h"><h2>Game metadata</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
+        ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
           <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), Vestigo adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
             <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" spellcheck="false"></div>
@@ -243,29 +448,22 @@ export async function settings(view, stale) {
             <div class="row wrap"><button class="btn primary">${icon('check')}Save &amp; test</button>${ig.credentials ? '<button type="button" class="btn ghost danger" id="ig-off">Remove</button>' : ''}</div></form>`}
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
         </div>` : ''}
-        <div class="card" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
+        <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
           <div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with ntfy, Gotify bridges, Home Assistant, n8n…</div></div>
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
           ${sw('weekly_summary', 'Weekly summary', `Last week’s hours, top games, new games and achievements, sent on ${WEEKDAY[s.week_starts_on ?? 1]}s (the first day of your week)`)}
           <div class="setting"><div><div class="t">Summary time</div></div><input class="input" type="time" data-str="weekly_summary_time" value="${esc(s.weekly_summary_time)}" style="width:auto" aria-label="Weekly summary time"></div>
           <div class="row wrap" style="margin-top:8px"><button class="btn sm" id="wk-preview">${icon('eye')}Preview</button><button class="btn sm" id="wk-send">${icon('external')}Send last week’s now</button></div>
         </div>
-        ${secFirst ? '' : securityCard}
-        ${onDevice ? '' : `<div class="card" id="tokens"><div class="card-h"><h2>API tokens</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
+        ${securityCard}
+        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens &amp; TV</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
           <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
         </div>`}
       </div>
     </div>`;
   bindScheduleFields(view);
-  // section links: only to sections this page has, scrolled to without a page change
-  view.querySelectorAll('[data-jump]').forEach((b) => { if (!view.querySelector(`#${b.dataset.jump}`)) b.remove(); });
-  view.querySelector('.set-jump')?.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-jump]');
-    const to = b && view.querySelector(`#${b.dataset.jump}`);
-    if (!to) return;
-    to.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-    to.querySelector('input, select, textarea, button')?.focus({ preventScroll: true });
-  });
+  // the list of sections that open one at a time, and the search over every setting
+  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
     if (!p) return;
@@ -275,7 +473,7 @@ export async function settings(view, stale) {
   });
   // a change is confirmed by a "Saved" tick beside its control (and the #set-st live line), not a toast
   const save = async (patch, at, what) => {
-    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); return r; } catch (e) { fail(e); }
+    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { fail(e); }
   };
   // the schedule saves as it changes, like every other setting here (a time or number once it is committed)
   const schedF = $('#sched-f');
@@ -311,7 +509,7 @@ export async function settings(view, stale) {
   $('#accent-custom').addEventListener('input', (e) => paintAccent(e.target.value)); // live preview, with its readable ink
   $('#accent-custom').addEventListener('change', (e) => setAccent(e.target.value));
   let layoutTimer;
-  layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Home sections'), 400); });
+  layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Today page'), 400); });
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
   const fileSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
@@ -581,5 +779,5 @@ export async function settings(view, stale) {
     if (!(await confirmBox('Anything using this token will stop working. This cannot be undone.', { ok: 'Revoke', danger: true, title: 'Revoke token?' }))) return;
     await api(`/tokens/${b.dataset.revoke}`, { method: 'DELETE' }); rerender();
   });
-  if (/^#(appearance|schedule|detection|import|export|backups|yamtrack|metadata|notifications|security|tokens)$/.test(location.hash)) setTimeout(() => $(location.hash)?.scrollIntoView({ behavior: scrollMotion() }), 100);
+  nav.start();
 }
