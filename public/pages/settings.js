@@ -650,6 +650,8 @@ export async function settings(view, stale) {
     const body = { yamtrack_url: $('#yt-url').value.trim(), yamtrack_username: $('#yt-user').value.trim() };
     if ($('#yt-pass').value) body.yamtrack_password = $('#yt-pass').value;
     if (!body.yamtrack_url || !body.yamtrack_username || (!body.yamtrack_password && !s.yamtrack_password_set)) { fail(new Error('Add the address, username and password')); return; }
+    // the saved password goes only to the address and user it was saved for (the server drops it on a change)
+    if (!body.yamtrack_password && s.yamtrack_password_set && (body.yamtrack_url.replace(/\/+$/, '') !== String(s.yamtrack_url || '').replace(/\/+$/, '') || body.yamtrack_username !== s.yamtrack_username)) { fail(new Error('Type the password again for the new address or username')); return; }
     b.disabled = true;
     const label = b.innerHTML;
     b.innerHTML = `${icon('sync')}Signing in…`;
