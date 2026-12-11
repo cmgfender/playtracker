@@ -509,20 +509,29 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
       let sessionMinutes = 0;
       let earliestSession = Infinity;
-      // re-imports are idempotent: skip sessions already present (same start + length)
-      const have = sessions.length && existed ? new Set(st.existing.all(entry.id).map((x) => `${x.started_at}:${x.minutes}`)) : new Set();
+      // re-imports are idempotent: skip sessions already present (same start + length). Counted, not
+      // just seen: a sync can record two sessions alike (two sittings in one window), and an export of
+      // them restores both (WEB-21: 14 such sessions were folded into one each, their minutes moved
+      // to history)
+      const have = new Map();
+      if (sessions.length && existed) for (const x of st.existing.all(entry.id)) { const k = `${x.started_at}:${x.minutes}`; have.set(k, (have.get(k) || 0) + 1); }
       for (const s of sessions) {
         const minutes = Math.round(Number(s.minutes) || 0);
         const start = toTime(s.started_at || s.date || s.start);
         if (minutes <= 0 || !start) continue;
-        const end = endOf(s, start, minutes);
+        // known only within a window (Vestigo's export: window_start, or no end and a window beyond
+        // its minutes): restored as that window, never pinned to the window's first minutes
+        const we = toTime(s.window_end);
+        const windowed = !toTime(s.ended_at) && we >= start && (s.window_start != null || (s.source === 'sync' && we > start + minutes * MIN));
+        const end = windowed ? we : endOf(s, start, minutes);
         // tracked play never lies in the future: its minutes stay in the file's total, as history
         if (end > now + 5 * MIN) { res.skipped_sessions = (res.skipped_sessions || 0) + 1; continue; }
         const k = `${start}:${minutes}`;
         // joined to hand-logged play: a session mostly covering one you logged is that one
-        if (have.has(k) || (hand && sameAsLogged(entry.id, start, end))) continue;
-        have.add(k);
-        st.insPlay.run(entry.id, minutes, start, end, start, end, str(s.note) || null, now);
+        if (have.get(k) > 0) { have.set(k, have.get(k) - 1); continue; }
+        if (hand && sameAsLogged(entry.id, start, end)) continue;
+        if (windowed) st.insPlay.run(entry.id, minutes, start, end, null, null, str(s.note) || null, now);
+        else st.insPlay.run(entry.id, minutes, start, end, start, end, str(s.note) || null, now);
         sessionMinutes += minutes;
         earliestSession = Math.min(earliestSession, start);
         res.sessions++;
@@ -531,6 +540,18 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // Totals never go down: the larger of the file's total and what is already here. Sessions
       // the file's own total covers (an updated file listing one more session) take their
       // minutes from the history; without such a total they add to what is here.
+      // what dated the history where the file came from (Vestigo's own export): taken for a copy this
+      // file makes, so its history is dated as it was there (ENGINE-1)
+      const ev = !existed && row.evidence && typeof row.evidence === 'object' && !Array.isArray(row.evidence) ? row.evidence : null;
+      if (ev) {
+        const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : undefined);
+        mergeEvidence(db, entry.id, {
+          tracking_start: past(ev.tracking_start), last_played_at: past(ev.last_played), play_count: n(ev.play_count),
+          recent_min: n(ev.recent_min), recent_days: ev.recent_min ? n(ev.recent_days) : undefined, release_at: toTime(ev.release_at) > 0 ? toTime(ev.release_at) : undefined,
+          account_created_at: past(ev.account_created_at),
+          anchors: Array.isArray(ev.anchors) ? ev.anchors.map((t) => past(t)).filter(Boolean) : undefined,
+        });
+      }
       const tracked = entry.playtime_min - entry.baseline_min + sessionMinutes;
       const newTotal = reported >= tracked ? Math.max(reported, entry.playtime_min) : entry.playtime_min + sessionMinutes;
       const baseline = newTotal - tracked - entry.baseline_min; // change of the history
@@ -539,7 +560,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // Totals not covered by explicit sessions are history: date them from whatever the
         // file tells us (first played / date added / last played / play count).
         st.addHistory.run(baseline, entry.id);
-        fillEvidence(entry.id, {
+        // (with the export's own evidence, nothing is derived: a last played taken from the tracked
+        // sessions would date history that was undated there)
+        fillEvidence(entry.id, ev ? evidenceOf(row) : {
           ...evidenceOf(row),
           tracking_start: Number.isFinite(earliestSession) ? earliestSession : now,
           last_played_at: lastPlayed ? Math.min(lastPlayed, Number.isFinite(earliestSession) ? earliestSession : lastPlayed) : undefined,
@@ -607,7 +630,7 @@ const iso = (t) => (Number.isFinite(t) && t && Math.abs(t) <= 8.64e15 ? new Date
  * histories never have to be built in memory. Yields string chunks.
  */
 export function* exportChunks(db, format = 'json') {
-  const rows = db.prepare(`SELECT e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name,
+  const rows = db.prepare(`SELECT e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, e.first_seen_at, a.name account_name, a.state account_state,
       g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
@@ -633,6 +656,23 @@ export function* exportChunks(db, format = 'json') {
       : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}) }
         : null;
     return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice };
+  };
+  // What dated the history (ENGINE-1): when tracking began, the platform's last played before it,
+  // launches, unlock times, release. Not a choice of yours: an import dates the history from it again,
+  // as here, instead of from the first session in the file (which re-dated weeks Vestigo was tracking).
+  const evidenceOfEntry = (r) => {
+    if (playthroughOf(r).kind) return {};
+    const h = JSON.parse(r.hist || '{}');
+    let st = {};
+    try { st = JSON.parse(r.account_state || '{}') || {}; } catch { /* none */ }
+    const ev = {
+      tracking_start: iso(h.tracking_start || r.first_seen_at), last_played: iso(h.last_played_at), play_count: h.play_count,
+      recent_min: h.recent_min, recent_days: h.recent_min ? h.recent_days : undefined, release_at: iso(h.release_at),
+      account_created_at: iso(st.account_created_at ?? h.account_created_at),
+      anchors: Array.isArray(h.anchors) && h.anchors.length ? h.anchors : undefined,
+    };
+    const out = Object.fromEntries(Object.entries(ev).filter(([, v]) => v != null));
+    return Object.keys(out).length ? { evidence: out } : {};
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
@@ -682,9 +722,12 @@ export function* exportChunks(db, format = 'json') {
     const rec = {
       title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
-      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
+      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r), ...evidenceOfEntry(r),
+      // (a session known only within a window - a sync's "played sometime between" - says so with
+      // window_start; started_at stays its start, as older versions read it)
       sessions: sessions.all(r.id).map((s) => ({
         started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end),
+        ...(s.started_at == null && s.window_start != null ? { window_start: iso(s.window_start) } : {}),
         minutes: s.minutes, source: s.source, note: s.note,
       })),
     };

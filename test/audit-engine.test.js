@@ -257,3 +257,74 @@ test('ENGINE-9: a JSON export, imported into an empty library, keeps the achieve
   await raw(b, 'POST', '/import', json);
   assert.deepEqual(ach(b), before);
 });
+
+// per game: minutes, sessions (count, minutes, and how each is known), status, achievements, dated history
+async function picture(h) {
+  const games = h.db.prepare(`SELECT g.title, g.status, g.rating,
+      (SELECT SUM(e.playtime_min) FROM entries e WHERE e.game_id = g.id) minutes,
+      (SELECT COUNT(*) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id) ach,
+      (SELECT COALESCE(SUM(a.unlocked), 0) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id) unlocked
+    FROM games g ORDER BY g.title`).all().map((r) => ({ ...r }));
+  const sessions = h.db.prepare(`SELECT g.title, s.minutes, COALESCE(s.started_at, s.window_start) start, COALESCE(s.ended_at, s.window_end) end, s.started_at IS NULL windowed
+    FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id WHERE s.kind = 'play' ORDER BY g.title, start, end, s.minutes`).all().map((r) => ({ ...r }));
+  const history = h.db.prepare(`SELECT g.title, s.minutes, s.window_start, s.window_end FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
+    WHERE s.source = 'inferred' ORDER BY g.title, s.window_start, s.window_end, s.minutes`).all().map((r) => ({ ...r }));
+  const undated = h.db.prepare('SELECT g.title, e.baseline_min - COALESCE((SELECT SUM(minutes) FROM sessions s WHERE s.entry_id = e.id AND s.source = \'inferred\'), 0) m FROM entries e JOIN games g ON g.id = e.game_id WHERE e.baseline_min > 0 ORDER BY g.title').all().map((r) => ({ ...r }));
+  const years = {};
+  for (const y of [2023, 2024, 2025, 2026]) years[y] = (await h.get(`/stats/year/${y}`)).total_minutes;
+  return { games, sessions, history, undated, years, lifetime: await h.get('/stats/lifetime') };
+}
+
+test('ENGINE-1 / WEB-21 / ENGINE-9: JSON export, then import into an empty library, gives the same library', async () => {
+  const h = await fresh('2026-12-11T17:00:00Z');
+  const { seedDemo } = await import('../src/demo.js');
+  seedDemo(h.db);
+  const before = await picture(h);
+  assert.ok(before.sessions.length > 300 && before.history.length > 100 && before.games.some((g) => g.ach > 0), 'a library with tracked play, dated history and achievements');
+  const json = await exportText(h);
+  const b = await fresh('2026-12-11T17:00:00Z');
+  const r = await raw(b, 'POST', '/import', json);
+  assert.equal(r.status, 200);
+  const after = await picture(b);
+  assert.deepEqual(after.games, before.games, 'per-game minutes, statuses, ratings, achievements');
+  assert.equal(after.sessions.length, before.sessions.length, 'every tracked session (WEB-21: 336 -> 322)');
+  assert.deepEqual(after.sessions, before.sessions, 'sessions, as exact times or windows');
+  assert.deepEqual(after.history, before.history, 'history dated as it was (ENGINE-1)');
+  assert.deepEqual(after.undated, before.undated);
+  assert.deepEqual(after.years, before.years);
+  assert.deepEqual(after.lifetime, before.lifetime);
+  // importing it again changes nothing
+  await raw(b, 'POST', '/import', json);
+  assert.deepEqual((await picture(b)).sessions, before.sessions);
+});
+
+test('ENGINE-1: history Vestigo kept undated stays undated after an export and import, never dated into weeks it was tracking', async () => {
+  const h = await fresh('2025-02-01T17:00:00Z');
+  const acc = (await h.post('/accounts', { platform: 'custom', name: 'Xbox', config: {} })).id;
+  await h.post(`/accounts/${acc}/report`, { games: [{ id: 's', title: 'Sea of Thieves', playtime_minutes: 2400 }] });
+  clock.set(T('2025-03-21T02:00:00Z'));
+  await h.post(`/accounts/${acc}/report`, { games: [{ id: 's', title: 'Sea of Thieves', playtime_minutes: 2490, last_played_at: T('2025-03-21T01:00:00Z') }] });
+  const show = async (x) => {
+    const days = (await x.get('/stats/heatmap?year=2025')).days;
+    return { y2025: (await x.get('/stats/year/2025')).total_minutes, y2024: (await x.get('/stats/year/2024')).total_minutes, beforeMar20: Object.entries(days).filter(([d]) => d < '2025-03-20').reduce((a, [, m]) => a + m, 0), undated: (await x.get('/stats/lifetime')).baseline_minutes };
+  };
+  const before = await show(h);
+  assert.deepEqual(before, { y2025: 90, y2024: 0, beforeMar20: 0, undated: 2400 });
+  const json = await exportText(h);
+  clock.set(T('2025-03-21T14:00:00Z'));
+  const b = await fresh('2025-03-21T14:00:00Z');
+  assert.equal((await raw(b, 'POST', '/import', json)).status, 200);
+  assert.deepEqual(await show(b), before);
+});
+
+test('ENGINE-1: an export from before this fix (no evidence, windows as start times) still imports', async () => {
+  const b = await fresh('2026-12-11T17:00:00Z');
+  const old = { format: 'playtracker-export', version: 1, games: [{ title: 'Old Game', platform: 'psn', account: 'PS', playtime_minutes: 600, last_played: '2026-12-01T20:00:00Z', first_played: '2025-01-01T00:00:00Z',
+    sessions: [{ started_at: '2026-11-30T08:00:00Z', ended_at: null, window_end: '2026-12-01T08:00:00Z', minutes: 43, source: 'sync' }, { started_at: '2026-11-30T08:00:00Z', ended_at: null, window_end: '2026-12-01T08:00:00Z', minutes: 43, source: 'sync' }, { started_at: '2026-12-01T19:00:00Z', ended_at: '2026-12-01T20:00:00Z', minutes: 60, source: 'sync' }] }] };
+  const r = await raw(b, 'POST', '/import', old);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.sessions, 3);
+  const s = b.db.prepare("SELECT minutes, started_at IS NULL w FROM sessions WHERE kind = 'play' ORDER BY id").all().map((x) => [x.minutes, x.w]);
+  assert.deepEqual(s, [[43, 1], [43, 1], [60, 0]], 'the two sittings of one window stay two windows');
+  assert.equal(b.db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, 600);
+});
