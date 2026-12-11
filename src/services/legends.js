@@ -13,7 +13,7 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { memo, dayKey } from './stats.js';
+import { memo, dayKey, playedGameIds } from './stats.js';
 import { franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership } from './legends/members.js';
@@ -92,7 +92,8 @@ export function legends(db, settings, { now = Date.now() } = {}) {
     const fr = franchiseList(db, { now, limit: 8 });
     const all = careerPlays([...m.games.values()]);
     return {
-      career: card('career', 'all', 'Your career', all),
+      // (its games played: the count every page uses)
+      career: { ...card('career', 'all', 'Your career', all), played: playedGameIds(db).size },
       // an era also counts what was unlocked in it: consoles that report no playtime (the Xbox 360) leave only that
       eras: eras.map((e) => {
         const w = eraWindow(e, today);
@@ -210,6 +211,7 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
       own = { era: e, milestones: [...ms.filter((x) => x.notable), ...ms.filter((x) => !x.notable)].slice(0, 12), compare: L.compare };
     } else {
       Object.assign(L, { id: 'all', name: 'Your career', tagline: 'Everything, from the first game on record', plays: careerPlays([...m.games.values()]) });
+      L.count = { ...L.count, played: playedGameIds(db).size };
     }
     if (kind !== 'era') L.achievements = L.plays.reduce((a, p) => a + (p.game.unlocked || 0), 0);
     const story = tell(L);

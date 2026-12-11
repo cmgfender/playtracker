@@ -61,7 +61,7 @@ export async function legendsPage(view, stale) {
         <button class="btn primary" data-era-add>${icon('plus')}Add an era</button></div>`;
   view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>The stories in your career: the series you followed, the people who made them, the consoles and crazes you lived through, and the eras of your own life.</p></div></div>
     ${c.games ? `<a class="card lg-career" href="/legend/career/all" data-link><div class="eyebrow">Your career</div>
-      <div class="lg-career-t">${c.minutes ? hours(c.minutes) : 'No play yet'} <span class="muted">across ${plural(c.games, 'game')}${span(c.from, c.to) ? `, ${span(c.from, c.to)}` : ''}</span></div>
+      <div class="lg-career-t">${c.minutes ? hours(c.minutes) : 'No play yet'} <span class="muted">across ${plural(c.played ?? c.games, 'game')}${span(c.from, c.to) ? `, ${span(c.from, c.to)}` : ''}</span></div>
       <div class="small muted">${c.top ? `${esc(c.top)} most of all · ` : ''}Read the whole story${icon('arrowR', 'ic-inline')}</div></a>`
     : `<div class="card">${emptyState('trail', 'No legends yet', 'They appear with your library: connect an account or add a game, and the series, makers and console generations in it each get a story.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`}
     ${c.games ? section('eras', 'Your eras', 'Stretches of your life, and what you played in them', eras + suggested, l.eras.length ? `<button class="btn sm" data-era-add>${icon('plus')}Add an era</button>` : '') : ''}
