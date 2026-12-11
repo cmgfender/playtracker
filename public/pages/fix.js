@@ -622,6 +622,8 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     /** The plays as read and changed: sessions (a day with hours) apart from plays over time. */
     split: () => { const ps = edited(); return { sessions: ps.filter((p) => p.session), plays: ps.filter((p) => !p.session) }; },
     text: () => state.text,
+    /** The words it could not place ("Hades", when no game of that name is in the library). */
+    unused: () => state.res?.unused || [],
     /** Another game (the Add play sheet): read again with what it knows. */
     setGame: (g2, hint2) => { g = g2; hint = hint2 || {}; gc = gameCtx(g2, hint2); if (state.text) render(true); },
     redo: () => render(true),
@@ -725,7 +727,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
 const SUGGEST_GROUPS = [
   ['completed', 'Completed (100%)', 'Every achievement unlocked. Counted as finished on the day the last one unlocked.'],
   ['playing', 'Playing', 'Played in the last 3 weeks.'],
-  ['backlog', 'Backlog', 'Owned and never played.'],
+  ['backlog', 'Backlog', 'Owned and never played. Not ticked, since bundles and free games land here too: tick the ones you mean to play.'],
 ];
 export function statusSuggestSheet(data, { onDone = rerender } = {}) {
   const id = 'ss';
@@ -733,11 +735,16 @@ export function statusSuggestSheet(data, { onDone = rerender } = {}) {
   const group = ([k, label, about]) => {
     const xs = items.filter((x) => x.status === k);
     if (!xs.length) return '';
-    return `<fieldset class="ss-group" data-group="${k}"><legend class="row" style="gap:8px;width:100%"><label class="row grow" style="gap:8px"><input type="checkbox" data-all="${k}" checked> <b>${label}</b> <span class="small muted">${xs.length}</span></label></legend>
+    // the backlog starts unticked: "owned, never played" is also every bundle and free game
+    const on = k !== 'backlog' ? ' checked data-def="1"' : '';
+    return `<fieldset class="ss-group" data-group="${k}"><legend class="row" style="gap:8px;width:100%"><label class="row grow" style="gap:8px"><input type="checkbox" data-all="${k}"${on ? ' checked' : ''}> <b>${label}</b> <span class="small muted">${xs.length}</span></label></legend>
       <p class="tiny muted" style="margin:0 0 6px">${about}</p>
-      <ul class="fx-list ss-list">${xs.map((x) => `<li class="fx-li"><label class="row grow" style="gap:10px;align-items:center"><input type="checkbox" data-game="${x.game_id}" data-status="${k}" checked>${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${esc(x.why)}</span></span></label></li>`).join('')}</ul></fieldset>`;
+      <ul class="fx-list ss-list">${xs.map((x) => `<li class="fx-li"><label class="row grow" style="gap:10px;align-items:center"><input type="checkbox" data-game="${x.game_id}" data-status="${k}"${on}>${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${esc(x.why)}</span></span></label></li>`).join('')}</ul></fieldset>`;
   };
-  const pairs = (el, on) => [...el.querySelectorAll(`input[data-game]${on ? ':checked' : ':not(:checked)'}`)].map((x) => ({ game_id: Number(x.dataset.game), status: x.dataset.status }));
+  // turned down (not suggested again): one you unticked, or ticked and then unticked; a backlog
+  // game you never touched is only left as it is
+  const pairs = (el, on) => [...el.querySelectorAll(`input[data-game]${on ? ':checked' : ':not(:checked)'}`)]
+    .filter((x) => on || x.dataset.def || x.dataset.touched).map((x) => ({ game_id: Number(x.dataset.game), status: x.dataset.status }));
   const picked = (el) => pairs(el, true);
   return fixSheet({
     title: items.length === 1 ? `Give ${esc(items[0].title)} a status` : `Give ${items.length} games a status`,
@@ -745,13 +752,15 @@ export function statusSuggestSheet(data, { onDone = rerender } = {}) {
     choices: [{
       id, label: '', cta: 'Set statuses',
       input: SUGGEST_GROUPS.map(group).join(''),
-      ready: () => true,
+      ready: (el) => picked(el).length > 0 || pairs(el, false).length > 0,
+      waiting: 'Tick the games to set.',
       mount(el, refresh) {
         const box = el.querySelector(`[data-input="${id}"]`) || el;
         box.addEventListener('change', (e) => {
           const all = e.target.closest('[data-all]');
-          if (all) box.querySelectorAll(`input[data-status="${all.dataset.all}"]`).forEach((x) => { x.checked = all.checked; });
+          if (all) box.querySelectorAll(`input[data-status="${all.dataset.all}"]`).forEach((x) => { x.checked = all.checked; x.dataset.touched = '1'; });
           else if (e.target.matches('[data-game]')) {
+            e.target.dataset.touched = '1';
             const k = e.target.dataset.status;
             const xs = [...box.querySelectorAll(`input[data-status="${k}"]`)];
             const head = box.querySelector(`[data-all="${k}"]`);
@@ -763,7 +772,8 @@ export function statusSuggestSheet(data, { onDone = rerender } = {}) {
       },
       request: (dry, el) => fixCall('/statuses/suggestions/apply', { body: { items: picked(el), skip: pairs(el, false) } })(dry),
       // (the hours never change here: the label says what does)
-      preview: (p) => `<p class="small" style="margin:0">${esc(p.label)}.</p><p class="small muted" style="margin:6px 0 0">Nothing in your hours changes. You can undo this right after, or later from Recent fixes.</p>`,
+      // (the sheet's footer already says it can be undone)
+      preview: (p) => `<p class="small" style="margin:0">${esc(p.label)}.</p><p class="small muted" style="margin:6px 0 0">Nothing in your hours changes.</p>`,
     }],
     onDone,
   });

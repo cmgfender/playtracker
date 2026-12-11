@@ -957,7 +957,7 @@ export function registerRoutes(r, app) {
   r.get('/api/v1/achievements/overview', (c) => memo(db, `ach-overview:${c.query.limit || ''}`, () => achievementOverview(db, { limit: clamp(c.query.limit, 12, 1, 50) })), {
     summary: 'Every achievement and trophy across games: lifetime totals and per platform (Gamerscore, platinums), the latest and the rarest unlocks, the games closest to 100% and the ones completed',
     query: { limit: 'list length (default 12, max 50)' },
-    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, completed }, platforms: [...], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, total, platinum, completed_at }] }',
+    returns: '{ totals: { unlocked, total, percent, points, points_total, platinum, games, completed }, platforms: [...], recent: [achievement + game_id, title, cover_url], rarest: [...], closest: [{ game_id, title, unlocked, total, percent, left }], completed: [{ game_id, title, platform, platforms, total, platinum, completed_at }] (one a game) }',
   });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');
@@ -1314,7 +1314,11 @@ export function registerRoutes(r, app) {
     db.prepare('DELETE FROM dismissed_duplicates WHERE key = ?').run(String(c.body.key));
     return { ok: true };
   }, { summary: 'Bring back one dismissed duplicate (undo Ignore / Not the same)', body: '{ key }' });
-  r.delete('/api/v1/duplicates/dismissed', () => { db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%'").run(); return { ok: true }; }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
+  r.delete('/api/v1/duplicates/dismissed', () => {
+    // (the table also keeps answers that are not about duplicates: Still playing? and turned-down status suggestions)
+    db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%' AND key NOT LIKE 'suggest:%'").run();
+    return { ok: true };
+  }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
 
   // ---------- accounts & syncs ----------
   r.get('/api/v1/accounts', () => db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,

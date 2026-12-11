@@ -39,11 +39,13 @@ export async function sessions(view, stale) {
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
   const lt = await api('/stats/lifetime');
   if (stale()) return;
+  // nothing played at all yet: no filters or Select to offer, only the way to add some
+  const nothing = !lt.sessions && !lt.total_minutes;
   const chip = (attr, value, label, on, title = '') => `<button class="chip${on ? ' on' : ''}" ${attr}="${value}"${title ? ` title="${title}"` : ''}>${label}</button>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Sessions</h1><p id="s-count" aria-live="polite">&nbsp;</p></div>
-      <div class="row"><button class="btn" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Add play</button></div></div>
-    <div class="toolbar">
+      <div class="row"><button class="btn${nothing ? ' hide' : ''}" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Add play</button></div></div>
+    <div class="toolbar${nothing ? ' hide' : ''}">
       <div class="row wrap s-row1">
         <div class="search grow">${icon('search')}<input class="input" id="s-q" type="search" placeholder="Filter by game" aria-label="Filter sessions by game" value="${esc(f.q)}"></div>
         <select class="input mob-only" id="s-period-sel" aria-label="Period" style="width:auto">${PERIODS_S.map(([k, l]) => `<option value="${k}" ${f.period === k ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="seg desk-only" id="s-period" aria-label="Period">${PERIODS_S.map(([k, l, sh]) => `<button data-period="${k}" class="${f.period === k ? 'on' : ''}"><span class="lg">${l}</span><span class="sm">${sh}</span></button>`).join('')}</div>

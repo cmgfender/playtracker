@@ -9,6 +9,7 @@ import { memo, dayKey, resolveRange, parseDay, keptMemo } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
+import { finishedIn } from './statusdates.js';
 
 const DAY = 86_400_000;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -243,10 +244,13 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     const ttb = db.prepare(`SELECT g.id, COALESCE(m.ttb_main, m.ttb_extra) t FROM games g JOIN game_meta m ON m.game_id = g.id WHERE COALESCE(m.ttb_main, m.ttb_extra) > 0
       AND g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(played.filter((x) => x.minutes >= 60).map((x) => x.game.id)));
     const shortG = ttb.filter((x) => x.t < 20 * 60); const longG = ttb.filter((x) => x.t > 60 * 60);
-    const fin = (xs) => xs.filter((x) => games.get(x.id)?.state === 'finished').length;
+    // finished in the range, by the dates Year in review counts (all time: every finished game; a game
+    // finished years ago and replayed now is not one you finished in this range)
+    const doneHere = whole ? null : new Set(finishedIn(db, fromDay, toDay).map((f) => f.game_id));
+    const fin = (xs) => xs.filter((x) => (doneHere ? doneHere.has(x.id) : games.get(x.id)?.state === 'finished')).length;
     if (shortG.length >= 4 && longG.length >= 3) {
       const fs = fin(shortG); const fl = fin(longG);
-      if (fs + fl >= 2) add('finish_length', 'What you finish', 40 + Math.abs(pct(fs, shortG.length) - pct(fl, longG.length)) / 4, 'You finished ', B(`${fs} of ${shortG.length}`), ' games under 20 hours you played, and ', B(`${fl} of ${longG.length}`), ' over 60.');
+      if (fs + fl >= 2) add('finish_length', 'What you finish', 40 + Math.abs(pct(fs, shortG.length) - pct(fl, longG.length)) / 4, whole ? 'You finished ' : `${span.charAt(0).toUpperCase()}${span.slice(1)}, you finished `, B(`${fs} of ${shortG.length}`), ' games under 20 hours you played, and ', B(`${fl} of ${longG.length}`), ' over 60.');
     }
 
     out.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));

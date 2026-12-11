@@ -110,8 +110,13 @@ describe('Vestigo web UI: what a new user finds', UI, () => {
       await sheet.locator('input[data-game]').first().waitFor();
       const titles = await sheet.locator('.ss-list b').allInnerTexts();
       assert.deepEqual(titles.sort(), ['Also Lately', 'Lately Played', 'Never Played'], 'played lately and never played; not the one from long ago');
-      // untick the backlog one: only Playing is set, Backlog is not asked again
-      await sheet.locator(`input[data-game="${id['Never Played']}"]`).uncheck();
+      // the backlog one starts unticked (bundles and free games are "owned, never played" too);
+      // ticking and unticking it again turns it down: only Playing is set, Backlog is not asked again
+      const backlog = sheet.locator(`input[data-game="${id['Never Played']}"]`);
+      assert.equal(await backlog.isChecked(), false, 'Backlog suggestions start unticked');
+      assert.equal(await sheet.locator(`input[data-game="${id['Lately Played']}"]`).isChecked(), true, 'Playing ones start ticked');
+      await backlog.check();
+      await backlog.uncheck();
       await page.waitForTimeout(500);
       await sheet.getByRole('button', { name: 'Set statuses' }).click();
       await page.locator('.toast', { hasText: /Set the status of 2 games/ }).waitFor();
