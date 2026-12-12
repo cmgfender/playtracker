@@ -2409,6 +2409,32 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .ap-total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
 .ap-group { margin: 6px 0 -2px; color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 #g-plays .card-h .btn { margin-block: -6px; }
+/* ---------- iPhone app: native-feel fixes from the build 16 UI scan ----------
+   A library open read-only (the plan ran out, html.read-only): nothing that would change it shows */
+html.read-only :is(.top-add, .fab, #dash-log, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #st-log, [data-st-log],
+  #checklist, details.card.fixes, .btn[data-edit-session], #g-more, #g-note-go, #g-add-play, [data-add-original]) { display: none !important; }
+html.read-only .play-row { pointer-events: none; }
+html.read-only #g-status-sel { pointer-events: none; }
+/* a sheet's top bar as iOS lays it out: close on the leading side, the title centred, its action trailing */
+html.in-app .modal:not(.palette) .mh { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 8px; }
+html.in-app .modal:not(.palette) .mh > [data-close] { grid-area: 1 / 1; justify-self: start; }
+html.in-app .modal:not(.palette) .mh > h2 { grid-area: 1 / 2; min-width: 0; text-align: center; }
+html.in-app .modal:not(.palette) .mh > .mh-go { grid-area: 1 / 3; justify-self: end; margin: 0 !important; }
+/* the accessibility text sizes: the title wraps instead of becoming "Add …", at most as big as iOS draws a bar title */
+html.in-app.big-type .modal:not(.palette) .mh > h2,
+html.in-app.big-type .overlay .modal:not(.palette) .mh > h2 { font-size: min(1.0625rem, 26px); white-space: normal; overflow: visible; text-overflow: clip; }
+html.in-app.big-type .modal:not(.palette) .mh > .mh-go { font-size: min(1rem, 24px); }
+/* text fields as iOS draws them: the caret shows where you are, with no coloured ring */
+html.in-app .input:focus { border-color: var(--line); }
+html.in-app .input:focus-visible { outline: none; }
+/* icons grow with Dynamic Type (as SF Symbols do beside text), up to a cap; the tab bar stays as iOS keeps it */
+html.in-app.big-type #view .btn svg:not(.ic-inline) { width: clamp(17px, .8em, 28px); height: clamp(17px, .8em, 28px); }
+html.in-app.big-type .search svg { width: clamp(17px, .8em, 26px); height: clamp(17px, .8em, 26px); }
+html.in-app.big-type .search .input { padding-left: calc(clamp(17px, .8em, 26px) + 21px); }
+html.in-app.big-type .topbar .btn.icon svg { width: 26px; height: 26px; }
+html.in-app.big-type .modal .mh .btn.icon svg { width: 24px; height: 24px; }
+/* ...and a row of buttons the bigger icons widen wraps instead of pushing its last one off the screen (Duplicates' Merge / Not the same) */
+html.in-app.big-type #view .item > .row { flex-wrap: wrap; }
 /* an empty month field (Chromium draws "--------- ----"): blank until it has a month or the focus */
 input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transparent; }
 /* on a desk the API page's examples wrap inside their card instead of scrolling sideways (copying keeps
