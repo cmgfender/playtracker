@@ -1,0 +1,141 @@
+// What the iPhone widgets show, in one small answer (GET /api/v1/glance): the last 7 days, the
+// streak, the next milestones, the game being played (or the one to play next) with its finish
+// forecast, this week in years before, the year so far, and the games played lately (the "Pick a
+// game" widget's list). A paired widget reads it with a read-only token, so everything in it is
+// figures the read-only paths already show. Covers come at a widget's size, not a TV's.
+import { brief } from './brief.js';
+import { computeStats, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
+import { milestones } from './milestones.js';
+import { finishForecast } from './forecast.js';
+import { suggest } from './suggest.js';
+import { lookback, secure } from './showcase.js';
+
+const IGDB = (size, id) => `https://images.igdb.com/igdb/image/upload/${size}/${id}.jpg`;
+const DAY = 86_400_000;
+
+/**
+ * A cover a widget can load and decode cheaply (widgets get a few tens of MB): IGDB's 264x374, Steam's
+ * 600x900, store art asked for at 300 wide, and only https.
+ */
+export function widgetCover(raw, igdbId = null) {
+  if (raw) {
+    const url = secure(String(raw));
+    if (/images\.igdb\.com\/igdb\/image\/upload\/t_[a-z_0-9]+\//.test(url)) return url.replace(/\/t_[a-z_0-9]+\//, '/t_cover_big/');
+    if (/^https?:\/\/(store-images\.s-microsoft\.com|images-eds(-ssl)?\.xboxlive\.com|image\.api\.playstation\.com)\//.test(url) && !/[?&]w=\d/.test(url)) {
+      return `${url}${url.includes('?') ? '&' : '?'}w=300`;
+    }
+    if (url.startsWith('https://')) return url;
+  }
+  return igdbId ? IGDB('t_cover_big', igdbId) : null;
+}
+
+/** The best calendar week of the year so far (weeks start on weekStartsOn), from the heatmap's days. */
+export function bestWeek(days, weekStartsOn = 1) {
+  const weeks = new Map();
+  for (const [day, m] of Object.entries(days)) {
+    const t = parseDay(day);
+    const back = (new Date(t).getDay() - weekStartsOn + 7) % 7;
+    const start = dayKey(t - back * DAY);
+    weeks.set(start, (weeks.get(start) || 0) + m);
+  }
+  let best = null;
+  for (const [from, minutes] of weeks) if (minutes > 0 && (!best || minutes > best.minutes)) best = { from, minutes: Math.round(minutes) };
+  return best;
+}
+
+/**
+ * { generated_at, day, week, today, streak, milestones, playing, up_next, lookback, year, lifetime, games }
+ * (the shape is in the route's docs). `nowPlaying` is the sync service's live presence (a list).
+ */
+export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now() } = {}) {
+  const today = dayKey(now);
+  const cover = db.prepare('SELECT g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
+  const coverOf = (id) => { const c = id == null ? null : cover.get(id); return c ? widgetCover(c.cover_url, c.cover_image) : null; };
+  const b = brief(db, { now });
+  const live = nowPlaying.find((p) => p.game_id != null) || null;
+
+  // the slower parts change only with the data or the day
+  const daily = memo(db, `glance:${today}:${weekStartsOn}`, () => {
+    const year = Number(today.slice(0, 4));
+    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now });
+    const heat = heatmap(db, { year, estimates: 'exclude' });
+    const finished = db.prepare(`SELECT COUNT(*) n FROM games WHERE hidden = 0 AND (substr(COALESCE(beaten_on, ''), 1, 4) = ? OR substr(COALESCE(completed_on, ''), 1, 4) = ?)`).get(String(year), String(year)).n;
+    const ms = milestones(db, { now, limit: 1 });
+    const lb = lookback(db, { now });
+    const recent = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, MAX(p.day) last FROM play_days p JOIN games g ON g.id = p.game_id
+      WHERE p.excluded = 0 AND g.hidden = 0 AND p.day >= ? GROUP BY p.game_id ORDER BY last DESC, m DESC LIMIT 12`).all(dayKey(now - 90 * DAY));
+    const ids = recent.map((r) => r.game_id);
+    const marks = ids.map(() => '?').join(',') || 'NULL';
+    const total = new Map(db.prepare(`SELECT g.id, g.status, (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) m FROM games g WHERE g.id IN (${marks})`).all(...ids).map((x) => [x.id, x]));
+    const achieved = new Map(db.prepare(`SELECT e.game_id, SUM(a.unlocked) unlocked, COUNT(*) total FROM achievements a JOIN entries e ON e.id = a.entry_id
+      WHERE e.excluded = 0 AND e.game_id IN (${marks}) GROUP BY e.game_id`).all(...ids).map((x) => [x.game_id, x]));
+    let next = null;
+    try {
+      const pick = suggest(db, { mode: 'auto', count: 1, now }).picks?.[0];
+      if (pick) next = { game_id: pick.game_id, title: pick.title, reason: pick.reasons?.[0]?.text || null };
+    } catch { /* an empty library has nothing to suggest */ }
+    return {
+      streak: (({ current, longest }) => ({ current, longest }))(computeStreaks(streakDays(db), now)),
+      milestones: ms.coming.slice(0, 2).map((m) => ({ id: m.id, kind: m.kind, text: m.text, percent: m.percent, game_id: m.game_id ?? null })),
+      next,
+      lookback: {
+        month: lb.month.name,
+        years: lb.month.years.slice(0, 3).map((y) => ({ year: y.year, years_ago: y.years_ago, minutes: y.minutes, games: y.games, top: y.top[0] ? { game_id: y.top[0].game_id, title: y.top[0].title, minutes: y.top[0].minutes } : null })),
+      },
+      year: {
+        year, minutes: ys.total_minutes, games: ys.games_played, finished,
+        best_week: bestWeek(heat.days, weekStartsOn),
+        days: heat.days,
+        top: (ys.top_games || []).slice(0, 3).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes })),
+      },
+      lifetime: (({ total_minutes: minutes, games }) => ({ minutes, games }))(lifetime(db)),
+      games: recent.map((r) => {
+        const t = total.get(r.game_id);
+        const a = achieved.get(r.game_id);
+        const f = finishForecast(db, r.game_id, { now });
+        return {
+          game_id: r.game_id, title: r.title, minutes: Math.round(r.m), last_day: r.last,
+          total_minutes: Math.round(t?.m || 0), status: t?.status || null,
+          achievements: a?.total ? { unlocked: a.unlocked, total: a.total } : null,
+          forecast: f?.available ? { state: f.state, percent: f.percent, remaining_minutes: f.remaining_minutes, weeks: f.weeks, text: f.text } : null,
+        };
+      }),
+    };
+  });
+
+  // the game in hand: being played now, else the most played of the last 7 days
+  const weekGame = b?.games?.[0] || null;
+  const pg = live ? { game_id: live.game_id, title: live.title, live: true, platform: live.platform, minutes_now: live.minutes }
+    : weekGame ? { game_id: weekGame.game_id, title: weekGame.title, live: false } : null;
+  let playing = null;
+  if (pg) {
+    const f = finishForecast(db, pg.game_id, { now });
+    const weekMinutes = b?.games?.find((g) => g.game_id === pg.game_id)?.minutes ?? 0;
+    playing = {
+      ...pg, cover: coverOf(pg.game_id), week_minutes: weekMinutes,
+      forecast: f?.available ? { state: f.state, percent: f.percent, remaining_minutes: f.remaining_minutes, weeks: f.weeks, text: f.text } : null,
+    };
+  }
+  const n = daily.next && daily.next.game_id !== playing?.game_id ? daily.next : null;
+  const lastYear = b?.last_year;
+  return {
+    generated_at: now, day: today,
+    week: {
+      minutes: b?.minutes ?? 0, usual_minutes: b?.usual_week_minutes ?? null, compare: b?.compare ?? null, text: b?.text ?? null,
+      days: b?.days ?? [], games: (b?.games ?? []).slice(0, 3),
+    },
+    today: { minutes: b?.today?.minutes ?? 0, title: b?.today?.title ?? null },
+    streak: daily.streak,
+    milestones: daily.milestones,
+    playing,
+    up_next: n ? { ...n, cover: coverOf(n.game_id) } : null,
+    lookback: {
+      last_year: lastYear ? { game_id: lastYear.game_id, title: lastYear.title, minutes: lastYear.game_minutes, estimated: lastYear.estimated, cover: coverOf(lastYear.game_id) } : null,
+      month: daily.lookback.month,
+      years: daily.lookback.years.map((y) => ({ ...y, top: y.top ? { ...y.top, cover: coverOf(y.top.game_id) } : null })),
+    },
+    year: { ...daily.year, top: daily.year.top.map((g) => ({ ...g, cover: coverOf(g.game_id) })) },
+    lifetime: daily.lifetime,
+    games: daily.games.map((g) => ({ ...g, cover: coverOf(g.game_id) })),
+  };
+}
