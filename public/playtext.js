@@ -81,14 +81,14 @@ const LIFE = [
 ];
 
 // consoles: launch years (a console that did not exist yet is never guessed) and IGDB's names
-const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
+export const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
 // the last year a console had new games (a game can't have come out on it after): a remaster's
 // IGDB release (Banjo-Kazooie on Xbox 360, 2008) is not when it came out on the N64
-const END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017 };
+export const CONSOLE_END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017 };
 /** The family a console's play is tracked in (an account syncs its family: Xbox, PlayStation, Switch, Steam). */
 const FAM = (k) => (/^(?:x360|xone|xsx|xbox|xbox_og)$/.test(k) ? 'xbox' : /^(?:ps[1-5]|psp|vita|psn)$/.test(k) ? 'psn' : /^(?:switch2?|nintendo)$/.test(k) ? 'nintendo' : /^(?:steam|pc)$/.test(k) ? 'steam' : k);
 /** Consoles that had games in a year, newest first (what you may have played it on then). */
-const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => LAUNCH[b] - LAUNCH[a]);
+const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!CONSOLE_END[k] || CONSOLE_END[k] >= y)).sort((a, b) => LAUNCH[b] - LAUNCH[a]);
 const IGDB = { xbox: 'xbox_og', pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', familycomputer: 'nes', supernintendoentertainmentsystem: 'snes', supernesclassicedition: 'snes', segamegadrivegenesis: 'genesis', nintendogamecube: 'gamecube', segamastersystemmarkiii: 'sms', segasaturn: 'saturn', dreamcast: 'dreamcast', xboxseriesxs: 'xsx', playstationvita: 'vita', playstationportable: 'psp', nintendoswitch2: 'switch2', ios: 'mobile', android: 'mobile' };
 // names never taken for a console without "on" before them (they are common words, or too broad)
 const BARE_NO = new Set(['switch', 'phone', 'mobile', 'arcade', 'other', 'unknown', 'elsewhere', 'computer', 'emulator', 'nintendo', 'mac', 'ds', 'gc', 'ns', 'pc', 'steam', 'xbox', 'playstation', 'ios', 'atari', 'windows']);
@@ -439,13 +439,13 @@ function windowsOf(p, ctx, why, asks, warn, onSaid = null, idx = null) {
   // the console; "at release" asks the year it came out there, unless you said one.
   const k = onSaid?.platform;
   let floor = null; let portAnswer = false;
-  if (rel && k && LAUNCH[k] && (yearOf(rel) < LAUNCH[k] || (END[k] && yearOf(rel) > END[k]))) {
+  if (rel && k && LAUNCH[k] && (yearOf(rel) < LAUNCH[k] || (CONSOLE_END[k] && yearOf(rel) > CONSOLE_END[k]))) {
     rel = null;
     floor = { day: ymd(LAUNCH[k], 1, 1), words: `${onSaid.label} came out in ${LAUNCH[k]}` };
     const said = [...p.ranges, ...p.eras].find((r) => r.by === 'said' || r.by === 'answer');
     const y = Number(ctx.answers?.release_year) || (said ? yearOf(said.from) : null);
     if (y) { rel = ymd(y, 1, 1); portAnswer = true; } else if (p.release || p.rel?.anchor === 'release') {
-      const ys = []; for (let i = LAUNCH[k]; i <= Math.min(END[k] || yearOf(today), yearOf(today)) && ys.length < 16; i++) ys.push(i);
+      const ys = []; for (let i = LAUNCH[k]; i <= Math.min(CONSOLE_END[k] || yearOf(today), yearOf(today)) && ys.length < 16; i++) ys.push(i);
       asks.push({ kind: 'release_year', on: onSaid.label, options: ys });
     }
     if (p.release && y) why.push(`Came out on ${onSaid.label} in ${y}, as you said (Vestigo’s date is another version’s)`);
@@ -716,4 +716,30 @@ export function findGame(text, games) {
   if (!best) return null;
   const { len, ...hit } = best;
   return hit;
+}
+
+/**
+ * A play typed on a remake's, remaster's or re-release's page that is really its original's: dated
+ * before this version came out, or on a console that had stopped getting games by then (Metal Gear
+ * Solid 4 "at release on PS3" on the 2026 Master Collection version). fr: the game's franchise (GET
+ * /games/:id), with one original that is not yours; read: { plays, asks } as the say box read them.
+ * { on, minutes, year, status, original: { title, year }, version_year, all } for the original's
+ * sheet, or null. all: every play is the original's (else only the first such one is offered).
+ */
+export function originalPlayOf(fr, read) {
+  const o = fr?.version_of?.length === 1 && !fr.version_of[0].game_id && !fr.version_of[0].via && !fr.partial ? fr.version_of[0] : null;
+  if (!o || !fr.year || !read?.plays?.length) return null;
+  const y = (d) => (d ? Number(String(d).slice(0, 4)) : null);
+  const old = (x) => (y(x.from) || y(x.to) || 9999) < fr.year || !!(x.on?.platform && CONSOLE_END[x.on.platform] && CONSOLE_END[x.on.platform] < fr.year);
+  // (Vestigo asking when it came out on the console you named: it is not this version's console)
+  const asked = (read.asks || []).some((a) => a.kind === 'release_year');
+  const hits = read.plays.filter((x) => old(x) || (asked && !y(x.from)));
+  if (!hits.length) return null;
+  const p = hits[0];
+  const yr = y(p.from);
+  // the days you said ("summer 2008"), kept as said when they fall after the original came out
+  const dated = p.from && p.to && (!o.year || y(p.from) >= o.year) && !(y(p.from) === y(p.to) && p.from.slice(5) === '01-01' && p.to.slice(5) === '12-31');
+  return { on: p.on?.label || '', minutes: p.minutes || null, year: yr && (!o.year || yr >= o.year) && yr !== o.year ? yr : null, status: p.status || null,
+    ...(dated ? { from: p.from, to: p.to } : {}),
+    original: { title: o.title, year: o.year || null }, version_year: fr.year, all: hits.length === read.plays.length };
 }

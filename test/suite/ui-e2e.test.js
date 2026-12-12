@@ -227,7 +227,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(new URL(p.page.url()).pathname, '/library');
       await spa(p, p.page.locator('.topbar .top-more'), 'More');
       const links = (await p.page.locator('#view .more-feature .ttl, #view .more-row .ttl').allInnerTexts()).map((x) => x.trim());
-      assert.deepEqual(links, ['Duplicates', 'Date old games', 'Recent fixes', 'Accounts', 'Settings', 'System', 'API']);
+      assert.deepEqual(links, ['Fix my library', 'Duplicates', 'Date old games', 'Recent fixes', 'Accounts', 'Settings', 'System', 'API']);
       assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['tidy up', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
       await spa(p, p.page.locator('#view .item', { hasText: 'Accounts' }), 'Accounts');
       assert.equal(await p.page.title(), 'Accounts · Vestigo');
@@ -905,7 +905,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const bodyBg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     const themeColor = () => page.evaluate(() => document.querySelector('meta[name=theme-color]').content);
     const gridCols = async () => {
-      await page.locator('.side a.nav-link', { hasText: 'Library' }).click();
+      await page.locator('.side a.nav-link[href="/library"]').click();
       await waitH1(page, 'Library');
       await page.locator('#lib-items .lib-grid').waitFor();
       const n = await page.evaluate(() => getComputedStyle(document.querySelector('.lib-grid')).gridTemplateColumns.split(' ').length);
@@ -1553,16 +1553,16 @@ describe('Vestigo web UI (no password)', UI, () => {
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
       const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 12);
-      assert.equal(new Set(side.map((x) => x[0])).size, 12, 'twelve distinct sidebar icons');
+      assert.equal(side.length, 13);
+      assert.equal(new Set(side.map((x) => x[0])).size, 13, 'thirteen distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
     const p = await visit('/more', { viewport: PHONE });
     try {
       const more = await p.page.locator('#view .mi svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width'), e.getBoundingClientRect().width]));
-      assert.equal(more.length, 7);
-      assert.equal(new Set(more.map((x) => x[0])).size, 7, 'seven distinct icons');
+      assert.equal(more.length, 8);
+      assert.equal(new Set(more.map((x) => x[0])).size, 8, 'eight distinct icons');
       assert.ok(more.every((x) => x[1] === '2' && x[2] === 18), 'stroke 2 at 18px (.ic-18)');
       clean(p);
     } finally { await p.close(); }
@@ -1664,7 +1664,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await page.setViewportSize(DESKTOP);
       await waitUntil(async () => { const f = await fit(); return fitted(f) && f[0][0] === wide[0][0]; }, { message: 'and back' });
       // around the app a few times: only the charts on screen are kept
-      for (let i = 0; i < 3; i++) for (const nav of ['Today', 'Activity', 'Library']) await spa(h, page.locator('.side a.nav-link', { hasText: nav }));
+      for (let i = 0; i < 3; i++) for (const nav of ['Today', 'Activity', 'Library']) await spa(h, page.locator('.side a.nav-link', { hasText: new RegExp(`^\\s*${nav}\\s*$`) }));
       await spa(h, page.locator('.side a.nav-link', { hasText: 'Activity' }));
       const [live, onPage] = await page.evaluate(async () => [(await import('/charts.js')).liveCharts(), document.querySelectorAll('[data-chart]').length]);
       assert.ok(onPage >= 3, `Stats shows its charts (${onPage})`);
@@ -1710,7 +1710,7 @@ describe('Vestigo web UI (no password)', UI, () => {
 
       // a slow server: the page being left stays (inert) for 150ms, then a skeleton in the new page's shape
       await page.route('**/api/v1/**', async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue().catch(() => {}); });
-      await page.locator('.side a.nav-link', { hasText: 'Library' }).click();
+      await page.locator('.side a.nav-link[href="/library"]').click();
       assert.equal(await page.evaluate(viewReady), false, 'ready is false the moment a navigation starts, although the old page is still on screen');
       assert.ok(await page.locator('main.leaving').count() === 1 && await page.locator('main.leaving').evaluate((m) => m.inert && !m.querySelector('[id]')), 'the page being left is inert and has given up its ids');
       await page.locator('#view .lib-grid .skel').first().waitFor({ timeout: 3000 });
@@ -2357,7 +2357,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     try {
       assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'the first load leaves focus alone');
       const side = await page.$('.side');
-      await page.locator('.side a.nav-link', { hasText: 'Library' }).focus();
+      await page.locator('.side a.nav-link[href="/library"]').focus();
       await page.keyboard.press('Enter');
       await waitH1(page, 'Library');
       assert.equal(await activeH1(page), 'Library', 'focus moved to the new page\'s heading, not <body>');
@@ -2407,7 +2407,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         }));
         assert.deepEqual(groups, [
           ['group', 'Track', ['Today', 'Library', 'Trophies', 'Activity', 'You']],
-          ['group', 'Tidy up', ['Duplicates', 'Date old games', 'Recent fixes']],
+          ['group', 'Tidy up', ['Fix my library', 'Duplicates', 'Date old games', 'Recent fixes']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);

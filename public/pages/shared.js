@@ -3,7 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints, originalPlay, originalOfferHtml, originalSheet } from './fix.js';
 import { findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -333,7 +333,7 @@ function sessionAchLine(s) {
  * option (aria-activedescendant), Enter picks it, Escape closes the list (not the dialog); a hidden
  * live line says how many games were found and which one was picked.
  */
-function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
+export function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
   let timer; let seq = 0; let active = -1;
   let pickedTitle = null; // WEB-3: retyping the title un-picks the game, so Save never goes to the old one
   const box = document.createElement('div');
@@ -513,6 +513,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
     choices: [{
       id: 'add', label: '', cta: 'Add play',
       input: `${addSayField(id)}
+        <div class="say-orig-host" aria-live="polite"></div>
         ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" hidden></p></div>`}
         <p class="add-alt small">${links.map((l, i) => `<button type="button" class="link" data-alt="${i}">${esc(l.label)}</button>`).join('<span class="dim" aria-hidden="true"> · </span>')}</p>`,
       ready: () => !!picked && !!say?.ready(),
@@ -589,7 +590,18 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
             gameNames().then((xs) => { names = xs || names; if (el.isConnected) say.redo(); });
           } catch (err) { b.disabled = false; fail(err); }
         });
-        say = mountSay(el, id, game, hint, () => { offer(); show(); }, {
+        // play from before a remaster came out: the original's, a tap away
+        const orig = el.querySelector('.say-orig-host');
+        const origNow = () => { const x = originalPlay(picked, say); const html = originalOfferHtml(x); if (orig.innerHTML !== html) orig.innerHTML = html; orig.dataset.offer = x ? JSON.stringify(x) : ''; };
+        orig.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+        orig.addEventListener('click', (e) => {
+          if (!e.target.closest('[data-say-orig]') || !orig.dataset.offer) return;
+          const x = JSON.parse(orig.dataset.offer); const g0 = picked;
+          el.querySelector('.mh [data-close]').click();
+          setTimeout(() => originalSheet(g0, { prefill: x, onDone }), 0);
+        });
+        box.after(orig); // (right under what you typed)
+        say = mountSay(el, id, game, hint, () => { offer(); origNow(); show(); }, {
           ctx: { nowDefault: true },
           nothing: 'how long or when in that. Try “2 hours last night” or “30 minutes today”, or use the form.',
           // the game the sentence names: highlighted, and its words not read as when or where

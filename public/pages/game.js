@@ -5,9 +5,9 @@ import {
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
 import { arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
-import { whenDialog, conflictList, sureWord, addGameModal } from './when.js';
+import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
-import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
+import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet, originalSheet } from './fix.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 
 // =====================================================================
@@ -264,6 +264,7 @@ export async function game(view, id, stale) {
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
         <span class="grow"></span>
+        <button class="btn ghost sm g-wrong" id="g-wrong" aria-haspopup="dialog">${icon('wrench')}<span>Something wrong?</span></button>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
         <button class="btn primary" id="g-log">${icon('plus')}Add play</button>
       </div>
@@ -475,8 +476,7 @@ export async function game(view, id, stale) {
   $('#g-log').addEventListener('click', () => addPlaySheet(g));
   // the original of a remake, played back then: a game of its own, added with its year
   $('#g-release')?.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-add-original]');
-    if (b) addGameModal({ title: b.dataset.addOriginal, note: `Add the original as its own game, with the hours you played it and when. This page stays the ${b.dataset.version}.` }).catch(fail);
+    if (e.target.closest('[data-add-original]')) originalSheet(g);
   });
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
   const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
@@ -523,6 +523,10 @@ export async function game(view, id, stale) {
     },
   });
   const deleteGame = () => openFix(g, 'remove', { pick: 'delete' });
+  const wrong = () => wrongSheet(g, { editGame, deleteGame });
+  $('#g-wrong').addEventListener('click', wrong);
+  // "Fix one game" (Fix my library) opens this page with what's wrong already asked
+  if (new URLSearchParams(location.search).get('fix') === '1') { history.replaceState(history.state, '', location.pathname); wrong(); }
   // running total or month by month
   $('#g-curve-mode')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cm]');
@@ -588,7 +592,7 @@ function releaseLine(fr) {
     const o = fr.version_of[0];
     // the original, when it is not yours: say so, and offer to add it if you played it back then
     const add = fr.version_of.length === 1 && !o.game_id && !o.via
-      ? `<button type="button" class="link rel-add" data-add-original="${esc(`${o.title}${yr(o)}`)}" data-version="${esc(`${when}${KIND_WORD[fr.kind] || 'version'}`)}">${icon('plus', 'ic-inline')}Played the original too? Add it</button>` : '';
+      ? `<button type="button" class="btn sm rel-add" data-add-original>${icon('plus')}${o.year ? `Played the ${o.year} original?` : 'Played the original?'}</button>` : '';
     const what = `${when}${KIND_WORD[fr.kind] || 'version'}${fr.partial ? ' of part of' : ' of'} ${list(fr.version_of.map(link))}`;
     return `${what[0].toUpperCase()}${what.slice(1)}${fr.partial ? ': a game of its own, not counted as playing the original' : ''}.${add}`;
   }
@@ -798,6 +802,7 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     }
     const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${en.achievements.total} achievements` : ''].filter(Boolean).join(' · ');
     const m = fixSheet({
+      pick,
       title: assumed ? `Are the ${hrs(en.playtime_min)} assumed for ${esc(plat(en.platform).label)} right?` : `What is this copy?`,
       lead: assumed ? `${esc(plat(en.platform).label)} reports no playtime for it, so its hours are a guess from its achievements.`
         : `${platDot(en.platform)}<b>${esc(entryName(en))}</b>${en.title !== g.title ? ` · ${esc(en.title)}` : ''} · <b>${fmtMin(en.playtime_min)}</b>${facts ? ` · ${facts}` : ''}`,
@@ -872,6 +877,103 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     });
   }
   return deleteGame?.();
+}
+
+// ---------------------------------------------------------------------
+// "Something wrong?": every fix, said the way you'd say what is wrong ("The hours are wrong", "I
+// played the original"), not by how Vestigo keeps it. Each row opens the same fix sheet "Fix this
+// game" does; where a problem could be about any of several copies, a short list asks which first.
+// ---------------------------------------------------------------------
+/** A short list of rows, each opening the next step: { ic, t, d, run, warn? }. */
+function pickSheet({ title, lead = '', rows, foot = '' }) {
+  return modal({
+    title,
+    cls: 'fx-sheet wrong-sheet',
+    body: `${lead ? `<p class="fx-lead">${lead}</p>` : ''}<div class="fix-list wrong-list">${rows.map((r, i) => `<button type="button" class="fix-item${r.warn ? ' warn' : ''}" data-wrong="${i}">
+        <span class="fix-ic" aria-hidden="true">${r.ic}</span><span class="grow"><span class="t">${r.t}</span>${r.d ? `<span class="d">${r.d}</span>` : ''}</span>
+        ${r.warn ? '<span class="badge warn">Check</span>' : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></button>`).join('')}</div>${foot}`,
+    foot: '<span class="grow"></span><button class="btn" data-close>Cancel</button>',
+    onMount(el, close) {
+      el.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-wrong]');
+        if (!b) return;
+        close();
+        rows[Number(b.dataset.wrong)].run();
+      });
+    },
+  });
+}
+
+/** A copy, as a row of a "which one?" list. */
+const copyRow = (g, e, run) => ({ ic: isAssumed(e) ? '<span class="src-ic basis-assumed"></span>' : platIcon(e.platform, 28), t: esc(entryName(e)),
+  d: `${fmtMin(e.playtime_min)}${e.title !== g.title ? ` · ${esc(e.title)}` : ''} · ${e.excluded ? '<b class="fx-off">not counted</b>' : 'counted'}`, run });
+
+/** The console of a play you added yourself (a playthrough, play logged by hand). */
+function consoleSheet(g, e) {
+  const id = 'pon';
+  return fixSheet({
+    title: 'Which console was it?',
+    lead: `${esc(entryName(e))} · <b>${fmtMin(e.playtime_min)}</b>. Its hours and dates stay as they are.`,
+    choices: [{
+      id: 'on', label: '', cta: 'Save the console',
+      input: `<div class="field"><label for="${id}-on">Played on</label><input class="input" id="${id}-on" list="${id}-plats" value="${esc(e.meta?.played_on || '')}" placeholder="PlayStation 2, Game Boy, PC…" autocomplete="off"><datalist id="${id}-plats"></datalist></div>`,
+      ready: (el) => { const v = el.querySelector(`#${id}-on`).value.trim(); return !!v && v !== (e.meta?.played_on || ''); },
+      waiting: 'Type the console you played it on.',
+      mount(el, show) {
+        api('/playthroughs/platforms').then((r) => { const dl = el.querySelector(`#${id}-plats`); if (dl) dl.innerHTML = r.items.map((x) => `<option value="${esc(x.label)}">`).join(''); }).catch(() => {});
+        let t; el.querySelector(`#${id}-on`).addEventListener('input', () => { clearTimeout(t); t = setTimeout(show, 350); });
+      },
+      request: (dry, el) => fixCall(`/entries/${e.id}`, { method: 'PATCH', body: { played_on: el.querySelector(`#${id}-on`).value.trim() } })(dry),
+    }],
+  });
+}
+
+/** "Something wrong?" on a game page. */
+function wrongSheet(g, { editGame, deleteGame }) {
+  const fx = (what, o = {}) => () => openFix(g, what, { editGame, deleteGame, ...o });
+  const counted = g.entries.filter((e) => !e.excluded);
+  const copies = g.entries.filter((e) => !isAssumed(e));
+  const hist = g.entries.filter((e) => e.history && !isAssumed(e));
+  const typed = g.entries.filter((e) => e.account_id == null && !isAssumed(e) && (e.kind === 'playthrough' || byHandEntry(e)));
+  const fr = g.franchise;
+  const o = fr?.version_of?.length === 1 && !fr.version_of[0].game_id && !fr.version_of[0].via && !fr.partial ? fr.version_of[0] : null;
+  // one of several copies: asked which first; one copy: straight to its sheet
+  const which = (list, title, lead, rowFor, extra = []) => () => (list.length === 1 && !extra.length ? rowFor(list[0]).run()
+    : pickSheet({ title, lead, rows: [...list.map(rowFor), ...extra] }));
+  const add = { ic: icon('plus'), t: 'Add a time you played it', d: 'Hours Vestigo doesn’t know about: another console, a friend’s copy, years ago', run: fx('addpt') };
+  const rows = [];
+  // what Vestigo itself thinks is off comes first
+  if (g.same_play_questions?.length || g.entries.some((e) => e.same_play)) rows.push({ ic: icon('merge'), t: 'The same play may be counted twice', d: 'Both count until you say if it was one play or two', warn: true,
+    run: (() => { const e = g.entries.find((x) => x.same_play); const q = g.same_play_questions?.[0]; return e ? fx(`same:${e.id}`) : fx(`samept:${q.playthrough_id}:${q.entry_id}`); })() });
+  if (g.which_days?.length) rows.push({ ic: icon('clock'), t: 'Hours came in at once after days without a sync', d: 'Say which days you played', warn: true, run: fx('days:0') });
+  if (g.still_playing) rows.push({ ic: icon('clock'), t: 'Marked Playing, but not played in months', d: 'Say if you still are', warn: true, run: fx('still') });
+  if (o) {
+    rows.push({ ic: icon('history'), t: `I played the original${o.year ? ` (${o.year})` : ''} back then`, d: `${esc(o.title)}: add it as a game of its own, with when and where`, run: () => originalSheet(g) });
+  }
+  rows.push({ ic: icon('history'), t: o ? 'I played this version before Vestigo, or on another console' : 'I played it before Vestigo, or on another console', d: `Add a time you played it: years ago, at a friend’s, on a console ${copies.some((e) => e.account_id != null) ? 'your accounts don’t track' : 'Vestigo doesn’t know about'}`, run: fx('addpt') });
+  rows.push({ ic: icon('clock'), t: 'The hours are wrong', d: `${fmtMin(g.minutes || 0)} now${counted.length > 1 ? `, from ${counted.length} copies` : ''}: see where they come from`,
+    run: which(g.entries, 'Which hours are wrong?', 'Each copy counts its own hours. Pick the one that’s wrong: you can stop counting it (a copy counted twice) or move it to another game.', (e) => copyRow(g, e, fx(`${isAssumed(e) ? 'assumed' : 'copy'}:${e.id}`)), [add]) });
+  if (hist.length || g.dates) {
+    const dateRows = hist.map((e) => ({ ic: icon('history'), t: `${fmtMin(e.history.minutes, { short: e.history.minutes >= 600 })} · ${esc(entryName(e))}`, d: datedLine(e), run: fx(`hist:${e.id}`) }));
+    if (g.dates) dateRows.push({ ic: icon('trophy'), t: 'When you started, beat or 100% it', d: 'The days on your progress card', run: fx('dates') });
+    if (g.summary?.sessions) dateRows.push({ ic: icon('sessions'), t: 'A session’s day or time', d: 'Change or delete a session on Sessions', run: () => navigate(`/sessions?game_id=${g.id}`) });
+    rows.push({ ic: icon('history'), t: 'When I played it is wrong', d: 'The days, months or years the hours land in', run: () => (dateRows.length === 1 ? dateRows[0].run() : pickSheet({ title: 'Which dates are wrong?', rows: dateRows })) });
+  }
+  if (typed.length) {
+    rows.push({ ic: icon('play'), t: 'The console is wrong', d: 'A play you added named the wrong console',
+      run: which(typed, 'Which play?', 'Copies from Steam, Xbox or PlayStation are on that platform; a play you added names its console.', (e) => ({ ...copyRow(g, e), run: () => consoleSheet(g, e) })) });
+  }
+  rows.push({ ic: icon('check'), t: 'The status is wrong', d: `${esc(STATUSES[g.status]?.long || STATUSES[g.status]?.label || 'No status')} now: pick another`, run: () => { const sel = document.querySelector('#g-status-sel'); sel?.scrollIntoView({ block: 'center' }); sel?.focus(); try { sel?.showPicker?.(); } catch { /* (a select some browsers won't open from a script) */ } } });
+  rows.push({ ic: icon('merge'), t: 'It’s in my library twice', d: 'Two entries that are really one game: merge them', run: fx('merge') });
+  if (copies.length > 1) rows.push({ ic: icon('split'), t: 'Two different games got mixed together', d: 'Make a copy a game of its own, or move it to the game it belongs to', run: which(copies, 'Which copy is a different game?', '', (e) => copyRow(g, e, fx(`copy:${e.id}`, { pick: 'split' }))) });
+  rows.push({ ic: icon('edit'), t: 'Wrong name, cover or game details', d: 'Rename it, pick a cover, or match it to the right game on IGDB', run: () => (g.meta || g.igdb ? pickSheet({ title: 'What’s wrong with it?', rows: [{ ic: icon('edit'), t: 'Name and cover', d: esc(g.title), run: editGame }, { ic: icon('info'), t: 'Game details (release, consoles, length)', d: g.meta?.igdb_id ? `From IGDB${g.meta.name && g.meta.name !== g.title ? ` as “${esc(g.meta.name)}”` : ''}` : 'Not matched on IGDB', run: fx('igdb') }] }) : editGame()) });
+  rows.push({ ic: icon('trash'), t: 'It shouldn’t be in my library', d: 'Hide it (a tool, a demo) or delete it', run: fx('remove') });
+  return pickSheet({
+    title: 'What’s wrong?',
+    lead: 'Pick what looks wrong. You see what a fix changes before you make it, and you can undo it after.',
+    rows,
+    foot: `<p class="small muted" style="margin:12px 0 0">Every fix for this game is also listed at the bottom of its page. <a class="link" href="/fix" data-link data-close>Fix my whole library</a></p>`,
+  });
 }
 
 const ORD = (n) => { const t = n % 100; return `${n}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`; };

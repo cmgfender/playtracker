@@ -126,7 +126,7 @@ export function register(r, app, ctx) {
   }, { summary: 'Bring back one dismissed duplicate (undo Ignore / Not the same)', body: '{ key }' });
   r.delete('/api/v1/duplicates/dismissed', () => {
     // (the table also keeps answers that are not about duplicates: Still playing? and turned-down status suggestions)
-    db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%' AND key NOT LIKE 'suggest:%' AND key NOT LIKE 'stamp:%'").run();
+    db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%' AND key NOT LIKE 'suggest:%' AND key NOT LIKE 'stamp:%' AND key NOT LIKE 'original:%'").run();
     return { ok: true };
   }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
 }

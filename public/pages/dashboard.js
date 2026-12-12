@@ -227,27 +227,7 @@ export async function dashboard(view, stale) {
   if (stale()) return;
   const health = trackingHealth(d.accounts);
   // things to look at, each only while there is something to do
-  const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
-  const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
-  const attention = [
-    // a sign-in to renew (turned down, or running out within 10 days): its own fix, in its own words
-    ...d.accounts.map((a) => [a, signInNote(a)]).filter(([, n]) => n).map(([, n]) => ['/accounts', 'info', esc(n.title), esc(n.todo), n.level === 'bad' ? 'bad' : '']),
-    health && health.level !== 'good' && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
-      && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
-    // only a real double count says "counted twice": merge suggestions are separate copies, each counted once
-    nDupes && ['/duplicates', 'dupes', dupes.counts.double_counted
-      ? (dupes.counts.double_counted === 1 ? 'A game may be counted twice' : `${dupes.counts.double_counted} games may be counted twice`)
-      : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Merge them or leave one out' : 'Merge copies of one game, or keep them apart'],
-    nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
-    same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
-    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
-    // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
-    sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 ? ['#status-suggest', 'library', `${sugg.total} games could use a status`, suggestLine(sugg.counts)]
-      // (on any library: a Backlog or On hold game you have taken up again, in the same list)
-      : (() => { const m = (sugg?.items || []).filter((x) => x.from); return m.length && ['#status-suggest', 'library', m.length === 1 ? `Playing ${esc(m[0].title)} again?` : `${m.length} games you are playing are in your Backlog or On hold`, m.length === 1 ? esc(m[0].why) : 'Move them to Playing'] })(),
-    still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
-    d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
-  ].filter(Boolean);
+  const attention = quickFixes(d, { dupes, hist, same, gaps, sugg, still });
   const noTracked = !wk.sessions && !mo.tracked_minutes;
   // Jump back in: games with real play in the last two weeks; a 1-minute launch is not one to jump back into
   // (when every game is that small, they still show: the row is never empty while there was play)
@@ -308,9 +288,7 @@ export async function dashboard(view, stale) {
     <div class="dash">
     ${ck ? `<div class="card checklist-card" id="checklist">${checklist(ck)}</div>` : ''}
     ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow fx-sub">${attention.length === 1 ? '' : `${attention[0][2].replace(/<[^>]*>/g, '')}, and ${attention.length - 1} more`}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
-      <div class="attn" role="group" aria-label="Quick fixes">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
-        ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
-        : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div></details>` : ''}
+      ${quickFixCards(attention)}</details>` : ''}
     ${blocks.join('\n') || `<div class="card muted">Every section is hidden. <a href="#" id="dash-custom2" class="link">Customize</a> to bring some back.</div>`}
     </div>
     <div class="dash-foot mob-only"><button class="btn ghost sm" id="dash-custom3">${icon('sliders')}Customize home</button></div>
@@ -327,9 +305,7 @@ export async function dashboard(view, stale) {
       if (out) el.outerHTML = out.replace('class="card', 'class="card fade-in'); else el.remove();
     });
   }
-  view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
-  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', () => statusSuggestSheet(sugg));
-  view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
+  bindQuickFixes(view, { still, sugg, gaps });
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => addPlaySheet());
   $('#fab-log').addEventListener('click', () => addPlaySheet());
@@ -553,4 +529,46 @@ function weekCard(b) {
     <div class="wk7-d">${b.days.map((x) => `<span>${wd(x.day).slice(0, 2)}</span>`).join('')}</div>
     <p class="small muted" style="margin:10px 0 0">${usual ? `The dashed line is your usual day, about ${fmtMin(usual)}.` : 'After two weeks of play, a line shows your usual day.'}</p>
     ${b.games?.length ? `<ol class="wk7-top" aria-label="Most played in the last 7 days">${b.games.slice(0, 3).map((g) => `<li><a href="/game/${g.game_id}" data-link class="ellipsis">${esc(g.title)}</a><span>${fmtMin(g.minutes)}</span></li>`).join('')}</ol>` : ''}</div>`;
+}
+
+// ---------------------------------------------------------------------
+// Quick fixes: what looks off in the library, each only while there is something to do. Home shows
+// them; so does Fix my library (pages/fixlib.js). [href | #sheet, icon, what, what to do, cls]
+// ---------------------------------------------------------------------
+/** d: GET /summary; the rest: the answers Home asks for (duplicates, history, same play, gaps, statuses, still playing). */
+export function quickFixes(d, { dupes, hist, same, gaps, sugg, still }) {
+  const health = trackingHealth(d.accounts);
+  const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
+  const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
+  return [
+    // a sign-in to renew (turned down, or running out within 10 days): its own fix, in its own words
+    ...d.accounts.map((a) => [a, signInNote(a)]).filter(([, n]) => n).map(([, n]) => ['/accounts', 'info', esc(n.title), esc(n.todo), n.level === 'bad' ? 'bad' : '']),
+    health && health.level !== 'good' && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
+      && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
+    // only a real double count says "counted twice": merge suggestions are separate copies, each counted once
+    nDupes && ['/duplicates', 'dupes', dupes.counts.double_counted
+      ? (dupes.counts.double_counted === 1 ? 'A game may be counted twice' : `${dupes.counts.double_counted} games may be counted twice`)
+      : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Merge them or leave one out' : 'Merge copies of one game, or keep them apart'],
+    nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
+    same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
+    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
+    // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
+    sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 ? ['#status-suggest', 'library', `${sugg.total} games could use a status`, suggestLine(sugg.counts)]
+      // (on any library: a Backlog or On hold game you have taken up again, in the same list)
+      : (() => { const m = (sugg?.items || []).filter((x) => x.from); return m.length && ['#status-suggest', 'library', m.length === 1 ? `Playing ${esc(m[0].title)} again?` : `${m.length} games you are playing are in your Backlog or On hold`, m.length === 1 ? esc(m[0].why) : 'Move them to Playing'] })(),
+    still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
+    d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
+  ].filter(Boolean);
+}
+/** The quick fixes as cards: a link, or a button for a sheet ("#still-playing"). */
+export function quickFixCards(list) {
+  return `<div class="attn" role="group" aria-label="Quick fixes">${list.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
+    ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
+    : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div>`;
+}
+/** The sheets the card buttons open. */
+export function bindQuickFixes(view, { still, sugg, gaps }) {
+  view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
+  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', () => statusSuggestSheet(sugg));
+  view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
 }
