@@ -486,6 +486,7 @@ function phraseAt(text, phrase) {
 }
 
 export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) {
+  if (document.documentElement.classList.contains('read-only')) return null; // a read-only library: nothing to add to
   const id = 'add';
   let picked = game; let hint = game ? playthroughHints(game) : {};
   let byHand = !!game; // a game you picked (or this page's) is not changed by the sentence

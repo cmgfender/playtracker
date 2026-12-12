@@ -290,6 +290,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
   };
   const open = (id, target) => {
     if (!meta[id]) return;
+    // on a phone the iPhone app's row opens the app's own settings at once: its pane only held a button to them
+    if (id === 'ios-app' && !target && narrow.matches && window.vestigoApp?.openSettings) { window.vestigoApp.openSettings(); return; }
     if (narrow.matches) history.pushState({ n: (history.state?.n || 0) + 1, tab: history.state?.tab, set: id }, '', `/settings#${id}`);
     else history.replaceState(history.state, '', `/settings#${id}`);
     show(id);
