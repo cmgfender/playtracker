@@ -640,6 +640,8 @@ document.addEventListener('keydown', (e) => {
 // inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
 if (window.vestigoApp) {
   document.documentElement.classList.add('in-app');
+  // the iPhone app's library after its plan ran out: open to look at, nothing can change (html.read-only in app.css)
+  if (window.vestigoApp.readOnly) document.documentElement.classList.add('read-only');
   // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
   document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
 }
@@ -977,7 +979,8 @@ function appChrome(name) {
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
 export function appCanGoBack() {
-  try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
+  // hasBack: the bar shows Back with nothing behind it in history (a page opened from elsewhere); the app's edge swipe then taps it
+  try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0, hasBack: !!document.querySelector('#app .top-back:not([hidden])') }); } catch { /* an older app */ }
 }
 /** As an iOS large title: the bar's small title only shows once the page's own heading has
  *  scrolled up under the bar, so the name is never on screen twice. */
