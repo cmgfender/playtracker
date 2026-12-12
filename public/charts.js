@@ -367,8 +367,14 @@ export const barChart = (data, opts = {}) => chart('bar', data, { size: 'card', 
 registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, box) => {
   const start = new Date(year, 0, 1);
   const offset = (start.getDay() - weekStartsOn + 7) % 7;
-  const top = 18; const left = 30; const gap = 3;
-  const cell = Math.max(11, Math.min(15, Math.floor((box.w - left) / 54) - gap));
+  const top = 18; const left = 30; let gap = 3;
+  let cell = Math.max(11, Math.min(15, Math.floor((box.w - left) / 54) - gap));
+  // a column a little too narrow for the whole year (the game page's at 1280-1440 wide) takes
+  // smaller cells rather than hiding January and the weekday names; a phone still scrolls
+  if (left + 54 * (cell + gap) > box.w) {
+    const fit = Math.floor((box.w - left) / 54) - 2;
+    if (fit >= 8) { gap = 2; cell = fit; }
+  }
   const pitch = cell + gap;
   const max = Math.max(60, ...Object.values(days));
   const color = heatColor(max);

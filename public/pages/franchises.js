@@ -38,8 +38,8 @@ function card(f) {
       <div class="row between" style="gap:8px"><span class="ttl">${esc(f.name)}</span><b class="nowrap">${f.minutes ? fmtMin(f.minutes, { short: f.minutes >= 600 }) : ''}</b></div>
       <div class="sub">${(m && mainGamesWords(m, f.played)) || plural(f.games, 'game')}${played(f) ? ` · played ${played(f)}` : ''}</div>
       ${pct != null ? `<div class="ms-bar" role="img" aria-label="${pct}% of the main games played"><i style="width:${pct}%;background:var(--accent-mark)"></i></div>` : ''}
-      ${f.next ? `<div class="tiny muted ellipsis">Next: ${esc(f.next.title)} (${f.next.year})</div>` : ''}
-      ${f.era_count > 1 && f.your_era ? `<div class="tiny muted ellipsis">Your era: ${esc(f.your_era.name)} (${years(f.your_era.from, f.your_era.to)})</div>` : ''}
+      ${f.next ? `<div class="tiny muted ellipsis" title="Next: ${esc(f.next.title)} (${f.next.year})">Next: ${esc(f.next.title)} (${f.next.year})</div>` : ''}
+      ${f.era_count > 1 && f.your_era ? `<div class="tiny muted ellipsis" title="Your era: ${esc(f.your_era.name)} (${years(f.your_era.from, f.your_era.to)})">Your era: ${esc(f.your_era.name)} (${years(f.your_era.from, f.your_era.to)})</div>` : ''}
     </div></a>`;
 }
 
