@@ -185,6 +185,14 @@ export function scheduleWords(label) {
   return `Checks every account ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
 }
 
+/** The header line when accounts are paused: a schedule that checks nothing is not stated as if it ran. */
+function pausedWords(accs) {
+  const off = accs.filter((a) => !a.enabled && !a.push).length;
+  if (!off) return '';
+  if (off === accs.length) return off === 1 ? 'Paused: it is not checked until you resume it' : `All ${off} accounts are paused: nothing is checked until you resume one`;
+  return `${clockWords(scheduleWords(state.settings?.schedule_label))}, except ${off} paused`;
+}
+
 export async function accounts(view, stale) {
   const [accs, platforms, syncs] = await Promise.all([api('/accounts'), api('/platforms'), api('/syncs?limit=40')]);
   // a check that found nothing (no new play, game or error) folds away: the ones with news stay in view
@@ -192,11 +200,11 @@ export async function accounts(view, stale) {
   const nQuiet = syncs.filter(quiet).length;
   if (stale()) return;
   view.innerHTML = `
-    <div class="page-h"><div><h1>Accounts</h1><p>${esc(clockWords(scheduleWords(state.settings?.schedule_label)))} · <a href="/settings" data-link class="link">change</a></p></div>
+    <div class="page-h"><div><h1>Accounts</h1><p>${esc(pausedWords(accs) || clockWords(scheduleWords(state.settings?.schedule_label)))} · <a href="/settings" data-link class="link">change</a></p></div>
       <div class="row"><button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button><button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
-        <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : esc(clockWords(a.schedule_label))}${a.schedule ? ' <span class="badge">custom</span>' : ''}</div></div>
+        <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'not checked while paused' : esc(clockWords(a.schedule_label))}${a.schedule && a.enabled ? ' <span class="badge">custom</span>' : ''}</div></div>
         ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
       ${a.last_error ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(a.last_error)}</div>` : ''}
       ${(() => {
