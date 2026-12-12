@@ -84,6 +84,9 @@ function sync(platform, t, items, { complete = true } = {}) {
 before(async () => {
   app = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
   db = app.app.db; svc = app.app.sync; settings = app.app.settings;
+  // The simulation blocks this same event loop for months of syncs between HTTP calls.
+  // Match server-db-harness: avoid racing the idle timeout when the loop resumes.
+  app.server.keepAliveTimeout = 0;
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.server.address().port}/api/v1`;
   for (const p of ['steam', 'psn', 'xbox']) {

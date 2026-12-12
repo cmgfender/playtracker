@@ -90,18 +90,30 @@ export function register(r, app, ctx) {
     // local entry: record the delta directly
     const now = Date.now();
     const delta = total - e.playtime_min;
+    // A reported play date and the timestamp of the API request can be years apart.
+    // Keep the reported date independently when the same entry also holds manual sessions.
+    const reportedAt = toTime(c.body.last_played_at);
+    const rememberReportedDate = () => {
+      if (e.platform !== 'manual' || reportedAt == null) return;
+      db.prepare(`UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.reported_last_played_at', ?)
+        WHERE id = ?`).run(reportedAt, id);
+    };
     if (delta < 0) {
       // like a synced total (sync.report): a lower total keeps the high-water mark, so the
       // total and the entry's sessions keep adding up and nothing is counted twice later
-      db.prepare('UPDATE entries SET last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(toTime(c.body.last_played_at), id);
+      tx(db, () => {
+        rememberReportedDate();
+        db.prepare('UPDATE entries SET last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(reportedAt, id);
+      });
       return { ok: true, delta: 0, ignored: 'lower than the current total' };
     }
     tx(db, () => {
+      rememberReportedDate();
       if (delta > 0) {
         db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, note, created_at) VALUES (?, 'api', 'play', ?, ?, ?, ?, ?)")
           .run(id, delta, e.last_synced_at || e.first_seen_at, now, note, now);
       }
-      db.prepare('UPDATE entries SET playtime_min = ?, last_synced_at = ?, last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(total, now, toTime(c.body.last_played_at), id);
+      db.prepare('UPDATE entries SET playtime_min = ?, last_synced_at = ?, last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(total, now, reportedAt, id);
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
@@ -204,7 +216,10 @@ export function register(r, app, ctx) {
   function updateManualLastPlayed(s) {
     if (s.source !== 'manual' || s.account_id != null) return;
     db.prepare(`UPDATE entries SET last_played_at = (
-      SELECT MAX(COALESCE(ended_at, window_end)) FROM sessions WHERE entry_id = entries.id
+      SELECT MAX(played) FROM (
+        SELECT ended_at AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
+        UNION ALL SELECT json_extract(NULLIF(entries.meta, ''), '$.reported_last_played_at')
+      )
     ) WHERE id = ? AND platform = 'manual' AND (
       last_played_at IS NULL OR last_played_at = ? OR last_played_at < (SELECT ended_at FROM sessions WHERE id = ?)
     )`).run(s.entry_id, s.ended_at ?? s.window_end, s.id);

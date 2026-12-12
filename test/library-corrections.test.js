@@ -121,3 +121,34 @@ test('upgrading a v24 library repairs both stale daily and hourly platform total
     }
   } finally { db.close(); }
 });
+
+test('manual edits and bulk deletion preserve an independently reported play date', async t => {
+  const restart = start(t);
+  const g = await call('POST', '/games', { title: 'Clock' });
+  const entry = g.entries[0].id;
+  const last = async () => (await call('GET', '/games/' + g.id)).entries.find(e => e.id === entry).last_played_at;
+  const reported = '2024-01-01T10:00:00Z';
+  await call('POST', '/entries/' + entry + '/playtime', { playtime_minutes: 60, last_played_at: reported });
+  const add = ended_at => call('POST', '/sessions', { game_id: g.id, minutes: 25, ended_at });
+  const a = await add('2024-06-01T10:00:00Z');
+  const b = await add('2024-07-01T10:00:00Z');
+  const body = { ids: [b.id, a.id, b.id], action: 'delete' };
+  await call('POST', '/sessions/bulk?dry_run=true', body);
+  assert.equal(await last(), b.ended_at);
+  const deleted = await call('POST', '/sessions/bulk', body);
+  restart();
+  assert.equal(await last(), Date.parse(reported));
+  await call('POST', '/changes/' + deleted.change.id + '/undo');
+  assert.equal(await last(), b.ended_at);
+});
+
+test('undoing a metadata-only merge restores the original status and console', async t => {
+  start(t);
+  const g = await call('POST', '/games', { title: 'Clock', status: 'completed', played_on: 'PS2' });
+  const merged = await call('POST', '/games', { title: 'Clock', status: 'playing', played_on: 'PS3' });
+  assert.equal(merged.change.can_undo, true);
+  await call('POST', '/changes/' + merged.change.id + '/undo');
+  const restored = await call('GET', '/games/' + g.id);
+  assert.equal(restored.status, g.status);
+  assert.deepEqual(restored.entries, g.entries);
+});
