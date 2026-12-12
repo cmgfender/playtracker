@@ -8,6 +8,16 @@ export default {
     ['Fire Emblem Awakening', 'Awakening and Fates', 'Awakening, Fates and Echoes on 3DS, Heroes on phones, and the Wii U crossover'],
     ['Fire Emblem Warriors', 'Switch', "Three Houses, Engage, the Warriors games, and Fortune's Weave on Switch 2"],
   ],
+  guide: {
+    about: "Intelligent Systems' tactics RPGs: move units on a grid, and an ally who falls is gone for good (newer games offer a Casual mode that brings them back). Most games are worlds of their own; a few share one across two games.",
+    start: 'Start with any of them: Three Houses and Engage are the usual first games today.',
+    lines: [
+      ['Archanea', 'Marth’s two wars', ['Fire Emblem: Shadow Dragon and the Blade of Light', 'Fire Emblem: Mystery of the Emblem']],
+      ['Jugdral', 'A war over two generations, and a side story', ['Fire Emblem: Genealogy of the Holy War', 'Fire Emblem: Thracia 776']],
+      ['Elibe', 'Roy, and before him his father Eliwood', ['Fire Emblem: The Binding Blade', 'Fire Emblem: The Blazing Blade']],
+      ['Tellius', 'Ike and the Greil Mercenaries', ['Fire Emblem: Path of Radiance', 'Fire Emblem: Radiant Dawn']],
+    ],
+  },
   entries: [
     [1990, 'Fire Emblem: Shadow Dragon and the Blade of Light'],
     [1992, 'Fire Emblem Gaiden'],
@@ -24,7 +34,7 @@ export default {
     [2012, 'Fire Emblem Awakening'],
     [2015, 'Fire Emblem Fates', 'main', { aka: ['Fire Emblem Fates: Birthright', 'Fire Emblem Fates: Conquest', 'Fire Emblem Fates: Revelation'] }],
     [2015, 'Tokyo Mirage Sessions #FE', 'spinoff'],
-    [2017, 'Fire Emblem Heroes', 'spinoff'],
+    [2017, 'Fire Emblem Heroes', 'spinoff', { play: 'free' }],
     [2017, 'Fire Emblem Echoes: Shadows of Valentia', 'remake', { of: 'Fire Emblem Gaiden' }],
     [2017, 'Fire Emblem Warriors', 'spinoff'],
     [2019, 'Fire Emblem: Three Houses'],

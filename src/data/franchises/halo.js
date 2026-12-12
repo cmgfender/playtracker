@@ -6,6 +6,16 @@ export default {
     ['Halo: Combat Evolved Anniversary', '343 Industries', 'The Reclaimer saga, the anniversary remasters, the collection and Infinite'],
     ['Halo: Campaign Evolved', 'Halo Studios', 'Unreal Engine 5, and a return to where it began'],
   ],
+  guide: {
+    about: 'Bungie made Halo up to Reach; 343 Industries took over with Halo 4 and was renamed Halo Studios in 2024. The Master Chief Collection holds Combat Evolved to Halo 4, with ODST and Reach.',
+    start: "The Master Chief's story runs in order: Combat Evolved, 2, 3, 4, 5 and Infinite. Reach, a prequel, is a good first game too.",
+    lines: [
+      ['Master Chief', "John-117's war, from the first ring to Zeta Halo", ['Halo: Combat Evolved', 'Halo 2', 'Halo 3', 'Halo 4', 'Halo 5: Guardians', 'Halo Infinite']],
+      ['Without the Chief', "ODST's troopers in New Mombasa, and Noble Team on Reach before the first game", ['Halo 3: ODST', 'Halo: Reach']],
+      ['Halo Wars', 'Strategy games following the crew of the Spirit of Fire', ['Halo Wars', 'Halo Wars 2']],
+      ['Twin-stick', 'Top-down shooters made for phones and tablets first', ['Halo: Spartan Assault', 'Halo: Spartan Strike']],
+    ],
+  },
   entries: [
     [2001, 'Halo: Combat Evolved', 'main', { aka: ['Halo CE', 'Halo'] }],
     [2004, 'Halo 2'],

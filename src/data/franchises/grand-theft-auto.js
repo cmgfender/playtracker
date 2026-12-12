@@ -6,6 +6,15 @@ export default {
     ['Grand Theft Auto III', 'The 3D universe', 'Liberty City, Vice City and San Andreas in 3D, and the Stories prequels'],
     ['Grand Theft Auto IV', 'The HD universe', 'A new continuity: Liberty City again, Los Santos, Online and Leonida'],
   ],
+  guide: {
+    about: "Rockstar's open-world crime series, told in three separate universes: the top-down 2D games, the 3D games from III to San Andreas, and the HD games from IV on. Each main game is its own story in a send-up of an American place.",
+    start: 'Stories do not carry over, so start with any main game. GTA V comes with GTA Online, its online world, which Rockstar kept adding to for over a decade.',
+    lines: [
+      ['The 3D universe', 'Liberty City, Vice City and San Andreas on the PlayStation 2 and PSP', ['Grand Theft Auto III', 'Grand Theft Auto: Vice City', 'Grand Theft Auto: San Andreas', 'Grand Theft Auto: Liberty City Stories', 'Grand Theft Auto: Vice City Stories']],
+      ['The HD universe', 'Liberty City again in IV, Los Santos in V, Leonida in VI', ['Grand Theft Auto IV', 'Grand Theft Auto: Episodes from Liberty City', 'Grand Theft Auto V', 'Grand Theft Auto Online', 'Grand Theft Auto VI']],
+      ['Top-down', 'The first games, and two later ones for handhelds', ['Grand Theft Auto', 'Grand Theft Auto 2', 'Grand Theft Auto Advance', 'Grand Theft Auto: Chinatown Wars']],
+    ],
+  },
   entries: [
     [1997, 'Grand Theft Auto'],
     [1999, 'Grand Theft Auto 2'],
@@ -19,7 +28,7 @@ export default {
     [2009, 'Grand Theft Auto: Chinatown Wars', 'spinoff'],
     [2009, 'Grand Theft Auto: Episodes from Liberty City', 'spinoff'],
     [2013, 'Grand Theft Auto V'],
-    [2013, 'Grand Theft Auto Online', 'spinoff'],
+    [2013, 'Grand Theft Auto Online', 'spinoff', { play: 'online' }],
     [2021, 'Grand Theft Auto: The Trilogy – The Definitive Edition', 'collection', { includes: ['Grand Theft Auto III', 'Grand Theft Auto: Vice City', 'Grand Theft Auto: San Andreas'], aka: ['Grand Theft Auto: The Trilogy'], era: 'The 3D universe' }],
     [2026, 'Grand Theft Auto VI'],
   ],

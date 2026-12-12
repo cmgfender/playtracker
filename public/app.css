@@ -2358,3 +2358,18 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 /* P20: Series' search takes its own row on a phone */
 @media (max-width: 600px) { .search:has(#fr-q) { flex: 1 1 100%; max-width: none !important; } }
 @media (max-width: 600px) { .sh-tbl a.link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; } }
+/* a series' guide: how it works, when its games come out, where you stand, its lines */
+.fr-guide .fr-about { margin: 0 0 6px; line-height: 1.45; }
+.fr-guide p { margin: 0 0 8px; }
+.fr-guide .fr-pace .ic-inline { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; color: var(--muted); }
+.fr-lines-h { margin: 12px 0 6px; }
+.fr-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.fr-line { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.fr-line.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+@media (hover: hover) { .fr-line:hover { border-color: var(--line-strong); } }
+.fr-line .nm { font-weight: 700; }
+.fr-line .yr { flex: none; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fr-line .nt { font-size: 0.75rem; color: var(--muted); line-height: 1.35; }
+@media (max-width: 560px) { .fr-lines { grid-template-columns: 1fr 1fr; } .fr-line .nt { display: none; } }
+.fr-guide .fr-you { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+.fr-guide .fr-you li::marker { color: var(--muted); }

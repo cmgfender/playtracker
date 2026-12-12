@@ -9,6 +9,10 @@ export default {
     ['Madden NFL 25', 'Ignite', 'PS4 and Xbox One on the Ignite engine'],
     ['Madden NFL 18', 'Frostbite', 'The Frostbite engine, on PS4 and Xbox One, then PS5 and Xbox Series X|S'],
   ],
+  guide: {
+    about: "EA's American football game, named after coach and commentator John Madden and out every August. Each year's game replaces the last, and Ultimate Team starts over with it.",
+    start: "Each year's game replaces the last: the newest is where the online modes are.",
+  },
   entries: [
     [1988, 'John Madden Football'],
     [1990, 'John Madden Football (1990)', 'main', { aka: ['John Madden Football'] }],

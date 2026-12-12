@@ -56,8 +56,10 @@ test('demo: platforms by year, the week grid, rarity and today\'s hours agree wi
   assert.equal(s.rarity.steps.length, RARITY_STEPS.length);
   assert.equal(sum(s.rarity.steps.map((x) => x.count)), s.rarity.total);
   assert.equal(s.today.hours.length, 24);
-  // the hours hold timed play; play known only by a sync window has no hour, so they can fall short
-  assert.ok(sum(s.today.hours) > 0 && sum(s.today.hours) <= s.today.total_minutes + 1, 'today\'s hours fit inside today');
+  // the hours hold timed play; play known only by a sync window has no hour, so they can fall short.
+  // (the demo's daily syncs come at 4 AM: before then, today has no play yet, and no hours)
+  assert.ok(sum(s.today.hours) <= s.today.total_minutes + 1, 'today\'s hours fit inside today');
+  if (!s.today.total_minutes) assert.equal(sum(s.today.hours), 0, 'no play today, no hours');
 });
 
 test('an empty library: no race, no years, no rarity, a flat today', async () => {

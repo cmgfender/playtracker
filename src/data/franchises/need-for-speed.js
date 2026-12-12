@@ -7,6 +7,16 @@ export default {
     ['Need for Speed: ProStreet', 'Many roads', 'Track racing, Shift, an online world and Criterion\'s Hot Pursuit'],
     ['Need for Speed: Most Wanted (2012)', 'Criterion and Ghost', 'Open worlds again, from Most Wanted to Unbound'],
   ],
+  guide: {
+    about: "EA's arcade racing series: police chases in Hot Pursuit, street racing and tuning in Underground, open cities from Most Wanted on. Different studios, Criterion and Ghost among them, have taken turns making it.",
+    start: 'No story carries over: start with any of them.',
+    lines: [
+      ['Hot Pursuit', 'Racers against the police', ['Need for Speed III: Hot Pursuit', 'Need for Speed: Hot Pursuit 2', 'Need for Speed: Hot Pursuit']],
+      ['Underground', 'Street racing and tuning at night', ['Need for Speed: Underground', 'Need for Speed: Underground 2']],
+      ['Most Wanted', 'The open city and its blacklist', ['Need for Speed: Most Wanted', 'Need for Speed: Most Wanted (2012)']],
+      ['Shift', 'Track racing from the driver’s seat', ['Need for Speed: Shift', 'Shift 2: Unleashed']],
+    ],
+  },
   entries: [
     [1994, 'The Need for Speed'],
     [1997, 'Need for Speed II'],
@@ -21,7 +31,7 @@ export default {
     [2007, 'Need for Speed: ProStreet'],
     [2008, 'Need for Speed: Undercover'],
     [2009, 'Need for Speed: Shift'],
-    [2010, 'Need for Speed: World', 'spinoff'],
+    [2010, 'Need for Speed: World', 'spinoff', { play: 'free' }],
     [2010, 'Need for Speed: Hot Pursuit'],
     [2011, 'Shift 2: Unleashed'],
     [2011, 'Need for Speed: The Run'],

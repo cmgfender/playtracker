@@ -7,6 +7,16 @@ export default {
     ['Sonic Unleashed', 'The boost era', "Mostly boost-driven 3D from Unleashed to Forces, Sonic 4, and Mania's classic revival"],
     ['Sonic Frontiers', 'Open zone', "Frontiers' open zones, Superstars and Shadow Generations"],
   ],
+  guide: {
+    about: "Sega's fastest series: Sonic the Hedgehog against Dr. Eggman, from the Genesis side-scrollers to 3D adventures, the boost games and the open zones of Frontiers. Sonic Team makes most of them, and 2D games still come back now and then.",
+    start: 'There is little story to follow, so start with any of them.',
+    lines: [
+      ['2D', 'Side-scrolling speed, on Sega consoles and handhelds', ['Sonic the Hedgehog', 'Sonic the Hedgehog 2', 'Sonic CD', 'Sonic the Hedgehog 3', 'Sonic & Knuckles', 'Sonic Advance', 'Sonic Advance 2', 'Sonic Advance 3', 'Sonic Rush', 'Sonic Rush Adventure', 'Sonic the Hedgehog 4: Episode I', 'Sonic the Hedgehog 4: Episode II', 'Sonic Mania', 'Sonic Superstars']],
+      ['Adventure', 'The Dreamcast 3D games, with a cast of playable friends', ['Sonic Adventure', 'Sonic Adventure 2']],
+      ['Boost', 'Speed through set courses, from Unleashed to Forces', ['Sonic Unleashed', 'Sonic Colors', 'Sonic Generations', 'Sonic Forces']],
+      ['Racing', 'Karts, boards and Sega friends', ['Sonic Riders', 'Sonic & Sega All-Stars Racing', 'Sonic & All-Stars Racing Transformed', 'Team Sonic Racing', 'Sonic Racing: CrossWorlds']],
+    ],
+  },
   entries: [
     [1991, 'Sonic the Hedgehog'],
     [1992, 'Sonic the Hedgehog 2'],

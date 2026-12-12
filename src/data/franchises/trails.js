@@ -11,6 +11,16 @@ export default {
     ['The Legend of Heroes: Trails of Cold Steel', 'Erebonia', 'Rean and Class VII in the Erebonian Empire, ending with Reverie'],
     ['The Legend of Heroes: Trails through Daybreak', 'Calvard', 'Van Arkride in the Calvard Republic'],
   ],
+  guide: {
+    about: "Nihon Falcom's RPG saga on one continent, Zemuria, told arc by arc: Liberl, Crossbell, Erebonia and Calvard. Each arc follows on from the last, so the Trails games are one long story.",
+    start: 'Start at the beginning, with Trails in the Sky (or its remake, 1st Chapter), and go on in release order.',
+    lines: [
+      ['Liberl', 'Estelle and Joshua: Trails in the Sky', ['The Legend of Heroes: Trails in the Sky', 'The Legend of Heroes: Trails in the Sky SC', 'The Legend of Heroes: Trails in the Sky the 3rd']],
+      ['Crossbell', 'Lloyd and the Special Support Section', ['The Legend of Heroes: Trails from Zero', 'The Legend of Heroes: Trails to Azure']],
+      ['Erebonia', 'Rean and Class VII: Trails of Cold Steel', ['The Legend of Heroes: Trails of Cold Steel', 'The Legend of Heroes: Trails of Cold Steel II', 'The Legend of Heroes: Trails of Cold Steel III', 'The Legend of Heroes: Trails of Cold Steel IV', 'The Legend of Heroes: Trails into Reverie']],
+      ['Calvard', 'Van Arkride: Trails through Daybreak', ['The Legend of Heroes: Trails through Daybreak', 'The Legend of Heroes: Trails through Daybreak II', 'The Legend of Heroes: Trails beyond the Horizon']],
+    ],
+  },
   entries: [
     [1989, 'Dragon Slayer: The Legend of Heroes'],
     [1994, 'The Legend of Heroes II: Prophecy of the Moonlight Witch'],

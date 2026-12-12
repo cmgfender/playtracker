@@ -27,6 +27,23 @@ for everyone: mass-appeal and niche series alike, never chosen from one person's
 - A collection: `kind: 'collection'` and `includes`. Owning it puts the games it holds in your library.
 - A launcher that holds several games (the Call of Duty app): a `hubs` entry with its store ids.
 
+## The guide (the big series)
+
+A series people know well gets a `guide`: what its page says about how the series works.
+
+- `about`: one or two plain sentences on what the series is, who makes it and how its games relate
+  (a new world each time, one long story, yearly releases). Facts only: check each against a reliable
+  source (the publisher, Wikipedia's series article). No opinions, nothing that will date fast.
+- `start`: where to start, and which games follow on from one another.
+- `lines`: the sub-series that run side by side (Modern Warfare and Black Ops, Zelda's 3D and
+  top-down games), each `[name, what it is, [entry titles in release order]]`, two entries or more.
+  The page shows how many of each you have played, and a line filters the timeline to its games.
+- `play` on an entry: `free`, `mmo` or `online`, for games not bought and finished (Warzone, XIV).
+
+When its main games come out (every year since 2005, about one every three years, quiet since...),
+where you came in, what you skipped and what came out since are worked out from the entries for every
+curated series, guide or not (`src/services/franchises/timeline.js`, `guideOf`).
+
 ## Rules for the data
 
 - **Year**: the first release anywhere (Japan or the arcade first for many). Early access and betas

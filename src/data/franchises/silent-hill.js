@@ -6,6 +6,13 @@ export default {
     ['Silent Hill: Origins', 'The Western years', 'Climax, Double Helix and Vatra take over'],
     ['Silent Hill: The Short Message', 'The revival', 'The Short Message, the Silent Hill 2 remake, f and Townfall'],
   ],
+  guide: {
+    about: "Konami's psychological horror: people drawn to a town lost in fog that shapes itself around their guilt. Team Silent made the first four; Western studios made most of the rest, and Bloober Team's Silent Hill 2 remake brought it back in 2024.",
+    start: 'Most games stand alone; 3 follows on from the first.',
+    lines: [
+      ['Team Silent', 'The four made by the original team', ['Silent Hill', 'Silent Hill 2', 'Silent Hill 3', 'Silent Hill 4: The Room']],
+    ],
+  },
   entries: [
     [1999, 'Silent Hill'],
     [2001, 'Silent Hill 2'],

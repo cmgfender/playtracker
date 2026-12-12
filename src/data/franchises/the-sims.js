@@ -7,9 +7,18 @@ export default {
     ['The Sims 3', 'The Sims 3', 'A whole neighbourhood without loading screens; Medieval and more MySims'],
     ['The Sims 4', 'The Sims 4', 'Sims with emotions; free to play since 2022'],
   ],
+  guide: {
+    about: "Maxis's life simulation: make people, build their homes and run their lives. Each numbered game gets years of expansion packs, so most players stay with one for a long time.",
+    start: 'There is no story: the newest numbered game has the most to play with.',
+    lines: [
+      ['The numbered games', 'The life simulation itself', ['The Sims', 'The Sims 2', 'The Sims 3', 'The Sims 4']],
+      ['MySims', 'Wii and DS games with a cuter look', ['MySims', 'MySims Kingdom', 'MySims Party', 'MySims Racing', 'MySims Agents', 'MySims SkyHeroes']],
+      ['Stories', 'The Sims with a story, made for laptops', ['The Sims Life Stories', 'The Sims Pet Stories', 'The Sims Castaway Stories']],
+    ],
+  },
   entries: [
     [2000, 'The Sims'],
-    [2002, 'The Sims Online', 'spinoff'],
+    [2002, 'The Sims Online', 'spinoff', { play: 'online' }],
     [2003, "The Sims Bustin' Out", 'spinoff'],
     [2004, 'The Sims 2'],
     [2004, 'The Urbz: Sims in the City', 'spinoff'],

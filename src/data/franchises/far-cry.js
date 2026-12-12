@@ -6,6 +6,14 @@ export default {
     ['Far Cry 3', 'The open-world formula', 'Outposts, towers and a villain on the cover: the Rook Islands, Kyrat and the Stone Age'],
     ['Far Cry 5', 'Hope County and Yara', 'Montana, its aftermath, and Yara'],
   ],
+  guide: {
+    about: "Ubisoft's open-world shooters, each with a new place and a new villain: Pacific islands, Africa, the Himalayas, Montana, a Caribbean island. Crytek made the first game; Ubisoft has made the rest.",
+    start: 'Stories do not carry over, except New Dawn, which follows Far Cry 5.',
+    lines: [
+      ['Hope County', "Montana's cult, and the same county seventeen years after the bombs", ['Far Cry 5', 'Far Cry New Dawn']],
+      ['Instincts', 'The first game remade for Xbox and Wii', ['Far Cry Instincts', 'Far Cry Instincts: Evolution', 'Far Cry Vengeance']],
+    ],
+  },
   entries: [
     [2004, 'Far Cry'],
     [2005, 'Far Cry Instincts', 'spinoff'],
