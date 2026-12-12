@@ -114,13 +114,14 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       if (x && x >= 1.6) add('weekday', wm.nights ? 'Your night' : 'Your day', 40 + Math.min(30, x * 5), B(`${day(best.w)}s`), ` carry ${pct(best.m, wdTotal)}% of your tracked play, ${x}× your quietest (${day(worst.w)}).`);
     }
 
-    // after midnight (tracked play with exact hours only)
+    // after midnight (tracked play with exact hours only); the same night, 12a-6a, as the Highlights'
+    // "timed play is in the night" and Year in review's favorite time, so the two never differ
     const hf = ['h.excluded = 0', 'h.estimated = 0', ...(platform ? ['h.platform = ?'] : [])].join(' AND ');
-    const hours = db.prepare(`SELECT SUM(CASE WHEN h.hour < 5 THEN h.minutes ELSE 0 END) late, SUM(CASE WHEN h.hour >= 5 AND h.hour < 12 THEN h.minutes ELSE 0 END) morning, SUM(h.minutes) total
+    const hours = db.prepare(`SELECT SUM(CASE WHEN h.hour < 6 THEN h.minutes ELSE 0 END) late, SUM(CASE WHEN h.hour >= 6 AND h.hour < 12 THEN h.minutes ELSE 0 END) morning, SUM(h.minutes) total
       FROM play_hours h WHERE ${hf} AND h.day >= ? AND h.day <= ?`).get(...(platform ? [platform] : []), fromDay, toDay);
     if (hours.total >= 600) {
       const late = pct(hours.late, hours.total); const morning = pct(hours.morning, hours.total);
-      if (late >= 10) add('late', 'After midnight', 50 + late / 2, B(`${late}%`), ` of your play with exact times happens between midnight and 5 a.m.: ${hrs(hours.late)} of it.`);
+      if (late >= 10) add('late', 'After midnight', 50 + late / 2, B(`${late}%`), ` of your play with exact times happens between midnight and 6 a.m.: ${hrs(hours.late)} of it.`);
       else if (morning >= 25) add('late', 'Before noon', 48 + morning / 3, B(`${morning}%`), ' of your play with exact times happens before noon.');
     }
 

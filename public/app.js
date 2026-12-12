@@ -545,6 +545,12 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
   $('#app').inert = true;
   document.documentElement.style.overflow = 'hidden';
   onMount?.(m, close);
+  // an empty month field reads as empty, not as Chromium's "--------- ----": marked after every way
+  // its value can change (typing, a picker, a chip that fills it in)
+  const months = () => m.querySelectorAll('input[type="month"]').forEach((i) => i.classList.toggle('mo-empty', !i.value));
+  months();
+  for (const ev of ['input', 'change', 'focusout']) m.addEventListener(ev, months);
+  m.addEventListener('click', () => setTimeout(months, 0));
   a11y(m);
   // in the iOS app, while you type the sheet's action moves into its header (as a sheet's nav bar has
   // it): the footer is under the keyboard then. It's the footer button's twin, kept in step with it.
@@ -640,6 +646,8 @@ document.addEventListener('keydown', (e) => {
 // inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
 if (window.vestigoApp) {
   document.documentElement.classList.add('in-app');
+  // the iPhone app's library after its plan ran out: open to look at, nothing can change (html.read-only in app.css)
+  if (window.vestigoApp.readOnly) document.documentElement.classList.add('read-only');
   // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
   document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
 }
@@ -977,7 +985,8 @@ function appChrome(name) {
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
 export function appCanGoBack() {
-  try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0 }); } catch { /* an older app */ }
+  // hasBack: the bar shows Back with nothing behind it in history (a page opened from elsewhere); the app's edge swipe then taps it
+  try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0, hasBack: !!document.querySelector('#app .top-back:not([hidden])') }); } catch { /* an older app */ }
 }
 /** As an iOS large title: the bar's small title only shows once the page's own heading has
  *  scrolled up under the bar, so the name is never on screen twice. */
@@ -1111,8 +1120,11 @@ function rowEnds(row) {
   if (!w?.classList.contains('hs-wrap')) return;
   const over = row.scrollWidth > row.clientWidth + 4;
   w.classList.toggle('hs-over', over);
-  w.querySelector('.hs-prev').disabled = !over || row.scrollLeft <= 2;
-  w.querySelector('.hs-next').disabled = !over || row.scrollLeft + row.clientWidth >= row.scrollWidth - 2;
+  const atStart = !over || row.scrollLeft <= 2; const atEnd = !over || row.scrollLeft + row.clientWidth >= row.scrollWidth - 2;
+  w.querySelector('.hs-prev').disabled = atStart;
+  w.querySelector('.hs-next').disabled = atEnd;
+  // the edge under a button fades, so the cut-off tile it sits on reads as "more this way"
+  w.classList.toggle('hs-more-l', !atStart); w.classList.toggle('hs-more-r', !atEnd);
 }
 export function rowArrows(root) {
   for (const row of root.querySelectorAll(ROW_SEL)) {
