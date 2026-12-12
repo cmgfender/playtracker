@@ -58,7 +58,7 @@ export async function wrapped(view, year, stale) {
       bindWrapped();
       return;
     }
-    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Hours before Vestigo" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Date old games</a>`)}</div></div>`;
+    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Hours before Vestigo" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/history" data-link>${icon('history')}Dates of old play</a>`)}</div></div>`;
     bindWrapped();
     return;
   }

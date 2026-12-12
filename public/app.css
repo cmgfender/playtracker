@@ -2497,3 +2497,21 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
   .tidy-quick { flex-wrap: wrap; }
   .tidy-quick > .btn { margin-left: 48px; }
 }
+/* Dates of old play: the tools fold away until opened; a row answers with a year chip */
+.hist-tool > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
+.hist-tool > summary::-webkit-details-marker { display: none; }
+.hist-tool > summary h2::after { content: " ›"; color: var(--muted); }
+.hist-tool[open] > summary { margin-bottom: 14px; }
+.hist-q .chip { min-height: 36px; }
+.dup-fine > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
+.dup-fine > summary::-webkit-details-marker { display: none; }
+.dup-fine[open] > summary { margin-bottom: 14px; }
+.dup-fine > summary h2::after { content: " ›"; color: var(--muted); }
+/* Recent fixes: filters, and a batch's games */
+.fx-find { min-height: 38px; border-radius: 11px; }
+.fx-find input { min-height: 36px; font-size: 0.875rem; }
+.fx-games { margin-top: 6px; }
+.fx-games > summary { cursor: pointer; display: inline-block; min-height: 32px; line-height: 32px; }
+.fx-games-list { display: grid; gap: 6px; margin-top: 4px; }
+.fx-games-list .cover { width: 22px; border-radius: 4px; }
+@media (max-width: 600px) { .fx-find { flex-basis: 100%; } }

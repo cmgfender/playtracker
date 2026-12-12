@@ -1,5 +1,5 @@
 import { $, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
-import { changeToast, effectHtml, playedOnList } from './fix.js';
+import { changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 
 // =====================================================================
@@ -23,6 +23,14 @@ export async function historyPage(view, stale) {
     const hint = it.window ? (it.window[0] + it.window[1]) / 2 : at('first_unlock') ?? at('first_played') ?? at('last_played');
     return { hi, lo, guess: hint ? Math.min(hi, Math.max(lo, new Date(hint).getFullYear())) : hi };
   };
+  // the likely years as chips (one tap answers: the whole year, spread evenly); the rest under "More choices"
+  const chipYears = (it) => {
+    const y = years(it);
+    const fromWin = it.window ? [new Date(it.window[0]).getFullYear(), new Date(it.window[1]).getFullYear()] : null;
+    let list = fromWin && fromWin[1] - fromWin[0] <= 2 ? Array.from({ length: fromWin[1] - fromWin[0] + 1 }, (_, i) => fromWin[0] + i) : [y.guess - 1, y.guess, y.guess + 1];
+    list = list.filter((v) => v >= y.lo && v <= y.hi);
+    return list.length ? list : [y.guess];
+  };
   const row = (it) => {
     const ev = evidenceLine(it);
     return `<div class="item hist-row" data-entry="${it.entry_id}" data-period style="align-items:flex-start;padding:14px 4px">
@@ -33,9 +41,11 @@ export async function historyPage(view, stale) {
           ? `Vestigo’s guess: <b>${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} – ${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
           : 'No dates yet: the hours count, on no date'}${it.undated ? ` · ${fmtMin(it.undated)} on no date` : ''}</div>
         ${ev ? `<div class="tiny">${esc(ev)}</div>` : ''}
-        ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>'
-          : it.window ? `<div class="row wrap" style="gap:6px"><button class="btn sm" data-confirm>${icon('check')}The guess is right</button><span class="tiny muted">or say when you played it:</span></div>` : ''}
-        <div class="row wrap" style="gap:6px">${periodPicker(years(it))}
+        ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>' : ''}
+        <div class="row wrap hist-q" style="gap:6px"><span class="small">Mostly played in</span>${chipYears(it).map((y) => `<button type="button" class="chip" data-year="${y}">${y}</button>`).join('')}
+          <span class="grow"></span>${it.window && !it.enrich_pending ? `<button class="btn sm" data-confirm>${icon('check')}The guess is right</button>` : ''}
+          <button type="button" class="btn sm ghost" data-more aria-expanded="false">More choices</button></div>
+        <div class="row wrap hist-more" style="gap:6px" hidden>${periodPicker(years(it))}
           <button class="btn sm primary" data-answer>${icon('check')}Use this</button>
           <button class="btn sm ghost" data-exact>${icon('edit')}Exact dates…</button>
           <button class="btn sm ghost" data-undated>Leave out of charts</button>
@@ -54,29 +64,32 @@ export async function historyPage(view, stale) {
           <button class="btn sm ghost" data-auto>Use Vestigo’s guess</button>
           <button class="btn sm ghost" data-keep>Keep mine</button></div>
       </div></div>`;
+  const good = rev.items.filter((it) => it.window && it.confidence !== 'low' && !it.enrich_pending);
   view.innerHTML = `
-    <div class="page-h"><div><h1>Date old games</h1><p>For play from before Vestigo was watching, your platforms report how many hours, not when. Tell it roughly when you played, and every chart and Year in review gets more accurate. Each answer can be undone.</p><details class="hist-how"><summary class="small link">How the dates are guessed</summary><p class="small muted">Vestigo guesses the dates from clues like achievements, release dates and when you first played. The hours are real and always count; the dates only decide which days, months and years they show up in. The games it's least sure about are the ones worth answering.</p></details></div></div>
+    <div class="page-h"><div><h1>Dates of old play</h1><p>For play from before Vestigo was watching, your platforms report how many hours, not when. Tell it roughly when you played, and every chart and Year in review gets more accurate. Each answer can be undone.</p><details class="hist-how"><summary class="small link">How the dates are guessed</summary><p class="small muted">Vestigo guesses the dates from clues like achievements, release dates and when you first played. The hours are real and always count; the dates only decide which days, months and years they show up in. The games it's least sure about are the ones worth answering.</p></details></div></div>
     <div class="card"><div class="card-h"><h2>How sure the dates are</h2><span class="small muted"><b class="hist-sure" data-sure="${m.high + m.manual + m.medium}" data-all="${all}">${fmtHours(m.high + m.manual + m.medium, 0)}h</b> of ${fmtHours(all, 0)}h dated from clues</span></div>
       <div class="meter" style="height:12px;display:flex">${seg.map(([k, c]) => (m[k] ? `<i style="width:${(m[k] / all) * 100}%;background:${c}" title="${k}"></i>` : '')).join('')}</div>
       <div class="row wrap" style="margin-top:10px;gap:14px">${seg.map(([k, c, l]) => `<span class="tiny"><span class="dot" style="background:${c}"></span> ${l} ${fmtHours(m[k], 0)}h</span>`).join('')}</div>
       <p class="tiny muted" style="margin-bottom:0">${rev.style ? `Dating uses your own play pattern, learned from ${rev.style.games} games tracked from start to finish.` : 'Once a few games have been tracked from first session to last, Vestigo learns how you spread play over a game and dates history the same way.'}</p></div>
-    <div class="card" style="margin-top:16px" id="played-before"><div class="card-h"><h2>Games you played before Vestigo</h2><span class="tiny muted">from the 80s on</span></div>
+    ${good.length > 1 ? `<div class="card hist-good" style="margin-top:16px"><div class="row wrap" style="gap:10px"><span class="grow small">${good.length} of these guesses have good clues behind them (achievements, the platform's own dates).</span><button class="btn sm primary" id="hist-keep-good">${icon('check')}Keep those ${good.length} guesses</button></div><p class="tiny muted" style="margin:6px 0 0">One Undo takes them all back.</p></div>` : ''}
+    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${rev.total} games · ${fmtHours(rev.uncertain_minutes, 0)}h uncertain</span></div>
+      <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>Nothing left to answer</h2><p>All your play from before Vestigo is dated from good clues or by you.</p></div>`}</div>
+      ${rev.total > rev.items.length ? '<button class="btn sm ghost" id="hist-more" style="margin-top:10px">Show more</button>' : ''}</div>
+    ${rev.check?.length ? `<div class="card" style="margin-top:16px" id="hist-check"><div class="card-h"><h2>Check your dates</h2><span class="tiny muted">${rev.check.length} game${rev.check.length === 1 ? '' : 's'}</span></div>
+      <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let Vestigo date them from the evidence, or keep yours.</p>
+      ${rev.check.map(checkRow).join('')}</div>` : ''}
+    <details class="card hist-tool" style="margin-top:16px" id="played-before"><summary class="card-h"><h2>Add games you played before Vestigo</h2><span class="tiny muted">from the 80s on</span></summary>
       <p class="small muted" style="margin-top:-6px">One line per time you played a game: the console, the year, roughly how long if you remember. Games are found in your library or added. Each line is a play of its own, and one Undo takes the whole list back.</p>
       <datalist id="ptb-plats"></datalist>
       <div class="ptb-rows stack" style="gap:8px">${Array.from({ length: 3 }, (_, i) => ptbRow(i === 0)).join('')}</div>
       <div class="row wrap" style="margin-top:10px;gap:8px"><button class="btn sm ghost" id="ptb-more">${icon('plus')}Another line</button><span class="grow"></span><button class="btn sm" id="ptb-preview">See what changes</button><button class="btn sm primary" id="ptb-save" disabled>Add them</button></div>
-      <section class="fx-preview" id="ptb-out" aria-live="polite" hidden></section></div>
-    ${steam.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Steam purchase dates</h2><a class="small link" href="https://store.steampowered.com/account/licenses/" target="_blank" rel="noopener">Open your licenses page${icon('external', 'ic-inline')}</a></div>
+      <section class="fx-preview" id="ptb-out" aria-live="polite" hidden></section></details>
+    ${steam.length ? `<details class="card hist-tool" style="margin-top:16px"><summary class="card-h"><h2>Steam purchase dates</h2><span class="tiny muted">a start date for each game</span></summary><a class="small link" href="https://store.steampowered.com/account/licenses/" target="_blank" rel="noopener">Open your licenses page${icon('external', 'ic-inline')}</a></div>
       <p class="small muted" style="margin-top:0">Steam never shares when you got a game, but its licenses page lists it. Select the whole table there${window.vestigoApp ? ' (easiest on a computer)' : ' (Ctrl+A works)'}, copy, and paste it here — every matched game gets a start date for its history.</p>
       <div class="field"><textarea class="input" id="lic-text" aria-label="Steam licenses table" rows="4" style="height:auto;padding:10px 12px;font-family:var(--mono, monospace);font-size:12.5px" placeholder="20 Nov, 2015	Counter-Strike: Global Offensive	Steam Store"></textarea></div>
       <div class="row wrap" style="margin-top:10px">${steam.length > 1 ? `<select class="input sm" id="lic-acc" style="width:auto" aria-label="Steam account">${steam.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>` : `<input type="hidden" id="lic-acc" value="${steam[0].id}">`}
-        <button class="btn primary sm" id="lic-go">Import purchase dates</button><span class="tiny muted" id="lic-res"></span></div></div>` : ''}
-    ${rev.check?.length ? `<div class="card" style="margin-top:16px" id="hist-check"><div class="card-h"><h2>Check your dates</h2><span class="tiny muted">${rev.check.length} game${rev.check.length === 1 ? '' : 's'}</span></div>
-      <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let Vestigo date them from the evidence, or keep yours.</p>
-      ${rev.check.map(checkRow).join('')}</div>` : ''}
-    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${rev.total} games · ${fmtHours(rev.uncertain_minutes, 0)}h uncertain</span></div>
-      <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>Nothing left to answer</h2><p>All your play from before Vestigo is dated from good clues or by you.</p></div>`}</div>
-      ${rev.total > rev.items.length ? '<button class="btn sm ghost" id="hist-more" style="margin-top:10px">Show more</button>' : ''}</div>`;
+        <button class="btn primary sm" id="lic-go">Import purchase dates</button><span class="tiny muted" id="lic-res"></span></div></details>` : ''}
+`;
   bindBulk(view);
   let offset = rev.items.length;
   // a row answered fades; its toast can take the answer back (and the page then shows it again)
@@ -95,6 +108,18 @@ export async function historyPage(view, stale) {
       return undefined;
     }
     const el = e.target.closest('.hist-row');
+    const more = e.target.closest('[data-more]');
+    if (el && more) { const box = el.querySelector('.hist-more'); box.hidden = !box.hidden; more.setAttribute('aria-expanded', String(!box.hidden)); return undefined; }
+    const chip = e.target.closest('[data-year]');
+    if (el && chip) {
+      const y = Number(chip.dataset.year);
+      const start = new Date(y, 0, 1, 12).getTime(); const end = Math.min(Date.now(), new Date(y, 11, 31, 20).getTime());
+      try {
+        const r = await patch(el.dataset.entry, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
+        done(el, `Dated to ${y}`, r);
+      } catch (err) { fail(err); }
+      return undefined;
+    }
     if (el && e.target.closest('[data-skip]')) { el.remove(); return undefined; }
     if (el && e.target.closest('[data-exact]')) return whenDialog(Number(el.dataset.entry), { onDone: () => done(el) });
     if (el && e.target.closest('[data-confirm]')) {
@@ -112,6 +137,16 @@ export async function historyPage(view, stale) {
         const r = await patch(el.dataset.entry, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Re-dated to ${fmtDate(start, { year: 'numeric', month: 'short' })} – ${fmtDate(end, { year: 'numeric', month: 'short' })}`, r);
       } catch (err) { fail(err); }
+      return undefined;
+    }
+    if (e.target.closest('#hist-keep-good')) {
+      const btn = e.target.closest('#hist-keep-good'); btn.disabled = true;
+      const made = [];
+      try {
+        for (const it of good) made.push((await patch(it.entry_id, { confirm: true })).change);
+        changesToast(made, `Kept ${made.length} guesses`);
+        rerender();
+      } catch (err) { fail(err); changesToast(made, `Kept ${made.length} guesses before an error`); btn.disabled = false; }
       return undefined;
     }
     if (e.target.closest('#hist-more')) {

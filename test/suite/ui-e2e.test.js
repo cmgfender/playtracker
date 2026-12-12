@@ -109,7 +109,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Date old games', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
+    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Dates of old play', 'Dates of old play · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
   ];
@@ -227,7 +227,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(new URL(p.page.url()).pathname, '/library');
       await spa(p, p.page.locator('.topbar .top-more'), 'More');
       const links = (await p.page.locator('#view .more-feature .ttl, #view .more-row .ttl').allInnerTexts()).map((x) => x.trim());
-      assert.deepEqual(links, ['Duplicates', 'Date old games', 'Recent fixes', 'Accounts', 'Settings', 'System', 'API']);
+      assert.deepEqual(links, ['Checkup', 'Duplicates', 'Dates of old play', 'Recent fixes', 'Accounts', 'Settings', 'System', 'API']);
       assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['tidy up', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
       await spa(p, p.page.locator('#view .item', { hasText: 'Accounts' }), 'Accounts');
       assert.equal(await p.page.title(), 'Accounts · Vestigo');
@@ -1916,6 +1916,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(hist.manual?.confirmed, 'the estimate is pinned');
       assert.deepEqual(estimates(), estBefore, '"Looks right" keeps the estimate exactly as it was');
 
+      await row('Hades').locator('[data-more]').click();
       await row('Hades').locator('[data-undated]').click();
       await toast(page, 'Left out of charts');
       const hades = await game(D.ids.hades);
@@ -1926,6 +1927,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const allAfter = await S.ok('/stats?range=all&estimates=include');
       assert.equal(allBefore.total_minutes - allAfter.total_minutes, D.minutes.hades, 'Hades is no longer charted');
 
+      await row('Stardew Valley').locator('[data-more]').click();
       await row('Stardew Valley').locator('[data-skip]').click();
       assert.equal(await row('Stardew Valley').count(), 0, 'skipped row disappears');
       assertInvariant('after answering history questions');
@@ -2407,7 +2409,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         }));
         assert.deepEqual(groups, [
           ['group', 'Track', ['Today', 'Library', 'Trophies', 'Activity', 'You']],
-          ['group', 'Tidy up', ['Duplicates', 'Date old games', 'Recent fixes']],
+          ['group', 'Tidy up', ['Checkup', 'Duplicates', 'Dates of old play', 'Recent fixes']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);

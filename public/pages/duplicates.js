@@ -10,6 +10,17 @@ const shown = { merge: false, cross: false };
 const capped = (rows, key, what) => (shown[key] || rows.length <= FIRST + 5 ? rows.join('')
   : `${rows.slice(0, FIRST).join('')}<div class="item" style="justify-content:center"><button class="btn sm ghost" data-open="${key}">Show all ${rows.length.toLocaleString()} ${what}</button></div>`);
 
+/** Why two titles look like one game, in words: what one has that the other doesn't. */
+export function sameWhy(a, b) {
+  const words = (t) => t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  const have = new Set(words(s).map((w) => w.toLowerCase()));
+  const extra = words(l).filter((w) => !have.has(w.toLowerCase()));
+  const lost = words(s).filter((w) => !new Set(words(l).map((x) => x.toLowerCase())).has(w.toLowerCase()));
+  if (!extra.length && !lost.length) return 'The same name, written differently';
+  if (!lost.length && extra.length <= 5) return `The same name apart from “${extra.join(' ')}”`;
+  return 'Very similar names';
+}
 const copyLabel = (x, e) => {
   const named = e.title && e.title !== x.game.title ? e.title : null;
   const src = e.imported ? `Imported (${plat(e.platform).label})` : (e.account_name || plat(e.platform).label);
@@ -66,13 +77,15 @@ export async function duplicates(view, stale) {
       <div class="card"><div class="card-h"><h2>Merge suggestions <span class="badge ${d.counts.suggestions ? 'accent' : ''}">${d.counts.suggestions.toLocaleString()}</span></h2>${d.suggestions.length > 1 ? '<button class="btn sm" id="merge-all">Merge all ≥ 95%</button>' : ''}</div>
         <p class="small muted" style="margin-top:-6px">Similar titles that weren’t grouped automatically (editions, subtitles, platform tags).${d.counts.suggestions > d.suggestions.length ? ` Showing the ${d.suggestions.length} strongest — resolve some and more appear.` : ''}</p>
         <div class="list">${capped(d.suggestions.map((x) => `<div class="item" style="flex-wrap:wrap;gap:14px">
-          ${gameCard(x.games[0])}<span class="badge">${Math.round(x.score * 100)}%</span>${gameCard(x.games[1])}
+          ${gameCard(x.games[0])}<span class="badge" title="${Math.round(x.score * 100)}% alike">${icon('merge')}</span>${gameCard(x.games[1])}
+          <div class="small muted dup-why" style="flex-basis:100%">${esc(sameWhy(x.games[0].title, x.games[1].title))}. Merging keeps <b>${esc((x.games[1].minutes > x.games[0].minutes ? x.games[1] : x.games[0]).title)}</b>, the one with more hours.</div>
           <div class="row"><button class="btn sm primary" data-merge="${x.games[0].id}:${x.games[1].id}">${icon('merge')}Merge</button><button class="btn sm ghost" data-dismiss="${esc(x.key)}">Not the same</button></div></div>`), 'merge', 'suggestions') || '<p class="muted">No suggestions.</p>'}</div>
       </div>
-      <div class="card"><div class="card-h"><h2>Owned on multiple platforms <span class="badge">${d.counts.cross_platform.toLocaleString()}</span></h2></div>
+      <details class="card dup-fine"><summary class="card-h"><h2>Fine as is: owned on several platforms <span class="badge">${d.counts.cross_platform.toLocaleString()}</span></h2></summary>
+        <p class="small muted" style="margin-top:-6px">One game, played on more than one platform: each copy's hours are their own and all count. Nothing to fix here.</p>
         ${d.counts.cross_platform > d.cross_platform.length ? `<p class="small muted" style="margin-top:-6px">Showing the first ${d.cross_platform.length}.</p>` : ''}
         <div class="list">${capped(d.cross_platform.map((x) => `<a class="item" href="/game/${x.game.id}" data-link>${cover(x.game)}<div class="grow"><div class="ttl ellipsis">${esc(x.game.title)}</div><div class="sub">${x.entries.map((e) => `<span style="${e.excluded ? 'text-decoration:line-through;opacity:.6' : ''}">${platDot(e.platform)} ${esc(e.account_name || plat(e.platform).label)} ${fmtMin(e.playtime_min)}</span>`).join(' &nbsp;')}</div></div></a>`), 'cross', 'games') || '<p class="muted">No games are grouped across platforms yet.</p>'}</div>
-      </div>
+      </details>
       ${ignoredN ? `<p class="small muted" style="text-align:center">${plural(ignoredN, 'pair')} you marked as fine ${ignoredN === 1 ? 'is' : 'are'} hidden. <button class="link linkbtn" id="dupes-unhide">Show ${ignoredN === 1 ? 'it' : 'them'} again</button></p>` : ''}
     </div>`;
   view.addEventListener('click', async (e) => {
