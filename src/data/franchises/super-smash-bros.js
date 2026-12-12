@@ -5,6 +5,10 @@ export default {
     ['Super Smash Bros.', 'HAL Laboratory', 'The N64 original and Melee'],
     ['Super Smash Bros. Brawl', 'Sora Ltd.', 'Brawl with Game Arts, then 3DS, Wii U and Ultimate with Bandai Namco'],
   ],
+  guide: {
+    about: "Masahiro Sakurai's platform fighters with Nintendo's characters and, since Brawl, guests from other companies: knock fighters off the stage instead of draining a health bar.",
+    start: 'Ultimate brings back every fighter from every earlier game, so it is the one to start with.',
+  },
   entries: [
     [1999, 'Super Smash Bros.'],
     [2001, 'Super Smash Bros. Melee'],

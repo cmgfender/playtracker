@@ -6,6 +6,14 @@ export default {
     ['Kingdom Hearts 358/2 Days', 'The handheld chapters', 'Roxas, Terra, Aqua and Ventus, and the Mark of Mastery'],
     ['Kingdom Hearts HD 1.5 ReMIX', 'HD, and the end of the Dark Seeker saga', 'The HD collections and Kingdom Hearts III'],
   ],
+  guide: {
+    about: "Square Enix and Disney's action RPGs: Sora, Donald and Goofy travel through Disney worlds against the Heartless. The numbered games came out on consoles, and much of the story between them on handhelds, later gathered in HD collections.",
+    start: 'The story runs through every game, not only the numbered ones. The HD 1.5 + 2.5 ReMIX and 2.8 collections hold everything before Kingdom Hearts III.',
+    lines: [
+      ['The numbered games', "Sora's journeys on consoles", ['Kingdom Hearts', 'Kingdom Hearts II', 'Kingdom Hearts III']],
+      ['The handheld chapters', 'Roxas, Aqua, Terra and Ventus, and Sora between the numbers', ['Kingdom Hearts: Chain of Memories', 'Kingdom Hearts 358/2 Days', 'Kingdom Hearts Birth by Sleep', 'Kingdom Hearts Re:coded', 'Kingdom Hearts 3D: Dream Drop Distance']],
+    ],
+  },
   entries: [
     [2002, 'Kingdom Hearts'],
     [2002, 'Kingdom Hearts Final Mix', 'rerelease', { of: 'Kingdom Hearts' }],

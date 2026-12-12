@@ -7,6 +7,14 @@ export default {
     ['Metal Gear Solid: Peace Walker', 'Peace Walker to The Phantom Pain', 'Big Boss builds his army: the last Metal Gears Kojima made'],
     ['Metal Gear Survive', 'After Kojima', 'Survive, the Master Collections and the Snake Eater remake'],
   ],
+  guide: {
+    about: "Hideo Kojima's stealth series at Konami, about Solid Snake, Big Boss and the wars around them. The story is told out of order: Snake Eater, released in 2004, takes place first, in 1964. Kojima left Konami after The Phantom Pain.",
+    start: "Most people play in release order from Metal Gear Solid. For the story's own order, start with Snake Eater.",
+    lines: [
+      ['Solid Snake', 'Snake against Outer Heaven, Zanzibar Land, Shadow Moses and the Patriots', ['Metal Gear', 'Metal Gear 2: Solid Snake', 'Metal Gear Solid', 'Metal Gear Solid 2: Sons of Liberty', 'Metal Gear Solid 4: Guns of the Patriots']],
+      ['Big Boss', 'How a hero became the villain, from 1964 to 1984', ['Metal Gear Solid 3: Snake Eater', 'Metal Gear Solid: Portable Ops', 'Metal Gear Solid: Peace Walker', 'Metal Gear Solid V: Ground Zeroes', 'Metal Gear Solid V: The Phantom Pain']],
+    ],
+  },
   entries: [
     [1987, 'Metal Gear'],
     [1990, 'Metal Gear 2: Solid Snake'],

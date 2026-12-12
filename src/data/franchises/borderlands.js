@@ -1,6 +1,15 @@
 // Borderlands. The format is described in ../franchises.js.
 export default {
   id: 'borderlands', name: 'Borderlands', aliases: ['Borderlands'], prefix: ['borderlands'],
+  guide: {
+    about: "Gearbox's looter shooters: Vault Hunters, endless randomly made guns and a lot of jokes, on Pandora and beyond. Tiny Tina's Wonderlands is the same idea in a fantasy board game.",
+    start: 'Play the main games in order; The Pre-Sequel takes place between 1 and 2.',
+    lines: [
+      ['The main games', 'Vault Hunters and their loot', ['Borderlands', 'Borderlands 2', 'Borderlands: The Pre-Sequel', 'Borderlands 3', 'Borderlands 4']],
+      ['Tales', 'Story games told through choices', ['Tales from the Borderlands', 'New Tales from the Borderlands']],
+      ['Tiny Tina', "Tina's fantasy game of Bunkers and Badasses", ["Tiny Tina's Assault on Dragon Keep: A Wonderlands One-shot Adventure", "Tiny Tina's Wonderlands"]],
+    ],
+  },
   entries: [
     [2009, 'Borderlands'],
     [2012, 'Borderlands 2'],

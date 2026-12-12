@@ -123,12 +123,19 @@ export function franchiseDetail(db, key, { now = Date.now() } = {}) {
   return detail(r);
 }
 
-const detail = (r) => ({ ...summary(r), eras: r.eras, items: r.items, your_order: r.your_order, story: r.story });
+const detail = (r) => ({ ...summary(r), eras: r.eras, items: r.items, your_order: r.your_order, story: r.story, guide: r.guide || null });
 
 /** The releases a game told in parts holds, oldest first: [{ title, year, kind, minutes, state, entries, main }], or null. */
 function partsIn(r, gameId) {
   const its = r.items.filter((it) => it.game?.id === gameId && it.game.part);
   return its.length > 1 ? its.map((it) => ({ title: it.title, year: it.year, kind: it.kind, minutes: it.game.minutes, state: it.state, entries: it.game.part.entries, main: it.game.part.main })) : null;
+}
+
+/** The lines of the series an entry is in (Black Ops) - a version's: its original's - with its place in each and how much of each you have played. */
+function linesOf(r, it) {
+  const orig = !it.lines?.length && it.kind !== 'collection' && it.of?.length ? r.items.find((x) => x.key === it.of[0].key) : null;
+  const at = orig || it;
+  return (at.lines || []).map((j) => { const l = r.guide.lines[j]; return { index: j, name: l.name, note: l.note, position: l.keys.indexOf(at.key) + 1, of: l.total, played: l.played }; });
 }
 
 /** The franchise a game is part of: its place in it, its era, what it is a version of, and the entries either side (release order). */
@@ -157,7 +164,10 @@ export function gameFranchise(db, gameId, { now = Date.now() } = {}) {
       prev: near(around[0]), next: near(around[1]), mainline: r.mainline, era: era ? { name: era.name, note: era.note, from: era.from, to: era.to, index: era.index } : null, eras: r.eras.length,
       // what it is a version of, what it holds: with your copy of each, or the version you have it through
       version_of: it.kind !== 'collection' ? (it.of || []).map(mine) : [], holds: it.kind === 'collection' ? (it.of || []).map(mine) : [], versions: it.versions || [], via: it.via || null, note: it.note || null,
-      ...(it.partial ? { partial: true } : {}),
+      ...(it.partial ? { partial: true } : {}), ...(it.play ? { play: it.play } : {}),
+      // the lines of the series it is in (Black Ops): its place in each, and how much of each you have played
+      // (a remaster or remake: the lines of its original)
+      lines: linesOf(r, it),
       // the releases this one game holds (an original and its remake, kept together), each with its own entries, time and state
       parts: partsIn(r, gameId) };
   }

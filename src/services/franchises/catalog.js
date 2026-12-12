@@ -6,6 +6,8 @@ import { FRANCHISES } from '../../data/franchises.js';
 import { normalizeTitle } from '../titles.js';
 
 export const KINDS = ['main', 'spinoff', 'remake', 'remaster', 'rerelease', 'collection'];
+/** How an entry is played, where that is not a game you buy and finish: free to play, an MMO, online only. */
+export const PLAYS = ['free', 'mmo', 'online'];
 /** Kinds that are another version of an earlier entry (`of`). */
 export const VERSION_KINDS = new Set(['remake', 'remaster', 'rerelease']);
 /** "Doom (2016)" without its year: the title it is sold under. */
@@ -15,7 +17,7 @@ export const slug = (name) => normalizeTitle(name).replace(/\s+/g, '-') || 'seri
 /** One franchise file, prepared: entries with their keys, versions (`of`, `roots`), collections (`inc`) and era. */
 export function prepare(f) {
   const entries = f.entries.map(([year, title, kind = 'main', opts = {}], i) => ({
-    i, year, title, kind, includes: opts.includes || [], ofTitles: [].concat(opts.of || []), partial: !!opts.partial, eraName: opts.era || null,
+    i, year, title, kind, includes: opts.includes || [], ofTitles: [].concat(opts.of || []), partial: !!opts.partial, eraName: opts.era || null, play: opts.play || null,
     keys: [...new Set([title, yearless(title), ...(opts.aka || [])].map(normalizeTitle))],
   }));
   const byTitle = new Map(entries.map((e) => [e.title, e]));
@@ -35,8 +37,11 @@ export function prepare(f) {
     e.era = eras.length ? (named >= 0 ? named : k) : null;
   }
   for (const x of eras) x.from = entries[x.start].year;
+  // the guide: how the series works, and the lines inside it (Modern Warfare, Black Ops), by entry
+  const guide = f.guide ? { about: f.guide.about || null, start: f.guide.start || null,
+    lines: (f.guide.lines || []).map(([name, note, titles]) => ({ name, note, entries: titles.map((t) => byTitle.get(t)?.i).filter((x) => x != null) })) } : null;
   const hubs = (f.hubs || []).map((h) => ({ ...h, idset: new Set(Object.entries(h.ids || {}).flatMap(([p, ids]) => ids.map((id) => `${p}:${id}`))) }));
-  return { ...f, curated: true, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs };
+  return { ...f, curated: true, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs, guide };
 }
 
 export const CURATED = FRANCHISES.map(prepare);

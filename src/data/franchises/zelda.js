@@ -6,6 +6,17 @@ export default {
     ['The Legend of Zelda: Ocarina of Time', 'The Ocarina formula', 'Ocarina of Time sets the template - dungeons, items, a set path - in 3D and on handhelds'],
     ['The Legend of Zelda: Breath of the Wild', 'Open air', 'Breath of the Wild opens the world: go anywhere, solve it your way'],
   ],
+  guide: {
+    about: "Each Zelda tells the legend of Link, Zelda and Ganon again, in a Hyrule of its own and often centuries apart. Nintendo's official timeline splits in three after Ocarina of Time.",
+    start: "Every game stands on its own, so start anywhere. A few follow on directly: Majora's Mask after Ocarina of Time, Phantom Hourglass after The Wind Waker, Tears of the Kingdom after Breath of the Wild.",
+    lines: [
+      ['3D', "Ocarina of Time's line on home consoles, up to the open air of Breath of the Wild", ['The Legend of Zelda: Ocarina of Time', "The Legend of Zelda: Majora's Mask", 'The Legend of Zelda: The Wind Waker', 'The Legend of Zelda: Twilight Princess', 'The Legend of Zelda: Skyward Sword', 'The Legend of Zelda: Breath of the Wild', 'The Legend of Zelda: Tears of the Kingdom']],
+      ['Top-down', 'Seen from above, mostly on handhelds', ['The Legend of Zelda', 'The Legend of Zelda: A Link to the Past', "The Legend of Zelda: Link's Awakening", 'The Legend of Zelda: Oracle of Seasons', 'The Legend of Zelda: Oracle of Ages', 'The Legend of Zelda: Four Swords', 'The Legend of Zelda: Four Swords Adventures', 'The Legend of Zelda: The Minish Cap', 'The Legend of Zelda: Phantom Hourglass', 'The Legend of Zelda: Spirit Tracks', 'The Legend of Zelda: A Link Between Worlds', 'The Legend of Zelda: Tri Force Heroes', 'The Legend of Zelda: Echoes of Wisdom']],
+      ['The Wind Waker', 'The drowned Hyrule, by sea and then by train on the DS', ['The Legend of Zelda: The Wind Waker', 'The Legend of Zelda: Phantom Hourglass', 'The Legend of Zelda: Spirit Tracks']],
+      ['Open air', 'The Hyrule of Breath of the Wild and Tears of the Kingdom, with the Hyrule Warriors games set in its past', ['The Legend of Zelda: Breath of the Wild', 'Hyrule Warriors: Age of Calamity', 'The Legend of Zelda: Tears of the Kingdom', 'Hyrule Warriors: Age of Imprisonment']],
+      ['Together', 'Zelda for several players', ['The Legend of Zelda: Four Swords', 'The Legend of Zelda: Four Swords Adventures', 'The Legend of Zelda: Tri Force Heroes']],
+    ],
+  },
   entries: [
     [1986, 'The Legend of Zelda'],
     [1987, 'Zelda II: The Adventure of Link'],

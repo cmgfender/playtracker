@@ -10,6 +10,13 @@ export default {
     ['FIFA 14', 'Ignite and Frostbite', 'PS4 and Xbox One on the Ignite engine, then Frostbite from FIFA 17'],
     ['FIFA 22', 'HyperMotion and EA Sports FC', 'HyperMotion on PS5 and Xbox Series X|S; renamed EA Sports FC in 2023'],
   ],
+  guide: {
+    about: "EA's football game, out every autumn: FIFA from 1993, then EA Sports FC from 2023, when EA's licence with FIFA ended. Each year's game replaces the last, and Ultimate Team starts over with it.",
+    start: "Each year's game replaces the last: the newest is where the online modes are.",
+    lines: [
+      ['FIFA Street', 'Tricks and small-sided games on the street', ['FIFA Street', 'FIFA Street 2', 'FIFA Street 3', 'FIFA Street (2012)']],
+    ],
+  },
   entries: [
     [1993, 'FIFA International Soccer'],
     [1994, 'FIFA Soccer 95', 'main', { aka: ['FIFA 95'] }],

@@ -6,6 +6,17 @@ export default {
     ['Persona 3', 'Social Links', 'The school calendar and the Social Links of Persona 3 and 4, and their spin-offs'],
     ['Persona 5', 'The Phantom Thieves', 'Persona 5, its spin-offs, and Persona 3 remade'],
   ],
+  guide: {
+    about: "Atlus's offshoot of Shin Megami Tensei: students by day, fighting with their Personas in another world by night. From Persona 3 on, a school calendar and your friendships make you stronger.",
+    start: 'Each numbered game stands alone. The usual way in is Persona 5 Royal, Persona 4 Golden or Persona 3 Reload.',
+    lines: [
+      ['The numbered games', 'A new town and cast each time', ['Revelations: Persona', 'Persona 2: Innocent Sin', 'Persona 2: Eternal Punishment', 'Persona 3', 'Persona 4', 'Persona 5']],
+      ['Persona 2', 'Two halves of one story', ['Persona 2: Innocent Sin', 'Persona 2: Eternal Punishment']],
+      ['Dancing', 'Rhythm games with the casts of 3, 4 and 5', ['Persona 4: Dancing All Night', 'Persona 3: Dancing in Moonlight', 'Persona 5: Dancing in Starlight']],
+      ['Arena', 'Fighting games set after Persona 4', ['Persona 4 Arena', 'Persona 4 Arena Ultimax']],
+      ['Persona Q', 'Dungeon crawlers that bring the casts together', ['Persona Q: Shadow of the Labyrinth', 'Persona Q2: New Cinema Labyrinth']],
+    ],
+  },
   entries: [
     [1996, 'Revelations: Persona', 'main', { aka: ['Persona', 'Shin Megami Tensei: Persona'] }],
     [1999, 'Persona 2: Innocent Sin'],
@@ -27,6 +38,6 @@ export default {
     [2020, 'Persona 5 Strikers', 'spinoff'],
     [2023, 'Persona 5 Tactica', 'spinoff'],
     [2024, 'Persona 3 Reload', 'remake', { of: 'Persona 3' }],
-    [2024, 'Persona 5: The Phantom X', 'spinoff'],
+    [2024, 'Persona 5: The Phantom X', 'spinoff', { play: 'free' }],
   ],
 };

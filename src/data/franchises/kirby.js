@@ -7,6 +7,15 @@ export default {
     ["Kirby's Epic Yarn", 'Wii, Wii U and 3DS', 'Epic Yarn, Return to Dream Land, Triple Deluxe and Planet Robobot'],
     ['Kirby Star Allies', 'Switch', 'Star Allies, the 3D Forgotten Land and Air Riders'],
   ],
+  guide: {
+    about: "HAL Laboratory's friendly platformers: Kirby inhales enemies and, since Kirby's Adventure, copies their powers. Around the main games run spin-offs of every kind, from pinball to racing.",
+    start: 'There is little story to follow, so start with any of them.',
+    lines: [
+      ['Dream Land', 'The main line by name', ["Kirby's Dream Land", "Kirby's Dream Land 2", "Kirby's Dream Land 3", "Kirby's Return to Dream Land"]],
+      ['3DS', 'Two games built on the same engine', ['Kirby: Triple Deluxe', 'Kirby: Planet Robobot']],
+      ['Air Ride', 'Racing on Warp Stars', ['Kirby Air Ride', 'Kirby Air Riders']],
+    ],
+  },
   entries: [
     [1992, "Kirby's Dream Land"],
     [1993, "Kirby's Adventure"],

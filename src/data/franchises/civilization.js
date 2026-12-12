@@ -6,6 +6,14 @@ export default {
     ["Sid Meier's Alpha Centauri", 'Firaxis', 'Firaxis takes over: Alpha Centauri, III, IV and the console Revolution'],
     ["Sid Meier's Civilization V", 'Hexes', 'One unit to a hex from V, districts in VI, ages in VII'],
   ],
+  guide: {
+    about: "Sid Meier's turn-based strategy: lead a civilization from the Stone Age to the space age, one more turn at a time. MicroProse made the first two and Firaxis the rest; each new number reworks the rules.",
+    start: 'There is no story, so start with any numbered game.',
+    lines: [
+      ['The numbered games', 'From the Stone Age to the stars', ["Sid Meier's Civilization", "Sid Meier's Civilization II", "Sid Meier's Civilization III", "Sid Meier's Civilization IV", "Sid Meier's Civilization V", "Sid Meier's Civilization VI", "Sid Meier's Civilization VII"]],
+      ['Other worlds', 'Settling a new planet', ["Sid Meier's Alpha Centauri", "Sid Meier's Civilization: Beyond Earth"]],
+    ],
+  },
   entries: [
     [1991, "Sid Meier's Civilization"],
     [1996, "Sid Meier's Civilization II"],

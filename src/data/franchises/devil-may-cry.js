@@ -5,6 +5,13 @@ export default {
     ['Devil May Cry', 'Dante on PlayStation 2', 'The original trilogy'],
     ['Devil May Cry 4', 'Nero', 'Nero joins in 4, the DmC reboot, and 5'],
   ],
+  guide: {
+    about: "Capcom's stylish action games about the demon hunter Dante, later joined by Nero and V, where every fight is graded on style. DmC: Devil May Cry, by Ninja Theory, is a reboot outside the main story.",
+    start: '3 is the earliest in the story and 5 the latest; either is a good first game.',
+    lines: [
+      ['The numbered games', 'Dante, Nero and V against the demon world', ['Devil May Cry', 'Devil May Cry 2', "Devil May Cry 3: Dante's Awakening", 'Devil May Cry 4', 'Devil May Cry 5']],
+    ],
+  },
   entries: [
     [2001, 'Devil May Cry'],
     [2003, 'Devil May Cry 2'],

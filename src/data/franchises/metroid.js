@@ -6,6 +6,14 @@ export default {
     ['Metroid Prime', 'Prime and Fusion', "Retro's first-person Prime trilogy, Fusion, Zero Mission and Other M"],
     ['Metroid: Samus Returns', 'The return', "MercurySteam's Samus Returns and Dread, Prime remastered, and Prime 4"],
   ],
+  guide: {
+    about: "Nintendo's sci-fi exploration series: bounty hunter Samus Aran explores a hostile planet alone, and each new ability opens places you already passed. The 2D games are side-scrollers; the Prime games, mostly by Retro Studios, are in first person.",
+    start: 'The 2D games tell one story in number order: Metroid (or Zero Mission), II (or Samus Returns), Super, Fusion and Dread. The Prime trilogy happens between the first and the second.',
+    lines: [
+      ['2D', "Samus's main story, from Zebes to ZDR", ['Metroid', 'Metroid II: Return of Samus', 'Super Metroid', 'Metroid Fusion', 'Metroid Dread']],
+      ['Prime', 'First-person exploration', ['Metroid Prime', 'Metroid Prime 2: Echoes', 'Metroid Prime 3: Corruption', 'Metroid Prime 4: Beyond']],
+    ],
+  },
   entries: [
     [1986, 'Metroid'],
     [1991, 'Metroid II: Return of Samus'],
