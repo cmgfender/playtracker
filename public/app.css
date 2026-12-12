@@ -256,12 +256,6 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
 /* Home: a run of half-width cards in two columns that stack on their own - each card as tall as its
    content, and no hole under a short card beside a tall one */
 .dash .grid-main.dash-cols > .stack { min-width: 0; }
-/* ...and both columns end level: the last card of the shorter one takes the rest of the height */
-@media (min-width: 700px) {
-  .dash .grid-main.dash-cols { align-items: stretch; }
-  .dash .grid-main.dash-cols > .stack { display: flex; flex-direction: column; }
-  .dash .grid-main.dash-cols > .stack > .card:last-child { flex: 1 0 auto; }
-}
 @media (max-width: 700px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
 .kpis.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 700px) { .kpis.k4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpis.k4 .kpi:first-child { grid-column: auto; } .kpis.k4 .kpi .value { font-size: 1.375rem; } }
@@ -2390,5 +2384,6 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 
 /* an empty month field (Chromium draws "--------- ----"): blank until it has a month or the focus */
 input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transparent; }
-/* the API page's examples wrap inside their card instead of scrolling sideways (copying keeps the lines) */
-.api-docs pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* on a desk the API page's examples wrap inside their card instead of scrolling sideways (copying keeps
+   the lines); a phone keeps them scrolling, each focusable (WEB-16) */
+@media (min-width: 900px) { .api-docs pre.code { white-space: pre-wrap; overflow-wrap: anywhere; } }

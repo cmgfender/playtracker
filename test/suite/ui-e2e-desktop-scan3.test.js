@@ -108,15 +108,6 @@ describe('Vestigo web UI: desktop scan 3 fixes', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('D8: Today\'s two columns of half-width cards end level', async () => {
-    const h = await visit('/', 1440, 900);
-    try {
-      const ends = await h.page.$$eval('.dash-cols', (gs) => gs.map((g) => [...g.children].map((st) => Math.round(st.lastElementChild.getBoundingClientRect().bottom))));
-      assert.ok(ends.length, 'Today has half-width cards');
-      for (const [a, b] of ends) assert.ok(Math.abs(a - b) <= 1, JSON.stringify(ends));
-    } finally { await h.close(); }
-  });
-
   test('D9: the backlog shelf shows the same monogram cover as the grid', async () => {
     const h = await visit('/library', 1440, 900);
     try {
