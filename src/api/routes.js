@@ -21,6 +21,7 @@ import { register as settingsRoutes } from './routes/settings.js';
 import { register as transferRoutes } from './routes/transfer.js';
 import { register as historyRoutes } from './routes/history.js';
 import { register as systemRoutes } from './routes/system.js';
+import { register as librarianRoutes } from './routes/librarian.js';
 
 export { signInStore };
 
@@ -165,5 +166,6 @@ export function registerRoutes(r, app) {
   settingsRoutes(r, app, ctx);
   transferRoutes(r, app, ctx);
   historyRoutes(r, app, ctx);
+  librarianRoutes(r, app, ctx);
   systemRoutes(r, app, ctx);
 }
