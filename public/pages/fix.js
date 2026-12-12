@@ -1,5 +1,5 @@
-import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat, navigate } from '../app.js';
-import { readPlayText, playBody, playWords, originalPlayOf } from '../playtext.js';
+import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat } from '../app.js';
+import { readPlayText, playBody, playWords } from '../playtext.js';
 
 // =====================================================================
 // One way to fix anything. Every correction (a copy counted twice, two games that are one, a wrong
@@ -468,7 +468,11 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     const lastDay = sp.last_day || sp.unlock_last_day || null;
     // the consoles your accounts track it on: a day of play on one of them is a session; on another, a play of its own
     const copies = [...new Set((g.entries || []).filter((e) => e.account_id != null && !e.excluded).map((e) => e.platform))];
-    return { release: g.meta?.release_date || null, releasedOn: g.meta?.released_on || [], copyOn: hint?.on || null, copies, anchors: { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null } };
+    // a remake's or remaster's original, years before: "at release on PS3" is its release
+    const vo = g.franchise?.version_of?.length === 1 ? g.franchise.version_of[0] : null;
+    const original = vo?.year && g.franchise.year && vo.year < g.franchise.year ? { year: vo.year, title: vo.title } : null;
+    // (a version with no release date known: its year, so the original's console is still told apart)
+    return { original, release: g.meta?.release_date || (original ? Date.UTC(g.franchise.year, 0, 1) : null), releasedOn: g.meta?.released_on || [], copyOn: hint?.on || null, copies, anchors: { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null } };
   };
   let gc = gameCtx(g, hint);
   const ctx = () => ({ ...state.ctx, ...gc, ...(opts.ctx || {}), today: todayKey(), answers: state.answers });
@@ -633,8 +637,6 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     /** The plays as read and changed: sessions (a day with hours) apart from plays over time. */
     split: () => { const ps = edited(); return { sessions: ps.filter((p) => p.session), plays: ps.filter((p) => !p.session) }; },
     text: () => state.text,
-    /** What was read, with your changes: { plays, asks } (null before anything was). */
-    result: () => (state.res ? { plays: edited(), asks: state.res.asks } : null),
     /** The words it could not place ("Hades", when no game of that name is in the library). */
     unused: () => state.res?.unused || [],
     /** Another game (the Add play sheet): read again with what it knows. */
@@ -670,22 +672,10 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
     lead: `Where, when and roughly how long. It counts as a play of its own: its hours add to the game, on the dates you give.${replaces}`,
     choices: [{
       id: 'add', label: 'Add it', cta: 'Add this play',
-      input: `${sayField(id)}<div class="say-orig-host" aria-live="polite"></div><details class="say-fields" data-say-fields="${id}" open><summary class="small">Or fill it in field by field</summary>${playthroughFields(id, { release: g.meta?.release_date || null, hint })}</details>`,
+      input: `${sayField(id)}<details class="say-fields" data-say-fields="${id}" open><summary class="small">Or fill it in field by field</summary>${playthroughFields(id, { release: g.meta?.release_date || null, hint })}</details>`,
       ready: (el) => (sayOn() ? say.ready() : !!el.querySelector(`#${id}-on`)?.value.trim()),
       get waiting() { return sayOn() ? say.waiting() : hint.on ? `Say where you played it. Tap a suggestion to fill it in.` : 'Say where you played it.'; },
-      mount: (el, show) => {
-        mountPlaythroughFields(el, id, show);
-        // play from before a remaster came out: the original's, a tap away
-        const orig = el.querySelector('.say-orig-host');
-        let offer = null;
-        orig.addEventListener('click', (e) => {
-          if (!e.target.closest('[data-say-orig]') || !offer) return;
-          el.querySelector('.mh [data-close]').click();
-          const x = offer; setTimeout(() => originalSheet(g, { prefill: x, onDone }), 0);
-        });
-        say = mountSay(el, id, g, hint, () => { offer = originalPlay(g, say); const html = originalOfferHtml(offer); if (orig.innerHTML !== html) orig.innerHTML = html; show(); }, { ctx: { sessions: false } });
-        el.querySelector(`#${id}-say`).after(orig); // (right under what you typed)
-      },
+      mount: (el, show) => { mountPlaythroughFields(el, id, show); say = mountSay(el, id, g, hint, show, { ctx: { sessions: false } }); },
       request: async (dry, el) => {
         const fromSay = sayOn();
         const keep = !!el.querySelector(`[data-pt="${id}"] [name=keep_assumed]`)?.checked;
@@ -803,135 +793,3 @@ export function statusSuggestSheet(data, { onDone = rerender } = {}) {
     onDone,
   });
 }
-
-// ---------------------------------------------------------------------------------------------
-// "I played the original": a remake's or remaster's original, played back then
-// ---------------------------------------------------------------------------------------------
-const KIND_NOUN = { remake: 'remake', remaster: 'remaster', rerelease: 're-release' };
-// IGDB's short platform names, as a play names them
-const IGDB_ON = { PS1: 'PlayStation', PS: 'PlayStation', PSX: 'PlayStation', PS2: 'PlayStation 2', PS3: 'PlayStation 3', PS4: 'PlayStation 4', PS5: 'PlayStation 5', X360: 'Xbox 360', XONE: 'Xbox One', XBOX: 'Xbox',
-  N64: 'Nintendo 64', NGC: 'GameCube', GC: 'GameCube', Wii: 'Wii', WiiU: 'Wii U', NES: 'NES', SNES: 'Super Nintendo', GB: 'Game Boy', GBC: 'Game Boy Color', GBA: 'Game Boy Advance', NDS: 'Nintendo DS', DS: 'Nintendo DS', '3DS': 'Nintendo 3DS',
-  PSP: 'PSP', Vita: 'PS Vita', PC: 'PC', DC: 'Dreamcast', Saturn: 'Saturn', SAT: 'Saturn', Genesis: 'Genesis', 'Genesis/Megadrive': 'Genesis', Switch: 'Switch' };
-const onName = (p) => IGDB_ON[p] || IGDB_ON[String(p).replace(/\s+/g, '')] || p;
-const bareTitle = (t) => String(t).toLowerCase().replace(/\s*\((?:19|20)\d{2}\)$/, '').replace(/[^a-z0-9]+/g, '');
-
-/** The consoles the original came out on, by IGDB (only where IGDB is set up): [] when not known. */
-async function originalConsoles(o) {
-  const ig = await api('/igdb/status').catch(() => null);
-  if (!ig?.configured) return [];
-  const hits = await api(`/igdb/search?q=${encodeURIComponent(o.title)}`).catch(() => []);
-  const hit = (hits || []).find((h) => bareTitle(h.name) === bareTitle(o.title) && (!o.year || !h.year || h.year === o.year))
-    || (hits || []).find((h) => h.year && o.year && h.year === o.year);
-  return [...new Set((hit?.platforms || []).map(onName))].filter((x) => x !== 'PC' || (hit?.platforms || []).length === 1).slice(0, 6);
-}
-
-/**
- * "Did you play the 2008 original?": on a remake, remaster or re-release (g.franchise.version_of one
- * original, not yours). One sheet: where (IGDB's consoles for it, a tap), when (at release, the
- * default), roughly how long and how it went. It adds the original as its own game, with that play.
- * prefill: { on, minutes, year, status } (what was typed into Add play)
- */
-export function originalSheet(g, { prefill = {}, onDone = rerender } = {}) {
-  const fr = g.franchise || {};
-  const o = fr.version_of?.[0];
-  if (!o) return null;
-  const id = 'og';
-  const yr = o.year;
-  const kind = KIND_NOUN[fr.kind] || 'version';
-  const ttb = g.meta?.time_to_beat || {};
-  const hourSugs = [[ttb.main, 'main story'], [ttb.extra !== ttb.main ? ttb.extra : null, 'with extras']].filter(([m]) => m);
-  const now = new Date().getFullYear();
-  const chip = (attrs, text, on = false, why = '') => `<button type="button" class="chip${on ? ' on' : ''}" ${attrs}>${esc(text)}${why ? ` <span class="dim">${esc(why)}</span>` : ''}</button>`;
-  const whenNow = prefill.from ? 'dates' : prefill.year && prefill.year !== yr ? 'year' : 'release';
-  const saidWords = prefill.from ? (monthKey(prefill.from) === monthKey(prefill.to) ? monthWords(monthKey(prefill.from)) : `${monthWords(monthKey(prefill.from))} to ${monthWords(monthKey(prefill.to))}`) : '';
-  const statusNow = prefill.status || '';
-  return fixSheet({
-    title: `Played ${esc(o.title)}${yr ? ` back in ${yr}` : ''}?`,
-    lead: `${yr ? `The original came out in <b>${yr}</b>. ` : ''}Say where you played it and Vestigo adds it as a game of its own, beside this ${fr.year ? `${fr.year} ` : ''}${kind}. The ${fmtMin(g.minutes || 0, { short: (g.minutes || 0) >= 600 })} you played here stay here.`,
-    choices: [{
-      id: 'yes', label: '', cta: yr ? `Add the ${yr} original` : 'Add the original',
-      input: `<div class="stack og-form" data-og>
-        <div class="field"><label for="${id}-on">Played on</label>
-          <div class="chips og-ons" data-og-ons><span class="tiny muted pulse">Looking up its consoles…</span></div>
-          <input class="input" id="${id}-on" name="on" list="${id}-plats" placeholder="PlayStation 3, Xbox 360, PC…" autocomplete="off" value="${esc(prefill.on || '')}"><datalist id="${id}-plats"></datalist></div>
-        <div class="field"><span class="label">When</span><div class="chips" role="radiogroup" aria-label="When">
-          ${prefill.from ? chip(`data-og-when="dates" role="radio" aria-checked="true"`, `${saidWords}, as you said`, true) : ''}
-          ${yr ? chip(`data-og-when="release" role="radio" aria-checked="${whenNow === 'release'}"`, `When it came out (${yr})`, whenNow === 'release') : ''}
-          ${chip(`data-og-when="year" role="radio" aria-checked="${whenNow === 'year' || !yr}"`, 'Another year', whenNow === 'year' || !yr)}
-          ${chip(`data-og-when="none" role="radio" aria-checked="false"`, 'I don’t remember')}</div>
-          <input class="input" name="year" type="number" inputmode="numeric" min="${yr || 1950}" max="${now}" placeholder="${yr ? yr + 2 : now - 15}" aria-label="Year you played it" value="${prefill.year && prefill.year !== yr ? prefill.year : ''}" style="width:9em;margin-top:8px" ${whenNow === 'year' || !yr ? '' : 'hidden'}></div>
-        <div class="field"><label for="${id}-h">Hours, roughly <span class="dim">(optional)</span></label>
-          <input class="input" id="${id}-h" name="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" placeholder="None: played, no hours" value="${prefill.minutes ? Math.round((prefill.minutes / 60) * 2) / 2 : ''}" style="width:12em">
-          ${hourSugs.length ? `<div class="chips play-sugs">${hourSugs.map(([m, why]) => chip(`data-og-hours="${Math.round((m / 60) * 2) / 2}"`, fmtMin(m, { short: m >= 600 }), false, `typical, ${why}`)).join('')}</div>` : ''}</div>
-        <div class="field"><span class="label">How it went <span class="dim">(optional)</span></span><div class="chips" role="radiogroup" aria-label="How it went">
-          ${[['beaten', 'Finished it'], ['completed', '100%'], ['dropped', 'Didn’t finish']].map(([k, t]) => chip(`data-og-status="${k}" role="radio" aria-checked="${statusNow === k}"`, t, statusNow === k)).join('')}</div></div>
-      </div>`,
-      ready: (el) => !!el.querySelector(`#${id}-on`).value.trim() && (el.querySelector('[data-og-when].on')?.dataset.ogWhen !== 'year' || !!el.querySelector('[name=year]').value),
-      waiting: 'Say where you played it: tap a console above, or type it.',
-      mount(el, show) {
-        const f = el.querySelector('[data-og]');
-        const on = el.querySelector(`#${id}-on`);
-        el.querySelector('[data-og-no]')?.addEventListener('click', () => { el.querySelector('[data-close]')?.click(); originalNo(g.id, onDone); });
-        playedOnList().then((items) => { const dl = el.querySelector(`#${id}-plats`); if (dl) dl.innerHTML = items.map((x) => `<option value="${esc(x.label)}">`).join(''); });
-        // its consoles, a tap away; the only one it came out on is filled in (you can change it)
-        originalConsoles(o).then((xs) => {
-          const box = el.querySelector('[data-og-ons]');
-          if (!box) return;
-          if (!xs.length) { box.remove(); return; }
-          if (xs.length === 1 && !on.value) { on.value = xs[0]; show(); }
-          box.innerHTML = xs.map((x) => chip(`data-og-on="${esc(x)}"`, x, on.value === x)).join('');
-        });
-        const pickIn = (sel, b) => f.querySelectorAll(sel).forEach((x) => { x.classList.toggle('on', x === b); if (x.hasAttribute('role')) x.setAttribute('aria-checked', String(x === b)); });
-        f.addEventListener('click', (e) => {
-          const b = e.target.closest('button.chip');
-          if (!b) return;
-          if (b.dataset.ogOn) { on.value = b.dataset.ogOn; pickIn('[data-og-on]', b); }
-          if (b.dataset.ogWhen) { pickIn('[data-og-when]', b); const y = f.querySelector('[name=year]'); y.hidden = b.dataset.ogWhen !== 'year'; if (!y.hidden) y.focus(); }
-          if (b.dataset.ogHours) { f.querySelector('[name=hours]').value = b.dataset.ogHours; pickIn('[data-og-hours]', b); }
-          // (a second tap on how it went takes it back: it is optional)
-          if (b.dataset.ogStatus) { const off = b.classList.contains('on'); pickIn('[data-og-status]', off ? null : b); }
-          show();
-        });
-        let t; f.addEventListener('input', (e) => {
-          if (e.target === on) f.querySelectorAll('[data-og-on]').forEach((x) => x.classList.toggle('on', x.dataset.ogOn === on.value));
-          clearTimeout(t); t = setTimeout(show, 350);
-        });
-      },
-      request: (dry, el) => {
-        const f = el.querySelector('[data-og]');
-        const when = f.querySelector('[data-og-when].on')?.dataset.ogWhen || (yr ? 'release' : 'year');
-        const body = { platform: f.querySelector('[name=on]').value.trim(), when };
-        if (when === 'year') body.year = Number(f.querySelector('[name=year]').value);
-        if (when === 'dates') { body.first_played_at = new Date(`${prefill.from}T12:00`).toISOString(); body.last_played_at = new Date(`${prefill.to}T20:00`).toISOString(); }
-        const h = Number(f.querySelector('[name=hours]').value);
-        if (h > 0) body.minutes = Math.round(h * 60);
-        const st = f.querySelector('[data-og-status].on')?.dataset.ogStatus;
-        if (st) body.status = st;
-        return fixCall(`/games/${g.id}/original`, { body })(dry);
-      },
-      done: (res) => {
-        onDone(res);
-        // where it went: the original's own page, a tap away
-        toast(`${res.title} is in your library`, { action: { label: 'Open it', run: () => navigate(`/game/${res.game_id}`) } });
-      },
-    }],
-    extra: `<p class="small muted og-no"><button type="button" class="link linkbtn" data-og-no>I didn’t play the original</button> <span class="dim">· not asked again in Fix my library</span></p>`,
-    onDone,
-  });
-}
-
-/** "No, I didn't play the original": one call, undoable. */
-export async function originalNo(gameId, onDone = rerender) {
-  try { const r = await api(`/games/${gameId}/original`, { method: 'POST', body: { answer: 'no' } }); changeToast(r.change, onDone, 'Won’t ask again'); onDone(r); } catch (e) { fail(e); }
-}
-
-/** A play typed on a remake's or remaster's page that is really the original's (playtext.js originalPlayOf), or null. */
-export const originalPlay = (g, say) => originalPlayOf(g?.franchise, say?.result?.());
-/** The offer under what you typed: "That's before this 2026 re-release came out. Played the 2008 original?" */
-export const originalOfferHtml = (x) => {
-  if (!x) return '';
-  const yr = x.original.year ? `${x.original.year} ` : '';
-  const what = x.all ? `That sounds like the ${yr}original: this version came out in ${x.version_year}.`
-    : `The ${x.on ? `${esc(x.on)} ` : ''}play sounds like the ${yr}original (this version came out in ${x.version_year}). Add it there, then add the rest here.`;
-  return `<div class="say-orig" role="status">${icon('history', 'ic-inline')}<span class="grow">${what}</span><button type="button" class="btn sm primary" data-say-orig>Put it on the ${yr}original</button></div>`;
-};

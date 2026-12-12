@@ -39,7 +39,7 @@ export async function library(view, stale) {
   const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count">&nbsp;</p></div>
-      <div class="row"><a class="btn ghost sm lib-fix" href="/fix" data-link>${icon('wrench')}<span>Something wrong?</span></a><button class="btn desk-only" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
+      <div class="row"><button class="btn desk-only" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search…' : `Search ${platforms.games.toLocaleString()} games…`}" value="${esc(st.q)}" aria-label="Search library"></div>

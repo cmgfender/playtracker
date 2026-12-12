@@ -267,7 +267,6 @@ const P = {
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
-  wrench: '<path d="m4 20 8.6-8.6"/><path d="M14.2 4.2a4.6 4.6 0 1 0 5.6 5.6L17 9.2 14.8 7z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   chevR: '<path d="m9 18 6-6-6-6"/>',
   offline: '<path d="M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 4.2-2.4M19 12.9a10 10 0 0 0-2.3-1.6M1.4 9a15 15 0 0 1 4.5-2.9M22.6 9A15 15 0 0 0 10.7 5.1M12 20h.01"/>',
@@ -663,7 +662,6 @@ const NAV = [
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
-  { path: '/fix', label: 'Fix my library', icon: 'wrench', group: 'Tidy up' },
   { path: '/duplicates', label: 'Duplicates', icon: 'dupes', group: 'Tidy up', badge: 'dupes' },
   { path: '/history', label: 'Date old games', icon: 'history', group: 'Tidy up' },
   { path: '/fixes', label: 'Recent fixes', icon: 'undo', group: 'Tidy up' },
@@ -824,7 +822,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes', fix: 'Fix my library',
+  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -850,7 +848,6 @@ const ROUTES = [
   [/^\/system$/, 'system'],
   [/^\/history$/, 'history'],
   [/^\/fixes$/, 'fixes'],
-  [/^\/fix$/, 'fix'],
   [/^\/more$/, 'more'],
   [/^\/you$/, 'you'],
 ];
@@ -1493,7 +1490,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 const PAGE_WORDS = {
   '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
   '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
-  '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/fix': 'wrong broken mistake help correct remaster original', '/system': 'errors log diagnostics',
+  '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 

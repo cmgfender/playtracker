@@ -7,7 +7,8 @@ import { monthColumns, spanWords } from '../curve-spans.js';
 import { arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
-import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet, originalSheet } from './fix.js';
+import { addPlaySteps } from './addplay.js';
+import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 
 // =====================================================================
@@ -197,7 +198,7 @@ export async function game(view, id, stale) {
   const assumedMin = Math.min(s.estimated_minutes || 0, g.entries.filter((e) => isAssumed(e) && !e.excluded).reduce((a, e) => a + e.playtime_min, 0));
   const parts = [[s.tracked_minutes, 'since tracking', 'background:var(--accent-mark)'], [(s.estimated_minutes || 0) - assumedMin, 'before tracking', null, 'hatch'], [assumedMin, 'assumed', null, 'basis-assumed'],
     [s.baseline_minutes, 'undated', 'background:var(--line-strong)']].filter(([m]) => m > 0);
-  const relLine = releaseLine(g.franchise);
+  const relLine = releaseLine(g.franchise, { hasOriginalPlay: g.entries.some((e) => e.meta?.release) });
   const series = (curve?.series || []).map((x) => ({ ...x, label: x.key.endsWith('-01') && curve.series.length > 12 ? x.key.slice(0, 4) : seriesLabel(x.key, 'month'), major: x.key.endsWith('-01') && curve.series.length > 36, name: seriesName(x.key, 'month') }));
   const years = [...new Set(series.filter((x) => x.minutes > 0).map((x) => Number(x.key.slice(0, 4))))].sort((a, b) => b - a).slice(0, 6);
   const hasAch = !!(ach?.summary && ach.total);
@@ -264,7 +265,6 @@ export async function game(view, id, stale) {
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
         <span class="grow"></span>
-        <button class="btn ghost sm g-wrong" id="g-wrong" aria-haspopup="dialog">${icon('wrench')}<span>Something wrong?</span></button>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
         <button class="btn primary" id="g-log">${icon('plus')}Add play</button>
       </div>
@@ -301,15 +301,17 @@ export async function game(view, id, stale) {
       if (Math.abs(g0) < 160) return;
       const [from, to] = g0 > 0 ? [R, L] : [L, R];
       let best = null;
-      for (const card of [...from.children].filter((c) => c.matches('#g-about, #g-sources, [data-either]'))) {
-        const next = card.nextSibling;
-        to.append(card);
+      // (a card moves with what was put right under it: Notes with "How you play it")
+      const group = (card) => { const xs = [card]; let n = card.nextElementSibling; while (n?.matches('#g-patterns, #g-forecast')) { xs.push(n); n = n.nextElementSibling; } return xs; };
+      for (const card of [...from.children].filter((c) => c.matches('#g-about, [data-either]'))) {
+        const xs = group(card); const next = xs.at(-1).nextSibling;
+        to.append(...xs);
         const g1 = Math.abs(gap());
-        from.insertBefore(card, next);
+        for (const x of xs) from.insertBefore(x, next);
         if (g1 < Math.abs(g0) - 60 && (!best || g1 < best.g1)) best = { card, g1 };
       }
       if (!best) return;
-      to.append(best.card);
+      to.append(...group(best.card));
     }
   }
   /**
@@ -327,7 +329,7 @@ export async function game(view, id, stale) {
     const baselines = g.sessions.filter((x) => x.kind === 'baseline' && x.source !== 'inferred');
     // a game added by hand with no hours from before it was added (an N64 game played in 1998)
     const handNoPast = g.entries.find((e) => e.account_id == null && e.platform === 'manual' && !e.history);
-    const sessCard = `<div class="card"><div class="card-h"><h2>Recent sessions</h2>${nSessions > recent.length ? `<a href="/sessions?game_id=${g.id}" data-link>All ${nSessions.toLocaleString()} sessions${arrow()}</a>` : ''}</div>
+    const sessCard = `<div class="card" data-either><div class="card-h"><h2>Recent sessions</h2>${nSessions > recent.length ? `<a href="/sessions?game_id=${g.id}" data-link>All ${nSessions.toLocaleString()} sessions${arrow()}</a>` : ''}</div>
           <div class="list dated" id="g-sessions">${!recent.length && s.total_minutes > 0 && !baselines.length ? `<p class="muted" id="g-no-sessions">None tracked: all ${fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })} of it ${isAssumed(g.entries.find((e) => !e.excluded) || {}) ? 'is assumed from its achievements' : 'was played before Vestigo was watching'}. A session appears here the next time a sync sees new playtime, or when you log one.</p>` : recent.length ? groupByDay(recent).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { showGame: false, platLabel: g.entries.length > 1, dated: true })}`).join('') : `<p class="muted">No sessions yet — they appear after a sync spots new playtime, or log one yourself.${handNoPast ? ` <button class="link linkbtn" data-hist-past="${handNoPast.id}">Played it before? Add those hours</button>` : ''}</p>`}
           ${baselines.map((x) => `<div class="item"><span class="dot" style="background:var(--line);width:10px;height:10px"></span><div class="grow"><div class="sub"><b style="color:var(--text)">${esc(plat(x.platform).label)}</b> ${esc(x.note || 'History')} · ${fmtDate(x.window_end)}</div></div><div class="amt muted">${fmtMin(x.minutes)}</div><button class="btn ghost sm icon" data-edit-session="${x.id}" aria-label="Edit history">${icon('edit')}</button></div>`).join('')}
           </div>
@@ -339,23 +341,12 @@ export async function game(view, id, stale) {
           ${story.chapters.length > 3 ? `<button class="btn sm ghost" id="g-story-more" aria-expanded="false">The rest of the story${icon('arrowR', 'ic-inline')}</button>` : ''}</div>` : '';
     const notesCard = `<div class="card" data-either><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
           <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="What you thought of it, where you left off…">${esc(g.notes || '')}</textarea></div>`;
-    // expected heights (px at 1400 wide), enough to choose a column
-    const shown = hasAch ? Math.min(ACH_SHOWN, ach.summary.unlocked) : 0;
-    let L = (storyCard ? 90 + story.chapters.length * 62 : 0) + (heatCard ? 260 : 0) + (curveCard ? 360 : 0) + 90 + Math.max(1, recent.length) * 66 + new Set(recent.map((x) => dayKey(x.ended_at || x.window_end || x.created_at))).size * 40 + baselines.length * 50;
-    let R = (hasAch ? 230 + shown * 64 + (shown ? 40 : 0) + (ach.items.some((x) => !x.unlocked) ? 50 : 0) : 0) + 190;
-    const srcH = 130 + g.entries.length * 92 + g.entries.filter((e) => e.history).length * 50;
     const about = aboutCard(g) || igdbSetupCard(g, ig);
-    if (about) R += about.includes('igdb-setup') ? 50 : 240;
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
-    if (seriesCard) R += 150;
-    // the story leads; Activity follows the curve in the wide column (a year of days reads best at that width)
-    const left = [storyCard, curveCard, heatCard]; const right = [datesCard(g), seriesCard, about, hasAch ? achBlock(ach) : ''];
-    if (g.dates) R += 210;
-    for (const [card, h] of [[platCard, srcH]]) {
-      if (!card) continue;
-      if (L <= R) { left.push(card); L += h; } else { right.push(card); R += h; }
-    }
+    // your plays lead (where to fix or add one), then the story; Activity follows the curve in the wide column (a year of days reads best at that width)
+    const left = [platCard, storyCard, curveCard, heatCard];
+    const right = [datesCard(g), seriesCard, about, hasAch ? achBlock(ach) : ''];
     left.push(sessCard);
     right.push(notesCard);
     return `<div class="stack">${left.join('')}</div><div class="stack">${right.join('')}</div>`;
@@ -474,9 +465,15 @@ export async function game(view, id, stale) {
     const st = $('#g-notes-st'); if (st) st.textContent = ok ? 'Saved' : 'Not saved';
   }, 600); });
   $('#g-log').addEventListener('click', () => addPlaySheet(g));
-  // the original of a remake, played back then: a game of its own, added with its year
-  $('#g-release')?.addEventListener('click', (e) => {
-    if (e.target.closest('[data-add-original]')) originalSheet(g);
+  // "Add a play": a time you played it that Vestigo didn't see, one question at a time; the
+  // original of a remake, played back then, is a play on this same page (pages/addplay.js)
+  const addPlay = (opts = {}) => addPlaySteps(g, { onType: () => addPlaySheet(g), onSame: (eid) => whenDialog(eid, { entry: g.entries.find((x) => x.id === eid), game: g, onDone: rerender }), ...opts }).catch(fail);
+  $('#g-release')?.addEventListener('click', (e) => { if (e.target.closest('[data-add-original]')) addPlay({ release: 'original' }); });
+  $('#g-plays')?.addEventListener('click', (e) => {
+    if (e.target.closest('#g-add-play')) return addPlay();
+    if (e.target.closest('details, a')) return;
+    const r = e.target.closest('[data-play]');
+    if (r) openFix(g, r.dataset.play, { editGame, deleteGame });
   });
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
   const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
@@ -523,10 +520,6 @@ export async function game(view, id, stale) {
     },
   });
   const deleteGame = () => openFix(g, 'remove', { pick: 'delete' });
-  const wrong = () => wrongSheet(g, { editGame, deleteGame });
-  $('#g-wrong').addEventListener('click', wrong);
-  // "Fix one game" (Fix my library) opens this page with what's wrong already asked
-  if (new URLSearchParams(location.search).get('fix') === '1') { history.replaceState(history.state, '', location.pathname); wrong(); }
   // running total or month by month
   $('#g-curve-mode')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cm]');
@@ -581,7 +574,7 @@ const TYPICAL = { complete: 'to complete it', extra: 'with extras', main: 'for t
 /** Under the title: which release this game is (a remake of what, what a collection holds, the original of what came later), in plain words. */
 const MADE = { remake: 'remade', remaster: 'remastered', rerelease: 're-released' };
 const KIND_WORD = { remake: 'remake', remaster: 'remaster', rerelease: 're-release', collection: 'collection', spinoff: 'spin-off' };
-function releaseLine(fr) {
+function releaseLine(fr, { hasOriginalPlay = false } = {}) {
   if (!fr) return '';
   const yr = (x) => (x.year && !String(x.title).endsWith(`(${x.year})`) ? ` (${x.year})` : '');
   const link = (x) => (x.game_id ? `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>${yr(x)}` : `${esc(x.title)}${yr(x)}`);
@@ -591,8 +584,9 @@ function releaseLine(fr) {
   if (fr.version_of?.length) {
     const o = fr.version_of[0];
     // the original, when it is not yours: say so, and offer to add it if you played it back then
-    const add = fr.version_of.length === 1 && !o.game_id && !o.via
-      ? `<button type="button" class="btn sm rel-add" data-add-original>${icon('plus')}${o.year ? `Played the ${o.year} original?` : 'Played the original?'}</button>` : '';
+    // (once you added a play of it, the play shows under Your plays: nothing to ask)
+    const add = fr.version_of.length === 1 && !o.game_id && !o.via && !hasOriginalPlay
+      ? `<button type="button" class="link rel-add" data-add-original>${icon('plus', 'ic-inline')}${o.year && o.year < (fr.year || 9999) ? `Played the ${o.year} release? Add that play` : 'Played the original too? Add that play'}</button>` : '';
     const what = `${when}${KIND_WORD[fr.kind] || 'version'}${fr.partial ? ' of part of' : ' of'} ${list(fr.version_of.map(link))}`;
     return `${what[0].toUpperCase()}${what.slice(1)}${fr.partial ? ': a game of its own, not counted as playing the original' : ''}.${add}`;
   }
@@ -662,22 +656,36 @@ function sourceRow(e, g) {
   const facts = [e.last_played_at ? `Played ${ago(e.last_played_at)}` : '', e.meta?.devices?.deck ? `Deck ${fmtMin(e.meta.devices.deck)}` : '', e.play_count ? `${e.play_count} launch${e.play_count === 1 ? '' : 'es'}` : '',
     e.achievements?.total ? `${e.achievements.unlocked} of ${e.achievements.total} unlocked` : '',
     e.missing_since ? `<span style="color:var(--warn)">no longer in library since ${fmtDate(e.missing_since)}</span>` : ''].filter(Boolean).join(' · ');
-  const what = hoursLine(e, g);
-  const dated = datedLine(e);
-  return `<div class="item src" style="${e.excluded ? 'opacity:.55' : ''}" data-src="${e.id}">
+  // a play you added says so, with its years: the tracking words (before tracking, spread evenly) are for copies
+  const added = e.kind === 'playthrough';
+  const yrs = (() => { const m = h?.manual; const a = m?.start ? new Date(m.start).getFullYear() : null; const b = m?.end ? new Date(m.end).getFullYear() : a; return a ? (b && b !== a ? `${a} – ${b}` : String(a)) : ''; })();
+  const what = added ? `You added this play${yrs ? ` · ${yrs}` : ''}` : hoursLine(e, g);
+  const dated = added ? '' : datedLine(e);
+  const key = `${isAssumed(e) ? 'assumed' : 'copy'}:${e.id}`;
+  // (the platform line, unless it only repeats the row's name)
+  const named = e.title !== g.title ? e.title : plat(e.platform).label;
+  const nm = entryName(e); const says = (x) => x && nm.includes(x);
+  const on = e.meta?.played_on && !byHandEntry(e) && e.meta.played_on !== named && !says(e.meta.played_on) ? esc(e.meta.played_on) : '';
+  const extra = [on, e.meta?.release?.year ? `the ${e.meta.release.year} release` : '', e.excluded ? '<b>not counted</b>' : ''].filter(Boolean);
+  const subLine = [says(named) ? '' : esc(named), ...extra].filter(Boolean).join(' · ');
+  return `<div class="item src play-row" style="${e.excluded ? 'opacity:.55' : ''}" data-src="${e.id}" data-play="${key}">
       ${isAssumed(e) ? '<span class="src-ic basis-assumed" aria-hidden="true"></span>' : e.icon_url ? `<img ${imgSrc(e.icon_url, 128)} width="32" height="32" style="border-radius:8px" alt="" loading="lazy" data-fail="hide">` : platIcon(e.platform, 32)}
-      <div class="grow"><div class="ttl ellipsis">${esc(entryName(e))}</div>
-        <div class="sub">${platDot(e.platform)}${esc(e.title !== g.title ? e.title : plat(e.platform).label)}${e.meta?.played_on && !byHandEntry(e) ? ` · ${esc(e.meta.played_on)}` : ''}${e.excluded ? ' · <b>not counted</b>' : ''}</div>
+      <div class="grow"><button type="button" class="ttl ellipsis play-open" data-play="${key}" aria-label="${esc(entryName(e))}: fix this play">${esc(entryName(e))}</button>
+        ${subLine ? `<div class="sub">${platDot(e.platform)}${subLine}</div>` : ''}
         ${what ? `<div class="sub src-line src-what">${what}</div>` : ''}
         ${dated ? `<div class="sub src-line">${dated}</div>` : ''}
-        ${h && !isAssumed(e) && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map(esc).join(' · ')}</div>` : ''}
-        ${facts ? `<div class="sub">${facts}</div>` : ''}
-        ${chips.length ? `<details class="src-ev"><summary class="tiny muted">What the dates go by</summary><div class="evidence">${chips.map(([k, v]) => `<span class="badge">${k}: ${esc(v)}</span>`).join('')}</div></details>` : ''}</div>
+        ${h && !isAssumed(e) && !added && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map(esc).join(' · ')}</div>` : ''}
+        ${facts && !added ? `<div class="sub">${facts}</div>` : ''}
+        ${chips.length && !added ? `<details class="src-ev"><summary class="tiny muted">What the dates go by</summary><div class="evidence">${chips.map(([k, v]) => `<span class="badge">${k}: ${esc(v)}</span>`).join('')}</div></details>` : ''}</div>
       <div class="amt">${fmtMin(e.playtime_min)}</div>
     </div>`;
 }
 
-/** "Where your time comes from": the copies, under the release each is when the game holds two. */
+/**
+ * "Your plays": every copy and every play you added, one row each (where, how it was counted, how
+ * long), under the release each is when the game holds two. A row opens its fix; "Add a play" adds
+ * one, one question at a time (pages/addplay.js).
+ */
 function sourcesCard(g) {
   const parts = g.franchise?.parts?.length > 1 ? g.franchise.parts : null;
   const warn = g.entries.some((e) => e.history?.conflicts?.length && !e.history.acknowledged && e.history.mode !== 'undated');
@@ -691,11 +699,11 @@ function sourcesCard(g) {
   } else rows = g.entries.map((e) => sourceRow(e, g)).join('');
   const kinds = [g.entries.some((e) => e.history && !isAssumed(e)) && '<span title="Hours the platform reported from before Vestigo was watching: the hours are real, their dates are estimated"><i class="dot hatch-dot"></i>From before tracking: real hours, estimated dates</span>',
     g.entries.some(isAssumed) && '<span title="The platform reports no playtime for this game: the hours are a guess from its achievements, the dates come from the unlocks"><i class="dot basis-assumed"></i>Assumed: guessed hours</span>'].filter(Boolean);
-  return `<div class="card" id="g-sources"><div class="card-h"><h2>Where your time comes from</h2><a class="btn sm ${warn ? '' : 'ghost'}" href="#g-fix" id="g-fix-jump">${warn ? `${icon('info')}Dates to check` : `Fix${icon('arrowR', 'ic-inline')}`}</a></div>
+  return `<div class="card" id="g-plays"><div class="card-h"><h2>Your plays</h2><span class="row" style="gap:6px">${warn ? `<a class="btn sm" href="#g-fix" id="g-fix-jump">${icon('info')}Dates to check</a>` : ''}<button type="button" class="btn sm" id="g-add-play" title="On another console, or years ago? Add that play.">${icon('plus')}Add a play</button></span></div>
       <div class="list">${rows}</div>
       ${kinds.length ? `<div class="legend" style="margin-top:10px">${g.summary?.tracked_minutes ? '<span><i class="dot" style="background:var(--accent-mark)"></i>Tracked: measured</span>' : ''}${kinds.join('')}</div>` : ''}
       ${parts ? `<p class="small muted" style="margin:8px 0 0">Totals are summed; the series counts each release played, with its own time.</p>`
-        : g.entries.filter((e) => !isAssumed(e)).length > 1 ? '<p class="small muted" style="margin:8px 0 0">Owned on several platforms: totals are summed.</p>' : ''}
+        : g.entries.filter((e) => !isAssumed(e)).length > 1 ? `<p class="small muted" style="margin:8px 0 0">${g.entries.filter((e) => e.account_id != null).length > 1 ? 'Owned on several platforms: totals are summed.' : 'Every play counts: totals are summed.'}</p>` : ''}
     </div>`;
 }
 
@@ -802,7 +810,6 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     }
     const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${en.achievements.total} achievements` : ''].filter(Boolean).join(' · ');
     const m = fixSheet({
-      pick,
       title: assumed ? `Are the ${hrs(en.playtime_min)} assumed for ${esc(plat(en.platform).label)} right?` : `What is this copy?`,
       lead: assumed ? `${esc(plat(en.platform).label)} reports no playtime for it, so its hours are a guess from its achievements.`
         : `${platDot(en.platform)}<b>${esc(entryName(en))}</b>${en.title !== g.title ? ` · ${esc(en.title)}` : ''} · <b>${fmtMin(en.playtime_min)}</b>${facts ? ` · ${facts}` : ''}`,
@@ -877,103 +884,6 @@ function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     });
   }
   return deleteGame?.();
-}
-
-// ---------------------------------------------------------------------
-// "Something wrong?": every fix, said the way you'd say what is wrong ("The hours are wrong", "I
-// played the original"), not by how Vestigo keeps it. Each row opens the same fix sheet "Fix this
-// game" does; where a problem could be about any of several copies, a short list asks which first.
-// ---------------------------------------------------------------------
-/** A short list of rows, each opening the next step: { ic, t, d, run, warn? }. */
-function pickSheet({ title, lead = '', rows, foot = '' }) {
-  return modal({
-    title,
-    cls: 'fx-sheet wrong-sheet',
-    body: `${lead ? `<p class="fx-lead">${lead}</p>` : ''}<div class="fix-list wrong-list">${rows.map((r, i) => `<button type="button" class="fix-item${r.warn ? ' warn' : ''}" data-wrong="${i}">
-        <span class="fix-ic" aria-hidden="true">${r.ic}</span><span class="grow"><span class="t">${r.t}</span>${r.d ? `<span class="d">${r.d}</span>` : ''}</span>
-        ${r.warn ? '<span class="badge warn">Check</span>' : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></button>`).join('')}</div>${foot}`,
-    foot: '<span class="grow"></span><button class="btn" data-close>Cancel</button>',
-    onMount(el, close) {
-      el.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-wrong]');
-        if (!b) return;
-        close();
-        rows[Number(b.dataset.wrong)].run();
-      });
-    },
-  });
-}
-
-/** A copy, as a row of a "which one?" list. */
-const copyRow = (g, e, run) => ({ ic: isAssumed(e) ? '<span class="src-ic basis-assumed"></span>' : platIcon(e.platform, 28), t: esc(entryName(e)),
-  d: `${fmtMin(e.playtime_min)}${e.title !== g.title ? ` · ${esc(e.title)}` : ''} · ${e.excluded ? '<b class="fx-off">not counted</b>' : 'counted'}`, run });
-
-/** The console of a play you added yourself (a playthrough, play logged by hand). */
-function consoleSheet(g, e) {
-  const id = 'pon';
-  return fixSheet({
-    title: 'Which console was it?',
-    lead: `${esc(entryName(e))} · <b>${fmtMin(e.playtime_min)}</b>. Its hours and dates stay as they are.`,
-    choices: [{
-      id: 'on', label: '', cta: 'Save the console',
-      input: `<div class="field"><label for="${id}-on">Played on</label><input class="input" id="${id}-on" list="${id}-plats" value="${esc(e.meta?.played_on || '')}" placeholder="PlayStation 2, Game Boy, PC…" autocomplete="off"><datalist id="${id}-plats"></datalist></div>`,
-      ready: (el) => { const v = el.querySelector(`#${id}-on`).value.trim(); return !!v && v !== (e.meta?.played_on || ''); },
-      waiting: 'Type the console you played it on.',
-      mount(el, show) {
-        api('/playthroughs/platforms').then((r) => { const dl = el.querySelector(`#${id}-plats`); if (dl) dl.innerHTML = r.items.map((x) => `<option value="${esc(x.label)}">`).join(''); }).catch(() => {});
-        let t; el.querySelector(`#${id}-on`).addEventListener('input', () => { clearTimeout(t); t = setTimeout(show, 350); });
-      },
-      request: (dry, el) => fixCall(`/entries/${e.id}`, { method: 'PATCH', body: { played_on: el.querySelector(`#${id}-on`).value.trim() } })(dry),
-    }],
-  });
-}
-
-/** "Something wrong?" on a game page. */
-function wrongSheet(g, { editGame, deleteGame }) {
-  const fx = (what, o = {}) => () => openFix(g, what, { editGame, deleteGame, ...o });
-  const counted = g.entries.filter((e) => !e.excluded);
-  const copies = g.entries.filter((e) => !isAssumed(e));
-  const hist = g.entries.filter((e) => e.history && !isAssumed(e));
-  const typed = g.entries.filter((e) => e.account_id == null && !isAssumed(e) && (e.kind === 'playthrough' || byHandEntry(e)));
-  const fr = g.franchise;
-  const o = fr?.version_of?.length === 1 && !fr.version_of[0].game_id && !fr.version_of[0].via && !fr.partial ? fr.version_of[0] : null;
-  // one of several copies: asked which first; one copy: straight to its sheet
-  const which = (list, title, lead, rowFor, extra = []) => () => (list.length === 1 && !extra.length ? rowFor(list[0]).run()
-    : pickSheet({ title, lead, rows: [...list.map(rowFor), ...extra] }));
-  const add = { ic: icon('plus'), t: 'Add a time you played it', d: 'Hours Vestigo doesn’t know about: another console, a friend’s copy, years ago', run: fx('addpt') };
-  const rows = [];
-  // what Vestigo itself thinks is off comes first
-  if (g.same_play_questions?.length || g.entries.some((e) => e.same_play)) rows.push({ ic: icon('merge'), t: 'The same play may be counted twice', d: 'Both count until you say if it was one play or two', warn: true,
-    run: (() => { const e = g.entries.find((x) => x.same_play); const q = g.same_play_questions?.[0]; return e ? fx(`same:${e.id}`) : fx(`samept:${q.playthrough_id}:${q.entry_id}`); })() });
-  if (g.which_days?.length) rows.push({ ic: icon('clock'), t: 'Hours came in at once after days without a sync', d: 'Say which days you played', warn: true, run: fx('days:0') });
-  if (g.still_playing) rows.push({ ic: icon('clock'), t: 'Marked Playing, but not played in months', d: 'Say if you still are', warn: true, run: fx('still') });
-  if (o) {
-    rows.push({ ic: icon('history'), t: `I played the original${o.year ? ` (${o.year})` : ''} back then`, d: `${esc(o.title)}: add it as a game of its own, with when and where`, run: () => originalSheet(g) });
-  }
-  rows.push({ ic: icon('history'), t: o ? 'I played this version before Vestigo, or on another console' : 'I played it before Vestigo, or on another console', d: `Add a time you played it: years ago, at a friend’s, on a console ${copies.some((e) => e.account_id != null) ? 'your accounts don’t track' : 'Vestigo doesn’t know about'}`, run: fx('addpt') });
-  rows.push({ ic: icon('clock'), t: 'The hours are wrong', d: `${fmtMin(g.minutes || 0)} now${counted.length > 1 ? `, from ${counted.length} copies` : ''}: see where they come from`,
-    run: which(g.entries, 'Which hours are wrong?', 'Each copy counts its own hours. Pick the one that’s wrong: you can stop counting it (a copy counted twice) or move it to another game.', (e) => copyRow(g, e, fx(`${isAssumed(e) ? 'assumed' : 'copy'}:${e.id}`)), [add]) });
-  if (hist.length || g.dates) {
-    const dateRows = hist.map((e) => ({ ic: icon('history'), t: `${fmtMin(e.history.minutes, { short: e.history.minutes >= 600 })} · ${esc(entryName(e))}`, d: datedLine(e), run: fx(`hist:${e.id}`) }));
-    if (g.dates) dateRows.push({ ic: icon('trophy'), t: 'When you started, beat or 100% it', d: 'The days on your progress card', run: fx('dates') });
-    if (g.summary?.sessions) dateRows.push({ ic: icon('sessions'), t: 'A session’s day or time', d: 'Change or delete a session on Sessions', run: () => navigate(`/sessions?game_id=${g.id}`) });
-    rows.push({ ic: icon('history'), t: 'When I played it is wrong', d: 'The days, months or years the hours land in', run: () => (dateRows.length === 1 ? dateRows[0].run() : pickSheet({ title: 'Which dates are wrong?', rows: dateRows })) });
-  }
-  if (typed.length) {
-    rows.push({ ic: icon('play'), t: 'The console is wrong', d: 'A play you added named the wrong console',
-      run: which(typed, 'Which play?', 'Copies from Steam, Xbox or PlayStation are on that platform; a play you added names its console.', (e) => ({ ...copyRow(g, e), run: () => consoleSheet(g, e) })) });
-  }
-  rows.push({ ic: icon('check'), t: 'The status is wrong', d: `${esc(STATUSES[g.status]?.long || STATUSES[g.status]?.label || 'No status')} now: pick another`, run: () => { const sel = document.querySelector('#g-status-sel'); sel?.scrollIntoView({ block: 'center' }); sel?.focus(); try { sel?.showPicker?.(); } catch { /* (a select some browsers won't open from a script) */ } } });
-  rows.push({ ic: icon('merge'), t: 'It’s in my library twice', d: 'Two entries that are really one game: merge them', run: fx('merge') });
-  if (copies.length > 1) rows.push({ ic: icon('split'), t: 'Two different games got mixed together', d: 'Make a copy a game of its own, or move it to the game it belongs to', run: which(copies, 'Which copy is a different game?', '', (e) => copyRow(g, e, fx(`copy:${e.id}`, { pick: 'split' }))) });
-  rows.push({ ic: icon('edit'), t: 'Wrong name, cover or game details', d: 'Rename it, pick a cover, or match it to the right game on IGDB', run: () => (g.meta || g.igdb ? pickSheet({ title: 'What’s wrong with it?', rows: [{ ic: icon('edit'), t: 'Name and cover', d: esc(g.title), run: editGame }, { ic: icon('info'), t: 'Game details (release, consoles, length)', d: g.meta?.igdb_id ? `From IGDB${g.meta.name && g.meta.name !== g.title ? ` as “${esc(g.meta.name)}”` : ''}` : 'Not matched on IGDB', run: fx('igdb') }] }) : editGame()) });
-  rows.push({ ic: icon('trash'), t: 'It shouldn’t be in my library', d: 'Hide it (a tool, a demo) or delete it', run: fx('remove') });
-  return pickSheet({
-    title: 'What’s wrong?',
-    lead: 'Pick what looks wrong. You see what a fix changes before you make it, and you can undo it after.',
-    rows,
-    foot: `<p class="small muted" style="margin:12px 0 0">Every fix for this game is also listed at the bottom of its page. <a class="link" href="/fix" data-link data-close>Fix my whole library</a></p>`,
-  });
 }
 
 const ORD = (n) => { const t = n % 100; return `${n}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`; };

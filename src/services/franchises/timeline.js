@@ -12,6 +12,8 @@ const pub = (g) => g && ({ id: g.id, uid: g.uid || String(g.id), title: g.title,
   ...(g.part ? { part: g.part } : {}) });
 const ref = (it) => ({ key: it.key, title: it.title, year: it.year, kind: it.kind, state: it.state, game_id: it.game?.id ?? null });
 const firstYear = (g) => (g.first_day ? Number(g.first_day.slice(0, 4)) : g.last_day ? Number(g.last_day.slice(0, 4)) : null);
+// a release placed by when you first played it: its own plays (a play you added of its original is not this release)
+const ownYear = (g) => (g.own_first_day ? Number(g.own_first_day.slice(0, 4)) : firstYear(g));
 
 /** The era a year falls in, for what is not a curated entry: the last era begun by then. */
 function eraOfYear(eras, year) {
@@ -37,7 +39,7 @@ export function build(r, now) {
     }
     // versions found in the library (a later release under the entry's name, a "Remastered")
     for (const { g, e } of r.versions) {
-      const year = g.release_year ?? firstYear(g);
+      const year = g.release_year ?? ownYear(g);
       items.push({ key: `v${g.uid || g.id}`, year, title: g.title, kind: 'rerelease', curated: false, era: eraOfYear(eras, year), game: pub(g), others: [], addons: [], state: g.state, own: g.state,
         via: null, of: [], versions: [], partial: false, release_at: g.release_at, ofEntry: e.i });
     }
