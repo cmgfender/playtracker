@@ -151,8 +151,15 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   }
 
   // where it is now
-  if (last || g.last_day) {
-    const l = last && g.last_day ? (last > g.last_day ? last : g.last_day) : last || g.last_day;
+  // (the platform's own "last played" counts too, as on the rest of the game page: a launch the
+  // platform saw after the last session is still the last time you played it; one that is only that
+  // session's end, past midnight, is not a day later)
+  const opened = db.prepare('SELECT MAX(last_played_at) t FROM entries WHERE game_id = ? AND excluded = 0').get(id)?.t;
+  const sessionEnd = opened ? db.prepare(`SELECT MAX(COALESCE(s.ended_at, s.window_end, s.started_at)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play'`).get(id)?.t : null;
+  const openedDay = opened && opened <= now + DAY && (!sessionEnd || opened > sessionEnd + 3_600_000) ? dayKey(opened) : null;
+  if (last || g.last_day || openedDay) {
+    const l = [last, g.last_day, openedDay].filter(Boolean).sort().at(-1);
     const quiet = Math.round((new Date(`${today}T12:00`) - new Date(`${l}T12:00`)) / DAY);
     const state = g.state === 'finished' ? 'You finished it. ' : g.state === 'dropped' ? 'You set it down. ' : '';
     chapter('now', 'Where it is now', quiet <= 14 && g.state === 'finished' ? 'You finished it, and still go back: ' : state,
