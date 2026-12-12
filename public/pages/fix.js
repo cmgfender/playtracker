@@ -468,7 +468,11 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     const lastDay = sp.last_day || sp.unlock_last_day || null;
     // the consoles your accounts track it on: a day of play on one of them is a session; on another, a play of its own
     const copies = [...new Set((g.entries || []).filter((e) => e.account_id != null && !e.excluded).map((e) => e.platform))];
-    return { release: g.meta?.release_date || null, releasedOn: g.meta?.released_on || [], copyOn: hint?.on || null, copies, anchors: { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null } };
+    // a remake's or remaster's original, years before: "at release on PS3" is its release
+    const vo = g.franchise?.version_of?.length === 1 ? g.franchise.version_of[0] : null;
+    const original = vo?.year && g.franchise.year && vo.year < g.franchise.year ? { year: vo.year, title: vo.title } : null;
+    // (a version with no release date known: its year, so the original's console is still told apart)
+    return { original, release: g.meta?.release_date || (original ? Date.UTC(g.franchise.year, 0, 1) : null), releasedOn: g.meta?.released_on || [], copyOn: hint?.on || null, copies, anchors: { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null } };
   };
   let gc = gameCtx(g, hint);
   const ctx = () => ({ ...state.ctx, ...gc, ...(opts.ctx || {}), today: todayKey(), answers: state.answers });

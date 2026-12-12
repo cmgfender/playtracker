@@ -81,14 +81,15 @@ const LIFE = [
 ];
 
 // consoles: launch years (a console that did not exist yet is never guessed) and IGDB's names
-const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
+export const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
 // the last year a console had new games (a game can't have come out on it after): a remaster's
 // IGDB release (Banjo-Kazooie on Xbox 360, 2008) is not when it came out on the N64
 const END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017 };
+export { END as CONSOLE_END };
 /** The family a console's play is tracked in (an account syncs its family: Xbox, PlayStation, Switch, Steam). */
 const FAM = (k) => (/^(?:x360|xone|xsx|xbox|xbox_og)$/.test(k) ? 'xbox' : /^(?:ps[1-5]|psp|vita|psn)$/.test(k) ? 'psn' : /^(?:switch2?|nintendo)$/.test(k) ? 'nintendo' : /^(?:steam|pc)$/.test(k) ? 'steam' : k);
 /** Consoles that had games in a year, newest first (what you may have played it on then). */
-const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => LAUNCH[b] - LAUNCH[a]);
+export const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => LAUNCH[b] - LAUNCH[a]);
 const IGDB = { xbox: 'xbox_og', pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', familycomputer: 'nes', supernintendoentertainmentsystem: 'snes', supernesclassicedition: 'snes', segamegadrivegenesis: 'genesis', nintendogamecube: 'gamecube', segamastersystemmarkiii: 'sms', segasaturn: 'saturn', dreamcast: 'dreamcast', xboxseriesxs: 'xsx', playstationvita: 'vita', playstationportable: 'psp', nintendoswitch2: 'switch2', ios: 'mobile', android: 'mobile' };
 // names never taken for a console without "on" before them (they are common words, or too broad)
 const BARE_NO = new Set(['switch', 'phone', 'mobile', 'arcade', 'other', 'unknown', 'elsewhere', 'computer', 'emulator', 'nintendo', 'mac', 'ds', 'gc', 'ns', 'pc', 'steam', 'xbox', 'playstation', 'ios', 'atari', 'windows']);
@@ -96,7 +97,7 @@ const BARE_NO = new Set(['switch', 'phone', 'mobile', 'arcade', 'other', 'unknow
 const NOT_NAME = /^(?:in|for|at|on|during|from|and|with|back|the|then|about|around|over|until|til|till|when|while|as|after|before|since|every|each|summer|spring|fall|autumn|winter|christmas|xmas|thanksgiving|halloween|easter|jan\w*|feb\w*|mar\w*|apr\w*|may|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|\d{1,3}h?|\d{4}|version|console|edition|copy|I)$/i;
 const norm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, (x) => (x.includes('windows') ? 'microsoftwindows' : '')).replace(/[^a-z0-9]+/g, '');
 
-function consoleIndex(platforms) {
+export function consoleIndex(platforms) {
   const idx = new Map();
   // a console's own key first: "xbox" is any Xbox, not "Xbox (original)" (whose label, less the brackets, reads "xbox")
   for (const p of platforms || []) idx.set(norm(p.platform), { platform: p.platform, label: p.label });
@@ -111,7 +112,7 @@ const byKey = (idx, key) => { for (const v of idx.values()) if (v.platform === k
  * A console you typed, or an IGDB platform name (igdb: IGDB's own names win, so its "Xbox" is the
  * original Xbox; a typed "Xbox" is any Xbox), as { platform, label }, or null.
  */
-function consoleOf(idx, name, igdb = false) {
+export function consoleOf(idx, name, igdb = false) {
   const n = norm(name);
   if (!n) return null;
   const fromIgdb = () => (IGDB[n] ? byKey(idx, IGDB[n]) || { platform: IGDB[n], label: name } : null);
@@ -438,8 +439,12 @@ function windowsOf(p, ctx, why, asks, warn, onSaid = null, idx = null) {
   // another version of the game, so its own release is not known. Play on it starts no earlier than
   // the console; "at release" asks the year it came out there, unless you said one.
   const k = onSaid?.platform;
-  let floor = null; let portAnswer = false;
-  if (rel && k && LAUNCH[k] && (yearOf(rel) < LAUNCH[k] || (END[k] && yearOf(rel) > END[k]))) {
+  let floor = null; let portAnswer = false; let orig = null;
+  // a remake's or remaster's original came out on that console (MGS4: the 2026 Master Collection, PS3 in 2008): its release
+  const oy = ctx.original?.year;
+  if (rel && k && LAUNCH[k] && oy && oy < yearOf(rel) && (yearOf(rel) < LAUNCH[k] || (END[k] && yearOf(rel) > END[k])) && LAUNCH[k] <= oy + 1 && (!END[k] || END[k] >= oy)) {
+    orig = oy; rel = ymd(oy, 1, 1);
+  } else if (rel && k && LAUNCH[k] && (yearOf(rel) < LAUNCH[k] || (END[k] && yearOf(rel) > END[k]))) {
     rel = null;
     floor = { day: ymd(LAUNCH[k], 1, 1), words: `${onSaid.label} came out in ${LAUNCH[k]}` };
     const said = [...p.ranges, ...p.eras].find((r) => r.by === 'said' || r.by === 'answer');
@@ -456,6 +461,9 @@ function windowsOf(p, ctx, why, asks, warn, onSaid = null, idx = null) {
   if (p.release) {
     if (!rel) {
       if (!floor) asks.push({ kind: 'release' });
+    } else if (orig && p.release.kind !== 'after') {
+      // (only its year is known: the whole year)
+      ranges.push({ from: ymd(orig, 1, 1), to: ymd(orig, 12, 31), by: 'release' }); why.push(`The ${orig} release, on ${onSaid.label}: ${orig}`);
     } else {
       const k = p.release.kind;
       const [y, mo] = parts(rel);

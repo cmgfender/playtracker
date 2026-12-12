@@ -6,6 +6,7 @@ import { correctionAsync } from '../../services/changes.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../../services/suggest.js';
 import { HttpError, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
+import { playOptions, playLookupTitles } from '../../services/playoptions.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -32,6 +33,20 @@ export function register(r, app, ctx) {
     if (!q) throw new HttpError(400, 'q is required');
     return igdbCall(() => igdb().lookup(q));
   }, { summary: 'Search IGDB by title (to pick a match by hand, or a game to add)', query: { q: 'title' }, returns: '[{ id, name, year, release_date (ms), platforms (short names), cover_url, thumb_url, main, url }]' });
+  // what "Add a play" offers: the releases a play can be of, their consoles, typical hours
+  r.get('/api/v1/games/:id/play-options', async (c) => {
+    const id = toInt(c.params.id);
+    if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
+    // (IGDB is asked only where it is set up; an answer it can't give leaves the consoles of the year)
+    let hits = null;
+    if (app.igdb?.configured?.()) {
+      const t = playLookupTitles(db, id);
+      const [original, self] = await Promise.all([t.original ? app.igdb.lookup(t.original).catch(() => null) : null, app.igdb.lookup(t.self).catch(() => null)]);
+      hits = { original, self };
+    }
+    return playOptions(db, id, { hits });
+  }, { summary: 'What "Add a play" offers for a game: the releases a play can be of (the original of a remake or remaster that came out years before, then this one), the consoles each was on (IGDB, else the consoles of its year), typical hours and whether to ask if you finished it',
+    returns: '{ game_id, original: { title, year } | null, releases: [{ release: "original" | "this", title, year, kind?, consoles: [{ platform, label }] }], typical: { main, extra, complete } (minutes) | null, has_release_date, ask_finished }' });
   r.put('/api/v1/games/:id/meta', (c) => {
     const id = toInt(c.params.id);
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');

@@ -6,6 +6,7 @@ import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library
 import { withSessionAchievements } from '../../services/achievements.js';
 import { stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
+import { playedOn } from '../../services/playedon.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
 import { MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
@@ -18,6 +19,27 @@ export function register(r, app, ctx) {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    // the console of a play you added yourself ("I played it on PS2, not PS3"): an account's copy is
+    // on the account's platform, and says so; a time you played it, or play logged by hand, names its own
+    if ('played_on' in c.body) {
+      if (e.account_id != null) throw new HttpError(400, 'This copy comes from an account: its platform is the account’s. Add a time you played it on another console instead');
+      const on = playedOn(c.body.played_on);
+      const meta = (() => { try { return JSON.parse(e.meta || '{}') || {}; } catch { return {}; } })();
+      const pt = meta.kind === 'playthrough';
+      if (!pt && e.platform !== 'manual') throw new HttpError(400, 'Only a play you added yourself can name its console');
+      const label = `Played on ${on.label}: ${gameTitle(e.game_id)}${meta.played_on && meta.played_on !== on.label ? ` (was ${meta.played_on})` : ''}`;
+      return fix(c, { kind: 'played_on', label, scope: { games: [e.game_id] } }, () => tx(db, () => {
+        // (a play's platform is its console; play logged by hand stays on the game's own copy, and names the console)
+        if (pt && on.platform !== e.platform) {
+          let ext = e.ext_id;
+          const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ? AND id != ?');
+          for (let i = 2; taken.get(on.platform, ext, id); i++) ext = `${e.ext_id}:${i}`;
+          db.prepare('UPDATE entries SET platform = ?, ext_id = ? WHERE id = ?').run(on.platform, ext, id);
+        }
+        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(on.label, id);
+        return getGame(e.game_id);
+      }));
+    }
     if (!('excluded' in c.body)) return getGame(e.game_id);
     const ex = flag(c.body.excluded);
     const label = `${ex ? 'Stopped counting' : 'Counted'} ${entryLabel(e)} of ${gameTitle(e.game_id)}${ex ? '' : ' again'}`;
@@ -25,7 +47,7 @@ export function register(r, app, ctx) {
       db.prepare('UPDATE entries SET excluded = ? WHERE id = ?').run(ex, id);
       return getGame(e.game_id);
     });
-  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates)', body: '{ excluded: boolean }', query: FIX_Q, returns: `the game.${FIX_RET}` });
+  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates), or name the console of a play you added yourself', body: '{ excluded: boolean } or { played_on: "PS2" } (a playthrough or play logged by hand only)', query: FIX_Q, returns: `the game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/split', (c) => {
     const id = toInt(c.params.id);

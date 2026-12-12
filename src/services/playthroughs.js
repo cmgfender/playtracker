@@ -97,7 +97,7 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   if (!p.start && !p.end) delete hist.manual;
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}) }), JSON.stringify(hist)).lastInsertRowid);
+    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}), ...(p.release ? { release: p.release } : {}) }), JSON.stringify(hist)).lastInsertRowid);
   // (a time you played it takes a game off the wish list: you had it. Its status, if you gave one, else none)
   if (p.status && statuses.includes(p.status) && p.status !== 'wishlist') db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist')").run(p.status, now, gameId);
   db.prepare("UPDATE games SET status = 'unset', updated_at = ? WHERE id = ? AND status = 'wishlist'").run(now, gameId);

@@ -9,7 +9,9 @@ import { historyContext, periodStart } from '../../services/histcontext.js';
 import { flushRollups } from '../../services/rollup.js';
 import { stillPlaying, answerStillPlaying, STILL_ANSWERS, STILL_PLAYING_DAYS } from '../../services/status.js';
 import { whichDays, answerWhichDays, lumpFor, AnswerError } from '../../services/gaps.js';
-import { readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, playedOnList, playthroughQuestions, answerPlaythrough } from '../../services/playthroughs.js';
+import { playedOn, readPlaythrough, checkPlaythrough, insertPlaythrough, isPlaythrough, playedOnList, playthroughQuestions, answerPlaythrough } from '../../services/playthroughs.js';
+import { originalOf, originalBefore } from '../../services/originals.js';
+import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
 import { sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
@@ -115,6 +117,39 @@ export function register(r, app, ctx) {
   }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
 
   // ---------- playthroughs: a time you played a game, typed ----------
+  // a play can be of the original of a version you have (MGS4 on PS3 in 2008, on the Master
+  // Collection's page): it says which release it was, it can't start before that release came out,
+  // and it is never the same play as an account's hours of the version
+  // A play of a version dated before the version came out, or on a console that was gone by then
+  // (typed "at release on PS3" on the 2026 Master Collection, an import, the iPhone), is a play of
+  // the original: the same rule wherever it comes from. release: "this" says it was this version.
+  const readRelease = (gid, b, now) => {
+    if (b.release === 'this') return readPlaythrough(db, gid, { ...b, release: undefined }, { now });
+    if (b.release == null) {
+      const ob = originalBefore(db, gid, { now });
+      if (ob) {
+        const vy = ob.version.year;
+        const k = playedOn(b.platform ?? b.played_on).platform;
+        const gone = CONSOLE_END[k] && CONSOLE_END[k] < vy;
+        const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
+        const y = b.year != null ? Number(b.year) : b.first_played_at != null ? new Date(b.first_played_at).getFullYear() : null;
+        if ((dated && y != null && y < vy) || (!dated && gone)) return readRelease(gid, { ...b, release: 'original' }, now);
+      }
+      return readPlaythrough(db, gid, b, { now });
+    }
+    if (b.release !== 'original') throw new HttpError(400, 'release must be "original" or "this"');
+    const o = originalOf(db, gid, { now });
+    if (!o) throw new HttpError(400, 'Vestigo doesn’t know this game as a remake, remaster or re-release of one original');
+    const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
+    // the original is in your library (Oblivion beside Oblivion Remastered): the play goes on its page
+    if (o.game_id && o.game_id !== gid) return { ...readPlaythrough(db, o.game_id, { ...b, release: undefined }, { now }), onGame: o.game_id };
+    if (b.at_release && !dated && !o.year) throw new HttpError(400, 'Vestigo doesn’t know the year the original came out: give the year you played it');
+    // (hours assumed from the version's achievements are the version's: they stay)
+    const p = readPlaythrough(db, gid, { ...b, ...(b.at_release && !dated ? { at_release: false, year: o.year } : {}), separate: true, keep_assumed: true }, { now });
+    const from = p.start ? new Date(p.start).getFullYear() : null;
+    if (from != null && o.year && from < o.year) throw new HttpError(400, `${o.title} came out in ${o.year}: you can’t have played it before then`);
+    return { ...p, release: { title: o.title, year: o.year } };
+  };
   r.get('/api/v1/playthroughs/platforms', () => ({ items: playedOnList() }),
     { summary: 'The platforms a playthrough can name (any other name is kept as you write it), with the other names each is known by', returns: '{ items: [{ platform, label, aliases: [normalised names: "n64", "nintendo64"] }] }' });
   r.post('/api/v1/games/:id/playthroughs', (c) => {
@@ -128,25 +163,31 @@ export function register(r, app, ctx) {
       if (b.plays.length > 40) throw new HttpError(400, 'At most 40 plays at a time');
       const ps = b.plays.map((x, i) => {
         try {
-          const p = readPlaythrough(db, gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, { now });
-          checkPlaythrough(db, gid, p);
+          const p = readRelease(gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, now);
+          checkPlaythrough(db, p.onGame ?? gid, p);
           return p;
         } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
       });
       const mins = ps.reduce((a, p) => a + p.minutes, 0);
       const label = ps.length === 1 ? `Added a playthrough of ${gameTitle(gid)} on ${ps[0].label}${mins ? ` (${fmtMins(mins)})` : ''}` : `Added ${ps.length} plays of ${gameTitle(gid)}${mins ? ` (${fmtMins(mins)})` : ''}`;
-      return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => {
-        const ids = ps.map((p, i) => insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
-        return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid };
+      return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, ...ps.map((p) => p.onGame ?? gid)])] } }, () => tx(db, () => {
+        const ids = ps.map((p, i) => insertPlaythrough(db, p.onGame ?? gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
+        return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid, ...(ps.some((p) => p.onGame) ? { game_ids: [...new Set(ps.map((p) => p.onGame ?? gid))] } : {}) };
       }));
     }
-    const p = readPlaythrough(db, gid, b, { now });
-    checkPlaythrough(db, gid, p);
-    const label = `Added a playthrough of ${gameTitle(gid)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
-    return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: gid })));
+    const p = readRelease(gid, b, now);
+    const tg = p.onGame ?? gid;
+    checkPlaythrough(db, tg, p);
+    const label = `Added a playthrough of ${gameTitle(tg)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
+    return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, tg])] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, tg, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: tg, ...(tg !== gid ? { added_to: { game_id: tg, title: gameTitle(tg) } } : {}) })));
   }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
-    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
+    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date; with release: "original", the original’s year), release? ("original": a play of the original this remake, remaster or re-release is of, e.g. MGS4 on PS3 in 2008 on the Master Collection’s page; never counted as the same play as an account’s hours), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
     returns: `{ playthrough_id, playthrough_ids? (plays), game_id }.${FIX_RET}` });
+  // ---------- the original of a remake, remaster or re-release: the release a play can be of ----------
+  r.get('/api/v1/games/:id/original', (c) => {
+    const o = originalOf(db, toInt(c.params.id));
+    return { original: o ? { title: o.title, year: o.year, game_id: o.game_id } : null };
+  }, { summary: 'The original of a remake, remaster or re-release (null for any other game)', returns: '{ original: { title, year, game_id (yours, or null) } | null }' });
   r.post('/api/v1/playthroughs/bulk', (c) => {
     const rows = Array.isArray(c.body?.rows) ? c.body.rows : null;
     if (!rows || !rows.length) throw new HttpError(400, 'Send { rows: [{ title, platform, year | first_played_at/last_played_at, minutes?, status? }] }');

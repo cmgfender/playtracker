@@ -5,8 +5,9 @@ import {
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
 import { arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
-import { whenDialog, conflictList, sureWord, addGameModal } from './when.js';
+import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
+import { addPlaySteps } from './addplay.js';
 import { fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 
@@ -197,7 +198,7 @@ export async function game(view, id, stale) {
   const assumedMin = Math.min(s.estimated_minutes || 0, g.entries.filter((e) => isAssumed(e) && !e.excluded).reduce((a, e) => a + e.playtime_min, 0));
   const parts = [[s.tracked_minutes, 'since tracking', 'background:var(--accent-mark)'], [(s.estimated_minutes || 0) - assumedMin, 'before tracking', null, 'hatch'], [assumedMin, 'assumed', null, 'basis-assumed'],
     [s.baseline_minutes, 'undated', 'background:var(--line-strong)']].filter(([m]) => m > 0);
-  const relLine = releaseLine(g.franchise);
+  const relLine = releaseLine(g.franchise, { hasOriginalPlay: g.entries.some((e) => e.meta?.release) });
   const series = (curve?.series || []).map((x) => ({ ...x, label: x.key.endsWith('-01') && curve.series.length > 12 ? x.key.slice(0, 4) : seriesLabel(x.key, 'month'), major: x.key.endsWith('-01') && curve.series.length > 36, name: seriesName(x.key, 'month') }));
   const years = [...new Set(series.filter((x) => x.minutes > 0).map((x) => Number(x.key.slice(0, 4))))].sort((a, b) => b - a).slice(0, 6);
   const hasAch = !!(ach?.summary && ach.total);
@@ -300,15 +301,18 @@ export async function game(view, id, stale) {
       if (Math.abs(g0) < 160) return;
       const [from, to] = g0 > 0 ? [R, L] : [L, R];
       let best = null;
-      for (const card of [...from.children].filter((c) => c.matches('#g-about, #g-sources, [data-either]'))) {
-        const next = card.nextSibling;
-        to.append(card);
+      // (a card moves with what was put right under it: Notes with "How you play it")
+      const group = (card) => { const xs = [card]; let n = card.nextElementSibling; while (n?.matches('#g-patterns, #g-forecast')) { xs.push(n); n = n.nextElementSibling; } return xs; };
+      // (the year heatmap needs the wide column: it never moves into the narrow one)
+      for (const card of [...from.children].filter((c) => c.matches('#g-about, [data-either]') && !(c.id === 'g-activity' && to.clientWidth < from.clientWidth))) {
+        const xs = group(card); const next = xs.at(-1).nextSibling;
+        to.append(...xs);
         const g1 = Math.abs(gap());
-        from.insertBefore(card, next);
+        for (const x of xs) from.insertBefore(x, next);
         if (g1 < Math.abs(g0) - 60 && (!best || g1 < best.g1)) best = { card, g1 };
       }
       if (!best) return;
-      to.append(best.card);
+      to.append(...group(best.card));
     }
   }
   /**
@@ -326,7 +330,7 @@ export async function game(view, id, stale) {
     const baselines = g.sessions.filter((x) => x.kind === 'baseline' && x.source !== 'inferred');
     // a game added by hand with no hours from before it was added (an N64 game played in 1998)
     const handNoPast = g.entries.find((e) => e.account_id == null && e.platform === 'manual' && !e.history);
-    const sessCard = `<div class="card"><div class="card-h"><h2>Recent sessions</h2>${nSessions > recent.length ? `<a href="/sessions?game_id=${g.id}" data-link>All ${nSessions.toLocaleString()} sessions${arrow()}</a>` : ''}</div>
+    const sessCard = `<div class="card" data-either><div class="card-h"><h2>Recent sessions</h2>${nSessions > recent.length ? `<a href="/sessions?game_id=${g.id}" data-link>All ${nSessions.toLocaleString()} sessions${arrow()}</a>` : ''}</div>
           <div class="list dated" id="g-sessions">${!recent.length && s.total_minutes > 0 && !baselines.length ? `<p class="muted" id="g-no-sessions">None tracked: all ${fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })} of it ${isAssumed(g.entries.find((e) => !e.excluded) || {}) ? 'is assumed from its achievements' : 'was played before Vestigo was watching'}. A session appears here the next time a sync sees new playtime, or when you log one.</p>` : recent.length ? groupByDay(recent).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { showGame: false, platLabel: g.entries.length > 1, dated: true })}`).join('') : `<p class="muted">No sessions yet — they appear after a sync spots new playtime, or log one yourself.${handNoPast ? ` <button class="link linkbtn" data-hist-past="${handNoPast.id}">Played it before? Add those hours</button>` : ''}</p>`}
           ${baselines.map((x) => `<div class="item"><span class="dot" style="background:var(--line);width:10px;height:10px"></span><div class="grow"><div class="sub"><b style="color:var(--text)">${esc(plat(x.platform).label)}</b> ${esc(x.note || 'History')} · ${fmtDate(x.window_end)}</div></div><div class="amt muted">${fmtMin(x.minutes)}</div><button class="btn ghost sm icon" data-edit-session="${x.id}" aria-label="Edit history">${icon('edit')}</button></div>`).join('')}
           </div>
@@ -338,23 +342,12 @@ export async function game(view, id, stale) {
           ${story.chapters.length > 3 ? `<button class="btn sm ghost" id="g-story-more" aria-expanded="false">The rest of the story${icon('arrowR', 'ic-inline')}</button>` : ''}</div>` : '';
     const notesCard = `<div class="card" data-either><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
           <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="What you thought of it, where you left off…">${esc(g.notes || '')}</textarea></div>`;
-    // expected heights (px at 1400 wide), enough to choose a column
-    const shown = hasAch ? Math.min(ACH_SHOWN, ach.summary.unlocked) : 0;
-    let L = (storyCard ? 90 + story.chapters.length * 62 : 0) + (heatCard ? 260 : 0) + (curveCard ? 360 : 0) + 90 + Math.max(1, recent.length) * 66 + new Set(recent.map((x) => dayKey(x.ended_at || x.window_end || x.created_at))).size * 40 + baselines.length * 50;
-    let R = (hasAch ? 230 + shown * 64 + (shown ? 40 : 0) + (ach.items.some((x) => !x.unlocked) ? 50 : 0) : 0) + 190;
-    const srcH = 130 + g.entries.length * 92 + g.entries.filter((e) => e.history).length * 50;
     const about = aboutCard(g) || igdbSetupCard(g, ig);
-    if (about) R += about.includes('igdb-setup') ? 50 : 240;
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
-    if (seriesCard) R += 150;
-    // the story leads; Activity follows the curve in the wide column (a year of days reads best at that width)
-    const left = [storyCard, curveCard, heatCard]; const right = [datesCard(g), seriesCard, about, hasAch ? achBlock(ach) : ''];
-    if (g.dates) R += 210;
-    for (const [card, h] of [[platCard, srcH]]) {
-      if (!card) continue;
-      if (L <= R) { left.push(card); L += h; } else { right.push(card); R += h; }
-    }
+    // your plays lead (where to fix or add one), then the story; Activity follows the curve in the wide column (a year of days reads best at that width)
+    const left = [platCard, storyCard, curveCard, heatCard];
+    const right = [datesCard(g), seriesCard, about, hasAch ? achBlock(ach) : ''];
     left.push(sessCard);
     right.push(notesCard);
     return `<div class="stack">${left.join('')}</div><div class="stack">${right.join('')}</div>`;
@@ -473,10 +466,15 @@ export async function game(view, id, stale) {
     const st = $('#g-notes-st'); if (st) st.textContent = ok ? 'Saved' : 'Not saved';
   }, 600); });
   $('#g-log').addEventListener('click', () => addPlaySheet(g));
-  // the original of a remake, played back then: a game of its own, added with its year
-  $('#g-release')?.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-add-original]');
-    if (b) addGameModal({ title: b.dataset.addOriginal, note: `Add the original as its own game, with the hours you played it and when. This page stays the ${b.dataset.version}.` }).catch(fail);
+  // "Add a play": a time you played it that Vestigo didn't see, one question at a time; the
+  // original of a remake, played back then, is a play on this same page (pages/addplay.js)
+  const addPlay = (opts = {}) => addPlaySteps(g, { onType: () => addPlaySheet(g), onSame: (eid) => whenDialog(eid, { entry: g.entries.find((x) => x.id === eid), game: g, onDone: rerender }), ...opts }).catch(fail);
+  $('#g-release')?.addEventListener('click', (e) => { if (e.target.closest('[data-add-original]')) addPlay({ release: 'original' }); });
+  $('#g-plays')?.addEventListener('click', (e) => {
+    if (e.target.closest('#g-add-play')) return addPlay();
+    if (e.target.closest('details, a')) return;
+    const r = e.target.closest('[data-play]');
+    if (r) openFix(g, r.dataset.play, { editGame, deleteGame });
   });
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
   const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
@@ -577,7 +575,7 @@ const TYPICAL = { complete: 'to complete it', extra: 'with extras', main: 'for t
 /** Under the title: which release this game is (a remake of what, what a collection holds, the original of what came later), in plain words. */
 const MADE = { remake: 'remade', remaster: 'remastered', rerelease: 're-released' };
 const KIND_WORD = { remake: 'remake', remaster: 'remaster', rerelease: 're-release', collection: 'collection', spinoff: 'spin-off' };
-function releaseLine(fr) {
+function releaseLine(fr, { hasOriginalPlay = false } = {}) {
   if (!fr) return '';
   const yr = (x) => (x.year && !String(x.title).endsWith(`(${x.year})`) ? ` (${x.year})` : '');
   const link = (x) => (x.game_id ? `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>${yr(x)}` : `${esc(x.title)}${yr(x)}`);
@@ -587,8 +585,9 @@ function releaseLine(fr) {
   if (fr.version_of?.length) {
     const o = fr.version_of[0];
     // the original, when it is not yours: say so, and offer to add it if you played it back then
-    const add = fr.version_of.length === 1 && !o.game_id && !o.via
-      ? `<button type="button" class="link rel-add" data-add-original="${esc(`${o.title}${yr(o)}`)}" data-version="${esc(`${when}${KIND_WORD[fr.kind] || 'version'}`)}">${icon('plus', 'ic-inline')}Played the original too? Add it</button>` : '';
+    // (once you added a play of it, the play shows under Your plays: nothing to ask)
+    const add = fr.version_of.length === 1 && !o.game_id && !o.via && !hasOriginalPlay
+      ? `<button type="button" class="link rel-add" data-add-original>${icon('plus', 'ic-inline')}${o.year && o.year < (fr.year || 9999) ? `Played the ${o.year} release? Add that play` : 'Played the original too? Add that play'}</button>` : '';
     const what = `${when}${KIND_WORD[fr.kind] || 'version'}${fr.partial ? ' of part of' : ' of'} ${list(fr.version_of.map(link))}`;
     return `${what[0].toUpperCase()}${what.slice(1)}${fr.partial ? ': a game of its own, not counted as playing the original' : ''}.${add}`;
   }
@@ -658,22 +657,36 @@ function sourceRow(e, g) {
   const facts = [e.last_played_at ? `Played ${ago(e.last_played_at)}` : '', e.meta?.devices?.deck ? `Deck ${fmtMin(e.meta.devices.deck)}` : '', e.play_count ? `${e.play_count} launch${e.play_count === 1 ? '' : 'es'}` : '',
     e.achievements?.total ? `${e.achievements.unlocked} of ${e.achievements.total} unlocked` : '',
     e.missing_since ? `<span style="color:var(--warn)">no longer in library since ${fmtDate(e.missing_since)}</span>` : ''].filter(Boolean).join(' · ');
-  const what = hoursLine(e, g);
-  const dated = datedLine(e);
-  return `<div class="item src" style="${e.excluded ? 'opacity:.55' : ''}" data-src="${e.id}">
+  // a play you added says so, with its years: the tracking words (before tracking, spread evenly) are for copies
+  const added = e.kind === 'playthrough';
+  const yrs = (() => { const m = h?.manual; const a = m?.start ? new Date(m.start).getFullYear() : null; const b = m?.end ? new Date(m.end).getFullYear() : a; return a ? (b && b !== a ? `${a} – ${b}` : String(a)) : ''; })();
+  const what = added ? `You added this play${yrs ? ` · ${yrs}` : ''}` : hoursLine(e, g);
+  const dated = added ? '' : datedLine(e);
+  const key = `${isAssumed(e) ? 'assumed' : 'copy'}:${e.id}`;
+  // (the platform line, unless it only repeats the row's name)
+  const named = e.title !== g.title ? e.title : plat(e.platform).label;
+  const nm = entryName(e); const says = (x) => x && nm.includes(x);
+  const on = e.meta?.played_on && !byHandEntry(e) && e.meta.played_on !== named && !says(e.meta.played_on) ? esc(e.meta.played_on) : '';
+  const extra = [on, e.meta?.release?.year ? `the ${e.meta.release.year} release` : '', e.excluded ? '<b>not counted</b>' : ''].filter(Boolean);
+  const subLine = [says(named) ? '' : esc(named), ...extra].filter(Boolean).join(' · ');
+  return `<div class="item src play-row" style="${e.excluded ? 'opacity:.55' : ''}" data-src="${e.id}" data-play="${key}">
       ${isAssumed(e) ? '<span class="src-ic basis-assumed" aria-hidden="true"></span>' : e.icon_url ? `<img ${imgSrc(e.icon_url, 128)} width="32" height="32" style="border-radius:8px" alt="" loading="lazy" data-fail="hide">` : platIcon(e.platform, 32)}
-      <div class="grow"><div class="ttl ellipsis">${esc(entryName(e))}</div>
-        <div class="sub">${platDot(e.platform)}${esc(e.title !== g.title ? e.title : plat(e.platform).label)}${e.meta?.played_on && !byHandEntry(e) ? ` · ${esc(e.meta.played_on)}` : ''}${e.excluded ? ' · <b>not counted</b>' : ''}</div>
+      <div class="grow"><button type="button" class="ttl ellipsis play-open" data-play="${key}" aria-label="${esc(entryName(e))}: fix this play">${esc(entryName(e))}</button>
+        ${subLine ? `<div class="sub">${platDot(e.platform)}${subLine}</div>` : ''}
         ${what ? `<div class="sub src-line src-what">${what}</div>` : ''}
         ${dated ? `<div class="sub src-line">${dated}</div>` : ''}
-        ${h && !isAssumed(e) && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map(esc).join(' · ')}</div>` : ''}
-        ${facts ? `<div class="sub">${facts}</div>` : ''}
-        ${chips.length ? `<details class="src-ev"><summary class="tiny muted">What the dates go by</summary><div class="evidence">${chips.map(([k, v]) => `<span class="badge">${k}: ${esc(v)}</span>`).join('')}</div></details>` : ''}</div>
+        ${h && !isAssumed(e) && !added && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map(esc).join(' · ')}</div>` : ''}
+        ${facts && !added ? `<div class="sub">${facts}</div>` : ''}
+        ${chips.length && !added ? `<details class="src-ev"><summary class="tiny muted">What the dates go by</summary><div class="evidence">${chips.map(([k, v]) => `<span class="badge">${k}: ${esc(v)}</span>`).join('')}</div></details>` : ''}</div>
       <div class="amt">${fmtMin(e.playtime_min)}</div>
     </div>`;
 }
 
-/** "Where your time comes from": the copies, under the release each is when the game holds two. */
+/**
+ * "Your plays": every copy and every play you added, one row each (where, how it was counted, how
+ * long), under the release each is when the game holds two. A row opens its fix; "Add a play" adds
+ * one, one question at a time (pages/addplay.js).
+ */
 function sourcesCard(g) {
   const parts = g.franchise?.parts?.length > 1 ? g.franchise.parts : null;
   const warn = g.entries.some((e) => e.history?.conflicts?.length && !e.history.acknowledged && e.history.mode !== 'undated');
@@ -687,11 +700,11 @@ function sourcesCard(g) {
   } else rows = g.entries.map((e) => sourceRow(e, g)).join('');
   const kinds = [g.entries.some((e) => e.history && !isAssumed(e)) && '<span title="Hours the platform reported from before Vestigo was watching: the hours are real, their dates are estimated"><i class="dot hatch-dot"></i>From before tracking: real hours, estimated dates</span>',
     g.entries.some(isAssumed) && '<span title="The platform reports no playtime for this game: the hours are a guess from its achievements, the dates come from the unlocks"><i class="dot basis-assumed"></i>Assumed: guessed hours</span>'].filter(Boolean);
-  return `<div class="card" id="g-sources"><div class="card-h"><h2>Where your time comes from</h2><a class="btn sm ${warn ? '' : 'ghost'}" href="#g-fix" id="g-fix-jump">${warn ? `${icon('info')}Dates to check` : `Fix${icon('arrowR', 'ic-inline')}`}</a></div>
+  return `<div class="card" id="g-plays"><div class="card-h"><h2>Your plays</h2><span class="row" style="gap:6px">${warn ? `<a class="btn sm" href="#g-fix" id="g-fix-jump">${icon('info')}Dates to check</a>` : ''}<button type="button" class="btn sm" id="g-add-play" title="On another console, or years ago? Add that play.">${icon('plus')}Add a play</button></span></div>
       <div class="list">${rows}</div>
       ${kinds.length ? `<div class="legend" style="margin-top:10px">${g.summary?.tracked_minutes ? '<span><i class="dot" style="background:var(--accent-mark)"></i>Tracked: measured</span>' : ''}${kinds.join('')}</div>` : ''}
       ${parts ? `<p class="small muted" style="margin:8px 0 0">Totals are summed; the series counts each release played, with its own time.</p>`
-        : g.entries.filter((e) => !isAssumed(e)).length > 1 ? '<p class="small muted" style="margin:8px 0 0">Owned on several platforms: totals are summed.</p>' : ''}
+        : g.entries.filter((e) => !isAssumed(e)).length > 1 ? `<p class="small muted" style="margin:8px 0 0">${g.entries.filter((e) => e.account_id != null).length > 1 ? 'Owned on several platforms: totals are summed.' : 'Every play counts: totals are summed.'}</p>` : ''}
     </div>`;
 }
 
