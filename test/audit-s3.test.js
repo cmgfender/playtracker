@@ -14,10 +14,13 @@ test('ENGINE-5: after the clock steps back an hour, the spacer does not sleep th
     const t0 = real();
     await gap();
     assert.ok(real() - t0 < 500, `waited ${real() - t0} ms`);
-    // spacing still holds
-    const t1 = real(); await gap(); await gap();
-    // (two 50 ms gaps; a timer may fire a little early under load)
-    assert.ok(real() - t1 >= 80, 'calls stay spaced');
+    // spacing still holds: from idle (the gap owed by the call above has passed: timing from it
+    // counted however long the runner took to get here, and a slow CI runner measured under 80 ms),
+    // three calls are two 50 ms gaps apart
+    await new Promise((r) => setTimeout(r, 60));
+    const t1 = real(); await gap(); await gap(); await gap();
+    // (a timer may fire a little early under load)
+    assert.ok(real() - t1 >= 80, `calls stay spaced: ${real() - t1} ms for two gaps`);
   } finally { Date.now = real; }
 });
 

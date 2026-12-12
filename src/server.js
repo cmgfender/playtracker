@@ -34,7 +34,7 @@ import net from 'node:net';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // What a read-only API token may call: GET requests for stats, the library and what is being played.
 // Not settings, accounts, tokens, logs, exports or backups.
-const READ_ONLY_PATHS = /^\/api\/v1\/(health|auth\/status|summary|showcase|widget|now-playing|tags|stats(\/[\w:-]+)*|games(\/\d+(\/(achievements|stats|forecast))?)?|entries\/\d+\/snapshots|sessions(\/\d+)?|franchises(\/[^/]+)?|legends(\/[\w-]+\/[^/]+)?)\/?$/;
+const READ_ONLY_PATHS = /^\/api\/v1\/(health|auth\/status|summary|showcase|widget|glance|now-playing|tags|stats(\/[\w:-]+)*|games(\/\d+(\/(achievements|stats|forecast))?)?|entries\/\d+\/snapshots|sessions(\/\d+)?|franchises(\/[^/]+)?|legends(\/[\w-]+\/[^/]+)?)\/?$/;
 export const readOnlyAllowed = (method, pathname) => (method === 'GET' || method === 'HEAD') && READ_ONLY_PATHS.test(pathname);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));

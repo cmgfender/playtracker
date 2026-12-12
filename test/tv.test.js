@@ -41,7 +41,7 @@ test('a read token reads stats and nothing else', async () => {
   assert.equal(t.status, 200);
   assert.equal(t.data.scope, 'read');
   const tok = t.data.token;
-  for (const p of ['/summary', '/showcase', '/widget', '/now-playing', '/stats?range=week', '/stats/lifetime', '/stats/heatmap', '/stats/year/2026', '/games', '/sessions', '/legends', '/auth/status']) {
+  for (const p of ['/summary', '/showcase', '/widget', '/glance', '/now-playing', '/stats?range=week', '/stats/lifetime', '/stats/heatmap', '/stats/year/2026', '/games', '/sessions', '/legends', '/auth/status']) {
     assert.equal((await call(p, { token: tok })).status, 200, p);
   }
   for (const p of ['/settings', '/tokens', '/accounts', '/logs', '/system', '/export', '/backups', '/platforms']) {

@@ -1,0 +1,97 @@
+// The iPhone widgets' one answer (GET /glance): figures that agree with the pages they come from,
+// widget-sized covers, and nothing a read-only token may not see.
+//
+// Sessions are logged through the API at local wall-clock times, so the file passes in any timezone.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
+import { widgetCover, bestWeek } from '../src/services/glance.js';
+
+// Wednesday 2026-03-18 15:00 local
+const NOW = local(2026, 3, 18, 15);
+
+describe('the glance', () => {
+  let h; let g;
+  before(async () => {
+    guardNetwork();
+    clock.install(NOW);
+    h = await startApp();
+    g = { a: await addGame(h, 'Astra'), b: await addGame(h, 'Borealis'), c: await addGame(h, 'Cinder') };
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('an empty library: zeros and nulls, never an error', async () => {
+    const x = await h.get('/glance');
+    assert.equal(x.week.minutes, 0);
+    assert.equal(x.week.text, null);
+    assert.equal(x.playing, null);
+    assert.equal(x.streak.current, 0);
+    assert.deepEqual(x.lookback.years, []);
+    assert.equal(x.lookback.last_year, null);
+    assert.deepEqual(x.games, []);
+    assert.equal(x.year.year, 2026);
+  });
+
+  test('a week of play: the same figures as the brief, the game in hand, streak and the year', async () => {
+    // last year, this week and this month: Cinder
+    await logSession(h, g.c, local(2025, 3, 16, 20), 240);
+    await logSession(h, g.a, local(2026, 3, 16, 20), 150);
+    await logSession(h, g.b, local(2026, 3, 17, 20), 30);
+    await logSession(h, g.a, local(2026, 3, 18, 10), 60);
+    const x = await h.get('/glance');
+    const b = await h.get('/summary/brief');
+    assert.equal(x.week.minutes, b.minutes);
+    assert.equal(x.week.minutes, 240);
+    assert.equal(x.week.text, b.text);
+    assert.equal(x.week.days.length, 7);
+    assert.deepEqual(x.week.games.map((r) => r.title), ['Astra', 'Borealis']);
+    assert.deepEqual(x.today, { minutes: 60, title: 'Astra' });
+    assert.equal(x.streak.current, 3);
+    // nothing is being played right now: the most played of the week
+    assert.equal(x.playing.game_id, g.a);
+    assert.equal(x.playing.live, false);
+    assert.equal(x.playing.week_minutes, 210);
+    // this week last year, and March in years before
+    assert.equal(x.lookback.last_year.title, 'Cinder');
+    assert.equal(x.lookback.last_year.minutes, 240);
+    assert.equal(x.lookback.month, 'March');
+    assert.deepEqual(x.lookback.years.map((y) => [y.year, y.years_ago, y.top.title]), [[2025, 1, 'Cinder']]);
+    // the year so far is this year's tracked play only
+    assert.equal(x.year.minutes, 240);
+    assert.equal(x.year.days['2026-03-16'], 150);
+    assert.equal(x.year.days['2025-03-16'], undefined);
+    assert.equal(x.year.best_week.minutes, 240);
+    assert.deepEqual(x.year.top.map((r) => r.title), ['Astra', 'Borealis']);
+    // played lately, newest first; last year's game is past 90 days
+    assert.deepEqual(x.games.map((r) => r.title), ['Astra', 'Borealis']);
+    assert.equal(x.lifetime.minutes, 480);
+    // each with its whole time, status and achievements, for the "Pick a game" widget
+    assert.equal(x.games[0].total_minutes, 210);
+    assert.equal(x.games[0].achievements, null);
+    assert.ok('forecast' in x.games[0] && 'status' in x.games[0]);
+    // small: a widget reads this every half hour
+    assert.ok(JSON.stringify(x).length < 16_000);
+  });
+
+  test('a suggestion only when it is not the game in hand', async () => {
+    const x = await h.get('/glance');
+    if (x.up_next) assert.notEqual(x.up_next.game_id, x.playing.game_id);
+  });
+});
+
+test('covers come at a widget size, https only', () => {
+  assert.equal(widgetCover('https://images.igdb.com/igdb/image/upload/t_1080p/co1abc.jpg'), 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1abc.jpg');
+  assert.equal(widgetCover(null, 'co2xyz'), 'https://images.igdb.com/igdb/image/upload/t_cover_big/co2xyz.jpg');
+  assert.equal(widgetCover('http://images-eds.xboxlive.com/image?url=x'), 'https://images-eds-ssl.xboxlive.com/image?url=x&w=300');
+  assert.equal(widgetCover('https://image.api.playstation.com/a.png?w=440'), 'https://image.api.playstation.com/a.png?w=440');
+  assert.equal(widgetCover('http://example.com/a.jpg'), null);
+  assert.equal(widgetCover(null), null);
+});
+
+test('the best week: calendar weeks from the chosen first day', () => {
+  // Mon 2026-03-16 .. Sun 2026-03-22 is one Monday week; Sunday weeks split it
+  const days = { '2026-03-15': 80, '2026-03-16': 60, '2026-03-22': 50, '2026-03-09': 20 };
+  assert.deepEqual(bestWeek(days, 1), { from: '2026-03-16', minutes: 110 });
+  assert.deepEqual(bestWeek(days, 0), { from: '2026-03-15', minutes: 140 });
+  assert.equal(bestWeek({}, 1), null);
+});

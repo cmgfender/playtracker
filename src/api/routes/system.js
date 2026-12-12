@@ -5,6 +5,7 @@ import { computeStats, heatmap, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
+import { glance } from '../../services/glance.js';
 import { showcaseExtras, gameArt, lookback, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
@@ -137,6 +138,19 @@ export function register(r, app, ctx) {
       + 'eras: [{ id, name, from_day, to_day, minutes, games, top, covers, why?, suggested }] (yours, or found in your play), legends: [{ kind, id, name, tagline, minutes, games, from, to, top, covers, share }], '
       + 'chapters: [{ kind (game|variety|break), game_id, title, name ("The Witcher 3 months": a game chapter\'s name; null otherwise), cover, from, to (YYYY-MM), months, minutes, total_minutes, share, ordinal, games: [{ game_id, title, minutes, cover }] }] (the career as timeline eras, last 12), '
       + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
+  });
+
+  r.get('/api/v1/glance', () => glance(db, { nowPlaying: sync.nowPlaying(), weekStartsOn: settings.get('week_starts_on') }), {
+    summary: 'What the iPhone widgets show, in one small answer: the last 7 days, streak, next milestones, the game in hand and its finish forecast, '
+      + 'this week in years before, the year so far and the games played lately. Readable with a read-only token',
+    tag: 'stats',
+    returns: '{ generated_at, day, week: { minutes, usual_minutes | null, compare | null, text (Home\'s brief) | null, days: [{ day, minutes }] (7), games: [{ game_id, title, minutes }] (3) }, '
+      + 'today: { minutes, title | null }, streak: { current, longest }, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
+      + 'playing: { game_id, title, live (being played now), platform?, minutes_now?, cover, week_minutes, forecast: { state, percent, remaining_minutes, weeks, text } | null } | null '
+      + '(being played now, else the most played of the last 7 days), up_next: { game_id, title, reason, cover } | null (the suggestion, when it is not the game in hand), '
+      + 'lookback: { last_year: { game_id, title, minutes, estimated, cover } | null (this week last year), month, years: [{ year, years_ago, minutes, games, top: { game_id, title, minutes, cover } }] (this month in years before, 3) }, '
+      + 'year: { year, minutes, games, finished, best_week: { from, minutes } | null, days: { YYYY-MM-DD: minutes } (tracked play), top: [{ game_id, title, minutes, cover }] (3) }, '
+      + 'lifetime: { minutes, games }, games: [{ game_id, title, minutes (last 90 days), last_day, total_minutes, status, achievements: { unlocked, total } | null, forecast (as playing) | null, cover }] (played in the last 90 days, newest first, 12) }. Covers are widget-sized https URLs or null',
   });
 
   r.get('/api/v1/widget', () => {
