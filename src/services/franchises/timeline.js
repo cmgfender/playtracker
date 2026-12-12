@@ -33,7 +33,7 @@ export function build(r, now) {
       const g = gs[0] || null;
       items.push({ key: `e${e.i}`, year: e.year, title: e.title, kind: e.kind, curated: true, era: e.era, eraFixed: !!e.eraName, game: pub(g), others: gs.slice(1).map((x) => ({ id: x.id, title: x.title, minutes: x.minutes, first_day: x.first_day, last_day: x.last_day })),
         addons: (r.addons.get(e.i) || []).map((x) => ({ id: x.id, title: x.title, minutes: x.minutes, kind: x.addon })), state: g ? g.state : 'missing', own: g ? g.state : 'missing',
-        via: null, of: [], versions: [], partial: e.partial, entry: e });
+        via: null, of: [], versions: [], partial: e.partial, entry: e, ...(e.play ? { play: e.play } : {}) });
     }
     // versions found in the library (a later release under the entry's name, a "Remastered")
     for (const { g, e } of r.versions) {
@@ -143,6 +143,7 @@ export function build(r, now) {
   });
   const top = r.eras.reduce((a, x) => (x.minutes > (a?.minutes || 0) ? x : a), null);
   r.your_era = top ? top.index : null;
+  r.guide = r.curated ? guideOf(r, items, byEntry, { isPlayed, inPlayed, now }) : null;
   r.items = items.map(({ entry, ofEntry, own, partial, versions, eraFixed, ...it }) => ({ ...it, ...(partial ? { partial: true } : {}), versions: versions.map(ref) }));
   r.totals = {
     games: list.length, played: list.filter((g) => g.minutes > 0 || PLAYED.has(g.state)).length, finished: list.filter((g) => g.state === 'finished').length,
@@ -165,4 +166,66 @@ export function build(r, now) {
     via: nextItem.via?.title || null, ...(nextItem.via?.played ? { via_played: true } : {}), play_as: pa && !nextItem.via ? { title: pa.title, year: pa.year, kind: pa.kind } : null, earlier: !!before } : null;
   r.your_order = { games: yours.map((g) => ({ id: g.id, title: g.title, first_day: g.first_day, year: rel.get(g.uid) === 9999 ? null : rel.get(g.uid) })), in_release_order: yours.length > 1 ? inOrder : null, pairs: Math.max(0, yours.length - 1) };
   r.story = r.def?.story ? r.def.story.map((t) => r.items.find((it) => it.curated && it.title === t)).filter(Boolean).map((it) => it.key) : null;
+}
+
+/**
+ * When main games come out: every year since a year (Call of Duty since 2005), or about every few
+ * years; the newest; how long it has been quiet. From the curated entries, not your library.
+ */
+export function paceOf(years, thisYear) {
+  const ys = years.filter((y) => y != null).sort((a, b) => a - b);
+  if (ys.length < 3) return null;
+  const set = new Set(ys);
+  const last = ys.at(-1);
+  // the run of years in a row, each with a main game, up to the newest
+  let since = last;
+  while (set.has(since - 1)) since--;
+  const yearly = last - since + 1 >= 5;
+  const every = Math.round(((last - ys[0]) / (ys.length - 1)) * 2) / 2;
+  const quiet = Math.max(0, thisYear - last);
+  return { count: ys.length, first: ys[0], last, ...(yearly ? { yearly_since: since } : {}), every, quiet,
+    // longer than the series usually takes, and long: no new main game in a while
+    ...(quiet >= Math.max(4, Math.ceil(every * 2)) ? { dormant: true } : {}) };
+}
+
+/**
+ * The series knowing itself: how it works (curated: src/data/franchises/), when its main games come
+ * out, the lines that run side by side in it (Modern Warfare and Black Ops) with how much of each you
+ * have played, and where you stand: the main games you skipped between your first and your latest,
+ * and how many came out after your latest.
+ */
+function guideOf(r, items, byEntry, { isPlayed, inPlayed, now }) {
+  const g = r.def.guide;
+  const thisYear = new Date(now).getFullYear();
+  const mains = items.filter((it) => it.kind === 'main' && it.entry);
+  const pace = paceOf(mains.map((it) => it.year), thisYear);
+  if (pace) pace.latest = { title: mains.at(-1).title, year: mains.at(-1).year };
+  const lines = (g?.lines || []).map((l, j) => {
+    const its = l.entries.map((i) => byEntry.get(i)).filter(Boolean);
+    for (const it of its) (it.lines ||= []).push(j);
+    return { index: j, name: l.name, note: l.note, total: its.length, owned: its.filter((it) => it.state !== 'missing' && it.state !== 'wanted').length,
+      played: its.filter(isPlayed).length, in_played: its.filter(inPlayed).length, keys: its.map((it) => it.key),
+      // the newest of it, and whether you played it
+      newest: its.length ? { title: its.at(-1).title, year: its.at(-1).year, played: isPlayed(its.at(-1)) } : null };
+  });
+  const brief = (it) => ({ key: it.key, title: it.title, year: it.year, game_id: it.game?.id ?? it.via?.game_id ?? null });
+  const done = mains.map((it, i) => (isPlayed(it) ? i : -1)).filter((i) => i >= 0);
+  let you = null;
+  if (done.length) {
+    const lo = done[0]; const hi = done.at(-1);
+    you = {
+      played: done.length, total: mains.length,
+      first: { ...brief(mains[lo]), position: lo + 1 },
+      latest: { ...brief(mains[hi]), position: hi + 1 },
+      // between the first and the latest you played: the ones you did not (one in a collection you played may be played: not said)
+      skipped: mains.slice(lo, hi + 1).filter((it) => !isPlayed(it) && !inPlayed(it)).map(brief),
+      // out after the latest you played
+      since: mains.slice(hi + 1).map(brief),
+      caught_up: hi === mains.length - 1,
+    };
+  }
+  if (!g && !pace && !you) return null;
+  return { about: g?.about || null, start: g?.start || null, pace, lines, you,
+    // how its games are played, where that is not buy-and-finish: Warzone free to play, XIV an MMO
+    plays: items.filter((it) => it.play).map((it) => ({ key: it.key, title: it.title, play: it.play })) };
 }

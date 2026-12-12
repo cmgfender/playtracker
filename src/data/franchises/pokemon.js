@@ -12,6 +12,16 @@ export default {
     ['Pokémon Sword and Shield', 'Generation VIII', 'Galar on Switch: Dynamax, the wild areas and the first Legends game'],
     ['Pokémon Scarlet and Violet', 'Generation IX', 'Paldea: the first open-world main games'],
   ],
+  guide: {
+    about: 'Game Freak makes the main games a generation at a time, each with a new region and new Pokémon, usually as a pair of versions with a few Pokémon only in each. A third version or sequel often follows, and older generations come back as remakes.',
+    start: 'Each region tells its own story, so start with any generation.',
+    lines: [
+      ['Third versions and sequels', 'The game a generation gets after its pair', ['Pokémon Yellow', 'Pokémon Crystal', 'Pokémon Emerald', 'Pokémon Platinum', 'Pokémon Black 2 and White 2', 'Pokémon Ultra Sun and Ultra Moon']],
+      ['Remakes', 'Older generations rebuilt for new hardware', ['Pokémon FireRed and LeafGreen', 'Pokémon HeartGold and SoulSilver', 'Pokémon Omega Ruby and Alpha Sapphire', "Pokémon: Let's Go, Pikachu! and Let's Go, Eevee!", 'Pokémon Brilliant Diamond and Shining Pearl']],
+      ['Legends', 'Action-led games built around one place: Hisui long ago, then Lumiose City', ['Pokémon Legends: Arceus', 'Pokémon Legends: Z-A']],
+      ['Snap', 'Photographing Pokémon in the wild', ['Pokémon Snap', 'New Pokémon Snap']],
+    ],
+  },
   entries: [
     [1996, 'Pokémon Red and Blue', 'main', { aka: ['Pokémon Red', 'Pokémon Blue', 'Pokémon Green', 'Pokémon Red and Green'] }],
     [1998, 'Pokémon Yellow'],

@@ -1,6 +1,10 @@
 // Forza Horizon. The format is described in ../franchises.js.
 export default {
   id: 'forza-horizon', name: 'Forza Horizon', aliases: ['Forza Horizon'], prefix: ['forza horizon'],
+  guide: {
+    about: "Playground Games' open-world racing festivals, each somewhere new: Colorado, southern Europe, Australia, Britain, Mexico and Japan.",
+    start: 'No story carries over, so the newest is the usual place to start.',
+  },
   entries: [
     [2012, 'Forza Horizon'],
     [2014, 'Forza Horizon 2'],

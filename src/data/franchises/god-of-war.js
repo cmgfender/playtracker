@@ -5,6 +5,15 @@ export default {
     ['God of War (2005)', 'The Greek saga', "Kratos's revenge on the gods of Olympus"],
     ['God of War (2018)', 'The Norse saga', 'Kratos and Atreus in Midgard and the Nine Realms'],
   ],
+  guide: {
+    about: "Santa Monica Studio's action games about Kratos: first his revenge on the Greek gods, then, from 2018, an older Kratos and his son Atreus among the Norse gods, with the camera close over his shoulder.",
+    start: 'The 2018 game works as a first one; for all of it, play the Greek games first.',
+    lines: [
+      ['Greece', "Kratos's war on Olympus", ['God of War (2005)', 'God of War II', 'God of War: Chains of Olympus', 'God of War III', 'God of War: Ghost of Sparta', 'God of War: Ascension']],
+      ['The Norse games', 'Kratos and Atreus in Midgard and the nine realms', ['God of War (2018)', 'God of War Ragnarök']],
+      ['PSP', "Ready at Dawn's handheld chapters", ['God of War: Chains of Olympus', 'God of War: Ghost of Sparta']],
+    ],
+  },
   entries: [
     [2005, 'God of War (2005)', 'main', { aka: ['God of War'] }],
     [2007, 'God of War II'],

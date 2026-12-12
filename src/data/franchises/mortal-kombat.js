@@ -7,6 +7,14 @@ export default {
     ['Mortal Kombat (2011)', 'The NetherRealm reboot', 'Mortal Kombat 9 retells the first three games; X and 11 carry its story on'],
     ['Mortal Kombat 1', 'A new era', "Liu Kang's new timeline"],
   ],
+  guide: {
+    about: "Midway's, then NetherRealm's, fighting games: gory Fatalities and, since 2011, a story told in film-like chapters. The story has been restarted twice, in 2011 and with Mortal Kombat 1 in 2023.",
+    start: 'Each timeline is its own story; the 2011 game begins the second, and Mortal Kombat 1 the third.',
+    lines: [
+      ['The first timeline', 'From the 1992 arcade game to Armageddon', ['Mortal Kombat (1992)', 'Mortal Kombat II', 'Mortal Kombat 3', 'Mortal Kombat 4', 'Mortal Kombat: Deadly Alliance', 'Mortal Kombat: Deception', 'Mortal Kombat: Armageddon']],
+      ['The second timeline', 'Begun in 2011 and closed by 11', ['Mortal Kombat (2011)', 'Mortal Kombat X', 'Mortal Kombat 11']],
+    ],
+  },
   entries: [
     [1992, 'Mortal Kombat (1992)', 'main', { aka: ['Mortal Kombat'] }],
     [1993, 'Mortal Kombat II'],

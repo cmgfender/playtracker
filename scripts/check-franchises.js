@@ -24,6 +24,7 @@ for (const file of fs.readdirSync(dir).filter((x) => x.endsWith('.js')).sort()) 
 
 const KINDS = ['main', 'spinoff', 'remake', 'remaster', 'rerelease', 'collection'];
 const VERSIONS = ['remake', 'remaster', 'rerelease'];
+const PLAYS = ['free', 'mmo', 'online'];
 const only = new Set(process.argv.slice(2));
 const thisYear = new Date().getFullYear();
 const problems = [...broken];
@@ -58,6 +59,25 @@ for (const f of FRANCHISES) {
   });
   if (starts.length && starts[0] !== 0) say(f, `the first era must start at the first entry (${titles[0]})`);
   for (const s of f.story || []) if (!set.has(s)) say(f, `the story's ${s} is no entry`);
+  f.entries.forEach(([, t, , o = {}]) => { if (o.play != null && !PLAYS.includes(o.play)) say(f, `${t}: play ${o.play} (one of ${PLAYS.join(', ')})`); });
+  // the guide: plain sentences, and lines (2 or more entries each, in release order) naming entries
+  if (f.guide) {
+    const gd = f.guide;
+    for (const k of Object.keys(gd)) if (!['about', 'start', 'lines'].includes(k)) say(f, `guide: unknown field ${k}`);
+    for (const k of ['about', 'start']) if (gd[k] != null && (typeof gd[k] !== 'string' || !/[.!?]$/.test(gd[k].trim()) || gd[k].length > 320)) say(f, `guide.${k}: a sentence or two ending in a full stop, at most 320 characters`);
+    if (!gd.about) say(f, 'guide.about is required');
+    const names = new Set();
+    for (const l of gd.lines || []) {
+      const [name, note, ts] = Array.isArray(l) ? l : [];
+      if (!name || !note || !Array.isArray(ts)) { say(f, 'guide.lines: each is [name, note, [entry titles]]'); continue; }
+      if (names.has(name)) say(f, `guide line ${name} twice`);
+      names.add(name);
+      if (ts.length < 2) say(f, `guide line ${name}: at least two entries`);
+      for (const t of ts) if (!set.has(t)) say(f, `guide line ${name}: ${t} is no entry`);
+      const idx = ts.map((t) => titles.indexOf(t));
+      if (idx.some((x, j) => j && x <= idx[j - 1])) say(f, `guide line ${name}: entries must be in release order, once each`);
+    }
+  }
   for (const h of f.hubs || []) if (!h.title || !h.ids || !Number.isInteger(h.from)) say(f, 'a hub needs title, from and ids');
   // one normalised title, two entries: they must differ in year (the year tells them apart)
   const byKey = new Map();

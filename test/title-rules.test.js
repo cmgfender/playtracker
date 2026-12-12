@@ -21,7 +21,8 @@ const PROBES = [
 async function corpus() {
   const dir = new URL('../src/data/franchises/', import.meta.url);
   const out = new Set(PROBES);
-  const walk = (v) => { if (typeof v === 'string') out.add(v); else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x); };
+  // (the titles in them: not the guide's sentences, nor how a game is played)
+  const walk = (v) => { if (typeof v === 'string') out.add(v); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (k !== 'guide' && k !== 'play') walk(x); };
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js')).sort()) walk((await import(new URL(f, dir).href)).default);
   return [...out].sort();
 }

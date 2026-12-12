@@ -6,6 +6,14 @@ export default {
     ['The Elder Scrolls III: Morrowind', 'Morrowind to Skyrim', 'Hand-made provinces: Vvardenfell, Cyrodiil and Skyrim'],
     ['The Elder Scrolls Online', 'Online and beyond', 'An MMO, card and mobile games, and Skyrim and Oblivion made new'],
   ],
+  guide: {
+    about: "Bethesda's open-world fantasy RPGs, each set in a different province of Tamriel, where you go anywhere and become whoever you like. Years pass between numbered games; The Elder Scrolls Online is an MMO across the whole continent.",
+    start: 'The stories stand alone, so start with Skyrim or whichever province you like the look of.',
+    lines: [
+      ['The numbered games', 'The single-player games, a province each', ['The Elder Scrolls: Arena', 'The Elder Scrolls II: Daggerfall', 'The Elder Scrolls III: Morrowind', 'The Elder Scrolls IV: Oblivion', 'The Elder Scrolls V: Skyrim']],
+      ['Free to play', 'A card game, a dungeon crawler and a castle builder', ['The Elder Scrolls: Legends', 'The Elder Scrolls: Blades', 'The Elder Scrolls: Castles']],
+    ],
+  },
   entries: [
     [1994, 'The Elder Scrolls: Arena'],
     [1996, 'The Elder Scrolls II: Daggerfall'],
@@ -14,13 +22,13 @@ export default {
     [2002, 'The Elder Scrolls III: Morrowind'],
     [2006, 'The Elder Scrolls IV: Oblivion'],
     [2011, 'The Elder Scrolls V: Skyrim'],
-    [2014, 'The Elder Scrolls Online'],
+    [2014, 'The Elder Scrolls Online', 'main', { play: 'mmo' }],
     [2016, 'The Elder Scrolls V: Skyrim Special Edition', 'remaster', { of: 'The Elder Scrolls V: Skyrim' }],
-    [2017, 'The Elder Scrolls: Legends', 'spinoff'],
+    [2017, 'The Elder Scrolls: Legends', 'spinoff', { play: 'free' }],
     [2017, 'The Elder Scrolls V: Skyrim VR', 'rerelease', { of: 'The Elder Scrolls V: Skyrim' }],
-    [2020, 'The Elder Scrolls: Blades', 'spinoff'],
+    [2020, 'The Elder Scrolls: Blades', 'spinoff', { play: 'free' }],
     [2021, 'The Elder Scrolls V: Skyrim Anniversary Edition', 'rerelease', { of: 'The Elder Scrolls V: Skyrim' }],
-    [2024, 'The Elder Scrolls: Castles', 'spinoff'],
+    [2024, 'The Elder Scrolls: Castles', 'spinoff', { play: 'free' }],
     [2025, 'The Elder Scrolls IV: Oblivion Remastered', 'remaster', { of: 'The Elder Scrolls IV: Oblivion' }],
   ],
   // by era: Online (Second Era 582), Arena (3E 389), Daggerfall (3E 417), Morrowind (3E 427), Oblivion (3E 433), Skyrim (4E 201)

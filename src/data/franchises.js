@@ -21,6 +21,11 @@
 //     hubs: [{ title, from, ids: { steam: [...], xbox: [...] }, note }]
 //     entries: [[year, title, kind?, { aka?, of?, partial?, includes?, era? }], ...]
 //     story: [entry titles in the order the story takes place, where that is not the release order]
+//     guide: {                    the big series only: how the series works, for its page
+//       about: 'one or two plain sentences: what it is, who makes it, how its games relate',
+//       start: 'where to start, and which games follow on from one another',
+//       lines: [[name, what it is, [entry titles, in release order]], ...]   sub-series that run side by side
+//     }
 //   };
 //
 // entries
@@ -36,6 +41,8 @@
 //   era      the name of the era it belongs to when that is not the one its release falls in (a
 //            remaster of an era's games released in a later era)
 //   aka      other titles it is sold under
+//   play     how it is played, where that is not a game you buy and finish: free (free to play),
+//            mmo (an online world, often with a subscription), online (online only)
 // eras: an era runs from its first entry to the next era's first entry, in release order
 // hubs: launchers that hold several games of the series (their time cannot be split by game), known
 //   by their store ids

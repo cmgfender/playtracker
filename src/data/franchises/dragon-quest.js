@@ -7,6 +7,15 @@ export default {
     ['Dragon Quest VII', 'Worlds of their own', 'VII to XI, online in X, and the Builders and Heroes spin-offs'],
     ['Dragon Quest III HD-2D Remake', 'Remakes', 'The Erdrick trilogy remade in HD-2D, and VII reimagined'],
   ],
+  guide: {
+    about: "Yuji Horii's RPGs, drawn by Akira Toriyama and scored by Koichi Sugiyama: turn-based battles, slimes and a hero who barely speaks. The series set the template for Japanese RPGs.",
+    start: 'Start with any numbered game. I to III and IV to VI are trilogies whose stories link up; III comes first in its story.',
+    lines: [
+      ['Erdrick', 'The trilogy of Erdrick and his descendants', ['Dragon Quest', 'Dragon Quest II', 'Dragon Quest III']],
+      ['Zenithia', 'The trilogy of the castle in the sky', ['Dragon Quest IV', 'Dragon Quest V', 'Dragon Quest VI']],
+      ['Builders', 'Building and crafting in the worlds of I and II', ['Dragon Quest Builders', 'Dragon Quest Builders 2']],
+    ],
+  },
   entries: [
     [1986, 'Dragon Quest', 'main', { aka: ['Dragon Warrior'] }],
     [1987, 'Dragon Quest II', 'main', { aka: ['Dragon Warrior II'] }],
@@ -17,7 +26,7 @@ export default {
     [2000, 'Dragon Quest VII', 'main', { aka: ['Dragon Warrior VII'] }],
     [2004, 'Dragon Quest VIII'],
     [2009, 'Dragon Quest IX'],
-    [2012, 'Dragon Quest X'],
+    [2012, 'Dragon Quest X', 'main', { play: 'mmo' }],
     [2015, 'Dragon Quest Heroes', 'spinoff'],
     [2016, 'Dragon Quest Builders', 'spinoff'],
     [2017, 'Dragon Quest XI', 'main', { aka: ['Dragon Quest XI: Echoes of an Elusive Age'] }],

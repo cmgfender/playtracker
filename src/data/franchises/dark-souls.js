@@ -1,6 +1,13 @@
 // Souls. The format is described in ../franchises.js.
 export default {
   id: 'dark-souls', name: 'Souls', aliases: ['Dark Souls', "Demon's Souls", 'Souls'], prefix: ['dark souls'],
+  guide: {
+    about: "FromSoftware's hard, sparse action RPGs: learn from each death, find your own way, and piece the story together from item descriptions. Demon's Souls began it; Bloodborne, Sekiro and Elden Ring carried the idea on in worlds of their own.",
+    start: "Dark Souls III closes the trilogy's story, so play it last; any of the others is a fine first game.",
+    lines: [
+      ['The Dark Souls trilogy', 'Lordran, Drangleic and Lothric: one cycle of fire and dark', ['Dark Souls', 'Dark Souls II', 'Dark Souls III']],
+    ],
+  },
   entries: [
     [2009, "Demon's Souls"],
     [2011, 'Dark Souls'],

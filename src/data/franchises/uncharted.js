@@ -5,6 +5,13 @@ export default {
     ["Uncharted: Drake's Fortune", 'The PlayStation 3 trilogy', "Nathan Drake's first three adventures, and Golden Abyss"],
     ["Uncharted: The Nathan Drake Collection", "A Thief's End", 'The trilogy remastered, the last Drake story, and Chloe and Nadine'],
   ],
+  guide: {
+    about: "Naughty Dog's film-like treasure hunts with Nathan Drake, from Drake's Fortune to A Thief's End, with a PlayStation Vita prequel and The Lost Legacy, starring Chloe and Nadine.",
+    start: "Play Drake's four in order; The Nathan Drake Collection holds the first three.",
+    lines: [
+      ['Nathan Drake', 'Four adventures, from El Dorado to Libertalia', ["Uncharted: Drake's Fortune", 'Uncharted 2: Among Thieves', "Uncharted 3: Drake's Deception", "Uncharted 4: A Thief's End"]],
+    ],
+  },
   entries: [
     [2007, "Uncharted: Drake's Fortune"],
     [2009, 'Uncharted 2: Among Thieves'],

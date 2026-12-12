@@ -6,6 +6,17 @@ export default {
     ["Assassin's Creed IV: Black Flag", 'After Desmond', 'Pirates, the French Revolution and Victorian London, with Abstergo in the present'],
     ["Assassin's Creed Origins", 'The RPG era', "Open-world role-playing in Egypt, Greece and England, Mirage's stealth in Baghdad, Japan, and the Black Flag remake"],
   ],
+  guide: {
+    about: "Ubisoft's historical adventures: in the present day, the Animus lets you relive an ancestor's memories, so each game is a new place and time. Since Origins most of them are open-world RPGs.",
+    start: "Start anywhere, but some games are one story: Ezio's three (II, Brotherhood, Revelations), and the Kenway games (Black Flag, Rogue, III).",
+    lines: [
+      ['Ezio', 'Ezio Auditore, from Florence to Constantinople', ["Assassin's Creed II", "Assassin's Creed Brotherhood", "Assassin's Creed Revelations"]],
+      ['The Kenway saga', 'The Kenways and Shay Cormac, from the Caribbean to the American Revolution', ["Assassin's Creed III", "Assassin's Creed IV: Black Flag", "Assassin's Creed Rogue"]],
+      ['Desmond', "Desmond Miles' present-day story, which ends in III", ["Assassin's Creed", "Assassin's Creed II", "Assassin's Creed Brotherhood", "Assassin's Creed Revelations", "Assassin's Creed III"]],
+      ['The RPGs', 'Big open worlds with levels and loot: Egypt, Greece, the Vikings, feudal Japan', ["Assassin's Creed Origins", "Assassin's Creed Odyssey", "Assassin's Creed Valhalla", "Assassin's Creed Shadows"]],
+      ['Chronicles', 'Side-scrolling stealth in China, India and Russia', ["Assassin's Creed Chronicles: China", "Assassin's Creed Chronicles: India", "Assassin's Creed Chronicles: Russia"]],
+    ],
+  },
   entries: [
     [2007, "Assassin's Creed"],
     [2009, "Assassin's Creed II"],

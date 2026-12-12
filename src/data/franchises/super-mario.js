@@ -7,6 +7,17 @@ export default {
     ['New Super Mario Bros.', 'New and Galaxy', '2D comes back as New Super Mario Bros., beside Galaxy and the 3D Land games'],
     ['Super Mario Odyssey', 'Odyssey and Wonder', 'Sandbox 3D again, and 2D made new'],
   ],
+  guide: {
+    about: "Nintendo's Mario platformers come in two kinds: side-scrolling 2D games, from Super Mario Bros. to Wonder, and 3D ones that began with Super Mario 64, each built around a new idea.",
+    start: 'There is no story to follow: start with whichever one you like.',
+    lines: [
+      ['2D', 'Run right to the flagpole', ['Super Mario Bros.', 'Super Mario Bros.: The Lost Levels', 'Super Mario Bros. 2', 'Super Mario Bros. 3', 'Super Mario Land', 'Super Mario World', 'Super Mario Land 2: 6 Golden Coins', 'New Super Mario Bros.', 'New Super Mario Bros. Wii', 'New Super Mario Bros. 2', 'New Super Mario Bros. U', 'Super Mario Bros. Wonder']],
+      ['3D', 'Worlds to explore in 64, Sunshine and Odyssey; planets in Galaxy; courses in 3D Land and 3D World', ['Super Mario 64', 'Super Mario Sunshine', 'Super Mario Galaxy', 'Super Mario Galaxy 2', 'Super Mario 3D Land', 'Super Mario 3D World', 'Super Mario Odyssey']],
+      ['New Super Mario Bros.', 'The four games from 2006 to 2012 that brought 2D Mario back', ['New Super Mario Bros.', 'New Super Mario Bros. Wii', 'New Super Mario Bros. 2', 'New Super Mario Bros. U']],
+      ['Game Boy', 'The Mario games made for the Game Boy', ['Super Mario Land', 'Super Mario Land 2: 6 Golden Coins']],
+      ['Super Mario Maker', 'Build courses and play everyone else’s', ['Super Mario Maker', 'Super Mario Maker 2']],
+    ],
+  },
   entries: [
     [1985, 'Super Mario Bros.'],
     [1986, 'Super Mario Bros.: The Lost Levels'],

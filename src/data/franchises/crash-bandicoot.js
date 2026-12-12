@@ -6,6 +6,14 @@ export default {
     ['Crash Bash', 'After Naughty Dog', "Eurocom, Traveller's Tales, Vicarious Visions and Radical take the wheel"],
     ['Crash Bandicoot N. Sane Trilogy', 'The revival', 'The trilogy and Crash Team Racing remade, and a fourth game'],
   ],
+  guide: {
+    about: "Naughty Dog's platformers for the first PlayStation, then other studios' after 1999. Activision brought Crash back with the N. Sane Trilogy in 2017 and Crash Bandicoot 4 in 2020.",
+    start: 'The N. Sane Trilogy holds the first three; Crash Bandicoot 4 follows on from Warped.',
+    lines: [
+      ['Naughty Dog', 'The PlayStation trilogy', ['Crash Bandicoot', 'Crash Bandicoot 2: Cortex Strikes Back', 'Crash Bandicoot: Warped']],
+      ['Karts', 'Racing', ['Crash Team Racing', 'Crash Nitro Kart', 'Crash Tag Team Racing']],
+    ],
+  },
   entries: [
     [1996, 'Crash Bandicoot'],
     [1997, 'Crash Bandicoot 2: Cortex Strikes Back'],
@@ -22,7 +30,7 @@ export default {
     [2017, 'Crash Bandicoot N. Sane Trilogy', 'collection', { includes: ['Crash Bandicoot', 'Crash Bandicoot 2: Cortex Strikes Back', 'Crash Bandicoot: Warped'] }],
     [2019, 'Crash Team Racing Nitro-Fueled', 'remake', { of: 'Crash Team Racing' }],
     [2020, "Crash Bandicoot 4: It's About Time"],
-    [2021, 'Crash Bandicoot: On the Run!', 'spinoff'],
-    [2023, 'Crash Team Rumble', 'spinoff'],
+    [2021, 'Crash Bandicoot: On the Run!', 'spinoff', { play: 'free' }],
+    [2023, 'Crash Team Rumble', 'spinoff', { play: 'online' }],
   ],
 };

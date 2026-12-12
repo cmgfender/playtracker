@@ -7,6 +7,16 @@ export default {
     ['Tomb Raider (2013)', 'The Survivor trilogy', "Lara's origin story: Tomb Raider, Rise and Shadow"],
     ['Tomb Raider I-III Remastered', 'The remasters', 'The Core Design games remastered'],
   ],
+  guide: {
+    about: "Lara Croft's adventures have been rebooted twice: Core Design's originals from 1996, Crystal Dynamics' Legend trilogy from 2006, and the Survivor trilogy from 2013, the story of a younger Lara.",
+    start: 'Each era is its own story. The Survivor trilogy (Tomb Raider, Rise and Shadow) is best played in order.',
+    lines: [
+      ['Core Design', 'The originals, from Tomb Raider to The Angel of Darkness', ['Tomb Raider (1996)', 'Tomb Raider II', 'Tomb Raider III', 'Tomb Raider: The Last Revelation', 'Tomb Raider Chronicles', 'Tomb Raider: The Angel of Darkness']],
+      ['Legend', "Crystal Dynamics' first trilogy", ['Tomb Raider: Legend', 'Tomb Raider: Anniversary', 'Tomb Raider: Underworld']],
+      ['Survivor', 'A young Lara becomes the tomb raider', ['Tomb Raider (2013)', 'Rise of the Tomb Raider', 'Shadow of the Tomb Raider']],
+      ['Lara Croft', 'Top-down co-op adventures', ['Lara Croft and the Guardian of Light', 'Lara Croft and the Temple of Osiris']],
+    ],
+  },
   entries: [
     [1996, 'Tomb Raider (1996)', 'main', { aka: ['Tomb Raider'] }],
     [1997, 'Tomb Raider II'],

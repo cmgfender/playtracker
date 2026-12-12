@@ -5,6 +5,14 @@ export default {
     ['Yakuza', 'The Kiryu saga', "Kazuma Kiryu's story, from the first game to 6, its prequel 0 and the Kiwami remakes"],
     ['Yakuza: Like a Dragon', 'The Ichiban era', "Ichiban Kasuga and turn-based battles, with Kiryu's last chapters"],
   ],
+  guide: {
+    about: "RGG Studio's crime dramas in Japan's nightlife districts, mostly Tokyo's Kamurocho: a serious story beside endless side stories and minigames. Kazuma Kiryu leads 0 to 6; Ichiban Kasuga takes over in Yakuza: Like a Dragon, which made it a turn-based RPG.",
+    start: 'The story runs in order. Yakuza 0, a prequel, is the usual first game, then the Kiwami remakes of 1 and 2.',
+    lines: [
+      ['Kiryu', 'The Dragon of Dojima, from 1988 to his last job', ['Yakuza', 'Yakuza 2', 'Yakuza 3', 'Yakuza 4', 'Yakuza 5', 'Yakuza 0', 'Yakuza 6: The Song of Life', 'Like a Dragon Gaiden: The Man Who Erased His Name']],
+      ['Ichiban', 'Ichiban Kasuga and turn-based fights', ['Yakuza: Like a Dragon', 'Like a Dragon: Infinite Wealth']],
+    ],
+  },
   entries: [
     [2005, 'Yakuza'],
     [2006, 'Yakuza 2'],

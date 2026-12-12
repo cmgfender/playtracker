@@ -1,6 +1,13 @@
 // The Last of Us. The format is described in ../franchises.js.
 export default {
   id: 'the-last-of-us', name: 'The Last of Us', aliases: ['The Last of Us'], prefix: ['last of us'],
+  guide: {
+    about: "Naughty Dog's story of Joel and Ellie, crossing an America in ruins twenty years after a fungal outbreak. Part I, from 2022, is a remake of the first game.",
+    start: 'Play the first game (or Part I) and its Left Behind chapter before Part II.',
+    lines: [
+      ['Joel and Ellie', 'The two games', ['The Last of Us', 'The Last of Us Part II']],
+    ],
+  },
   entries: [
     [2013, 'The Last of Us'],
     [2014, 'The Last of Us: Left Behind', 'spinoff'],

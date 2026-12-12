@@ -11,6 +11,8 @@ import { addGameModal } from './when.js';
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
 const KIND = { spinoff: 'Spin-off', remake: 'Remake', remaster: 'Remaster', rerelease: 'Re-release', collection: 'Collection', hub: 'App', other: 'Also in the series' };
 const ADDON = { test: 'Beta', bonus: 'Bonus content' };
+// how a game is played, where it is not one you buy and finish
+const PLAY = { free: 'Free to play', mmo: 'Online world (MMO)', online: 'Online only' };
 /** " (2019)" after a title, unless the title already ends with its year. */
 const yr = (x) => (x.year && !String(x.title).endsWith(`(${x.year})`) ? ` (${x.year})` : '');
 const STATE = {
@@ -114,7 +116,7 @@ function item(it, i, { showYear = true } = {}) {
   return `<li class="fr-item s-${it.state}${it.kind !== 'main' ? ` k-${it.kind}` : ''}">
     <span class="fr-year">${showYear ? it.year ?? '' : `${i + 1}`}</span>${thumb}
     <div class="grow" style="min-width:0">
-      <div class="row wrap" style="gap:6px">${title}${KIND[it.kind] ? `<span class="badge">${KIND[it.kind]}</span>` : ''}${addons}</div>
+      <div class="row wrap" style="gap:6px">${title}${KIND[it.kind] ? `<span class="badge">${KIND[it.kind]}</span>` : ''}${it.play ? `<span class="badge">${PLAY[it.play]}</span>` : ''}${addons}</div>
       <div class="sub">${g?.platforms?.length ? `${g.platforms.map(platDot).join('')} ` : ''}${g?.first_day ? `played ${years(fmtDate(new Date(`${g.first_day}T12:00`).getTime(), MON), g.last_day && g.last_day.slice(0, 7) !== g.first_day.slice(0, 7) ? fmtDate(new Date(`${g.last_day}T12:00`).getTime(), MON) : '')}` : ''}${!showYear && it.year ? `${g?.first_day ? ' · ' : ''}released ${it.year}` : ''}${it.note ? `${g?.first_day ? ' · ' : ''}${esc(it.note)}` : ''}</div>
       ${versionsLine(it)}
     </div>
@@ -146,6 +148,61 @@ function erasCard(f) {
     }).join('')}</div></div>`;
 }
 
+/** A title without the series' name in front: "World at War", not "Call of Duty: World at War". */
+const short = (t, series) => {
+  const n = `${series}: `;
+  return series && String(t).startsWith(n) && String(t).length > n.length ? String(t).slice(n.length) : String(t);
+};
+
+/** "A, B and C", or "A, B, C and 4 more". */
+function names(list, series, max = 3) {
+  const t = list.slice(0, max).map((x) => esc(short(x.title, series)));
+  if (list.length > max) return `${t.join(', ')} and ${list.length - max} more`;
+  return t.length > 1 ? `${t.slice(0, -1).join(', ')} and ${t.at(-1)}` : t[0] || '';
+}
+
+/** When its main games come out: "A new main game every year since 2005", "8 main games since 1997, about one every 3 years". */
+export function paceWords(p, series = '') {
+  if (!p) return '';
+  const every = p.every <= 1.25 ? 'about one a year' : `about one every ${String(p.every).replace(/\.0$/, '')} years`;
+  const when = p.yearly_since ? `A new main game every year since ${p.yearly_since}` : `${p.count} main games since ${p.first}, ${every}`;
+  const newest = p.latest ? `; the newest is ${esc(short(p.latest.title, series))} (${p.latest.year})${p.dormant ? `, ${p.quiet} years ago` : ''}` : '';
+  return `${when}${newest}.`;
+}
+
+/** Where you stand in it, a line each: where you came in, the main games you skipped on the way, what came out after your latest. */
+export function youWords(y, series = '') {
+  if (!y) return [];
+  const t = (x) => esc(short(x.title, series));
+  const out = [];
+  if (y.first.position > 1) out.push(`You came in at <b>${t(y.first)}</b>, the ${ordinal(y.first.position)} main game.`);
+  if (y.skipped.length) out.push(`Skipped on the way to ${t(y.latest)}: ${names(y.skipped, series)}.`);
+  if (y.caught_up) out.push(`You are caught up: you have played the newest, ${t(y.latest)}.`);
+  else if (y.since.length) out.push(`Out since ${t(y.latest)}, the latest you played: ${names(y.since, series)}.`);
+  return out;
+}
+
+/** How the series works (curated, for the big ones), when its games come out, where you stand, and the lines that run side by side in it. */
+function guideCard(f) {
+  const g = f.guide;
+  if (!g) return '';
+  const pace = paceWords(g.pace, f.name); const you = youWords(g.you, f.name);
+  if (!g.about && !pace && !you.length) return '';
+  const lines = (g.lines || []).filter((l) => l.total > 1);
+  return `<div class="card fr-guide" style="margin-top:16px"><div class="card-h"><h2>${g.about ? 'How the series works' : 'The series and you'}</h2></div>
+    ${g.about ? `<p class="fr-about">${esc(g.about)}</p>` : ''}
+    ${g.start ? `<p class="small muted">${esc(g.start)}</p>` : ''}
+    ${pace ? `<p class="small fr-pace">${icon('clock', 'ic-inline')}${pace}</p>` : ''}
+    ${you.length ? `<ul class="small fr-you">${you.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}
+    ${lines.length ? `<div class="fr-lines-h tiny muted">Inside the series · tap one to see its games</div><div class="fr-lines">${lines.map((l) => {
+      const pct = Math.round((l.played / l.total) * 100);
+      return `<button type="button" class="fr-line" data-line="${l.index}" aria-label="${esc(`${l.name}: ${l.played} of ${l.total} played. Show its games`)}">
+        <span class="row between" style="gap:8px"><span class="nm">${esc(l.name)}</span><span class="yr">${l.played} of ${l.total}</span></span>
+        <span class="nt">${esc(l.note)}</span>
+        <span class="ms-bar" aria-hidden="true"><i style="width:${pct}%;background:var(--accent-mark)"></i></span></button>`;
+    }).join('')}</div>` : ''}</div>`;
+}
+
 /**
  * A series' timeline, into `view`: how much of the main games is yours, what to play next, its eras,
  * and every entry in release order (or the story's, or yours). `f`: GET /franchises/:key (the
@@ -154,7 +211,9 @@ function erasCard(f) {
 export function franchiseBody(view, f) {
   const m = f.mainline;
   const q = new URLSearchParams(location.search);
-  const st = { order: ['release', 'story', 'yours'].includes(q.get('order')) ? q.get('order') : 'release', main: q.get('show') === 'main' };
+  const st = { order: ['release', 'story', 'yours'].includes(q.get('order')) ? q.get('order') : 'release', main: q.get('show') === 'main', line: null };
+  const lineOf = (j) => f.guide?.lines?.find((l) => l.index === j) || null;
+  if (q.get('line') != null && lineOf(Number(q.get('line')))) st.line = Number(q.get('line'));
   const n = f.next;
   const nextSub = n ? (n.via ? `In ${esc(n.via)}, which you ${n.via_played ? 'played' : 'own'}` : n.owned ? 'In your library' : `Not in your library${n.play_as ? `. There is also ${n.play_as.title === n.title || String(n.play_as.title).startsWith(`${n.title} (`) ? `the ${n.play_as.year ?? ''} ${(KIND[n.play_as.kind] || 'version').toLowerCase()}` : `${esc(n.play_as.title)}${yr(n.play_as)}, its ${(KIND[n.play_as.kind] || 'version').toLowerCase()}`}` : ''}.`) : '';
   // already played it, long ago or somewhere Vestigo does not see: add it
@@ -171,6 +230,7 @@ export function franchiseBody(view, f) {
       <div class="kpi"><div class="label">Played</div><div class="value">${m.played}</div><div class="sub">${m.in_played ? `plus ${m.in_played} in a collection you played` : `${Math.round((m.played / (m.total || 1)) * 100)}% of the main games, counting remakes and remasters`}</div></div>
       <div class="kpi"><div class="label">Finished</div><div class="value">${m.finished}</div><div class="sub">completed or beaten</div></div></div>` : ''}
     ${next}
+    ${guideCard(f)}
     ${erasCard(f)}
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>${st.order === 'story' ? 'In story order' : st.order === 'yours' ? 'In the order you played them' : 'In release order'}</h2>
       <div class="row wrap" style="gap:8px">${f.curated ? `<div class="seg" aria-label="Which games"><button data-main="0" class="${st.main ? '' : 'on'}">Everything</button><button data-main="1" class="${st.main ? 'on' : ''}">Main games</button></div>` : ''}
@@ -182,6 +242,8 @@ export function franchiseBody(view, f) {
     if (st.order === 'story' && f.story) list = f.story.map((k) => f.items.find((it) => it.key === k)).filter(Boolean);
     if (st.order === 'yours') list = order.games.map((g) => f.items.find((it) => it.game?.id === g.id)).filter(Boolean);
     if (st.main) list = list.filter((it) => it.kind === 'main');
+    // one line of the series (Black Ops): its games, and what you have of each
+    if (st.line != null) { const keys = new Set(lineOf(st.line)?.keys || []); list = list.filter((it) => keys.has(it.key)); }
     // in release order, each era starts with its heading; a remaster placed with the games it
     // remasters closes its era (release order within each era)
     const byEra = st.order === 'release' && (f.eras || []).length > 1;
@@ -192,8 +254,10 @@ export function franchiseBody(view, f) {
       if (byEra && it.era != null) era = it.era;
       return head + item(it, i, { showYear: st.order === 'release' });
     }).join('') || '<li class="muted" style="padding:10px 0">Nothing here.</li>';
-    view.querySelector('#fr-note').innerHTML = st.order === 'yours' && order.pairs ? `<p class="small muted" style="margin-top:0">${order.in_release_order === order.pairs ? 'You played them in the order they came out.' : `${order.in_release_order} of ${order.pairs} times, the next one you started came out after the one before.`}</p>`
-      : st.order === 'story' ? '<p class="small muted" style="margin-top:0">The order the story takes place in, which is not the order the games came out.</p>' : '';
+    const ln = st.line != null ? lineOf(st.line) : null;
+    view.querySelector('#fr-note').innerHTML = (ln ? `<p class="small fr-line-on" style="margin-top:0"><b>${esc(ln.name)}</b> only: ${esc(ln.note)}. <button type="button" class="btn ghost sm" data-line-off>Show everything</button></p>` : '') + (st.order === 'yours' && order.pairs ? `<p class="small muted" style="margin-top:0">${order.in_release_order === order.pairs ? 'You played them in the order they came out.' : `${order.in_release_order} of ${order.pairs} times, the next one you started came out after the one before.`}</p>`
+      : st.order === 'story' ? '<p class="small muted" style="margin-top:0">The order the story takes place in, which is not the order the games came out.</p>' : '');
+    view.querySelectorAll('[data-line]').forEach((b) => b.classList.toggle('on', Number(b.dataset.line) === st.line));
     view.querySelectorAll('[data-order]').forEach((b) => b.classList.toggle('on', b.dataset.order === st.order));
     view.querySelectorAll('[data-main]').forEach((b) => b.classList.toggle('on', (b.dataset.main === '1') === st.main));
   };
@@ -202,11 +266,19 @@ export function franchiseBody(view, f) {
     const u = new URL(location.href);
     st.order !== 'release' ? u.searchParams.set('order', st.order) : u.searchParams.delete('order');
     st.main ? u.searchParams.set('show', 'main') : u.searchParams.delete('show');
+    st.line != null ? u.searchParams.set('line', String(st.line)) : u.searchParams.delete('line');
     history.replaceState(history.state, '', u);
   };
   view.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add-game]');
     if (add) { addGameModal({ title: add.dataset.addGame, note: 'Played it before, or somewhere Vestigo does not see? Add it with roughly how long and when.' }).catch(() => {}); return; }
+    const line = e.target.closest('[data-line]'); const off = e.target.closest('[data-line-off]');
+    if (line || off) {
+      st.line = off || Number(line.dataset.line) === st.line ? null : Number(line.dataset.line);
+      remember(); paint();
+      if (line && st.line != null) view.querySelector('#fr-note')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+      return;
+    }
     const era = e.target.closest('[data-era]');
     if (era) {
       // an era: its games in release order
@@ -236,7 +308,8 @@ export function franchiseCard(fr) {
       <span class="tiny muted">${esc(KIND[p.kind] || (p.kind === 'main' ? 'Original' : 'Version'))} · ${p.minutes ? fmtMin(p.minutes) : 'not played'}${p.state === 'finished' ? ' · finished' : p.state === 'playing' ? ' · playing' : ''}</span></div>`).join('')}</div>` : '';
   const era = fr.era && fr.eras > 1 ? `${esc(fr.era.name)}${/\bera$/i.test(fr.era.name) ? '' : ' era'} (${years(fr.era.from, fr.era.to)})` : '';
   return `<div class="card" id="g-franchise"><div class="card-h"><h2>${esc(fr.name)}</h2><a class="small" href="/legend/series/${encodeURIComponent(fr.id)}" data-link>Whole series${icon('arrowR', 'ic-inline')}</a></div>
-    <p class="small" style="margin-top:-4px">${kind}${fr.year ? `, released ${fr.year}` : ''}${era ? ` · ${era}` : ''}</p>
+    <p class="small" style="margin-top:-4px">${kind}${fr.year ? `, released ${fr.year}` : ''}${era ? ` · ${era}` : ''}${fr.play ? ` · ${PLAY[fr.play]}` : ''}</p>
+    ${fr.lines?.length ? `<p class="small muted fr-in-line" style="margin-top:-6px">${fr.lines.slice(0, 2).map((l) => `<a class="link" href="/legend/series/${encodeURIComponent(fr.id)}?line=${encodeURIComponent(l.index)}" data-link>${esc(l.name)}</a>: the ${ordinal(l.position)} of ${l.of}, ${l.played} played`).join(' · ')}</p>` : ''}
     ${m ? `<p class="small muted" style="margin-top:-6px">You have played ${m.played} of its ${plural(m.total, 'main game')}${m.in_played ? `, and ${m.in_played} more ${m.played_in?.length === 1 && m.played_in[0] === fr.title ? 'are in this collection' : 'are in a collection you played'}, which does not say which of them you played` : ''}.</p>` : ''}
     ${fr.holds?.length ? `<p class="small muted" style="margin-top:-6px">Holds ${fr.holds.map((x) => (x.game_id ? `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>` : esc(x.title))).join(', ')}.</p>` : ''}
     ${also.length ? `<p class="small muted" style="margin-top:-6px">Also yours as ${also.map((v) => `<a class="link" href="/game/${v.game_id}" data-link>${esc(v.title)}</a>`).join(', ')}</p>` : ''}

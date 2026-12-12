@@ -6,6 +6,14 @@ export default {
     ['Doom 3', 'Doom 3', 'Slower and darker: a horror shooter on Mars'],
     ['Doom (2016)', 'The modern saga', 'The Slayer: Doom, Eternal and The Dark Ages, and the classics re-released'],
   ],
+  guide: {
+    about: "id Software's demon-slaying shooters. The 1993 original made the first-person shooter a genre; Doom 3 turned to horror, and the 2016 reboot began a fast, brutal saga that Eternal and The Dark Ages carry on.",
+    start: 'The classics need no story. The modern games are one: The Dark Ages is a prequel to Doom (2016).',
+    lines: [
+      ['The classics', 'Fast, flat and endlessly modded', ['Doom (1993)', 'Doom II', 'Final Doom', 'Doom 64']],
+      ['The modern saga', 'The Doom Slayer', ['Doom (2016)', 'Doom Eternal', 'Doom: The Dark Ages']],
+    ],
+  },
   entries: [
     [1993, 'Doom (1993)', 'main', { aka: ['Doom', 'The Ultimate Doom'] }],
     [1994, 'Doom II', 'main', { aka: ['Doom II: Hell on Earth'] }],

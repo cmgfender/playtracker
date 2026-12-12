@@ -6,6 +6,13 @@ export default {
     ['Monster Hunter Tri', 'The Nintendo years', 'Tri, 4 and Generations on Wii, Wii U, 3DS and Switch, and Stories'],
     ['Monster Hunter: World', 'Worldwide', 'World, Rise and Wilds take it around the world'],
   ],
+  guide: {
+    about: "Capcom's hunting games: track a giant monster, carve materials from it, make better gear and hunt something bigger, alone or with up to three friends. Most main games later get a bigger expansion (G, Ultimate, Iceborne, Sunbreak).",
+    start: 'Each game stands alone. World and Rise are the usual first ones.',
+    lines: [
+      ['Stories', 'Turn-based RPGs where you raise monsters instead of hunting them', ['Monster Hunter Stories', 'Monster Hunter Stories 2: Wings of Ruin', 'Monster Hunter Stories 3: Twisted Reflection']],
+    ],
+  },
   entries: [
     [2004, 'Monster Hunter'],
     [2005, 'Monster Hunter Freedom', 'rerelease', { of: 'Monster Hunter' }],
@@ -22,7 +29,7 @@ export default {
     [2018, 'Monster Hunter: World', 'main', { aka: ['Monster Hunter World: Iceborne'] }],
     [2021, 'Monster Hunter Rise'],
     [2021, 'Monster Hunter Stories 2: Wings of Ruin', 'spinoff'],
-    [2023, 'Monster Hunter Now', 'spinoff'],
+    [2023, 'Monster Hunter Now', 'spinoff', { play: 'free' }],
     [2025, 'Monster Hunter Wilds'],
     [2026, 'Monster Hunter Stories 3: Twisted Reflection', 'spinoff'],
   ],

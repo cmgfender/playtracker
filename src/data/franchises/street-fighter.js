@@ -6,6 +6,14 @@ export default {
     ['Street Fighter IV', 'The revival', 'IV and V bring the series back, each updated over the years'],
     ['Street Fighter 6', 'Street Fighter 6', 'Modern controls and the World Tour'],
   ],
+  guide: {
+    about: "Capcom's one-on-one fighting games. Each number is revised over the years with new characters and balance (Super, Turbo, Ultra, Champion Edition), so a new Street Fighter is often the last one made bigger.",
+    start: 'Each game stands alone; the newest number is where most people play online.',
+    lines: [
+      ['The numbered games', 'One to 6', ['Street Fighter', 'Street Fighter II', 'Street Fighter III', 'Street Fighter IV', 'Street Fighter V', 'Street Fighter 6']],
+      ['Alpha', 'Set between the first two games, with an anime look', ['Street Fighter Alpha', 'Street Fighter Alpha 2', 'Street Fighter Alpha 3']],
+    ],
+  },
   entries: [
     [1987, 'Street Fighter'],
     [1991, 'Street Fighter II', 'main', { aka: ['Street Fighter II: The World Warrior'] }],

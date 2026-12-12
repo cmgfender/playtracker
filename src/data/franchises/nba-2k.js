@@ -7,6 +7,10 @@ export default {
     ['NBA 2K14', 'PS4 and Xbox One', 'PS4 and Xbox One versions from NBA 2K14 on'],
     ['NBA 2K21', 'PS5 and Xbox Series X|S', 'PS5 and Xbox Series X|S versions from NBA 2K21 on'],
   ],
+  guide: {
+    about: "Visual Concepts' basketball game, out every September: first for Sega's Dreamcast, from 2K since 2005. Each year's game replaces the last, and MyTeam starts over with it.",
+    start: "Each year's game replaces the last: the newest is where the online modes are.",
+  },
   entries: [
     [1999, 'NBA 2K'],
     [2000, 'NBA 2K1'],
