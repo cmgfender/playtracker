@@ -492,7 +492,7 @@ function fitText(s, room) {
   const words = s.slice(0, n + 1).split(/\s+/);
   if (words.length > 1) words.pop();
   const whole = words.join(' ').replace(/[\s:,–-]+$/, '');
-  if (whole.length >= 3 && whole.length <= n && s.length > whole.length) return `${whole}…`;
+  if (whole.length >= 3 && !/^(the|an?|of|in|on)$/i.test(whole) && whole.length <= n && s.length > whole.length) return `${whole}…`;
   return n >= 8 ? `${s.slice(0, n).trimEnd()}…` : '';
 }
 
