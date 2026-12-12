@@ -41,7 +41,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
   function where() {
     const grid = (cs, rel, small, pickOne) => `<div class="ap-grid">${cs.map((c) => option(`data-on="${esc(c.platform)}" data-rel="${rel}"`, esc(c.label), small, pickOne && cs.length === 1)).join('')}</div>`;
     const body = o
-      ? `<p class="ap-group">The ${o.year} release</p>${grid(origOn.slice(0, 4), 'original', '', true)}
+      ? `<p class="ap-group">The ${o.year} release${o.game_id ? ' · has its own page' : ''}</p>${grid(origOn.slice(0, 4), 'original', '', true)}
          <p class="ap-group">${esc(vName[0].toUpperCase() + vName.slice(1))}</p>${grid(thisOn.slice(0, 4), 'this', '', false)}`
       : grid(thisOn, 'this', vYear ? `${vYear} or later` : '', false);
     return `${head(1, `Where did you play ${title}?`)}
@@ -87,6 +87,12 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
   }
   const playLine = () => [st.label, st.when === 'release' ? relYear() : st.when === 'later' ? `${relYear() + 1}${relYear() + 2 <= thisYear() ? ` – ${relYear() + 2}` : ''}` : st.when === 'year' ? st.year : 'no date', st.finished === 'yes' ? 'finished' : ''].filter(Boolean).join(' · ');
   function check(p) {
+    // the original is in your library: the play goes on its page, not this one
+    if (st.rel === 'original' && o.game_id) {
+      return `<h3 class="ap-q">${esc(o.title)} will show</h3>
+      <div class="ap-prev"><div class="ap-line new"><span>${esc(playLine())}<br><small>new</small></span><b>${st.minutes ? `~${fmtMin(st.minutes)}` : 'no hours'}</b></div></div>
+      <p class="small muted">${esc(o.title)} is in your library, so this play goes on its page. This page keeps its own hours. You can undo it.</p>`;
+    }
     const e = p.effect?.games?.find((x) => x.id === g.id) || p.effect?.games?.[0];
     const before = e?.before?.minutes ?? g.minutes ?? 0; const after = e?.after?.minutes ?? before;
     const others = g.entries.filter((x) => !x.excluded).map((x) => `<div class="ap-line"><span>${esc(x.played_on || x.platform_label || x.account_name || x.platform)}${yearsOf(x.first_played_at, x.last_played_at) ? ` · ${yearsOf(x.first_played_at || x.last_played_at, x.last_played_at)}` : ''}</span><b>${fmtMin(x.playtime_min)}</b></div>`);
@@ -179,7 +185,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
           const r = await api(`/games/${g.id}/playthroughs`, { method: 'POST', body: body() });
           close();
           onDone();
-          changeToast(r.change, onDone, `Added your ${st.label} play${st.when !== 'none' ? ` (${st.when === 'year' ? st.year : relYear()})` : ''}`);
+          changeToast(r.change, onDone, `Added your ${st.label} play${st.when !== 'none' ? ` (${st.when === 'year' ? st.year : relYear()})` : ''}${r.added_to ? ` to ${r.added_to.title}` : ''}`);
         } catch (e) { out.innerHTML = problem(e); save.hidden = true; }
       });
       go('where', false);

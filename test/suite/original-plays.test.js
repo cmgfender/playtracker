@@ -185,7 +185,7 @@ describe('what "Add a play" offers (play-options): the same on the web and the i
     try {
       const v = (await store(h, [[MGS4, 225]])).ids[MGS4];
       const o = await h.get(`/games/${v}/play-options`);
-      assert.deepEqual(o.original, { title: 'Metal Gear Solid 4: Guns of the Patriots', year: 2008 });
+      assert.deepEqual(o.original, { title: 'Metal Gear Solid 4: Guns of the Patriots', year: 2008, game_id: null });
       assert.deepEqual(o.releases.map((r) => [r.release, r.year]), [['original', 2008], ['this', 2026]]);
       const k = o.releases[0].consoles.map((c) => c.platform);
       assert.ok(k.includes('ps3') && k.includes('x360') && k.includes('pc'), String(k));
@@ -266,4 +266,75 @@ describe('typed in your own words (public/playtext.js) on a remaster’s page', 
     assert.equal(playtext.readPlayText('at release on PC', ctx).plays[0].from.slice(0, 4), '2026');
     assert.ok(playtext.readPlayText('at release on N64', ctx).asks.some((a) => a.kind === 'release_year'));
   });
+});
+
+// Other series, as they sit in a real library (Dec 11 sweep of 103 versions): what each page asks, and
+// where a play of the original goes. The original in your library keeps its own plays.
+describe('across series: what a play of the original does', () => {
+  const OBL = 'The Elder Scrolls IV: Oblivion'; const OBLR = 'The Elder Scrolls IV: Oblivion Remastered';
+  test('Oblivion: the 2006 game is in the library, so a 2006 play from the Remastered page goes on its page, with one Undo', async () => {
+    const h = await fresh();
+    try {
+      const { ids } = await store(h, [[OBL, 600], [OBLR, 300]]);
+      const opt = await h.get(`/games/${ids[OBLR]}/play-options`);
+      assert.equal(opt.original?.game_id, ids[OBL], 'says the original has its own page');
+      const body = { platform: 'Xbox 360', release: 'original', year: 2006, minutes: 50 * H };
+      const pre = await h.call('POST', `/games/${ids[OBLR]}/playthroughs?dry_run=true`, body);
+      assert.equal(pre.status, 200, JSON.stringify(pre.body));
+      const r = await h.post(`/games/${ids[OBLR]}/playthroughs`, body);
+      assert.equal(r.game_id, ids[OBL]);
+      assert.equal(r.added_to.game_id, ids[OBL]);
+      assert.equal(play(await h.get(`/games/${ids[OBLR]}`)), undefined, 'nothing on the Remastered page');
+      const p = play(await h.get(`/games/${ids[OBL]}`));
+      assert.equal(p.platform, 'x360');
+      assert.equal(p.meta.release, undefined, 'it is that game: no release to name');
+      assert.equal(byYear(h, ids[OBL])['2006'], 50 * H);
+      // typed "2006 on Xbox 360" on the Remastered page reads the same, without release
+      await h.post(`/changes/${r.change.id}/undo`, {});
+      const r2 = await h.post(`/games/${ids[OBLR]}/playthroughs`, { platform: 'Xbox 360', year: 2006, minutes: 50 * H });
+      assert.equal(r2.game_id, ids[OBL]);
+      await h.post(`/changes/${r2.change.id}/undo`, {});
+      assert.equal(h.db.prepare("SELECT COUNT(*) n FROM entries WHERE ext_id LIKE 'playthrough:%'").get().n, 0, 'Undo takes it back');
+      assertInvariants(h, "across series");
+    } finally { h.close(); }
+  });
+
+  for (const [what, title, release] of [
+    ['a remake (Resident Evil 2, 2019, of 1998)', 'Resident Evil 2 (2019)', 1998],
+    ['a remaster (Diablo II: Resurrected, 2021, of 2000)', 'Diablo II: Resurrected', 2000],
+    ['a re-release (Halo Wars: Definitive Edition, 2016, of 2009)', 'Halo Wars: Definitive Edition', 2009],
+    ['a remake that keeps the name (Link’s Awakening 2019, of 1993)', "The Legend of Zelda: Link's Awakening (2019)", 1993],
+  ]) {
+    test(`${what}: offers the ${release} release, and a play of it lands in ${release} on this page`, async () => {
+      const h = await fresh();
+      try {
+        const { ids } = await store(h, [[title, 120]]);
+        const opt = await h.get(`/games/${ids[title]}/play-options`);
+        assert.equal(opt.original?.year, release, JSON.stringify(opt.original));
+        assert.equal(opt.original.game_id, null);
+        const orig = opt.releases.find((x) => x.release === 'original');
+        assert.ok(orig.consoles.length, 'some consoles of that year');
+        assert.ok(orig.consoles.every((c) => !['ps5', 'switch', 'xsx'].includes(c.platform)), `no later console: ${orig.consoles.map((c) => c.platform)}`);
+        const r = await h.post(`/games/${ids[title]}/playthroughs`, { platform: orig.consoles[0].platform, release: 'original', at_release: true, minutes: 20 * H });
+        assert.equal(r.game_id, ids[title]);
+        assert.equal(byYear(h, ids[title])[String(release)], 20 * H);
+        assertInvariants(h, "across series");
+      } finally { h.close(); }
+    });
+  }
+
+  for (const [what, title] of [
+    ['part of a remake (Final Fantasy VII Remake: a game of its own)', 'Final Fantasy VII Remake'],
+    ['a game that is no version (Hades)', 'Hades'],
+  ]) {
+    test(`${what}: no "release" to pick, a play is just a play`, async () => {
+      const h = await fresh();
+      try {
+        const { ids } = await store(h, [[title, 120]]);
+        const opt = await h.get(`/games/${ids[title]}/play-options`);
+        assert.equal(opt.original, null, JSON.stringify(opt.original));
+        assert.deepEqual(opt.releases.map((x) => x.release), ['this']);
+      } finally { h.close(); }
+    });
+  }
 });

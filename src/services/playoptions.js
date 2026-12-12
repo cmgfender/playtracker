@@ -77,5 +77,5 @@ export function playOptions(db, gameId, { hits = null, now = Date.now() } = {}) 
   const mine = hits?.self ? consolesFromIgdb(hits.self, g.title, vy) : [];
   releases.push({ release: 'this', title: g.title, year: vy, kind: raw?.version?.kind || null, consoles: mine.length ? mine : consolesOfYear(vy) });
   const typical = m.ttb_main || m.ttb_extra || m.ttb_complete ? { main: m.ttb_main || null, extra: m.ttb_extra || null, complete: m.ttb_complete || null } : null;
-  return { game_id: g.id, original: o ? { title: yearless(o.title), year: o.year } : null, releases, typical, has_release_date: !!m.release_date, ask_finished: !['beaten', 'completed'].includes(g.status) };
+  return { game_id: g.id, original: o ? { title: yearless(o.title), year: o.year, game_id: o.game_id && o.game_id !== gameId ? o.game_id : null } : null, releases, typical, has_release_date: !!m.release_date, ask_finished: !['beaten', 'completed'].includes(g.status) };
 }

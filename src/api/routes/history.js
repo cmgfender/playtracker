@@ -141,6 +141,8 @@ export function register(r, app, ctx) {
     const o = originalOf(db, gid, { now });
     if (!o) throw new HttpError(400, 'Vestigo doesn’t know this game as a remake, remaster or re-release of one original');
     const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
+    // the original is in your library (Oblivion beside Oblivion Remastered): the play goes on its page
+    if (o.game_id && o.game_id !== gid) return { ...readPlaythrough(db, o.game_id, { ...b, release: undefined }, { now }), onGame: o.game_id };
     if (b.at_release && !dated && !o.year) throw new HttpError(400, 'Vestigo doesn’t know the year the original came out: give the year you played it');
     // (hours assumed from the version's achievements are the version's: they stay)
     const p = readPlaythrough(db, gid, { ...b, ...(b.at_release && !dated ? { at_release: false, year: o.year } : {}), separate: true, keep_assumed: true }, { now });
@@ -162,21 +164,22 @@ export function register(r, app, ctx) {
       const ps = b.plays.map((x, i) => {
         try {
           const p = readRelease(gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, now);
-          checkPlaythrough(db, gid, p);
+          checkPlaythrough(db, p.onGame ?? gid, p);
           return p;
         } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
       });
       const mins = ps.reduce((a, p) => a + p.minutes, 0);
       const label = ps.length === 1 ? `Added a playthrough of ${gameTitle(gid)} on ${ps[0].label}${mins ? ` (${fmtMins(mins)})` : ''}` : `Added ${ps.length} plays of ${gameTitle(gid)}${mins ? ` (${fmtMins(mins)})` : ''}`;
-      return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => {
-        const ids = ps.map((p, i) => insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
-        return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid };
+      return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, ...ps.map((p) => p.onGame ?? gid)])] } }, () => tx(db, () => {
+        const ids = ps.map((p, i) => insertPlaythrough(db, p.onGame ?? gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
+        return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid, ...(ps.some((p) => p.onGame) ? { game_ids: [...new Set(ps.map((p) => p.onGame ?? gid))] } : {}) };
       }));
     }
     const p = readRelease(gid, b, now);
-    checkPlaythrough(db, gid, p);
-    const label = `Added a playthrough of ${gameTitle(gid)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
-    return fix(c, { kind: 'playthrough', label, scope: { games: [gid] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: gid })));
+    const tg = p.onGame ?? gid;
+    checkPlaythrough(db, tg, p);
+    const label = `Added a playthrough of ${gameTitle(tg)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
+    return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, tg])] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, tg, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: tg, ...(tg !== gid ? { added_to: { game_id: tg, title: gameTitle(tg) } } : {}) })));
   }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
     body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date; with release: "original", the original’s year), release? ("original": a play of the original this remake, remaster or re-release is of, e.g. MGS4 on PS3 in 2008 on the Master Collection’s page; never counted as the same play as an account’s hours), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
     returns: `{ playthrough_id, playthrough_ids? (plays), game_id }.${FIX_RET}` });

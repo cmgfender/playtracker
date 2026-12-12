@@ -303,7 +303,8 @@ export async function game(view, id, stale) {
       let best = null;
       // (a card moves with what was put right under it: Notes with "How you play it")
       const group = (card) => { const xs = [card]; let n = card.nextElementSibling; while (n?.matches('#g-patterns, #g-forecast')) { xs.push(n); n = n.nextElementSibling; } return xs; };
-      for (const card of [...from.children].filter((c) => c.matches('#g-about, [data-either]'))) {
+      // (the year heatmap needs the wide column: it never moves into the narrow one)
+      for (const card of [...from.children].filter((c) => c.matches('#g-about, [data-either]') && !(c.id === 'g-activity' && to.clientWidth < from.clientWidth))) {
         const xs = group(card); const next = xs.at(-1).nextSibling;
         to.append(...xs);
         const g1 = Math.abs(gap());

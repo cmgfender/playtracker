@@ -22,9 +22,11 @@ async function library(S) {
   await S.ok(`/accounts/${acc.id}/report`, { method: 'POST', body: { games: [
     { id: 'mgs4', title: MGS4, playtime_minutes: 225, last_played_at: ago },
     { id: 'mgs3', title: 'Metal Gear Solid 3: Snake Eater', playtime_minutes: 600, last_played_at: ago },
+    { id: 'obl', title: 'The Elder Scrolls IV: Oblivion', playtime_minutes: 900, last_played_at: ago },
+    { id: 'oblr', title: 'The Elder Scrolls IV: Oblivion Remastered', playtime_minutes: 300, last_played_at: ago },
   ] } });
   const id = (t) => S.db.prepare('SELECT game_id FROM entries WHERE title = ?').get(t).game_id;
-  return { mgs4: id(MGS4), mgs3: id('Metal Gear Solid 3: Snake Eater') };
+  return { mgs4: id(MGS4), mgs3: id('Metal Gear Solid 3: Snake Eater'), obl: id('The Elder Scrolls IV: Oblivion'), oblr: id('The Elder Scrolls IV: Oblivion Remastered') };
 }
 
 for (const runtime of ['server', 'ios']) {
@@ -110,6 +112,28 @@ for (const runtime of ['server', 'ios']) {
         await page.locator('[data-save]').click();
         await toast(page, 'Added your PlayStation 2 play (2006)');
         assert.equal(S.db.prepare("SELECT playtime_min FROM entries WHERE game_id = ? AND ext_id LIKE 'playthrough:%'").get(id.mgs3).playtime_min, 1500);
+        clean(h);
+      } finally { await h.close(); }
+    });
+
+    test('Oblivion Remastered, with Oblivion (2006) in the library: a 2006 play goes on Oblivion’s own page', async () => {
+      const h = await visit(`/game/${id.oblr}`);
+      const { page } = h;
+      try {
+        await page.locator('#g-add-play').click();
+        const sheet = page.locator('.ap-sheet');
+        await sheet.locator('.ap-q', { hasText: 'Where did you play' }).waitFor();
+        assert.match(await sheet.locator('.ap-group').first().textContent(), /The 2006 release · has its own page/);
+        await sheet.locator('.ap-opt[data-rel="original"]').first().click();
+        await sheet.locator('[data-when="release"]').click();
+        await sheet.locator('[data-min="0"]').click();
+        await sheet.locator('[data-fin="unsure"]').click();
+        await sheet.locator('.ap-q', { hasText: 'The Elder Scrolls IV: Oblivion will show' }).waitFor();
+        await page.locator('[data-save]').click();
+        await toast(page, 'to The Elder Scrolls IV: Oblivion');
+        const n = (g) => S.db.prepare("SELECT COUNT(*) n FROM entries WHERE game_id = ? AND ext_id LIKE 'playthrough:%'").get(g).n;
+        assert.equal(n(id.obl), 1, 'on Oblivion');
+        assert.equal(n(id.oblr), 0, 'not on Remastered');
         clean(h);
       } finally { await h.close(); }
     });
