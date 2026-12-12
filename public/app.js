@@ -670,8 +670,9 @@ const NAV = [
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
+  { path: '/tidy', label: 'Checkup', icon: 'check', group: 'Tidy up', badge: 'tidy' },
   { path: '/duplicates', label: 'Duplicates', icon: 'dupes', group: 'Tidy up', badge: 'dupes' },
-  { path: '/history', label: 'Date old games', icon: 'history', group: 'Tidy up' },
+  { path: '/history', label: 'Dates of old play', icon: 'history', group: 'Tidy up' },
   { path: '/fixes', label: 'Recent fixes', icon: 'undo', group: 'Tidy up' },
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
@@ -785,7 +786,7 @@ function shell() {
     const on = navActive(p, n.path);
     return `<a class="${cls}${on ? ' active' : ''}" href="${n.href}" data-link data-nav="${n.path}"${on ? ' aria-current="page"' : ''}>${inner}</a>`;
   };
-  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : 'accent'} hide" id="${n.badge === 'errors' ? 'err-badge' : 'dupe-badge'}"></span>` : '');
+  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : n.badge === 'tidy' ? 'warn' : 'accent'} hide" id="${{ errors: 'err-badge', tidy: 'tidy-badge' }[n.badge] || 'dupe-badge'}"></span>` : '');
   // the skip link comes first, so the first Tab offers it; #view takes focus from script (tabindex -1)
   return `<div class="shell">
     <a class="skip" href="#view">Skip to content</a>
@@ -830,7 +831,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Dates of old play', fixes: 'Recent fixes', tidy: 'Checkup', tidycheck: 'Checkup', tidygame: 'Game checkup',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -856,6 +857,9 @@ const ROUTES = [
   [/^\/system$/, 'system'],
   [/^\/history$/, 'history'],
   [/^\/fixes$/, 'fixes'],
+  [/^\/tidy$/, 'tidy'],
+  [/^\/tidy\/check\/([a-z-]+)$/, 'tidycheck'],
+  [/^\/tidy\/game\/(\d+)$/, 'tidygame'],
   [/^\/more$/, 'more'],
   [/^\/you$/, 'you'],
 ];
@@ -1343,7 +1347,7 @@ async function syncAll() {
 export function applyBadges() {
   const b = state.badges || {};
   const show = (n) => (n > 999 ? '999+' : String(n || 0));
-  for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors]]) {
+  for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['#tidy-badge', b.tidy], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors], ['[data-count="tidy"]', b.tidy]]) {
     for (const el of $$(sel)) { el.textContent = show(n); el.classList.toggle('hide', !n); }
   }
   const more = $('.topbar .top-more');
@@ -1359,6 +1363,7 @@ async function refreshDupeBadge() {
   state.badges ||= {};
   try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; } catch { /* ignore */ }
   try { const d = await api('/duplicates?summary=true'); state.badges.dupes = d.counts.suggestions + d.counts.double_counted; } catch { /* ignore */ }
+  try { const c = await api('/librarian'); state.badges.tidy = (await import('./pages/tidy.js')).waitingCount(c); } catch { /* ignore */ }
   applyBadges();
 }
 
@@ -1502,7 +1507,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 const PAGE_WORDS = {
   '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
   '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
-  '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
+  '/tidy': 'tidy up checkup librarian doctor problems fix bulk start dates missing wrong health', '/duplicates': 'twice double merge', '/history': 'improve history dates old games before date old play', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 

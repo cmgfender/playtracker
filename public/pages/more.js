@@ -4,7 +4,7 @@ import { icon, api, state, plural, NAV_GROUPS, navItems, applyBadges } from '../
 // More (mobile)
 // =====================================================================
 const MORE_DESC = {
-  '/insights': 'What the data shows', '/milestones': 'The big numbers, reached and close', '/legends': 'Series, makers, eras: your stories', '/duplicates': 'Games counted twice', '/history': 'Say when you played older games', '/accounts': 'Steam, Xbox, PlayStation, Nintendo', '/fixes': 'Undo a change you made',
+  '/insights': 'What the data shows', '/milestones': 'The big numbers, reached and close', '/legends': 'Series, makers, eras: your stories', '/tidy': 'What is missing or looks wrong, fixed in one go', '/duplicates': 'Games counted twice', '/history': 'Say when you played older games', '/accounts': 'Steam, Xbox, PlayStation, Nintendo', '/fixes': 'Undo a change you made',
   '/settings': 'Appearance, sync, import, backups, password', '/system': 'Error log, API usage, diagnostics', '/api': 'Tokens, push endpoint, docs',
 };
 /** The phone's More tab: the sidebar's groups minus the tabs (setup, tidying up, advanced), with what needs a look counted on each row. */
@@ -13,6 +13,7 @@ export async function more(view, stale) {
   if (stale()) return;
   const paused = accs.filter((a) => !a.enabled).length;
   const counts = {
+    '/tidy': '<span class="badge warn hide" data-count="tidy"></span>',
     '/duplicates': '<span class="badge accent hide" data-count="dupes"></span>',
     '/system': '<span class="badge bad hide" data-count="errors"></span>',
   };

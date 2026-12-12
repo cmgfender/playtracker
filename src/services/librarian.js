@@ -102,8 +102,8 @@ export function firstPlays(db, { gameId = null } = {}) {
       if (first && !g.unknown && beforeUnlock) sure = first;
       else {
         // the earliest clue of any kind; only its month
-        const clues = [...g.firsts.map((f) => ({ t: f.t, from: f.from, on: f.on })), ...(unlock ? [{ t: unlock, from: 'first_achievement', on: dayOf(unlock) }] : [])].sort((a, b) => a.t - b.t);
-        if (clues[0]) likely = { on: clues[0].on.slice(0, 7), t: clues[0].t, from: clues[0].from };
+        const clues = [...g.firsts.map((f) => ({ t: f.t, from: f.from, on: f.on, platform: f.platform })), ...(unlock ? [{ t: unlock, from: 'first_achievement', on: dayOf(unlock) }] : [])].sort((a, b) => a.t - b.t);
+        if (clues[0]) likely = { on: clues[0].on.slice(0, 7), t: clues[0].t, from: clues[0].from, platform: clues[0].platform ?? null };
       }
       out.set(id, { sure, likely, first_unlock: unlock, firsts: g.firsts, unknown_copies: g.unknown });
     }
@@ -125,17 +125,17 @@ export function fillItems(db, check, { gameId = null, now = Date.now(), dismisse
   const one = gameId != null ? ' AND g.id = ?' : '';
   const args = gameId != null ? [gameId] : [];
   const items = [];
-  const push = (g, value, sure, from, at = null) => {
+  const push = (g, value, sure, from, at = null, platform = null) => {
     if (!value || dismissed.has(checkKey(check, g.id)) || !fits(g, spec.col, value)) return;
-    items.push({ game_id: g.id, title: g.title, cover_url: g.cover_url ?? null, value, sure, from, at });
+    items.push({ game_id: g.id, title: g.title, cover_url: g.cover_url ?? null, value, sure, from, at, platform });
   };
   if (check === 'start-dates') {
     const firsts = firstPlays(db, { gameId });
     for (const g of gameRows(db, `g.hidden = 0 AND g.started_on IS NULL AND g.status <> 'wishlist'${one}`, args)) {
       const f = firsts.get(g.id);
       if (!f) continue;
-      if (f.sure) push(g, f.sure.on, true, f.sure.from, f.sure.t);
-      else if (f.likely) push(g, f.likely.on, false, f.likely.from, f.likely.t);
+      if (f.sure) push(g, f.sure.on, true, f.sure.from, f.sure.t, f.sure.platform);
+      else if (f.likely) push(g, f.likely.on, false, f.likely.from, f.likely.t, f.likely.platform);
     }
   } else if (check === 'completed-dates') {
     // Completed with every achievement: the day the last one came (or the Platinum)

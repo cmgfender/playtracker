@@ -485,12 +485,14 @@ export async function game(view, id, stale) {
       <button class="mitem" id="g-merge" role="menuitem">${icon('merge')}<span class="grow">Same game as another…</span></button>
       ${toggleItem('g-hidden', g.hidden, 'Hide from library', 'Its hours still count')}
       ${toggleItem('g-lock', g.merge_locked, 'Keep new copies apart', 'A new copy with this title becomes its own game')}
+      <button class="mitem" id="g-checkup" role="menuitem">${icon('check')}<span class="grow">Check this game<span class="d">Everything known about it, and what to fix</span></span></button>
       <button class="mitem" id="g-fixes" role="menuitem">${icon('undo')}<span class="grow">Recent fixes</span></button>
       <button class="mitem danger" id="g-del" role="menuitem">${icon('trash')}<span class="grow">Delete…</span></button></div>`,
     onMount(el, close) {
       const on = (sel, fn) => el.querySelector(sel).addEventListener('click', fn);
       on('#g-edit', () => { close(); editGame(); });
       on('#g-merge', () => { close(); openFix(g, 'merge'); });
+      on('#g-checkup', () => { close(); navigate(`/tidy/game/${id}`); });
       on('#g-fixes', () => { close(); navigate('/fixes'); });
       // quick toggles: made at once, and their toast takes them back
       const flip = (key, msg) => async (ev) => {
