@@ -2,7 +2,7 @@
 import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, lifetime, memo } from '../../services/stats.js';
-import { manualEntry, mergeGames, findOrCreateGame, cleanTitle } from '../../services/library.js';
+import { mergeCandidate, manualEntry, mergeGames, findOrCreateGame, cleanTitle } from '../../services/library.js';
 import { normalizeTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
@@ -102,7 +102,8 @@ export function register(r, app, ctx) {
       if (minutes > 0) past = { minutes, start, end, coarse: x.coarse === true };
     }
     const now = Date.now();
-    return fix(c, { kind: 'add_game', label: `Added ${cleanTitle(title)}`, scope: {}, extraGames: (gid) => [gid] }, () => tx(db, () => {
+    const target = c.body.merge === false ? null : mergeCandidate(db, title);
+    return fix(c, { kind: 'add_game', label: `Added ${cleanTitle(title)}`, scope: { games: target ? [target.id] : [] }, extraGames: (gid) => [gid] }, () => tx(db, () => {
       const gid = c.body.merge === false
         ? Number(db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(cleanTitle(title), normalizeTitle(title), coverUrl, now, now).lastInsertRowid)
         : findOrCreateGame(db, { title, coverUrl }, { autoMerge: true, now });

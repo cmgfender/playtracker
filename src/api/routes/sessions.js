@@ -177,6 +177,7 @@ export function register(r, app, ctx) {
     if (!started && ended) started = ended - minutes * MIN;
     if (!started) { ended = now; started = now - minutes * MIN; }
     if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
+    if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
     if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
     const logged = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } }, () => tx(db, () => {
       const e = manualEntry(db, gameId, now);
@@ -199,6 +200,16 @@ export function register(r, app, ctx) {
     return logged;
   }, { summary: 'Log a manual session', body: '{ game_id, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
 
+  // Only manual play owns this timestamp. Preserve independent dates reported by an account or API.
+  function updateManualLastPlayed(s) {
+    if (s.source !== 'manual' || s.account_id != null) return;
+    db.prepare(`UPDATE entries SET last_played_at = (
+      SELECT MAX(COALESCE(ended_at, window_end)) FROM sessions WHERE entry_id = entries.id
+    ) WHERE id = ? AND platform = 'manual' AND (
+      last_played_at IS NULL OR last_played_at = ? OR last_played_at < (SELECT ended_at FROM sessions WHERE id = ?)
+    )`).run(s.entry_id, s.ended_at ?? s.window_end, s.id);
+  }
+
   function changeSession(id, patch) {
     const s = db.prepare('SELECT s.*, e.platform, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
     if (!s) throw new HttpError(404, 'Session not found');
@@ -218,6 +229,9 @@ export function register(r, app, ctx) {
     if (times && st && en && en <= st) throw new HttpError(400, 'ended_at must be after started_at');
     // as when it is logged: an edit must not move a session into days that have not happened
     if (times && Math.max(st || 0, en || 0) > Date.now() + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
+    if (local && times && st && en && !('minutes' in patch) && s.minutes * MIN > en - st) {
+      throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
+    }
     if ('minutes' in patch) {
       const m = toInt(patch.minutes);
       if (!m || m <= 0 || m > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
@@ -235,6 +249,7 @@ export function register(r, app, ctx) {
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
+    if (times) updateManualLastPlayed(s);
   }
 
   function removeSession(id) {
@@ -249,6 +264,7 @@ export function register(r, app, ctx) {
     }
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
+    updateManualLastPlayed(s);
     return 'deleted';
   }
 
