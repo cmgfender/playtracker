@@ -179,3 +179,40 @@ test('clearing a manual session boundary cannot move its minutes to the creation
   }
   assert.equal((await call('GET', '/sessions/' + s.id)).ended_at, s.ended_at);
 });
+
+test('undoing Add Game must not cascade-delete a later session', async t => {
+  const restart = start(t);
+  const game = await call('POST', '/games', { title: 'Later play' });
+  const play = await call('POST', '/sessions', { game_id: game.id, minutes: 45 });
+  const undo = await call('POST', '/changes/' + game.change.id + '/undo');
+  restart();
+  assert.equal((await call('GET', '/sessions/' + play.id)).minutes, 45);
+  assert.equal((await call('GET', '/stats/lifetime')).total_minutes, 45);
+  assert.ok(undo.kept > 0);
+});
+
+test('undoing a first counted play keeps later play on its new copy', async t => {
+  start(t);
+  const game = await call('POST', '/games', { title: 'Two sessions' });
+  await call('PATCH', '/entries/' + game.entries[0].id, { excluded: true });
+  const add = minutes => call('POST', '/sessions', { game_id: game.id, minutes });
+  const first = await add(20);
+  const second = await add(50);
+  const undo = await call('POST', '/changes/' + first.change.id + '/undo');
+  assert.equal((await call('GET', '/sessions/' + second.id)).minutes, 50);
+  assert.equal((await call('GET', '/stats/lifetime')).total_minutes, 50);
+  await call('POST', '/changes/' + undo.change.id + '/undo');
+  assert.equal((await call('GET', '/stats/lifetime')).total_minutes, 70);
+});
+
+test('undoing the newest manual session keeps a backdated session logged later', async t => {
+  start(t);
+  const game = await call('POST', '/games', { title: 'Backdated' });
+  const add = ended_at => call('POST', '/sessions', { game_id: game.id, minutes: 30, ended_at });
+  const first = await add('2025-06-12T10:00Z');
+  const earlier = await add('2025-03-01T10:00Z');
+  await call('POST', '/changes/' + first.change.id + '/undo');
+  const after = await call('GET', '/games/' + game.id);
+  assert.equal(after.last_played_at, earlier.ended_at);
+  assert.equal(after.entries[0].last_played_at, earlier.ended_at);
+});

@@ -427,7 +427,13 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (sets.length) db.prepare(`UPDATE ${t.name} SET ${sets.join(', ')} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...args, ...t.pk.map((x) => was[x]));
       }
     }
-    // 3. rows it made go, children first
+    // 3. rows it made go, children first. Anything still attached after those
+    // deletions belongs to a later edit or report. Deleting its copy would cascade.
+    const removedManual = [];
+    const hasLaterData = db.prepare(`SELECT 1 WHERE
+      EXISTS (SELECT 1 FROM sessions WHERE entry_id = ? AND source != 'inferred')
+      OR EXISTS (SELECT 1 FROM achievements WHERE entry_id = ?)
+      OR EXISTS (SELECT 1 FROM snapshots WHERE entry_id = ?)`);
     for (const t of [...tables].reverse()) {
       const { b, a } = maps.get(t.name);
       for (const [k, row] of a) {
@@ -435,9 +441,15 @@ export function undoChange(db, id, { settings = null } = {}) {
         const now = cur(t, row);
         if (!now) continue;
         if (!sameThing(t, row, now)) { kept++; continue; }
+        if (t.name === 'entries' && hasLaterData.get(row.id, row.id, row.id)) {
+          touchedEntries.add(row.id);
+          kept++;
+          continue;
+        }
         if (t.name === 'games' && db.prepare('SELECT 1 FROM entries WHERE game_id = ?').get(row.id)) { kept++; continue; }
         touchedGames.add(t.name === 'games' ? now.id : now.game_id);
         if (t.name !== 'entries' && now.entry_id != null) touchedEntries.add(now.entry_id);
+        if (t.name === 'sessions' && now.source === 'manual') removedManual.push(now);
         db.prepare(`DELETE FROM ${t.name} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...t.pk.map((x) => row[x]));
       }
     }
@@ -446,6 +458,16 @@ export function undoChange(db, id, { settings = null } = {}) {
     // a session the copy holds counts. (A synced copy keeps the platform's total: minutes it says
     // were played that no session holds any more are history.)
     const sums = db.prepare("SELECT e.account_id, e.playtime_min, e.baseline_min, COALESCE((SELECT SUM(minutes) FROM sessions s WHERE s.entry_id = e.id AND s.source != 'inferred'), 0) m FROM entries e WHERE e.id = ?");
+    // A later correction can have an earlier play date. Restoring the entry's
+    // old timestamp alone would lose that date, or the date of a delayed report.
+    const restoreDate = db.prepare(`UPDATE entries SET last_played_at = (
+      SELECT MAX(played) FROM (
+        SELECT ended_at AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
+        UNION ALL SELECT json_extract(NULLIF(entries.meta, ''), '$.reported_last_played_at')
+        UNION ALL SELECT entries.last_played_at WHERE entries.last_played_at IS NOT ?
+      )
+    ) WHERE id = ? AND platform = 'manual' AND account_id IS NULL`);
+    for (const row of removedManual) restoreDate.run(row.ended_at, row.entry_id);
     const settle = new Set([...redate, ...touchedEntries]);
     for (const gid of touchedGames) if (gid != null) for (const r of db.prepare('SELECT id FROM entries WHERE game_id = ?').all(gid)) settle.add(r.id);
     for (const id of settle) {

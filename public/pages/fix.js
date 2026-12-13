@@ -141,18 +141,22 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body">${sel ? '<p class="fx-note pulse">Working it out…</p>' : '<p class="fx-note">Pick what is true to see what it changes.</p>'}</div></section>
       ${extra}
       <p class="fx-undo">${icon('undo', 'ic-inline')}<span>You can undo this right after, or later from <a class="link" href="/fixes" data-link data-close>Recent fixes</a>.</span></p>`,
-    foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" ${sel ? '' : 'disabled'}>${sel ? esc(sel.cta) : 'Choose one'}</button>`,
+    foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" disabled>${sel ? esc(sel.cta) : 'Choose one'}</button>`,
     onMount(el, close) {
       const go = el.querySelector('#fx-go');
       const out = el.querySelector('.fx-body');
+      let pending;
+      let saving = false;
       const show = async () => {
+        clearTimeout(pending);
+        if (saving || !el.isConnected) return;
         const my = ++seq;
         el.querySelectorAll('[data-choice]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.choice === sel?.id)));
         el.querySelectorAll('[data-input]').forEach((x) => { x.hidden = x.dataset.input !== sel?.id; });
         go.textContent = sel ? sel.cta : 'Choose one';
         go.className = `btn ${sel?.danger ? 'danger solid' : 'primary'}`;
         const ready = sel && (!sel.ready || sel.ready(el));
-        go.disabled = !ready;
+        go.disabled = !ready || !sel.open;
         if (!sel) return;
         if (sel.open) { out.innerHTML = `<p class="fx-note">${sel.openNote || 'Next, you pick the dates. You see the change there before saving it.'}</p>`; return; }
         if (!ready) { out.innerHTML = `<p class="fx-note">${sel.waiting || 'One more step above.'}</p>`; return; }
@@ -164,7 +168,13 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
           if (my !== seq || !el.isConnected) return;
           out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${sel.preview ? sel.preview(p) : effectHtml(p.effect, p.kind)}`;
           out.style.minHeight = '';
-        } catch (e) { if (my === seq && el.isConnected) { out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; out.style.minHeight = ''; } }
+          go.disabled = false;
+        } catch (e) {
+          if (my !== seq || !el.isConnected) return;
+          out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p><button type="button" class="btn sm" data-retry>Retry preview</button>`;
+          out.style.minHeight = '';
+          out.querySelector('[data-retry]').addEventListener('click', show);
+        }
       };
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-choice]');
@@ -181,18 +191,33 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         const n = opts[(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : opts.length - 1)) % opts.length];
         if (n) { e.preventDefault(); n.focus(); n.click(); }
       });
+      // Invalidate the last preview immediately, including during debounced input.
+      el.addEventListener('input', () => {
+        if (saving || sel?.open) return;
+        seq++;
+        go.disabled = true;
+        clearTimeout(pending);
+        pending = setTimeout(show, 400);
+      }, true);
       el.fxRefresh = show; // an input inside a choice asks for a new preview
       for (const c of choices) c.mount?.(el, show);
       go.addEventListener('click', async () => {
-        if (!sel || go.disabled) return;
+        if (!sel || go.disabled || saving) return;
         if (sel.open) { close(); sel.open(); return; }
+        saving = true;
+        el.querySelector('.mb').inert = true;
         go.setAttribute('aria-busy', 'true'); go.disabled = true;
         try {
           const res = await sel.request(false, el);
           close();
           changeToast(res.change, onDone);
           (sel.done || onDone)(res);
-        } catch (e) { fail(e); go.disabled = false; } finally { go.removeAttribute('aria-busy'); }
+        } catch (e) {
+          saving = false;
+          el.querySelector('.mb').inert = false;
+          fail(e);
+          show();
+        } finally { go.removeAttribute('aria-busy'); }
       });
       if (sel) show();
     },
@@ -722,7 +747,14 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
         }
         list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${(x.platforms || []).map(platDot).join('')} ${fmtMin(x.minutes)}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
       };
-      input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 180); });
+      input.addEventListener('input', () => {
+        s++;
+        delete list.dataset.picked;
+        list.replaceChildren();
+        refresh();
+        clearTimeout(t);
+        t = setTimeout(search, 180);
+      });
       list.addEventListener('click', (e) => {
         const b = e.target.closest('[data-pick]'); if (!b) return;
         list.dataset.picked = b.dataset.pick;

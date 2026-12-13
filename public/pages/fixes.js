@@ -29,7 +29,7 @@ const dayLabel = (t) => {
 };
 
 export async function fixesPage(view, stale) {
-  const r = await api('/changes?limit=100');
+  const r = await api('/changes?limit=200');
   if (stale()) return;
   let lastDay = '';
   const rows = r.items.map((x) => {
@@ -43,9 +43,8 @@ export async function fixesPage(view, stale) {
       ${g ? `<a href="/game/${g.id}" data-link tabindex="-1" aria-hidden="true">${cover(g)}</a>` : `<span class="fx-log-ic" aria-hidden="true">${icon(x.kind === 'undo' ? 'undo' : 'edit')}</span>`}
       <div class="grow"><div class="ttl">${esc(x.label)}</div><div class="sub"><span>${effectLine(x)} · ${fmtTime(x.at)}</span></div></div>${btn}</div>`;
   }).join('');
-  view.innerHTML = `<div class="page-h"><div><h1>Recent fixes</h1><p>Every correction you made, and what it did to your hours. Anything here can be undone.</p></div></div>
-    <div class="card">${rows ? `<div class="list dated">${rows}</div>` : emptyState('undo', 'No fixes yet', 'When you merge games, stop counting a copy, change a session or set dates, it shows up here so you can undo it.')}</div>
-    ${r.next ? '<p class="small muted" style="text-align:center">The 100 most recent are shown. Older fixes are kept for 120 days.</p>' : ''}`;
+  view.innerHTML = `<div class="page-h"><div><h1>Recent fixes</h1><p>See how your corrections affected your hours. Vestigo keeps up to 200 fixes for 120 days.</p></div></div>
+    <div class="card">${rows ? `<div class="list dated">${rows}</div>` : emptyState('undo', 'No fixes yet', 'When you merge games, stop counting a copy, change a session or set dates, it shows up here so you can undo it.')}</div>`;
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-undo]');
     if (!b) return;
