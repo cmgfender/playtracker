@@ -93,6 +93,11 @@ export function register(r, app, ctx) {
     // A reported play date and the timestamp of the API request can be years apart.
     // Keep the reported date independently when the same entry also holds manual sessions.
     const reportedAt = toTime(c.body.last_played_at);
+    // An older report may correct the API date, but cannot erase a later play logged here.
+    const manualEnd = e.platform === 'manual' && reportedAt != null
+      ? db.prepare("SELECT MAX(ended_at) AS latest FROM sessions WHERE entry_id = ? AND source = 'manual'").get(id).latest
+      : null;
+    const lastPlayed = manualEnd != null && manualEnd > reportedAt ? manualEnd : reportedAt;
     const rememberReportedDate = () => {
       if (e.platform !== 'manual' || reportedAt == null) return;
       db.prepare(`UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.reported_last_played_at', ?)
@@ -103,7 +108,7 @@ export function register(r, app, ctx) {
       // total and the entry's sessions keep adding up and nothing is counted twice later
       tx(db, () => {
         rememberReportedDate();
-        db.prepare('UPDATE entries SET last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(reportedAt, id);
+        db.prepare('UPDATE entries SET last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(lastPlayed, id);
       });
       return { ok: true, delta: 0, ignored: 'lower than the current total' };
     }
@@ -113,7 +118,7 @@ export function register(r, app, ctx) {
         db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, note, created_at) VALUES (?, 'api', 'play', ?, ?, ?, ?, ?)")
           .run(id, delta, e.last_synced_at || e.first_seen_at, now, note, now);
       }
-      db.prepare('UPDATE entries SET playtime_min = ?, last_synced_at = ?, last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(total, now, reportedAt, id);
+      db.prepare('UPDATE entries SET playtime_min = ?, last_synced_at = ?, last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(total, now, lastPlayed, id);
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
@@ -244,6 +249,9 @@ export function register(r, app, ctx) {
     if (times && st && en && en <= st) throw new HttpError(400, 'ended_at must be after started_at');
     // as when it is logged: an edit must not move a session into days that have not happened
     if (times && Math.max(st || 0, en || 0) > Date.now() + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
+    if (times && s.source === 'manual' && (st == null || en == null)) {
+      throw new HttpError(400, 'A manual session needs both started_at and ended_at');
+    }
     if (local && times && st && en && !('minutes' in patch) && s.minutes * MIN > en - st) {
       throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
     }

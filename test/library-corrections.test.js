@@ -152,3 +152,30 @@ test('undoing a metadata-only merge restores the original status and console', a
   assert.equal(restored.status, g.status);
   assert.deepEqual(restored.entries, g.entries);
 });
+
+test('a late total cannot hide newer manual play, even after restart and undo', async t => {
+  const restart = start(t);
+  const g = await call('POST', '/games', { title: 'Out of order' });
+  const s = await call('POST', '/sessions', { game_id: g.id, minutes: 60, ended_at: '2025-03-10T12:00Z' });
+  const last = async () => (await call('GET', '/games/' + g.id)).entries.find(e => e.id === s.entry_id).last_played_at;
+  const reported = '2024-01-02T10:00Z';
+  for (const total of [30, 60, 90]) {
+    await call('POST', '/entries/' + s.entry_id + '/playtime', { playtime_minutes: total, last_played_at: reported });
+    assert.equal(await last(), s.ended_at);
+  }
+  restart();
+  const del = await call('DELETE', '/sessions/' + s.id);
+  assert.equal(await last(), Date.parse(reported));
+  await call('POST', '/changes/' + del.change.id + '/undo');
+  assert.equal(await last(), s.ended_at);
+});
+
+test('clearing a manual session boundary cannot move its minutes to the creation date', async t => {
+  start(t);
+  const g = await call('POST', '/games', { title: 'Missing time' });
+  const s = await call('POST', '/sessions', { game_id: g.id, minutes: 40, ended_at: '2022-02-15T12:00Z' });
+  for (const patch of [{ ended_at: null }, { started_at: '' }, { started_at: null, ended_at: null }]) {
+    await assert.rejects(call('PATCH', '/sessions/' + s.id, patch), /manual session needs/);
+  }
+  assert.equal((await call('GET', '/sessions/' + s.id)).ended_at, s.ended_at);
+});
