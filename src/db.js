@@ -571,6 +571,18 @@ export const SCHEMA_VERSION = MIGRATIONS.length;
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
+  // Check existing libraries before changing the journal or running migrations.
+  if (file !== ':memory:') {
+    try {
+      db.exec('PRAGMA busy_timeout = 5000');
+      if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') {
+        throw new Error('Library integrity check failed. Keep the original file and compare a verified backup before restoring.');
+      }
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   // an 8 MB page cache (SQLite's default is 2 MB: stats over a large library re-read the same pages
   // from the OS on every query), and a WAL that shrinks back to 32 MB once checkpointed instead of

@@ -569,14 +569,14 @@ export class SyncService {
       let state = account.state;
       let info = null;
       let complete = !pushedItems;
+      let capped = false;
       if (!items) {
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
         items = res.items;
         state = res.state ?? state;
         info = res.info || null;
         if (res.complete === false) complete = false;
-        // a list cut off at the platform's cap: titles it no longer shows were not removed
-        if (res.capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
+        capped = !!res.capped;
         if (res.warning) warnings.push(res.warning);
         if (!items) throw new Error('This account receives data through the API (POST /api/v1/accounts/:id/report)');
       }
@@ -584,6 +584,8 @@ export class SyncService {
       const warning = warnings.length ? warnings.join('; ').slice(0, 1000) : null;
       const stats = tx(db, () => {
         if (!live()) throw new Error('Account not found');
+        // a list cut off at the platform's cap: titles it no longer shows were not removed
+        if (capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
         // with the state fetched in this sync (e.g. the account creation date that bounds history)
         const s = applyItems(db, { ...account, state: { ...account.state, ...(state || {}) } }, items, { settings: this.settings.all(), now, syncId, initial, source: 'sync', complete });
         // learned last-played semantics (from presence) accumulate per account

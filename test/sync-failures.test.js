@@ -101,3 +101,20 @@ test('PlayStation: tokens renewed at the start of a sync are kept even when the 
   assert.equal(state.access_token, 'A2');
   assert.equal(state.account_id, '42', 'the rest of the state stays');
 });
+
+test('a capped response cannot clear missing flags if applying the library fails', async t => {
+  const { providers } = await import('../src/providers/index.js');
+  const w = world();
+  t.after(() => w.db.close());
+  const original = providers.steam.fetchLibrary;
+  t.after(() => { providers.steam.fetchLibrary = original; });
+  w.db.exec("INSERT INTO games(id,title,norm_title,created_at,updated_at) VALUES(1,'Old','old',1,1)");
+  w.db.prepare("INSERT INTO entries(account_id,game_id,platform,ext_id,title,first_seen_at,missing_since) VALUES(?,1,'steam','1','Old',1,123)").run(w.id);
+  providers.steam.fetchLibrary = async () => ({ capped:true, complete:false, items:[] });
+  w.db.exec("CREATE TRIGGER abortSync BEFORE UPDATE OF games_seen ON syncs BEGIN SELECT RAISE(ABORT,'interrupt test'); END");
+  await assert.rejects(w.svc.sync(w.id),/interrupt test/);
+  assert.equal(w.db.prepare('SELECT missing_since FROM entries').get().missing_since,123);
+  w.db.exec('DROP TRIGGER abortSync');
+  await w.svc.sync(w.id);
+  assert.equal(w.db.prepare('SELECT missing_since FROM entries').get().missing_since,null);
+});

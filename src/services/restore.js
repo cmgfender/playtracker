@@ -27,9 +27,14 @@ function check(db, source) {
 // Merge two ordered streams in bounded pages. Only field names and counts
 // leave the server, never the old or current text of personal notes.
 function* records(db, table) {
-  const sql = table === 'dismissed_duplicates'
-    ? 'SELECT key id,created_at FROM dismissed_duplicates WHERE key>? ORDER BY key'
-    : 'SELECT r.*,e.game_id FROM ' + table + ' r JOIN entries e ON e.id=r.entry_id WHERE r.id>? ORDER BY r.id';
+  // Use the game's own key for one-to-one metadata. A tag group is one
+  // comparison unit, sorted explicitly so insertion order never matters.
+  let sql;
+  if (table === 'dismissed_duplicates') sql = 'SELECT key id,created_at FROM dismissed_duplicates WHERE key>? ORDER BY key';
+  else if (table === 'entries') sql = 'SELECT * FROM entries WHERE id>? ORDER BY id';
+  else if (table === 'game_meta' || table === 'suggest_feedback') sql = 'SELECT game_id id,* FROM ' + table + ' WHERE game_id>? ORDER BY game_id';
+  else if (table === 'game_tags') sql = 'SELECT game_id id,game_id,json_group_array(json_array(kind,name)) tags FROM (SELECT * FROM game_tags WHERE game_id>? ORDER BY game_id,kind,name) GROUP BY game_id ORDER BY game_id';
+  else sql = 'SELECT r.*,e.game_id FROM ' + table + ' r JOIN entries e ON e.id=r.entry_id WHERE r.id>? ORDER BY r.id';
   const read = db.prepare(sql + ' LIMIT 500');
   let cursor = table === 'dismissed_duplicates' ? '' : Number.MIN_SAFE_INTEGER;
   for (;;) {
@@ -62,12 +67,11 @@ function compareRecords(db, source, table, fields) {
 
 // Even swaps with identical grand totals should be visible before confirmation.
 function compareGames(db, source) {
-  const query = `SELECT g.id,g.title,g.notes,g.rating,g.status,g.favorite,g.hidden,
-      g.started_on,g.beaten_on,g.completed_on,g.dropped_on,COALESCE(SUM(CASE WHEN e.excluded=0 THEN e.playtime_min END),0) minutes
+  const query = `SELECT g.*,COALESCE(SUM(CASE WHEN e.excluded=0 THEN e.playtime_min END),0) minutes
     FROM games g LEFT JOIN entries e ON e.game_id=g.id GROUP BY g.id ORDER BY g.id`;
   const live = new Map(db.prepare(query).all().map(g => [g.id,g]));
   const changes = new Map();
-  const recordsChanged = Object.fromEntries(['sessions','achievements','dismissed_duplicates'].map(t => [t, compareRecords(db,source,t,changes)]));
+  const recordsChanged = Object.fromEntries(tables.filter(t => t !== 'games').map(t => [t, compareRecords(db,source,t,changes)]));
   const result = { removed:0, added:0, modified:0, examples:[], recordsChanged };
   const change = (kind, before, after) => {
     result[kind]++;

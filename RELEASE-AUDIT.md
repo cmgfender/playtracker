@@ -72,3 +72,20 @@ A disposable database from the earlier engine reproduced 780 minutes instead of 
 The expanded run passed all 1,138 non-UI checks and 191 additional browser checks. The primary browser run passed 74 of 77 under concurrent load. A literal arrow was replaced with plain text. That style check and two timing misses passed in isolation without changing thresholds. The 3,000-session screen took 1,025 ms for initial rows and at most 256 ms per additional page in isolation. Performance under contention remains variable. The final 52 focused checks include two repeatable Chromium tests using a simulated 480-to-420 correction. These counts overlap.
 
 With Node 22, dependencies and Chromium installed, run the focused set with `node --test --test-concurrency=1 test/library-corrections.test.js test/backup-digest.test.js test/showcase-charts.test.js test/suite/ui-e2e-transfer-repair.test.js`. Check that the two browser cases ran without skips. Run the complete integration directory with `node --test --test-concurrency=1 test/suite/*.test.js` on an idle machine.
+
+## Beta follow-up from 5a8d1ac
+
+- Librarian caches a single scan for up to a minute per revision. Review labels distinguish evidence from potential matches. Missing release dates are flagged. An apply request repeats the preview check inside the transaction after backup. Edit a session date without changing minutes between preview and confirmation. Expect the old preview to be rejected.
+- File databases undergo SQLite quick_check before migration. Recovery snapshots are checked, and numbered conflict copies remain visible. Restore comparison includes metadata, entries, snapshots, grouping and feedback. Test a metadata-only change and a same-second pair of backups. Check the affected counts without exposing private values.
+- Capped sync cleanup now shares the guarded transaction. A failed apply must preserve missing flags. Filtering Sessions clears hidden selections. Failed reads offer retry. Day grouping takes a single pass per page. Test a selected row, filter change, forced read failure and retry before attempting a bulk edit.
+- Filtered streak calculations now look up play days by session ID. SQLite previously scanned the date index for each qualifying session. No schema migration was needed. On 600 games and 30,600 sessions, cold all-time records plus session lengths took 26,481 ms before and 291 ms after for Steam, 21,227 ms before and 216 ms after for PSN. This is a local comparison under variable load. The speed suite now checks both platforms against the existing limit.
+
+### Verification
+
+The broad non-browser run passed 2,011 tests with one root-only filesystem test skipped. The separate database suite passed all 80. Focused checks during development included 80 sync, backup, correction, engine and browser cases, three Sessions UI cases and seven speed tests. Counts overlap. The broad run preceded the last edits. Focused suites were rerun for affected paths. ESLint and TypeScript passed.
+
+Run `node --test --test-concurrency=1 test/speed-facts.test.js test/sync-failures.test.js test/backup-digest.test.js test/library-corrections.test.js test/suite/server-db.test.js` with Node 22. With Chromium installed add the browser suites listed above and test/suite/ui-e2e-batch5.test.js.
+
+Run `node scripts/check-large-library.js` with free temporary disk space. The script creates an isolated database, checks rollback, reopens, reconciles every entry, checks foreign keys and removes its scratch directory. The test retained 100,000 games, 1,000,000 sessions and 60,000,000 minutes. Reopening took 5.41 seconds under load. This exercises database integrity only. It does not simulate a million-row browser, sync, rollup rebuild or device launch.
+
+Under concurrent CPU profiling, navigation and first Sessions paint missed their budgets (1,513 ms for first rows against 1,500 ms). All four checks passed after the profiler stopped with unchanged thresholds. First rows took 983 ms and the slowest additional page took 220 ms. Treat responsiveness under load as an open risk.

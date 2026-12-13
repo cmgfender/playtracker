@@ -566,3 +566,49 @@ test('legacy transfer repair requires a current preview, preserves a separate ba
   engine.start(options);
   assert.equal(await total(),420);
 });
+
+test('a history-only edit invalidates a Librarian preview even with unchanged minutes', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'review-version-'));
+  const dbFile = join(dir,'fixture.db');
+  t.after(() => { engine.stop(); rmSync(dir,{recursive:true,force:true}); });
+  engine.start({dbFile,scheduler:false,platforms:[]});
+  const g = await call('POST','/games',{title:'Clock',history:{minutes:180,year:2021}});
+  const actions = [{type:'hours',game:g.id,entry:g.entries[0].id,minutes:150}];
+  const {version} = await call('POST','/librarian/apply?dry_run=true',{actions});
+  const other = openDb(dbFile);
+  other.prepare("UPDATE entries SET hist=json_set(hist,'$.manual.ack',1) WHERE id=?").run(g.entries[0].id);
+  other.close();
+  await assert.rejects(call('POST','/librarian/apply',{actions,version}),/library changed/i);
+  assert.equal((await call('GET','/games/'+g.id)).entries[0].playtime_min,180);
+});
+
+test('startup rejects a failed SQLite quick check before migrations or title updates', t => {
+  const dir = mkdtempSync(join(tmpdir(),'startup-check-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const file = join(dir,'test.db');
+  const db = openDb(file);
+  db.exec('CREATE TABLE sample(n INTEGER CHECK(n>=0)); PRAGMA ignore_check_constraints=ON; INSERT INTO sample VALUES(-1)');
+  db.close();
+  assert.throws(() => openDb(file), /integrity check/);
+});
+
+test('restore compares changed metadata, tags and per-copy history without sharing their text', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'metadata-review-'));
+  const options = {dbFile:join(dir,'fixture.db'),scheduler:false,platforms:[]};
+  t.after(()=>{engine.stop();rmSync(dir,{recursive:true,force:true});});
+  engine.start(options);
+  const g = await call('POST','/games',{title:'First',history:{minutes:30,year:2020}});
+  const point = await call('POST','/backups',{});
+  engine.stop();
+  const db = openDb(options.dbFile);
+  db.prepare("INSERT OR REPLACE INTO game_meta(game_id,igdb_id,matched_by,fetched_at,summary) VALUES(?,11,'manual',1,'private description')").run(g.id);
+  db.prepare("INSERT INTO game_tags(game_id,kind,name) VALUES(?,'genre','private tag')").run(g.id);
+  db.prepare("UPDATE entries SET hist=json_set(hist,'$.manual.ack',1) WHERE game_id=?").run(g.id);
+  db.close();
+  engine.start(options);
+  const p = await call('POST','/backups/'+point.name+'/restore?dry_run=true',{});
+  assert.equal(p.before.minutes,p.after.minutes);
+  assert.equal(p.games.modified,1);
+  for (const name of ['game_meta','game_tags','entries']) assert.ok(p.games.examples[0].fields.includes(name),name);
+  assert.doesNotMatch(JSON.stringify(p),/private description|private tag/);
+});

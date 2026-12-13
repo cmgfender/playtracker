@@ -133,27 +133,58 @@ export async function sessions(view, stale) {
     $('#s-more').innerHTML = cursor && all.length < total ? '<span class="tiny dim">Loading more…</span>' : (all.length > 20 ? '<span class="tiny dim">That’s everything</span>' : '');
     $('#s-count').innerHTML = `${esc(periodName())} · ${plural(total, 'session')} · ${fmtMin(totalMin, { short: totalMin >= 6000 })}${f.game_id && all[0] ? ` · ${esc(all[0].title)} <a href="/sessions" data-link class="link">show all games</a>` : ''}`;
     $('#s-bulk-n').textContent = `${sel.size} selected`;
+    if (retry !== null) { showRetry(); return; }
     // after the new rows have painted: a short list asks for the next page at once
     requestAnimationFrame(() => setTimeout(checkMore));
   };
-  let seq = 0; let loading = false;
+  let seq = 0; let loading = false; let retry = null;
+  const showRetry = () => {
+    const more = $('#s-more');
+    more.innerHTML = '<button class="btn sm">Try loading sessions again</button>';
+    more.firstElementChild.onclick = () => load(retry);
+  };
   const load = async (reset = true, initial = null) => {
     // only the latest request may draw (fast filter clicks / typing overlap)
     const my = ++seq;
     loading = true;
     let r;
-    try { r = initial ?? await fetchPage(reset); } finally { if (my === seq) loading = false; }
+    if (reset) {
+      sel.clear();
+      lastPick = null;
+      cursor = null;
+      if (selecting) $('#s-bulk-n').textContent = '0 selected';
+      list.inert = true;
+    }
+    try { r = initial ?? await fetchPage(reset); }
+    catch (err) {
+      if (my !== seq || stale()) return;
+      retry = reset;
+      if (reset) {
+        all = []; total = 0; totalMin = 0;
+        list.inert = false;
+        list.replaceChildren();
+        $('#s-count').textContent = 'Could not load these sessions.';
+      }
+      showRetry();
+      fail(err);
+      return;
+    } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
     const more = !reset && all.length;
-    all = (reset ? [] : all).concat(r.items); total = r.total; totalMin = r.total_minutes; cursor = r.next;
+    retry = null;
+    list.inert = false;
+    if (reset) all = [...r.items];
+    else all.push(...r.items);
+    total = r.total; totalMin = r.total_minutes; cursor = r.next;
     // a fold of launches that the page join cut in two is drawn again whole (rare: one redraw)
     const cut = more && !selecting && r.items.length && sameLaunches(all[all.length - r.items.length - 1], r.items[0]);
     if (more && !cut) drawMore(r.items); else draw();
+    if (selecting && sel.size) dayBoxes();
   };
   // the next page loads as the end of the list comes near
   const checkMore = () => {
     const el = $('#s-more');
-    if (!loading && cursor && all.length < total && el && !view.hidden && el.getBoundingClientRect().top < innerHeight + 600) load(false);
+    if (!stale() && retry === null && !loading && cursor && all.length < total && el && !view.hidden && el.getBoundingClientRect().top < innerHeight + 600) load(false);
   };
   const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) checkMore(); }, { rootMargin: '600px' });
   io.observe($('#s-more'));
@@ -169,7 +200,7 @@ export async function sessions(view, stale) {
     history.replaceState(history.state, '', `/sessions${p.toString() ? `?${p}` : ''}`);
   };
   let t;
-  $('#s-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); syncUrl(); load(); }, 200); });
+  $('#s-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { if (stale()) return; f.q = e.target.value.trim(); syncUrl(); load(); }, 200); });
   // a segment on wide screens, a select on a phone; both stay in step
   const setPeriod = (k) => {
     f.period = k;
@@ -207,11 +238,15 @@ export async function sessions(view, stale) {
     const box = list.querySelector(`[data-sel="${id}"]`);
     if (box) { box.checked = on; box.closest('.item').classList.toggle('sel', on); }
   };
-  const dayBoxes = () => list.querySelectorAll('[data-day-sel]').forEach((b) => {
-    const ids = all.filter((s) => groupByDay([s])[0].day === Number(b.dataset.daySel)).map((s) => s.id);
-    b.checked = ids.length > 0 && ids.every((x) => sel.has(x));
-    b.indeterminate = !b.checked && ids.some((x) => sel.has(x));
-  });
+  // Group once per selection, not once per row for every day header.
+  const dayBoxes = () => {
+    const byDay = new Map(groupByDay(all).map(g => [g.day,g.items]));
+    for (const b of list.querySelectorAll('[data-day-sel]')) {
+      const rows = byDay.get(Number(b.dataset.daySel)) || [];
+      b.checked = rows.length > 0 && rows.every(x => sel.has(x.id));
+      b.indeterminate = !b.checked && rows.some(x => sel.has(x.id));
+    }
+  };
   // shift-click: everything between the last ticked row and this one takes this one's state
   list.addEventListener('click', (e) => {
     const box = e.target.closest('[data-sel]');
@@ -227,7 +262,8 @@ export async function sessions(view, stale) {
   list.addEventListener('change', (e) => {
     const day = e.target.dataset.daySel;
     if (day) {
-      for (const s of all) if (groupByDay([s])[0].day === Number(day)) mark(s.id, e.target.checked);
+      const group = groupByDay(all).find(g => g.day === Number(day));
+      for (const s of group?.items || []) mark(s.id, e.target.checked);
     } else {
       const id = Number(e.target.dataset.sel); if (!id) return;
       mark(id, e.target.checked);
@@ -236,7 +272,7 @@ export async function sessions(view, stale) {
     $('#s-bulk-n').textContent = `${sel.size} selected`;
   });
   $('#s-bulk').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-bulk]'); if (!b || !sel.size) return;
+    const b = e.target.closest('[data-bulk]'); if (!b || !sel.size || list.inert) return;
     const action = b.dataset.bulk;
     const ids = [...sel];
     const picked = all.filter((x) => sel.has(x.id));

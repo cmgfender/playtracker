@@ -1,4 +1,5 @@
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
+import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
 import { findDuplicates } from '../../services/duplicates.js';
 import { stillPlaying } from '../../services/status.js';
@@ -7,7 +8,7 @@ import { reinferEntry } from '../../services/inference.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, playthroughQuestions } from '../../services/playthroughs.js';
 import { historyContext } from '../../services/histcontext.js';
 import { transferRepairs } from '../../services/changes.js';
-import { memo } from '../../services/stats.js';
+import { dataVersion } from '../../services/stats.js';
 
 const day = 86400000;
 const conflict = () => { throw new HttpError(409, 'The library changed. Refresh Librarian and review the new totals.'); };
@@ -53,7 +54,9 @@ function review(db, include) {
     if (ids.has(id)) return;
     ids.add(id);
     const until = ignored.get(id);
-    issues.push({ id, group, game, title: g.title, cover_url: g.cover_url, why,
+    const evidence = /^(balance:|igdb:|details:|day:)/.test(key) ? 'Verified data' :
+      group === 'Matches' || group === 'Editions' ? 'Possible match' : 'Needs review';
+    issues.push({ id, group, evidence, game, title: g.title, cover_url: g.cover_url, why,
       state: until === 0 ? 'kept' : until > Date.now() ? 'later' : 'open', ...extra });
   };
   for (const x of db.prepare(`SELECT e.game_id, e.id, e.playtime_min, COALESCE(SUM(s.minutes),0) m FROM entries e
@@ -111,13 +114,27 @@ function review(db, include) {
     }
   }
   for (const g of stillPlaying(db)) add(g.game_id, 'Status', 'idle:' + g.game_id, 'Marked Playing with no recent activity.', { idle: g });
-  for (const g of games) if (!g.cover_url || !g.igdb_id) add(g.id, 'Details', 'details:' + g.id, g.cover_url ? 'No database match yet.' : g.igdb_id ? 'This game is missing its cover.' : 'No cover or database match yet.');
+  for (const g of games) {
+    const missing = [!g.cover_url && 'cover', !g.igdb_id && 'database match', !g.release_date && 'release date'].filter(Boolean);
+    if (missing.length) add(g.id, 'Details', 'details:' + g.id, 'Missing ' + missing.join(', ') + '.', { missing });
+  }
   return { repairs:transferRepairs(db).length, ledger:hours(db,include), checked: games.length, issues, scanned_at: Date.now() };
 }
 
 export function register(r, app, ctx) {
   const { db, settings, fix, dry, FIX_Q, copyBeforeImport } = ctx;
-  const scan = () => memo(db, 'librarian:' + Math.floor(Date.now() / 60000), () => review(db,settings.get('stats_estimates') !== 'exclude'));
+  // Keep a single scan per revision. A large library must not accumulate a
+  // separate copy of every finding for each minute the dashboard is open.
+  let cached;
+  const scan = () => {
+    const key = dataVersion(db);
+    const now = Date.now();
+    if (!cached || cached.key !== key || now < cached.result.scanned_at || now >= cached.until) {
+      const result = review(db,settings.get('stats_estimates') !== 'exclude');
+      cached = {key, result, until: now + 60000};
+    }
+    return cached.result;
+  };
   r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
 
   r.get('/api/v1/librarian/hours/:id', c => {
@@ -150,23 +167,26 @@ export function register(r, app, ctx) {
         games.add(id);
       }
     }
-    const describe = () => JSON.stringify([actions,
+    const describe = () => createHash('sha256').update(JSON.stringify([actions, settings.get('stats_estimates'),
       db.prepare('SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE excluded=0').get().m,
       [...games].map(id => [
-      db.prepare('SELECT id,title,created_at,updated_at,merge_locked FROM games WHERE id=?').get(id),
-      db.prepare('SELECT id,first_seen_at,playtime_min,baseline_min,excluded FROM entries WHERE game_id=? ORDER BY id').all(id),
-    ])]);
+      db.prepare('SELECT * FROM games WHERE id=?').get(id),
+      db.prepare('SELECT igdb_id,release_date FROM game_meta WHERE game_id=?').get(id),
+      db.prepare('SELECT id,account_id,platform,ext_id,first_seen_at,first_played_at,playtime_min,baseline_min,excluded,hist FROM entries WHERE game_id=? ORDER BY id').all(id),
+      db.prepare('SELECT s.id,s.entry_id,s.kind,s.minutes,s.started_at,s.ended_at,s.window_start,s.window_end FROM sessions s JOIN entries e ON e.id=s.entry_id WHERE e.game_id=? ORDER BY s.id').all(id),
+    ])])).digest('hex');
     const version = describe();
     if (c.body.version != null && c.body.version !== version) conflict();
     const major = actions.length > 1 || ['merge','split','transfer'].includes(actions[0].type);
     if (!dry(c) && major) {
       await copyBeforeImport(c);
-      if (version !== describe()) conflict();
     }
     const title = ctx.gameTitle(actions[0].game);
     const label = actions.length > 1 ? 'Applied ' + actions.length + ' Librarian corrections' :
       ({ merge:'Merged copies of ', split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
     const out = fix(c, { kind: 'librarian', label, scope: { games: [...games], deep: actions.some(a => a.type === 'merge') }, extraGames: x => x.created }, () => {
+      // The snapshot may have yielded. Check again under the write lock.
+      if (!dry(c) && version !== describe()) conflict();
       const created = [];
       for (const a of actions) {
         if (a.type === 'merge') {

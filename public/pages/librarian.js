@@ -172,7 +172,7 @@ export async function librarian(view, stale) {
       ${selected.size ? `<button class="btn primary" id="lr-batch">Review selected (${selected.size})</button>` : ''}`;
     q('#lr-list').innerHTML = filtered.slice(0,limit).map(x => `<article class="lr-item card" data-row="${index.get(x)}">
       <a href="/game/${x.game}" data-link aria-label="${esc(x.title)}">${cover(x)}</a>
-      <div class="grow"><div class="lr-tag">${fresh(x) ? 'New · ' : ''}${x.group}${x.platform ? ' · ' + esc(x.platform) : ''}</div>
+      <div class="grow"><div class="lr-tag">${fresh(x) ? 'New · ' : ''}${x.group}${x.evidence ? ' · ' + esc(x.evidence) : ''}${x.platform ? ' · ' + esc(x.platform) : ''}</div>
         <h3><button data-game="${x.game}">${esc(x.title)}${x.other ? ' / ' + esc(x.other) : ''}</button></h3>
         <p>${esc(x.why)}</p>
         ${x.copies ? `<div class="lr-sources">${x.copies.map(e => `<span>${source(e)} <b>${fmtMin(e.playtime_min)}</b></span>`).join('')}</div>` : ''}
@@ -295,9 +295,9 @@ async function restorePoints() {
           modal({title:'Restore this library?',body:`<p>${esc(file.name)}</p>
             <p><b>Current</b><br>${totals(p.before)}</p><p><b>After restore</b><br>${totals(p.after)}</p>
             <p><b>Games by ID</b> · ${p.games.added} added · ${p.games.removed} removed · ${p.games.modified} changed (including notes, ratings, status and dates)</p>
-            ${p.games.recordsChanged ? `<p>Changed records · ${p.games.recordsChanged.sessions} sessions · ${p.games.recordsChanged.achievements} achievements · ${p.games.recordsChanged.dismissed_duplicates} review decisions</p>` : ''}
+            ${p.games.recordsChanged ? `<p>Changed records · ${p.games.recordsChanged.sessions} sessions · ${p.games.recordsChanged.achievements} achievements · ${p.games.recordsChanged.dismissed_duplicates} review decisions · ${p.games.recordsChanged.entries ?? 0} copies · ${p.games.recordsChanged.game_meta ?? 0} metadata records · ${p.games.recordsChanged.game_tags ?? 0} tag groups</p>` : ''}
             ${p.games.examples.map(x => `<p class="small">Current · ${game(x.before)}<br>Restored · ${game(x.after)}${x.fields?.length ? '<br>Changes · ' + esc(x.fields.join(', ').replaceAll('_',' ')) : ''}</p>`).join('')}
-            <p>Replaces games, sessions, achievements and review decisions. Recent fixes and active presence are cleared. Accounts, sign-ins and settings stay. A safety copy is saved first.</p>
+            <p>Replaces games, copies, metadata, tags, sessions, snapshots, achievements and review decisions. Recent fixes and active presence are cleared. Accounts, sign-ins and settings stay. A safety copy is saved first.</p>
             <label class="row"><input type="checkbox" id="lr-understand">Replace my current library records</label>`,
             foot:'<button class="btn" data-close>Cancel</button><button class="btn danger solid" id="lr-restore" disabled>Restore library</button>',
             onMount(sheet, done) {

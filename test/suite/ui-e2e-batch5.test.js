@@ -371,7 +371,19 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.deepEqual(await page.locator('#s-bulk [data-bulk="baseline"]').evaluate((b) => [b.textContent.trim(), b.title]), ['Lifetime total only', 'Keeps the hours in your lifetime total, off days, weeks and streaks']);
       assert.equal(await page.locator('#s-bulk [data-bulk="play"]').innerText(), 'Count everywhere');
       assert.deepEqual(await page.locator('#s-chips .chip').allInnerTexts().then((x) => x.slice(-4)), ['Logged by me', 'From platforms', 'Imported', 'Lifetime total only']);
-      clean(h);
+      // A failed filter cannot leave invisible rows selected for deletion.
+      await page.route('**/api/v1/sessions?*', route => route.fulfill({
+        status:400, contentType:'application/json', body:JSON.stringify({error:'Temporary session error'})
+      }),{times:1});
+      await page.locator('#s-q').fill('impossible-session-query-102');
+      const retry = page.getByRole('button',{name:'Try loading sessions again'});
+      await retry.waitFor();
+      assert.equal(await page.locator('#s-bulk-n').innerText(),'0 selected');
+      assert.equal(await boxes.count(),0);
+      await retry.click();
+      await retry.waitFor({state:'detached'});
+      assert.equal(await page.locator('#s-bulk-n').innerText(),'0 selected');
+      clean(h,[400]);
     } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { week_starts_on: 1 } }); }
   });
 
