@@ -73,8 +73,8 @@ function howItWorks(platNames) {
   const step = (n, title, text) => `<li><span class="hiw-n" aria-hidden="true">${n}</span><div><b>${title}</b><div class="small muted">${text}</div></div></li>`;
   return `<section class="hiw" aria-labelledby="hiw-h"><h2 id="hiw-h" class="hiw-h">How Vestigo works</h2><ol>
     ${step(1, 'Connect your accounts', `${esc(platList(platNames, 'and') || 'Your platforms')}. Vestigo only reads your own play.`)}
-    ${step(2, 'Your history comes in', 'Every game and every hour you’ve played so far, dated as closely as each platform allows.')}
-    ${step(3, 'New play becomes sessions', `Platforms only keep a running total. When it grows, Vestigo records the difference as a session.
+    ${step(2, 'Your history comes in', 'Vestigo imports the games and hours each platform shares. Older dates may be estimates.')}
+    ${step(3, 'New play becomes sessions', `When a game’s playtime increases, Vestigo records the difference as a session.
       <span class="hiw-ex"><span>Hades</span><span>41h 20m</span>${icon('arrowR', 'ic-inline')}<span>43h 00m</span><span class="hiw-eq">= 1h 40m session</span></span>`)}
   </ol></section>`;
 }

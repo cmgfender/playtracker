@@ -1208,16 +1208,28 @@ function render() {
     setTitle('Sign in');
     $('#app').innerHTML = `<div class="login"><form class="card stack" id="login-form">
       <div class="login-head">${brand({ stacked: true, link: false })}${tagline()}</div>
-      <div class="field"><label>Password</label><input class="input" type="password" name="password" autocomplete="current-password" required autofocus></div>
+      <div class="field"><label for="login-password">Password</label><input class="input" id="login-password" type="password" name="password" autocomplete="current-password" aria-describedby="login-error" required autofocus>
+        <div id="login-error" role="alert"></div></div>
       <button class="btn primary" style="width:100%">Sign in</button></form></div>`;
     linkLabels($('#app'));
     $('#login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const form = e.currentTarget;
+      const submit = form.querySelector('button');
+      if (submit.disabled) return;
+      const error = form.querySelector('#login-error');
+      error.textContent = '';
+      submit.disabled = true;
       try {
-        await api('/auth/login', { method: 'POST', body: { password: e.target.password.value } });
-        state.needLogin = false;
-        await boot({ focus: true });
-      } catch (err) { fail(err); }
+        await api('/auth/login', { method: 'POST', body: { password: form.password.value } });
+      } catch (err) {
+        error.textContent = err.message || 'Could not sign in. Try again.';
+        submit.disabled = false;
+        return;
+      }
+      state.needLogin = false;
+      try { await boot({ focus: true }); }
+      catch (err) { submit.disabled = false; fail(err); }
     });
     return;
   }

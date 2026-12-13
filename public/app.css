@@ -611,6 +611,13 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 
 /* empty / skeleton */
 .empty { text-align: center; padding: 48px 16px; color: var(--muted); }
+#login-error { color: var(--bad-ink); font-weight: 600; }
+#login-error:empty { margin: 0; }
+@media (max-width: 600px) {
+  /* Keep the primary action above the bottom tabs on compact screens. */
+  #lib-items > .empty { padding: 12px 4px 24px; }
+  #lib-items > .empty .em-ic, #lib-items > .empty .em-trail { display: none; }
+}
 .empty .em-ic { width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 20px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--accent-ink); }
 .empty .em-ic svg { width: 30px; height: 30px; }
 .empty h2 { color: var(--text); margin-bottom: 6px; }
