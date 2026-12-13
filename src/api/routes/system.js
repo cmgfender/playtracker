@@ -1,7 +1,7 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, heatmap, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
@@ -88,7 +88,10 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/showcase', () => {
     const weekStartsOn = settings.get('week_starts_on');
-    const year = new Date().getFullYear();
+    const now = new Date();
+    const year = now.getFullYear();
+    let zone = null;
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* older embedded engines */ }
     const estimates = estimatesParam({}, settings);
     // like the dashboard: today and this week are tracked play only; the year and the heatmap
     // follow the estimates setting
@@ -104,7 +107,9 @@ export function register(r, app, ctx) {
     const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
       tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id];
     return {
-      generated_at: Date.now(), year,
+      generated_at: now.getTime(), year,
+      reporting_day: dayKey(now.getTime()), reporting_hour: now.getHours(),
+      reporting_zone: zone, reporting_offset: -now.getTimezoneOffset(),
       lifetime: lifetime(db),
       today: { total_minutes: today.total_minutes, sessions: today.sessions, games_played: today.games_played, hours: todayHours(db) },
       week, year_stats: thisYear,
@@ -125,7 +130,7 @@ export function register(r, app, ctx) {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
       + 'achievements of the last 30 days, facts for today, recent and coming milestones',
     tag: 'stats',
-    returns: '{ generated_at, year, lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
+    returns: '{ generated_at, year, reporting_day, reporting_hour, reporting_zone, reporting_offset (minutes east of UTC), lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
       + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) }, '
       + 'trophy_case (as /stats/trophy-case), records: { longest_session, biggest_day, best_week, highlights } (all time, tracked play), '

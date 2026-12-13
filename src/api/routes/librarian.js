@@ -24,7 +24,21 @@ export function correctHours(db, entry, minutes, settings) {
   reinferEntry(db, entry.id, { settings });
 }
 
-function review(db) {
+function hours(db, include, game = null) {
+  const where = game == null ? '' : ' WHERE e.game_id=?';
+  const params = game == null ? [] : [game];
+  const {total,excluded} = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded=0 THEN playtime_min END),0) total,
+    COALESCE(SUM(CASE WHEN excluded=1 THEN playtime_min END),0) excluded FROM entries e${where}`).get(...params);
+  const parts = db.prepare(`SELECT kind,SUM(s.minutes) m FROM sessions s JOIN entries e ON e.id=s.entry_id AND e.excluded=0${where} GROUP BY kind`).all(...params);
+  const byKind = Object.fromEntries(parts.map(x => [x.kind,x.m]));
+  const recorded = byKind.play || 0, dated = byKind.estimate || 0, undated = byKind.baseline || 0;
+  const charted = Math.round(db.prepare(`SELECT COALESCE(SUM(minutes),0) m FROM play_days WHERE excluded=0${include ? '' : ' AND estimated=0'}${game == null ? '' : ' AND game_id=?'}`).get(...params).m);
+  const difference = total - recorded - dated - undated;
+  return { total, recorded, dated, undated, excluded, charted, include, difference,
+    chart_difference:charted - recorded - (include ? dated : 0) };
+}
+
+function review(db, include) {
   const issues = [];
   const games = db.prepare(`SELECT g.id,g.title,g.cover_url,g.merge_locked,g.created_at,m.igdb_id,m.release_date
     FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.hidden=0 ORDER BY g.id`).all();
@@ -41,6 +55,10 @@ function review(db) {
     issues.push({ id, group, game, title: g.title, cover_url: g.cover_url, why,
       state: until === 0 ? 'kept' : until > Date.now() ? 'later' : 'open', ...extra });
   };
+  for (const x of db.prepare(`SELECT e.game_id, e.id, e.playtime_min, COALESCE(SUM(s.minutes),0) m FROM entries e
+    LEFT JOIN sessions s ON s.entry_id=e.id WHERE e.excluded=0 GROUP BY e.id HAVING ABS(e.playtime_min-COALESCE(SUM(s.minutes),0))>=1`).all()) {
+    add(x.game_id,'Hours','balance:'+x.id, 'This copy counts '+fmtMinutes(x.playtime_min)+' but its records add up to '+fmtMinutes(x.m)+'. Check sessions before editing.',{ entry:x.id });
+  }
   const dup = findDuplicates(db, { limit: 5000 });
   for (const x of dup.double_counted) {
     const e = x.entries.find(e => e.id === x.suggest_exclude);
@@ -93,14 +111,19 @@ function review(db) {
   }
   for (const g of stillPlaying(db)) add(g.game_id, 'Status', 'idle:' + g.game_id, 'Marked Playing with no recent activity.', { idle: g });
   for (const g of games) if (!g.cover_url || !g.igdb_id) add(g.id, 'Details', 'details:' + g.id, g.cover_url ? 'No database match yet.' : g.igdb_id ? 'This game is missing its cover.' : 'No cover or database match yet.');
-  return { checked: games.length, issues, scanned_at: Date.now() };
+  return { ledger:hours(db,include), checked: games.length, issues, scanned_at: Date.now() };
 }
 
 export function register(r, app, ctx) {
   const { db, settings, fix, dry, FIX_Q, copyBeforeImport } = ctx;
-  const scan = () => memo(db, 'librarian:' + Math.floor(Date.now() / 60000), () => review(db));
+  const scan = () => memo(db, 'librarian:' + Math.floor(Date.now() / 60000), () => review(db,settings.get('stats_estimates') !== 'exclude'));
   r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
 
+  r.get('/api/v1/librarian/hours/:id', c => {
+    const id = Number(c.params.id);
+    if (!Number.isSafeInteger(id) || !db.prepare('SELECT id FROM games WHERE id=?').get(id)) throw new HttpError(404,'Game not found');
+    return hours(db, settings.get('stats_estimates') !== 'exclude', id);
+  }, {summary:'Reconcile counted play, recorded sessions, dated history and chart totals'});
   r.post('/api/v1/librarian/decision', c => {
     const { id, state } = c.body || {};
     const issue = scan().issues.find(i => i.id === id);
@@ -123,7 +146,9 @@ export function register(r, app, ctx) {
         games.add(id);
       }
     }
-    const describe = () => JSON.stringify([actions, [...games].map(id => [
+    const describe = () => JSON.stringify([actions,
+      db.prepare('SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE excluded=0').get().m,
+      [...games].map(id => [
       db.prepare('SELECT id,title,created_at,updated_at,merge_locked FROM games WHERE id=?').get(id),
       db.prepare('SELECT id,first_seen_at,playtime_min,baseline_min,excluded FROM entries WHERE game_id=? ORDER BY id').all(id),
     ])]);

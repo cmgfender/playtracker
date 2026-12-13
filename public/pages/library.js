@@ -165,7 +165,12 @@ export async function library(view, stale) {
   const checkMore = () => {
     const el = $('#lib-more');
     // a view still being prepared has no layout yet: the observer takes over once it shows
-    if (el && !view.hidden && el.getBoundingClientRect().top < window.innerHeight + 800) more();
+    if (!el || stale() || loaded >= total) return;
+    // A fast scroll can put the end back on screen before the observer ever
+    // sees it leave. Request a fresh observation after appending each page.
+    io.unobserve(el);
+    io.observe(el);
+    if (!view.hidden && el.getBoundingClientRect().top < window.innerHeight + 800) more();
   };
   const sync = () => {
     if (stale()) return; // a search typed just before leaving the page
@@ -352,7 +357,7 @@ export async function library(view, stale) {
   const addPlay = () => addPlaySheet();
   $('#lib-play').addEventListener('click', addPlay);
   $('#fab-add').addEventListener('click', addPlay);
-  const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) more(); }, { rootMargin: '800px' });
+  const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
   io.observe($('#lib-more'));
   shelves();
   await load();

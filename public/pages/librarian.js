@@ -1,4 +1,4 @@
-import { api, cover, esc, fail, fmtMin, icon, modal, navigate, plat, rerender, toast } from '../app.js';
+import { api, cover, esc, fail, fmtDate, fmtTime, fmtMin, icon, modal, navigate, plat, rerender, toast } from '../app.js';
 import { changeToast, effectHtml, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
@@ -81,7 +81,7 @@ function hours(g, e, move) {
 }
 
 async function tools(id, issue) {
-  const g = await api('/games/' + id);
+  const [g, ledger] = await Promise.all([api('/games/' + id), api('/librarian/hours/' + id)]);
   const en = g.entries.find(e => e.id === issue?.entry);
   if (issue?.idle && g.still_playing) return stillPlayingSheet([g.still_playing]);
   if (issue?.date) return navigate(`/sessions?from=${issue.date}&to=${issue.date}`);
@@ -104,12 +104,12 @@ async function tools(id, issue) {
     input: '<label>Played on<input class="input" placeholder="PS2" id="lr-console"></label>',
     ready: el => !!el.querySelector('#lr-console').value.trim(),
     request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { played_on: el.querySelector('#lr-console').value } })(dry) }] });
-  modal({ title: esc(g.title), body: `<div class="lr-tools">
+  modal({ title: esc(g.title), body: `<div class="lr-tools">${explainHours(ledger)}
     ${issue ? `<p>${esc(issue.why)}</p>` : ''}
     <div class="row wrap">${button('Add missing play', () => addPlaySteps(g))}${button('Completion dates', fix('dates'))}
       ${button('Edit sessions', () => navigate('/sessions?game_id=' + id))}${button('Match metadata', fix('igdb'))}
       ${button('Merge games', merge)}${button('Game details', () => navigate('/game/' + id))}</div>
-    ${g.entries.map(e => `<section><b>${source(e)} · ${fmtMin(e.playtime_min)}${e.excluded ? ' · Excluded' : ''}</b><p class="muted">${esc(e.title)}${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${fmtMin(Math.abs(e.adjustment_min))}` : ''}</p><div class="row wrap">
+    ${g.entries.map(e => `<section><b>${source(e)} · ${fmtMin(e.playtime_min)}${e.excluded ? ' · Excluded' : ''}</b><p class="muted">${esc(e.title)} · ${fmtMin(e.playtime_min - (e.baseline_min || 0))} in sessions · ${fmtMin(e.baseline_min || 0)} in history${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${fmtMin(Math.abs(e.adjustment_min))}` : ''}</p><div class="row wrap">
       ${button('Correct hours', () => hours(g, e, false))}
       ${e.baseline_min && !e.excluded ? button('Move play', () => hours(g, e, true)) : ''}
       ${e.history?.minutes ? button('Play dates', fix('hist:' + e.id)) : ''}
@@ -127,7 +127,12 @@ async function tools(id, issue) {
 }
 
 export async function librarian(view, stale) {
-  const { checked, issues } = await api('/librarian');
+  const { checked, issues, ledger, scanned_at } = await api('/librarian');
+  const key = 'vestigo.librarian.review';
+  let seen = null;
+  try { const saved = JSON.parse(localStorage.getItem(key)); if (Array.isArray(saved)) seen = new Set(saved); } catch { /* storage unavailable */ }
+  const fresh = x => seen && x.state === 'open' && !seen.has(x.id);
+  const newCount = () => issues.filter(fresh).length;
   if (stale()) return;
   let state = 'open', group = 'All', limit = 30, seq = 0;
   const selected = new Set();
@@ -139,6 +144,12 @@ export async function librarian(view, stale) {
     <section class="lr-hero">${art}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
       <h2>${priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
       <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}Preview each fix before saving.</p></div></section>
+    <div class="lr-health">
+      ${explainHours(ledger)}
+      <div class="lr-actions"><button class="btn sm" id="lr-new">New since review</button>
+      <button class="btn sm" id="lr-mark" title="Remember this scan on this device">Mark scan reviewed</button>
+      <button class="btn sm" id="lr-points">${icon('history')}Restore points</button></div>
+      <span class="muted small">Checked ${esc(fmtTime(scanned_at))} · Review markers stay on this device.</span></div>
     <div class="lr-grid"><section><div id="lr-tabs"></div><div id="lr-list"></div></section>
     <aside class="card lr-aside"><h2>Fix a game</h2><p class="muted small">Adjust hours, move play between releases or fill in missing history.</p>
       <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game…" aria-label="Find a game"></div>
@@ -148,15 +159,19 @@ export async function librarian(view, stale) {
   function draw() {
     const rows = issues.filter(x => x.state === state);
     const groups = ['All', ...new Set(rows.map(x => x.group))];
+    q('#lr-new').textContent = 'New since review · ' + newCount();
+    q('#lr-new').disabled = !newCount();
+    q('#lr-new').setAttribute('aria-pressed', String(group === 'New'));
+    if (group === 'New' && state === 'open' && newCount()) groups.push('New');
     if (!groups.includes(group)) group = 'All';
-    const filtered = rows.filter(x => group === 'All' || x.group === group);
+    const filtered = rows.filter(x => group === 'All' || x.group === group || (group === 'New' && fresh(x)));
     const index = new Map(issues.map((x,i) => [x,i]));
     q('#lr-tabs').innerHTML = `<div class="lr-states">${[['open','Queue'],['later','Later'],['kept','Kept']].map(([key,label]) => `<button data-state="${key}" aria-pressed="${key === state}">${label} <span>${count(key)}</span></button>`).join('')}</div>
-      ${rows.length ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${k === 'All' ? rows.length : rows.filter(x => x.group === k).length}</button>`).join('')}</div>` : ''}
+      ${rows.length ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${k === 'All' ? rows.length : k === 'New' ? newCount() : rows.filter(x => x.group === k).length}</button>`).join('')}</div>` : ''}
       ${selected.size ? `<button class="btn primary" id="lr-batch">Review selected (${selected.size})</button>` : ''}`;
     q('#lr-list').innerHTML = filtered.slice(0,limit).map(x => `<article class="lr-item card" data-row="${index.get(x)}">
       <a href="/game/${x.game}" data-link aria-label="${esc(x.title)}">${cover(x)}</a>
-      <div class="grow"><div class="lr-tag">${x.group}${x.platform ? ' · ' + esc(x.platform) : ''}</div>
+      <div class="grow"><div class="lr-tag">${fresh(x) ? 'New · ' : ''}${x.group}${x.platform ? ' · ' + esc(x.platform) : ''}</div>
         <h3><button data-game="${x.game}">${esc(x.title)}${x.other ? ' / ' + esc(x.other) : ''}</button></h3>
         <p>${esc(x.why)}</p>
         ${x.copies ? `<div class="lr-sources">${x.copies.map(e => `<span>${source(e)} <b>${fmtMin(e.playtime_min)}</b></span>`).join('')}</div>` : ''}
@@ -187,6 +202,21 @@ export async function librarian(view, stale) {
     const d = b.dataset;
     const x = issues[b.closest('[data-row]')?.dataset.row];
     try {
+      if (b.id === 'lr-points') return await restorePoints();
+      if (b.id === 'lr-mark') {
+        const ids = issues.filter(x => x.state === 'open').map(x => x.id);
+        localStorage.setItem(key,JSON.stringify(ids));
+        seen = new Set(ids);
+        if (group === 'New') group = 'All';
+        toast('Review saved on this device');
+        return draw();
+      }
+      if (b.id === 'lr-new') {
+        state = 'open';
+        group = group === 'New' ? 'All' : 'New';
+        selected.clear();
+        return draw();
+      }
       if (d.game) return await tools(Number(d.game));
       if (b.id === 'lr-batch') return review([...selected]);
       if (d.state || d.group) {
@@ -219,3 +249,74 @@ export async function librarian(view, stale) {
     await tools(game).catch(fail);
   }
 }
+
+// A saved correction is already reflected in the minutes below. Never add it twice.
+function explainHours(h) {
+  const row = (label, minutes) => `<div class="lr-line"><span>${label}</span><b>${fmtMin(minutes)}</b></div>`;
+  return `<details class="lr-explain"><summary>Explain my hours · ${fmtMin(h.total)}</summary>
+    ${row('Recorded sessions', h.recorded)}${row('Dated history', h.dated)}${row('Undated history', h.undated)}
+    ${h.excluded ? row('Excluded from totals',h.excluded) : ''}
+    ${row('In all-time charts',h.charted)}
+    <p class="muted small">Charts use play with dates. ${h.include ? 'Dated history is included.' : 'Your settings hide dated history.'} Shorter ranges only include play within their dates.</p>
+    ${h.chart_difference ? `<p role="alert">The chart differs from the dated records by ${fmtMin(Math.abs(h.chart_difference))}. Compare dates before editing.</p>` : ''}
+    ${h.difference ? `<p role="alert">The records differ by ${fmtMin(Math.abs(h.difference))}. Check the source sessions before changing hours.</p>` : ''}</details>`;
+}
+
+async function restorePoints() {
+  const list = await api('/backups');
+  if (!list.dir) return toast('Recovery requires a library saved on disk.');
+  if (!list.can_download) return toast('Sign in or open Vestigo on the server to restore a library.');
+  const files = list.files;
+  modal({ title:'Restore points', body:`<p>Preview an earlier library or save a copy now. A restore replaces your game records on this device.</p>
+    <button class="btn" id="lr-save-copy">Save a copy now</button>
+    ${files.map((f,i) => `<div class="lr-line"><div class="grow"><b>${esc(fmtDate(f.at))} · ${esc(fmtTime(f.at))}</b>
+    <div class="small muted">${esc(f.kind.replaceAll('-', ' '))} · ${(f.bytes/1048576).toFixed(1)} MB</div></div>
+    <button class="btn sm" data-preview="${i}">Preview</button></div>`).join('') || '<p>No saved copies yet.</p>'}`,
+    onMount(el,close) {
+      el.addEventListener('click', async ev => {
+        const b = ev.target.closest('#lr-save-copy,[data-preview]');
+        if (!b || el.getAttribute('aria-busy')) return;
+        el.setAttribute('aria-busy','true');
+        b.disabled = true;
+        try {
+          if (b.id === 'lr-save-copy') {
+            await api('/backups',{method:'POST'});
+            if (el.isConnected) { close(); await restorePoints(); }
+            return;
+          }
+          const file = files[Number(b.dataset.preview)];
+          const path = '/backups/' + encodeURIComponent(file.name) + '/restore';
+          const p = await api(path + '?dry_run=true',{method:'POST',body:{}});
+          if (!el.isConnected) return;
+          close();
+          const game = g => g ? esc(g.title) + ' · ' + fmtMin(g.minutes) : 'Absent';
+          const totals = x => `${x.games} games · ${x.sessions} sessions · ${fmtMin(x.minutes)}`;
+          modal({title:'Restore this library?',body:`<p>${esc(file.name)}</p>
+            <p><b>Current</b><br>${totals(p.before)}</p><p><b>After restore</b><br>${totals(p.after)}</p>
+            <p><b>Games by ID</b> · ${p.games.added} added · ${p.games.removed} removed · ${p.games.modified} renamed or changed hours</p>
+            ${p.games.examples.map(x => `<p class="small">Current · ${game(x.before)}<br>Restored · ${game(x.after)}</p>`).join('')}
+            <p>Replaces games, sessions, achievements and review decisions. Recent fixes and active presence are cleared. Accounts, sign-ins and settings stay. A safety copy is saved first.</p>
+            <label class="row"><input type="checkbox" id="lr-understand">Replace my current library records</label>`,
+            foot:'<button class="btn" data-close>Cancel</button><button class="btn danger solid" id="lr-restore" disabled>Restore library</button>',
+            onMount(sheet, done) {
+              const go = sheet.querySelector('#lr-restore');
+              const check = sheet.querySelector('#lr-understand');
+              check.onchange = () => { go.disabled = !check.checked; };
+              go.onclick = async () => {
+                go.disabled = true;
+                check.disabled = true;
+                try {
+                  const r = await api(path,{method:'POST',body:{token:p.token}});
+                  done();
+                  try { localStorage.removeItem('vestigo.librarian.review'); } catch { /* storage unavailable */ }
+                  toast('Library restored. Safety copy saved as ' + r.safety);
+                  rerender();
+                } catch (err) { done(); fail(err); }
+              };
+            } });
+        } catch (err) { fail(err); }
+        finally { el.removeAttribute('aria-busy'); b.disabled = false; }
+      });
+    } });
+}
+

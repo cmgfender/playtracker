@@ -16,12 +16,13 @@ const KEEP_BEFORE_UPGRADE = 3;
 const KEEP_BEFORE_IMPORT = 3;
 const SCHEDULED = /^vestigo-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 const BEFORE_UPGRADE = /^vestigo-before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
+const BEFORE_RESTORE = /^vestigo-before-restore-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 const BEFORE_IMPORT = /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 // the iPhone's iCloud sync sets a library aside here when another copy wins (vestigo-ios CloudSync):
 // listed and downloadable like the rest, so "nothing is lost" holds (audit IOS-3). Never pruned here
 const ICLOUD = /^vestigo-(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 // the temporary name of a copy being written (see snapshot); one left behind was interrupted
-const PARTIAL = /^vestigo-(?:before-v\d+-|before-import-)?\d{4}-\d{2}-\d{2}-\d{6}\.db\.partial$/;
+const PARTIAL = /^vestigo-(?:before-v\d+-|before-import-|before-restore-)?\d{4}-\d{2}-\d{2}-\d{6}\.db\.partial$/;
 const STALE_PARTIAL = HOUR; // no copy is still being written this long after its file last grew
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -90,21 +91,21 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
   return (await fs.promises.stat(dest)).size;
 }
 
-/** The backups in `dir`, newest first: { name, kind: 'scheduled' | 'before-upgrade' | 'before-import' | 'icloud', at, bytes }. */
+/** The backups in `dir`, newest first: { name, kind: 'scheduled' | 'before-upgrade' | 'before-import' | 'before-restore' | 'icloud', at, bytes }. */
 export function listBackups(dir) {
   if (!dir) return [];
   let names;
   try { names = fs.readdirSync(dir); } catch { return []; }
   const out = [];
   for (const name of names) {
-    const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_IMPORT.test(name) ? 'before-import' : ICLOUD.test(name) ? 'icloud' : null;
+    const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_RESTORE.test(name) ? 'before-restore' : BEFORE_IMPORT.test(name) ? 'before-import' : ICLOUD.test(name) ? 'icloud' : null;
     if (!kind) continue;
     try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size }); } catch { /* removed meanwhile */ }
   }
   return out.sort((a, b) => b.at - a.at || b.name.localeCompare(a.name));
 }
 
-export const isBackupName = (name) => SCHEDULED.test(name) || BEFORE_UPGRADE.test(name) || BEFORE_IMPORT.test(name) || ICLOUD.test(name);
+export const isBackupName = (name) => SCHEDULED.test(name) || BEFORE_UPGRADE.test(name) || BEFORE_RESTORE.test(name) || BEFORE_IMPORT.test(name) || ICLOUD.test(name);
 
 /** Remove the oldest backups of `kind` beyond `keep`. Returns the names removed. */
 function prune(dir, kind, keep) {
@@ -228,6 +229,20 @@ export class Backups {
     const p = this.copyBeforeImport().finally(() => { this.importCopy = null; });
     this.importCopy = p;
     return p;
+  }
+
+  // Keep a separate way back. Never prune or overwrite the selected restore point.
+  async beforeRestore() {
+    if (!this.dir || this.running) throw new Error('No backup location available or another backup is running');
+    this.running = true;
+    try {
+      const name = 'vestigo-before-restore-' + stamp(Date.now()) + '.db';
+      const dest = path.join(this.dir, name);
+      if (fs.existsSync(dest)) throw new Error('A recovery copy already exists for this second. Try again.');
+      const track = (worker, part) => { this.worker = worker; this.partial = part; };
+      await snapshotAsync({ db:this.db, dbFile:this.dbFile, dest, track });
+      return name;
+    } finally { this.running = false; }
   }
 
   async copyBeforeImport() {

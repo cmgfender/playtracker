@@ -320,3 +320,103 @@ test('all time starts on the actual first day and counts calendar days through D
     }
   } finally { db.close(); }
 });
+
+test('undo older of two hour fixes',async t=>{
+ start(t);
+ const acc=await call('POST','/accounts',{platform:'custom',name:'Meter',config:{}});
+ const report=mins=>call('POST','/accounts/'+acc.id+'/report',{games:[{id:'a',title:'Clock',playtime_minutes:mins}]});
+ await report(9000);
+ const id=(await call('GET','/games')).items[0].id;
+ const read=async()=> (await call('GET','/games/'+id)).entries[0];
+ const fix=async minutes=>{
+ const e=await read();
+ const actions=[{type:'hours',game:id,entry:e.id,expected:e.playtime_min,minutes}];
+ const {version}=await call('POST','/librarian/apply?dry_run=true',{actions});
+ return call('POST','/librarian/apply',{actions,version});
+ };
+ const a=await fix(7200);
+ await fix(6900);
+ await assert.rejects(call('POST','/changes/'+a.change.id+'/undo'), /newer hours correction/);
+ const e=await read();
+ assert.equal(e.playtime_min,6900); assert.equal(e.playtime_min,9000+e.adjustment_min);
+ await report(9300);assert.equal((await read()).playtime_min,7200);
+});
+test('stale preview when other library game changes',async t=>{
+ start(t);
+ const g=await call('POST','/games',{title:'Source',history:{year:2020,minutes:150}});
+ const actions=[{type:'hours',game:g.id,entry:g.entries[0].id,minutes:120}];
+ const {version,effect}=await call('POST','/librarian/apply?dry_run=true',{actions});
+ await call('POST','/games',{title:'New',history:{year:2020,minutes:100}});
+ await assert.rejects(call('POST','/librarian/apply',{actions,version}),/library changed/i);
+ assert.equal(effect.total.after,120); assert.equal((await call('GET','/stats/lifetime')).total_minutes,250);
+});
+
+test('restore checks the preview, preserves settings, rebuilds charts and keeps a fresh recovery copy', async t => {
+  const reopen = start(t);
+  const add = title => call('POST','/games',{title,history:{minutes:60,first_played_at:'2020-03-02',last_played_at:'2020-03-02'}});
+  await add('Saved');
+  const point = await call('POST','/backups',{});
+  const route = '/backups/'+point.name+'/restore';
+  const preview = () => call('POST',route+'?dry_run=true',{});
+  const apply = p => call('POST',route,{token:p.token});
+  const total = async () => (await call('GET','/stats/lifetime')).total_minutes;
+  const first = await preview();
+  await add('Later');
+  await assert.rejects(apply(first),/changed/);
+  assert.equal(await total(),120);
+  await call('PUT','/settings',{fixes_keep:300});
+  const current = await preview();
+  assert.equal(current.before.minutes,120);
+  assert.equal(current.after.minutes,60);
+  assert.equal(current.games.removed,1);
+  assert.equal(current.games.examples[0].before.title,'Later');
+  assert.equal(await total(),120);
+  const result = await apply(current);
+  assert.ok((await call('GET','/backups')).files.some(x => x.name === result.safety));
+  await assert.rejects(apply(current),/changed/);
+  reopen();
+  assert.equal(await total(),60);
+  assert.equal((await call('GET','/settings')).fixes_keep,300);
+  assert.equal((await call('GET','/stats?range=year:2020')).total_minutes,60);
+  const original = await call('POST','/backups/'+result.safety+'/restore?dry_run=true',{});
+  assert.equal(original.after.minutes,120);
+  await call('POST','/accounts',{platform:'custom',name:'Other',config:{}});
+  await assert.rejects(preview(),/different linked accounts/);
+});
+
+test('Librarian explains chart totals by game, date setting and excluded copy', async t => {
+  start(t);
+  const a = await call('POST','/games',{title:'Dated',history:{first_played_at:'2020-03-01',last_played_at:'2020-03-02',minutes:120}});
+  const b = await call('POST','/games',{title:'Hidden copy',history:{year:2021,minutes:90}});
+  await call('PATCH','/entries/'+b.entries[0].id,{excluded:true});
+  const report = async () => (await call('GET','/librarian')).ledger;
+  const expected = {total:120,recorded:0,dated:120,undated:0,excluded:90,charted:120,include:true,difference:0,chart_difference:0};
+  assert.deepEqual(await report(),expected);
+  assert.deepEqual(await call('GET','/librarian/hours/'+a.id),{...expected,excluded:0});
+  await call('PUT','/settings',{stats_estimates:'exclude'});
+  assert.deepEqual(await report(),{...expected,include:false,charted:0});
+  await assert.rejects(call('GET','/librarian/hours/9999'),/Game not found/);
+});
+
+test('a failure inserting restored games rolls back deletions, including recent changes and chart data', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'vestigo-rollback-'));
+  const dbFile = join(dir,'library.db');
+  t.after(() => { engine.stop(); rmSync(dir,{force:true,recursive:true}); });
+  engine.start({dbFile,scheduler:false,platforms:[]});
+  const add = title => call('POST','/games',{title,history:{year:2020,minutes:120}});
+  await add('Saved');
+  const point = await call('POST','/backups',{});
+  await add('More');
+  const setup = openDb(dbFile);
+  setup.exec("CREATE TRIGGER simulated_failure BEFORE INSERT ON games BEGIN SELECT RAISE(ABORT,'Simulated disk error'); END;");
+  const snapshot = () => ['games','entries','sessions','changes','play_days','play_hours'].map(table =>
+    setup.prepare('SELECT * FROM '+table).all());
+  try {
+    const before = snapshot();
+    const route = '/backups/'+point.name+'/restore';
+    const {token} = await call('POST',route+'?dry_run=true',{});
+    await assert.rejects(call('POST',route,{token}),/Simulated disk error|Internal server error/i);
+    assert.deepEqual(snapshot(),before);
+    assert.equal((await call('GET','/stats/lifetime')).total_minutes,240);
+  } finally { setup.close(); }
+});

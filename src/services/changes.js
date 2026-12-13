@@ -389,6 +389,11 @@ export function undoChange(db, id, { settings = null } = {}) {
             for (const key of new Set([...Object.keys(W), ...Object.keys(M)])) {
               const w = JSON.stringify(W[key] ?? null); const m = JSON.stringify(M[key] ?? null);
               if (w === m) continue;
+              // An hours fix changes both the counted minutes and the source offset.
+              // Never revert only one side of that operation.
+              if (key === 'library_adjustment' && (N[key] ?? 0) !== (M[key] ?? 0)) {
+                throw Object.assign(new Error('Undo the newer hours correction first.'), { status: 409 });
+              }
               if (JSON.stringify(histInputs(JSON.stringify({ [key]: N[key] }))[key] ?? null) !== m) { kept++; continue; }
               if (W[key] === undefined) delete N[key]; else N[key] = W[key];
               changed = true;

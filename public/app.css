@@ -2501,3 +2501,10 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
 .lr-item .cover .ph .ini { display:block; font-size:clamp(14px,42cqi,24px) }
 .lr-item .cover .ph { background:linear-gradient(135deg,transparent 50%,#ffffff0a 50% 65%,transparent 65% 72%,#ffffff0a 72%) }
 .lr-item:has(input:checked) { border-color:var(--accent-ink) }
+.lr-health { display:grid; gap:10px; margin-top:14px }
+.lr-explain { border-bottom:1px solid var(--line); padding:10px 0 }
+.lr-explain summary { color:var(--accent-ink); font-weight:600; cursor:pointer }
+.lr-line { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line) }
+.lr-line b { font-variant-numeric:tabular-nums }
+#lr-new[aria-pressed=true] { background:var(--accent); color:var(--on-accent) }
+@media (max-width:850px) { .lr-health .lr-actions { margin:0; gap:6px } .lr-health .btn { flex:auto } }

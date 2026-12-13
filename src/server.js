@@ -95,8 +95,8 @@ const gzip = promisify(zlib.gzip);
 
 /**
  * Static files are read once and kept compressed in memory: each encoding the first time a
- * browser asks for it, on the thread pool (brotli at quality 9 takes about a quarter of a second
- * for the whole app, which would otherwise hold up every request after a restart).
+ * browser asks for it, on the thread pool. Quality 5 keeps cold starts quick on small servers
+ * while staying close to the size of the more expensive Brotli presets.
  */
 /**
  * The page's Content-Security-Policy: scripts only from this server (and the page's own inline boot
@@ -138,7 +138,7 @@ function staticServer(dir, { dev }) {
     cache.set(file, entry);
     return entry;
   };
-  const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) : gzip(f.raw, { level: 9 })));
+  const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(f.raw, { level: 9 })));
   return async (req, res, pathname) => {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { return false; } // malformed %-escapes

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, installFetchGuard, startApp, openPage, waitView, PHONE, skipReason, invariantViolations } from './helpers/ui-e2e-harness.js';
@@ -6,7 +9,9 @@ for (const runtime of ['server','ios']) {
   test('Librarian review and manual corrections on ' + runtime, { skip: skipReason || false }, async t => {
     const guard = installFetchGuard();
     t.after(() => guard.restore());
-    const s = await startApp({runtime});
+    const dir = mkdtempSync(join(tmpdir(),'vestigo-review-'));
+    t.after(() => rmSync(dir,{force:true,recursive:true}));
+    const s = await startApp({runtime,dbFile:join(dir,'library.db')});
     t.after(() => s.close());
     const browser = await chromium.launch();
     t.after(() => browser.close());
@@ -29,6 +34,17 @@ for (const runtime of ['server','ios']) {
       }
     };
     await snap('queue');
+    await page.locator('.lr-explain summary').first().click();
+    await page.locator('#lr-mark').click();
+    assert.ok(await page.locator('#lr-new').isDisabled());
+    await page.locator('#lr-points').click();
+    await page.locator('#lr-save-copy').click();
+    await page.locator('.lr-line').filter({hasText:'scheduled'}).locator('[data-preview]').first().click();
+    assert.ok(await page.locator('#lr-restore').isDisabled());
+    await page.locator('#lr-understand').check();
+    await page.locator('#lr-restore').click();
+    await page.getByText(/Library restored/).first().waitFor();
+    await page.waitForSelector('[data-review]');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.locator('[data-review]').first().click();
     await page.waitForSelector('#fx-go:enabled');

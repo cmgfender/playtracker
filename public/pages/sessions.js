@@ -37,7 +37,20 @@ export async function sessions(view, stale) {
   };
   if ((f.from || f.to) && !q0.get('period')) f.period = 'custom';
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
-  const lt = await api('/stats/lifetime');
+  const range = () => periodRange(f.period, f);
+  const fetchPage = (reset) => {
+    const p = new URLSearchParams({ limit: '150', kind: f.kind });
+    if (!reset && cursor) p.set('before', cursor);
+    const r0 = range();
+    if (r0.from) p.set('from', r0.from);
+    if (r0.to) p.set('to', r0.to);
+    if (f.platform) p.set('platform', f.platform);
+    if (f.source) p.set('source', f.source);
+    if (f.q) p.set('q', f.q);
+    if (f.game_id) p.set('game_id', f.game_id);
+    return api(`/sessions?${p}`);
+  };
+  const [lt, first] = await Promise.all([api('/stats/lifetime'), fetchPage(true)]);
   if (stale()) return;
   // nothing played at all yet: no filters or Select to offer, only the way to add some
   const nothing = !lt.sessions && !lt.total_minutes;
@@ -69,17 +82,20 @@ export async function sessions(view, stale) {
   const list = $('#s-list');
   const dayMin = new Map(); // minutes shown in each day header
   const weeks = new Map(); // week -> { minutes, n } shown in its subtotal row
-  const range = () => periodRange(f.period, f);
   // a week subtotal row ahead of each week, once the period is longer than a week
   const spansWeeks = () => { const r = range(); return !r.from || !r.to || (new Date(`${r.to}T12:00`) - new Date(`${r.from}T12:00`)) / D >= 7; };
   const weekText = (w) => `Week of ${fmtDate(w)} · ${plural(weeks.get(w).n, 'session')} · ${fmtMin(weeks.get(w).minutes)}`;
   const dayHead = (grp) => `<div class="day-h" data-day="${grp.day}">${selecting ? `<input type="checkbox" class="check" data-day-sel="${grp.day}" aria-label="Select every session of ${esc(dayLabel(grp.day))}">` : ''}<span class="grow">${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>`;
   const rows = (items) => (selecting ? items.map((s) => sessionItem(s, { selectable: true, selected: sel.has(s.id) })).join('') : sessionRows(items));
+  const shownWeeks = new Set();
   const html = (groups) => {
     let out = '';
     for (const grp of groups) {
       const w = weekOf(grp.day);
-      if (spansWeeks() && !list.querySelector(`.week-h[data-week="${w}"]`) && !out.includes(`data-week="${w}"`)) out += `<div class="week-h" data-week="${w}">${weekText(w)}</div>`;
+      if (spansWeeks() && !shownWeeks.has(w)) {
+        shownWeeks.add(w);
+        out += `<div class="week-h" data-week="${w}">${weekText(w)}</div>`;
+      }
       out += dayHead(grp) + rows(grp.items);
     }
     return out;
@@ -87,7 +103,7 @@ export async function sessions(view, stale) {
   const count = (items) => { for (const s of items) { const w = weekOf(sessionStart(s)); const x = weeks.get(w) || { minutes: 0, n: 0 }; x.minutes += s.minutes; x.n++; weeks.set(w, x); } };
   const draw = () => {
     const groups = groupByDay(all);
-    dayMin.clear(); weeks.clear(); count(all);
+    dayMin.clear(); weeks.clear(); shownWeeks.clear(); count(all);
     for (const grp of groups) dayMin.set(grp.day, grp.minutes);
     list.innerHTML = '';
     list.innerHTML = all.length ? html(groups)
@@ -99,12 +115,14 @@ export async function sessions(view, stale) {
   // the next page is appended, not redrawn: the cost stays flat at thousands of rows
   const drawMore = (items) => {
     count(items);
-    for (const w of new Set(items.map((s) => weekOf(sessionStart(s))))) { const h = list.querySelector(`.week-h[data-week="${w}"]`); if (h) h.textContent = weekText(w); }
+    for (const w of new Set(items.map((s) => weekOf(sessionStart(s))))) { if (!shownWeeks.has(w)) continue; const h = list.querySelector(`.week-h[data-week="${w}"]`); if (h) h.textContent = weekText(w); }
+    let batch = '';
     for (const grp of groupByDay(items)) {
       const head = dayMin.has(grp.day) && list.querySelector(`.day-h[data-day="${grp.day}"]`); // the last day continues
       dayMin.set(grp.day, (dayMin.get(grp.day) || 0) + grp.minutes);
-      if (head) { head.lastElementChild.textContent = fmtMin(dayMin.get(grp.day)); list.insertAdjacentHTML('beforeend', rows(grp.items)); } else list.insertAdjacentHTML('beforeend', html([grp]));
+      if (head) { head.lastElementChild.textContent = fmtMin(dayMin.get(grp.day)); batch += rows(grp.items); } else batch += html([grp]);
     }
+    list.insertAdjacentHTML('beforeend', batch);
     drawFoot();
   };
   const periodName = () => {
@@ -119,21 +137,12 @@ export async function sessions(view, stale) {
     requestAnimationFrame(() => setTimeout(checkMore));
   };
   let seq = 0; let loading = false;
-  const load = async (reset = true) => {
+  const load = async (reset = true, initial = null) => {
     // only the latest request may draw (fast filter clicks / typing overlap)
     const my = ++seq;
-    const p = new URLSearchParams({ limit: '150', kind: f.kind });
-    if (!reset && cursor) p.set('before', cursor);
-    const r0 = range();
-    if (r0.from) p.set('from', r0.from);
-    if (r0.to) p.set('to', r0.to);
-    if (f.platform) p.set('platform', f.platform);
-    if (f.source) p.set('source', f.source);
-    if (f.q) p.set('q', f.q);
-    if (f.game_id) p.set('game_id', f.game_id);
     loading = true;
     let r;
-    try { r = await api(`/sessions?${p}`); } finally { if (my === seq) loading = false; }
+    try { r = initial ?? await fetchPage(reset); } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
     const more = !reset && all.length;
     all = (reset ? [] : all).concat(r.items); total = r.total; totalMin = r.total_minutes; cursor = r.next;
@@ -253,5 +262,5 @@ export async function sessions(view, stale) {
   bindSessionEdits(view, () => load());
   $('#s-log').addEventListener('click', () => addPlaySheet(null, { onDone: () => load() }));
   $('#fab-log').addEventListener('click', () => addPlaySheet(null, { onDone: () => load() }));
-  await load();
+  await load(true, first);
 }

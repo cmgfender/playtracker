@@ -1,5 +1,6 @@
 // The Apple TV's charts read from /showcase: the year race, platforms by year, the week-by-hour grid,
 // the rarity spread and today's hours. Each must add up to the numbers the TV shows beside it.
+import { dayKey } from '../src/services/stats.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
@@ -25,6 +26,11 @@ const sum = (a) => a.reduce((x, y) => x + y, 0);
 test('demo: the year race is the year\'s top games, month by month, adding up to their year', async () => {
   const s = await showcase((db) => seedDemo(db, {}));
   assert.deepEqual(violations(s), []);
+  const stamp = new Date(s.generated_at);
+  assert.equal(s.reporting_day, dayKey(s.generated_at));
+  assert.equal(s.reporting_hour, stamp.getHours());
+  assert.equal(s.reporting_offset, -stamp.getTimezoneOffset() || 0);
+  assert.equal(s.reporting_zone, Intl.DateTimeFormat().resolvedOptions().timeZone);
   const race = s.year_race;
   assert.ok(race, 'there is a race');
   assert.equal(race.year, new Date().getFullYear());

@@ -78,6 +78,15 @@ export async function fixesPage(view, stale) {
       const u = await api(`/changes/${b.dataset.undo}/undo`, { method: 'POST' });
       changeToast(u.change, rerender, b.dataset.kind === 'undo' ? 'Done again' : `Undone${u.kept ? '. Play added since was kept' : ''}`);
       rerender();
-    } catch (err) { fail(err); b.disabled = false; }
+    } catch (err) {
+      if (err.status === 409 && b.closest('.fx-log')) {
+        const row = b.closest('.fx-log');
+        const hint = row.querySelector('[role="alert"]') || document.createElement('p');
+        hint.setAttribute('role','alert');
+        hint.textContent = err.message;
+        row.append(hint);
+      } else fail(err);
+      b.disabled = false;
+    }
   });
 }

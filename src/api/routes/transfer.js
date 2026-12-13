@@ -1,4 +1,5 @@
 // Import, export, Yamtrack, backups and the brief.
+import { restoreHandler } from '../../services/restore.js';
 import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
 import { pipeline } from 'node:stream';
@@ -176,6 +177,10 @@ export function register(r, app, ctx) {
     if (!fs.existsSync(file)) throw new HttpError(404, 'No such backup');
     return file;
   };
+  r.post('/api/v1/backups/:name/restore', restoreHandler(app, backupFile, canDownload, ctx.dry), {
+    summary: 'Preview a saved library first, then replace game records with the preview token. Keeps linked accounts and settings.',
+    query: { dry_run:'true for preview' }, body:'{ token?: string }',
+  });
   r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
     returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|icloud, at, bytes }] }',
