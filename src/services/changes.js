@@ -338,6 +338,24 @@ export function undoChange(db, id, { settings = null } = {}) {
       return true;
     };
     const touchedGames = new Set(gameIds);
+    // A transfer creates a playthrough and debits a different copy. Reversing
+    // either half alone duplicates or loses minutes. Check the whole journal
+    // before mutating anything, including when redoing a previous undo.
+    const entries = maps.get('entries');
+    const transfer = entries && (c.kind === 'librarian' || c.kind === 'undo') &&
+      [entries.a, entries.b].some(side => [...side].some(([k, row]) =>
+        String(row.ext_id).startsWith('playthrough:') && !(side === entries.a ? entries.b : entries.a).has(k)));
+    const counted = () => db.prepare('SELECT COALESCE(SUM(playtime_min),0) m FROM entries WHERE excluded=0').get().m;
+    const initial = transfer ? counted() : 0;
+    const conflict = () => { throw Object.assign(new Error('Undo the newer correction involving this play first.'), { status: 409 }); };
+    if (transfer) {
+      const lookup = db.prepare('SELECT * FROM entries WHERE id=?');
+      for (const row of entries.a.values()) {
+        const live = lookup.get(row.id);
+        if (!live || !sameRow(row, live, ['account_id','first_seen_at','ext_id','game_id','playtime_min','baseline_min','excluded','hist'], { name:'entries' })) conflict();
+      }
+      for (const [k,row] of entries.b) if (!entries.a.has(k) && lookup.get(row.id)) conflict();
+    }
     const touchedEntries = new Set(); // copies whose sessions the undo changed, wherever they are now
     // the copies whose history is dated again at the end: every copy the fix touched
     const redate = new Set();
@@ -492,6 +510,10 @@ export function undoChange(db, id, { settings = null } = {}) {
     // (a copy with no history and no dated rows has nothing to date)
     const still = [...redate].filter((e) => e != null && db.prepare("SELECT 1 FROM entries WHERE id = ? AND (baseline_min > 0 OR EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id AND source = 'inferred'))").get(e));
     if (still.length) reinferMany(db, still, { settings });
+    if (transfer) {
+      const { before, after } = JSON.parse(c.effect).total;
+      if (counted() - initial !== before - after) conflict();
+    }
     db.prepare('UPDATE changes SET undone_at = ? WHERE id = ?').run(Date.now(), id);
     return null;
   });

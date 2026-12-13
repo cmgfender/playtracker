@@ -24,20 +24,62 @@ function check(db, source) {
       HAVING e.playtime_min != COALESCE(SUM(s.minutes),0) LIMIT 1`).get()) refuse('The saved play records do not add up.');
 }
 
+// Merge two ordered streams in bounded pages. Only field names and counts
+// leave the server, never the old or current text of personal notes.
+function* records(db, table) {
+  const sql = table === 'dismissed_duplicates'
+    ? 'SELECT key id,created_at FROM dismissed_duplicates WHERE key>? ORDER BY key'
+    : 'SELECT r.*,e.game_id FROM ' + table + ' r JOIN entries e ON e.id=r.entry_id WHERE r.id>? ORDER BY r.id';
+  const read = db.prepare(sql + ' LIMIT 500');
+  let cursor = table === 'dismissed_duplicates' ? '' : Number.MIN_SAFE_INTEGER;
+  for (;;) {
+    const rows = read.all(cursor);
+    yield* rows;
+    if (rows.length < 500) return;
+    cursor = rows.at(-1).id;
+  }
+}
+
+function compareRecords(db, source, table, fields) {
+  const a = records(db,table), b = records(source,table);
+  let left = a.next().value, right = b.next().value, count = 0;
+  while (left || right) {
+    const takeLeft = !right || (left && left.id <= right.id);
+    const takeRight = !left || (right && right.id <= left.id);
+    if (!takeLeft || !takeRight || JSON.stringify(left) !== JSON.stringify(right)) {
+      count++;
+      for (const row of [takeLeft && left, takeRight && right]) {
+        if (!row?.game_id) continue;
+        if (!fields.has(row.game_id)) fields.set(row.game_id, new Set());
+        fields.get(row.game_id).add(table);
+      }
+    }
+    if (takeLeft) left = a.next().value;
+    if (takeRight) right = b.next().value;
+  }
+  return count;
+}
+
 // Even swaps with identical grand totals should be visible before confirmation.
 function compareGames(db, source) {
-  const query = `SELECT g.id,g.title,COALESCE(SUM(CASE WHEN e.excluded=0 THEN e.playtime_min END),0) minutes
+  const query = `SELECT g.id,g.title,g.notes,g.rating,g.status,g.favorite,g.hidden,
+      g.started_on,g.beaten_on,g.completed_on,g.dropped_on,COALESCE(SUM(CASE WHEN e.excluded=0 THEN e.playtime_min END),0) minutes
     FROM games g LEFT JOIN entries e ON e.game_id=g.id GROUP BY g.id ORDER BY g.id`;
   const live = new Map(db.prepare(query).all().map(g => [g.id,g]));
-  const result = { removed:0, added:0, modified:0, examples:[] };
+  const changes = new Map();
+  const recordsChanged = Object.fromEntries(['sessions','achievements','dismissed_duplicates'].map(t => [t, compareRecords(db,source,t,changes)]));
+  const result = { removed:0, added:0, modified:0, examples:[], recordsChanged };
   const change = (kind, before, after) => {
     result[kind]++;
-    if (result.examples.length < 5) result.examples.push({ before, after });
+    const brief = g => g && ({ id:g.id, title:g.title, minutes:g.minutes });
+    const fields = before && after ? Object.keys(before).filter(k => before[k] !== after[k]) : [];
+    fields.push(...(changes.get((before || after).id) || []));
+    if (result.examples.length < 5) result.examples.push({ before:brief(before), after:brief(after), fields });
   };
   for (const saved of source.prepare(query).all()) {
     const old = live.get(saved.id);
     if (!old) change('added',null,saved);
-    else if (old.title !== saved.title || old.minutes !== saved.minutes) change('modified',old,saved);
+    else if (changes.has(saved.id) || Object.keys(old).some(k => old[k] !== saved[k])) change('modified',old,saved);
     live.delete(saved.id);
   }
   for (const old of live.values()) change('removed',old,null);

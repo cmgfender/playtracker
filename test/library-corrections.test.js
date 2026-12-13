@@ -420,3 +420,94 @@ test('a failure inserting restored games rolls back deletions, including recent 
     assert.equal((await call('GET','/stats/lifetime')).total_minutes,240);
   } finally { setup.close(); }
 });
+
+test('a chained transfer requires reverse order, including after restart', async t => {
+  const restart = start(t);
+  const add = title => call('POST','/games',{title,history:{minutes:240,year:2020}});
+  const a = await add('First'), b = await add('Second'), c = await add('Third');
+  const move = async (from,to,entry,minutes) => {
+    const actions = [{type:'transfer',game:from.id,target:to.id,entry,minutes,platform:'PS3',year:2021}];
+    const {version} = await call('POST','/librarian/apply?dry_run=true',{actions});
+    return call('POST','/librarian/apply',{actions,version});
+  };
+  const undo = r => call('POST','/changes/'+r.change.id+'/undo');
+  const first = await move(a,b,a.entries[0].id,90);
+  const dest = (await call('GET','/games/'+b.id)).entries.find(e => e.playtime_min === 90);
+  const second = await move(b,c,dest.id,60);
+  restart();
+  await assert.rejects(undo(first),/newer correction/);
+  const total = async () => (await call('GET','/stats/lifetime')).total_minutes;
+  assert.equal(await total(),720);
+  await undo(second);
+  await undo(first);
+  restart();
+  assert.equal(await total(),720);
+  for (const g of [a,b,c]) assert.equal((await call('GET','/games/'+g.id)).entries[0].playtime_min,240);
+});
+
+test('same second imports keep distinct, readable snapshots', async t => {
+  start(t);
+  const now = Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const a = await call('POST','/games',{title:'One',history:{minutes:80,year:2020}});
+  const b = await call('POST','/games',{title:'Two',history:{minutes:80,year:2020}});
+  for (const minutes of [70,60]) {
+    const actions = [a,b].map(g=>({type:'hours',game:g.id,entry:g.entries[0].id,minutes}));
+    const {version} = await call('POST','/librarian/apply?dry_run=true',{actions});
+    await call('POST','/librarian/apply',{actions,version});
+  }
+  const files = (await call('GET','/backups')).files.filter(f=>f.kind==='before-import');
+  assert.equal(files.length,2);
+  const totals = [];
+  for (const f of files) totals.push((await call('POST','/backups/'+f.name+'/restore?dry_run=true',{})).after.minutes);
+  assert.deepEqual(totals.sort(),[140,160]);
+});
+
+test('restore reveals note and session changes without leaking text', async t => {
+  start(t);
+  const a = await call('POST','/games',{title:'First'});
+  const play = await call('POST','/sessions',{game_id:a.id,minutes:30});
+  const point = await call('POST','/backups',{});
+  await call('PATCH','/games/'+a.id,{notes:'Personal note',rating:5,status:'playing'});
+  await call('PATCH','/sessions/'+play.id,{note:'Private session'});
+  const p = await call('POST','/backups/'+point.name+'/restore?dry_run=true',{});
+  assert.equal(p.games.modified,1);
+  assert.ok(p.games.examples[0].fields.includes('notes'));
+  assert.equal(p.games.recordsChanged.sessions,1);
+  assert.doesNotMatch(JSON.stringify(p),/Personal note|Private session/);
+});
+
+test('regroup merges three releases with one exact ID, preview and undo included',async t=>{
+  const dir = mkdtempSync(join(tmpdir(),'regroup-'));
+  const options = {dbFile:join(dir,'group.db'),scheduler:false,platforms:[]};
+  t.after(()=>{engine.stop();rmSync(dir,{recursive:true,force:true});});
+  engine.start(options);
+  for (const title of ['Red','Blue','Yellow']) await call('POST','/games',{title});
+  engine.stop();
+  const db = openDb(options.dbFile);
+  db.exec("INSERT OR REPLACE INTO game_meta(game_id,igdb_id,matched_by,fetched_at) SELECT id,11,'manual',1 FROM games");
+  db.close();
+  engine.start(options);
+  await call('POST','/igdb/regroup?dry_run=true',{});
+  assert.equal((await call('GET','/games')).total,3);
+  const result = await call('POST','/igdb/regroup',{});
+  assert.equal((await call('GET','/games')).total,1);
+  await call('POST','/changes/'+result.change.id+'/undo');
+  assert.equal((await call('GET','/games')).total,3);
+});
+
+test('undo of a transfer refuses to erase a later correction on the destination', async t => {
+  start(t);
+  const add = title => call('POST','/games',{title,history:{minutes:240,year:2020}});
+  const a = await add('One'), b = await add('Two');
+  const apply = async action => {
+    const actions = [action];
+    const {version} = await call('POST','/librarian/apply?dry_run=true',{actions});
+    return call('POST','/librarian/apply',{actions,version});
+  };
+  const transfer = await apply({type:'transfer',game:a.id,target:b.id,entry:a.entries[0].id,minutes:90,platform:'PS3',year:2021});
+  const copy = (await call('GET','/games/'+b.id)).entries.find(e => e.playtime_min === 90);
+  await apply({type:'hours',game:b.id,entry:copy.id,minutes:150});
+  await assert.rejects(call('POST','/changes/'+transfer.change.id+'/undo'),/newer correction/);
+  assert.equal((await call('GET','/stats/lifetime')).total_minutes,540);
+});

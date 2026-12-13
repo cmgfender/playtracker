@@ -1,0 +1,60 @@
+# Vestigo and Playtracker development handoff
+
+This branch extends 9c12f8a. It contains server, embedded engine source and browser changes. It does not require a schema upgrade or modify any deployed library. Vestigo iOS references this server through a separate review branch. Factrack is a separate product.
+
+## Operator checklist
+
+1. Record the installed revision, library totals, linked accounts and current backup location. Make a verified offline copy using a SQLite-aware tool. Keep it outside the automatic rotation. Do not copy only the main database file while WAL writes are active.
+2. Install this revision on an isolated instance with the supported Node release and locked dependencies. For on-device testing rebuild the iOS engine from its pinned server. Use disposable test accounts and separate data directories.
+3. Verify the backup directory permits creating, renaming and linking files on the server. A failed recovery snapshot prevents the corresponding operation. The single-writer on-device bridge uses its native rename operation.
+4. Run the exercises below. Confirm the totals on game pages, the lifetime view and charts after restart. Recheck a large restore preview with a realistic library before a production rollout.
+5. Before rollback preserve new edits separately, stop the candidate and return to the parent revision with its matching engine. Older versions may omit numeric-suffix backups from their lists. Keep those files intact. Use the matching candidate to preview them. Do not replace a live database with an older file without reconciling subsequent edits.
+
+## V-01 — Linked changes
+
+Librarian records transfers in the correction journal. A transfer reverses a source debit and removes or restores a separate playthrough. Undo and redo check the affected entries, including the destination, before changing them. A mismatch or an unexpected net change in counted minutes aborts the transaction with HTTP 409.
+
+Start with A, B and C at 240 minutes each. Move 90 from A to B and 60 of those from B to C. The total stays at 720. Undoing the first move must fail. Reverse the second, then the first. Restart and confirm 240 per title. Repeat with a correction from 90 to 150 on the new destination. The first undo must leave the corrected 540-minute two-game total alone.
+
+If a later edit makes an older undo unsafe, undo the later correction first. If sync changed the entry or history expired, compare the current totals with a verified recovery point and use a new previewed correction. These checks prevent new inconsistencies. They do not retroactively reconstruct data affected by earlier builds.
+
+## V-02 — Recovery copies
+
+The first import or major correction in a second retains the existing vestigo-before-import-YYYY-MM-DD-HHMMSS.db format. Additional copies use a six-digit suffix such as _000001 before .db. Unique temporary files are checked with SQLite quick_check. The server publishes a completed copy using a no-replace link. The browser recognizes both name formats. The newest three pre-import copies rotate separately from scheduled backups.
+
+The test freezes the clock, makes two successive batches, then previews both snapshots and checks for distinct totals. Concurrent imports already in progress can still share their original pre-import snapshot. A failed copy must be resolved before retrying.
+
+## V-03 — Restore preview
+
+In Librarian → Restore points, preview the selected copy. The comparison includes title, counted minutes, notes, rating, status, favorite, hidden state and milestone dates. Session and achievement changes are compared in bounded pages, and changed review decisions are counted separately. Examples include the affected fields for up to five games. The response omits personal note text. Record changes can include regenerated IDs. This is a replacement of library records, not a selective merge or a complete metadata diff.
+
+A confirmation token expires after five minutes and becomes invalid when the library or backup version changes. The operation saves a separate recovery copy, preserves current accounts, sign-ins and settings, and clears obsolete corrections and presence. Check the recovery filename before closing the result. If an unintended restore occurred, stop further edits and preview the safety copy.
+
+## V-04 — Exact matches
+
+The exact-ID regroup operation can now merge multiple sources into a shared target in one journal entry. Its preview and grouped undo use the same rules. The exception is confined to server-generated exact matches. Manually submitted overlapping batches remain rejected. The existing limit of 50 corrections still applies. Verify three titles with one matching IGDB ID produce one title and undo returns all three.
+
+## V-05 and V-06 — Charts and performance
+
+The separate Vestigo iOS branch corrects the lifetime chart's VoiceOver window. The server selects the first two monthly leaders in one pass instead of sorting the entire month. It retains all rows for the closing quarter and breaks ties by game ID. Game detail only scans the first ten annual positions for the top-ten result. Library-wide cache rebuilds still occur after edits. CPU competition can still affect response times.
+
+## Reproduction commands
+
+Use Node 22 with the required built-in SQLite support. Install the project's locked dependencies and Playwright browser before running the browser tests.
+
+```sh
+npm run lint
+npm run typecheck
+node --disable-warning=ExperimentalWarning --test test/library-corrections.test.js test/showcase-charts.test.js test/backup-digest.test.js
+node --disable-warning=ExperimentalWarning --test --test-concurrency=2 test/*.test.js test/suite/ui-e2e-{librarian,fix-preview,stats-backups}.test.js
+node --disable-warning=ExperimentalWarning --test --test-concurrency=1 test/suite/library.test.js test/suite/sessions-stats.test.js test/suite/history.test.js
+SERVER_DB_TIMINGS=1 node --disable-warning=ExperimentalWarning --test --test-name-pattern='scale: 20k games' test/suite/server-db.test.js
+```
+
+For a complete pre-release pass also run the project's full test command in a sufficiently provisioned environment. Use a disposable environment for the ownership test that requires root.
+
+## Verification record
+
+The final focused corrections suite passed 29 tests. Lint and type checking passed. The isolated scale suite passed all 15 tests on 20,000 games and 200,000 sessions with the original five-second response budget. Year in Review took 1.280 seconds, game detail 1.623 seconds and game detail after an edit 1.526 seconds. These are measurements from the review environment, not service guarantees.
+
+A second scale run alongside a CPU-intensive statistics suite passed 15 of 15. The same three requests took 1.892, 2.405 and 2.330 seconds. The library, sessions/statistics and history integration run passed 340 of 340. The broader top-level and selected browser run passed 958, failed zero and skipped one ownership test requiring root. This included Librarian in server and iOS browser modes. The later extra destination-edit regression was included in the 29-test focused run. These runs overlap and should not be added together. The entire browser and platform matrix was not rerun.

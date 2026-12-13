@@ -474,7 +474,15 @@ function yearStory(db, y, { est, newGames, finished }) {
     if (!months.has(i)) months.set(i, { total: 0, games: [] });
     const x = months.get(i); x.total += r.m; x.games.push({ id: r.game_id, title: r.title, m: r.m });
   }
-  for (const x of months.values()) x.games.sort((a, b) => b.m - a.m || a.id - b.id);
+  // Only the first two ranks matter. Keep all rows for the closing
+  // quarter, but avoid sorting each month's entire library.
+  const ahead = (a, b) => a.m > b.m || (a.m === b.m && a.id < b.id);
+  for (const { games } of months.values()) {
+    for (let i = 1; i < games.length; i++) {
+      if (ahead(games[i], games[0])) [games[i], games[0]] = [games[0], games[i]];
+      if (i > 1 && ahead(games[i], games[1])) [games[i], games[1]] = [games[1], games[i]];
+    }
+  }
   const played = [...months.keys()].filter((i) => months.get(i).total >= 60).sort((a, b) => a - b);
   if (played.length < 3) return null;
   const G = (g) => ({ g: g.id, t: g.title });

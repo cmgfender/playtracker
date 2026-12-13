@@ -53,7 +53,7 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   const today = dayKey(now);
   const rank = P.rank.get(id) || null;
   const share = rank && P.total ? Math.round((g.minutes / P.total) * 1000) / 10 : null;
-  const yearPlaces = g.years.map((y) => { const l = P.years.get(y.year) || []; return { year: y.year, rank: l.findIndex((x) => x[0] === id) + 1, of: l.length, minutes: Math.round(y.minutes) }; })
+  const yearPlaces = g.years.map((y) => { const l = P.years.get(y.year) || []; return { year: y.year, rank: l.slice(0, 10).findIndex((x) => x[0] === id) + 1, of: l.length, minutes: Math.round(y.minutes) }; })
     .filter((y) => y.rank >= 1 && y.rank <= 10 && y.of >= 3).sort((a, b) => a.rank - b.rank || b.minutes - a.minutes);
   // its platform: the one most of it was played on, when the library has more than one
   const top = [...g.plat].filter(([, min]) => min > 0).sort((a, b) => b[1] - a[1])[0];

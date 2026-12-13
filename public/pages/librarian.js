@@ -293,8 +293,9 @@ async function restorePoints() {
           const totals = x => `${x.games} games · ${x.sessions} sessions · ${fmtMin(x.minutes)}`;
           modal({title:'Restore this library?',body:`<p>${esc(file.name)}</p>
             <p><b>Current</b><br>${totals(p.before)}</p><p><b>After restore</b><br>${totals(p.after)}</p>
-            <p><b>Games by ID</b> · ${p.games.added} added · ${p.games.removed} removed · ${p.games.modified} renamed or changed hours</p>
-            ${p.games.examples.map(x => `<p class="small">Current · ${game(x.before)}<br>Restored · ${game(x.after)}</p>`).join('')}
+            <p><b>Games by ID</b> · ${p.games.added} added · ${p.games.removed} removed · ${p.games.modified} changed (including notes, ratings, status and dates)</p>
+            ${p.games.recordsChanged ? `<p>Changed records · ${p.games.recordsChanged.sessions} sessions · ${p.games.recordsChanged.achievements} achievements · ${p.games.recordsChanged.dismissed_duplicates} review decisions</p>` : ''}
+            ${p.games.examples.map(x => `<p class="small">Current · ${game(x.before)}<br>Restored · ${game(x.after)}${x.fields?.length ? '<br>Changes · ' + esc(x.fields.join(', ').replaceAll('_',' ')) : ''}</p>`).join('')}
             <p>Replaces games, sessions, achievements and review decisions. Recent fixes and active presence are cleared. Accounts, sign-ins and settings stay. A safety copy is saved first.</p>
             <label class="row"><input type="checkbox" id="lr-understand">Replace my current library records</label>`,
             foot:'<button class="btn" data-close>Cancel</button><button class="btn danger solid" id="lr-restore" disabled>Restore library</button>',

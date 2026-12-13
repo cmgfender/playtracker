@@ -135,13 +135,16 @@ export function register(r, app, ctx) {
     });
   }, { summary: 'Keep, reopen or defer a suggestion for seven days', query: FIX_Q });
 
-  async function apply(c, actions) {
+  async function apply(c, actions, exactGroups = false) {
     if (!Array.isArray(actions) || !actions.length || actions.length > 50) throw new HttpError(400, 'Choose 1 to 50 corrections.');
     const games = new Set();
+    const targets = new Set();
     for (const a of actions) {
       if (!a || !['exclude','merge','split','hours','transfer'].includes(a.type)) throw new HttpError(400, 'Unknown correction.');
       for (const id of [a.game, ...(a.type === 'merge' ? [a.source] : a.type === 'transfer' ? [a.target] : [])]) {
         if (!Number.isSafeInteger(id) || !db.prepare('SELECT 1 FROM games WHERE id=?').get(id)) conflict();
+        if (exactGroups && id === a.game && targets.has(id)) continue;
+        if (exactGroups && id === a.game) targets.add(id);
         if (games.has(id)) throw new HttpError(409, 'Review changes involving the same game one at a time.');
         games.add(id);
       }
@@ -199,7 +202,9 @@ export function register(r, app, ctx) {
   }, { summary: 'Preview or save one group of library corrections', query: FIX_Q });
   r.post('/api/v1/igdb/regroup', c => {
     const pairs = scan().issues.filter(i => i.state === 'open' && i.id.includes(':igdb:')).map(i => i.action);
-    return pairs.length ? apply(c,pairs) : { ok:true, count:0 };
+    // All exact matches share a target within each IGDB group. Validate
+    // disjoint groups once and keep every source in the same journal.
+    return pairs.length ? apply(c,pairs,true) : { ok:true, count:0 };
   }, { summary: 'Explicitly group exact IGDB matches', query: FIX_Q });
   r.post('/api/v1/igdb/versions', c => {
     const game = Number(c.body.game_id);
