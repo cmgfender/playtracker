@@ -1,9 +1,11 @@
+import { simulateLegacyUndo } from './suite/helpers/legacy-transfer.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as engine from '../src/embedded.js';
+import { transferRepairs } from '../src/services/changes.js';
 import { openDb } from '../src/db.js';
 
 function start(t) {
@@ -510,4 +512,57 @@ test('undo of a transfer refuses to erase a later correction on the destination'
   await apply({type:'hours',game:b.id,entry:copy.id,minutes:150});
   await assert.rejects(call('POST','/changes/'+transfer.change.id+'/undo'),/newer correction/);
   assert.equal((await call('GET','/stats/lifetime')).total_minutes,540);
+});
+
+test('legacy transfer repair requires a current preview, preserves a separate backup and cannot replay the bug', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'legacy-transfer-'));
+  const options = {dbFile:join(dir,'fixture.db'),scheduler:false,platforms:[]};
+  t.after(()=>{ engine.stop(); rmSync(dir,{recursive:true,force:true}); });
+  engine.start(options);
+  const add = title => call('POST','/games',{title,history:{minutes:240,year:2020}});
+  const a = await add('One'), b = await add('Two');
+  const actions = [{type:'transfer',game:a.id,target:b.id,entry:a.entries[0].id,minutes:90,platform:'PS3',year:2021}];
+  const {version} = await call('POST','/librarian/apply?dry_run=true',{actions});
+  const move = await call('POST','/librarian/apply',{actions,version});
+  const undo = await call('POST','/changes/'+move.change.id+'/undo');
+  const id = undo.change.id;
+  assert.equal((await call('GET','/librarian')).repairs,0);
+  engine.stop();
+  const db = openDb(options.dbFile);
+  simulateLegacyUndo(db,id,b.id);
+  // A subsequent edit of either title must block the repair.
+  db.exec('SAVEPOINT edited');
+  db.prepare('UPDATE entries SET playtime_min=playtime_min+1 WHERE id=?').run(a.entries[0].id);
+  assert.equal(transferRepairs(db,id)[0].blocked,true);
+  db.exec('ROLLBACK TO edited; RELEASE edited');
+  db.close();
+  engine.start(options);
+  const path = '/changes/'+id+'/undo';
+  const preview = () => call('POST',path+'?dry_run=true',{});
+  const total = async () => (await call('GET','/stats/lifetime')).total_minutes;
+  assert.equal((await call('GET','/librarian')).repairs,1);
+  const first = await preview();
+  assert.deepEqual([first.before,first.after],[480,420]);
+  await assert.rejects(call('POST',path,{}),/Preview/);
+  await call('PATCH','/games/'+b.id,{notes:'Preserve this note'});
+  await assert.rejects(call('POST',path,{repair:first.version}),/Preview/);
+  assert.equal(await total(),480);
+  const backups = join(dir,'backups');
+  renameSync(backups,join(dir,'saved'));
+  writeFileSync(backups,'blocked');
+  const unavailable = await preview();
+  await assert.rejects(call('POST',path,{repair:unavailable.version}),/recovery copy/);
+  assert.equal(await total(),480);
+  unlinkSync(backups);
+  const current = await preview();
+  const result = await call('POST',path,{repair:current.version});
+  assert.equal(await total(),420);
+  assert.equal((await call('GET','/games/'+b.id)).notes,'Preserve this note');
+  assert.equal((await call('GET','/librarian')).repairs,0);
+  assert.equal((await call('POST','/backups/'+result.safety+'/restore?dry_run=true',{})).after.minutes,480);
+  await assert.rejects(call('POST','/changes/'+result.change.id+'/undo'),/recovery copy/);
+  await assert.rejects(call('POST',path,{repair:current.version}),/Preview|Refresh/);
+  engine.stop();
+  engine.start(options);
+  assert.equal(await total(),420);
 });

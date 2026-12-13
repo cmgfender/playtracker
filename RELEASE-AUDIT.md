@@ -16,7 +16,7 @@ Librarian records transfers in the correction journal. A transfer reverses a sou
 
 Start with A, B and C at 240 minutes each. Move 90 from A to B and 60 of those from B to C. The total stays at 720. Undoing the first move must fail. Reverse the second, then the first. Restart and confirm 240 per title. Repeat with a correction from 90 to 150 on the new destination. The first undo must leave the corrected 540-minute two-game total alone.
 
-If a later edit makes an older undo unsafe, undo the later correction first. If sync changed the entry or history expired, compare the current totals with a verified recovery point and use a new previewed correction. These checks prevent new inconsistencies. They do not retroactively reconstruct data affected by earlier builds.
+If a later edit makes an older undo unsafe, undo the later correction first. If sync changed the entry or history expired, compare the current totals with a verified recovery point and use a new previewed correction. For older affected libraries, follow the transfer review below.
 
 ## V-02 — Recovery copies
 
@@ -58,3 +58,17 @@ For a complete pre-release pass also run the project's full test command in a su
 The final focused corrections suite passed 29 tests. Lint and type checking passed. The isolated scale suite passed all 15 tests on 20,000 games and 200,000 sessions with the original five-second response budget. Year in Review took 1.280 seconds, game detail 1.623 seconds and game detail after an edit 1.526 seconds. These are measurements from the review environment, not service guarantees.
 
 A second scale run alongside a CPU-intensive statistics suite passed 15 of 15. The same three requests took 1.892, 2.405 and 2.330 seconds. The library, sessions/statistics and history integration run passed 340 of 340. The broader top-level and selected browser run passed 958, failed zero and skipped one ownership test requiring root. This included Librarian in server and iOS browser modes. The later extra destination-edit regression was included in the 29-test focused run. These runs overlap and should not be added together. The entire browser and platform matrix was not rerun.
+
+## Reviewing historical transfer errors after 6137642
+
+Librarian shows Review transfers when a retained single transfer conserved time but its undo incorrectly changed the total after a destination adjustment. No automatic data migration runs. Open Review repair and compare the lifetime totals. Cancel leaves the library alone. Save copy and repair reinstates the state immediately before the faulty undo, including the subsequent adjustment. The recovery filename appears in Recent fixes. Compare the recovery copy before restoring it, since a full restore can discard later work. Ordinary undo is disabled on this repair.
+
+The changes endpoint returns repair information on flagged rows. POST /api/v1/changes/{id}/undo?dry_run=true returns before, after and an opaque version. Send that value as the repair field to the same POST without dry_run. The most recent preview is valid for five minutes on the same instance. A different preview, changed data, expired token or restart requires a fresh preview. A failed recovery snapshot prevents the repair. A transaction checks the resulting total and rolls back on mismatch.
+
+If later corrections touch the games, a source differs or an ID is reused, compare recovery points instead. Missing journal evidence, multi-action operations and ambiguous cases cannot be reconstructed reliably. The absence of a flag does not certify the history. Preserve the original database and reconcile a copy against known totals before changing anything.
+
+A disposable database from the earlier engine reproduced 780 minutes instead of 720. In Chromium, cancellation retained 780 and confirmation recovered 720 in both server and iOS web modes. The bundled engine also restored 720. The automated fixture additionally checks a later source edit, a blocked backup location, stale preview, note preservation, recovery preview, replay and restart. All 50 focused correction, backup and chart checks passed with localhost access. Both Librarian browser checks passed again. Lint and type checking passed.
+
+The expanded run passed all 1,138 non-UI checks and 191 additional browser checks. The primary browser run passed 74 of 77 under concurrent load. A literal arrow was replaced with plain text. That style check and two timing misses passed in isolation without changing thresholds. The 3,000-session screen took 1,025 ms for initial rows and at most 256 ms per additional page in isolation. Performance under contention remains variable. The final 52 focused checks include two repeatable Chromium tests using a simulated 480-to-420 correction. These counts overlap.
+
+With Node 22, dependencies and Chromium installed, run the focused set with `node --test --test-concurrency=1 test/library-corrections.test.js test/backup-digest.test.js test/showcase-charts.test.js test/suite/ui-e2e-transfer-repair.test.js`. Check that the two browser cases ran without skips. Run the complete integration directory with `node --test --test-concurrency=1 test/suite/*.test.js` on an idle machine.

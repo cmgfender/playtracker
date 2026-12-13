@@ -127,7 +127,7 @@ async function tools(id, issue) {
 }
 
 export async function librarian(view, stale) {
-  const { checked, issues, ledger, scanned_at } = await api('/librarian');
+  const { checked, issues, ledger, scanned_at, repairs } = await api('/librarian');
   const key = 'vestigo.librarian.review';
   let seen = null;
   try { const saved = JSON.parse(localStorage.getItem(key)); if (Array.isArray(saved)) seen = new Set(saved); } catch { /* storage unavailable */ }
@@ -141,6 +141,7 @@ export async function librarian(view, stale) {
   const details = issues.filter(x => x.state === 'open' && x.group === 'Details').length;
   const priority = open - details;
   view.innerHTML = `<div class="page-h"><h1>Librarian</h1><a class="btn sm" href="/fixes" data-link>${icon('history')}Recent fixes</a></div>
+    ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
     <section class="lr-hero">${art}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
       <h2>${priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
       <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}Preview each fix before saving.</p></div></section>

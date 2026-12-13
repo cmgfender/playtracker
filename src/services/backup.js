@@ -252,6 +252,7 @@ export class Backups {
     if (!this.dir || this.running) throw new Error('No backup location available or another backup is running');
     this.running = true;
     try {
+      fs.mkdirSync(this.dir, { recursive:true });
       const name = 'vestigo-before-restore-' + stamp(Date.now()) + '.db';
       const dest = path.join(this.dir, name);
       if (fs.existsSync(dest)) throw new Error('A recovery copy already exists for this second. Try again.');

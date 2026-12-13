@@ -1,12 +1,13 @@
 // The dashboard summary, games, statuses and fixes (each kept so it can be undone; ?dry_run=true changes nothing).
+import { randomUUID } from 'node:crypto';
 import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
 import { mergeCandidate, manualEntry, mergeGames, findOrCreateGame, cleanTitle } from '../../services/library.js';
 import { normalizeTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
-import { undoChange, listChanges, CHANGE_DOC } from '../../services/changes.js';
+import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
 import { statusSuggestions, suggestKey } from '../../services/statussuggest.js';
 import { markPlayingNow, hasPlay } from '../../services/status.js';
 import { whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
@@ -136,7 +137,42 @@ export function register(r, app, ctx) {
     query: { limit: '1..200 (default 50)', before: 'id: older fixes than this (next)' },
     returns: '{ items: [{ id, at, kind, label, effect, can_undo, undone_at, reverts (an undo: the fix it took back), games: [{ id, title, cover_url }] }], next }',
   });
-  r.post('/api/v1/changes/:id/undo', (c) => undoChange(db, toInt(c.params.id), { settings: settings.all() }), {
+  let pendingRepair;
+  r.post('/api/v1/changes/:id/undo', async c => {
+    const id = toInt(c.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(404,'That fix is no longer on record');
+    const repair = transferRepairs(db,id)[0];
+    if (!repair) {
+      if (c.body?.repair || dry(c)) throw new HttpError(409,'Refresh Recent fixes before continuing.');
+      return undoChange(db,id,{settings:settings.all()});
+    }
+    if (repair.blocked) throw new HttpError(409,'Later changes affect this transfer. Compare restore points first.');
+    const total = db.prepare('SELECT COALESCE(SUM(playtime_min),0) m FROM entries WHERE excluded=0').get().m;
+    const version = dataVersion(db);
+    if (dry(c)) {
+      pendingRepair = {id, version, token:randomUUID(), until:Date.now()+300000};
+      return {before:total,after:total+repair.delta,version:pendingRepair.token};
+    }
+    const stale = () => { throw new HttpError(409,'Preview the transfer repair again.'); };
+    if (!pendingRepair || pendingRepair.id !== id || pendingRepair.version !== version ||
+        pendingRepair.until < Date.now() || c.body?.repair !== pendingRepair.token) stale();
+    pendingRepair = null;
+    let safety;
+    try { safety = await app.backups.beforeRestore(); }
+    catch { throw new HttpError(409,'Could not save the recovery copy. No repair was made.'); }
+    return tx(db, () => {
+      if (!safety || version !== dataVersion(db)) stale();
+      const out = undoChange(db,id,{settings:settings.all()});
+      const amounts = out.change.effect.total;
+      if (out.kept || amounts.before !== total || amounts.after !== total + repair.delta) stale();
+      // Reversing this repair would reinstate the known accounting error.
+      const label = 'Repaired the earlier transfer undo · ' + safety;
+      db.prepare("UPDATE changes SET kind='transfer_repair',label=? WHERE id=?").run(label,out.change.id);
+      return {...out,safety,change:{...out.change,kind:'transfer_repair',label,can_undo:false}};
+    });
+  }, {
+    query: {dry_run:'For a flagged transfer repair, preview the totals and return a five-minute confirmation token'},
+    body: '{ repair?: token from the transfer repair preview }',
     summary: 'Take a fix back. What changed since (new play from a sync) is kept. The undo is a fix of its own: undo it to make the fix again',
     returns: `{ ok, kept (values left as they are now: they changed after the fix), change: ${CHANGE_DOC} }`,
   });

@@ -6,6 +6,7 @@ import { mergeGames, splitEntry } from '../../services/library.js';
 import { reinferEntry } from '../../services/inference.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, playthroughQuestions } from '../../services/playthroughs.js';
 import { historyContext } from '../../services/histcontext.js';
+import { transferRepairs } from '../../services/changes.js';
 import { memo } from '../../services/stats.js';
 
 const day = 86400000;
@@ -111,7 +112,7 @@ function review(db, include) {
   }
   for (const g of stillPlaying(db)) add(g.game_id, 'Status', 'idle:' + g.game_id, 'Marked Playing with no recent activity.', { idle: g });
   for (const g of games) if (!g.cover_url || !g.igdb_id) add(g.id, 'Details', 'details:' + g.id, g.cover_url ? 'No database match yet.' : g.igdb_id ? 'This game is missing its cover.' : 'No cover or database match yet.');
-  return { ledger:hours(db,include), checked: games.length, issues, scanned_at: Date.now() };
+  return { repairs:transferRepairs(db).length, ledger:hours(db,include), checked: games.length, issues, scanned_at: Date.now() };
 }
 
 export function register(r, app, ctx) {

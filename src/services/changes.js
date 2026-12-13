@@ -304,6 +304,7 @@ const rowArgs = (cols, row) => cols.map((c) => row[c] ?? null);
 export function undoChange(db, id, { settings = null } = {}) {
   const c = db.prepare('SELECT * FROM changes WHERE id = ?').get(id);
   if (!c) throw Object.assign(new Error('That fix is no longer on record'), { status: 404 });
+  if (c.kind === 'transfer_repair') throw Object.assign(new Error('Use the saved recovery copy to reverse this repair.'), { status:409 });
   if (c.undone_at) throw Object.assign(new Error('That fix was already undone'), { status: 409 });
   const data = JSON.parse(c.data);
   const gameIds = JSON.parse(c.game_ids);
@@ -521,15 +522,61 @@ export function undoChange(db, id, { settings = null } = {}) {
   return { ok: true, change: out.change, kept };
 }
 
+// A legacy single transfer conserved time. Its undo must also conserve
+// time. Only offer the inverse if both journal entries describe the same
+// pair of copies and the original moved play was actually removed.
+export function transferRepairs(db, id = null) {
+  const rows = db.prepare(`SELECT u.id,u.at,u.effect,u.data,o.effect original,o.data moved
+    FROM changes u JOIN changes o ON o.id=u.reverts
+    WHERE u.kind='undo' AND u.undone_at IS NULL AND o.kind='librarian'
+      AND json_extract(u.effect,'$.total.before') != json_extract(u.effect,'$.total.after')
+      AND o.label LIKE 'Moved earlier play from %' AND (? IS NULL OR u.id=?)`).all(id,id);
+  const result = [];
+  for (const row of rows) {
+    const effect = JSON.parse(row.effect), original = JSON.parse(row.original);
+    const delta = effect.total.before - effect.total.after;
+    if (!Number.isSafeInteger(delta) || !delta || original.total.before !== original.total.after) continue;
+    const undo = JSON.parse(row.data), transfer = JSON.parse(row.moved);
+    const a = transfer.entries, b = undo.entries;
+    if (Object.keys(undo).length !== 1 || a?.before?.length !== 1 || a.after.length !== 2 ||
+        b?.before?.length !== 2 || b.after.length !== 1) continue;
+    const source = a.before[0], restored = b.after[0];
+    const dest = a.after.find(e => e.id !== source.id);
+    const removed = b.before.find(e => e.id === dest?.id);
+    const debit = a.after.find(e => e.id === source.id);
+    const prior = b.before.find(e => e.id === source.id);
+    if (!dest || !removed || !debit || !prior || source.game_id === dest.game_id ||
+        !sameRow(debit, prior, ['id','game_id','first_seen_at','ext_id','playtime_min','baseline_min','excluded','hist'], {name:'entries'}) ||
+        source.playtime_min - debit.playtime_min !== dest.playtime_min || removed.excluded || dest.excluded ||
+        removed.baseline_min !== removed.playtime_min || !String(dest.ext_id).startsWith('playthrough:') ||
+        !sameRow(source, restored, ['id','game_id','first_seen_at','ext_id','playtime_min']) ||
+        !sameRow(dest, removed, ['id','game_id','first_seen_at','ext_id']) ||
+        removed.playtime_min - dest.playtime_min !== delta) continue;
+    const ids = [source.game_id, dest.game_id];
+    const current = db.prepare('SELECT id,title,created_at FROM games WHERE id IN (?,?)').all(...ids);
+    const reused = current.length !== 2 || current.some(g => g.created_at > row.at) ||
+      db.prepare('SELECT 1 FROM entries WHERE id=?').get(dest.id);
+    const later = db.prepare('SELECT game_ids FROM changes WHERE id>?').all(row.id)
+      .some(c => JSON.parse(c.game_ids).some(g => ids.includes(g)));
+    const live = db.prepare('SELECT * FROM entries WHERE id=?').get(source.id);
+    const blocked = !!reused || later || !live || !sameRow(live, restored,
+      ['ext_id','game_id','first_seen_at','account_id','playtime_min','baseline_min','excluded','hist'], {name:'entries'});
+    result.push({id:row.id, delta, blocked});
+  }
+  return result;
+}
+
 /** The fixes on record, newest first, each with the games it touched as they are now. */
 export function listChanges(db, { limit = 50, before = null } = {}) {
   const rows = db.prepare(`SELECT id, at, kind, label, game_ids, effect, undone_at, reverts, length(data) > 2 AS undoable FROM changes ${before ? 'WHERE id < ?' : ''} ORDER BY id DESC LIMIT ?`)
     .all(...(before ? [before] : []), limit);
   const game = db.prepare('SELECT id, title, cover_url FROM games WHERE id = ?');
+  const repairs = new Map(transferRepairs(db).map(r => [r.id,r]));
   return {
     items: rows.map((r) => ({
       id: r.id, at: r.at, kind: r.kind, label: r.label, effect: JSON.parse(r.effect || 'null'),
-      undone_at: r.undone_at, reverts: r.reverts, can_undo: !!r.undoable && !r.undone_at,
+      undone_at: r.undone_at, reverts: r.reverts, can_undo: !!r.undoable && !r.undone_at && r.kind !== 'transfer_repair' && !repairs.has(r.id),
+      ...(repairs.has(r.id) ? {repair:repairs.get(r.id)} : {}),
       games: JSON.parse(r.game_ids).map((g) => game.get(g)).filter(Boolean),
     })),
     next: rows.length === limit ? rows.at(-1).id : null,
