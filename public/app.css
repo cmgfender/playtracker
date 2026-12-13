@@ -216,7 +216,7 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
   :root { --chrome-top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px) + var(--offline-h)); }
   .main { padding: 14px max(14px, env(safe-area-inset-right)) calc(var(--nav-h) + var(--safe-b) + 24px) max(14px, env(safe-area-inset-left)); }
   :root.is-offline .main { padding-top: calc(14px + var(--offline-h)); }
-  .offline-bar { left: 0; top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px)); padding: 0 max(14px, env(safe-area-inset-left)); }
+  .offline-bar { left: 0; top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px)); padding: 0 max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); }
   /* the floating button never covers the last rows: they can scroll clear of it */
   .main:has(.fab) { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 96px); }
   .topbar { display: flex; position: sticky; top: 0; z-index: 20; align-items: center; gap: 10px; height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }

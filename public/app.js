@@ -998,9 +998,12 @@ function watchTitle(bar, title, pushed) {
   const h = pushed && $('#view h1');
   title.classList.toggle('shown', pushed && !h);
   if (!h || typeof IntersectionObserver !== 'function') { if (h) title.classList.add('shown'); return; }
-  const below = Math.round(bar.getBoundingClientRect().bottom);
+  // During navigation the bar can still be above the viewport. Only its visible
+  // portion occludes the heading. Negate the number, never prefix a signed string.
+  const bottom = bar.getBoundingClientRect().bottom;
+  const below = Number.isFinite(bottom) ? Math.max(0, Math.round(bottom)) : 0;
   titleWatch = new IntersectionObserver(([e]) => title.classList.toggle('shown', !e.isIntersecting && e.boundingClientRect.top < below),
-    { rootMargin: `-${below}px 0px 0px 0px` });
+    { rootMargin: `${-below}px 0px 0px 0px` });
   titleWatch.observe(h);
 }
 function goBack() {
