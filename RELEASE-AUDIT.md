@@ -102,3 +102,17 @@ Node 22.24.0 on macOS, using `node --disable-warning=ExperimentalWarning --test 
 The logger check now requests the plain format it asserts even with LOG_FORMAT=json. The concurrency fixture retries only ECONNRESET during TCP connect. It still submits 300 calls together and requires 300 unique IDs and exact playtime. Rejected uploads get a bounded 200 ms window to discard pending bytes before responding. This prevents a connection reset from obscuring 401 and 413 on local clients. The 15 focused cases passed on three consecutive runs.
 
 Browser journeys were unavailable because the browser process could not start in this session. The privileged filesystem case was also unavailable. Node reports eight skipped tests and no cancellations. The embedded engine passed 23/23 in an isolated build using this source. Vestigo's checked-in server pin remains unchanged.
+
+## December 13, 2026 · iPhone offline recovery
+
+The offline screen on iOS 27.2 exposed two issues. A header that moved 12 px above the screen produced a double minus in the IntersectionObserver root margin. The offline bar also used the left safe area on both sides, placing Retry under the system controls. Commit `b0c9389` clamps the measured bottom to zero before negating it and respects each horizontal inset separately.
+
+Both new regression tests failed before the patch. After the patch, Node 22.24.0 passed all 28 focused checks with no skips.
+
+```sh
+node --disable-warning=ExperimentalWarning --test --test-concurrency=2 test/phone-layout.test.js test/sized-images.test.js test/api.test.js test/api-edge.test.js test/api-hardening.test.js
+```
+
+Vestigo iPhone `e7386f9` ran against an isolated HTTP listener using this checkout. Four of five server UI cases passed in `20261213-171520.Xcode`. After an immediate restart, the app asked for a password again. The same restart test had passed on the earlier server. This difference alone does not establish a server regression. The offline screenshot had no JavaScript error. The phone fetched the library after the listener restarted with no second login. Vestigo also supplies its own right padding for older servers. The simulator exercised the combined layout. The CSS regression covers Playtracker separately. The iOS repository still pins `7f91947`.
+
+Immediate restart passed three more times with the same server. Vestigo `f46f0ff` passed all six cases together in `20261213-175322.Xcode`. A background, resume and relaunch check also passed with one login. The isolated sign-in loss remains unexplained.
