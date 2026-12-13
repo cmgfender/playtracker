@@ -576,6 +576,7 @@ export async function settings(view, stale) {
     try {
       const p = await send(true);
       out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${summary(p)}
+        ${p.protected_hours?.length ? `<p>Keep these Librarian corrections? Import preserves the adjustment on each copy. Cancel to review them first.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${fmtMin(x.reported)} reported, ${fmtMin(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports join your library: they fill gaps and add history, never replace what you set.</div>
         <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
       $('#imp-cancel').addEventListener('click', () => { out.innerHTML = ''; });

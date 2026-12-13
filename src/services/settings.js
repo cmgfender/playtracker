@@ -38,6 +38,8 @@ export const DEFAULT_SETTINGS = {
   // Automatic backups to <data>/backups (or VESTIGO_BACKUP_DIR)
   backup_mode: 'daily',       // 'daily' | 'weekly' (on week_starts_on) | 'off'
   backup_time: '03:30',
+  fixes_keep: 200,
+  fixes_days: 120,
   backup_keep: 7,             // scheduled backups kept (1..90); the oldest beyond this are removed
 
   // UI (stored server-side so every device gets the same look)
@@ -154,6 +156,8 @@ export function validateSettings(patch) {
   if ('schedule_mode' in out && !VALID_MODES.includes(out.schedule_mode)) errors.push(`schedule_mode must be one of ${VALID_MODES.join(', ')}`);
   if ('schedule_time' in out && !/^([01]\d|2[0-3]):[0-5]\d$/.test(out.schedule_time)) errors.push('schedule_time must be HH:MM');
   for (const k of ['weekly_summary_time', 'backup_time']) if (k in out && !/^([01]\d|2[0-3]):[0-5]\d$/.test(out[k])) errors.push(`${k} must be HH:MM`);
+  if (badInt('fixes_keep', 20, 2000)) errors.push('fixes_keep must be 20..2000');
+  if (badInt('fixes_days', 7, 3650)) errors.push('fixes_days must be 7..3650');
   if (badInt('backup_keep', 1, 90)) errors.push('backup_keep must be 1..90');
   if (badInt('schedule_every', 1, 365)) errors.push('schedule_every must be 1..365');
   if (badInt('schedule_weekday', 0, 6)) errors.push('schedule_weekday must be 0..6');

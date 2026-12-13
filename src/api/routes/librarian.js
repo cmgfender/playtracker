@@ -1,0 +1,188 @@
+// Librarian reuses the correction journal for previews, grouped changes, undo and redo.
+import { HttpError, fmtMinutes } from '../../util.js';
+import { findDuplicates } from '../../services/duplicates.js';
+import { stillPlaying } from '../../services/status.js';
+import { mergeGames, splitEntry } from '../../services/library.js';
+import { reinferEntry } from '../../services/inference.js';
+import { readPlaythrough, checkPlaythrough, insertPlaythrough, playthroughQuestions } from '../../services/playthroughs.js';
+import { historyContext } from '../../services/histcontext.js';
+import { memo } from '../../services/stats.js';
+
+const day = 86400000;
+const conflict = () => { throw new HttpError(409, 'The library changed. Refresh Librarian and review the new totals.'); };
+
+export function correctHours(db, entry, minutes, settings) {
+  if (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > 10000000) throw new HttpError(400, 'Enter a valid total in whole minutes.');
+  const delta = minutes - entry.playtime_min;
+  if (entry.baseline_min + delta < 0) throw new HttpError(409, 'That is less than the recorded sessions. Review those sessions first.');
+  const hist = JSON.parse(entry.hist || '{}');
+  if (hist.same_play && !hist.same_play.answered) throw new HttpError(409, 'Resolve the overlapping import before changing hours.');
+  hist.library_adjustment = (hist.library_adjustment || 0) + delta;
+  if (!hist.library_adjustment) delete hist.library_adjustment;
+  db.prepare('UPDATE entries SET playtime_min=?, baseline_min=baseline_min+?, hist=? WHERE id=?')
+    .run(minutes, delta, JSON.stringify(hist), entry.id);
+  reinferEntry(db, entry.id, { settings });
+}
+
+function review(db) {
+  const issues = [];
+  const games = db.prepare(`SELECT g.id,g.title,g.cover_url,g.merge_locked,g.created_at,m.igdb_id,m.release_date
+    FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.hidden=0 ORDER BY g.id`).all();
+  const byId = new Map(games.map(g => [g.id, g]));
+  const ignored = new Map(db.prepare("SELECT key,created_at FROM dismissed_duplicates WHERE key LIKE 'lib:%'").all().map(r => [r.key, r.created_at]));
+  const ids = new Set();
+  const add = (game, group, key, why, extra = {}) => {
+    const g = byId.get(game);
+    if (!g) return;
+    const id = 'lib:' + g.created_at + ':' + key;
+    if (ids.has(id)) return;
+    ids.add(id);
+    const until = ignored.get(id);
+    issues.push({ id, group, game, title: g.title, cover_url: g.cover_url, why,
+      state: until === 0 ? 'kept' : until > Date.now() ? 'later' : 'open', ...extra });
+  };
+  const dup = findDuplicates(db, { limit: 5000 });
+  for (const x of dup.double_counted) {
+    const e = x.entries.find(e => e.id === x.suggest_exclude);
+    add(x.game.id, 'Hours', x.key, x.reason, { copies: x.entries, action: { type: 'exclude', entry: e.id, game: x.game.id, expected: e.playtime_min } });
+  }
+  for (const q of playthroughQuestions(db)) {
+    add(q.game_id, 'Hours', 'typed:' + q.playthrough_id + ':' + q.entry_id,
+      'You added ' + fmtMinutes(q.typed_minutes) + ' on ' + q.played_on + '. ' + q.account_name + ' reports ' + fmtMinutes(q.reported_minutes) + ' that may include this play.',
+      { typed: q.playthrough_id, entry: q.entry_id });
+  }
+  for (const x of dup.different_games) add(x.game.id, 'Editions', x.key, x.reason, { split: x.copies });
+  const pairs = new Set();
+  function pair(a, b, why, key) {
+    if (!a || !b || a.merge_locked || b.merge_locked || (a.igdb_id && b.igdb_id && a.igdb_id !== b.igdb_id)) return;
+    const k = [a.id,b.id].sort((x,y) => x-y).join(':');
+    if (pairs.has(k)) return;
+    pairs.add(k);
+    add(a.id, 'Matches', key, why, { other: b.title, action: { type: 'merge', game: a.id, source: b.id } });
+  }
+  const matches = new Map();
+  for (const g of games) {
+    if (g.igdb_id && !g.merge_locked) {
+      if (matches.has(g.igdb_id)) {
+        const a = matches.get(g.igdb_id);
+        if (!db.prepare('SELECT 1 FROM dismissed_duplicates WHERE key=?').get('merge:' + a.id + ':' + g.id))
+          pair(a, g, 'Both games have IGDB ID ' + g.igdb_id + '.', 'igdb:' + a.id + ':' + g.id);
+      } else matches.set(g.igdb_id,g);
+    }
+  }
+  for (const x of dup.suggestions) pair(...x.games.map(g => byId.get(g.id)), 'Similar titles. Check whether these are the same release.', x.key);
+  for (const row of db.prepare(`SELECT day, SUM(minutes) AS minutes, MIN(game_id) AS game FROM play_days
+    WHERE excluded=0 GROUP BY day HAVING SUM(minutes)>1440 ORDER BY day DESC`).all()) {
+    add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + row.day + '.', { date: row.day });
+  }
+  for (const e of db.prepare(`SELECT id,game_id,baseline_min,hist,first_played_at,platform FROM entries
+    WHERE excluded=0 AND (baseline_min>0 OR first_played_at IS NOT NULL)`).all()) {
+    const h = JSON.parse(e.hist || '{}');
+    const g = byId.get(e.game_id);
+    if (!g) continue;
+    const first = h.manual?.start || e.first_played_at || h.first_played_at;
+    const release = h.release_at || g.release_date;
+    const reason = h.manual && !h.manual.ack && e.baseline_min ? historyContext(db, e.id)?.conflicts?.[0]?.text : null;
+    const info = { entry: e.id, platform: e.platform };
+    if (h.same_play && !h.same_play.answered) add(g.id, 'Hours', 'overlap:' + e.id, 'Your import and account report different hours.', info);
+    if (reason || (first && release && first + day < release && !h.manual?.ack)) {
+      add(g.id, 'Dates', 'date:' + e.id, reason || 'The first play predates this release. Check the edition and year.', info);
+    } else if (e.baseline_min && !h.manual && (!h.mode || h.mode === 'auto') && (!h.inference?.window || h.inference?.confidence !== 'high')) {
+      add(g.id, 'Dates', 'estimate:' + e.id, 'The dates for ' + fmtMinutes(e.baseline_min) + ' of earlier play are uncertain.', info);
+    }
+  }
+  for (const g of stillPlaying(db)) add(g.game_id, 'Status', 'idle:' + g.game_id, 'Marked Playing with no recent activity.', { idle: g });
+  for (const g of games) if (!g.cover_url || !g.igdb_id) add(g.id, 'Details', 'details:' + g.id, g.cover_url ? 'No database match yet.' : g.igdb_id ? 'This game is missing its cover.' : 'No cover or database match yet.');
+  return { checked: games.length, issues, scanned_at: Date.now() };
+}
+
+export function register(r, app, ctx) {
+  const { db, settings, fix, dry, FIX_Q, copyBeforeImport } = ctx;
+  const scan = () => memo(db, 'librarian:' + Math.floor(Date.now() / 60000), () => review(db));
+  r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
+
+  r.post('/api/v1/librarian/decision', c => {
+    const { id, state } = c.body || {};
+    const issue = scan().issues.find(i => i.id === id);
+    if (!issue || !['later','kept','open'].includes(state)) conflict();
+    return fix(c, { kind: 'review', label: ({ later: 'Deferred ', kept: 'Kept ', open: 'Reopened ' })[state] + issue.title, scope: { keys: [id] } }, () => {
+      if (state === 'open') db.prepare('DELETE FROM dismissed_duplicates WHERE key=?').run(id);
+      else db.prepare('INSERT OR REPLACE INTO dismissed_duplicates(key,created_at) VALUES (?,?)').run(id, state === 'later' ? Date.now() + 7 * day : 0);
+      return { ok: true };
+    });
+  }, { summary: 'Keep, reopen or defer a suggestion for seven days', query: FIX_Q });
+
+  async function apply(c, actions) {
+    if (!Array.isArray(actions) || !actions.length || actions.length > 50) throw new HttpError(400, 'Choose 1 to 50 corrections.');
+    const games = new Set();
+    for (const a of actions) {
+      if (!a || !['exclude','merge','split','hours','transfer'].includes(a.type)) throw new HttpError(400, 'Unknown correction.');
+      for (const id of [a.game, ...(a.type === 'merge' ? [a.source] : a.type === 'transfer' ? [a.target] : [])]) {
+        if (!Number.isSafeInteger(id) || !db.prepare('SELECT 1 FROM games WHERE id=?').get(id)) conflict();
+        if (games.has(id)) throw new HttpError(409, 'Review changes involving the same game one at a time.');
+        games.add(id);
+      }
+    }
+    const describe = () => JSON.stringify([actions, [...games].map(id => [
+      db.prepare('SELECT id,title,created_at,updated_at,merge_locked FROM games WHERE id=?').get(id),
+      db.prepare('SELECT id,first_seen_at,playtime_min,baseline_min,excluded FROM entries WHERE game_id=? ORDER BY id').all(id),
+    ])]);
+    const version = describe();
+    if (c.body.version != null && c.body.version !== version) conflict();
+    const major = actions.length > 1 || ['merge','split','transfer'].includes(actions[0].type);
+    if (!dry(c) && major) {
+      await copyBeforeImport(c);
+      if (version !== describe()) conflict();
+    }
+    const title = ctx.gameTitle(actions[0].game);
+    const label = actions.length > 1 ? 'Applied ' + actions.length + ' Librarian corrections' :
+      ({ merge:'Merged copies of ', split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
+    const out = fix(c, { kind: 'librarian', label, scope: { games: [...games], deep: actions.some(a => a.type === 'merge') }, extraGames: x => x.created }, () => {
+      const created = [];
+      for (const a of actions) {
+        if (a.type === 'merge') {
+          mergeGames(db, a.game, [a.source]);
+          continue;
+        }
+        if (!Number.isSafeInteger(a.entry)) conflict();
+        const e = db.prepare('SELECT * FROM entries WHERE id=? AND game_id=?').get(a.entry, a.game);
+        if (!e || (a.expected != null && e.playtime_min !== a.expected)) conflict();
+        if (a.type === 'exclude') {
+          if (e.excluded || !db.prepare('SELECT 1 FROM entries WHERE game_id=? AND excluded=0 AND id!=?').get(a.game,e.id)) conflict();
+          db.prepare('UPDATE entries SET excluded=1 WHERE id=?').run(e.id);
+        } else if (a.type === 'split') {
+          const id = splitEntry(db,e.id);
+          if (id === a.game) conflict();
+          db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(id);
+          created.push(id);
+        } else if (a.type === 'hours') correctHours(db,e,a.minutes,settings.all());
+        else {
+          if (e.excluded || !Number.isSafeInteger(a.minutes) || a.minutes <= 0 || a.minutes > e.baseline_min) conflict();
+          const p = readPlaythrough(db,a.target,{ minutes:a.minutes, year:a.year, platform:a.platform, separate:true });
+          checkPlaythrough(db,a.target,p);
+          correctHours(db,e,e.playtime_min - a.minutes,settings.all());
+          insertPlaythrough(db,a.target,p,{ settings:settings.all() });
+        }
+      }
+      return { ok:true, created };
+    });
+    return { ...out, version };
+  }
+  r.post('/api/v1/librarian/apply', c => {
+    if (!dry(c) && !c.body?.version) throw new HttpError(409, 'Preview this correction before saving.');
+    return apply(c,c.body?.actions);
+  }, { summary: 'Preview or save one group of library corrections', query: FIX_Q });
+  r.post('/api/v1/igdb/regroup', c => {
+    const pairs = scan().issues.filter(i => i.state === 'open' && i.id.includes(':igdb:')).map(i => i.action);
+    return pairs.length ? apply(c,pairs) : { ok:true, count:0 };
+  }, { summary: 'Explicitly group exact IGDB matches', query: FIX_Q });
+  r.post('/api/v1/igdb/versions', c => {
+    const game = Number(c.body.game_id);
+    const parent = db.prepare('SELECT igdb_id FROM game_meta WHERE game_id=?').get(game);
+    if (!parent?.igdb_id || !Array.isArray(c.body.versions)) conflict();
+    const candidates = c.body.versions.filter(v => v && Number.isSafeInteger(v.igdb_id) && typeof v.entry_title === 'string' && [8,9].includes(v.game_type) && v.version_parent === parent.igdb_id && v.igdb_id !== parent.igdb_id);
+    const actions = candidates.map(v => db.prepare('SELECT id FROM entries WHERE game_id=? AND title=?').get(game,v.entry_title))
+      .filter(Boolean).map(e => ({ type:'split', game, entry:e.id }));
+    return actions.length ? apply(c,actions) : { ok:true, count:0 };
+  }, { summary: 'Separate confirmed remake or remaster entries', query: FIX_Q });
+}

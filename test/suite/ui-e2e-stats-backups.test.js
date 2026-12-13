@@ -55,6 +55,21 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       assert.match(await d.getAttribute('title'), /^vs the 90 days before: /);
       const hl = page.locator('.card', { has: page.locator('h2', { hasText: 'Highlights' }) });
       assert.match(await hl.innerText(), new RegExp(`ACHIEVEMENTS\\s+${want.highlights.achievements.unlocked}`, 'i'));
+      const bars = page.locator('#st-body .chart.bar').first().locator('.hit.go');
+      assert.ok((await bars.first().getAttribute('data-href')).includes('from=' + want.range.fromDay));
+      assert.ok((await bars.last().getAttribute('data-href')).includes('to=' + want.range.toDay));
+      const ids = await page.locator('#view .chart svg [id]').evaluateAll(nodes => nodes.map(n => n.id));
+      assert.equal(new Set(ids).size, ids.length, 'each SVG owns its own patterns');
+      const charts = await page.evaluate(async () => {
+        const {donut, sparkline} = await import('/charts.js');
+        const el = document.createElement('div');
+        el.innerHTML = donut([{label:'A', value:999,color:'red'},{label:'B',value:1,color:'blue'}]) +
+          sparkline(Array(20).fill(2)) + sparkline(Array(20).fill(4));
+        return { tiny:parseFloat(el.querySelector('circle[stroke="blue"]').getAttribute('stroke-dasharray')),
+          gradients:new Set([...el.querySelectorAll('linearGradient')].map(g => g.id)).size };
+      });
+      assert.ok(charts.tiny > 0);
+      assert.equal(charts.gradients,2);
       // the 4th bar: its week's sessions
       const bar = page.locator('#st-body .chart.bar').first().locator('.hit.go').nth(3);
       assert.match(await bar.getAttribute('data-tip'), / · see sessions$/);
@@ -67,7 +82,9 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await waitView(page);
       await page.locator('[data-st-plat]').first().waitFor();
       const first = await page.locator('[data-st-plat]').first().getAttribute('data-st-plat');
+      const heat = page.waitForResponse(r => r.url().includes('/stats/heatmap?') && new URL(r.url()).searchParams.get('platform') === first);
       await page.locator('[data-st-plat]').first().click();
+      assert.equal((await heat).status(),200);
       await waitUntil(() => new URL(page.url()).searchParams.get('platform') === first, { message: 'filtered by the platform' });
       assert.equal(await page.locator('#st-plat').inputValue(), first);
       // weekday: average per day, or the total

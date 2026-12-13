@@ -204,8 +204,9 @@ function afterScope(db, scope, before, extraGames) {
 }
 
 function prune(db) {
-  db.prepare('DELETE FROM changes WHERE id <= (SELECT id FROM changes ORDER BY id DESC LIMIT 1 OFFSET ?)').run(KEEP);
-  db.prepare('DELETE FROM changes WHERE at < ?').run(Date.now() - KEEP_DAYS * 86_400_000);
+  const options = Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key IN ('fixes_keep','fixes_days')").all().map(r => [r.key, Number(r.value)]));
+  db.prepare('DELETE FROM changes WHERE id <= (SELECT id FROM changes ORDER BY id DESC LIMIT 1 OFFSET ?)').run(options.fixes_keep || KEEP);
+  db.prepare('DELETE FROM changes WHERE at < ?').run(Date.now() - (options.fixes_days || KEEP_DAYS) * 86_400_000);
 }
 
 function save(db, { kind, label, scope, before, after, ids, m0, m1, reverts = null }) {

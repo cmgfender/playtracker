@@ -1,11 +1,19 @@
 import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref } from '../app.js';
 import { barChart, sparkline, donut, heatmap, topList, platformLegend, mountCharts, dayName } from '../charts.js';
-import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, emptyState, addPlaySheet, dayKey, D, rarityText } from './shared.js';
+import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, emptyState, addPlaySheet, dayKey, rarityText } from './shared.js';
 
 const ymdAdd = (k, n) => { const d = new Date(`${k}T12:00`); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
 const monthEnd = (k) => { const [y, m] = k.split('-').map(Number); return `${k}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
 /** The days a chart bucket covers (day, week, month or year key), for a link to its sessions. */
-const bucketDays = (k, group) => (group === 'day' ? [k, k] : group === 'week' ? [k, ymdAdd(k, 6)] : group === 'month' ? [`${k}-01`, monthEnd(k)] : [`${k}-01-01`, `${k}-12-31`]);
+const fullBucket = (k, group) => (group === 'day' ? [k, k] : group === 'week' ? [k, ymdAdd(k, 6)] : group === 'month' ? [`${k}-01`, monthEnd(k)] : [`${k}-01-01`, `${k}-12-31`]);
+
+// A partial week, month or year opens only the sessions represented by that bar.
+function bucketDays(key, range) {
+  const [start, end] = fullBucket(key, range.group);
+  const from = range.fromDay || dayKey(range.from);
+  const to = range.toDay || dayKey(range.to);
+  return [start < from ? from : start, end > to ? to : end];
+}
 
 /** "the 30 days before", "last week to this point", "2025": what a range is compared with. */
 function compareName(range) {
@@ -111,7 +119,7 @@ export async function stats(view, stale) {
         ${s.streaks.current ? kpi('Streak', `${s.streaks.current}<small>d</small>`, `longest ${plural(s.streaks.longest, 'day')}`)
           : kpi('Longest streak', `${s.streaks.longest}<small>d</small>`, s.streaks.longest ? 'best run · none going now' : 'days in a row with play')}
       </div>
-      <div class="card" style="margin-top:16px"><div class="card-h"><h2>Playtime per ${s.range.group}</h2></div>${barChart(stackedSeries(s).map((x, i) => { const [a, b] = bucketDays(s.series[i].key, s.range.group); return { ...x, href: `/sessions?from=${a}&to=${b}${platform ? `&platform=${encodeURIComponent(platform)}` : ''}` }; }), { size: 'page', title: `Playtime per ${s.range.group}, ${s.range.label.toLowerCase()}`, hrefHint: 'see sessions', keys: `Playtime per ${s.range.group}; arrow keys read each bar, Enter opens its sessions` })}${platformLegend(s.platforms, estimatedLegend(s))}</div>
+      <div class="card" style="margin-top:16px"><div class="card-h"><h2>Playtime per ${s.range.group}</h2></div>${barChart(stackedSeries(s).map((x, i) => { const [a, b] = bucketDays(s.series[i].key, s.range); return { ...x, href: `/sessions?from=${a}&to=${b}${platform ? `&platform=${encodeURIComponent(platform)}` : ''}` }; }), { size: 'page', title: `Playtime per ${s.range.group}, ${s.range.label.toLowerCase()}`, hrefHint: 'see sessions', keys: `Playtime per ${s.range.group}; arrow keys read each bar, Enter opens its sessions` })}${platformLegend(s.platforms, estimatedLegend(s))}</div>
       ${highlightsCard(s)}
       <div class="grid grid-3 st-trio" style="margin-top:16px">
         <div class="card"><div class="card-h"><h2>Top games</h2></div>${s.top_games.length ? topList(s.top_games, { coverFn: (g) => cover(g), limit: genreCard(tags) ? 10 : 7 }) : '<p class="muted">No play in this range.</p>'}</div>
@@ -135,20 +143,24 @@ export async function stats(view, stale) {
       $('#st-wdrows').innerHTML = weekdayRows(s);
       a11y($('#st-wd'));
     });
-    body.querySelectorAll('[data-st-plat]').forEach((b) => b.addEventListener('click', () => { platform = b.dataset.stPlat; $('#st-plat').value = platform; load(); }));
+    body.querySelectorAll('[data-st-plat]').forEach((b) => b.addEventListener('click', () => { platform = b.dataset.stPlat; $('#st-plat').value = platform; load(); loadHeat(); }));
   };
   // a weekday's total, or its average per day: the range has a different number of each weekday
   function weekdayRows(s) {
     const order = [...Array(7)].map((_, i) => ((state.settings?.week_starts_on ?? 1) + i) % 7);
-    const count = Array(7).fill(0);
-    for (let t = new Date(s.range.from).setHours(12, 0, 0, 0); t <= s.range.to; t += D) count[new Date(t).getDay()]++;
+    const count = s.weekday_counts || Array(7).fill(0);
+    if (!s.weekday_counts) {
+      const end = new Date(s.range.to).setHours(12, 0, 0, 0);
+      const d = new Date(s.range.from);
+      for (d.setHours(12, 0, 0, 0); d.getTime() <= end; d.setDate(d.getDate() + 1)) count[d.getDay()]++;
+    }
     const vals = s.weekday.map((m, d) => (weekdayMode === 'avg' ? m / Math.max(1, count[d]) : m));
     const max = Math.max(1, ...vals);
     return order.map((d) => `<div class="row small" style="margin:7px 0" title="${WD[d]}: ${fmtMin(s.weekday[d])} over ${plural(count[d], dayName(d, 'long'))}"><span style="width:34px" class="muted">${WD[d]}</span><div class="grow" style="height:8px;border-radius:9px;background:var(--bg2);overflow:hidden"><i style="display:block;height:100%;width:${(vals[d] / max) * 100}%;background:var(--accent2);border-radius:9px"></i></div><span style="width:62px;text-align:right" class="nowrap">${fmtMin(Math.round(vals[d]), { short: weekdayMode === 'total' })}</span></div>`).join('');
   }
   const loadHeat = async () => {
     const my = ++heatSeq;
-    const h = await api(`/stats/heatmap?year=${heatYear}&estimates=${estimates}`).catch(() => null);
+    const h = await api(`/stats/heatmap?year=${heatYear}&estimates=${encodeURIComponent(estimates)}${platform ? '&platform=' + encodeURIComponent(platform) : ''}`).catch(() => null);
     if (my !== heatSeq || stale() || !$('#hm')) return;
     if (!h) { $('#hm').innerHTML = '<p class="small muted">The activity heatmap did not load.</p>'; return; }
     $('#hm').innerHTML = heatmap(heatYear, h.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: h.estimated_days || {} });
@@ -163,7 +175,7 @@ export async function stats(view, stale) {
     const y = /^year:\d{4}$/.test(range) ? Number(range.slice(5)) : null;
     if (y && y !== heatYear && years.includes(y)) { heatYear = y; $$('#hm-year button').forEach((x) => x.classList.toggle('on', Number(x.dataset.y) === y)); loadHeat(); }
   });
-  $('#st-plat').addEventListener('change', (e) => { platform = e.target.value; load(); });
+  $('#st-plat').addEventListener('change', (e) => { platform = e.target.value; load(); loadHeat(); });
   $('#st-est').addEventListener('change', (e) => { estimates = e.target.checked ? 'include' : 'exclude'; load(); loadHeat(); });
   $('#hm-year').addEventListener('click', (e) => { const b = e.target.closest('[data-y]'); if (!b) return; heatYear = Number(b.dataset.y); $$('#hm-year button').forEach((x) => x.classList.toggle('on', x === b)); loadHeat(); });
   await Promise.all([load(), loadHeat()]);

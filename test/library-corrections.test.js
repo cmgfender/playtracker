@@ -216,3 +216,107 @@ test('undoing the newest manual session keeps a backdated session logged later',
   assert.equal(after.last_played_at, earlier.ended_at);
   assert.equal(after.entries[0].last_played_at, earlier.ended_at);
 });
+
+test('Librarian preserves the signed correction across restarts and new account reports', async t => {
+  const reopen = start(t);
+  const acc = await call('POST','/accounts',{platform:'custom',name:'Meter',config:{}});
+  const report = mins => call('POST','/accounts/'+acc.id+'/report',{games:[{id:'a',title:'Clock',playtime_minutes:mins}]});
+  await report(9000);
+  const game = (await call('GET','/games')).items[0];
+  const entry = async () => (await call('GET','/games/'+game.id)).entries[0];
+  const actions = [{type:'hours',game:game.id,entry:(await entry()).id,expected:9000,minutes:7200}];
+  const preview = await call('POST','/librarian/apply?dry_run=true',{actions});
+  assert.equal((await entry()).playtime_min,9000);
+  await call('POST','/librarian/apply',{actions,version:preview.version});
+  reopen();
+  await report(9000);
+  assert.equal((await entry()).playtime_min,7200);
+  await report(9300);
+  assert.equal((await entry()).playtime_min,7500);
+  await assert.rejects(call('POST','/librarian/apply',{actions,version:preview.version}),/library changed/i);
+});
+
+test('Librarian moves earlier hours between releases as a single reversible change', async t => {
+  start(t);
+  const add = title => call('POST','/games',{title,played_on:'PS2',history:{minutes:240,year:2020}});
+  const a = await add('First');
+  const b = await add('Second');
+  const totals = () => Promise.all([a,b].map(async g => (await call('GET','/games/'+g.id)).entries.reduce((n,e)=>n+e.playtime_min,0)));
+  const actions = [{type:'transfer',game:a.id,target:b.id,entry:a.entries[0].id,minutes:90,platform:'PS3',year:2021}];
+  const {version} = await call('POST','/librarian/apply?dry_run=true',{actions});
+  assert.deepEqual(await totals(),[240,240]);
+  const r = await call('POST','/librarian/apply',{actions,version});
+  assert.deepEqual(await totals(),[150,330]);
+  const u = await call('POST','/changes/'+r.change.id+'/undo');
+  assert.deepEqual(await totals(),[240,240]);
+  await call('POST','/changes/'+u.change.id+'/undo');
+  assert.deepEqual(await totals(),[150,330]);
+});
+
+test('a batch cannot partially apply, change after preview or undo just one member', async t => {
+  start(t);
+  const add = title => call('POST','/games',{title,history:{minutes:60,year:2020}});
+  const games = [await add('Clock A'),await add('Clock B')];
+  const actions = games.map(g => ({type:'hours',game:g.id,entry:g.entries[0].id,minutes:45}));
+  const total = async () => (await call('GET','/stats/lifetime')).total_minutes;
+  const preview = body => call('POST','/librarian/apply?dry_run=true',{actions:body});
+  await assert.rejects(preview([actions[0],{...actions[1],minutes:-1}]),/valid total/);
+  await assert.rejects(preview([actions[0],actions[0]]),/one at a time/);
+  assert.equal(await total(),120);
+  const {version} = await preview(actions);
+  await assert.rejects(call('POST','/librarian/apply',{actions}),/Preview/);
+  await assert.rejects(call('POST','/librarian/apply',{actions:actions.slice(0,1),version}),/library changed/i);
+  const saved = await call('POST','/librarian/apply',{actions,version});
+  assert.equal(await total(),90);
+  await call('POST','/changes/'+saved.change.id+'/undo');
+  assert.equal(await total(),120);
+});
+
+test('Librarian decisions survive reopening and can be undone without losing time', async t => {
+  const reopen = start(t);
+  await call('POST','/games',{title:'Missing cover'});
+  const issue = async () => (await call('GET','/librarian')).issues.find(x => x.group === 'Details');
+  const {id} = await issue();
+  const decide = state => call('POST','/librarian/decision',{id,state});
+  await decide('later');
+  reopen();
+  assert.equal((await issue()).state,'later');
+  const kept = await decide('kept');
+  assert.equal((await issue()).state,'kept');
+  await call('POST','/changes/'+kept.change.id+'/undo');
+  assert.equal((await issue()).state,'later');
+  await decide('open');
+  assert.equal((await issue()).state,'open');
+});
+
+test('heatmaps follow the platform filter including estimated history, with independent caches', async t => {
+  start(t);
+  for (const [played_on, minutes] of [['PS2',120],['PS3',60]]) {
+    await call('POST','/games',{title:'Console ' + played_on,played_on,history:{minutes,first_played_at:'2020-04-14',last_played_at:'2020-04-14'}});
+  }
+  const heat = async filter => Object.values((await call('GET','/stats/heatmap?year=2020&estimates=include' + filter)).days).reduce((a,b) => a+b,0);
+  assert.equal(await heat(''),180);
+  assert.equal(await heat('&platform=ps2'),120);
+  assert.equal(await heat('&platform=ps3'),60);
+  assert.equal(await heat('&platform=steam'),0);
+  assert.equal(await heat(''),180);
+});
+
+test('all time starts on the actual first day and counts calendar days through DST', async t => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  t.after(() => { if (tz == null) delete process.env.TZ; else process.env.TZ = tz; });
+  start(t);
+  const g = await call('POST','/games',{title:'Spring forward'});
+  await call('POST','/sessions',{game_id:g.id,minutes:120,ended_at:'2025-03-09T17:00:00-04:00'});
+  const s = await call('GET','/stats?range=all&group=day');
+  assert.equal(s.series[0].key,'2025-03-09');
+  const {computeStats} = await import('../src/services/stats.js');
+  const db = openDb(':memory:');
+  try {
+    for (const date of ['2025-03-10T00:15:00','2025-11-03T23:45:00']) {
+      const week = computeStats(db,{range:'7d',now:Date.parse(date)});
+      assert.deepEqual(week.weekday_counts,[1,1,1,1,1,1,1]);
+    }
+  } finally { db.close(); }
+});

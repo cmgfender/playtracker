@@ -11,6 +11,7 @@ import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/play
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { signInStore, gameRow, recentFromDay } from './routes/common.js';
+import { register as librarianRoutes } from './routes/librarian.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
 import { register as sessionsRoutes } from './routes/sessions.js';
@@ -86,7 +87,7 @@ function context(app) {
         const ctx = e.baseline_min > 0 ? historyContext(db, e.id) : null;
         return {
           id: e.id, account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,
-          playtime_min: e.playtime_min, last_played_at: e.last_played_at, first_played_at: e.first_played_at, play_count: e.play_count,
+          adjustment_min: h.library_adjustment || 0, baseline_min: e.baseline_min, playtime_min: e.playtime_min, last_played_at: e.last_played_at, first_played_at: e.first_played_at, play_count: e.play_count,
           first_seen_at: e.first_seen_at, last_synced_at: e.last_synced_at, excluded: !!e.excluded, meta: JSON.parse(e.meta || '{}'),
           missing_since: e.missing_since || null, group_key: e.group_key || null,
           // where the copy comes from: an account, a file, a playthrough you typed, sessions you logged, a guess
@@ -156,6 +157,7 @@ function context(app) {
 
 export function registerRoutes(r, app) {
   const ctx = context(app);
+  librarianRoutes(r, app, ctx);
   metaRoutes(r, app, ctx);
   gamesRoutes(r, app, ctx);
   sessionsRoutes(r, app, ctx);

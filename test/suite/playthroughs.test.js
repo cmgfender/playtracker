@@ -115,7 +115,7 @@ describe('scenarios', () => {
     } finally { h.close(); }
   });
 
-  test('S4 a remaster is a game of its own when IGDB says so (GTA III and its Definitive Edition)', { todo: 'step 4: versions by IGDB' }, async () => {
+  test('S4 a remaster is a game of its own when IGDB says so (GTA III and its Definitive Edition)', async () => {
     const h = await fresh();
     try {
       const steam = account(h, 'steam');
@@ -433,7 +433,7 @@ describe('faults', () => {
     } finally { h.close(); }
   });
 
-  test('B6 an import is taken over by the copy it really is (store id, IGDB), not a remaster with the same normalized title', { todo: 'step 3/4' }, async () => {
+  test('B6 an import is taken over by the copy it really is (store id, IGDB), not a remaster with the same normalized title', async () => {
     const h = await fresh();
     try {
       await h.post('/import', { games: [{ title: 'Grand Theft Auto III', platform: 'steam', playtime_minutes: 30 * H, store_id: '12100' }] });
@@ -506,7 +506,7 @@ describe('holes', () => {
     } finally { h.close(); }
   });
 
-  test('H5 a re-import after you corrected the imported hours asks, never overwrites', { todo: 'needs a way to lower an imported copy\'s hours (PATCH /entries takes only excluded)' }, async () => {
+  test('H5 a re-import after you corrected the imported hours asks, never overwrites', async () => {
     const h = await fresh();
     try {
       await h.post('/import', { games: [{ title: 'Celeste', platform: 'switch', playtime_minutes: 30 * H }] });
@@ -648,7 +648,7 @@ describe('history-only arrivals', () => {
     } finally { h.close(); }
   });
 
-  test('S19 a short 360 title ("GTA V") joins "Grand Theft Auto V" by IGDB id, not by title', { todo: 'step 4' }, async () => {
+  test('S19 a short 360 title ("GTA V") joins "Grand Theft Auto V" by IGDB id, not by title', async () => {
     const h = await fresh();
     try {
       const xbox = account(h, 'xbox');

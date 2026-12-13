@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, installFetchGuard, startApp, openPage, waitView, PHONE, skipReason, invariantViolations } from './helpers/ui-e2e-harness.js';
+
+for (const runtime of ['server','ios']) {
+  test('Librarian review and manual corrections on ' + runtime, { skip: skipReason || false }, async t => {
+    const guard = installFetchGuard();
+    t.after(() => guard.restore());
+    const s = await startApp({runtime});
+    t.after(() => s.close());
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const post = (path,body) => s.ok(path,{method:'POST',body});
+    await post('/import',{games:[
+      {title:'Hades',platform:'steam',playtime_minutes:3840},
+      {title:'Hades',platform:'switch',playtime_minutes:3840},
+      {title:'Outer Wilds',platform:'steam',playtime_minutes:1410},
+      {title:'Celeste',platform:'switch',playtime_minutes:1320},
+      {title:'Hollow Knight',platform:'steam',playtime_minutes:4560},
+    ]});
+    const {page,rec} = await openPage(browser,s.origin,{viewport: runtime === 'ios' ? PHONE : {width:1280,height:850}});
+    page.setDefaultTimeout(4500);
+    await page.goto(s.origin + '/librarian');
+    await waitView(page);
+    const snap = async name => {
+      if (process.env.LIBRARIAN_PREVIEWS) {
+        await page.waitForTimeout(450);
+        await page.screenshot({path:process.env.LIBRARIAN_PREVIEWS + '/' + runtime + '-' + name + '.png'});
+      }
+    };
+    await snap('queue');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('[data-review]').first().click();
+    await page.waitForSelector('#fx-go:enabled');
+    await snap('review');
+    await page.locator('#fx-go').click();
+    await page.waitForFunction(() => !document.querySelector('.lr-sources'));
+    await page.locator('[data-decide="later"]').first().click();
+    await page.locator('[data-state=later]').filter({hasText:'1'}).click();
+    await page.locator('[data-decide=open]').first().click();
+    await page.locator('#lr-search').fill('Celeste');
+    await page.locator('#lr-results button').first().click();
+    await page.getByText('Correct hours',{exact:true}).first().click();
+    await page.locator('#lr-hours').fill('18');
+    await page.waitForSelector('#fx-go:enabled');
+    await snap('hours');
+    await page.locator('#fx-go').click();
+    await page.waitForFunction(() => !document.querySelector('#fx-go'));
+    assert.equal(s.db.prepare("SELECT playtime_min FROM entries WHERE title='Celeste'").get().playtime_min,1080);
+    assert.deepEqual(invariantViolations(s.db),[]);
+    await page.goto(s.origin + '/fixes');
+    await waitView(page);
+    await page.locator('#fix-search').fill('Celeste');
+    await page.locator('#fix-log summary').first().click();
+    assert.match(await page.locator('#fix-log').innerText(),/22h/);
+    await page.locator('#fix-log [data-undo]').first().click();
+    await page.waitForFunction(() => document.querySelector('#fix-log')?.textContent.includes('Redo'));
+    assert.equal(s.db.prepare("SELECT playtime_min FROM entries WHERE title='Celeste'").get().playtime_min,1320);
+    assert.deepEqual(rec.pageErrors,[]);
+    assert.deepEqual(rec.consoleErrors,[]);
+  });
+}

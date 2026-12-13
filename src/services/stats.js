@@ -286,9 +286,15 @@ export function computeStats(db, opts = {}) {
       // all time starts with the first play the rows below count (this platform or game, never
       // an excluded entry): an earlier start would add empty years to the buckets and the daily average
       const first = firstPlayDay(db, { gameId, platform, estimates });
-      from = first ? parseDay(first) - 12 * 3600_000 : startOfDay(now);
+      from = first ? startOfDay(parseDay(first)) : startOfDay(now);
     }
-    const span = Math.max(1, (to - from) / DAY);
+    // Count local dates including today even before noon, independently of 23/25-hour days.
+    const fromDay = dayKey(from);
+    const toDay = dayKey(to);
+    const span = Math.max(1, 1 + (Date.parse(toDay) - Date.parse(fromDay)) / DAY);
+    const weekdayCounts = Array(7).fill(Math.floor(span / 7));
+    const firstWeekday = new Date(from).getDay();
+    for (let i = 0; i < span % 7; i++) weekdayCounts[(firstWeekday + i) % 7]++;
     const g = groupFor(span, group);
     // all time has no end: after the clock steps back (daylight saving ends, a corrected clock), play
     // logged in the hour lived twice can lie after "now", and it is still part of all time
@@ -362,7 +368,8 @@ export function computeStats(db, opts = {}) {
     const sessions = sessionCount;
     const tracked = total - estTotal;
     return {
-      range: { from, to, label, group: g },
+      range: { from, to, fromDay, toDay, label, group: g },
+      weekday_counts: weekdayCounts,
       total_minutes: r(total),
       sessions,
       // all time, the whole library and every kind of play: the games you have played, as every page
@@ -396,10 +403,10 @@ export function computeStats(db, opts = {}) {
   });
 }
 
-export function heatmap(db, { year, gameId, estimates = 'include' } = {}) {
+export function heatmap(db, { year, gameId, platform, estimates = 'include' } = {}) {
   const y = Number(year) || new Date().getFullYear();
-  return memo(db, `heat:${y}:${gameId}:${estimates}`, () => {
-    const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, estimates });
+  return memo(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
+    const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, platform, estimates });
     const rows = db.prepare(`SELECT p.day, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e ${f.sql} GROUP BY p.day`).all(...f.args);
     return {
       year: y,

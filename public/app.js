@@ -667,6 +667,7 @@ export const state = { needLogin: false, authEnabled: false, settings: null, syn
 const NAV = [
   { path: '/', label: 'Today', icon: 'home', tab: true, group: 'Track' },
   { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track', match: /^\/(library|game\/)/ },
+  { path: '/librarian', label: 'Librarian', icon: 'book', tab: true, group: 'Track' },
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
@@ -830,13 +831,14 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', librarian: 'Librarian', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
 const ROUTES = [
   [/^\/$/, 'dashboard'],
   [/^\/library$/, 'library'],
+  [/^\/librarian$/, 'librarian'],
   [/^\/game\/(\d+)$/, 'game'],
   [/^\/sessions$/, 'sessions'],
   [/^\/stats$/, 'stats'],
@@ -941,7 +943,7 @@ function waitForServer() {
 
 // ---------- the iOS app's top bar: a page below a tab gets its title and a Back chevron ----------
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
-const ROOT_VIEWS = new Set(['dashboard', 'library', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
+const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
 const PARENT = { game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
@@ -1500,7 +1502,7 @@ if (window.vestigoApp) {
 const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => id !== 'ios-app' || window.vestigoApp);
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
-  '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
+  '/': 'home dashboard brief week', '/librarian': 'fix review correct dates hours duplicates repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
   '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
   '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
 };

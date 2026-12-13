@@ -253,6 +253,11 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // our total stood when it did, so play after it is new play again - until the platform's own
     // number comes back (a jump no play could make), when its readings are taken as they are.
     const eh = readable && !unmetered && !it.backfill ? safeJson(entry.hist, {}) : null;
+    // The source counter stays independent of the viewer's correction. Feed only
+    // the adjusted total into accounting, retaining the original reading for snapshots.
+    const adjustment = eh?.library_adjustment || 0;
+    const sourceTotal = playtime;
+    if (adjustment) playtime = Math.max(0, playtime + adjustment);
     let offset = eh?.platform_offset > 0 ? eh.platform_offset : 0;
     if (offset) {
       // (back: in one report it reached the number it stood at before it dropped, by a jump as big
@@ -301,7 +306,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
 
     const prevMeta = safeJson(entry.meta, {});
     updEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, metaJson, entry.id);
-    insSnap.run(entry.id, syncId, now, playtime);
+    insSnap.run(entry.id, syncId, now, adjustment ? sourceTotal : playtime);
     if (it.backfill) {
       // a total that only now became available (a title tracked by presence whose platform starts
       // reporting playtime): what we tracked is part of it, the rest is history from before

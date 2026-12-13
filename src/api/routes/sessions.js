@@ -1,4 +1,5 @@
 // Entries (a game on one account) and sessions.
+import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -19,6 +20,12 @@ export function register(r, app, ctx) {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    if ('playtime_min' in c.body) {
+      return fix(c, { kind: 'hours', label: 'Corrected hours for ' + gameTitle(e.game_id), scope: { games: [e.game_id] } }, () => {
+        correctHours(db, e, c.body.playtime_min, ctx.settings.all());
+        return getGame(e.game_id);
+      });
+    }
     // the console of a play you added yourself ("I played it on PS2, not PS3"): an account's copy is
     // on the account's platform, and says so; a time you played it, or play logged by hand, names its own
     if ('played_on' in c.body) {
@@ -47,7 +54,7 @@ export function register(r, app, ctx) {
       db.prepare('UPDATE entries SET excluded = ? WHERE id = ?').run(ex, id);
       return getGame(e.game_id);
     });
-  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates), or name the console of a play you added yourself', body: '{ excluded: boolean } or { played_on: "PS2" } (a playthrough or play logged by hand only)', query: FIX_Q, returns: `the game.${FIX_RET}` });
+  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates), or name the console of a play you added yourself', body: '{ playtime_min: corrected lifetime minutes } or { excluded: boolean } or { played_on: "PS2" } (a playthrough or play logged by hand only)', query: FIX_Q, returns: `the game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/split', (c) => {
     const id = toInt(c.params.id);

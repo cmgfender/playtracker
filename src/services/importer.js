@@ -470,7 +470,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // the file's own total covers (an updated file listing one more session) take their
       // minutes from the history; without such a total they add to what is here.
       const tracked = entry.playtime_min - entry.baseline_min + sessionMinutes;
-      const newTotal = reported >= tracked ? Math.max(reported, entry.playtime_min) : entry.playtime_min + sessionMinutes;
+      const adjustment = JSON.parse(entry.hist || '{}').library_adjustment || 0;
+      const adjusted = reported > 0 ? Math.max(0, reported + adjustment) : reported;
+      const newTotal = adjusted >= tracked ? Math.max(adjusted, entry.playtime_min) : entry.playtime_min + sessionMinutes;
+      if (adjustment && reported > 0 && reported !== entry.playtime_min) {
+        (res.protected_hours ||= []).push({ entry_id: entry.id, title, reported, counted: newTotal });
+      }
       const baseline = newTotal - tracked - entry.baseline_min; // change of the history
       let changed = sessionMinutes > 0 || details || newTotal !== entry.playtime_min || (lastPlayed != null && lastPlayed > (entry.last_played_at || 0));
       if (baseline > 0) {
