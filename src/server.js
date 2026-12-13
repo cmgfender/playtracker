@@ -169,12 +169,36 @@ function staticServer(dir, { dev }) {
 async function readBody(req, limit = 256 * 1024 * 1024) {
   const chunks = [];
   let size = 0;
-  for await (const c of req) {
+  // The native HTTP iterator otherwise destroys the socket on an early throw.
+  // The embedded engine supplies a plain async iterable.
+  const stream = req.iterator ? req.iterator({ destroyOnReturn: false }) : req;
+  for await (const c of stream) {
     size += c.length;
     if (size > limit) throw new HttpError(413, 'Request body too large');
     chunks.push(c);
   }
   return Buffer.concat(chunks);
+}
+
+// Closing with pending writes can reset the connection before clients receive
+// a rejection. Discard in-flight bytes without buffering or parsing them. Never
+// wait indefinitely for a slow or unfinished upload, or reuse its connection.
+function discardRejectedUpload(req, res) {
+  if (!req.resume || req.complete || req.destroyed ||
+      !(Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'])) return;
+  res.setHeader('Connection', 'close');
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, 200);
+    function done() {
+      clearTimeout(timer);
+      req.off('end', done);
+      req.off('close', done);
+      resolve();
+    }
+    req.once('end', done);
+    req.once('close', done);
+    req.resume();
+  });
 }
 
 // bodies past this are compressed on the thread pool: gzip of a few MB (an export, the TV showcase
@@ -329,7 +353,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     if (m.methodNotAllowed) { res.setHeader('Allow', m.allow.join(', ')); return sendJson(req, res, 405, { error: 'Method not allowed' }); }
     const cookies = parseCookies(req.headers.cookie);
     const who = auth.identify(req, cookies, url);
-    if (!who.ok && !m.route.doc.public) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    if (!who.ok && !m.route.doc.public) {
+      await discardRejectedUpload(req, res);
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
@@ -405,8 +432,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         if (status !== 502) apiLog.error(`${req.method} ${pathname} failed: ${err.message}`, err);
       } else http_.client_errors++;
       if (!sent && !res.headersSent) {
-        // the rest of an oversized upload is left unread: the connection cannot be reused
-        if (status === 413) res.setHeader('Connection', 'close');
+        if (status === 413) {
+          res.setHeader('Connection', 'close');
+          await discardRejectedUpload(req, res);
+        }
         sendJson(req, res, status, { error: err.message || 'Internal error', details: err.details, ...(err.body || {}) });
       } else if (!res.writableEnded) res.destroy(); // a stream cut short must not look complete
     }

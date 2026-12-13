@@ -89,3 +89,16 @@ Run `node --test --test-concurrency=1 test/speed-facts.test.js test/sync-failure
 Run `node scripts/check-large-library.js` with free temporary disk space. The script creates an isolated database, checks rollback, reopens, reconciles every entry, checks foreign keys and removes its scratch directory. The test retained 100,000 games, 1,000,000 sessions and 60,000,000 minutes. Reopening took 5.41 seconds under load. This exercises database integrity only. It does not simulate a million-row browser, sync, rollup rebuild or device launch.
 
 Under concurrent CPU profiling, navigation and first Sessions paint missed their budgets (1,513 ms for first rows against 1,500 ms). All four checks passed after the profiler stopped with unchanged thresholds. First rows took 983 ms and the slowest additional page took 220 ms. Treat responsiveness under load as an open risk.
+
+## December 13, 2026 · Mac regression run
+
+Node 22.24.0 on macOS, using `node --disable-warning=ExperimentalWarning --test --test-concurrency=3 test/*.test.js test/suite/*.test.js`.
+
+| Run | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Before changes | 2,098 | 5 | 8 |
+| After changes | 2,103 | 0 | 8 |
+
+The logger check now requests the plain format it asserts even with LOG_FORMAT=json. The concurrency fixture retries only ECONNRESET during TCP connect. It still submits 300 calls together and requires 300 unique IDs and exact playtime. Rejected uploads get a bounded 200 ms window to discard pending bytes before responding. This prevents a connection reset from obscuring 401 and 413 on local clients. The 15 focused cases passed on three consecutive runs.
+
+Browser journeys were unavailable because the browser process could not start in this session. The privileged filesystem case was also unavailable. Node reports eight skipped tests and no cancellations. The embedded engine passed 23/23 in an isolated build using this source. Vestigo's checked-in server pin remains unchanged.
