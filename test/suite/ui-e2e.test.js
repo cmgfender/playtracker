@@ -3046,6 +3046,29 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('Sessions keeps paging when the footer observer misses a rapid scroll', async () => {
+    const h = await openPage(browser, S.origin, {viewport:PHONE});
+    const { page } = h;
+    try {
+      await h.ctx.addInitScript(() => {
+        window.IntersectionObserver = class extends window.IntersectionObserver {
+          observe(el) { if (el.id !== 's-more') super.observe(el); }
+        };
+      });
+      await page.goto(`${S.origin}/sessions`);
+      await page.waitForFunction(viewReady, null, {timeout:8000});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const rows = page.locator('#s-list .item');
+      assert.equal(await rows.count(),150);
+      for (const expected of [300,450,600,750]) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await rows.nth(expected-1).waitFor({state:'attached',timeout:3500});
+        assert.equal(await rows.count(),expected);
+      }
+      clean(h);
+    } finally { await h.close(); }
+  });
+
   test('phone 390px Sessions: top bar, toolbar, day headers and the bulk bar stack without hiding each other while scrolling; rows at most 64px', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
