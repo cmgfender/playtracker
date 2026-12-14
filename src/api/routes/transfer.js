@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
 import { pipeline } from 'node:stream';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { importRows, exportChunks, parseCsv } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -152,7 +153,8 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/backup', async (c) => {
     if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
-    const tmp = path.join(os.tmpdir(), `vestigo-backup-${Date.now()}.db`);
+    // Each download owns its snapshot and .partial, even across simultaneous server instances.
+    const tmp = path.join(os.tmpdir(), `vestigo-backup-${randomUUID()}.db`);
     // a read-only connection of its own: SQLite refuses VACUUM while a statement is running on the
     // app's connection (an export still downloading); either way it copies one consistent snapshot.
     // Made in a worker thread and streamed from disk: the server neither waits nor holds the copy in memory.
