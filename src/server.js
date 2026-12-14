@@ -124,19 +124,31 @@ export function pageCsp(html) {
 
 function staticServer(dir, { dev }) {
   const cache = new Map();
-  const load = (file) => {
-    if (!dev && cache.has(file)) return cache.get(file);
-    let raw;
-    try { raw = fs.readFileSync(file); } catch { return null; }
+  const read = async (file) => {
+    let raw, stat;
+    try {
+      [raw, stat] = await Promise.all([fs.promises.readFile(file), fs.promises.stat(file)]);
+    } catch { return null; }
     const ext = path.extname(file);
     const entry = {
       raw, type: MIME[ext] || 'application/octet-stream',
       compressible: /text|json|svg|javascript|manifest/.test(MIME[ext] || ''),
-      etag: `"${raw.length.toString(36)}-${Buffer.from(String(fs.statSync(file).mtimeMs)).toString('base64url').slice(-8)}"`,
+      etag: `"${raw.length.toString(36)}-${Buffer.from(String(stat.mtimeMs)).toString('base64url').slice(-8)}"`,
       csp: ext === '.html' ? pageCsp(raw.toString('utf8')) : null,
     };
-    cache.set(file, entry);
     return entry;
+  };
+  // Do not block other clients on a cold filesystem. Share in-flight reads,
+  // retain successful files, and let a missing or temporarily unreadable file recover.
+  const load = (file) => {
+    if (dev) return read(file);
+    if (!cache.has(file)) {
+      cache.set(file, read(file).then(entry => {
+        if (!entry) cache.delete(file);
+        return entry;
+      }));
+    }
+    return cache.get(file);
   };
   const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(f.raw, { level: 9 })));
   return async (req, res, pathname) => {
@@ -145,7 +157,7 @@ function staticServer(dir, { dev }) {
     if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
     const file = path.normalize(path.join(dir, rel));
     if (file !== dir && !file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)) return false;
-    const f = load(file);
+    const f = await load(file);
     if (!f) return false;
     const headers = {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
