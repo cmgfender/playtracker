@@ -283,7 +283,7 @@ for (const [runtime,width] of [['ios',375],['server',393]]) {
     await show.waitFor();
     assert.equal(await page.getByText('Private journal',{exact:true}).count(),0);
     await show.click();
-    await page.getByText('Private journal',{exact:true}).first().waitFor();
+    await page.getByRole('link').filter({hasText:'Private journal'}).first().waitFor();
     await page.getByRole('button',{name:'Clear all',exact:true}).click();
     await show.waitFor();
     assert.equal((await app.ok('/games')).total,0);
@@ -332,7 +332,7 @@ test('A failed search and interrupted second page recover without stale games or
   games.push({title:'Something else', platform:'psn',playtime_minutes:54});
   await app.ok('/import',{method:'POST',body:{games}});
   await openLibrary(h);
-  await page.getByText('Something else',{exact:true}).first().waitFor();
+  await page.getByRole('link').filter({hasText:'Something else'}).first().waitFor();
   const fail = new Set(['0','120']);
   await page.route(url => url.pathname.endsWith('/games') && url.searchParams.get('q') === 'Disc', async route => {
     const off = new URL(route.request().url()).searchParams.get('offset');
