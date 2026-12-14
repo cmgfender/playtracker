@@ -4,17 +4,20 @@ import { fulfilWishes, markPlayingNow } from './status.js';
 
 // Helpers for games / entries shared by sync, import and the API.
 
+export function mergeCandidate(db, title) {
+  return db.prepare('SELECT * FROM games WHERE norm_title = ? AND merge_locked = 0 ORDER BY id LIMIT 1').get(normalizeTitle(title));
+}
+
 export function findOrCreateGame(db, { title, coverUrl }, { autoMerge = true, now = Date.now() } = {}) {
-  const norm = normalizeTitle(title);
   if (autoMerge) {
-    const g = db.prepare('SELECT * FROM games WHERE norm_title = ? AND merge_locked = 0 ORDER BY id LIMIT 1').get(norm);
+    const g = mergeCandidate(db, title);
     if (g) {
       if (!g.cover_url && coverUrl) db.prepare('UPDATE games SET cover_url = ? WHERE id = ?').run(coverUrl, g.id);
       return g.id;
     }
   }
   const r = db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-    .run(cleanTitle(title), norm, coverUrl || null, now, now);
+    .run(cleanTitle(title), normalizeTitle(title), coverUrl || null, now, now);
   return Number(r.lastInsertRowid);
 }
 
@@ -26,7 +29,7 @@ export function cleanTitle(title) {
 export function manualEntry(db, gameId, now = Date.now()) {
   const extId = `game:${gameId}`;
   // a counted one first: new play must not land in an entry excluded as a double count
-  let e = db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND platform = 'manual' AND game_id = ? ORDER BY excluded, id LIMIT 1").get(gameId);
+  const e = db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND platform = 'manual' AND game_id = ? AND excluded = 0 ORDER BY id LIMIT 1").get(gameId);
   if (e) return e;
   const g = db.prepare('SELECT title FROM games WHERE id = ?').get(gameId);
   // (its id names the game and the moment: an earlier one made in the same millisecond and since moved

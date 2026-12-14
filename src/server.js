@@ -95,8 +95,8 @@ const gzip = promisify(zlib.gzip);
 
 /**
  * Static files are read once and kept compressed in memory: each encoding the first time a
- * browser asks for it, on the thread pool (brotli at quality 9 takes about a quarter of a second
- * for the whole app, which would otherwise hold up every request after a restart).
+ * browser asks for it, on the thread pool. Quality 5 keeps cold starts quick on small servers
+ * while staying close to the size of the more expensive Brotli presets.
  */
 /**
  * The page's Content-Security-Policy: scripts only from this server (and the page's own inline boot
@@ -124,28 +124,40 @@ export function pageCsp(html) {
 
 function staticServer(dir, { dev }) {
   const cache = new Map();
-  const load = (file) => {
-    if (!dev && cache.has(file)) return cache.get(file);
-    let raw;
-    try { raw = fs.readFileSync(file); } catch { return null; }
+  const read = async (file) => {
+    let raw, stat;
+    try {
+      [raw, stat] = await Promise.all([fs.promises.readFile(file), fs.promises.stat(file)]);
+    } catch { return null; }
     const ext = path.extname(file);
     const entry = {
       raw, type: MIME[ext] || 'application/octet-stream',
       compressible: /text|json|svg|javascript|manifest/.test(MIME[ext] || ''),
-      etag: `"${raw.length.toString(36)}-${Buffer.from(String(fs.statSync(file).mtimeMs)).toString('base64url').slice(-8)}"`,
+      etag: `"${raw.length.toString(36)}-${Buffer.from(String(stat.mtimeMs)).toString('base64url').slice(-8)}"`,
       csp: ext === '.html' ? pageCsp(raw.toString('utf8')) : null,
     };
-    cache.set(file, entry);
     return entry;
   };
-  const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) : gzip(f.raw, { level: 9 })));
+  // Do not block other clients on a cold filesystem. Share in-flight reads,
+  // retain successful files, and let a missing or temporarily unreadable file recover.
+  const load = (file) => {
+    if (dev) return read(file);
+    if (!cache.has(file)) {
+      cache.set(file, read(file).then(entry => {
+        if (!entry) cache.delete(file);
+        return entry;
+      }));
+    }
+    return cache.get(file);
+  };
+  const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(f.raw, { level: 9 })));
   return async (req, res, pathname) => {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { return false; } // malformed %-escapes
     if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
     const file = path.normalize(path.join(dir, rel));
     if (file !== dir && !file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)) return false;
-    const f = load(file);
+    const f = await load(file);
     if (!f) return false;
     const headers = {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
@@ -169,12 +181,36 @@ function staticServer(dir, { dev }) {
 async function readBody(req, limit = 256 * 1024 * 1024) {
   const chunks = [];
   let size = 0;
-  for await (const c of req) {
+  // The native HTTP iterator otherwise destroys the socket on an early throw.
+  // The embedded engine supplies a plain async iterable.
+  const stream = req.iterator ? req.iterator({ destroyOnReturn: false }) : req;
+  for await (const c of stream) {
     size += c.length;
     if (size > limit) throw new HttpError(413, 'Request body too large');
     chunks.push(c);
   }
   return Buffer.concat(chunks);
+}
+
+// Closing with pending writes can reset the connection before clients receive
+// a rejection. Discard in-flight bytes without buffering or parsing them. Never
+// wait indefinitely for a slow or unfinished upload, or reuse its connection.
+function discardRejectedUpload(req, res) {
+  if (!req.resume || req.complete || req.destroyed ||
+      !(Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'])) return;
+  res.setHeader('Connection', 'close');
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, 200);
+    function done() {
+      clearTimeout(timer);
+      req.off('end', done);
+      req.off('close', done);
+      resolve();
+    }
+    req.once('end', done);
+    req.once('close', done);
+    req.resume();
+  });
 }
 
 // bodies past this are compressed on the thread pool: gzip of a few MB (an export, the TV showcase
@@ -329,7 +365,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     if (m.methodNotAllowed) { res.setHeader('Allow', m.allow.join(', ')); return sendJson(req, res, 405, { error: 'Method not allowed' }); }
     const cookies = parseCookies(req.headers.cookie);
     const who = auth.identify(req, cookies, url);
-    if (!who.ok && !m.route.doc.public) return sendJson(req, res, 401, { error: 'Unauthorized' });
+    if (!who.ok && !m.route.doc.public) {
+      await discardRejectedUpload(req, res);
+      return sendJson(req, res, 401, { error: 'Unauthorized' });
+    }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
@@ -405,8 +444,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         if (status !== 502) apiLog.error(`${req.method} ${pathname} failed: ${err.message}`, err);
       } else http_.client_errors++;
       if (!sent && !res.headersSent) {
-        // the rest of an oversized upload is left unread: the connection cannot be reused
-        if (status === 413) res.setHeader('Connection', 'close');
+        if (status === 413) {
+          res.setHeader('Connection', 'close');
+          await discardRejectedUpload(req, res);
+        }
         sendJson(req, res, status, { error: err.message || 'Internal error', details: err.details, ...(err.body || {}) });
       } else if (!res.writableEnded) res.destroy(); // a stream cut short must not look complete
     }

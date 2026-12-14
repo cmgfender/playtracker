@@ -95,6 +95,8 @@ test('facts, the forecast, the backlog and every Insights answer stay inside the
     'forecast': () => finishForecast(db, forecastGame),
     'backlog': () => backlogReality(db),
     'records, all time': () => records(db, { range: 'all' }),
+    'records, Steam only': () => records(db, { range: 'all', platform: 'steam' }),
+    'records, PSN only': () => records(db, { range: 'all', platform: 'psn' }),
     'records, a year': () => records(db, { range: '365d' }),
     'records of a game': () => records(db, { range: 'all', gameId: top }),
     'records of a game, a month': () => records(db, { range: '30d', gameId: top }),

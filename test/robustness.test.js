@@ -195,7 +195,7 @@ describe('logger: a context that cannot be written as JSON', () => {
 
   test('a warning with such a context is still stored, as valid JSON', () => {
     const dir = tmpDir('logger');
-    const log = createLogger({ quiet: true, file: path.join(dir, 'app.log') });
+    const log = createLogger({ quiet: true, json: false, file: path.join(dir, 'app.log') });
     const { app: a, close } = createApp({ dbFile: ':memory:', password: '', scheduler: false, log });
     try {
       const ctx = { account: 1, id: 12n, err: new RangeError('too far') }; ctx.loop = ctx;

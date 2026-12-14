@@ -371,7 +371,19 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.deepEqual(await page.locator('#s-bulk [data-bulk="baseline"]').evaluate((b) => [b.textContent.trim(), b.title]), ['Lifetime total only', 'Keeps the hours in your lifetime total, off days, weeks and streaks']);
       assert.equal(await page.locator('#s-bulk [data-bulk="play"]').innerText(), 'Count everywhere');
       assert.deepEqual(await page.locator('#s-chips .chip').allInnerTexts().then((x) => x.slice(-4)), ['Logged by me', 'From platforms', 'Imported', 'Lifetime total only']);
-      clean(h);
+      // A failed filter cannot leave invisible rows selected for deletion.
+      await page.route('**/api/v1/sessions?*', route => route.fulfill({
+        status:400, contentType:'application/json', body:JSON.stringify({error:'Temporary session error'})
+      }),{times:1});
+      await page.locator('#s-q').fill('impossible-session-query-102');
+      const retry = page.getByRole('button',{name:'Try loading sessions again'});
+      await retry.waitFor();
+      assert.equal(await page.locator('#s-bulk-n').innerText(),'0 selected');
+      assert.equal(await boxes.count(),0);
+      await retry.click();
+      await retry.waitFor({state:'detached'});
+      assert.equal(await page.locator('#s-bulk-n').innerText(),'0 selected');
+      clean(h,[400]);
     } finally { await h.close(); await S.ok('/settings', { method: 'PUT', body: { week_starts_on: 1 } }); }
   });
 
@@ -722,7 +734,7 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
     const { page } = h;
     try {
       for (const [path, title, buttons] of [
-        ['/library', 'Nothing played yet', ['Connect an account', 'Import CSV / JSON']],
+        ['/library', 'Your library is empty', ['Connect an account', 'Import CSV / JSON']],
         ['/sessions', 'No sessions yet', ['Add play']],
         ['/stats', 'No play to chart yet', ['Connect an account', 'Add play']],
         ['/insights', 'Nothing played yet', ['Connect an account', 'Import CSV / JSON']],
@@ -734,6 +746,10 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
         await h.settle();
         const empty = page.locator('#view .empty');
         assert.equal(await empty.locator('h2').innerText(), title, path);
+        const guidance = await empty.locator('p').innerText();
+        assert.doesNotMatch(guidance, /every hour you/i, path);
+        if (path === '/insights') assert.match(guidance, /playtime your platform shares/);
+        if (path.startsWith('/wrapped/')) assert.match(guidance, /dated to the selected year.*dates may be estimates/i);
         assert.deepEqual((await empty.locator('.btn').allInnerTexts()).map((x) => x.trim()), buttons, `${path} actions`);
         assert.equal(await empty.locator('svg.em-trail').count(), 1, `${path}: the faded trail`);
         assert.equal(await page.locator('#view .kpi').count(), 0, `${path}: no zero KPIs`);

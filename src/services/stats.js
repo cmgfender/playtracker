@@ -234,8 +234,10 @@ export function streakDays(db, { gameId, platform } = {}) {
     // re-placed: a window's minutes moved onto its largest day
     const out = new Map(dailyTotals(db, { gameId, platform }));
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
+    // A platform predicate can make SQLite rescan the entire date index per sitting.
+    // Probe by session on the sessions-first path, keeping the game index for single games.
     const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.basis = 'gap' gap
-      ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p ON p.session_id = s.id')}
+      ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
         -- (+kind: a scan of the table beats the kind index, which would look up every play row)
         AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`).iterate(...f.args); // (read as it goes: a big library has 100k+)
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
@@ -286,9 +288,15 @@ export function computeStats(db, opts = {}) {
       // all time starts with the first play the rows below count (this platform or game, never
       // an excluded entry): an earlier start would add empty years to the buckets and the daily average
       const first = firstPlayDay(db, { gameId, platform, estimates });
-      from = first ? parseDay(first) - 12 * 3600_000 : startOfDay(now);
+      from = first ? startOfDay(parseDay(first)) : startOfDay(now);
     }
-    const span = Math.max(1, (to - from) / DAY);
+    // Count local dates including today even before noon, independently of 23/25-hour days.
+    const fromDay = dayKey(from);
+    const toDay = dayKey(to);
+    const span = Math.max(1, 1 + (Date.parse(toDay) - Date.parse(fromDay)) / DAY);
+    const weekdayCounts = Array(7).fill(Math.floor(span / 7));
+    const firstWeekday = new Date(from).getDay();
+    for (let i = 0; i < span % 7; i++) weekdayCounts[(firstWeekday + i) % 7]++;
     const g = groupFor(span, group);
     // all time has no end: after the clock steps back (daylight saving ends, a corrected clock), play
     // logged in the hour lived twice can lie after "now", and it is still part of all time
@@ -362,7 +370,8 @@ export function computeStats(db, opts = {}) {
     const sessions = sessionCount;
     const tracked = total - estTotal;
     return {
-      range: { from, to, label, group: g },
+      range: { from, to, fromDay, toDay, label, group: g },
+      weekday_counts: weekdayCounts,
       total_minutes: r(total),
       sessions,
       // all time, the whole library and every kind of play: the games you have played, as every page
@@ -396,10 +405,10 @@ export function computeStats(db, opts = {}) {
   });
 }
 
-export function heatmap(db, { year, gameId, estimates = 'include' } = {}) {
+export function heatmap(db, { year, gameId, platform, estimates = 'include' } = {}) {
   const y = Number(year) || new Date().getFullYear();
-  return memo(db, `heat:${y}:${gameId}:${estimates}`, () => {
-    const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, estimates });
+  return memo(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
+    const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, platform, estimates });
     const rows = db.prepare(`SELECT p.day, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e ${f.sql} GROUP BY p.day`).all(...f.args);
     return {
       year: y,
@@ -467,7 +476,15 @@ function yearStory(db, y, { est, newGames, finished }) {
     if (!months.has(i)) months.set(i, { total: 0, games: [] });
     const x = months.get(i); x.total += r.m; x.games.push({ id: r.game_id, title: r.title, m: r.m });
   }
-  for (const x of months.values()) x.games.sort((a, b) => b.m - a.m || a.id - b.id);
+  // Only the first two ranks matter. Keep all rows for the closing
+  // quarter, but avoid sorting each month's entire library.
+  const ahead = (a, b) => a.m > b.m || (a.m === b.m && a.id < b.id);
+  for (const { games } of months.values()) {
+    for (let i = 1; i < games.length; i++) {
+      if (ahead(games[i], games[0])) [games[i], games[0]] = [games[0], games[i]];
+      if (i > 1 && ahead(games[i], games[1])) [games[i], games[1]] = [games[1], games[i]];
+    }
+  }
   const played = [...months.keys()].filter((i) => months.get(i).total >= 60).sort((a, b) => a - b);
   if (played.length < 3) return null;
   const G = (g) => ({ g: g.id, t: g.title });

@@ -204,8 +204,9 @@ function afterScope(db, scope, before, extraGames) {
 }
 
 function prune(db) {
-  db.prepare('DELETE FROM changes WHERE id <= (SELECT id FROM changes ORDER BY id DESC LIMIT 1 OFFSET ?)').run(KEEP);
-  db.prepare('DELETE FROM changes WHERE at < ?').run(Date.now() - KEEP_DAYS * 86_400_000);
+  const options = Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key IN ('fixes_keep','fixes_days')").all().map(r => [r.key, Number(r.value)]));
+  db.prepare('DELETE FROM changes WHERE id <= (SELECT id FROM changes ORDER BY id DESC LIMIT 1 OFFSET ?)').run(options.fixes_keep || KEEP);
+  db.prepare('DELETE FROM changes WHERE at < ?').run(Date.now() - (options.fixes_days || KEEP_DAYS) * 86_400_000);
 }
 
 function save(db, { kind, label, scope, before, after, ids, m0, m1, reverts = null }) {
@@ -303,6 +304,7 @@ const rowArgs = (cols, row) => cols.map((c) => row[c] ?? null);
 export function undoChange(db, id, { settings = null } = {}) {
   const c = db.prepare('SELECT * FROM changes WHERE id = ?').get(id);
   if (!c) throw Object.assign(new Error('That fix is no longer on record'), { status: 404 });
+  if (c.kind === 'transfer_repair') throw Object.assign(new Error('Use the saved recovery copy to reverse this repair.'), { status:409 });
   if (c.undone_at) throw Object.assign(new Error('That fix was already undone'), { status: 409 });
   const data = JSON.parse(c.data);
   const gameIds = JSON.parse(c.game_ids);
@@ -337,6 +339,24 @@ export function undoChange(db, id, { settings = null } = {}) {
       return true;
     };
     const touchedGames = new Set(gameIds);
+    // A transfer creates a playthrough and debits a different copy. Reversing
+    // either half alone duplicates or loses minutes. Check the whole journal
+    // before mutating anything, including when redoing a previous undo.
+    const entries = maps.get('entries');
+    const transfer = entries && (c.kind === 'librarian' || c.kind === 'undo') &&
+      [entries.a, entries.b].some(side => [...side].some(([k, row]) =>
+        String(row.ext_id).startsWith('playthrough:') && !(side === entries.a ? entries.b : entries.a).has(k)));
+    const counted = () => db.prepare('SELECT COALESCE(SUM(playtime_min),0) m FROM entries WHERE excluded=0').get().m;
+    const initial = transfer ? counted() : 0;
+    const conflict = () => { throw Object.assign(new Error('Undo the newer correction involving this play first.'), { status: 409 }); };
+    if (transfer) {
+      const lookup = db.prepare('SELECT * FROM entries WHERE id=?');
+      for (const row of entries.a.values()) {
+        const live = lookup.get(row.id);
+        if (!live || !sameRow(row, live, ['account_id','first_seen_at','ext_id','game_id','playtime_min','baseline_min','excluded','hist'], { name:'entries' })) conflict();
+      }
+      for (const [k,row] of entries.b) if (!entries.a.has(k) && lookup.get(row.id)) conflict();
+    }
     const touchedEntries = new Set(); // copies whose sessions the undo changed, wherever they are now
     // the copies whose history is dated again at the end: every copy the fix touched
     const redate = new Set();
@@ -388,6 +408,11 @@ export function undoChange(db, id, { settings = null } = {}) {
             for (const key of new Set([...Object.keys(W), ...Object.keys(M)])) {
               const w = JSON.stringify(W[key] ?? null); const m = JSON.stringify(M[key] ?? null);
               if (w === m) continue;
+              // An hours fix changes both the counted minutes and the source offset.
+              // Never revert only one side of that operation.
+              if (key === 'library_adjustment' && (N[key] ?? 0) !== (M[key] ?? 0)) {
+                throw Object.assign(new Error('Undo the newer hours correction first.'), { status: 409 });
+              }
               if (JSON.stringify(histInputs(JSON.stringify({ [key]: N[key] }))[key] ?? null) !== m) { kept++; continue; }
               if (W[key] === undefined) delete N[key]; else N[key] = W[key];
               changed = true;
@@ -427,7 +452,13 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (sets.length) db.prepare(`UPDATE ${t.name} SET ${sets.join(', ')} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...args, ...t.pk.map((x) => was[x]));
       }
     }
-    // 3. rows it made go, children first
+    // 3. rows it made go, children first. Anything still attached after those
+    // deletions belongs to a later edit or report. Deleting its copy would cascade.
+    const removedManual = [];
+    const hasLaterData = db.prepare(`SELECT 1 WHERE
+      EXISTS (SELECT 1 FROM sessions WHERE entry_id = ? AND source != 'inferred')
+      OR EXISTS (SELECT 1 FROM achievements WHERE entry_id = ?)
+      OR EXISTS (SELECT 1 FROM snapshots WHERE entry_id = ?)`);
     for (const t of [...tables].reverse()) {
       const { b, a } = maps.get(t.name);
       for (const [k, row] of a) {
@@ -435,9 +466,15 @@ export function undoChange(db, id, { settings = null } = {}) {
         const now = cur(t, row);
         if (!now) continue;
         if (!sameThing(t, row, now)) { kept++; continue; }
+        if (t.name === 'entries' && hasLaterData.get(row.id, row.id, row.id)) {
+          touchedEntries.add(row.id);
+          kept++;
+          continue;
+        }
         if (t.name === 'games' && db.prepare('SELECT 1 FROM entries WHERE game_id = ?').get(row.id)) { kept++; continue; }
         touchedGames.add(t.name === 'games' ? now.id : now.game_id);
         if (t.name !== 'entries' && now.entry_id != null) touchedEntries.add(now.entry_id);
+        if (t.name === 'sessions' && now.source === 'manual') removedManual.push(now);
         db.prepare(`DELETE FROM ${t.name} WHERE ${t.pk.map((x) => `"${x}" = ?`).join(' AND ')}`).run(...t.pk.map((x) => row[x]));
       }
     }
@@ -446,6 +483,16 @@ export function undoChange(db, id, { settings = null } = {}) {
     // a session the copy holds counts. (A synced copy keeps the platform's total: minutes it says
     // were played that no session holds any more are history.)
     const sums = db.prepare("SELECT e.account_id, e.playtime_min, e.baseline_min, COALESCE((SELECT SUM(minutes) FROM sessions s WHERE s.entry_id = e.id AND s.source != 'inferred'), 0) m FROM entries e WHERE e.id = ?");
+    // A later correction can have an earlier play date. Restoring the entry's
+    // old timestamp alone would lose that date, or the date of a delayed report.
+    const restoreDate = db.prepare(`UPDATE entries SET last_played_at = (
+      SELECT MAX(played) FROM (
+        SELECT ended_at AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
+        UNION ALL SELECT json_extract(NULLIF(entries.meta, ''), '$.reported_last_played_at')
+        UNION ALL SELECT entries.last_played_at WHERE entries.last_played_at IS NOT ?
+      )
+    ) WHERE id = ? AND platform = 'manual' AND account_id IS NULL`);
+    for (const row of removedManual) restoreDate.run(row.ended_at, row.entry_id);
     const settle = new Set([...redate, ...touchedEntries]);
     for (const gid of touchedGames) if (gid != null) for (const r of db.prepare('SELECT id FROM entries WHERE game_id = ?').all(gid)) settle.add(r.id);
     for (const id of settle) {
@@ -464,6 +511,10 @@ export function undoChange(db, id, { settings = null } = {}) {
     // (a copy with no history and no dated rows has nothing to date)
     const still = [...redate].filter((e) => e != null && db.prepare("SELECT 1 FROM entries WHERE id = ? AND (baseline_min > 0 OR EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id AND source = 'inferred'))").get(e));
     if (still.length) reinferMany(db, still, { settings });
+    if (transfer) {
+      const { before, after } = JSON.parse(c.effect).total;
+      if (counted() - initial !== before - after) conflict();
+    }
     db.prepare('UPDATE changes SET undone_at = ? WHERE id = ?').run(Date.now(), id);
     return null;
   });
@@ -471,15 +522,61 @@ export function undoChange(db, id, { settings = null } = {}) {
   return { ok: true, change: out.change, kept };
 }
 
+// A legacy single transfer conserved time. Its undo must also conserve
+// time. Only offer the inverse if both journal entries describe the same
+// pair of copies and the original moved play was actually removed.
+export function transferRepairs(db, id = null) {
+  const rows = db.prepare(`SELECT u.id,u.at,u.effect,u.data,o.effect original,o.data moved
+    FROM changes u JOIN changes o ON o.id=u.reverts
+    WHERE u.kind='undo' AND u.undone_at IS NULL AND o.kind='librarian'
+      AND json_extract(u.effect,'$.total.before') != json_extract(u.effect,'$.total.after')
+      AND o.label LIKE 'Moved earlier play from %' AND (? IS NULL OR u.id=?)`).all(id,id);
+  const result = [];
+  for (const row of rows) {
+    const effect = JSON.parse(row.effect), original = JSON.parse(row.original);
+    const delta = effect.total.before - effect.total.after;
+    if (!Number.isSafeInteger(delta) || !delta || original.total.before !== original.total.after) continue;
+    const undo = JSON.parse(row.data), transfer = JSON.parse(row.moved);
+    const a = transfer.entries, b = undo.entries;
+    if (Object.keys(undo).length !== 1 || a?.before?.length !== 1 || a.after.length !== 2 ||
+        b?.before?.length !== 2 || b.after.length !== 1) continue;
+    const source = a.before[0], restored = b.after[0];
+    const dest = a.after.find(e => e.id !== source.id);
+    const removed = b.before.find(e => e.id === dest?.id);
+    const debit = a.after.find(e => e.id === source.id);
+    const prior = b.before.find(e => e.id === source.id);
+    if (!dest || !removed || !debit || !prior || source.game_id === dest.game_id ||
+        !sameRow(debit, prior, ['id','game_id','first_seen_at','ext_id','playtime_min','baseline_min','excluded','hist'], {name:'entries'}) ||
+        source.playtime_min - debit.playtime_min !== dest.playtime_min || removed.excluded || dest.excluded ||
+        removed.baseline_min !== removed.playtime_min || !String(dest.ext_id).startsWith('playthrough:') ||
+        !sameRow(source, restored, ['id','game_id','first_seen_at','ext_id','playtime_min']) ||
+        !sameRow(dest, removed, ['id','game_id','first_seen_at','ext_id']) ||
+        removed.playtime_min - dest.playtime_min !== delta) continue;
+    const ids = [source.game_id, dest.game_id];
+    const current = db.prepare('SELECT id,title,created_at FROM games WHERE id IN (?,?)').all(...ids);
+    const reused = current.length !== 2 || current.some(g => g.created_at > row.at) ||
+      db.prepare('SELECT 1 FROM entries WHERE id=?').get(dest.id);
+    const later = db.prepare('SELECT game_ids FROM changes WHERE id>?').all(row.id)
+      .some(c => JSON.parse(c.game_ids).some(g => ids.includes(g)));
+    const live = db.prepare('SELECT * FROM entries WHERE id=?').get(source.id);
+    const blocked = !!reused || later || !live || !sameRow(live, restored,
+      ['ext_id','game_id','first_seen_at','account_id','playtime_min','baseline_min','excluded','hist'], {name:'entries'});
+    result.push({id:row.id, delta, blocked});
+  }
+  return result;
+}
+
 /** The fixes on record, newest first, each with the games it touched as they are now. */
 export function listChanges(db, { limit = 50, before = null } = {}) {
   const rows = db.prepare(`SELECT id, at, kind, label, game_ids, effect, undone_at, reverts, length(data) > 2 AS undoable FROM changes ${before ? 'WHERE id < ?' : ''} ORDER BY id DESC LIMIT ?`)
     .all(...(before ? [before] : []), limit);
   const game = db.prepare('SELECT id, title, cover_url FROM games WHERE id = ?');
+  const repairs = new Map(transferRepairs(db).map(r => [r.id,r]));
   return {
     items: rows.map((r) => ({
       id: r.id, at: r.at, kind: r.kind, label: r.label, effect: JSON.parse(r.effect || 'null'),
-      undone_at: r.undone_at, reverts: r.reverts, can_undo: !!r.undoable && !r.undone_at,
+      undone_at: r.undone_at, reverts: r.reverts, can_undo: !!r.undoable && !r.undone_at && r.kind !== 'transfer_repair' && !repairs.has(r.id),
+      ...(repairs.has(r.id) ? {repair:repairs.get(r.id)} : {}),
       games: JSON.parse(r.game_ids).map((g) => game.get(g)).filter(Boolean),
     })),
     next: rows.length === limit ? rows.at(-1).id : null,

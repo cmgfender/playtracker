@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// Use the shipped page functions and the same native shell flags as WebView.bootstrap.
+function pageFunction(page, name) {
+  const src = readFileSync(new URL('../public/pages/' + page + '.js', import.meta.url), 'utf8');
+  const start = src.indexOf('function ' + name + '(');
+  const end = src.indexOf('\n}', start);
+  assert.ok(start >= 0 && end > start);
+  return new Function('window', 'plural', 'icon', 'esc', 'return ' + src.slice(start, end + 2));
+}
+
+test('paused sample accounts are intentional, real paused and failing accounts still need attention', () => {
+  const health = pageFunction('dashboard', 'trackingHealth');
+  const paused = [{ enabled: false }, { enabled: false }, { enabled: false }];
+  const personal = health({ vestigoApp: { mode: 'device', demo: false } }, String);
+  assert.equal(personal(paused).level, 'warn');
+  assert.equal(personal([{ enabled: true, last_status: 'error', name: 'Console' }]).level, 'bad');
+  assert.equal(health({}, String)(paused).level, 'warn');
+  assert.equal(health({ vestigoApp: { mode: 'device', demo: true } }, String)(paused), null);
+});
+
+test('sample and personal storage messages never assume iCloud is connected', () => {
+  const render = pageFunction('settings', 'appCard');
+  const draw = vestigoApp => render({ vestigoApp }, String, () => '', String)();
+  const demo = draw({ mode: 'device', demo: true });
+  assert.match(demo, /Sample library/);
+  assert.doesNotMatch(demo, /kept in your iCloud/);
+  const personal = draw({ mode: 'device', demo: false });
+  assert.match(personal, /iCloud status/);
+  assert.doesNotMatch(personal, /kept in your iCloud/);
+  assert.match(draw({ mode: 'server', server: 'http://localhost:7720' }), /Your server: http:\/\/localhost:7720/);
+});
+
+test('sample suggestions have no warning marker or truncated account preview', () => {
+  const src = readFileSync(new URL('../public/pages/dashboard.js', import.meta.url), 'utf8');
+  const start = src.indexOf('<summary>', src.indexOf('class="card fixes'));
+  const end = src.indexOf('</summary>', start);
+  assert.ok(start >= 0 && end > start);
+  const render = new Function('sample', 'attention', 'icon', 'return `' + src.slice(start, end) + '`');
+  const rows = [['/accounts', 'info', 'Your accounts are paused'], ['/duplicates', 'dupes', 'Review duplicates']];
+  const summary = render(true, rows, () => '');
+  assert.match(summary, /Try these features/);
+  assert.doesNotMatch(summary, /fx-dot|accounts are paused|quick fix/i);
+  const normal = render(false, rows, () => '');
+  assert.match(normal, /fx-dot/);
+  assert.match(normal, /2 quick fixes/);
+  assert.match(normal, /Your accounts are paused, and 1 more/);
+  assert.match(render(false, rows.slice(0, 1), () => ''), /One quick fix/);
+});

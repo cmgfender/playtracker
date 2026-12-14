@@ -37,7 +37,20 @@ export async function sessions(view, stale) {
   };
   if ((f.from || f.to) && !q0.get('period')) f.period = 'custom';
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
-  const lt = await api('/stats/lifetime');
+  const range = () => periodRange(f.period, f);
+  const fetchPage = (reset) => {
+    const p = new URLSearchParams({ limit: '150', kind: f.kind });
+    if (!reset && cursor) p.set('before', cursor);
+    const r0 = range();
+    if (r0.from) p.set('from', r0.from);
+    if (r0.to) p.set('to', r0.to);
+    if (f.platform) p.set('platform', f.platform);
+    if (f.source) p.set('source', f.source);
+    if (f.q) p.set('q', f.q);
+    if (f.game_id) p.set('game_id', f.game_id);
+    return api(`/sessions?${p}`);
+  };
+  const [lt, first] = await Promise.all([api('/stats/lifetime'), fetchPage(true)]);
   if (stale()) return;
   // nothing played at all yet: no filters or Select to offer, only the way to add some
   const nothing = !lt.sessions && !lt.total_minutes;
@@ -69,17 +82,20 @@ export async function sessions(view, stale) {
   const list = $('#s-list');
   const dayMin = new Map(); // minutes shown in each day header
   const weeks = new Map(); // week -> { minutes, n } shown in its subtotal row
-  const range = () => periodRange(f.period, f);
   // a week subtotal row ahead of each week, once the period is longer than a week
   const spansWeeks = () => { const r = range(); return !r.from || !r.to || (new Date(`${r.to}T12:00`) - new Date(`${r.from}T12:00`)) / D >= 7; };
   const weekText = (w) => `Week of ${fmtDate(w)} · ${plural(weeks.get(w).n, 'session')} · ${fmtMin(weeks.get(w).minutes)}`;
   const dayHead = (grp) => `<div class="day-h" data-day="${grp.day}">${selecting ? `<input type="checkbox" class="check" data-day-sel="${grp.day}" aria-label="Select every session of ${esc(dayLabel(grp.day))}">` : ''}<span class="grow">${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>`;
   const rows = (items) => (selecting ? items.map((s) => sessionItem(s, { selectable: true, selected: sel.has(s.id) })).join('') : sessionRows(items));
+  const shownWeeks = new Set();
   const html = (groups) => {
     let out = '';
     for (const grp of groups) {
       const w = weekOf(grp.day);
-      if (spansWeeks() && !list.querySelector(`.week-h[data-week="${w}"]`) && !out.includes(`data-week="${w}"`)) out += `<div class="week-h" data-week="${w}">${weekText(w)}</div>`;
+      if (spansWeeks() && !shownWeeks.has(w)) {
+        shownWeeks.add(w);
+        out += `<div class="week-h" data-week="${w}">${weekText(w)}</div>`;
+      }
       out += dayHead(grp) + rows(grp.items);
     }
     return out;
@@ -87,7 +103,7 @@ export async function sessions(view, stale) {
   const count = (items) => { for (const s of items) { const w = weekOf(sessionStart(s)); const x = weeks.get(w) || { minutes: 0, n: 0 }; x.minutes += s.minutes; x.n++; weeks.set(w, x); } };
   const draw = () => {
     const groups = groupByDay(all);
-    dayMin.clear(); weeks.clear(); count(all);
+    dayMin.clear(); weeks.clear(); shownWeeks.clear(); count(all);
     for (const grp of groups) dayMin.set(grp.day, grp.minutes);
     list.innerHTML = '';
     list.innerHTML = all.length ? html(groups)
@@ -99,12 +115,14 @@ export async function sessions(view, stale) {
   // the next page is appended, not redrawn: the cost stays flat at thousands of rows
   const drawMore = (items) => {
     count(items);
-    for (const w of new Set(items.map((s) => weekOf(sessionStart(s))))) { const h = list.querySelector(`.week-h[data-week="${w}"]`); if (h) h.textContent = weekText(w); }
+    for (const w of new Set(items.map((s) => weekOf(sessionStart(s))))) { if (!shownWeeks.has(w)) continue; const h = list.querySelector(`.week-h[data-week="${w}"]`); if (h) h.textContent = weekText(w); }
+    let batch = '';
     for (const grp of groupByDay(items)) {
       const head = dayMin.has(grp.day) && list.querySelector(`.day-h[data-day="${grp.day}"]`); // the last day continues
       dayMin.set(grp.day, (dayMin.get(grp.day) || 0) + grp.minutes);
-      if (head) { head.lastElementChild.textContent = fmtMin(dayMin.get(grp.day)); list.insertAdjacentHTML('beforeend', rows(grp.items)); } else list.insertAdjacentHTML('beforeend', html([grp]));
+      if (head) { head.lastElementChild.textContent = fmtMin(dayMin.get(grp.day)); batch += rows(grp.items); } else batch += html([grp]);
     }
+    list.insertAdjacentHTML('beforeend', batch);
     drawFoot();
   };
   const periodName = () => {
@@ -115,36 +133,58 @@ export async function sessions(view, stale) {
     $('#s-more').innerHTML = cursor && all.length < total ? '<span class="tiny dim">Loading more…</span>' : (all.length > 20 ? '<span class="tiny dim">That’s everything</span>' : '');
     $('#s-count').innerHTML = `${esc(periodName())} · ${plural(total, 'session')} · ${fmtMin(totalMin, { short: totalMin >= 6000 })}${f.game_id && all[0] ? ` · ${esc(all[0].title)} <a href="/sessions" data-link class="link">show all games</a>` : ''}`;
     $('#s-bulk-n').textContent = `${sel.size} selected`;
+    if (retry !== null) { showRetry(); return; }
     // after the new rows have painted: a short list asks for the next page at once
     requestAnimationFrame(() => setTimeout(checkMore));
   };
-  let seq = 0; let loading = false;
-  const load = async (reset = true) => {
+  let seq = 0; let loading = false; let retry = null;
+  const showRetry = () => {
+    const more = $('#s-more');
+    more.innerHTML = '<button class="btn sm">Try loading sessions again</button>';
+    more.firstElementChild.onclick = () => load(retry);
+  };
+  const load = async (reset = true, initial = null) => {
     // only the latest request may draw (fast filter clicks / typing overlap)
     const my = ++seq;
-    const p = new URLSearchParams({ limit: '150', kind: f.kind });
-    if (!reset && cursor) p.set('before', cursor);
-    const r0 = range();
-    if (r0.from) p.set('from', r0.from);
-    if (r0.to) p.set('to', r0.to);
-    if (f.platform) p.set('platform', f.platform);
-    if (f.source) p.set('source', f.source);
-    if (f.q) p.set('q', f.q);
-    if (f.game_id) p.set('game_id', f.game_id);
     loading = true;
     let r;
-    try { r = await api(`/sessions?${p}`); } finally { if (my === seq) loading = false; }
+    if (reset) {
+      sel.clear();
+      lastPick = null;
+      cursor = null;
+      if (selecting) $('#s-bulk-n').textContent = '0 selected';
+      list.inert = true;
+    }
+    try { r = initial ?? await fetchPage(reset); }
+    catch (err) {
+      if (my !== seq || stale()) return;
+      retry = reset;
+      if (reset) {
+        all = []; total = 0; totalMin = 0;
+        list.inert = false;
+        list.replaceChildren();
+        $('#s-count').textContent = 'Could not load these sessions.';
+      }
+      showRetry();
+      fail(err);
+      return;
+    } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
     const more = !reset && all.length;
-    all = (reset ? [] : all).concat(r.items); total = r.total; totalMin = r.total_minutes; cursor = r.next;
+    retry = null;
+    list.inert = false;
+    if (reset) all = [...r.items];
+    else all.push(...r.items);
+    total = r.total; totalMin = r.total_minutes; cursor = r.next;
     // a fold of launches that the page join cut in two is drawn again whole (rare: one redraw)
     const cut = more && !selecting && r.items.length && sameLaunches(all[all.length - r.items.length - 1], r.items[0]);
     if (more && !cut) drawMore(r.items); else draw();
+    if (selecting && sel.size) dayBoxes();
   };
   // the next page loads as the end of the list comes near
   const checkMore = () => {
     const el = $('#s-more');
-    if (!loading && cursor && all.length < total && el && !view.hidden && el.getBoundingClientRect().top < innerHeight + 600) load(false);
+    if (!stale() && retry === null && !loading && cursor && all.length < total && el && !view.hidden && el.getBoundingClientRect().top < innerHeight + 600) load(false);
   };
   const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) checkMore(); }, { rootMargin: '600px' });
   io.observe($('#s-more'));
@@ -160,7 +200,7 @@ export async function sessions(view, stale) {
     history.replaceState(history.state, '', `/sessions${p.toString() ? `?${p}` : ''}`);
   };
   let t;
-  $('#s-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); syncUrl(); load(); }, 200); });
+  $('#s-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { if (stale()) return; f.q = e.target.value.trim(); syncUrl(); load(); }, 200); });
   // a segment on wide screens, a select on a phone; both stay in step
   const setPeriod = (k) => {
     f.period = k;
@@ -198,11 +238,15 @@ export async function sessions(view, stale) {
     const box = list.querySelector(`[data-sel="${id}"]`);
     if (box) { box.checked = on; box.closest('.item').classList.toggle('sel', on); }
   };
-  const dayBoxes = () => list.querySelectorAll('[data-day-sel]').forEach((b) => {
-    const ids = all.filter((s) => groupByDay([s])[0].day === Number(b.dataset.daySel)).map((s) => s.id);
-    b.checked = ids.length > 0 && ids.every((x) => sel.has(x));
-    b.indeterminate = !b.checked && ids.some((x) => sel.has(x));
-  });
+  // Group once per selection, not once per row for every day header.
+  const dayBoxes = () => {
+    const byDay = new Map(groupByDay(all).map(g => [g.day,g.items]));
+    for (const b of list.querySelectorAll('[data-day-sel]')) {
+      const rows = byDay.get(Number(b.dataset.daySel)) || [];
+      b.checked = rows.length > 0 && rows.every(x => sel.has(x.id));
+      b.indeterminate = !b.checked && rows.some(x => sel.has(x.id));
+    }
+  };
   // shift-click: everything between the last ticked row and this one takes this one's state
   list.addEventListener('click', (e) => {
     const box = e.target.closest('[data-sel]');
@@ -218,7 +262,8 @@ export async function sessions(view, stale) {
   list.addEventListener('change', (e) => {
     const day = e.target.dataset.daySel;
     if (day) {
-      for (const s of all) if (groupByDay([s])[0].day === Number(day)) mark(s.id, e.target.checked);
+      const group = groupByDay(all).find(g => g.day === Number(day));
+      for (const s of group?.items || []) mark(s.id, e.target.checked);
     } else {
       const id = Number(e.target.dataset.sel); if (!id) return;
       mark(id, e.target.checked);
@@ -227,7 +272,7 @@ export async function sessions(view, stale) {
     $('#s-bulk-n').textContent = `${sel.size} selected`;
   });
   $('#s-bulk').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-bulk]'); if (!b || !sel.size) return;
+    const b = e.target.closest('[data-bulk]'); if (!b || !sel.size || list.inert) return;
     const action = b.dataset.bulk;
     const ids = [...sel];
     const picked = all.filter((x) => sel.has(x.id));
@@ -253,5 +298,5 @@ export async function sessions(view, stale) {
   bindSessionEdits(view, () => load());
   $('#s-log').addEventListener('click', () => addPlaySheet(null, { onDone: () => load() }));
   $('#fab-log').addEventListener('click', () => addPlaySheet(null, { onDone: () => load() }));
-  await load();
+  await load(true, first);
 }

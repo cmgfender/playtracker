@@ -88,7 +88,7 @@ export async function accountModal(platforms, existing = null) {
         <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}`}
         <div id="acc-test-r" class="small"></div>
         ${existing || info.push ? '' : `<div class="acc-next small"><b>What happens next</b><ol>
-          <li>Vestigo checks the details, then brings in your library and every hour you’ve played. That takes a minute or two.</li>
+          <li>Vestigo checks your details and imports the games and playtime this platform shares.</li>
           <li>Hours from before today are dated from what ${esc(info.label)} reports, so your charts don’t start with one huge day.</li>
           <li>${state.runtime === 'ios' ? 'From then on, each time a total grows, that’s a session. Vestigo watches what you play while it’s open, and checks again in the background when iOS lets it.' : 'From then on, each time a total grows, that’s a session. Your server checks on its schedule, around the clock.'}</li>
         </ol></div>`}

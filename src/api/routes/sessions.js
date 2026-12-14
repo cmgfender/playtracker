@@ -1,4 +1,5 @@
 // Entries (a game on one account) and sessions.
+import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -19,6 +20,12 @@ export function register(r, app, ctx) {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    if ('playtime_min' in c.body) {
+      return fix(c, { kind: 'hours', label: 'Corrected hours for ' + gameTitle(e.game_id), scope: { games: [e.game_id] } }, () => {
+        correctHours(db, e, c.body.playtime_min, ctx.settings.all());
+        return getGame(e.game_id);
+      });
+    }
     // the console of a play you added yourself ("I played it on PS2, not PS3"): an account's copy is
     // on the account's platform, and says so; a time you played it, or play logged by hand, names its own
     if ('played_on' in c.body) {
@@ -47,7 +54,7 @@ export function register(r, app, ctx) {
       db.prepare('UPDATE entries SET excluded = ? WHERE id = ?').run(ex, id);
       return getGame(e.game_id);
     });
-  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates), or name the console of a play you added yourself', body: '{ excluded: boolean } or { played_on: "PS2" } (a playthrough or play logged by hand only)', query: FIX_Q, returns: `the game.${FIX_RET}` });
+  }, { summary: 'Exclude/include an entry from totals (mirrored duplicates), or name the console of a play you added yourself', body: '{ playtime_min: corrected lifetime minutes } or { excluded: boolean } or { played_on: "PS2" } (a playthrough or play logged by hand only)', query: FIX_Q, returns: `the game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/split', (c) => {
     const id = toInt(c.params.id);
@@ -90,18 +97,35 @@ export function register(r, app, ctx) {
     // local entry: record the delta directly
     const now = Date.now();
     const delta = total - e.playtime_min;
+    // A reported play date and the timestamp of the API request can be years apart.
+    // Keep the reported date independently when the same entry also holds manual sessions.
+    const reportedAt = toTime(c.body.last_played_at);
+    // An older report may correct the API date, but cannot erase a later play logged here.
+    const manualEnd = e.platform === 'manual' && reportedAt != null
+      ? db.prepare("SELECT MAX(ended_at) AS latest FROM sessions WHERE entry_id = ? AND source = 'manual'").get(id).latest
+      : null;
+    const lastPlayed = manualEnd != null && manualEnd > reportedAt ? manualEnd : reportedAt;
+    const rememberReportedDate = () => {
+      if (e.platform !== 'manual' || reportedAt == null) return;
+      db.prepare(`UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.reported_last_played_at', ?)
+        WHERE id = ?`).run(reportedAt, id);
+    };
     if (delta < 0) {
       // like a synced total (sync.report): a lower total keeps the high-water mark, so the
       // total and the entry's sessions keep adding up and nothing is counted twice later
-      db.prepare('UPDATE entries SET last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(toTime(c.body.last_played_at), id);
+      tx(db, () => {
+        rememberReportedDate();
+        db.prepare('UPDATE entries SET last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(lastPlayed, id);
+      });
       return { ok: true, delta: 0, ignored: 'lower than the current total' };
     }
     tx(db, () => {
+      rememberReportedDate();
       if (delta > 0) {
         db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, note, created_at) VALUES (?, 'api', 'play', ?, ?, ?, ?, ?)")
           .run(id, delta, e.last_synced_at || e.first_seen_at, now, note, now);
       }
-      db.prepare('UPDATE entries SET playtime_min = ?, last_synced_at = ?, last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(total, now, toTime(c.body.last_played_at), id);
+      db.prepare('UPDATE entries SET playtime_min = ?, last_synced_at = ?, last_played_at = COALESCE(?, last_played_at) WHERE id = ?').run(total, now, lastPlayed, id);
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
@@ -177,6 +201,7 @@ export function register(r, app, ctx) {
     if (!started && ended) started = ended - minutes * MIN;
     if (!started) { ended = now; started = now - minutes * MIN; }
     if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
+    if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
     if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
     const logged = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } }, () => tx(db, () => {
       const e = manualEntry(db, gameId, now);
@@ -199,6 +224,19 @@ export function register(r, app, ctx) {
     return logged;
   }, { summary: 'Log a manual session', body: '{ game_id, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
 
+  // Only manual play owns this timestamp. Preserve independent dates reported by an account or API.
+  function updateManualLastPlayed(s) {
+    if (s.source !== 'manual' || s.account_id != null) return;
+    db.prepare(`UPDATE entries SET last_played_at = (
+      SELECT MAX(played) FROM (
+        SELECT ended_at AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
+        UNION ALL SELECT json_extract(NULLIF(entries.meta, ''), '$.reported_last_played_at')
+      )
+    ) WHERE id = ? AND platform = 'manual' AND (
+      last_played_at IS NULL OR last_played_at = ? OR last_played_at < (SELECT ended_at FROM sessions WHERE id = ?)
+    )`).run(s.entry_id, s.ended_at ?? s.window_end, s.id);
+  }
+
   function changeSession(id, patch) {
     const s = db.prepare('SELECT s.*, e.platform, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
     if (!s) throw new HttpError(404, 'Session not found');
@@ -218,6 +256,12 @@ export function register(r, app, ctx) {
     if (times && st && en && en <= st) throw new HttpError(400, 'ended_at must be after started_at');
     // as when it is logged: an edit must not move a session into days that have not happened
     if (times && Math.max(st || 0, en || 0) > Date.now() + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
+    if (times && s.source === 'manual' && (st == null || en == null)) {
+      throw new HttpError(400, 'A manual session needs both started_at and ended_at');
+    }
+    if (local && times && st && en && !('minutes' in patch) && s.minutes * MIN > en - st) {
+      throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
+    }
     if ('minutes' in patch) {
       const m = toInt(patch.minutes);
       if (!m || m <= 0 || m > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
@@ -235,6 +279,7 @@ export function register(r, app, ctx) {
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
+    if (times) updateManualLastPlayed(s);
   }
 
   function removeSession(id) {
@@ -249,6 +294,7 @@ export function register(r, app, ctx) {
     }
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
+    updateManualLastPlayed(s);
     return 'deleted';
   }
 

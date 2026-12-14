@@ -21,6 +21,9 @@ export function register(r, app, ctx) {
   r.get('/api/v1/auth/status', (c) => ({
     auth_enabled: auth.enabled(), authenticated: c.auth.ok, via: c.auth.via, password_source: auth.passwordSource(), runtime,
     ...(c.auth.ok ? { password_env: auth.passwordEnv() } : {}),
+    // Distinguish a rejected browser session from a first visit. Never
+    // report a credential or whether it once existed in the database.
+    ...(!c.auth.ok && !c.auth.via && c.cookies?.pt_session ? { session_ended: true } : {}),
   }), { summary: 'Auth status', public: true });
   // failed logins per client address: after 5 within 15 minutes, wait (grows up to 15 minutes)
   const failures = new Map();

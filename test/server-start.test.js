@@ -1,0 +1,235 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// Run the actual client against disposable network, DOM and IndexedDB stand-ins.
+// Recreating a client keeps the persistent stores and discards page state.
+const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall }) {
+  const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+  const apiSource = chunk('export async function api(', '/** A tap the iPhone app').replace('export ', '');
+  const bootSource = chunk('let themeWatch = false;', '// offline support needs');
+  const main = { innerHTML: '' }, calls = [];
+  const fetch = async (url, opts) => {
+    const path = url.replace('/api/v1', '');
+    calls.push(path);
+    const reply = await send(path, opts);
+    return new Response(JSON.stringify(reply.body ?? {}), { status: reply.status || 200 });
+  };
+  const store = {
+    getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k),
+  };
+  const request = value => {
+    const r = { result: value };
+    queueMicrotask(() => r.onsuccess?.());
+    return r;
+  };
+  const answers = { get: k => stall === 'read' ? {} : request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
+  const indexedDB = { open: () => stall === 'open' ? {} : request({ transaction: () => ({ objectStore: () => answers }) }) };
+  const body = [
+    "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
+    "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
+    "const sessionStorage = localStorage, current = () => '/', route = () => { main.innerHTML = 'library'; };",
+    'const watchSync = () => {}, refreshYear = () => {}, refreshDupeBadge = () => {};',
+    'const document = {documentElement:{classList:{toggle() {}}}};',
+    apiSource, bootSource, 'return {api, boot, state};',
+  ].join('\n');
+  const run = new Function('window','fetch','indexedDB','localStorage','main',body);
+  return { ...run({vestigoApp:{mode}},fetch,indexedDB,store,main), main, calls };
+}
+const allowed = { body: { auth_enabled:true, authenticated:true } };
+const offline = () => { throw new Error('offline'); };
+const ok = path => path === '/auth/status' ? allowed : {body:{ok:true}};
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('startup without an auth answer does not assume sign-in or start library requests', async () => {
+  for (const send of [offline, () => ({ status:503 }), () => ({ body:{} })]) {
+    const c = client({send});
+    await c.boot();
+    assert.ok(c.calls.every(p => p === '/auth/status'));
+    assert.match(c.main.innerHTML, /Try again/);
+  }
+});
+
+test('an authenticated offline launch works until logout, even with a late in-flight read', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  let finish;
+  const c = client({...stores, send:path => path === '/late' ? new Promise(r => {finish=r;}) : ok(path)});
+  await c.boot();
+  await tick();
+  const cold = client({...stores,send:offline});
+  await cold.boot();
+  assert.equal(cold.main.innerHTML, 'library');
+  const late = c.api('/late');
+  await c.api('/auth/logout',{method:'POST'});
+  finish({body:{old:true}});
+  await late.catch(()=>{});
+  await tick();
+  const again = client({...stores,send:offline});
+  await again.boot();
+  assert.notEqual(again.main.innerHTML, 'library');
+  assert.ok(!again.calls.includes('/settings'));
+  assert.ok(!stores.db.has('/late'));
+});
+
+test('401 ends offline access and an unsuccessful logout does not claim success', async () => {
+  for (const expired of [false,true]) {
+    const stores = {db:new Map(), storage:new Map()};
+    const c = client({...stores,send:p => p === '/restricted' ? {status:401} : p === '/auth/logout' ? {status:503} : ok(p)});
+    await c.boot();
+    await tick();
+    await assert.rejects(c.api(expired ? '/restricted' : '/auth/logout', {method:'POST'}));
+    await tick();
+    const reopened = client({...stores,send:offline});
+    await reopened.boot();
+    assert.equal(reopened.main.innerHTML === 'library', !expired);
+  }
+});
+
+test('retry checks live status and never submits the password again', async () => {
+  let down = true;
+  const c = client({ send: p => down ? offline() : ok(p) });
+  await c.boot({afterLogin:true});
+  assert.match(c.main.innerHTML, /Try again/);
+  down = false;
+  c.main.onclick();
+  await tick();
+  assert.equal(c.main.innerHTML, 'library');
+  assert.equal(c.calls.filter(p => p === '/auth/status').length, 2);
+  assert.ok(!c.calls.includes('/auth/login'));
+});
+
+test('a denied status or logout hides cached data even when clearing IndexedDB fails', async () => {
+  for (const denied of [true,false]) {
+    const stores = {db:new Map(), storage:new Map()};
+    stores.db.clear = () => {throw new Error('unavailable');};
+    const c = client({...stores, send:ok});
+    await c.boot();
+    await tick();
+    if (!denied) await c.api('/auth/logout', {method:'POST'});
+    else await client({...stores,send:()=>({body:{authenticated:false,auth_enabled:true}})}).boot();
+    const next = client({...stores,send:offline});
+    await next.boot();
+    assert.notEqual(next.main.innerHTML, 'library');
+    assert.ok(!next.calls.includes('/settings'));
+  }
+});
+
+test('a previously saved answer cannot establish a new login', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  await client({...stores,send:ok}).boot();
+  await tick();
+  const c = client({...stores,send:offline});
+  await c.boot({afterLogin:true});
+  assert.match(c.main.innerHTML, /Try again/);
+  assert.ok(!c.calls.includes('/settings'));
+});
+
+test('a session that expires while loading settings stops the remaining startup requests', async () => {
+  const c = client({send:p => p === '/settings' ? {status:401} : ok(p)});
+  await c.boot();
+  assert.equal(c.main.innerHTML, 'login');
+  assert.deepEqual(c.calls, ['/auth/status','/settings']);
+});
+
+test('only a returning session gets an explanation on the password form', async () => {
+  const first = () => ({body:{auth_enabled:true, authenticated:false}});
+  const newVisit = client({send:first});
+  await newVisit.boot();
+  assert.equal(newVisit.state.sessionEnded, false);
+  const denied = client({send:() => ({body:{...first().body, session_ended:true}})});
+  await denied.boot();
+  assert.equal(denied.state.sessionEnded, true);
+  assert.equal(denied.main.innerHTML, 'login');
+  const stores = {db:new Map(), storage:new Map()};
+  const signedIn = client({...stores,send:ok});
+  await signedIn.boot();
+  await signedIn.api('/auth/logout', {method:'POST'});
+  assert.equal(signedIn.state.sessionEnded, false);
+  const signedOut = client({...stores,send:first});
+  await signedOut.boot();
+  assert.equal(signedOut.state.sessionEnded, false);
+});
+
+test('a rejected status revokes the old offline launch before retry', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  await client({...stores,send:ok}).boot();
+  await tick();
+  const rejected = client({...stores,send:()=>({status:401})});
+  await rejected.boot();
+  assert.equal(rejected.main.innerHTML, 'login');
+  assert.equal(rejected.state.sessionEnded, true);
+  const again = client({...stores,send:offline});
+  await again.boot();
+  assert.notEqual(again.main.innerHTML, 'library');
+});
+
+test('login, logout and opening settings have bounded waits and never retry a POST', async () => {
+  const paths = [];
+  const c = client({send:(p,opts) => {
+    if (['/auth/login','/auth/logout','/settings'].includes(p)) paths.push([p,Boolean(opts.signal)]);
+    return ok(p);
+  }});
+  await c.api('/auth/login', {method:'POST',body:{}});
+  await c.boot({afterLogin:true});
+  await c.api('/auth/logout', {method:'POST'});
+  assert.deepEqual(paths, [['/auth/login',true],['/settings',true],['/auth/logout',true]]);
+});
+
+test('a sign-in response without a usable session explains why the form came back', async () => {
+  const c = client({send:()=>({body:{authenticated:false,auth_enabled:true}})});
+  await c.boot({afterLogin:true});
+  assert.equal(c.main.innerHTML, 'login');
+  assert.match(c.main.textContent, /session/i);
+  assert.deepEqual(c.calls, ['/auth/status']);
+});
+
+test('a denial in the Settings status check returns to sign-in even when it arrives before other requests', async () => {
+  for (const loss of [{status:401}, {body:{authenticated:false,auth_enabled:true}}]) {
+    let denied = false, finish;
+    const c = client({send:p => !denied ? ok(p) : p === '/auth/status' ? loss : new Promise(resolve => { finish = resolve; })});
+    await c.boot();
+    denied = true;
+    const pending = c.api('/settings');
+    await c.api('/auth/status').catch(() => {});
+    finish({body:{stale:true}});
+    await assert.rejects(pending);
+    assert.equal(c.main.innerHTML, 'login');
+    assert.equal(c.state.needLogin, true);
+  }
+});
+
+test('offline startup offers a working retry if opening or reading the saved library hangs', { timeout: 8000 }, async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  await client({...stores,send:ok}).boot();
+  await tick();
+  for (const stall of ['open', 'read']) {
+    let down = true;
+    const c = client({...stores,stall,send:p => down ? offline() : ok(p)});
+    await c.boot();
+    assert.match(c.main.innerHTML, /Try again/);
+    assert.deepEqual(c.calls, ['/auth/status']);
+    down = false;
+    c.main.onclick();
+    await tick();
+    assert.equal(c.main.innerHTML, 'library');
+    assert.equal(c.calls.filter(p => p === '/auth/status').length, 2);
+    assert.ok(!c.calls.includes('/auth/login'));
+  }
+});
+
+test('a malformed status never opens the library or erases the last valid offline answer', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  await client({...stores,send:ok}).boot();
+  await tick();
+  for (const body of [{}, {authenticated:'yes'}]) {
+    const malformed = client({...stores,send:()=>({body})});
+    await malformed.boot();
+    await tick();
+    assert.match(malformed.main.innerHTML, /Try again/);
+    assert.deepEqual(malformed.calls, ['/auth/status']);
+  }
+  const again = client({...stores,send:offline});
+  await again.boot();
+  assert.equal(again.main.innerHTML, 'library');
+});

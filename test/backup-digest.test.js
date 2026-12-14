@@ -382,3 +382,23 @@ test('a full disk says what to do; lowering Keep makes room before the next copy
     assert.equal(b.status().last_error, null);
   } finally { close(); }
 });
+
+test('same-second iCloud conflicts and restore safety copies are all discoverable', async t => {
+  const {a,dir,close} = app();
+  t.after(async () => { await close(); fs.rmSync(dir,{recursive:true,force:true}); });
+  const folder = path.join(dir,'backups');
+  fs.mkdirSync(folder,{recursive:true});
+  for (const suffix of ['_0001','_10000','_bad']) fs.writeFileSync(path.join(folder,'vestigo-before-icloud-2026-12-11-162609'+suffix+'.db'),'x');
+  assert.equal(listBackups(folder).filter(x=>x.kind==='icloud').length,2);
+  const time = Date.now();
+  t.mock.method(Date,'now',()=>time);
+  const one = await a.backups.beforeRestore();
+  const two = await a.backups.beforeRestore();
+  assert.notEqual(one,two);
+  assert.equal(listBackups(folder).filter(x=>x.kind==='before-restore').length,2);
+  for (const name of [one,two]) {
+    const copy = new DatabaseSync(path.join(folder,name),{readOnly:true});
+    try { assert.equal(copy.prepare('PRAGMA quick_check').get().quick_check,'ok'); }
+    finally { copy.close(); }
+  }
+});

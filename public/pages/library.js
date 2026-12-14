@@ -39,7 +39,7 @@ export async function library(view, stale) {
   const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count">&nbsp;</p></div>
-      <div class="row"><button class="btn desk-only" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
+      <div class="row"><a class="btn" href="/librarian" data-link>${icon('book')}Librarian</a><button class="btn desk-only" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search…' : `Search ${platforms.games.toLocaleString()} games…`}" value="${esc(st.q)}" aria-label="Search library"></div>
@@ -110,11 +110,11 @@ export async function library(view, stale) {
     try { r = await api(`/games?${params(0)}`); } finally { loading = false; }
     if (my !== seq || stale()) return;
     total = r.total; loaded = r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
-    $('#lib-count').textContent = !platforms.games ? 'Nothing here yet' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
+    $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
     if (!r.items.length) {
       box.innerHTML = platforms.games
         ? emptyState('search', 'Nothing matches', `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)
-        : emptyState('library', 'Nothing played yet', 'Connect Steam, Xbox, PlayStation or Nintendo and Vestigo picks up your library — and every hour you’ve already played.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`);
+        : emptyState('library', 'Your library is empty', 'Connect an account to import the games and playtime your platform shares.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`);
       return;
     }
     box.innerHTML = st.view === 'grid' ? '<div class="lib-grid"></div>' : '<div class="card pad-0 lib-list"></div>';
@@ -165,7 +165,12 @@ export async function library(view, stale) {
   const checkMore = () => {
     const el = $('#lib-more');
     // a view still being prepared has no layout yet: the observer takes over once it shows
-    if (el && !view.hidden && el.getBoundingClientRect().top < window.innerHeight + 800) more();
+    if (!el || stale() || loaded >= total) return;
+    // A fast scroll can put the end back on screen before the observer ever
+    // sees it leave. Request a fresh observation after appending each page.
+    io.unobserve(el);
+    io.observe(el);
+    if (!view.hidden && el.getBoundingClientRect().top < window.innerHeight + 800) more();
   };
   const sync = () => {
     if (stale()) return; // a search typed just before leaving the page
@@ -352,7 +357,7 @@ export async function library(view, stale) {
   const addPlay = () => addPlaySheet();
   $('#lib-play').addEventListener('click', addPlay);
   $('#fab-add').addEventListener('click', addPlay);
-  const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) more(); }, { rootMargin: '800px' });
+  const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
   io.observe($('#lib-more'));
   shelves();
   await load();

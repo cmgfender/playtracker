@@ -1,8 +1,10 @@
 // Import, export, Yamtrack, backups and the brief.
+import { restoreHandler } from '../../services/restore.js';
 import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
 import { pipeline } from 'node:stream';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { importRows, exportChunks, parseCsv } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -151,7 +153,8 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/backup', async (c) => {
     if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
-    const tmp = path.join(os.tmpdir(), `vestigo-backup-${Date.now()}.db`);
+    // Each download owns its snapshot and .partial, even across simultaneous server instances.
+    const tmp = path.join(os.tmpdir(), `vestigo-backup-${randomUUID()}.db`);
     // a read-only connection of its own: SQLite refuses VACUUM while a statement is running on the
     // app's connection (an export still downloading); either way it copies one consistent snapshot.
     // Made in a worker thread and streamed from disk: the server neither waits nor holds the copy in memory.
@@ -176,6 +179,10 @@ export function register(r, app, ctx) {
     if (!fs.existsSync(file)) throw new HttpError(404, 'No such backup');
     return file;
   };
+  r.post('/api/v1/backups/:name/restore', restoreHandler(app, backupFile, canDownload, ctx.dry), {
+    summary: 'Preview a saved library first, then replace game records with the preview token. Keeps linked accounts and settings.',
+    query: { dry_run:'true for preview' }, body:'{ token?: string }',
+  });
   r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
     returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|icloud, at, bytes }] }',

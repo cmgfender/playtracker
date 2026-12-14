@@ -4,6 +4,7 @@
 // Only files this module names are ever pruned: anything else in the folder is left alone.
 
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
@@ -16,12 +17,13 @@ const KEEP_BEFORE_UPGRADE = 3;
 const KEEP_BEFORE_IMPORT = 3;
 const SCHEDULED = /^vestigo-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
 const BEFORE_UPGRADE = /^vestigo-before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
-const BEFORE_IMPORT = /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
+const BEFORE_RESTORE = /^vestigo-before-restore-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db$/;
+const BEFORE_IMPORT = /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db$/;
 // the iPhone's iCloud sync sets a library aside here when another copy wins (vestigo-ios CloudSync):
 // listed and downloadable like the rest, so "nothing is lost" holds (audit IOS-3). Never pruned here
-const ICLOUD = /^vestigo-(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
+const ICLOUD = /^vestigo-(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{4,19})?\.db$/;
 // the temporary name of a copy being written (see snapshot); one left behind was interrupted
-const PARTIAL = /^vestigo-(?:before-v\d+-|before-import-)?\d{4}-\d{2}-\d{2}-\d{6}\.db\.partial$/;
+const PARTIAL = /^vestigo-(?:before-v\d+-|before-import-|before-restore-)?\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.[a-f0-9-]{36})?\.partial$/;
 const STALE_PARTIAL = HOUR; // no copy is still being written this long after its file last grew
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -71,7 +73,8 @@ try { db.exec(workerData.sql); } finally { db.close(); }
  */
 export async function snapshotAsync({ db, dbFile, dest, track }) {
   if (!dbFile || dbFile === ':memory:') return snapshot({ db, dbFile, dest });
-  const part = `${dest}.partial`;
+  const recovery = BEFORE_IMPORT.test(path.basename(dest)) || BEFORE_RESTORE.test(path.basename(dest));
+  const part = recovery ? `${dest}.${randomUUID()}.partial` : `${dest}.partial`;
   try {
     await fs.promises.rm(part, { force: true }); // none left over
     await new Promise((resolve, reject) => {
@@ -80,7 +83,21 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
       w.once('error', reject);
       w.once('exit', (code) => (code ? reject(new Error(`The backup was stopped (worker exit ${code})`)) : resolve()));
     });
-    await fs.promises.rename(part, dest);
+    if (recovery) {
+      const copy = new DatabaseSync(part, { readOnly:true });
+      try {
+        if (copy.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') throw new Error('Recovery copy failed verification');
+      } finally { copy.close(); }
+      if (fs.existsSync(dest)) throw new Error('A recovery copy already exists. Preview again.');
+    }
+    if (recovery && fs.promises.link) {
+      // Atomic no-replace publication even if two server instances share a folder.
+      await fs.promises.link(part, dest);
+      await fs.promises.rm(part, { force:true });
+    } else {
+      // The embedded single-writer engine has no link operation.
+      await fs.promises.rename(part, dest);
+    }
   } catch (err) {
     await fs.promises.rm(part, { force: true }).catch(() => {}); // never written
     throw err;
@@ -90,21 +107,21 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
   return (await fs.promises.stat(dest)).size;
 }
 
-/** The backups in `dir`, newest first: { name, kind: 'scheduled' | 'before-upgrade' | 'before-import' | 'icloud', at, bytes }. */
+/** The backups in `dir`, newest first: { name, kind: 'scheduled' | 'before-upgrade' | 'before-import' | 'before-restore' | 'icloud', at, bytes }. */
 export function listBackups(dir) {
   if (!dir) return [];
   let names;
   try { names = fs.readdirSync(dir); } catch { return []; }
   const out = [];
   for (const name of names) {
-    const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_IMPORT.test(name) ? 'before-import' : ICLOUD.test(name) ? 'icloud' : null;
+    const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_RESTORE.test(name) ? 'before-restore' : BEFORE_IMPORT.test(name) ? 'before-import' : ICLOUD.test(name) ? 'icloud' : null;
     if (!kind) continue;
     try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size }); } catch { /* removed meanwhile */ }
   }
   return out.sort((a, b) => b.at - a.at || b.name.localeCompare(a.name));
 }
 
-export const isBackupName = (name) => SCHEDULED.test(name) || BEFORE_UPGRADE.test(name) || BEFORE_IMPORT.test(name) || ICLOUD.test(name);
+export const isBackupName = (name) => SCHEDULED.test(name) || BEFORE_UPGRADE.test(name) || BEFORE_RESTORE.test(name) || BEFORE_IMPORT.test(name) || ICLOUD.test(name);
 
 /** Remove the oldest backups of `kind` beyond `keep`. Returns the names removed. */
 function prune(dir, kind, keep) {
@@ -164,6 +181,20 @@ export function backupBeforeUpgrade(dbFile, version, log) {
     log?.warn(`Could not copy the database before upgrading it: ${err.message}`);
     return null;
   }
+}
+
+// When rotation has pruned the original, do not reuse an earlier suffix.
+// Identical file timestamps are ordered by name.
+function recoveryName(dir, stem) {
+  let highest = -1;
+  for (const file of fs.readdirSync(dir)) {
+    if (!file.startsWith(stem)) continue;
+    const suffix = file.slice(stem.length);
+    if (suffix === '.db') highest = Math.max(highest, 0);
+    else if (/^_\d{6}\.db$/.test(suffix)) highest = Math.max(highest, Number(suffix.slice(1,7)));
+  }
+  if (highest >= 999999) throw new Error('No free recovery filename');
+  return stem + (highest < 0 ? '' : '_' + String(highest + 1).padStart(6, '0')) + '.db';
 }
 
 export class Backups {
@@ -230,13 +261,29 @@ export class Backups {
     return p;
   }
 
+  // Keep a separate way back. Never prune or overwrite the selected restore point.
+  async beforeRestore() {
+    if (!this.dir || this.running) throw new Error('No backup location available or another backup is running');
+    this.running = true;
+    try {
+      fs.mkdirSync(this.dir, { recursive:true });
+      const name = recoveryName(this.dir, 'vestigo-before-restore-' + stamp(Date.now()));
+      const dest = path.join(this.dir, name);
+      if (fs.existsSync(dest)) throw new Error('A recovery copy already exists for this second. Try again.');
+      const track = (worker, part) => { this.worker = worker; this.partial = part; };
+      await snapshotAsync({ db:this.db, dbFile:this.dbFile, dest, track });
+      return name;
+    } finally { this.running = false; }
+  }
+
   async copyBeforeImport() {
     if (this.running) throw new Error('A backup is being made right now: try the import again in a minute');
     this.running = true;
     const t0 = Date.now();
-    const name = `vestigo-before-import-${stamp(t0)}.db`;
+    const stem = `vestigo-before-import-${stamp(t0)}`;
     try {
       fs.mkdirSync(this.dir, { recursive: true });
+      const name = recoveryName(this.dir, stem);
       const track = (worker, part) => { this.worker = worker; this.partial = part; };
       const bytes = await snapshotAsync({ db: this.db, dbFile: this.dbFile, dest: path.join(this.dir, name), track });
       prune(this.dir, 'before-import', KEEP_BEFORE_IMPORT);

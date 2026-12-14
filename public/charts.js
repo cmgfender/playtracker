@@ -80,7 +80,9 @@ function draw(c) {
   const W = out.w || w;
   const H = out.h || h;
   el.querySelector(':scope > svg')?.remove();
-  el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${out.defs || ''}${out.svg}</svg>`);
+  // SVG references resolve across the entire page, including hidden charts.
+  const graphic = ((out.defs || '') + out.svg).replace(/(id="|url\(#)([a-zA-Z][\w-]*)(?=[")])/g, (_, prefix, id) => prefix + el.dataset.chart + '-' + id);
+  el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${graphic}</svg>`);
   c.w = w; c.h = el.clientHeight; // a drawing that sets its own height has just changed the box's
   c.opts.onDraw?.(el, first);
   return true;
@@ -451,18 +453,20 @@ export function sparkline(values, { color = 'var(--accent-mark)' } = {}) {
   if (n < 2) return '';
   const max = Math.max(1, ...values);
   if (n <= 14) return `<div class="spark spark-bars" aria-hidden="true">${values.map((v) => `<i style="height:${v > 0 ? Math.max(6, (v / max) * 100) : 0}%"></i>`).join('')}</div>`;
+  const gradient = `spark-${++nextId}`;
   const pts = values.map((v, i) => `${(i / (n - 1)) * 100},${40 - (v / max) * 36}`);
-  return `<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".5"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
-    <path d="M0,40 L${pts.join(' L')} L100,40 Z" fill="url(#sg)"/><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${gradient}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".5"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+    <path d="M0,40 L${pts.join(' L')} L100,40 Z" fill="url(#${gradient})"/><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 export function donut(segments, { label = '', sub = '', title = 'Share' } = {}) {
   const total = segments.reduce((a, s) => a + s.value, 0) || 1;
   const r = 52; const c = 2 * Math.PI * r;
   let off = 0;
-  const arcs = segments.map((s) => {
+  const positive = segments.filter(s => s.value > 0);
+  const arcs = positive.map((s) => {
     const len = (s.value / total) * c;
-    const el = `<circle r="${r}" cx="70" cy="70" fill="none" stroke="${s.color}" stroke-width="16" stroke-dasharray="${Math.max(0, len - 2)} ${c}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"><title>${esc(s.label)}: ${fmtMin(s.value)}</title></circle>`;
+    const el = `<circle r="${r}" cx="70" cy="70" fill="none" stroke="${s.color}" stroke-width="16" stroke-dasharray="${positive.length === 1 ? len : len - Math.min(2, len * 0.1)} ${c}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"><title>${esc(s.label)}: ${fmtMin(s.value)}</title></circle>`;
     off += len;
     return el;
   }).join('');

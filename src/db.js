@@ -508,6 +508,18 @@ export const MIGRATIONS = [
       for (const t of ['play_days', 'play_hours']) db.prepare(`UPDATE ${t} SET platform = ? WHERE entry_id = ?`).run(key, e.id);
     }
   },
+  // 25: correcting the platform of a playthrough also changes its chart buckets.
+  `
+  CREATE TRIGGER IF NOT EXISTS entries_platform_sync AFTER UPDATE OF platform ON entries
+  WHEN OLD.platform IS NOT NEW.platform BEGIN
+    UPDATE play_days SET platform = NEW.platform WHERE entry_id = NEW.id;
+    UPDATE play_hours SET platform = NEW.platform WHERE entry_id = NEW.id;
+  END;
+  UPDATE play_days SET platform = e.platform FROM entries AS e
+    WHERE entry_id = e.id AND play_days.platform != e.platform;
+  UPDATE play_hours SET platform = e.platform FROM entries AS e
+    WHERE entry_id = e.id AND play_hours.platform != e.platform;
+  `,
 ];
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */
@@ -559,6 +571,18 @@ export const SCHEMA_VERSION = MIGRATIONS.length;
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
+  // Check existing libraries before changing the journal or running migrations.
+  if (file !== ':memory:') {
+    try {
+      db.exec('PRAGMA busy_timeout = 5000');
+      if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') {
+        throw new Error('Library integrity check failed. Keep the original file and compare a verified backup before restoring.');
+      }
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   // an 8 MB page cache (SQLite's default is 2 MB: stats over a large library re-read the same pages
   // from the OS on every query), and a WAL that shrinks back to 32 MB once checkpointed instead of

@@ -127,8 +127,13 @@ test('SEC-2: files an older version left world-readable are made private; other 
   const { tightenModes } = await import('../src/server.js');
   const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec2-'));
-  fs.mkdirSync(path.join(dir, 'backups'), { mode: 0o755 });
-  for (const n of ['vestigo.db', 'vestigo.db-wal', 'vestigo.log', 'backups/vestigo-2026-12-11-101700.db', 'notes.txt']) fs.writeFileSync(path.join(dir, n), 'x', { mode: 0o644 });
+  fs.mkdirSync(path.join(dir, 'backups'));
+  // Explicitly recreate legacy modes even under a restrictive process umask.
+  fs.chmodSync(path.join(dir, 'backups'), 0o755);
+  for (const n of ['vestigo.db', 'vestigo.db-wal', 'vestigo.log', 'backups/vestigo-2026-12-11-101700.db', 'notes.txt']) {
+    fs.writeFileSync(path.join(dir, n), 'x');
+    fs.chmodSync(path.join(dir, n), 0o644);
+  }
   tightenModes(dir, 0o600);
   const mode = (n) => fs.statSync(path.join(dir, n)).mode & 0o777;
   for (const n of ['vestigo.db', 'vestigo.db-wal', 'vestigo.log', 'backups/vestigo-2026-12-11-101700.db']) assert.equal(mode(n), 0o600, n);

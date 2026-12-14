@@ -94,7 +94,8 @@ function segSetting(key, title, opts, s, desc = '') {
  */
 function appCard() {
   const a = window.vestigoApp;
-  const where = a.mode === 'device' ? 'On this iPhone, kept in your iCloud' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
+  const where = a.demo ? 'Sample library on this iPhone only'
+    : a.mode === 'device' ? 'On this iPhone. Check iCloud status in App settings.' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
   return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>iPhone app</h2></div>
     <div class="setting"><div><div class="t">Your library</div><div class="d">${where}</div></div><button class="btn sm" data-app-settings>${icon('settings')}App settings</button></div></div>`;
 }
@@ -576,6 +577,7 @@ export async function settings(view, stale) {
     try {
       const p = await send(true);
       out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${summary(p)}
+        ${p.protected_hours?.length ? `<p>Keep these Librarian corrections? Import preserves the adjustment on each copy. Cancel to review them first.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${fmtMin(x.reported)} reported, ${fmtMin(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports join your library: they fill gaps and add history, never replace what you set.</div>
         <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
       $('#imp-cancel').addEventListener('click', () => { out.innerHTML = ''; });

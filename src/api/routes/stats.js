@@ -36,7 +36,7 @@ export function register(r, app, ctx) {
       + 'highlights?: { new_games: { count, items: [{ game_id, title, cover_url, first_day }] }, achievements: { unlocked, points, games, rarest }, most_varied_day: { day, games } | null } }',
   });
   r.get('/api/v1/stats/lifetime', () => lifetime(db), { summary: 'Lifetime totals (including imported history)' });
-  r.get('/api/v1/stats/heatmap', (c) => heatmap(db, { year: c.query.year, gameId: toInt(c.query.game_id), estimates: estimatesParam(c.query, settings) }), { summary: 'Minutes per day for a year', query: { year: '', game_id: '', estimates: 'include|exclude|only' } });
+  r.get('/api/v1/stats/heatmap', (c) => heatmap(db, { year: c.query.year, platform: c.query.platform, gameId: toInt(c.query.game_id), estimates: estimatesParam(c.query, settings) }), { summary: 'Minutes per day for a year', query: { year: '', game_id: '', platform: '', estimates: 'include|exclude|only' } });
   r.get('/api/v1/stats/year/:year', (c) => {
     if (!/^\d{4}$/.test(c.params.year)) throw new HttpError(400, 'year must be YYYY');
     return yearInReview(db, toInt(c.params.year), { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
