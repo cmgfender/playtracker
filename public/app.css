@@ -2703,7 +2703,7 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
 .lr-hero > div p { max-width:none }
 .lr-hero h2, .lr-hero strong { overflow-wrap:anywhere }
 .lr-grid .lr-aside summary {
-  display:flex; align-items:center; gap:10px; list-style:none; font-weight:650; min-height:44px;
+  display:flex; align-items:center; gap:10px; list-style:none; font-weight:600; min-height:44px;
   cursor:pointer; color:var(--accent-ink)
 }
 .lr-aside summary::-webkit-details-marker { display:none }
@@ -2753,7 +2753,7 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
 .memories .mem-choices .btn, .memories .mem-quick .btn { min-height:44px; min-width:44px; white-space:normal; overflow-wrap:anywhere }
 .mem-when button { font-weight:600; color:var(--accent-ink) }
 .mem-when [aria-pressed=true]::before { content:"✓"; margin-right:6px }
-.mem-edit { align-items:start }
+.mem-edit { align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)) }
 .mem-edit .input { max-width:100% }
 .mem-when { display:grid }
 .mem-when button { justify-self:start }
@@ -2793,3 +2793,25 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
   background:radial-gradient(circle,#222033 0 9%,#d8e3f9 10% 13%,#7c7a9b 14% 17%,transparent 18% 65%,#fff7 66%),
     conic-gradient(from 13deg,#8789b2,#fff,#91d3f2,#b59ce8,#fdfafa,#979bca,#f6ceeb,#91f0df,#fff,#8789b2) }
 .mem-card .mem-disc .ph .ini { align-self:start; margin-top:8%; font-size:min(1.05rem,24cqi) }
+
+.mem-review .mem-line { grid-template-columns:52px minmax(0,1fr) }
+.mem-impact { margin-top:16px; padding:16px 16px 4px; border-radius:var(--radius); background:var(--panel); border:1px solid var(--line) }
+.mem-impact > p { font-size:.92rem; color:var(--muted); margin:5px 0 0 }
+.mem-impact summary { min-height:44px }
+/* Review values can grow to years of playtime. Group the values on their own line when needed. */
+.fx-row { flex-wrap:wrap }
+.fx-row > .grow { flex:1 1 9rem; min-width:0 }
+.fx-row .fx-val { flex-wrap:wrap; max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.fx-row .fx-name { white-space:normal; overflow-wrap:anywhere }
+.lr-restore-preview { overflow-wrap:anywhere }
+.lr-restore-preview table { border-collapse:collapse; width:100%; table-layout:fixed; font-variant-numeric:tabular-nums; font-size:.92rem }
+.lr-restore-preview :is(th,td) { text-align:right; padding:10px 3px; border-bottom:1px solid var(--line); vertical-align:bottom }
+.lr-restore-preview th:first-child { text-align:left; font-weight:500 }
+.lr-restore-preview :is(th,td):last-child { color:var(--accent-ink) }
+.lr-restore-preview summary { cursor:pointer; padding-block:10px; min-height:44px }
+.lr-restore-preview .lr-example { padding:10px 0; font-size:.9rem; border-top:1px solid var(--line) }
+.lr-restore-notice { border-radius:12px; padding:14px; background:color-mix(in srgb,var(--warn) 12%,var(--panel)); font-size:.92rem }
+.lr-restore-notice b { color:var(--warn-ink) }
+.lr-restore-notice p { margin:7px 0 0 }
+.lr-confirm { display:flex; gap:10px; align-items:center; min-height:48px; cursor:pointer; padding:12px 0 }
+.lr-confirm input { width:22px; height:22px; accent-color:var(--accent); flex:none }

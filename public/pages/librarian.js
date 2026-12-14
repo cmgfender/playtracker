@@ -1,4 +1,5 @@
-import { api, cover, esc, fail, fmtDate, fmtTime, fmtMin, icon, modal, navigate, plat, rerender, toast } from '../app.js';
+import { exactPlaytime } from '../playtext.js';
+import { api, cover, esc, fail, fmtDate, fmtTime, icon, modal, navigate, plat, rerender, toast } from '../app.js';
 import { changeToast, effectHtml, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
@@ -26,7 +27,7 @@ export const reviewArt = `<svg class="lr-art" viewBox="0 0 254 156" aria-hidden=
 
 const source = e => esc(e.account_name || e.meta?.played_on || e.platform_label || plat(e.platform).label);
 const describe = x => x.action.type === 'merge' ? `Merge ${esc(x.other)} into ${esc(x.title)}` :
-  `Stop counting ${source(x.copies.find(e => e.id === x.action.entry))} · ${fmtMin(x.action.expected)} in ${esc(x.title)}`;
+  `Stop counting ${source(x.copies.find(e => e.id === x.action.entry))} · ${exactPlaytime(x.action.expected)} in ${esc(x.title)}`;
 
 // Only the response actually displayed by fixSheet may authorize a save.
 export function correction(build, cta, fields = {}) {
@@ -56,13 +57,13 @@ export function review(items) {
     const choices = first.copies.map(e => {
       const keep = first.copies.find(other => other.id !== e.id);
       return correction(() => [{ ...first.action, entry: e.id, expected: e.playtime_min }], 'Count once', {
-        id: 'skip' + e.id, label: 'Keep ' + label(keep) + ' · ' + fmtMin(keep.playtime_min),
+        id: 'skip' + e.id, label: 'Keep ' + label(keep) + ' · ' + exactPlaytime(keep.playtime_min),
         desc: 'Leave ' + label(e) + ' out of totals. Both copies stay in your library.',
       });
     });
     return fixSheet({ title: 'Is this the same play?', lead: `<b>${esc(first.title)}</b> · ${esc(first.why)}. If these were separate plays, cancel to keep both totals.`, choices, pick: 'skip' + first.action.entry });
   }
-  const lead = items.map(x => `<strong>${describe(x)}</strong><br>${esc(x.why)}${x.copies ? '<br>' + x.copies.map(e => source(e) + ' · ' + fmtMin(e.playtime_min)).join(' / ') : ''}`).join('<br><br>');
+  const lead = items.map(x => `<strong>${describe(x)}</strong><br>${esc(x.why)}${x.copies ? '<br>' + x.copies.map(e => source(e) + ' · ' + exactPlaytime(e.playtime_min)).join(' / ') : ''}`).join('<br><br>');
   fixSheet({ title: items.length > 1 ? 'Review selected fixes' : 'Review correction', lead,
     choices: [correction(() => items.map(x => x.action), items.length > 1 ? 'Apply together' : items[0].action.type === 'merge' ? 'Merge games' : 'Stop counting copy')] });
 }
@@ -77,8 +78,8 @@ function hours(g, e, move) {
   const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected: e.playtime_min, minutes: minutes(el),
     ...(move ? { target: pick.picked(el), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
   fixSheet({ title: move ? 'Move earlier play' : 'Correct total time',
-    lead: `<b>${esc(g.title)} · ${source(e)}</b><br>` + (move ? `Move up to ${fmtMin(value)} to another release. Recorded sessions stay here.` :
-      `Currently ${fmtMin(value)}. Your correction carries forward as new play arrives. To change recorded sessions, edit them individually.`),
+    lead: `<b>${esc(g.title)} · ${source(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
+      `Currently ${exactPlaytime(value)}. Your correction carries forward as new play arrives. To change recorded sessions, edit them individually.`),
     choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
       ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 : minutes(el) !== value),
       waiting: move ? 'Choose a destination and amount.' : 'Enter a new total to compare.' })] });
@@ -113,7 +114,7 @@ async function tools(id, issue) {
     <div class="row wrap">${button('Add missing play', () => addPlaySteps(g))}${button('Completion dates', fix('dates'))}
       ${button('Edit sessions', () => navigate('/sessions?game_id=' + id))}${button('Match metadata', fix('igdb'))}
       ${button('Merge games', merge)}${button('Game details', () => navigate('/game/' + id))}</div>
-    ${g.entries.map(e => `<section><b>${source(e)} · ${fmtMin(e.playtime_min)}${e.excluded ? ' · Excluded' : ''}</b><p class="muted">${esc(e.title)} · ${fmtMin(e.playtime_min - (e.baseline_min || 0))} in sessions · ${fmtMin(e.baseline_min || 0)} in history${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${fmtMin(Math.abs(e.adjustment_min))}` : ''}</p><div class="row wrap">
+    ${g.entries.map(e => `<section><b>${source(e)} · ${exactPlaytime(e.playtime_min)}${e.excluded ? ' · Excluded' : ''}</b><p class="muted">${esc(e.title)} · ${exactPlaytime(e.playtime_min - (e.baseline_min || 0))} in sessions · ${exactPlaytime(e.baseline_min || 0)} in history${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${exactPlaytime(Math.abs(e.adjustment_min))}` : ''}</p><div class="row wrap">
       ${button('Correct hours', () => hours(g, e, false))}
       ${e.baseline_min && !e.excluded ? button('Move play', () => hours(g, e, true)) : ''}
       ${e.history?.minutes ? button('Play dates', fix('hist:' + e.id)) : ''}
@@ -185,7 +186,7 @@ export async function libraryReview(view, stale) {
       <div class="grow"><div class="lr-tag">${fresh(x) ? 'New · ' : ''}${x.group}${x.evidence ? ' · ' + esc(x.evidence) : ''}${x.platform ? ' · ' + esc(x.platform) : ''}</div>
         <h3><button data-game="${x.game}">${esc(x.title)}${x.other ? ' / ' + esc(x.other) : ''}</button></h3>
         <p>${esc(x.why)}</p>
-        ${x.copies ? `<div class="lr-sources">${x.copies.map(e => `<span>${source(e)} <b>${fmtMin(e.playtime_min)}</b></span>`).join('')}</div>` : ''}
+        ${x.copies ? `<div class="lr-sources">${x.copies.map(e => `<span>${source(e)} <b>${exactPlaytime(e.playtime_min)}</b></span>`).join('')}</div>` : ''}
         <div class="lr-actions" role="group" aria-label="${esc([x.title,x.group,x.platform].filter(Boolean).join(', '))}"><button class="btn sm primary" data-review>Review</button>
           ${x.state === 'open' ? '<button class="btn sm ghost" data-decide="later" title="Review in seven days">Later</button><button class="btn sm ghost" data-decide="kept">Keep as is</button>' : '<button class="btn sm ghost" data-decide="open">Reopen</button>'}</div></div>
       ${x.action && x.state === 'open' ? `<input type="checkbox" aria-label="Select ${esc(x.title)}" ${selected.has(x) ? 'checked' : ''}>` : ''}</article>`).join('') +
@@ -277,14 +278,52 @@ export async function libraryReview(view, stale) {
 
 // A saved correction is already reflected in the minutes below. Never add it twice.
 function explainHours(h) {
-  const row = (label, minutes) => `<div class="lr-line"><span>${label}</span><b>${fmtMin(minutes)}</b></div>`;
-  return `<details class="lr-explain"><summary>Explain my hours · ${fmtMin(h.total)}</summary>
+  const row = (label, minutes) => `<div class="lr-line"><span>${label}</span><b>${exactPlaytime(minutes)}</b></div>`;
+  return `<details class="lr-explain"><summary>Explain my hours · ${exactPlaytime(h.total)}</summary>
     ${row('Recorded sessions', h.recorded)}${row('Dated history', h.dated)}${row('Undated history', h.undated)}
     ${h.excluded ? row('Excluded from totals',h.excluded) : ''}
     ${row('In all-time charts',h.charted)}
     <p class="muted small">Charts use play with dates. ${h.include ? 'Dated history is included.' : 'Your settings hide dated history.'} Shorter ranges only include play within their dates.</p>
-    ${h.chart_difference ? `<p role="alert">The chart differs from the dated records by ${fmtMin(Math.abs(h.chart_difference))}. Compare dates before editing.</p>` : ''}
-    ${h.difference ? `<p role="alert">The records differ by ${fmtMin(Math.abs(h.difference))}. Check the source sessions before changing hours.</p>` : ''}</details>`;
+    ${h.chart_difference ? `<p role="alert">The chart differs from the dated records by ${exactPlaytime(Math.abs(h.chart_difference))}. Compare dates before editing.</p>` : ''}
+    ${h.difference ? `<p role="alert">The records differ by ${exactPlaytime(Math.abs(h.difference))}. Check the source sessions before changing hours.</p>` : ''}</details>`;
+}
+
+// Use the server preview, including changes that leave all totals equal.
+function restoreComparison(file, preview) {
+  const {before, after, games} = preview;
+  const label = {
+    sessions:'Playtime records', achievements:'Achievements', dismissed_duplicates:'Review decisions',
+    entries:'Game copies', game_meta:'Game details', game_tags:'Tag groups', snapshots:'Playtime snapshots',
+    suggest_feedback:'Suggestion feedback', minutes:'Playtime', norm_title:'Title', updated_at:'Last updated',
+    created_at:'Date added', cover_url:'Cover', merge_locked:'Merge preference',
+  };
+  const fields = names => [...new Set(names.map(k => label[k] || k.replaceAll('_',' ')))].join(', ');
+  const records = Object.entries(games.recordsChanged || {}).filter(([,n]) => n);
+  const row = (title, key) => {
+    const value = data => key === 'minutes' ? exactPlaytime(data.minutes) : data[key].toLocaleString();
+    return `<tr><th scope="row">${title}</th><td>${value(before)}</td><td><b>${value(after)}</b></td></tr>`;
+  };
+  const game = g => g ? esc(g.title) + ' · ' + exactPlaytime(g.minutes) : 'Not in library';
+  const examples = games.examples.map(x => `<div class="lr-example">
+      <div>Now · ${game(x.before)}</div><div>After · ${game(x.after)}</div>
+      ${x.fields?.length ? '<div class="muted">' + esc(fields(x.fields)) + '</div>' : ''}</div>`);
+  return `<section class="lr-restore-preview">
+    <p>Saved ${esc(fmtDate(file.at))} · ${esc(fmtTime(file.at))}</p>
+    <table aria-label="Library comparison"><thead><tr><th scope="col">Library</th><th scope="col">Now</th><th scope="col">After restore</th></tr></thead>
+      <tbody>${row('Games','games')}${row('Play sessions','sessions')}${row('Playtime','minutes')}</tbody></table>
+    <p><b>${games.added} added · ${games.removed} removed · ${games.modified} changed</b></p>
+    <details><summary class="link">View changes and saved file</summary>
+      ${records.length ? '<h4>Records that change</h4>' : ''}
+      ${records.map(([k,n]) => `<div class="lr-line"><span>${esc(fields([k]))}</span><b>${n}</b></div>`).join('')}
+      ${games.recordsChanged?.sessions ? '<p class="small muted">Playtime records include imported hours and estimates as well as play sessions.</p>' : ''}
+      ${examples.length ? '<h4>Examples</h4>' + examples.join('') : ''}
+      <p class="small muted">${esc(file.name)}</p>
+    </details>
+    <div class="lr-restore-notice"><b>Recent fixes and current activity will be cleared.</b>
+      <p>This replaces your games, copies, details, tags, sessions, snapshots, achievements and review decisions.</p>
+      <p>Accounts, sign-ins and settings stay. Vestigo saves a safety copy first.</p></div>
+    <label class="lr-confirm"><input type="checkbox" id="lr-understand">Replace my current library records</label>
+  </section>`;
 }
 
 async function restorePoints() {
@@ -292,7 +331,7 @@ async function restorePoints() {
   if (!list.dir) return toast('Recovery requires a library saved on disk.');
   if (!list.can_download) return toast('Sign in or open Vestigo on the server to restore a library.');
   const files = list.files;
-  modal({ title:'Restore points', body:`<p>Preview an earlier library or save a copy now. A restore replaces your game records on this device.</p>
+  modal({ title:'Restore points', body:`<p>Preview an earlier library or save a copy now. A restore replaces the records in this library, including on devices that use it.</p>
     <button class="btn" id="lr-save-copy">Save a copy now</button>
     ${files.map((f,i) => `<div class="lr-line"><div class="grow"><b>${esc(fmtDate(f.at))} · ${esc(fmtTime(f.at))}</b>
     <div class="small muted">${esc(f.kind.replaceAll('-', ' '))} · ${(f.bytes/1048576).toFixed(1)} MB</div></div>
@@ -314,15 +353,7 @@ async function restorePoints() {
           const p = await api(path + '?dry_run=true',{method:'POST',body:{}});
           if (!el.isConnected) return;
           close();
-          const game = g => g ? esc(g.title) + ' · ' + fmtMin(g.minutes) : 'Absent';
-          const totals = x => `${x.games} games · ${x.sessions} sessions · ${fmtMin(x.minutes)}`;
-          modal({title:'Restore this library?',body:`<p>${esc(file.name)}</p>
-            <p><b>Current</b><br>${totals(p.before)}</p><p><b>After restore</b><br>${totals(p.after)}</p>
-            <p><b>Games by ID</b> · ${p.games.added} added · ${p.games.removed} removed · ${p.games.modified} changed (including notes, ratings, status and dates)</p>
-            ${p.games.recordsChanged ? `<p>Changed records · ${p.games.recordsChanged.sessions} sessions · ${p.games.recordsChanged.achievements} achievements · ${p.games.recordsChanged.dismissed_duplicates} review decisions · ${p.games.recordsChanged.entries ?? 0} copies · ${p.games.recordsChanged.game_meta ?? 0} metadata records · ${p.games.recordsChanged.game_tags ?? 0} tag groups</p>` : ''}
-            ${p.games.examples.map(x => `<p class="small">Current · ${game(x.before)}<br>Restored · ${game(x.after)}${x.fields?.length ? '<br>Changes · ' + esc(x.fields.join(', ').replaceAll('_',' ')) : ''}</p>`).join('')}
-            <p>Replaces games, copies, metadata, tags, sessions, snapshots, achievements and review decisions. Recent fixes and active presence are cleared. Accounts, sign-ins and settings stay. A safety copy is saved first.</p>
-            <label class="row"><input type="checkbox" id="lr-understand">Replace my current library records</label>`,
+          modal({title:'Restore this library?', body:restoreComparison(file,p),
             foot:'<button class="btn" data-close>Cancel</button><button class="btn danger solid" id="lr-restore" disabled>Restore library</button>',
             onMount(sheet, done) {
               const go = sheet.querySelector('#lr-restore');

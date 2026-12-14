@@ -1,4 +1,5 @@
-import { api, cover, esc, fmtMin, navigate, plural, rerender } from '../app.js';
+import { exactPlaytime } from '../playtext.js';
+import { api, cover, esc, navigate, plural, rerender } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
 import { memoryRows, retroClues } from '../memories.js';
 
@@ -87,11 +88,11 @@ export async function rememberGames(view, stale) {
         <button class="btn sm" data-pick="beaten" aria-pressed="${pick?.status === 'beaten'}">Beat it</button>
         <button class="btn sm ghost" data-skip>${pick ? 'Remove' : 'Skip'}</button>`}</div>
       ${pick && !change ? `<div class="mem-edit">
-        <div class="mem-when"><label>When did you play?<select class="input" data-when>
-          ${option('','Year unknown',!year)}${option(g.year,'Around launch · ' + g.year,year === String(g.year))}
+        <div class="mem-when"><label>Year played<select class="input" data-when>
+          ${option('','Year unknown',!year)}${option(g.year,String(g.year),year === String(g.year))}
           ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
           <button type="button" class="link linkbtn" data-launch aria-pressed="${year === String(g.year)}">Around launch · ${g.year}</button></div>
-        <label>Your hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label></div>` : ''}
+        <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label></div>` : ''}
     </article>`;
   }
   function draw() {
@@ -239,9 +240,19 @@ export async function rememberGames(view, stale) {
       return;
     }
     row.outerHTML = card(game,i);
-    // Keep the tapped action in place. Do not open the native date picker automatically.
+    // Keep focus on the tapped action. Do not open the native date picker automatically.
     q(`[data-i="${i}"] ${b.dataset.pick ? '[data-pick="' + b.dataset.pick + '"]' : 'button'}`)?.focus({preventScroll:true});
     actions();
+    if (b.dataset.pick && !previous) {
+      const card = q(`[data-i="${i}"]`);
+      const top = Math.max(0,document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0) + 10;
+      const bottom = Math.min(innerHeight,q('.mem-tray').getBoundingClientRect().top) - 12;
+      // Scroll only the part that is covered. On short screens, always
+      // leave the selected action visible above the date and hours.
+      const delta = Math.min(card.getBoundingClientRect().bottom - bottom,
+        card.querySelector('.mem-choices').getBoundingClientRect().top - top);
+      if (delta > 0) window.scrollBy(0,Math.ceil(delta));
+    }
   });
   back.onclick = () => {
     if (reviewing) {
@@ -274,11 +285,13 @@ export async function rememberGames(view, stale) {
         const p = await api('/playthroughs/bulk?dry_run=true',{method:'POST',body});
         if (stale()) return;
         const delta = p.effect.total.after - p.effect.total.before;
-        review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map(r =>
-          `<div class="mem-line"><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? fmtMin(r.minutes) : 'No hours added'}</p></div>`
-        ).join('') + `<p><b>${delta ? fmtMin(delta) + ' added to your lifetime total' : 'Your lifetime hours stay the same'}</b></p>
-          <p>Only your own hours count. You can undo all these games together in Recent fixes.</p>
-          <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details>`;
+        const chosen = Array.from(picks.values(), p => p.game);
+        review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map((r,i) =>
+          `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
+            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? exactPlaytime(r.minutes) : 'No hours added'}</p></div></div>`
+        ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your lifetime hours stay the same'}</b>
+          <p>Only your own hours count. You can undo this addition in Recent fixes.</p>
+          <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;
         approved = body;
         reviewing = true;
         browseY = window.scrollY;

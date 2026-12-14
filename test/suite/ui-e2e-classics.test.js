@@ -63,6 +63,11 @@ for (const runtime of ['server', 'ios']) {
     await mario.getByText('Beaten on RetroAchievements').waitFor();
     assert.equal(await sheet.locator('[data-go]').isDisabled(), true);
     await mario.getByText('Beat it',{exact:true}).click();
+    const bounds = await mario.evaluate(card => ({
+      edit:card.querySelector('.mem-edit').getBoundingClientRect().bottom,
+      tray:document.querySelector('.mem-tray').getBoundingClientRect().top,
+    }));
+    assert.ok(bounds.edit <= bounds.tray, JSON.stringify(bounds));
     const launch = mario.locator('[data-launch]');
     await launch.click();
     assert.equal(await mario.locator('select').inputValue(),'1996');

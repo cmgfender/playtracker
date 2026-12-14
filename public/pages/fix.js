@@ -1,5 +1,5 @@
-import { esc, fmtMin, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat } from '../app.js';
-import { readPlayText, playBody, playWords } from '../playtext.js';
+import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat } from '../app.js';
+import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
 
 // =====================================================================
 // One way to fix anything. Every correction (a copy counted twice, two games that are one, a wrong
@@ -10,7 +10,7 @@ import { readPlayText, playBody, playWords } from '../playtext.js';
 // =====================================================================
 
 const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '');
-const hrs = (m) => fmtMin(Math.abs(m), { short: Math.abs(m) >= 600 });
+const hrs = (m) => exactPlaytime(Math.abs(m));
 
 /** One line of "What changes": a game (or the whole library), before and after. */
 function deltaRow(name, before, after, { sub = '' } = {}) {
@@ -243,7 +243,7 @@ export function whichDaysSheet(item, { onDone = rerender } = {}) {
     + (i === last && item.last_played_at ? ' <span class="small muted">· last played</span>' : '');
   const rows = groups.map((g, i) => `<div class="row wd-row" style="gap:10px;align-items:center;margin:6px 0">
       <label class="grow" for="${id}-${i}">${label(g, i)}</label>
-      ${i === last ? `<output class="wd-rest" id="${id}-${i}" aria-live="polite">${fmtMin(sum(g, (d) => d.minutes))}</output><span class="small muted" style="min-width:5.5em">the rest</span>`
+      ${i === last ? `<output class="wd-rest" id="${id}-${i}" aria-live="polite">${exactPlaytime(sum(g, (d) => d.minutes))}</output><span class="small muted" style="min-width:5.5em">the rest</span>`
         : `<input class="input" style="width:6.5em" id="${id}-${i}" data-group="${i}" type="number" min="0" max="${sum(g, (d) => d.max)}" step="15" inputmode="numeric" value="${sum(g, (d) => d.minutes)}" aria-describedby="${id}-unit"><span class="small muted" style="min-width:5.5em">min</span>`}
     </div>`).join('');
   // a row's minutes over its days: evenly, as each day has room (the last day of the gap takes the odd ones)
@@ -281,7 +281,7 @@ export function whichDaysSheet(item, { onDone = rerender } = {}) {
     : 'Vestigo spread it over those days.';
   return fixSheet({
     title: `Which days did you play ${esc(item.title)}?`,
-    lead: `Your ${esc(plat(item.platform).label)} account reported <b>${fmtMin(item.minutes)}</b> at once, for ${days.length} days without a sync. ${spreadText} ${byWeek ? 'Say about how much was each week if you remember.' : 'Say how much was each day if you remember.'}`,
+    lead: `Your ${esc(plat(item.platform).label)} account reported <b>${exactPlaytime(item.minutes)}</b> at once, for ${days.length} days without a sync. ${spreadText} ${byWeek ? 'Say about how much was each week if you remember.' : 'Say how much was each day if you remember.'}`,
     choices: [
       { id: 'days', label: byWeek ? 'I’ll say which weeks' : 'I’ll say which days', desc: `Minutes for each ${byWeek ? 'week' : 'day'}. The last ${byWeek ? 'week' : 'day'} gets what is left.`, cta: byWeek ? 'Save these weeks' : 'Save these days',
         input: `<p class="small muted" id="${id}-unit" style="margin:0 0 4px">Minutes played each ${byWeek ? 'week' : 'day'}</p>${rows}`,
@@ -292,7 +292,7 @@ export function whichDaysSheet(item, { onDone = rerender } = {}) {
           box.addEventListener('input', () => {
             const { rest } = read(el);
             const o = box.querySelector('.wd-rest');
-            o.textContent = rest < 0 ? `${fmtMin(-rest)} too many` : fmtMin(rest);
+            o.textContent = rest < 0 ? `${exactPlaytime(-rest)} too many` : exactPlaytime(rest);
             o.classList.toggle('bad', rest < 0);
             clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
           });
@@ -335,21 +335,22 @@ export function playthroughFields(id, { release = null, hint = null } = {}) {
   const sug = (field, value, text, why = '') => `<button type="button" class="chip play-sug" data-sug="${field}" data-v="${esc(value)}"${why ? ` title="${esc(why)}"` : ''}>${esc(text)}${why ? ` <span class="dim">${esc(why)}</span>` : ''}</button>`;
   const row = (items) => (items.length ? `<div class="chips play-sugs">${items.join('')}</div>` : '');
   const onSug = hint?.on ? row([sug('on', hint.on, hint.on, hint.assumed ? 'its achievements' : 'your copy')]) : '';
-  const hSug = row((hint?.hours || []).map(([m, why]) => sug('hours', String(Math.round((m / 60) * 2) / 2), fmtMin(m, { short: m >= 600 }), why)));
+  // Hundredths of an hour round-trip to the same whole minute at submission.
+  const hSug = row((hint?.hours || []).map(([m, why]) => sug('hours', String(Math.round(m * 100 / 60) / 100), exactPlaytime(m), why)));
   const whenSug = hint?.from ? row([sug('months', `${hint.from}|${hint.to}`, hint.from === hint.to ? monthWords(hint.from) : `${monthWords(hint.from)} to ${monthWords(hint.to)}`, hint.assumed || hint.on ? 'its unlocks' : 'your play')]) : '';
   return `<div class="play-form stack" data-pt="${id}">
     <div class="grid grid-2">
       <div class="field"><label for="${id}-on">Played on</label><input class="input" id="${id}-on" name="on" list="${id}-plats" placeholder="PlayStation 2, Game Boy, PC…" autocomplete="off"><datalist id="${id}-plats"></datalist>${onSug}</div>
-      <div class="field"><label for="${id}-h">Hours, roughly <span class="dim">(optional)</span></label><input class="input" id="${id}-h" name="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" placeholder="None: played, no hours">${hSug}</div>
+      <div class="field"><label for="${id}-h">Hours, roughly <span class="dim">(optional)</span></label><input class="input" id="${id}-h" name="hours" type="number" min="0" max="99999" step="0.01" inputmode="decimal" placeholder="None: played, no hours">${hSug}</div>
     </div>
     <div class="field"><label for="${id}-when">When</label><select class="input" id="${id}-when" name="when">
-      <option value="months">From a month to a month</option><option value="year">During one year</option>${release ? `<option value="release">At release (${new Date(release).getFullYear()}, the first 3 months)</option>` : ''}<option value="none">I don’t remember</option></select></div>
+      <option value="months">From a month to a month</option><option value="year">During one year</option>${release ? `<option value="release">At release (${new Date(release).getUTCFullYear()}, the first 3 months)</option>` : ''}<option value="none">I don’t remember</option></select></div>
     <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" max="${yr}-12"></div>
       <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" max="${yr}-12"></div></div>
     ${whenSug ? `<div data-when="months" class="play-when-sug">${whenSug}</div>` : ''}
     <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
     <label class="row small" style="gap:8px"><input type="checkbox" name="separate"> Another play, not in any account’s hours (a second copy, another console)</label>
-    ${hint?.assumed ? `<label class="row small" style="gap:8px"><input type="checkbox" name="keep_assumed"> Keep the ${fmtMin(hint.assumed, { short: hint.assumed >= 600 })} assumed from its achievements too: this was other play</label>` : ''}
+    ${hint?.assumed ? `<label class="row small" style="gap:8px"><input type="checkbox" name="keep_assumed"> Keep the ${exactPlaytime(hint.assumed)} assumed from its achievements too: this was other play</label>` : ''}
   </div>`;
 }
 export function mountPlaythroughFields(el, id, refresh) {
@@ -745,7 +746,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
           items = rec.items.filter((x) => !exclude.includes(x.id));
           note = `<p class="small muted" style="margin:4px 0">No other game is called “${esc(input.value.trim())}”. Played lately:</p>`;
         }
-        list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${(x.platforms || []).map(platDot).join('')} ${fmtMin(x.minutes)}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
+        list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${(x.platforms || []).map(platDot).join('')} ${exactPlaytime(x.minutes)}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
       };
       input.addEventListener('input', () => {
         s++;

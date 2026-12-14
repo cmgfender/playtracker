@@ -74,6 +74,12 @@ for (const runtime of ['server','ios']) {
     await page.locator('#lr-save-copy').click();
     await page.locator('.lr-line').filter({hasText:'scheduled'}).locator('[data-preview]').first().click();
     assert.ok(await page.locator('#lr-restore').isDisabled());
+    const preview = page.locator('.lr-restore-preview');
+    const hours = preview.getByRole('table',{name:'Library comparison'}).locator('tbody tr:last-child td');
+    assert.deepEqual(await hours.allTextContents(),['249h 30m','249h 30m']);
+    assert.match(await preview.locator('.lr-restore-notice').innerText(), /Recent fixes and current activity will be cleared/);
+    await preview.locator('summary').click();
+    assert.ok(await preview.locator('details p').isVisible());
     await page.locator('#lr-understand').check();
     await page.locator('#lr-restore').click();
     await page.getByText(/Library restored/).first().waitFor();
