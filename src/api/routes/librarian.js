@@ -1,8 +1,8 @@
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
-import { missingClassics } from '../../services/classics.js';
+import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
-import { findDuplicates } from '../../services/duplicates.js';
+import { canSuggestMerge, findDuplicates } from '../../services/duplicates.js';
 import { stillPlaying } from '../../services/status.js';
 import { mergeGames, splitEntry } from '../../services/library.js';
 import { reinferEntry } from '../../services/inference.js';
@@ -77,11 +77,11 @@ function review(db, include) {
   for (const x of dup.different_games) add(x.game.id, 'Editions', x.key, x.reason, { split: x.copies });
   const pairs = new Set();
   function pair(a, b, why, key) {
-    if (!a || !b || a.merge_locked || b.merge_locked || (a.igdb_id && b.igdb_id && a.igdb_id !== b.igdb_id)) return;
+    if (!canSuggestMerge(db,a,b)) return;
     const k = [a.id,b.id].sort((x,y) => x-y).join(':');
     if (pairs.has(k)) return;
     pairs.add(k);
-    add(a.id, 'Matches', key, why, { other: b.title, action: { type: 'merge', game: a.id, source: b.id } });
+    add(a.id, 'Matches', key, why, { other: b.title, action: { type: 'merge', game: a.id, source: b.id, suggested:true } });
   }
   const matches = new Map();
   for (const g of games) {
@@ -119,7 +119,7 @@ function review(db, include) {
     const missing = [!g.cover_url && 'cover', !g.igdb_id && 'database match', !g.release_date && 'release date'].filter(Boolean);
     if (missing.length) add(g.id, 'Details', 'details:' + g.id, 'Missing ' + missing.join(', ') + '.', { missing });
   }
-  return { repairs:transferRepairs(db).length, ledger:hours(db,include), checked: games.length, issues, scanned_at: Date.now() };
+  return { repairs:transferRepairs(db).length, ledger:hours(db,include), duplicate_count:dup.counts.suggestions + dup.counts.double_counted + (dup.counts.different_games || 0), checked: games.length, issues, scanned_at: Date.now() };
 }
 
 export function register(r, app, ctx) {
@@ -138,8 +138,20 @@ export function register(r, app, ctx) {
   };
   r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
 
-  r.get('/api/v1/librarian/classics', () => ({ items: missingClassics(db) }),
-    { summary: 'Nintendo 64 and GameCube suggestions absent from the library, with North American release years' });
+  r.get('/api/v1/librarian/overview', () => {
+    const { checked, issues, repairs, ledger, duplicate_count } = scan();
+    const open = issues.filter(x => x.state === 'open');
+    const details = open.filter(x => x.group === 'Details').length;
+    return { checked, repairs, total:ledger.total, dates:ledger.undated, systems:systems.length,
+      duplicates:duplicate_count, pending:open.length - details, details,
+      latest:db.prepare('SELECT at FROM changes ORDER BY id DESC LIMIT 1').get()?.at ?? null };
+  }, { summary: 'Library check totals, available systems and most recent change' });
+
+  r.get('/api/v1/librarian/classics', () => ({ items: missingClassics(db), systems, igdb: !!app.igdb?.configured() }),
+    { summary: 'Built-in suggestions absent from the library, with North American release years' });
+  r.get('/api/v1/librarian/discover', c => discoverClassics(db, app.igdb, c.query),
+    { summary: 'Browse releases on one system through IGDB, excluding games already in your library',
+      query: { platform:'system key', year:'release year', q:'title', page:'page starting at zero' } });
 
   r.get('/api/v1/librarian/hours/:id', c => {
     const id = Number(c.params.id);
@@ -176,9 +188,14 @@ export function register(r, app, ctx) {
       [...games].map(id => [
       db.prepare('SELECT * FROM games WHERE id=?').get(id),
       db.prepare('SELECT igdb_id,release_date FROM game_meta WHERE game_id=?').get(id),
-      db.prepare('SELECT id,account_id,platform,ext_id,first_seen_at,first_played_at,playtime_min,baseline_min,excluded,hist FROM entries WHERE game_id=? ORDER BY id').all(id),
+      db.prepare('SELECT id,account_id,platform,ext_id,first_seen_at,first_played_at,playtime_min,baseline_min,excluded,hist,meta FROM entries WHERE game_id=? ORDER BY id').all(id),
       db.prepare('SELECT s.id,s.entry_id,s.kind,s.minutes,s.started_at,s.ended_at,s.window_start,s.window_end FROM sessions s JOIN entries e ON e.id=s.entry_id WHERE e.game_id=? ORDER BY s.id').all(id),
     ])])).digest('hex');
+    // A match might have been corrected or locked since the list was loaded.
+    const match = db.prepare('SELECT g.id,g.title,g.merge_locked,m.igdb_id,m.release_date FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?');
+    for (const a of actions) {
+      if (a.type === 'merge' && a.suggested && !canSuggestMerge(db,match.get(a.game),match.get(a.source))) conflict();
+    }
     const version = describe();
     if (c.body.version != null && c.body.version !== version) conflict();
     const major = actions.length > 1 || ['merge','split','transfer'].includes(actions[0].type);
@@ -187,7 +204,8 @@ export function register(r, app, ctx) {
     }
     const title = ctx.gameTitle(actions[0].game);
     const label = actions.length > 1 ? 'Applied ' + actions.length + ' Librarian corrections' :
-      ({ merge:'Merged copies of ', split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
+      actions[0].type === 'merge' ? 'Merged ' + ctx.gameTitle(actions[0].source) + ' into ' + title :
+      ({ split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
     const out = fix(c, { kind: 'librarian', label, scope: { games: [...games], deep: actions.some(a => a.type === 'merge') }, extraGames: x => x.created }, () => {
       // The snapshot may have yielded. Check again under the write lock.
       if (!dry(c) && version !== describe()) conflict();

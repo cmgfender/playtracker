@@ -262,6 +262,34 @@ export class Igdb {
     return out;
   }
 
+
+  // Browse one platform at a time. Search results are already ranked by IGDB.
+  // The platform-specific year is checked again after expansion since a game can
+  // have other release dates on other systems. Never send library contents.
+  async browseReleases({ ids, query, year, page, size }) {
+    const where = [`platforms = (${ids.join(',')})`, 'game_type = (0,4,8,9,10,11)', 'version_parent = null'];
+    if (year) where.push(`release_dates.y = ${year}`);
+    if (!query) where.push('total_rating_count != null');
+    const body = [
+      'fields name,slug,url,first_release_date,total_rating,total_rating_count,genres.name,cover.image_id,alternative_names.name,release_dates.platform,release_dates.y,release_dates.date,release_dates.release_region.region,artworks.image_id,screenshots.image_id,platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,themes.name,game_modes.name,player_perspectives.name,franchises.name,game_engines.name;',
+      query ? `search ${quote(query)};` : 'sort total_rating_count desc;',
+      `where ${where.join(' & ')}; limit ${size}; offset ${page * size};`
+    ].join(' ');
+    const games = await this.query('games', body);
+    if (!Array.isArray(games)) throw new Error('IGDB did not return a list of games.');
+    const byId = new Map(games.filter(g => Number.isSafeInteger(g?.id) && g.id > 0).map(g => [g.id, g]));
+    if (byId.size) {
+      try {
+        const times = await this.query('game_time_to_beats', `fields game_id,hastily,normally,completely; where game_id = (${[...byId.keys()].join(',')}); limit 500;`);
+        for (const t of times || []) {
+          const g = byId.get(t.game_id?.id ?? t.game_id);
+          if (g) g.ttb = t;
+        }
+      } catch { /* Timing data is optional. Keep the releases even when this request fails. */ }
+    }
+    return games;
+  }
+
   /** Details for IGDB ids: Map(id -> record), each with ttb (seconds) when IGDB has it. */
   async details(ids) {
     const out = new Map();

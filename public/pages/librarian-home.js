@@ -1,0 +1,73 @@
+import { applyBadges, api, icon, fmtMin, fmtDate, state, plural } from '../app.js';
+import { reviewArt } from './librarian.js';
+
+export const sections = [
+  ['review','Library review','book','scan correct hours editions details restore points'],
+  ['duplicates','Duplicates','dupes','match twice double merge copies'],
+  ['dates','Date old games','history','improve history dates old games before sessions'],
+  ['remember','Remember old games','library','played before consoles retroachievements igdb nintendo playstation xbox'],
+  ['fixes','Recent fixes','undo','undo redo recent changes journal'],
+];
+
+// The same routes power the landing page, command palette and section switcher.
+export function sectionNav(view, current) {
+  const links = sections.map(([slug,title,ic]) => `<a data-link href="/librarian/${slug}"${slug === current ? ' aria-current="page"' : ''}>${icon(ic)}${title}</a>`).join('');
+  view.insertAdjacentHTML('afterbegin', `<nav class="lr-nav" aria-label="Librarian sections">
+    <a data-link href="/librarian">${icon('book')}Librarian</a>
+    <details><summary>Sections ${icon('chevR')}</summary><div>${links}</div></details></nav>`);
+  const menu = view.querySelector('.lr-nav details');
+  menu.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus(); }
+  });
+  menu.addEventListener('focusout', e => { if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false; });
+  view.addEventListener('pointerdown', e => { if (!menu.contains(e.target)) menu.open = false; });
+}
+
+// Small, original illustrations. Keep text and numerical cues outside the artwork.
+const art = {
+  duplicates: `<g transform="rotate(-13 46 47)"><rect x="16" y="12" width="51" height="70" rx="8" fill="#31799d"/><rect x="20" y="12" width="47" height="66" rx="7" fill="#78e4e1"/><path d="M29 25h22M29 33h14" stroke="#215d79"/></g>
+    <g transform="rotate(12 69 49)"><rect x="48" y="15" width="52" height="70" rx="8" fill="#3468b1"/><rect x="52" y="15" width="48" height="66" rx="7" fill="#a6f6ef"/><path d="M61 23v51" stroke="#62c4cf" stroke-width="2"/><path d="M68 48h21m-7-7 7 7-7 7" stroke="#246b83" fill="none"/></g>`,
+  dates: `<g transform="rotate(7 57 50)"><rect x="18" y="21" width="79" height="64" rx="11" fill="#b86b42"/><rect x="18" y="16" width="79" height="64" rx="11" fill="#ffe1b2"/><path d="M18 36V25Q18 16 29 16H86Q97 16 97 27V36" fill="#fc9071"/><path d="M37 10v13M78 10v13" stroke="#ffecce" stroke-width="6"/><path d="M33 48h5m12 0h5m12 0h5M33 62h5m12 0h5" stroke="#d68454" stroke-width="6"/></g><circle cx="86" cy="68" r="20" fill="#6951ac" stroke="#fbc78f"/><path d="M86 56v13l8 4" stroke="#fff1cc" fill="none"/>`,
+  remember: `<path d="M59 36C48 8 92 30 84 7" fill="none" stroke="#a19ae3"/><g transform="rotate(-9 60 55)">
+    <path d="M15 43Q19 26 39 28L83 28Q101 27 105 45L111 70Q114 96 94 87L78 73H42L24 88Q4 92 9 69Z" fill="#5c429e"/>
+    <path d="M15 38Q19 22 39 23L83 23Q101 22 105 40L111 65Q114 91 94 82L78 68H42L24 83Q4 87 9 64Z" fill="#cfc6ff"/>
+    <path d="M25 47h22m-11-11v22" stroke="#443175" stroke-width="8"/><circle cx="81" cy="49" r="6" fill="#327d9c"/><circle cx="96" cy="40" r="6" fill="#e45274"/><path d="M55 55h3m5 0h3" stroke="#7461b2"/></g>`,
+  fixes: `<g transform="rotate(-9 54 49)"><rect x="24" y="14" width="69" height="74" rx="8" fill="#9a5289"/><rect x="24" y="8" width="69" height="74" rx="8" fill="#ffd2e4"/>
+    <path d="M39 25h33M39 39h40M39 53h19" stroke="#c26890" stroke-width="5"/><path d="M66 8v24l7-5 7 5V8" fill="#ee85ae"/></g>
+    <circle cx="88" cy="65" r="24" fill="#7c498f"/><path d="M76 61h15a8 8 0 0 1 0 16h-6M82 54l-7 7 7 7" fill="none" stroke="#ffd6e5"/>`,
+};
+const illustration = slug => slug === 'review' ? reviewArt : `<svg aria-hidden="true" viewBox="0 0 120 96" class="lr-illustration" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${art[slug]}</svg>`;
+const copy = {
+  review:'Check suggestions, correct a game or explain your playtime.',
+  duplicates:'Compare copies and spot hours counted twice.',
+  dates:'Place hours already in your library on the timeline.',
+  remember:'Explore the systems you owned and add games you recognize.',
+  fixes:'See what changed, undo a fix or put it back.',
+};
+
+export async function librarianHome(view, stale) {
+  const summary = await api('/librarian/overview').catch(() => null);
+  if (stale()) return;
+  const info = {};
+  if (summary) {
+    const { checked, pending, details, duplicates, dates, latest, systems, repairs } = summary;
+    info.review = checked ? (pending ? plural(pending, 'suggestion') + ' to review' : details ? plural(details,'optional detail') : 'All caught up') : 'Start with a game';
+    info.duplicates = duplicates ? plural(duplicates,'possible match','possible matches') : 'No matches to check';
+    info.dates = dates ? fmtMin(dates) + ' to place' : 'Add a year or a date';
+    info.remember = systems + ' systems';
+    info.fixes = repairs ? plural(repairs,'transfer to review','transfers to review') : latest ? 'Last change · ' + fmtDate(latest) : 'Your change history';
+    state.badges.dupes = duplicates;
+    applyBadges();
+  }
+  const entry = ([slug,title]) => `<a class="lr-destination lr-${slug}" id="lr-${slug}" href="/librarian/${slug}" data-link aria-labelledby="lb-${slug}" aria-describedby="ld-${slug}">
+    <span class="lr-drawing">${illustration(slug)}</span>
+    <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && summary && !summary.checked ? 'Add your first games, or check your library after import.' : copy[slug]}</p>
+      ${info[slug] ? `<strong>${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
+  const [review,dupes,dates,remember,fixes] = sections;
+  view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
+    ${summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
+    ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
+    <nav class="lr-home" aria-label="Librarian sections">
+      ${!summary?.checked && summary ? [remember,review,dupes,dates,fixes].map(entry).join('') : [review,remember,dates,dupes,fixes].map(entry).join('')}
+    </nav>`;
+}

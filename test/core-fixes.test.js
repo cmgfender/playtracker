@@ -145,6 +145,18 @@ test('nested transactions work without db.isTransaction (Node before 22.16)', ()
   const settings = new Settings(real);
   const extra = {};
   const db = new Proxy(real, { get: (t, k) => (k === 'isTransaction' ? undefined : k in extra ? extra[k] : typeof t[k] === 'function' ? t[k].bind(t) : t[k]), set: (t, k, v) => { extra[k] = v; return true; } });
+  const count = () => db.prepare('SELECT COUNT(*) n FROM games').get().n;
+  const run = () => tx(db, () => {
+    importGameTrack(db,{games:[{uuid:'preview',title:'Preview Only',owned_platform:'PlayStation 2',hours_played:'3'}]},{settings:settings.all()});
+    return count();
+  },{preview:true});
+  assert.equal(run(),1);
+  assert.equal(count(),0);
+  tx(db, () => {
+    assert.equal(run(),1);
+    assert.equal(count(),0);
+  });
+  assert.equal(db._inTx,0);
   assert.doesNotThrow(() => importGameTrack(db, { games: [{ uuid: 'u1', title: 'Zelda', owned_platform: 'Nintendo Switch', hours_played: '10' }] }, { settings: settings.all() }));
 });
 

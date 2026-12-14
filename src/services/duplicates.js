@@ -1,4 +1,6 @@
 import { matchScore, normalizeTitle, similarity } from './titles.js';
+import { BY_KEY, yearless } from './franchises/catalog.js';
+import { releaseOf, splitSystem } from './franchises/parts.js';
 import { RULES, entryOf } from './franchises/match.js';
 
 // What may follow a game's title and still be that game: an edition (one that names itself in up to two
@@ -108,12 +110,39 @@ export function findDuplicates(db, { threshold = 0.8, limit = 300 } = {}) {
 
 const wished = (g) => g.status === 'wishlist' && !g.minutes;
 
+// Shared by Duplicates and Library review. Explicit separation and distinct
+// metadata matches take precedence over similar or identical names.
+export function canSuggestMerge(db, a, b) {
+  if (!a || !b || a.merge_locked || b.merge_locked ||
+      (a.igdb_id && b.igdb_id && a.igdb_id !== b.igdb_id)) return false;
+  // A normalized title alone cannot identify a reboot. Only fetch the
+  // individual copies for a candidate whose name spans multiple releases.
+  const left = splitSystem(a.title), right = splitSystem(b.title);
+  const key = normalizeTitle(yearless(left.name));
+  if (!(BY_KEY.get(key)?.length > 1) || key !== normalizeTitle(yearless(right.name))) return true;
+  const releases = new Set();
+  const copies = db.prepare(`SELECT platform, json_extract(meta,'$.device') device,
+    json_extract(meta,'$.played_on') played_on FROM entries WHERE game_id=?`);
+  for (const [g, {name,system}] of [[a,left],[b,right]]) {
+    const year = g.release_date && new Date(g.release_date).getUTCFullYear();
+    const matched = releaseOf(name, year, system);
+    if (matched) releases.add(matched);
+    let found = !!matched;
+    for (const e of copies.all(g.id)) {
+      const release = releaseOf(name, null, e.device || e.played_on || e.platform);
+      if (release) { releases.add(release); found = true; }
+    }
+    if (!found && !(a.igdb_id && a.igdb_id === b.igdb_id)) return false;
+  }
+  return releases.size <= 1;
+}
+
 function compute(db, threshold, limit) {
   const dismissed = new Set(db.prepare('SELECT key FROM dismissed_duplicates').all().map((r) => r.key));
-  const games = db.prepare(`SELECT g.id, g.title, g.norm_title, g.cover_url, g.status,
+  const games = db.prepare(`SELECT g.id, g.title, g.norm_title, g.cover_url, g.status, g.merge_locked, m.igdb_id, m.release_date,
       COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT e.platform) platforms, COUNT(e.id) entries
-    FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id`).all();
+    FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id GROUP BY g.id`).all();
   for (const g of games) g.base = baseOf(g);
 
   // Sorted-neighbourhood comparison: titles that only differ by a suffix (editions,
@@ -129,7 +158,7 @@ function compute(db, threshold, limit) {
     // compare is scored twice, which is cheaper than a key for every comparison)
     if (matchScore(a.norm_title, b.norm_title) < threshold && a.base !== b.base) return; // (cheap: most pairs end here)
     const score = sameGame(a, b);
-    if (score < threshold) return;
+    if (score < threshold || !canSuggestMerge(db,a,b)) return;
     // a game you only wish for, never played, is not a copy of another game you have: "Fable" (the new
     // one) and Fable: The Lost Chapters, Call of Duty and Call of Duty: Vanguard, a DLC and its game.
     // (the same title is merged as it is added; titles that differ say it is another game)

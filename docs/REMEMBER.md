@@ -1,16 +1,24 @@
 # Remember old games
 
-Librarian still starts with its library checks. **Remember old games** opens an optional shelf of 26 Nintendo 64 and 24 GameCube titles. It runs without an IGDB account and works with the local engine. This is a curated starting set. It does not claim to be the full catalog or a sales ranking.
+Librarian brings together **Library review**, **Remember old games**, **Date old games**, **Duplicates** and **Recent fixes**. The original queue, manual corrections, restore points and undo history remain available. Bookmarks to the original pages still work.
 
-Choose a console, browse by release year, then choose **Played** or **Beat it**. A short cue on each card can help you recognize the game. Dates use the original North American release year. **Around launch** keeps only the year. You can also pick a later year or leave it unknown. For an earlier import release or a game outside this selection, use the existing manual history tools.
+Remember old games has 299 built-in choices across 32 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus PS1, PS2, PS3, handhelds, PC and more. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
 
-Duration ranges are approximate main-story guides. A blank personal duration adds no minutes. Open-ended and multiplayer games often have no useful story length. Skip lasts until this sheet closes. **Review** shows all picks across both consoles before anything changes. Saving uses the existing playthrough journal, with one Undo for the batch.
+For a shared name, Remember checks the existing series catalog and its hardware years. A confirmed release can be listed separately from a later remake or reboot. An uncertain title stays off the shelf when it might already be in your library. Locked games and different matched IGDB identities are excluded from merge suggestions.
+
+With **Settings → Game details** connected, the existing [IGDB client](https://api-docs.igdb.com/) also looks up popular releases, covers and typical main-story time. System and year filters and text searches are sent to IGDB. Library exclusions are computed in Vestigo. Choose Show more to browse another page. A failed lookup offers Retry and leaves built-in picks usable. The selected platform must have a listed release. We prefer North America, then worldwide, then the earliest eligible region. Provider times are optional. The server keeps recent results briefly in memory to validate a selection during preview and save. A restart or expired selection can require another lookup.
+
+Choose a console, browse by release year, then choose **Played** or **Beat it**. A short cue on each card can help you recognize the game. The built-in dates use the North American release year. **Around launch** keeps only the year. You can also pick a later year or leave it unknown. For an earlier import release or a game outside this selection, use the existing manual history tools.
+
+Duration ranges are approximate main-story guides. A blank personal duration adds no minutes. Open-ended and multiplayer games often have no useful story length. Skip lasts until you leave this page. **Review** shows all picks across systems before anything changes. Saving uses the existing playthrough journal, with one Undo for the batch.
 
 ## Optional RetroAchievements clues
 
-Choose a [User Completion Progress](https://api-docs.retroachievements.org/v1/get-user-completion-progress) JSON response, or its Results array, to highlight matching titles for these two consoles. The reader processes one file locally. A match is a prompt to review the title. It does not assign a date, duration or completion to a play. No account connection, automatic sync, API key or remote request is involved.
+Choose a [User Completion Progress](https://api-docs.retroachievements.org/v1/get-user-completion-progress) JSON response, or its Results array, to highlight matching titles on the same system. The reader processes one file locally. A match is a prompt to review the title. It does not assign a date, duration or completion to a play. No account connection, automatic sync, API key or remote request is involved.
 
 ## Data and tests
+
+Further references include [PS1 releases](https://en.wikipedia.org/wiki/List_of_best-selling_PlayStation_video_games), [PS2 releases](https://en.wikipedia.org/wiki/List_of_best-selling_PlayStation_2_video_games) and [PS3 releases](https://en.wikipedia.org/wiki/List_of_best-selling_PlayStation_3_video_games).
 
 Selection was informed by [Nintendo 64 releases](https://en.wikipedia.org/wiki/List_of_Nintendo_64_games), [GameCube releases](https://en.wikipedia.org/wiki/List_of_GameCube_games), [Nintendo 64 best sellers](https://en.wikipedia.org/wiki/List_of_best-selling_Nintendo_64_video_games) and [GameCube best sellers](https://en.wikipedia.org/wiki/List_of_best-selling_GameCube_video_games). The optional rounded ranges use completion references for [GameCube](https://norva.pro/platform/nintendo-gamecube.html), [Super Mario 64](https://norva.pro/game/how-long-to-beat-super-mario-64.html), [Ocarina of Time](https://norva.pro/game/how-long-to-beat-the-legend-of-zelda-ocarina-of-time.html), [Pokémon Snap](https://norva.pro/game/how-long-to-beat-pok-mon-snap.html), [Star Fox 64](https://norva.pro/game/how-long-to-beat-star-fox-64.html) and [Donkey Kong 64](https://norva.pro/game/how-long-to-beat-donkey-kong-64.html).
 
@@ -18,7 +26,7 @@ Selection was informed by [Nintendo 64 releases](https://en.wikipedia.org/wiki/L
 - A stale selection can double-count a play after a sync. The save now checks the shelf again within the transaction and refuses the whole batch on conflict. The unrestricted bulk tool remains available separately.
 - Three local tests passed on December 14, 2026. They covered a launch-year completion without hours, mixed consoles, preview and Undo, duplicates and concurrent changes, invalid years, and local RetroAchievements matching. The browser test exercises both server and embedded modes with synthetic records.
 
-Run `node --test test/classics.test.js test/suite/ui-e2e-classics.test.js`. The browser cases use the project's Playwright setup.
+Run `node --test test/classics.test.js test/librarian-discovery.test.js test/suite/ui-e2e-classics.test.js`. The browser cases use the project's Playwright setup.
 
 ## Regression log
 

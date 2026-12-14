@@ -680,14 +680,16 @@ const notAsync = () => new Error('tx() takes a synchronous function: an async on
  * Run fn in a transaction: committed when it returns, rolled back when it throws. Nested calls get
  * a savepoint of their own, so an inner step that fails (and is caught by its caller) leaves none
  * of its writes behind, while the outer transaction still commits or rolls back everything.
+ * A preview returns the computed result and rolls back even when the function succeeded.
  */
-export function tx(db, fn) {
+export function tx(db, fn, { preview = false } = {}) {
   if (inTx(db)) {
     const sp = `tx_${++savepoints}`;
     db.exec(`SAVEPOINT ${sp}`);
     try {
       const out = fn();
       if (thenable(out)) throw notAsync();
+      if (preview) db.exec(`ROLLBACK TO ${sp}`);
       db.exec(`RELEASE ${sp}`);
       return out;
     } catch (err) {
@@ -701,7 +703,7 @@ export function tx(db, fn) {
   try {
     const out = fn();
     if (thenable(out)) throw notAsync();
-    db.exec('COMMIT');
+    db.exec(preview ? 'ROLLBACK' : 'COMMIT');
     return out;
   } catch (err) {
     db.exec('ROLLBACK');

@@ -5,6 +5,22 @@ import { fixSheet, fixCall, changeToast } from './fix.js';
 // =====================================================================
 // Sessions
 // =====================================================================
+// A rapid scroll can move a footer out and back in before an observer
+// delivers its records. Recheck the current footer once per scroll frame.
+// Detached pages are weak keys, so their loaded session rows can be collected.
+const footers = new WeakMap();
+let queued = false;
+function checkScroll() {
+  if (queued || !document.getElementById('s-more')) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    footers.get(document.getElementById('s-more'))?.();
+  });
+}
+window.addEventListener('scroll', checkScroll, { passive:true });
+window.addEventListener('scrollend', checkScroll, { passive:true });
+
 const PERIODS_S = [['today', 'Today', 'Today'], ['week', 'This week', 'Week'], ['month', 'This month', 'Month'], ['custom', 'Custom', 'Custom'], ['all', 'All', 'All']];
 const SOURCES = [['manual', 'Logged by me'], ['sync', 'From platforms'], ['import', 'Imported']];
 const ymd = (t) => dayKey(t);
@@ -186,8 +202,12 @@ export async function sessions(view, stale) {
     const el = $('#s-more');
     if (!stale() && retry === null && !loading && cursor && all.length < total && el && !view.hidden && el.getBoundingClientRect().top < innerHeight + 600) load(false);
   };
-  const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) checkMore(); }, { rootMargin: '600px' });
-  io.observe($('#s-more'));
+  const footer = $('#s-more');
+  footers.set(footer, checkMore);
+  if (typeof IntersectionObserver === 'function') {
+    const io = new IntersectionObserver(es => { if (es.at(-1)?.isIntersecting) checkMore(); }, { rootMargin: '600px' });
+    io.observe(footer);
+  }
   const syncUrl = () => {
     const p = new URLSearchParams();
     if (f.game_id) p.set('game_id', f.game_id);

@@ -1,5 +1,6 @@
 // Every API route. registerRoutes builds what the route files share (the context below), then has each
 // file in ./routes register its routes, in the order they have always been registered (the first match wins).
+import { tx } from '../db.js';
 import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta } from '../services/igdb.js';
@@ -32,8 +33,7 @@ function context(app) {
   // ?dry_run=true: run an import for real inside a transaction, report, then roll it all back
   const preview = (c, fn) => {
     if (c.query.dry_run !== 'true' && c.query.dry_run !== '1') return fn();
-    db.exec('BEGIN IMMEDIATE');
-    try { return { ...fn(), dry_run: true }; } finally { db.exec('ROLLBACK'); }
+    return { ...tx(db, fn, { preview:true }), dry_run:true };
   };
   // an import that is not a preview saves a copy of the library first: the way back. If that fails,
   // nothing is imported (a full disk is better found now than after the import).

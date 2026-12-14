@@ -109,7 +109,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], ['/librarian', 'Librarian', 'Librarian · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Date old games', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
+    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Librarian','Recent fixes · Vestigo'], ['/librarian/review','Librarian','Library review · Vestigo'], ['/librarian/remember','Librarian','Remember old games · Vestigo'], ['/duplicates', 'Librarian', 'Duplicates · Vestigo'], ['/history', 'Librarian', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
   ];
@@ -227,8 +227,8 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(new URL(p.page.url()).pathname, '/library');
       await spa(p, p.page.locator('.topbar .top-more'), 'More');
       const links = (await p.page.locator('#view .more-feature .ttl, #view .more-row .ttl').allInnerTexts()).map((x) => x.trim());
-      assert.deepEqual(links, ['Duplicates', 'Date old games', 'Recent fixes', 'Accounts', 'Settings', 'System', 'API']);
-      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['tidy up', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
+      assert.deepEqual(links, ['Accounts', 'Settings', 'System', 'API']);
+      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
       await spa(p, p.page.locator('#view .item', { hasText: 'Accounts' }), 'Accounts');
       assert.equal(await p.page.title(), 'Accounts · Vestigo');
       await p.page.goBack();
@@ -1553,17 +1553,17 @@ describe('Vestigo web UI (no password)', UI, () => {
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
       const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 13);
+      assert.equal(side.length, 10);
       assert.equal(await h.page.locator('.side-nav a[href="/librarian"] svg').count(), 1, 'Librarian has its own navigation icon');
-      assert.equal(new Set(side.map((x) => x[0])).size, 13, 'thirteen distinct sidebar icons');
+      assert.equal(new Set(side.map((x) => x[0])).size, 10, 'ten distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
     const p = await visit('/more', { viewport: PHONE });
     try {
       const more = await p.page.locator('#view .mi svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width'), e.getBoundingClientRect().width]));
-      assert.equal(more.length, 7);
-      assert.equal(new Set(more.map((x) => x[0])).size, 7, 'seven distinct icons');
+      assert.equal(more.length, 4);
+      assert.equal(new Set(more.map((x) => x[0])).size, 4, 'four distinct icons');
       assert.ok(more.every((x) => x[1] === '2' && x[2] === 18), 'stroke 2 at 18px (.ic-18)');
       clean(p);
     } finally { await p.close(); }
@@ -1907,7 +1907,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const solid = async () => { const b = page.locator('.hist-sure'); return Math.round(1000 * Number(await b.getAttribute('data-sure')) / Number(await b.getAttribute('data-all'))) / 10; };
       const solid0 = await solid();
       assert.equal(await page.locator('.hist-row').count(), Math.min(30, rev.items.length), 'one row per uncertain game');
-      assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} games`));
+      assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} entries`));
 
       await row('Mario Kart 8 Deluxe').locator('[data-confirm]').click();
       await toast(page, 'Kept Vestigo’s guess');
@@ -2114,7 +2114,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(await dbl.innerText(), /Mario Kart 8 Deluxe/);
       await dbl.locator('[data-exclude]').click();
       await toast(page, 'Stopped counting the imported 10h');
-      await section('Possibly counted twice').locator('text=Nothing is counted twice.').waitFor();
+      await section('Possibly counted twice').locator('text=No likely overlaps found.').waitFor();
       const mk = await game(D.ids.mk8);
       assert.equal(mk.minutes, D.minutes.mk8, 'Mario Kart counted once again');
       assert.equal(mk.entries.filter((e) => e.excluded).length, 1, 'exactly one copy excluded');
@@ -2391,12 +2391,12 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('4.2 grouped navigation: Track (Today, Library, Librarian, Trophies, Activity, You), Tidy up, Setup, Advanced; Year in review in You; the phone settings gear shows a dot named with the counts, and More counts them per row', async () => {
+  test('4.2 grouped navigation: Track (Today, Library, Librarian, Trophies, Activity, You), Setup, Advanced; Year in review in You; the Librarian tab counts duplicates and More counts errors', async () => {
     const extra = await S.ok('/games', { method: 'POST', body: { title: 'Hollow Knight Voidheart Edition', merge: false } });
     const log = S.db.prepare('INSERT INTO logs(time, level, source, message) VALUES (?, ?, ?, ?)').run(Date.now(), 'error', 'sync', 'e2e: Steam said no').lastInsertRowid;
     try {
       const sum = await S.ok('/duplicates?summary=true');
-      const dupes = sum.counts.suggestions + sum.counts.double_counted;
+      const dupes = sum.counts.suggestions + sum.counts.double_counted + (sum.counts.different_games || 0);
       const errors = (await S.ok('/logs?level=error&limit=1')).counts_24h.error;
       assert.ok(dupes > 0 && errors > 0, `the fixture has duplicates (${dupes}) and errors (${errors})`);
       const accounts = (await S.ok('/accounts')).length;
@@ -2408,7 +2408,6 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         }));
         assert.deepEqual(groups, [
           ['group', 'Track', ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You']],
-          ['group', 'Tidy up', ['Duplicates', 'Date old games', 'Recent fixes']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);
@@ -2425,11 +2424,13 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         const tab = p.page.locator('.topbar .top-more');
         await tab.locator('.pip:not(.hide)').waitFor();
         assert.ok(await tab.locator('.pip').evaluate((e) => e.classList.contains('bad')), 'errors make the dot the error colour');
-        assert.equal(await tab.getAttribute('aria-label'), `Settings and more, ${errors} error${errors === 1 ? '' : 's'}, ${dupes} duplicate${dupes === 1 ? '' : 's'}`, 'the tab says what the dot means');
+        assert.equal(await tab.getAttribute('aria-label'), `Settings and more, ${errors} error${errors === 1 ? '' : 's'}`, 'the tab says what the dot means');
         assert.deepEqual((await p.page.locator('.tabbar a').allInnerTexts()).map((x) => x.trim()), ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You'], 'six tabs, none of them a catch-all');
         await spa(p, tab, 'More');
         const row = (t) => p.page.locator('#view .more-row', { hasText: t });
-        await waitUntil(async () => (await row('Duplicates').locator('[data-count="dupes"]').textContent()) === String(dupes), { message: 'More counts duplicates' });
+        const badge = p.page.locator('.tabbar [data-nav="/librarian"]');
+        await badge.locator('.lr-pip:not(.hide)').waitFor();
+        assert.equal(await badge.getAttribute('aria-label'), `Librarian, ${dupes} possible duplicate${dupes === 1 ? '' : 's'}`);
         assert.equal(await row('System').locator('[data-count="errors"]').textContent(), String(errors));
         assert.match(await row('Accounts').innerText(), new RegExp(`${accounts} accounts?`));
         assert.equal(await row('Settings').locator('.badge').count(), 0, 'rows without anything to count show no number');
@@ -2887,7 +2888,7 @@ describe('Home: tracking health', UI, () => {
     const extra = [];
     for (const title of ['Celeste', 'Celeste Deluxe Edition']) extra.push((await S.ok('/games', { method: 'POST', body: { title, merge: false } })).id);
     const dupes = await S.ok('/duplicates?summary=true');
-    const n = dupes.counts.suggestions + dupes.counts.double_counted;
+    const n = dupes.counts.suggestions + dupes.counts.double_counted + (dupes.counts.different_games || 0);
     const { h, page } = await home();
     try {
       assert.ok(n > 0, 'the fixture has duplicates');
@@ -2952,7 +2953,8 @@ describe('Offline: service worker cache and banner', UI, () => {
       assert.equal(await page.locator('#view h1').innerText(), shown, 'Home shows its last data');
       assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Retry$/);
       assert.equal(await page.locator('#offline-bar').getAttribute('role'), 'status');
-      await page.locator('.side a.nav-link', { hasText: 'Duplicates' }).click();
+      await page.locator('.side a.nav-link', { hasText: 'Librarian' }).click();
+      await page.locator('#lr-duplicates').click();
       await waitView(page);
       assert.match(await page.locator('#view').innerText(), /Can’t reach your Vestigo server[\s\S]*not been saved for offline use/, 'a page never cached says so instead of failing (the device is online: the server is what is out of reach)');
       assert.deepEqual(h.rec.pageErrors, []);
@@ -3040,6 +3042,29 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       // and the long page still scrolls to its end
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await page.locator('#s-more', { hasText: 'That’s everything' }).waitFor();
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('Sessions keeps paging when the footer observer misses a rapid scroll', async () => {
+    const h = await openPage(browser, S.origin, {viewport:PHONE});
+    const { page } = h;
+    try {
+      await h.ctx.addInitScript(() => {
+        window.IntersectionObserver = class extends window.IntersectionObserver {
+          observe(el) { if (el.id !== 's-more') super.observe(el); }
+        };
+      });
+      await page.goto(`${S.origin}/sessions`);
+      await page.waitForFunction(viewReady, null, {timeout:8000});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const rows = page.locator('#s-list .item');
+      assert.equal(await rows.count(),150);
+      for (const expected of [300,450,600,750]) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await rows.nth(expected-1).waitFor({state:'attached',timeout:3500});
+        assert.equal(await rows.count(),expected);
+      }
       clean(h);
     } finally { await h.close(); }
   });

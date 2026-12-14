@@ -34,7 +34,19 @@ const prime = {title: 'Metroid Prime', platform: 'gamecube', year: 2004, minutes
 test('Librarian suggests absent classics, supports a launch-year win without made-up hours, and undoes the batch', async t => {
   const db = library(t);
   const before = await list();
-  assert.equal(before.length, 50);
+  assert.ok(before.length >= 290);
+  const {systems,igdb} = await call('/librarian/classics');
+  assert.equal(igdb,false);
+  assert.equal(systems.length,32);
+  for (const {key,label,start} of systems) {
+    assert.ok(label && Number.isInteger(start),key);
+    const shelf = before.filter(g => g.platform === key);
+    assert.ok(shelf.length > 0,key);
+    for (const g of shelf) assert.ok(g.year >= start, g.title + ' on ' + key + ' ' + g.year + ' vs ' + start);
+  }
+  assert.equal(before.filter(g => g.platform === 'n64').length,26);
+  assert.equal(before.filter(g => g.platform === 'gamecube').length,24);
+  for (const key of ['ps1','ps2','ps3']) assert.ok(before.filter(g => g.platform === key).length >= 10);
   assert.equal(before.find(g => g.title === mario.title).year, 1996);
   const body = { remember: true, rows: [mario, prime] };
   const preview = await call(path + '?dry_run=true', body);
@@ -45,7 +57,7 @@ test('Librarian suggests absent classics, supports a launch-year win without mad
   assert.equal(game.status, 'beaten');
   assert.equal(game.beaten_on, '1996');
   assert.equal(db.prepare('SELECT playtime_min FROM entries WHERE platform = ?').get('n64').playtime_min, 0);
-  assert.equal((await list()).length, 48);
+  assert.equal((await list()).length, before.length - 2);
   await call(path, body, 409);
   await call('/changes/' + result.change.id + '/undo', {});
   assert.deepEqual(await list(), before);
@@ -85,4 +97,22 @@ test('RetroAchievements highlights only matching platforms and never supplies pe
   assert.deepEqual(memoryRows(picks), [{...mario, minutes:null}]);
   picks.get(mario.title).hours = '-1';
   assert.throws(() => memoryRows(picks));
+});
+
+test('Remember uses series release identity and preserves editions after save and undo',async t => {
+  const db = library(t);
+  for (const [title,a,b] of [['God of War','ps2','ps4'],['Demon’s Souls','ps3','ps5']]) {
+    const candidates = (await list()).filter(g => g.title === title);
+    const rows = [a,b].map(platform => ({title,platform,year:candidates.find(g => g.platform === platform).year}));
+    const both = await call(path,{remember:true,rows});
+    assert.equal(db.prepare('SELECT COUNT(DISTINCT norm_title) n FROM games').get().n,2);
+    assert.equal((await list()).filter(g => g.title === title).length,0);
+    assert.equal((await call('/duplicates')).counts.suggestions,0);
+    await call('/changes/' + both.change.id + '/undo',{});
+    const first = await call(path,{rows:[rows[0]]});
+    assert.deepEqual((await list()).filter(g => g.title === title).map(g => g.platform),[b]);
+    await call('/changes/' + first.change.id + '/undo',{});
+  }
+  await call('/games',{title:'God of War',merge:false});
+  assert.equal((await list()).filter(g=>g.title==='God of War').length,0);
 });

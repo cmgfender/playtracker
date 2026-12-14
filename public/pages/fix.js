@@ -140,7 +140,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
     body: `${lead ? `<p class="fx-lead">${lead}</p>` : ''}${intro}${cards}
       <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body">${sel ? '<p class="fx-note pulse">Working it out…</p>' : '<p class="fx-note">Pick what is true to see what it changes.</p>'}</div></section>
       ${extra}
-      <p class="fx-undo">${icon('undo', 'ic-inline')}<span>You can undo this right after, or later from <a class="link" href="/fixes" data-link data-close>Recent fixes</a>.</span></p>`,
+      <p class="fx-undo">${icon('undo', 'ic-inline')}<span>You can undo this right after, or later from <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.</span></p>`,
     foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" disabled>${sel ? esc(sel.cta) : 'Choose one'}</button>`,
     onMount(el, close) {
       const go = el.querySelector('#fx-go');

@@ -11,6 +11,8 @@
 // with its entries' minutes and dates and the release it is. Otherwise the game is placed as a whole.
 
 import { dayKey } from '../stats.js';
+import { BY_KEY, yearless } from './catalog.js';
+import { normalizeTitle } from '../titles.js';
 import { entryOf } from './match.js';
 
 const DAY = 86_400_000;
@@ -65,6 +67,28 @@ export function hardwareYears(text) {
   return [Math.min(...out.map((x) => x[0])), out.some((x) => x[1] == null) ? null : Math.max(...out.map((x) => x[1]))];
 }
 
+export function splitSystem(title) {
+  const suffix = /\s*\((N64|Nintendo 64|GCN|GameCube|PS[1-5]|PlayStation(?: [1-5])?|Xbox(?: 360| One)?|[A-Z]{2,3}S)\)$/i.exec(title);
+  return suffix ? { name:title.slice(0,suffix.index), system:suffix[1] } : { name:title, system:null };
+}
+
+// Use the series catalog and its hardware windows for same-name releases.
+// An unresolved title stays excluded. Never guess a release from the latest year.
+export function releaseOf(title, year, hardware) {
+  const versions = BY_KEY.get(normalizeTitle(yearless(title)));
+  if (!versions || versions.length < 2) return null;
+  const typed = /\(((?:19|20)\d{2})\)$/.exec(title);
+  if (typed) year = Number(typed[1]);
+  if (!year) {
+    const span = hardwareYears(hardware);
+    if (!span) return null;
+    const sameEra = versions.filter(({e}) => e.year >= span[0] && (!span[1] || e.year <= span[1]));
+    if (sameEra.length !== 1) return null;
+    year = sameEra[0].e.year;
+  }
+  const hit = entryOf({title,release_year:year})?.e;
+  return hit && Math.abs(hit.year - year) <= 1 ? hit.year : null;
+}
 /** The release year an entry can be: the game's, kept within what the entry's own evidence allows. */
 export function entryYear(en, gameYear) {
   const hw = hardwareYears(en.hardware);
