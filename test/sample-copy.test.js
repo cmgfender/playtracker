@@ -32,3 +32,20 @@ test('sample and personal storage messages never assume iCloud is connected', ()
   assert.doesNotMatch(personal, /kept in your iCloud/);
   assert.match(draw({ mode: 'server', server: 'http://localhost:7720' }), /Your server: http:\/\/localhost:7720/);
 });
+
+test('sample suggestions have no warning marker or truncated account preview', () => {
+  const src = readFileSync(new URL('../public/pages/dashboard.js', import.meta.url), 'utf8');
+  const start = src.indexOf('<summary>', src.indexOf('class="card fixes'));
+  const end = src.indexOf('</summary>', start);
+  assert.ok(start >= 0 && end > start);
+  const render = new Function('sample', 'attention', 'icon', 'return `' + src.slice(start, end) + '`');
+  const rows = [['/accounts', 'info', 'Your accounts are paused'], ['/duplicates', 'dupes', 'Review duplicates']];
+  const summary = render(true, rows, () => '');
+  assert.match(summary, /Try these features/);
+  assert.doesNotMatch(summary, /fx-dot|accounts are paused|quick fix/i);
+  const normal = render(false, rows, () => '');
+  assert.match(normal, /fx-dot/);
+  assert.match(normal, /2 quick fixes/);
+  assert.match(normal, /Your accounts are paused, and 1 more/);
+  assert.match(render(false, rows.slice(0, 1), () => ''), /One quick fix/);
+});
