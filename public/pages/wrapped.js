@@ -54,7 +54,7 @@ export async function wrapped(view, year, stale) {
     const none = !(await api('/games/names').then((r) => r.items.length).catch(() => 1));
     if (stale()) return;
     if (none) {
-      view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, 'Connect Steam, Xbox, PlayStation or Nintendo and your year fills in, with every hour you’ve already played.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`)}</div></div>`;
+      view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, 'Connect an account or import your history. Only play dated to the selected year appears here. Some dates may be estimates.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`)}</div></div>`;
       bindWrapped();
       return;
     }

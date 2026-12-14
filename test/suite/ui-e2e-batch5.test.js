@@ -746,6 +746,10 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
         await h.settle();
         const empty = page.locator('#view .empty');
         assert.equal(await empty.locator('h2').innerText(), title, path);
+        const guidance = await empty.locator('p').innerText();
+        assert.doesNotMatch(guidance, /every hour you/i, path);
+        if (path === '/insights') assert.match(guidance, /playtime your platform shares/);
+        if (path.startsWith('/wrapped/')) assert.match(guidance, /dated to the selected year.*dates may be estimates/i);
         assert.deepEqual((await empty.locator('.btn').allInnerTexts()).map((x) => x.trim()), buttons, `${path} actions`);
         assert.equal(await empty.locator('svg.em-trail').count(), 1, `${path}: the faded trail`);
         assert.equal(await page.locator('#view .kpi').count(), 0, `${path}: no zero KPIs`);
