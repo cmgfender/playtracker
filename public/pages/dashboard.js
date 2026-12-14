@@ -34,6 +34,8 @@ const soon = (t) => (t - Date.now() < D ? fmtTime(t) : `${fmtDate(t)} ${fmtTime(
 function trackingHealth(accounts) {
   if (!accounts.length) return null;
   const on = accounts.filter((a) => a.enabled);
+  // Fictitious accounts are paused by design. Real libraries still need sync warnings.
+  if (!on.length && window.vestigoApp?.demo) return null;
   const failing = on.filter((a) => a.last_status === 'error' && !a.syncing);
   if (failing.length) return { level: 'bad', text: `${failing[0].name} sync failed${failing.length > 1 ? ` (+${failing.length - 1} more)` : ''}`, action: 'Fix' };
   const paused = accounts.length - on.length;
@@ -226,6 +228,7 @@ export async function dashboard(view, stale) {
   const ck = lsGet(FIRSTRUN) === '1' ? await checklistData(d.accounts, true, { dupes, hist }) : null;
   if (stale()) return;
   const health = trackingHealth(d.accounts);
+  const sample = window.vestigoApp?.demo === true;
   // things to look at, each only while there is something to do
   const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
   const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
@@ -307,8 +310,8 @@ export async function dashboard(view, stale) {
         <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Add play</button></div></div>
     <div class="dash">
     ${ck ? `<div class="card checklist-card" id="checklist">${checklist(ck)}</div>` : ''}
-    ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow fx-sub">${attention.length === 1 ? '' : `${attention[0][2].replace(/<[^>]*>/g, '')}, and ${attention.length - 1} more`}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
-      <div class="attn" role="group" aria-label="Quick fixes">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
+    ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary><span class="fx-dot" aria-hidden="true"></span><b>${sample ? 'Try these features' : attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow fx-sub">${sample || attention.length === 1 ? '' : `${attention[0][2].replace(/<[^>]*>/g, '')}, and ${attention.length - 1} more`}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
+      <div class="attn" role="group" aria-label="${sample ? 'Try these features' : 'Quick fixes'}">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
         ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
         : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div></details>` : ''}
     ${blocks.join('\n') || `<div class="card muted">Every section is hidden. <a href="#" id="dash-custom2" class="link">Customize</a> to bring some back.</div>`}

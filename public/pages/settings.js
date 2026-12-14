@@ -94,7 +94,8 @@ function segSetting(key, title, opts, s, desc = '') {
  */
 function appCard() {
   const a = window.vestigoApp;
-  const where = a.mode === 'device' ? 'On this iPhone, kept in your iCloud' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
+  const where = a.demo ? 'Sample library on this iPhone only'
+    : a.mode === 'device' ? 'On this iPhone. Check iCloud status in App settings.' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
   return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>iPhone app</h2></div>
     <div class="setting"><div><div class="t">Your library</div><div class="d">${where}</div></div><button class="btn sm" data-app-settings>${icon('settings')}App settings</button></div></div>`;
 }
