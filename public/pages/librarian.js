@@ -1,6 +1,7 @@
 import { api, cover, esc, fail, fmtDate, fmtTime, fmtMin, icon, modal, navigate, plat, rerender, toast } from '../app.js';
 import { changeToast, effectHtml, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
+import { rememberGames } from './remember.js';
 import { addPlaySteps } from './addplay.js';
 
 const art = `<svg class="lr-art" viewBox="0 0 254 156" aria-hidden="true">
@@ -147,7 +148,8 @@ export async function librarian(view, stale) {
       <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}Preview each fix before saving.</p></div></section>
     <div class="lr-health">
       ${explainHours(ledger)}
-      <div class="lr-actions"><button class="btn sm" id="lr-new">New since review</button>
+      <div class="lr-actions"><button class="btn sm" id="lr-remember">${icon('library')}Remember old games</button>
+      <button class="btn sm" id="lr-new">New since review</button>
       <button class="btn sm" id="lr-mark" title="Remember this scan on this device">Mark scan reviewed</button>
       <button class="btn sm" id="lr-points">${icon('history')}Restore points</button></div>
       <span class="muted small">Checked ${esc(fmtTime(scanned_at))} · Review markers stay on this device.</span></div>
@@ -157,6 +159,7 @@ export async function librarian(view, stale) {
       <div class="list" id="lr-results" aria-live="polite"></div>
       <div class="lr-shortcuts"><a href="/history" data-link>${icon('history')}Date old games</a><a href="/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></aside></div>`;
   const q = s => view.querySelector(s);
+  q('#lr-remember').onclick = e => rememberGames(e.currentTarget);
   function draw() {
     const rows = issues.filter(x => x.state === state);
     const groups = ['All', ...new Set(rows.map(x => x.group))];

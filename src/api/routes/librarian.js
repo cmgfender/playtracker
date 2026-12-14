@@ -1,4 +1,5 @@
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
+import { missingClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
 import { findDuplicates } from '../../services/duplicates.js';
@@ -136,6 +137,9 @@ export function register(r, app, ctx) {
     return cached.result;
   };
   r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
+
+  r.get('/api/v1/librarian/classics', () => ({ items: missingClassics(db) }),
+    { summary: 'Nintendo 64 and GameCube suggestions absent from the library, with North American release years' });
 
   r.get('/api/v1/librarian/hours/:id', c => {
     const id = Number(c.params.id);

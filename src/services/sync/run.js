@@ -33,11 +33,13 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     last_synced_at = ?, meta = ?, missing_since = NULL WHERE id = ?`);
   // Rows only change when something in them does: a sync that finds nothing new must not count as
   // a change, or every cached answer (stats.js memo) is dropped after each one.
-  const touchEntry = db.prepare(`UPDATE entries SET title = ?1, icon_url = COALESCE(?2, icon_url), cover_url = COALESCE(?3, cover_url),
-    last_played_at = COALESCE(?4, last_played_at), first_played_at = COALESCE(first_played_at, ?5), missing_since = NULL
-    WHERE id = ?6 AND (title IS NOT ?1 OR icon_url IS NOT COALESCE(?2, icon_url) OR cover_url IS NOT COALESCE(?3, cover_url)
-      OR last_played_at IS NOT COALESCE(?4, last_played_at) OR (first_played_at IS NULL AND ?5 IS NOT NULL) OR missing_since IS NOT NULL)`);
-  const keepEntry = db.prepare('UPDATE entries SET play_count = COALESCE(?2, play_count), meta = ?3 WHERE id = ?1 AND (play_count IS NOT COALESCE(?2, play_count) OR meta IS NOT ?3)');
+  // Older node:sqlite builds (including Node 23.9) treat ?1 as a named
+  // binding. Use anonymous parameters for both assignments and comparisons.
+  const touchEntry = db.prepare(`UPDATE entries SET title = ?, icon_url = COALESCE(?, icon_url), cover_url = COALESCE(?, cover_url),
+    last_played_at = COALESCE(?, last_played_at), first_played_at = COALESCE(first_played_at, ?), missing_since = NULL
+    WHERE id = ? AND (title IS NOT ? OR icon_url IS NOT COALESCE(?, icon_url) OR cover_url IS NOT COALESCE(?, cover_url)
+      OR last_played_at IS NOT COALESCE(?, last_played_at) OR (first_played_at IS NULL AND ? IS NOT NULL) OR missing_since IS NOT NULL)`);
+  const keepEntry = db.prepare('UPDATE entries SET play_count = COALESCE(?, play_count), meta = ? WHERE id = ? AND (play_count IS NOT COALESCE(?, play_count) OR meta IS NOT ?)');
   // when the total was last read: where the next session's window starts (no cached answer reads it)
   const checkedEntry = db.prepare('UPDATE entries SET last_synced_at = ? WHERE id = ?');
   const insSnap = db.prepare('INSERT INTO snapshots(entry_id, sync_id, taken_at, playtime_min) VALUES (?, ?, ?, ?)');

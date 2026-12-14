@@ -1,0 +1,88 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as engine from '../src/embedded.js';
+import { openDb } from '../src/db.js';
+
+function library(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'vestigo-memories-'));
+  const dbFile = join(dir, 'memory.db');
+  engine.start({dbFile, scheduler: false, platforms: []});
+  const db = openDb(dbFile);
+  t.after(() => { db.close(); engine.stop(); rmSync(dir, {recursive: true, force: true}); });
+  return db;
+}
+
+async function call(path, body, status = 200) {
+  const response = await engine.handle({
+    method: body ? 'POST' : 'GET', url: '/api/v1' + path,
+    headers: { host: 'local', 'content-type': 'application/json' },
+    body: body ? Buffer.from(JSON.stringify(body)).toString('base64') : null
+  });
+  const result = JSON.parse(Buffer.from(response.body).toString() || 'null');
+  assert.equal(response.status, status, JSON.stringify(result).slice(0, 210));
+  return result;
+}
+
+const list = async () => (await call('/librarian/classics')).items;
+const path = '/playthroughs/bulk';
+const mario = {title: 'Super Mario 64', platform: 'n64', year: 1996, status: 'beaten'};
+const prime = {title: 'Metroid Prime', platform: 'gamecube', year: 2004, minutes: 780};
+
+test('Librarian suggests absent classics, supports a launch-year win without made-up hours, and undoes the batch', async t => {
+  const db = library(t);
+  const before = await list();
+  assert.equal(before.length, 50);
+  assert.equal(before.find(g => g.title === mario.title).year, 1996);
+  const body = { remember: true, rows: [mario, prime] };
+  const preview = await call(path + '?dry_run=true', body);
+  assert.equal(preview.effect.total.after - preview.effect.total.before, 780);
+  assert.deepEqual(await list(), before);
+  const result = await call(path, body);
+  const game = db.prepare('SELECT status, beaten_on FROM games WHERE title = ?').get(mario.title);
+  assert.equal(game.status, 'beaten');
+  assert.equal(game.beaten_on, '1996');
+  assert.equal(db.prepare('SELECT playtime_min FROM entries WHERE platform = ?').get('n64').playtime_min, 0);
+  assert.equal((await list()).length, 48);
+  await call(path, body, 409);
+  await call('/changes/' + result.change.id + '/undo', {});
+  assert.deepEqual(await list(), before);
+  assert.equal(db.prepare('SELECT count(*) n FROM games').get().n, 0);
+});
+
+test('a sync, alternate spelling, repeated title or impossible year cannot silently add hours', async t => {
+  const db = library(t);
+  const body = {remember: true, rows: [prime, mario]};
+  await call(path, {remember: true, rows: [prime, prime]}, 409);
+  await call(path, {remember: true, rows: [{...mario, year: 1995}]}, 400);
+  await call(path + '?dry_run=true', body);
+  await call('/games', {title: 'Mario 64 (N64)', merge: false});
+  await call(path, body, 409);
+  assert.equal(db.prepare('SELECT count(*) n FROM games').get().n, 1);
+  assert.ok(!(await list()).some(g => g.title === mario.title));
+  assert.ok((await list()).some(g => g.title === prime.title));
+  const free = {title: 'A game off the list', platform: 'gamecube'};
+  await call(path, {rows: [free]});
+  assert.equal(db.prepare('SELECT count(*) n FROM games').get().n, 2);
+});
+
+test('RetroAchievements highlights only matching platforms and never supplies personal dates or minutes', async () => {
+  const { retroClues, memoryRows } = await import('../public/memories.js');
+  const games = [mario, prime].map(g => ({...g, aliases:[]}));
+  const clues = retroClues({Results:[
+    {Title:'Super Mario 64', ConsoleName:'Nintendo DS', NumAwarded:40},
+    {Title:'Super Mario 64', ConsoleName:'Nintendo 64', NumAwarded:2, MostRecentAwardedDate:'2026-01-01'},
+    {Title:'Metroid Prime', ConsoleName:'GameCube', HighestAwardKind:'beaten-hardcore'},
+    {Title:'~Hack~ Metroid Prime', ConsoleName:'GameCube', NumAwarded:20}
+  ]}, games);
+  assert.equal(clues.size, 2);
+  assert.equal(clues.get('Super Mario 64'), 'RetroAchievements progress');
+  assert.equal(clues.get('Metroid Prime'), 'Beaten on RetroAchievements');
+  assert.throws(() => retroClues({wrong:[]}, games));
+  const picks = new Map([[mario.title, {game:games[0], status:'beaten', year:'1996', hours:''}]]);
+  assert.deepEqual(memoryRows(picks), [{...mario, minutes:null}]);
+  picks.get(mario.title).hours = '-1';
+  assert.throws(() => memoryRows(picks));
+});

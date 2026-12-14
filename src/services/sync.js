@@ -268,12 +268,16 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
     let delta = playtime - entry.playtime_min;
     if (eh && delta >= 0 && eh.platform_low) setHist(entry.id, { platform_low: null });
+    function refreshMetadata() {
+      const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null];
+      touchEntry.run(...fields, entry.id, ...fields);
+    }
     if (delta === 0 || (delta > 0 && delta < minSession)) {
       // Nothing (or too little) changed. Keep the old snapshot time when a small delta is
       // pending so it accumulates into the next real session.
-      touchEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null, entry.id);
+      refreshMetadata();
       if (delta === 0) {
-        keepEntry.run(entry.id, it.playCount ?? null, metaJson);
+        keepEntry.run(it.playCount ?? null, metaJson, entry.id, it.playCount ?? null, metaJson);
         unmemoized(db, checkedEntry.run(now, entry.id));
       }
       continue;
@@ -283,7 +287,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // A lower total than before is almost always a glitch (an empty stat, a bad report) that
       // comes back later; following it would count the time again on recovery. The total stays
       // at its high-water mark and only play above it is new.
-      touchEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null, entry.id);
+      refreshMetadata();
       stats.decreases = (stats.decreases || 0) + 1;
       // ... unless it stays lower, report after report, for a day: the platform corrected itself
       // (a reset stat, a merged save) and play after it would never be counted. Our total stands
@@ -600,7 +604,7 @@ export class SyncService {
         // cover lookups may have written to it while the sync was running); the state counts as a
         // change only when it is one (history dating reads it)
         const merged = JSON.stringify(mergeState(this.account(account.id).state, account.state, state || {}));
-        db.prepare('UPDATE accounts SET state = ?1 WHERE id = ?2 AND state IS NOT ?1').run(merged, account.id);
+        db.prepare('UPDATE accounts SET state = ? WHERE id = ? AND state IS NOT ?').run(merged, account.id, merged);
         unmemoized(db, db.prepare('UPDATE accounts SET last_sync_at = ?, last_status = ?, last_error = ? WHERE id = ?')
           .run(now, warning ? 'warning' : 'ok', warning, account.id));
         return s;
