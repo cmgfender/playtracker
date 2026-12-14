@@ -1,9 +1,8 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, navigate, plural, rerender } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
-import { memoryRows, retroClues } from '../memories.js';
+import { memoryKey as fold, memoryRows, retroClues } from '../memories.js';
 
-const fold = t => t.normalize('NFKD').toLowerCase().replace(/[^\p{Letter}\p{Number}]/gu,'');
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
 const key = g => fold(g.library_title || g.title);
 // Decorative media behind the actual cover. If artwork is unavailable,
