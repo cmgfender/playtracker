@@ -30,12 +30,12 @@ export async function rememberGames(button) {
       <div class="mem-list"></div></section>
       <section class="mem-review" hidden></section>
       <p class="mem-error" role="alert"></p>`,
-    foot: '<button class="btn" data-back>Cancel</button><button class="btn primary" data-go disabled>Review</button>',
+    foot: '<button class="btn" data-mem-back>Cancel</button><button class="btn primary" data-go disabled>Review</button>',
     onMount(el, close) {
       const q = selector => el.querySelector(selector);
-      const go = q('[data-go]'), back = q('[data-back]'), list = q('.mem-list');
+      const go = q('[data-go]'), back = q('[data-mem-back]'), list = q('.mem-list');
       const filter = q('#mem-era'), error = q('.mem-error'), review = q('.mem-review');
-      let approved = null;
+      let approved = null, browseScroll = 0;
 
       function updateActions() {
         go.disabled = busy || !picks.size;
@@ -51,7 +51,7 @@ export async function rememberGames(button) {
         return `<article class="mem-game" data-i="${i}" aria-label="${esc(g.title)}">
           <div class="mem-card"><div><h4>${esc(g.title)}</h4><p>${esc(g.cue)}</p>
             ${g.hours ? `<small>Main story · about ${esc(g.hours)} hours</small>` : ''}
-            ${clues.has(g.title) ? `<strong>${esc(clues.get(g.title))}</strong>` : ''}</div>
+            ${clues.has(g.title) ? `<strong>${esc(clues.get(g.title))}</strong> <small>Released in ${g.year}</small>` : ''}</div>
             <div class="mem-choices">
               <button class="btn sm" data-pick="played" aria-pressed="${pick?.status === null}">Played</button>
               <button class="btn sm" data-pick="beaten" aria-pressed="${pick?.status === 'beaten'}">Beat it</button>
@@ -134,6 +134,7 @@ export async function rememberGames(button) {
         approved = null;
         review.hidden = true;
         q('.mem-browse').hidden = false;
+        el.scrollTop = browseScroll;
         error.textContent = '';
         updateActions();
       };
@@ -155,6 +156,7 @@ export async function rememberGames(button) {
             ).join('') + '<p>Years are approximate. Only your own hours count.</p>' + effectHtml(p.effect,p.kind);
             approved = body;
             reviewing = true;
+            browseScroll = el.scrollTop;
             q('.mem-browse').hidden = true;
             review.hidden = false;
             el.scrollTop = 0;

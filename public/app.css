@@ -2530,7 +2530,7 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
 .mem-game { padding:16px; margin:10px 0; background:var(--panel2); border:1px solid var(--line); border-radius:15px }
 .mem-game:has(.mem-edit) { border-color:var(--accent-mark) }
 .mem-card > div:first-child { min-width:0; flex:1 1 248px }
-.mem-game h4, .mem-line b { margin:0; font-weight:650; font-size:1rem; line-height:1.35; overflow-wrap:anywhere }
+.mem-game h4, .mem-line b { margin:0; font-weight:600; font-size:1rem; line-height:1.35; overflow-wrap:anywhere }
 .mem-game p, .mem-line p { margin:5px 0 }
 .mem-game small, .mem-game strong { display:block; font-size:.84rem; line-height:1.5; color:var(--accent-ink) }
 .mem-game strong { color:var(--good) }

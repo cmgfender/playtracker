@@ -49,6 +49,8 @@ for (const runtime of ['server', 'ios']) {
     assert.match(await sheet.locator('.mem-review').innerText(), /Beaten · 1996 · No hours added/);
     assert.equal(count(), 1);
     await sheet.getByText('Back',{exact:true}).click();
+    assert.equal(await sheet.locator('#mem-era').inputValue(), '2002');
+    assert.equal(await prime.locator('[data-when]').inputValue(), '2004');
     assert.equal(await prime.locator('[data-hours]').inputValue(), '13.5');
     await sheet.getByText('Review 2 games').click();
     await sheet.getByText('Save 2 games').click();

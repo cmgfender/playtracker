@@ -19,3 +19,9 @@ Selection was informed by [Nintendo 64 releases](https://en.wikipedia.org/wiki/L
 - Three local tests passed on December 14, 2026. They covered a launch-year completion without hours, mixed consoles, preview and Undo, duplicates and concurrent changes, invalid years, and local RetroAchievements matching. The browser test exercises both server and embedded modes with synthetic records.
 
 Run `node --test test/classics.test.js test/suite/ui-e2e-classics.test.js`. The browser cases use the project's Playwright setup.
+
+## Regression log
+
+- The first browser run exposed a collision between the dialog's Back and Cancel button and the app's history shortcut. A dialog-specific attribute keeps the user in Librarian. Back also restores the scroll position. Both browser tests now check for the same release filter, play year and hours before saving. RetroAchievements matches show their release year even outside the year groups.
+- The design check caught a 650 weight in the new cards. They now use the existing 600 weight.
+- Repeat sync on Node 23.9 rejected numbered SQLite parameters. Three statements now bind each positional value explicitly and keep their unchanged-row checks. The 36 Librarian and correction cases passed on Node 22 and 23.9.
