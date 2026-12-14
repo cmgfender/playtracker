@@ -366,7 +366,9 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     if (data?.authenticated === false) showSignIn();
     else if (data?.authenticated === true) beginOfflineSession();
   }
-  if (keep && !cached && data?.authenticated !== false) keepOffline(path, data);
+  // A proxy can return a successful response without a usable status.
+  // Do not replace a valid offline answer or create access from such a reply.
+  if (keep && !cached && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
   return data;
 }
 
@@ -429,6 +431,17 @@ async function keepOffline(path, data) {
 async function offlineCopy(path) {
   const library = offlineLibrary;
   if (!library) return null;
+  // A network timeout cannot interrupt a stalled IndexedDB open or read.
+  // Let the user retry even if WebKit never completes the storage request.
+  let timer;
+  try {
+    return await Promise.race([
+      readOfflineCopy(path, library),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), 2000); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+async function readOfflineCopy(path, library) {
   try {
     const db = await openOffline();
     if (!db) return null;

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 // Run the actual client against disposable network, DOM and IndexedDB stand-ins.
 // Recreating a client keeps the persistent stores and discards page state.
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-function client({ send, db = new Map(), storage = new Map(), mode = 'server' }) {
+function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall }) {
   const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   const apiSource = chunk('export async function api(', '/** A tap the iPhone app').replace('export ', '');
   const bootSource = chunk('let themeWatch = false;', '// offline support needs');
@@ -24,8 +24,8 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server' }) 
     queueMicrotask(() => r.onsuccess?.());
     return r;
   };
-  const answers = { get: k => request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
-  const indexedDB = { open: () => request({ transaction: () => ({ objectStore: () => answers }) }) };
+  const answers = { get: k => stall === 'read' ? {} : request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
+  const indexedDB = { open: () => stall === 'open' ? {} : request({ transaction: () => ({ objectStore: () => answers }) }) };
   const body = [
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
@@ -177,4 +177,39 @@ test('a denial in the Settings status check returns to sign-in even when it arri
     assert.equal(c.main.innerHTML, 'login');
     assert.equal(c.state.needLogin, true);
   }
+});
+
+test('offline startup offers a working retry if opening or reading the saved library hangs', { timeout: 8000 }, async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  await client({...stores,send:ok}).boot();
+  await tick();
+  for (const stall of ['open', 'read']) {
+    let down = true;
+    const c = client({...stores,stall,send:p => down ? offline() : ok(p)});
+    await c.boot();
+    assert.match(c.main.innerHTML, /Try again/);
+    assert.deepEqual(c.calls, ['/auth/status']);
+    down = false;
+    c.main.onclick();
+    await tick();
+    assert.equal(c.main.innerHTML, 'library');
+    assert.equal(c.calls.filter(p => p === '/auth/status').length, 2);
+    assert.ok(!c.calls.includes('/auth/login'));
+  }
+});
+
+test('a malformed status never opens the library or erases the last valid offline answer', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  await client({...stores,send:ok}).boot();
+  await tick();
+  for (const body of [{}, {authenticated:'yes'}]) {
+    const malformed = client({...stores,send:()=>({body})});
+    await malformed.boot();
+    await tick();
+    assert.match(malformed.main.innerHTML, /Try again/);
+    assert.deepEqual(malformed.calls, ['/auth/status']);
+  }
+  const again = client({...stores,send:offline});
+  await again.boot();
+  assert.equal(again.main.innerHTML, 'library');
 });
