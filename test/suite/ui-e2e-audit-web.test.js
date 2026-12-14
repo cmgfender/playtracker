@@ -455,12 +455,12 @@ describe('release audit, web: connecting an account', UI, () => {
   });
 });
 
-describe('release audit, web: toasts', UI, () => {
+describe('release audit, web: sign-in feedback', UI, () => {
   let S;
   before(async () => { S = await startApp({ password: 'right-one' }); });
   after(() => S?.close());
 
-  test('WEB-18: four wrong passwords show one "Wrong password" toast, not four stacked', async () => {
+  test('WEB-18: four rejected passwords keep one inline alert linked to the password field', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });
     const { page } = h;
     try {
@@ -469,11 +469,17 @@ describe('release audit, web: toasts', UI, () => {
       await pw.waitFor();
       for (let i = 0; i < 4; i++) {
         await pw.fill(`nope${i}`);
-        await page.keyboard.press('Enter');
-        await page.locator('#toasts .toast', { hasText: 'Wrong password' }).first().waitFor();
-        await page.waitForTimeout(150);
+        const rejected = page.waitForResponse((r) => r.url() === S.origin + '/api/v1/auth/login' && r.request().method() === 'POST');
+        await pw.press('Enter');
+        assert.equal((await rejected).status(), 401);
+        const alert = page.locator('#login-form [role=alert]');
+        await alert.filter({ hasText: 'Wrong password' }).waitFor();
+        assert.equal(await alert.innerText(), 'Wrong password');
+        assert.equal(await alert.getAttribute('id'), 'login-error');
+        assert.equal(await page.locator('#login-password[aria-describedby~="login-error"]').count(), 1);
+        assert.equal(await page.locator('#toasts .toast', { hasText: 'Wrong password' }).count(), 0);
+        assert.equal(await page.locator('#login-form button').isEnabled(), true);
       }
-      assert.equal(await page.locator('#toasts .toast:not(.out)', { hasText: 'Wrong password' }).count(), 1);
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });

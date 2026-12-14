@@ -3175,7 +3175,10 @@ describe('Vestigo web UI with a password', UI, () => {
       assert.equal(await b.page.locator('.shell').count(), 0, 'no app shell before login');
       assert.ok(!(await b.page.content()).includes('Secret Game'), 'no library data leaks to the login screen');
       await login(b.page, 'wrong-password');
-      await toast(b.page, 'Wrong password');
+      const alert = loginForm(b.page).locator('#login-error[role=alert]');
+      await alert.filter({ hasText: 'Wrong password' }).waitFor();
+      assert.equal(await alert.innerText(), 'Wrong password');
+      assert.equal(await b.page.locator('.shell').count(), 0, 'a rejected password keeps the library closed');
       assert.equal(await loginForm(b.page).count(), 1, 'still on the login screen');
       await login(b.page, PW);
       await waitH1(b.page, 'Library');

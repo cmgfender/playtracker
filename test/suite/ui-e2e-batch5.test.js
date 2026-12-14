@@ -734,7 +734,7 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
     const { page } = h;
     try {
       for (const [path, title, buttons] of [
-        ['/library', 'Nothing played yet', ['Connect an account', 'Import CSV / JSON']],
+        ['/library', 'Your library is empty', ['Connect an account', 'Import CSV / JSON']],
         ['/sessions', 'No sessions yet', ['Add play']],
         ['/stats', 'No play to chart yet', ['Connect an account', 'Add play']],
         ['/insights', 'Nothing played yet', ['Connect an account', 'Import CSV / JSON']],
