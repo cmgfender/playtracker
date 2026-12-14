@@ -2,11 +2,11 @@ import { applyBadges, api, icon, fmtMin, fmtDate, state, plural } from '../app.j
 import { reviewArt } from './librarian.js';
 
 export const sections = [
-  ['review','Library review','book','scan correct hours editions details restore points'],
-  ['duplicates','Duplicates','dupes','match twice double merge copies'],
-  ['dates','Date old games','history','improve history dates old games before sessions'],
-  ['remember','Remember old games','library','played before consoles retroachievements igdb nintendo playstation xbox'],
-  ['fixes','Recent fixes','undo','undo redo recent changes journal'],
+  ['review','Library review','book','scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
+  ['duplicates','Duplicates','dupes','match counted twice double hours merge copies duplicate games same game two copies split'],
+  ['dates','Date old games','history','improve history dates old games before tracking sessions missing dates unknown year timeline'],
+  ['remember','Remember old games','library','played before tracking childhood retro consoles retroachievements igdb nintendo playstation xbox old games remember'],
+  ['fixes','Recent fixes','undo','undo redo recent changes journal mistake revert last fix'],
 ];
 
 // The same routes power the landing page, command palette and section switcher.

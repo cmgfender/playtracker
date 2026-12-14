@@ -309,5 +309,6 @@ export async function rememberGames(view, stale) {
     } catch (err) { error.textContent = err.message; }
     finally { busy = false; browse.inert = false; actions(); }
   };
-  switchSystem(platform);
+  const requested = new URLSearchParams(location.search).get('system');
+  switchSystem(systems.some(s => s.key === requested) ? requested : platform);
 }

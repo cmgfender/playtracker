@@ -201,6 +201,8 @@ export async function dashboard(view, stale) {
     view.innerHTML = `<div class="page-h"><div><h1>${greeting}</h1><p>Let’s get your play history in.</p></div></div>
       <div class="card onboard fade-in">
         <div class="onboard-head"><div class="brand brand-stack"><span class="brand-mark">${MARK}</span><h2 class="brand-word">Welcome to Vestigo</h2></div>${tagline()}</div>
+        ${!d.accounts.length ? `<a class="start-memories" href="/librarian/remember" data-link>
+          ${icon('book')}<span><b>Remember old games</b><span>Browse by console and year. No account or hours required.</span></span>${icon('chevR')}</a>` : ''}
         ${howItWorks(platNames)}
         <div id="checklist">${checklist(ck, { first: true })}</div>
         <p class="small muted" style="margin:18px 0 0;text-align:center">Played somewhere Vestigo can’t read, like Epic, GOG or an emulator? Bring it in from a file, or log it yourself.</p>

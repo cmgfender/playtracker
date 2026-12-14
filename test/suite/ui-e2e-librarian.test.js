@@ -49,6 +49,7 @@ for (const runtime of ['server','ios']) {
     await page.locator('.lr-nav a[href="/librarian"]').click();
     await page.locator('#lr-review').click();
     const queue = page.locator('[data-state=open]'), optional = page.locator('[data-state=details]');
+    await queue.waitFor(); // the click starts navigation before the review response arrives
     const priority = await page.locator('.lr-item').count();
     assert.ok(priority > 0);
     assert.ok((await page.locator('.lr-hero h2').innerText()).startsWith(priority + ' '));
