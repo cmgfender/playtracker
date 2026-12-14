@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, fmtHours, ago, hasPlayed, plat, platDot, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, fmtHours, ago, hasPlayed, plat, platDot, platformNames, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
@@ -59,6 +59,7 @@ export async function library(view, stale) {
       </div>
     </div>
     <div id="lib-shelves"></div>
+    <button class="btn sm" id="lib-earlier" hidden>Load earlier games</button>
     <div id="lib-items"></div>
     <div id="lib-more" style="height:40px"></div>
     <button class="fab" id="fab-add" aria-label="Add play">${icon('plus')}</button>`;
@@ -68,12 +69,35 @@ export async function library(view, stale) {
   const PAGE = 120;
   let total = 0; let loaded = 0; let maxMin = 1; let loading = false; let seq = 0;
   const box = $('#lib-items');
-  const render = (items) => {
+  const earlier = $('#lib-earlier');
+  let first = 0;
+  // Remember the actual link in this browser history entry. A single game may
+  // appear in several shelves and the grid. Keep no library data in storage.
+  const place = !window.vestigoApp && history.state?.libraryPlace;
+  if (place) {
+    const { libraryPlace, ...rest } = history.state;
+    history.replaceState(rest, '');
+  }
+  if (!window.vestigoApp) view.addEventListener('click', (e) => {
+    const a = e.target.closest('#lib-items a[data-link], .shelf-tile');
+    if (!a || e.button || e.metaKey || e.shiftKey || e.ctrlKey || e.altKey) return;
+    const shelf = a.closest('[data-shelf]')?.dataset.shelf;
+    const index = shelf ? 0 : first + Array.prototype.indexOf.call(a.parentElement.children, a);
+    history.replaceState({ ...history.state, libraryPlace: {
+      href: a.getAttribute('href'), shelf, offset: Math.floor(index / PAGE) * PAGE,
+    } }, '');
+  });
+  const system = (g) => `<span class="lib-platform"><span aria-hidden="true">${platDot(g.platforms.find((p) => p !== 'manual') || 'manual')}</span><span>${esc(platformNames(g))}</span></span>`;
+  const render = (items, where = 'beforeend') => {
     const host = box.firstElementChild;
-    host.insertAdjacentHTML('beforeend', items.map((g) => st.view === 'grid'
+    host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
-          <div class="t">${esc(g.title)}</div><div class="m">${g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map(platDot).join('')}<span>${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
-      : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ellipsis" style="font-weight:620">${esc(g.title)}</div><div class="small muted row" style="gap:6px">${g.platforms.map(platDot).join('')}${g.last_played_at ? `Played ${ago(g.last_played_at)}` : hasPlayed(g) ? 'Played' : 'Never played'}${g.status !== 'unset' ? ` · ${STATUSES[g.status]?.label}` : ''}</div></div><div class="amt" style="font-weight:700">${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : ''}</div></a>`).join(''));
+          <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
+      : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}
+          <div class="lib-name ellipsis">${esc(g.title)}</div>${system(g)}
+          <span class="lib-status small">${g.status !== 'unset' ? esc(STATUSES[g.status]?.label || g.status) : ''}</span>
+          <span class="lib-last small muted">${g.last_played_at ? `Played ${ago(g.last_played_at)}` : hasPlayed(g) ? 'Played' : 'Never played'}</span>
+          <div class="amt">${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : ''}</div></a>`).join(''));
   };
   /** The filters as query parameters (the same names in the page URL and in GET /games). */
   const filterParams = () => {
@@ -111,12 +135,34 @@ export async function library(view, stale) {
     } finally { if (my === seq) loading = false; }
     checkMore();
   };
-  const load = async () => {
+  // On return read just the page that was open, even in a 50,000-game library.
+  // Earlier pages remain reachable without replaying every intervening request.
+  earlier.addEventListener('click', async () => {
+    if (!first || earlier.disabled) return;
+    const my = seq;
+    earlier.disabled = true;
+    const anchor = box.firstElementChild.firstElementChild;
+    try {
+      const r = await api(`/games?${params(first - PAGE)}`);
+      if (my !== seq || stale()) return;
+      first -= PAGE;
+      earlier.hidden = !first;
+      render(r.items, 'afterbegin');
+      const prev = anchor.previousElementSibling;
+      if (prev) { prev.focus({ preventScroll: true }); prev.scrollIntoView({ block: 'center' }); }
+    } catch (e) { if (my === seq && !stale()) fail(e); }
+    finally { if (my === seq) earlier.disabled = false; }
+  });
+  const load = async (offset = 0) => {
+    earlier.hidden = true;
+    earlier.disabled = false;
     const my = ++seq;
     loading = true;
     let r, hasVisible = false;
     try {
-      r = await api(`/games?${params(0)}`);
+      r = await api(`/games?${params(offset)}`);
+      if (my !== seq || stale()) return;
+      if (offset && !r.items.length) return load();
       if (my !== seq || stale()) return;
       if (!r.total && platforms.games && !st.q && !activeCount() && playedFilter()) {
         hasVisible = (await api('/games?limit=1')).total > 0;
@@ -129,7 +175,8 @@ export async function library(view, stale) {
       return;
     } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
-    total = r.total; loaded = r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
+    first = offset; earlier.hidden = !first;
+    total = r.total; loaded = first + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
     $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
     if (!r.items.length && platforms.games && !st.q && !activeCount()) {
       box.innerHTML = hasVisible
@@ -175,11 +222,18 @@ export async function library(view, stale) {
       const items = rows[i]?.items || [];
       if (items.length < (small ? 1 : min)) return '';
       return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
-        <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span><span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
+        <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span>${system(g)}<span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
     }).join('');
-    host.innerHTML = html ? `${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';
+    host.innerHTML = html ? `<button class="btn ghost sm" id="lib-jump">Skip to ${playedFilter() ? 'played' : 'all'} games ${icon('down', 'ic-14')}</button>${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';
+    rowArrows(host);
   };
   $('#lib-shelves').addEventListener('click', (e) => {
+    if (e.target.closest('#lib-jump')) {
+      const item = earlier.hidden ? box.querySelector('a,button') : earlier;
+      item?.focus({ preventScroll: true });
+      item?.scrollIntoView({ block: 'center' });
+      return;
+    }
     const b = e.target.closest('[data-shelf-all]');
     if (!b) return;
     SHELVES.find(([k]) => k === b.dataset.shelfAll)[4]();
@@ -397,6 +451,20 @@ export async function library(view, stale) {
   $('#fab-add').addEventListener('click', addPlay);
   const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
   io.observe($('#lib-more'));
-  shelves();
-  await load();
+  const rows = shelves();
+  const offset = Number.isSafeInteger(place?.offset) && place.offset > 0 && place.offset % PAGE === 0 ? place.offset : 0;
+  await load(offset);
+  if (place) {
+    const my = seq;
+    // Late shelves change the position of everything below them. Never take
+    // focus back if the person started a new search while they were arriving.
+    rows.then(() => requestAnimationFrame(() => {
+      if (stale() || seq !== my || my !== 1 || (view.contains(document.activeElement) && document.activeElement !== view && document.activeElement !== view.querySelector('h1'))) return;
+      const target = [...view.querySelectorAll('.shelf-tile, #lib-items a[data-link]')].find((a) =>
+        a.getAttribute('href') === place.href && a.closest('[data-shelf]')?.dataset.shelf === place.shelf);
+      const item = target || box.querySelector('a,button');
+      item?.focus({ preventScroll: true });
+      item?.scrollIntoView({ block: 'center', inline: 'center' });
+    }));
+  }
 }

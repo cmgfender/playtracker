@@ -363,3 +363,61 @@ test('A failed search and interrupted second page recover without stale games or
   assert.equal(fail.size,0);
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+test('Two releases with matching names stay distinct on small screens and in Find', UI, async t => {
+  const {app,page,search,rec} = await start(t,'server',375);
+  for (const played_on of ['PS2','PlayStation 4']) {
+    await app.ok('/games',{method:'POST',body:{title:'God of War',played_on,history:{minutes:120},merge:false}});
+  }
+  await page.goto(app.origin + '/library');
+  await waitView(page);
+  const distinct = async rows => {
+    for (const label of ['PlayStation 2','PlayStation 4']) {
+      await rows.filter({hasText:'God of War'}).filter({hasText:label}).waitFor();
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  };
+  await distinct(page.locator('#lib-items .tile'));
+  await page.getByRole('button',{name:'Show as a list'}).click();
+  await distinct(page.locator('#lib-items .li'));
+  await search('God of War');
+  await distinct(page.getByRole('option'));
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('Desktop Library restores deep results and rebuilt shelves, without leaving the app on a direct link', UI, async t => {
+  const {app,page,rec} = await start(t,'server',1280);
+  const games = Array.from({length:265}, (_,i) => ({title:'Disc ' + (1000+i),platform:'steam',playtime_minutes:i+1,status:i<15?'playing':'unset'}));
+  await app.ok('/import',{method:'POST',body:{games}});
+  await page.goto(app.origin + '/library?q=Disc');
+  await waitView(page);
+  const discs = page.locator('#lib-items .tile');
+  await discs.nth(119).scrollIntoViewIfNeeded();
+  const target = discs.nth(145);
+  const path = await target.getAttribute('href');
+  await target.press('Enter');
+  const back = page.locator('a[data-back]');
+  await back.waitFor();
+  await back.click();
+  await page.waitForFunction(p => document.activeElement.getAttribute('href') === p, path);
+  const pos = await page.locator('#lib-items a:focus').boundingBox();
+  assert.ok(pos && pos.y > 0 && pos.y + pos.height <= 760);
+  await page.getByRole('button',{name:'Load earlier games'}).click();
+  await discs.nth(239).waitFor({state:'attached'});
+  const links = await discs.evaluateAll(all => all.map(a=>a.href));
+  assert.equal(new Set(links).size,links.length);
+  await page.getByRole('searchbox',{name:'Search library'}).fill('');
+  const shelf = page.getByRole('region',{name:'Playing',exact:true});
+  await shelf.locator('.hs-next:not([disabled])').waitFor({state:'attached'});
+  const choice = shelf.getByRole('link').nth(10);
+  const href = await choice.getAttribute('href');
+  await choice.press('Enter');
+  await back.waitFor();
+  await page.goBack();
+  await page.waitForFunction(p => document.activeElement.closest('[data-shelf]') && document.activeElement.getAttribute('href')===p,href);
+  await page.goto(app.origin + '/');
+  await page.goto(app.origin + path);
+  await back.click();
+  await page.waitForURL(app.origin + '/library');
+  assert.deepEqual(rec.pageErrors,[]);
+});
