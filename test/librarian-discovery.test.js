@@ -105,3 +105,53 @@ test('Every built-in suggestion can be previewed on its own system without writi
   assert.equal((await s.ok('/librarian/overview')).checked,0);
   assert.equal(s.db.prepare('SELECT count(*) n FROM changes').get().n,0);
 });
+
+test('The same releases stay distinct in the series, the charts and the journal', async t => {
+  const s = await startApp();
+  t.after(() => s.close());
+  const rows = [
+    {title:'God of War',platform:'ps2',year:2005,minutes:360,status:'beaten'},
+    {title:'God of War',platform:'ps4',year:2018,minutes:540,status:'beaten'},
+  ];
+  const change = await s.ok(bulk,post(...rows));
+  for (const r of rows) {
+    const graph = await s.ok('/stats?range=year:'+r.year+'&estimates=include');
+    assert.deepEqual(graph.platforms,[{platform:r.platform,minutes:r.minutes}]);
+    const series = await s.ok('/franchises/god-of-war');
+    const edition = series.items.find(x=>x.title==='God of War ('+r.year+')');
+    assert.equal(edition.game.minutes,r.minutes);
+  }
+  assert.equal((await s.ok('/stats/lifetime')).total_minutes,900);
+  const undone = await s.ok('/changes/'+change.change.id+'/undo',{method:'POST',body:{}});
+  assert.equal((await s.ok('/stats/lifetime')).total_minutes,0);
+  await s.ok('/changes/'+undone.change.id+'/undo',{method:'POST',body:{}});
+  assert.equal((await s.ok('/stats/lifetime')).total_minutes,900);
+  assert.equal((await s.ok('/duplicates')).counts.suggestions,0);
+});
+
+test('Duplicates, Library review and suggested corrections respect locks and differing IGDB matches',async t => {
+  const s = await startApp();
+  t.after(() => s.close());
+  const add = () => s.ok('/games',{method:'POST',body:{title:'Twin Releases',merge:false}});
+  const a = await add(), b = await add();
+  const count = async n => {
+    assert.equal((await s.ok('/duplicates')).counts.suggestions,n);
+    assert.equal((await s.ok('/librarian')).issues.filter(x=>x.group==='Matches').length,n);
+    assert.equal((await s.ok('/librarian/overview')).duplicates,n);
+  };
+  await count(1);
+  const actions = [{type:'merge',game:a.id,source:b.id,suggested:true}];
+  const preview = await s.ok('/librarian/apply?dry_run=true',{method:'POST',body:{actions}});
+  const lock = merge_locked => s.ok('/games/'+b.id,{method:'PATCH',body:{merge_locked}});
+  await lock(true);
+  await count(0);
+  const attempt = () => s.api('/librarian/apply',{method:'POST',body:{actions,version:preview.version}});
+  assert.equal((await attempt()).status,409);
+  await lock(false);
+  await count(1);
+  s.app.igdb.store(a.id,game(91,a.title),'manual',{locked:true});
+  s.app.igdb.store(b.id,game(92,b.title),'manual',{locked:true});
+  await count(0);
+  assert.equal((await attempt()).status,409);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,2);
+});

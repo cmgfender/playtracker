@@ -206,8 +206,8 @@ export function register(r, app, ctx) {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
       const out = [];
       for (const [i, { title, p }] of read.entries()) {
-        const gid = findOrCreateGame(db, { title }, { autoMerge: !matches, now });
-        if (matches?.[i]) app.igdb.store(gid, matches[i], 'manual', { locked:true });
+        const gid = findOrCreateGame(db, { title:matches?.[i].title || title }, { autoMerge: !matches, now });
+        if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
         try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
         out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });
       }

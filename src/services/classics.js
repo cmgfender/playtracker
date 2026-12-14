@@ -1,6 +1,9 @@
 // An offline, hand-picked starting shelf, not a ranking. Years refer to the original
 // North American console releases. Optional ranges are orientation only, never play
 // entries. See docs/REMEMBER.md for sources and scope.
+import { BY_KEY, yearless } from './franchises/catalog.js';
+import { entryOf } from './franchises/match.js';
+import { hardwareYears } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
 import { moreGames } from './classic-systems.js';
 import { LAUNCH, END } from './playoptions.js';
@@ -81,17 +84,51 @@ export const systems = Object.entries(families).flatMap(([family, members]) =>
     start: LAUNCH[key] || ({ pc:1981, arcade:1971, mobile:2007 })[key], end: END[key] || null })));
 
 const key = title => normalizeTitle(title).replace(/[^\p{Letter}\p{Number}]/gu, '');
+// Use the series catalog and its hardware windows for same-name releases.
+// An unresolved title stays excluded. Never guess a release from the latest year.
+function releaseOf(title, year, hardware) {
+  const versions = BY_KEY.get(normalizeTitle(yearless(title)));
+  if (!versions || versions.length < 2) return null;
+  const typed = /\(((?:19|20)\d{2})\)$/.exec(title);
+  if (typed) year = Number(typed[1]);
+  if (!year) {
+    const span = hardwareYears(hardware);
+    if (!span) return null;
+    const sameEra = versions.filter(({e}) => e.year >= span[0] && (!span[1] || e.year <= span[1]));
+    if (sameEra.length !== 1) return null;
+    year = sameEra[0].e.year;
+  }
+  const hit = entryOf({title,release_year:year})?.e;
+  return hit && Math.abs(hit.year - year) <= 1 ? hit.year : null;
+}
+function distinguish(game, year = game.year) {
+  const release = releaseOf(game.title,year);
+  return release ? {...game,release,library_title:yearless(game.title) + ' (' + release + ')'} : game;
+}
 const classics = Object.entries({ ...shelves, ...moreGames }).flatMap(([platform, rows]) => rows.map(([year, title, cue, hours, aliases]) =>
-  ({ platform, year, title, cue, hours: hours || null, aliases: aliases || [] })));
+  distinguish({ platform, year, title, cue, hours: hours || null, aliases: aliases || [] })));
 
 function knownGames(db) {
-  const known = new Set();
-  for (const { title } of db.prepare('SELECT title FROM games UNION SELECT title FROM entries UNION SELECT name AS title FROM game_meta WHERE name IS NOT NULL').all()) {
-    known.add(key(title));
-    known.add(key(title.replace(/\s*\((?:(?:19|20)\d\d|N64|Nintendo 64|GCN|GameCube|PS[1-5]|PlayStation(?: [1-5])?|Xbox(?: 360| One)?|[A-Z]{2,3}S)\)$/i, '')));
+  const known = new Map(), matched = new Set();
+  const rows = db.prepare(`SELECT g.title, e.title AS copy, m.name, m.igdb_id, m.release_date,
+      COALESCE(json_extract(e.meta, '$.device'), json_extract(e.meta, '$.played_on'),e.platform) AS hardware
+    FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`);
+  for (const row of rows.iterate()) {
+    if (row.igdb_id) matched.add(row.igdb_id);
+    const year = row.release_date ? new Date(row.release_date).getUTCFullYear() : null;
+    for (const title of new Set([row.title,row.copy,row.name])) {
+      if (!title) continue;
+      const name = title.replace(/\s*\((?:N64|Nintendo 64|GCN|GameCube|PS[1-5]|PlayStation(?: [1-5])?|Xbox(?: 360| One)?|[A-Z]{2,3}S)\)$/i, '');
+      const id = key(yearless(name));
+      const release = releaseOf(name,year,row.hardware);
+      if (!known.has(id)) known.set(id,new Set());
+      known.get(id).add(release);
+    }
   }
-  const matched = new Set(db.prepare('SELECT igdb_id FROM game_meta WHERE igdb_id IS NOT NULL').all().map(x => x.igdb_id));
-  return g => !matched.has(g.igdb_id) && ![g.title, ...g.aliases].some(t => known.has(key(t)));
+  return g => !matched.has(g.igdb_id) && ![g.title,...g.aliases].some(t => {
+    const releases = known.get(key(yearless(t)));
+    return releases && (!g.release || releases.has(null) || releases.has(g.release));
+  });
 }
 export function missingClassics(db) {
   return classics.filter(knownGames(db));
@@ -124,11 +161,11 @@ function edition(g, platform) {
   const title = g.name.trim();
   const local = classics.find(c => c.platform === platform && key(c.title) === key(title));
   const aliases = (Array.isArray(g.alternative_names) ? g.alternative_names : []).map(n => n?.name).filter(n => typeof n === 'string' && n.length <= 200);
-  return { platform, title, year: release.y, region: release.release_region?.region || 'First known release',
+  return distinguish({ platform, title, year: release.y, region: release.release_region?.region || 'First known release',
     cue: local?.cue || (Array.isArray(g.genres) ? g.genres : []).map(x => x?.name).filter(Boolean).slice(0,2).join(' · '),
     cover_url: typeof image === 'string' && /^[a-zA-Z0-9_-]+$/.test(image) ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${image}.jpg` : null,
     igdb_id: g.id, hours: time ? String(Math.max(.5, Math.round(time / 30) / 2)) : local?.hours || null,
-    aliases: [...new Set([...(local?.aliases || []), ...aliases])] };
+    aliases: [...new Set([...(local?.aliases || []), ...aliases])] }, g.first_release_date ? new Date(g.first_release_date * 1000).getUTCFullYear() : release.y);
 }
 
 export async function discoverClassics(db, igdb, params) {
@@ -136,7 +173,7 @@ export async function discoverClassics(db, igdb, params) {
   const year = Number(params.year || 0), page = Number(params.page || 0), size = 40;
   const query = String(params.q || '').trim();
   if (!Object.hasOwn(ids,platform) || !Number.isInteger(page) || page < 0 || page > 99 || query.length > 90 ||
-    /[\u0000-\u001f]/.test(query) || (params.year && (!Number.isInteger(year) || year < 1950 || year > new Date().getFullYear()))) {
+    /\p{Cc}/u.test(query) || (params.year && (!Number.isInteger(year) || year < 1950 || year > new Date().getFullYear()))) {
     throw new HttpError(400,'Choose a system, release year or shorter title.');
   }
   if (!igdb?.configured()) throw new HttpError(409,'Connect IGDB in Game details to browse more releases.');
@@ -158,8 +195,8 @@ export async function discoverClassics(db, igdb, params) {
   const items = [], seen = new Set();
   for (const record of records) {
     const game = edition(record, platform);
-    if (!game || (year && game.year !== year) || !missing(game) || seen.has(key(game.title))) continue;
-    seen.add(key(game.title));
+    if (!game || (year && game.year !== year) || !missing(game) || seen.has(key(game.library_title || game.title))) continue;
+    seen.add(key(game.library_title || game.title));
     keep(choices, platform + ':' + record.id, { game, record:game.cover_url ? record : {...record,cover:null} }, 3000);
     items.push(game);
   }
@@ -173,14 +210,14 @@ export function checkMemories(db, rows, igdb) {
     const choice = row.igdb_id != null && igdb?.configured() && cacheFor(igdb).choices.get(row.platform + ':' + row.igdb_id);
     const game = row.igdb_id == null ? classics.find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
     if (!game || game.title !== row.title || game.platform !== row.platform || (choice && game.igdb_id !== row.igdb_id) ||
-        !missing(game) || selected.has(key(game.title)) || (choice && matched.has(game.igdb_id))) {
+        !missing(game) || selected.has(key(game.library_title || game.title)) || (choice && matched.has(game.igdb_id))) {
       throw new HttpError(409, 'A game was added twice, is already in your library or needs a fresh lookup. Check your selections before saving.');
     }
-    selected.add(key(game.title));
+    selected.add(key(game.library_title || game.title));
     if (choice) matched.add(game.igdb_id);
     if (row.year != null && (!Number.isInteger(row.year) || row.year < game.year)) {
       throw new HttpError(400, 'Choose the release year on this system or later, or leave the year open.');
     }
-    return choice?.record;
+    return {title:game.library_title || game.title,record:choice?.record};
   });
 }

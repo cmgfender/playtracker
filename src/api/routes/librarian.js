@@ -2,7 +2,7 @@
 import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
-import { findDuplicates } from '../../services/duplicates.js';
+import { canSuggestMerge, findDuplicates } from '../../services/duplicates.js';
 import { stillPlaying } from '../../services/status.js';
 import { mergeGames, splitEntry } from '../../services/library.js';
 import { reinferEntry } from '../../services/inference.js';
@@ -77,11 +77,11 @@ function review(db, include) {
   for (const x of dup.different_games) add(x.game.id, 'Editions', x.key, x.reason, { split: x.copies });
   const pairs = new Set();
   function pair(a, b, why, key) {
-    if (!a || !b || a.merge_locked || b.merge_locked || (a.igdb_id && b.igdb_id && a.igdb_id !== b.igdb_id)) return;
+    if (!canSuggestMerge(a,b)) return;
     const k = [a.id,b.id].sort((x,y) => x-y).join(':');
     if (pairs.has(k)) return;
     pairs.add(k);
-    add(a.id, 'Matches', key, why, { other: b.title, action: { type: 'merge', game: a.id, source: b.id } });
+    add(a.id, 'Matches', key, why, { other: b.title, action: { type: 'merge', game: a.id, source: b.id, suggested:true } });
   }
   const matches = new Map();
   for (const g of games) {
@@ -191,6 +191,11 @@ export function register(r, app, ctx) {
       db.prepare('SELECT id,account_id,platform,ext_id,first_seen_at,first_played_at,playtime_min,baseline_min,excluded,hist FROM entries WHERE game_id=? ORDER BY id').all(id),
       db.prepare('SELECT s.id,s.entry_id,s.kind,s.minutes,s.started_at,s.ended_at,s.window_start,s.window_end FROM sessions s JOIN entries e ON e.id=s.entry_id WHERE e.game_id=? ORDER BY s.id').all(id),
     ])])).digest('hex');
+    // A match might have been corrected or locked since the list was loaded.
+    const match = db.prepare('SELECT g.merge_locked,m.igdb_id FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?');
+    for (const a of actions) {
+      if (a.type === 'merge' && a.suggested && !canSuggestMerge(match.get(a.game),match.get(a.source))) conflict();
+    }
     const version = describe();
     if (c.body.version != null && c.body.version !== version) conflict();
     const major = actions.length > 1 || ['merge','split','transfer'].includes(actions[0].type);

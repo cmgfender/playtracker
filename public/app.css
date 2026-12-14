@@ -2686,3 +2686,9 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
   .mem-choices button { scroll-margin-bottom:165px }
   .lr-switches .btn { padding-inline:10px }
 }
+
+/* Keep Undo beside the review queue, clear of its decision buttons. */
+@media (min-width:1060px) {
+  body:has(#view .lr-grid) .toasts { left:auto; right:20px; transform:none; max-width:275px; align-items:flex-end }
+}
+.mem-review summary { padding:12px 0; cursor:pointer }

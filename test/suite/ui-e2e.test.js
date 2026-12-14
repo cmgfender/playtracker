@@ -1553,17 +1553,17 @@ describe('Vestigo web UI (no password)', UI, () => {
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
       const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 13);
+      assert.equal(side.length, 10);
       assert.equal(await h.page.locator('.side-nav a[href="/librarian"] svg').count(), 1, 'Librarian has its own navigation icon');
-      assert.equal(new Set(side.map((x) => x[0])).size, 13, 'thirteen distinct sidebar icons');
+      assert.equal(new Set(side.map((x) => x[0])).size, 10, 'ten distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
     const p = await visit('/more', { viewport: PHONE });
     try {
       const more = await p.page.locator('#view .mi svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width'), e.getBoundingClientRect().width]));
-      assert.equal(more.length, 7);
-      assert.equal(new Set(more.map((x) => x[0])).size, 7, 'seven distinct icons');
+      assert.equal(more.length, 4);
+      assert.equal(new Set(more.map((x) => x[0])).size, 4, 'four distinct icons');
       assert.ok(more.every((x) => x[1] === '2' && x[2] === 18), 'stroke 2 at 18px (.ic-18)');
       clean(p);
     } finally { await p.close(); }
@@ -2114,7 +2114,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(await dbl.innerText(), /Mario Kart 8 Deluxe/);
       await dbl.locator('[data-exclude]').click();
       await toast(page, 'Stopped counting the imported 10h');
-      await section('Possibly counted twice').locator('text=Nothing is counted twice.').waitFor();
+      await section('Possibly counted twice').locator('text=No likely overlaps found.').waitFor();
       const mk = await game(D.ids.mk8);
       assert.equal(mk.minutes, D.minutes.mk8, 'Mario Kart counted once again');
       assert.equal(mk.entries.filter((e) => e.excluded).length, 1, 'exactly one copy excluded');

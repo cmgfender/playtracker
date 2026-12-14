@@ -46,7 +46,7 @@ function correction(build, cta, fields = {}) {
   };
 }
 
-function review(items) {
+export function review(items) {
   const [first] = items;
   if (items.length === 1 && first.copies) {
     const choices = first.copies.map(e => {
@@ -137,14 +137,17 @@ export async function libraryReview(view, stale) {
   let state = 'open', group = 'All', limit = 30, seq = 0;
   const selected = new Set();
   const count = key => issues.filter(x => x.state === key).length;
-  const open = count('open');
-  const details = issues.filter(x => x.state === 'open' && x.group === 'Details').length;
-  const priority = open - details;
+  function heading() {
+    const open = count('open');
+    const details = issues.filter(x => x.state === 'open' && x.group === 'Details').length;
+    const priority = open - details;
+    return `${reviewArt}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
+      <h2>${!checked ? 'Your first review' : priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
+      <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}${checked ? 'Preview each fix before saving.' : 'Add a game or connect a library to get suggestions.'}</p></div>`;
+  }
   view.innerHTML = `<div class="page-h"><h1>Library review</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
     ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/librarian/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
-    <section class="lr-hero">${reviewArt}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
-      <h2>${!checked ? 'Your first review' : priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
-      <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}${checked ? 'Preview each fix before saving.' : 'Add a game or connect a library to get suggestions.'}</p></div></section>
+    <section class="lr-hero">${heading()}</section>
     <div class="lr-health">
       ${explainHours(ledger)}
       <div class="lr-actions">
@@ -241,6 +244,7 @@ export async function libraryReview(view, stale) {
         b.disabled = true;
         const r = await api('/librarian/decision', { method: 'POST', body: { id: x.id, state: d.decide } });
         x.state = d.decide;
+        q('.lr-hero').innerHTML = heading();
         selected.delete(x);
         changeToast(r.change, rerender, x.state === 'later' ? 'Deferred for seven days' : null);
       }

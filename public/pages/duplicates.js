@@ -1,5 +1,6 @@
-import { state, applyBadges, esc, fmtMin, plat, platDot, cover, icon, api, fail, confirmBox, rerender, plural } from '../app.js';
-import { fixSheet, fixCall, changeToast, changesToast } from './fix.js';
+import { state, applyBadges, esc, fmtMin, plat, platDot, cover, icon, api, fail, rerender, plural } from '../app.js';
+import { fixSheet, fixCall, changeToast } from './fix.js';
+import { review } from './librarian.js';
 
 // =====================================================================
 // Duplicates
@@ -46,6 +47,18 @@ export async function duplicates(view, stale) {
   const { double_counted:double, different_games:split = 0, suggestions:merge, cross_platform:multi } = d.counts;
   state.badges.dupes = double + split + merge;
   applyBadges();
+  // The correction journal can preview and undo up to 50 independent fixes.
+  const batch = [], used = new Set();
+  for (const pair of d.suggestions) {
+    const [a,b] = pair.games;
+    if (pair.score < 0.95 || used.has(a.id) || used.has(b.id)) continue;
+    const [to,from] = b.minutes > a.minutes ? [b,a] : [a,b];
+    batch.push({ title:to.title, other:from.title, why:Math.round(pair.score * 100) + '% title match',
+      action:{type:'merge',game:to.id,source:from.id,suggested:true} });
+    used.add(a.id);
+    used.add(b.id);
+    if (batch.length === 50) break;
+  }
   const filters = [['all','All'],['hours','Double hours',double],['split','Separate games',split],['merge','Merge titles',merge],['multi','Across systems',multi]];
   view.innerHTML = `
     <div class="page-h"><div><h1>Duplicates</h1><p>Compare copies, separate different games and check for overlapping hours.</p></div></div>
@@ -68,7 +81,7 @@ export async function duplicates(view, stale) {
             </div>
           </div></div>`).join('')}</div>
       </div>` : ''}
-      <div data-dup="merge" class="card"><div class="card-h"><h2>Merge suggestions <span class="badge ${d.counts.suggestions ? 'accent' : ''}">${d.counts.suggestions.toLocaleString()}</span></h2>${d.suggestions.filter(x => x.score >= 0.95).length > 1 ? '<button class="btn sm" id="merge-all">Merge all ≥ 95%</button>' : ''}</div>
+      <div data-dup="merge" class="card"><div class="card-h"><h2>Merge suggestions <span class="badge ${d.counts.suggestions ? 'accent' : ''}">${d.counts.suggestions.toLocaleString()}</span></h2>${batch.length > 1 ? `<button class="btn sm" id="merge-all">Review ${batch.length} strong matches</button>` : ''}</div>
         <p class="small muted" style="margin-top:-6px">Similar titles that weren’t grouped automatically (editions, subtitles, platform tags).${d.counts.suggestions > d.suggestions.length ? ` Showing the ${d.suggestions.length} strongest — resolve some and more appear.` : ''}</p>
         <div class="list">${capped(d.suggestions.map((x) => `<div class="item" style="flex-wrap:wrap;gap:14px">
           ${gameCard(x.games[0])}<span class="badge">${Math.round(x.score * 100)}%</span>${gameCard(x.games[1])}
@@ -123,19 +136,7 @@ export async function duplicates(view, stale) {
       } else if (b.id === 'dupes-unhide') {
         await api('/duplicates/dismissed', { method: 'DELETE' });
       } else if (b.id === 'merge-all') {
-        const strong = d.suggestions.filter((s) => s.score >= 0.95);
-        if (!(await confirmBox(`Merge the ${plural(strong.length, 'pair')} that match at 95% or more? Each pair becomes one game, with the hours of both. Your lifetime total stays the same, and one Undo takes them all back.`, { ok: 'Merge all', title: `Merge ${plural(strong.length, 'pair')}?` }))) return;
-        const done = new Set();
-        const made = [];
-        let n = 0;
-        for (const x of strong) {
-          const [a, c] = x.games;
-          if (done.has(a.id) || done.has(c.id)) continue;
-          const [target, src] = c.minutes > a.minutes ? [c.id, a.id] : [a.id, c.id];
-          made.push((await api(`/games/${target}/merge`, { method: 'POST', body: { source_ids: [src] } })).change);
-          done.add(src); n++;
-        }
-        changesToast(made, `Merged ${n} pair${n === 1 ? '' : 's'}`);
+        return review(batch);
       }
       rerender();
     } catch (err) { fail(err); }

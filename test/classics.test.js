@@ -98,3 +98,21 @@ test('RetroAchievements highlights only matching platforms and never supplies pe
   picks.get(mario.title).hours = '-1';
   assert.throws(() => memoryRows(picks));
 });
+
+test('Remember uses series release identity and preserves editions after save and undo',async t => {
+  const db = library(t);
+  for (const [title,a,b] of [['God of War','ps2','ps4'],['Demon’s Souls','ps3','ps5']]) {
+    const candidates = (await list()).filter(g => g.title === title);
+    const rows = [a,b].map(platform => ({title,platform,year:candidates.find(g => g.platform === platform).year}));
+    const both = await call(path,{remember:true,rows});
+    assert.equal(db.prepare('SELECT COUNT(DISTINCT norm_title) n FROM games').get().n,2);
+    assert.equal((await list()).filter(g => g.title === title).length,0);
+    assert.equal((await call('/duplicates')).counts.suggestions,0);
+    await call('/changes/' + both.change.id + '/undo',{});
+    const first = await call(path,{rows:[rows[0]]});
+    assert.deepEqual((await list()).filter(g => g.title === title).map(g => g.platform),[b]);
+    await call('/changes/' + first.change.id + '/undo',{});
+  }
+  await call('/games',{title:'God of War',merge:false});
+  assert.equal((await list()).filter(g=>g.title==='God of War').length,0);
+});

@@ -108,12 +108,19 @@ export function findDuplicates(db, { threshold = 0.8, limit = 300 } = {}) {
 
 const wished = (g) => g.status === 'wishlist' && !g.minutes;
 
+// Shared by Duplicates and Library review. Explicit separation and distinct
+// metadata matches take precedence over similar or identical names.
+export function canSuggestMerge(a,b) {
+  return !!(a && b && !a.merge_locked && !b.merge_locked &&
+    !(a.igdb_id && b.igdb_id && a.igdb_id !== b.igdb_id));
+}
+
 function compute(db, threshold, limit) {
   const dismissed = new Set(db.prepare('SELECT key FROM dismissed_duplicates').all().map((r) => r.key));
-  const games = db.prepare(`SELECT g.id, g.title, g.norm_title, g.cover_url, g.status,
+  const games = db.prepare(`SELECT g.id, g.title, g.norm_title, g.cover_url, g.status, g.merge_locked, m.igdb_id,
       COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT e.platform) platforms, COUNT(e.id) entries
-    FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id`).all();
+    FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id GROUP BY g.id`).all();
   for (const g of games) g.base = baseOf(g);
 
   // Sorted-neighbourhood comparison: titles that only differ by a suffix (editions,
@@ -124,7 +131,7 @@ function compute(db, threshold, limit) {
   const seen = new Set();
   let ignoredMerges = 0;
   const consider = (a, b) => {
-    if (a.id === b.id) return;
+    if (a.id === b.id || !canSuggestMerge(a,b)) return;
     // scored first: the pair's key is only built for the few that match (a pair both passes
     // compare is scored twice, which is cheaper than a key for every comparison)
     if (matchScore(a.norm_title, b.norm_title) < threshold && a.base !== b.base) return; // (cheap: most pairs end here)

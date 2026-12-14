@@ -1,10 +1,10 @@
-import { api, cover, esc, fmtMin, icon, navigate, plural, rerender } from '../app.js';
+import { api, cover, esc, fmtMin, navigate, plural, rerender } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
 import { memoryRows, retroClues } from '../memories.js';
 
 const fold = t => t.normalize('NFKD').toLowerCase().replace(/[^\p{Letter}\p{Number}]/gu,'');
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
-const key = g => fold(g.title);
+const key = g => fold(g.library_title || g.title);
 const option = (value, text, selected) => `<option value="${esc(String(value))}"${selected ? ' selected' : ''}>${esc(String(text))}</option>`;
 
 export async function rememberGames(view, stale) {
@@ -93,7 +93,7 @@ export async function rememberGames(view, stale) {
     const seen = new Set();
     const games = [];
     for (const g of [...records,...local]) {
-      const keys = titles(g);
+      const keys = titles(g).map(t => t + (g.release ? ':' + g.release : ''));
       if (keys.some(t => seen.has(t))) continue;
       keys.forEach(t => seen.add(t));
       const picked = picks.get(key(g));
@@ -249,9 +249,12 @@ export async function rememberGames(view, stale) {
         const body = { remember:true, rows };
         const p = await api('/playthroughs/bulk?dry_run=true',{method:'POST',body});
         if (stale()) return;
+        const delta = p.effect.total.after - p.effect.total.before;
         review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map(r =>
           `<div class="mem-line"><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? fmtMin(r.minutes) : 'No hours added'}</p></div>`
-        ).join('') + '<p>Years are approximate. Only your own hours count. You can undo the whole selection in Recent fixes.</p>' + effectHtml(p.effect,p.kind);
+        ).join('') + `<p><b>${delta ? fmtMin(delta) + ' added to your lifetime total' : 'Your lifetime hours stay the same'}</b></p>
+          <p>Only your own hours count. You can undo all these games together in Recent fixes.</p>
+          <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details>`;
         approved = body;
         reviewing = true;
         browseY = window.scrollY;
