@@ -1098,19 +1098,23 @@ describe('concurrency: parallel requests and syncs never corrupt data', () => {
     await H.sleep(50);
   });
 
-  test('300 manual sessions logged at once across 10 games: every minute counted exactly once', async () => {
+  test('300 manual sessions logged at once across 10 games: every minute counted exactly once', async t => {
     const games = [];
     for (let i = 0; i < 10; i++) games.push(ok(await app.api('/api/v1/games', { method: 'POST', body: { title: `Parallel Game ${String.fromCharCode(65 + i)}` } }), 'add'));
     const want = new Map(games.map((g) => [g.id, { minutes: 0, n: 0 }]));
     // macOS can reset the TCP handshake when the local accept queue fills.
     // Only retry a failed connect. Never replay a POST that may have reached the app.
-    async function submit(body) {
+    let resets = 0;
+    async function submit(body, index) {
       for (let attempt = 0; ; attempt++) {
         try {
           return await app.api('/api/v1/sessions', { method: 'POST', body });
         } catch (err) {
-          if (err.cause?.syscall !== 'connect' || err.cause.code !== 'ECONNRESET' || attempt >= 3) throw err;
-          await H.sleep(25 * (attempt + 1));
+          if (err.cause?.syscall !== 'connect' || err.cause.code !== 'ECONNRESET' || attempt >= 6) throw err;
+          resets++;
+          // Fixed delays made every reset connection hit the backlog together again.
+          const window = 25 * (2 ** attempt);
+          await H.sleep(window + ((index * 37) % window));
         }
       }
     }
@@ -1120,9 +1124,15 @@ describe('concurrency: parallel requests and syncs never corrupt data', () => {
       const minutes = 1 + ((k * 37) % 179);
       want.get(g.id).minutes += minutes; want.get(g.id).n++;
       const start = new Date(Date.UTC(2025, 0, 1) + k * 5 * HOUR).toISOString();
-      reqs.push(submit({ game_id: g.id, minutes, started_at: start }));
+      reqs.push(submit({ game_id: g.id, minutes, started_at: start }, k));
     }
-    const res = await Promise.all(reqs);
+    // Even on failure, drain all writers before the next case measures its baseline.
+    const settled = await Promise.allSettled(reqs);
+    t.diagnostic('TCP connect resets retried before any data was sent: ' + resets);
+    const res = settled.map(result => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
     assert.deepEqual([...new Set(res.map((r) => r.status))], [200]);
     assert.equal(new Set(res.map((r) => r.json.id)).size, 300, 'every session got its own id');
     for (const g of games) {
