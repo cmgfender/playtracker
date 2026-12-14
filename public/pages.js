@@ -2,7 +2,9 @@
 // the helpers app.js, insights.js and suggest.js import from here.
 import { insights } from './insights.js';
 import { dashboard } from './pages/dashboard.js';
-import { librarian } from './pages/librarian.js';
+import { librarianHome } from './pages/librarian-home.js';
+import { rememberGames } from './pages/remember.js';
+import { libraryReview } from './pages/librarian.js';
 import { library } from './pages/library.js';
 import { game } from './pages/game.js';
 import { sessions } from './pages/sessions.js';
@@ -23,7 +25,7 @@ import { fixesPage } from './pages/fixes.js';
 
 export { hourLabel, seriesLabel, seriesName, kpi, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal, addPlaySheet } from './pages/shared.js';
 export { layoutModal } from './pages/dashboard.js';
-export const pages = { dashboard, library, librarian, game, sessions, stats, insights, wrapped, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
+export const pages = { dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
   // (before Legends a series had a page of its own: it is its legend now)
   franchise: (view, key, stale) => legendPage(view, 'series', key, stale) };
 export { SETTINGS_INDEX };

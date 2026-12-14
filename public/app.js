@@ -1,3 +1,4 @@
+import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 
@@ -741,19 +742,16 @@ export const state = { needLogin: false, authEnabled: false, settings: null, syn
 const NAV = [
   { path: '/', label: 'Today', icon: 'home', tab: true, group: 'Track' },
   { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track', match: /^\/(library|game\/)/ },
-  { path: '/librarian', label: 'Librarian', icon: 'book', tab: true, group: 'Track' },
+  { path: '/librarian', label: 'Librarian', icon: 'book', tab: true, group: 'Track', badge:'dupes', match: /^\/librarian(?:\/|$)/ },
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
-  { path: '/duplicates', label: 'Duplicates', icon: 'dupes', group: 'Tidy up', badge: 'dupes' },
-  { path: '/history', label: 'Date old games', icon: 'history', group: 'Tidy up' },
-  { path: '/fixes', label: 'Recent fixes', icon: 'undo', group: 'Tidy up' },
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
   { path: '/system', label: 'System', icon: 'system', group: 'Advanced', badge: 'errors' },
   { path: '/api', label: 'API', icon: 'code', group: 'Advanced', server: true }, // (no API to call on the iPhone's own engine)
 ];
-export const NAV_GROUPS = ['Track', 'Tidy up', 'Setup', 'Advanced'];
+export const NAV_GROUPS = ['Track', 'Setup', 'Advanced'];
 /** The palette's modifier key as the keyboard shows it. */
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl ';
 /** The navigation entries with their current links (the More page lists them too). */
@@ -766,7 +764,9 @@ export function navigate(path, { replace = false, focus = true, root = false } =
   const n = root ? 0 : replace ? (history.state?.n || 0) : (history.state?.n || 0) + 1;
   const tab = root ? tabOf(path) : history.state?.tab;
   if (!replace && !root) keepPlace(); // where this page was scrolled to, for Back
-  if (replace || root) history.replaceState({ n, tab }, '', path); else history.pushState({ n, tab }, '', path);
+  const next = { n, tab };
+  if (!root && path.startsWith('/librarian/') && (replace ? history.state?.lrHome : current() === '/librarian')) next.lrHome = true;
+  if (replace || root) history.replaceState(next, '', path); else history.pushState(next, '', path);
   route({ focus });
   window.scrollTo({ top: 0 });
 }
@@ -887,7 +887,7 @@ function shell() {
     <div class="offline-bar" id="offline-bar" role="status"></div>
     <main class="main" id="view" tabindex="-1"></main>
     <nav class="tabbar" aria-label="Tabs">
-      ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}<span>${n.label}</span>`)).join('')}
+      ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}<span>${n.label}</span>${n.badge === 'dupes' ? '<i class="lr-pip hide" aria-hidden="true"></i>' : ''}`)).join('')}
     </nav>
   </div>`;
 }
@@ -905,7 +905,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Librarian', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Library review', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -913,6 +913,8 @@ const ROUTES = [
   [/^\/$/, 'dashboard'],
   [/^\/library$/, 'library'],
   [/^\/librarian$/, 'librarian'],
+  [/^\/librarian\/review$/, 'libraryReview'],
+  [/^\/librarian\/remember$/, 'remember'],
   [/^\/game\/(\d+)$/, 'game'],
   [/^\/sessions$/, 'sessions'],
   [/^\/stats$/, 'stats'],
@@ -925,13 +927,13 @@ const ROUTES = [
   [/^\/legends\/series$/, 'franchises'],
   [/^\/franchises$/, 'franchises'], // (before Legends: the list of series, and a series)
   [/^\/franchise\/([^/]+)$/, 'franchise'],
-  [/^\/duplicates$/, 'duplicates'],
+  [/^\/librarian\/duplicates$/, 'duplicates'],
   [/^\/accounts$/, 'accounts'],
   [/^\/settings$/, 'settings'],
   [/^\/api$/, 'apidocs'],
   [/^\/system$/, 'system'],
-  [/^\/history$/, 'history'],
-  [/^\/fixes$/, 'fixes'],
+  [/^\/librarian\/dates$/, 'history'],
+  [/^\/librarian\/fixes$/, 'fixes'],
   [/^\/more$/, 'more'],
   [/^\/you$/, 'you'],
 ];
@@ -1019,14 +1021,14 @@ function waitForServer() {
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
+const PARENT = { libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
   const t = document.title.replace(new RegExp(`( · )?${APP}$`), '');
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
 /** Names for PARENT's pages (Back from a page opened with nothing behind it). */
-const PARENT_LABEL = { '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/more': 'More' };
+const PARENT_LABEL = { '/librarian':'Librarian', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/more': 'More' };
 /** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
 function backLabel() {
   const n = history.state?.n || 0;
@@ -1093,6 +1095,13 @@ export async function route({ focus = false } = {}) {
   document.body.classList.remove('fab-away');
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
+  // Old bookmarks, transfer reviews and direct game corrections stay reachable.
+  const oldSection = { '/duplicates':'duplicates', '/history':'dates', '/fixes':'fixes' }[current()]
+    || (current() === '/librarian' && new URLSearchParams(location.search).has('game') ? 'review' : null);
+  if (oldSection) {
+    const h = history.state;
+    history.replaceState(h?.tab === '/more' ? { ...h, tab:'/librarian' } : h, '', '/librarian/' + oldSection + location.search + location.hash);
+  }
   state.onPop = null;
   const p = current();
   // the iOS app: a page opened with nothing behind it (launch, reload, a widget's link) starts its tab
@@ -1121,6 +1130,7 @@ export async function route({ focus = false } = {}) {
     }, 150);
     try {
       await pages[name](view, ...m.slice(1), stale);
+      if (!stale() && p.startsWith('/librarian/')) sectionNav(view, p.slice('/librarian/'.length));
       if (!stale() && !isPushed(name)) {
         const bar = sectionBar(p);
         // in the iOS app it's a segmented control under the page's large title, not tabs above it
@@ -1327,7 +1337,7 @@ function paintOffline() {
   const when = t && new Date(t).toDateString() !== new Date().toDateString() ? `${fmtDate(t)} ${fmtTime(t)}` : fmtTime(t);
   bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Retry</button>` : '';
 }
-window.addEventListener('online', () => { if (!state.needLogin && $('#app .shell')) rerender(); });
+window.addEventListener('online', () => { if (!state.needLogin && $('#app .shell') && !['remember','history'].includes(state.view)) rerender(); });
 
 // ---------- sync polling ----------
 const syncLabel = () => {
@@ -1438,9 +1448,13 @@ export function applyBadges() {
   for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors]]) {
     for (const el of $$(sel)) { el.textContent = show(n); el.classList.toggle('hide', !n); }
   }
+  for (const a of $$('[data-nav="/librarian"]')) {
+    a.querySelector('.lr-pip')?.classList.toggle('hide', !b.dupes);
+    a.setAttribute('aria-label', b.dupes ? 'Librarian, ' + plural(b.dupes,'possible duplicate') : 'Librarian');
+  }
   const more = $('.topbar .top-more');
   if (!more) return;
-  const parts = [b.errors && plural(b.errors, 'error'), b.dupes && plural(b.dupes, 'duplicate')].filter(Boolean);
+  const parts = [b.errors && plural(b.errors, 'error')].filter(Boolean);
   const pip = more.querySelector('.pip');
   pip.classList.toggle('hide', !parts.length);
   pip.classList.toggle('bad', !!b.errors);
@@ -1450,7 +1464,7 @@ export function applyBadges() {
 async function refreshDupeBadge() {
   state.badges ||= {};
   try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; } catch { /* ignore */ }
-  try { const d = await api('/duplicates?summary=true'); state.badges.dupes = d.counts.suggestions + d.counts.double_counted; } catch { /* ignore */ }
+  try { const d = await api('/duplicates?summary=true'); state.badges.dupes = d.counts.suggestions + d.counts.double_counted + (d.counts.different_games || 0); } catch { /* ignore */ }
   applyBadges();
 }
 
@@ -1479,6 +1493,12 @@ document.addEventListener('click', (e) => {
     const href = a.getAttribute('href');
     // in the iOS app the gear opens More on top of the page you're on, with Back to it (as a settings button does)
     if (window.vestigoApp && a.closest('.top-more')) { haptic('selection'); if (current() !== '/more') navigate(href); return; }
+    if (a.closest('.lr-nav')) {
+      if (href === current() && !location.search) { a.closest('details')?.removeAttribute('open'); return; }
+      if (href === '/librarian' && history.state?.lrHome) { history.back(); return; }
+      navigate(href, { replace:true });
+      return;
+    }
     const tab = !!a.closest('.tabbar, .top-more');
     if (tab) haptic('selection');
     // in the iOS app each tab keeps its own pages, as a native tab bar does (Back never crosses tabs)
@@ -1597,9 +1617,8 @@ if (window.vestigoApp) {
 const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => id !== 'ios-app' || window.vestigoApp);
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
-  '/': 'home dashboard brief week', '/librarian': 'fix review correct dates hours duplicates repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
+  '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
   '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
-  '/duplicates': 'twice double merge', '/history': 'improve history dates old games before', '/fixes': 'undo recent changes', '/system': 'errors log diagnostics',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -1633,6 +1652,7 @@ const ACTIONS = () => [
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
+  ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
     ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),

@@ -213,7 +213,7 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
         ${ctx.marks.length ? `<div class="hm-list">${ctx.marks.map(markRow).join('')}</div>` : ''}
         ${ctx.unlocks.before_tracking ? `<p class="tiny muted" style="margin:6px 0 0">${esc(unlockLine(ctx.unlocks))}</p>` : ''}
         ${others}</details>
-      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a href="/fixes" data-link>Recent fixes</a>.</p>`,
+      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
     // (a game added by hand has no evidence to date it from: automatic would leave it undated)
     foot: `${manual && !byHand ? '<button class="btn ghost" id="h-reset">Go back to Vestigo’s guess</button>' : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
     onMount(el, close) {

@@ -100,7 +100,7 @@ describe('Vestigo web UI at phone width', UI, () => {
       });
 
       test(`${name}: no page spills sideways`, async () => {
-        for (const path of ['/', '/library', `/game/${S.gameId}`, '/sessions', '/stats', '/insights', '/milestones', '/legends', '/legend/era/1', '/you', '/accounts', '/settings', '/history', '/fixes', '/more']) {
+        for (const path of ['/', '/library', `/game/${S.gameId}`, '/sessions', '/stats', '/insights', '/milestones', '/legends', '/legend/era/1', '/you', '/accounts', '/settings', '/librarian', '/librarian/review', '/librarian/remember', '/duplicates', '/history', '/fixes', '/more']) {
           const h = await visit(path, vp, big);
           try {
             const over = await h.page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);

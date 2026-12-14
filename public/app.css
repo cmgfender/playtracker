@@ -2078,7 +2078,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 /* Settings: links to its sections; Security first while there is no password */
 #view .card[id] { scroll-margin-top: calc(var(--top-h, 0px) + 16px); }
 .sh-tbl:not(.all) tr.sh-q { display: none; }
-html.no-data .nav-sec[data-sec="tidy-up"], html.no-data .more-sec[data-sec="tidy-up"] { display: none; }
+
 /* Stats: the three cards under the chart share one height; the platforms column's last card takes the rest */
 .st-trio { align-items: stretch; }
 .st-trio > .stack { display: flex; flex-direction: column; }
@@ -2516,33 +2516,173 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
 #lr-new[aria-pressed=true] { background:var(--accent); color:var(--on-accent) }
 @media (max-width:850px) { .lr-health .lr-actions { margin:0; gap:6px } .lr-health .btn { flex:auto } }
 
-/* Optional Librarian shelf. Keep the existing manual tools and review flow intact. */
-.memories .mem-intro { margin: 0 0 17px; color: var(--text); line-height: 1.55 }
-.mem-tools, .mem-card, .mem-choices, .mem-result { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
-.mem-tools .input { width:auto; margin-left:auto; min-width:105px }
-.memories .btn[aria-pressed=true] { border-color: var(--accent-mark); background:color-mix(in srgb,var(--accent) 18%,var(--panel)); color:var(--text); box-shadow:inset 0 0 0 1px var(--accent-mark) }
-.mem-retro, .mem-result, .mem-game p, .mem-line p { color:var(--muted); font-size:.89rem; line-height:1.45 }
-.mem-retro { margin:16px 0; padding:12px 0; border-block:1px solid var(--line) }
-.mem-retro summary { cursor:pointer; color:var(--accent-ink) }
-.mem-retro input { max-width:100%; margin:8px 0 }
-.mem-result, .mem-card { justify-content:space-between }
-.mem-list h3 { font-size:1.25rem; margin:23px 0 9px; font-variant-numeric:tabular-nums }
-.mem-game { padding:16px; margin:10px 0; background:var(--panel2); border:1px solid var(--line); border-radius:15px }
-.mem-game:has(.mem-edit) { border-color:var(--accent-mark) }
-.mem-card > div:first-child { min-width:0; flex:1 1 248px }
-.mem-game h4, .mem-line b { margin:0; font-weight:600; font-size:1rem; line-height:1.35; overflow-wrap:anywhere }
-.mem-game p, .mem-line p { margin:5px 0 }
-.mem-game small, .mem-game strong { display:block; font-size:.84rem; line-height:1.5; color:var(--accent-ink) }
+/* Librarian. One destination for each task, the same order at every width. */
+.lr-nav, .lr-nav a, .lr-nav summary, .lr-alert, .lr-destination, .lr-switches, .mem-tray-row, .mem-heading, .mem-choices, .mem-quick {
+  display:flex; align-items:center; gap:10px
+}
+.lr-pip { position:absolute; left:calc(50% + 8px); top:8px; width:8px; height:8px; border-radius:50%; background:var(--accent-ink) }
+.lr-nav { justify-content:space-between; margin:-10px 0 12px; font-weight:600; font-size:.9rem; color:var(--accent-ink) }
+.lr-nav svg, .lr-alert svg { width:18px; height:18px; flex:none }
+.lr-nav details { position:relative; z-index:8; color:var(--text) }
+.lr-nav a, .lr-nav summary { min-height:44px; cursor:pointer; text-decoration:none }
+.lr-nav summary { list-style:none; color:var(--muted) }
+.lr-nav summary::-webkit-details-marker { display:none }
+.lr-nav summary svg { transform:rotate(90deg) }
+.lr-nav details[open] summary svg { transform:rotate(-90deg) }
+.lr-nav details div { position:absolute; right:0; top:100%; background:var(--panel); box-shadow:0 12px 38px #0003; padding:7px; border:1px solid var(--line); border-radius:16px; width:min(275px,86vw) }
+.lr-nav details a { padding:5px 12px; border-radius:10px }
+.lr-nav [aria-current], .lr-nav details a:hover { color:var(--accent-ink); background:var(--panel2) }
+.lr-alert { color:var(--warn-ink); margin-bottom:16px; justify-content:space-between }
+.lr-home { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px }
+.lr-destination {
+  --wash:#a38af6;
+  min-width:0; padding:clamp(18px,2vw,28px); min-height:176px; gap:clamp(14px,1.7vw,25px);
+  border-radius:20px; border:1px solid color-mix(in srgb,var(--wash) 18%,var(--line)); overflow:hidden;
+  background:radial-gradient(ellipse 52% 125% at 0 75%,color-mix(in srgb,var(--wash) 13%,transparent),transparent),var(--panel);
+  color:var(--text); text-decoration:none; position:relative;
+}
+.lr-destination.lr-dates { --wash:#ffb16a }
+.lr-destination.lr-duplicates { --wash:#4edace }
+.lr-destination.lr-fixes { --wash:#f491c7 }
+.lr-destination .lr-next { width:18px; height:18px; flex:none; margin-left:auto; color:var(--muted) }
+.lr-destination h2 { font-size:clamp(1.05rem,1.42vw,1.29rem); line-height:1.2; letter-spacing:-.025em; margin:0; overflow-wrap:anywhere }
+.lr-destination p { font-size:.92rem; line-height:1.45; color:var(--muted); margin:6px 0 0; max-width:36ch }
+.lr-destination strong { display:inline-block; font-size:.81rem; color:color-mix(in srgb,var(--wash) 47%,var(--text)); font-weight:600; margin-top:12px }
+.lr-drawing { flex:0 0 clamp(68px,7.5vw,112px); position:relative; display:grid; place-items:center; isolation:isolate }
+.lr-drawing svg { width:100%; height:auto; filter:drop-shadow(0 9px 8px #13143524) }
+.lr-drawing .lr-art { position:static; max-width:none; width:124% }
+.lr-destination:first-child { grid-column:1/-1; min-height:194px; padding:26px 36px; background:radial-gradient(ellipse 48% 145% at 83% 92%,#8269fc47,transparent),linear-gradient(113deg,var(--panel),color-mix(in srgb,#8269fc 13%,var(--panel))) }
+.lr-destination:first-child .lr-drawing { order:1; flex-basis:clamp(176px,23%,245px); margin:-12px 4% -12px auto }
+.lr-destination:first-child .lr-drawing::before { content:""; z-index:-1; position:absolute; aspect-ratio:1; width:112%; border:1px solid #a18efa40; border-radius:50%; box-shadow:0 0 0 28px #9c8cee0d,0 0 0 56px #9c8cee09 }
+.lr-destination:first-child .lr-next { order:2; margin:0 }
+.lr-destination:first-child h2 { font-size:clamp(1.45rem,2.55vw,2rem); letter-spacing:-.04em }
+.lr-destination:first-child p { font-size:1rem; max-width:48ch }
+.lr-destination:first-child strong { background:var(--accent); color:var(--on-accent); padding:8px 14px; border-radius:11px; font-size:.9rem; margin-top:19px }
+.lr-destination:first-child .lr-illustration { max-width:172px }
+.lr-switches { flex-wrap:wrap; margin:0 0 16px; gap:6px }
+.lr-switches button, .mem-quick button { flex:0 1 auto }
+.lr-switches [aria-pressed=true], .mem-quick [aria-pressed=true], .mem-choices [aria-pressed=true] { background:var(--accent); color:var(--on-accent); border-color:transparent }
+.lr-nav ~ .lr-grid .lr-states button, .lr-nav ~ .lr-grid .lr-groups button { min-height:42px }
+.lr-nav ~ .lr-grid .lr-aside { position:sticky; top:22px }
+.lr-nav ~ .lr-grid .lr-item h3 button { text-align:start }
+.lr-nav ~ .lr-grid .lr-item label { display:block }
+.lr-nav ~ .lr-grid .lr-item input { cursor:pointer }
+.lr-nav ~ .page-h p { max-width:65ch; line-height:1.5 }
+.lr-nav ~ .lr-retain { margin:16px 0 }
+.lr-tools-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px }
+.lr-tools-row .lr-switches { margin:0 }
+.lr-tools-row .search { flex:1 1 235px }
+.lr-nav ~ .lr-date-summary { margin-bottom:16px }
+.lr-nav ~ .lr-date-summary .card-h { flex-wrap:wrap }
+.lr-nav ~ .stack .dc-item .grow { min-width:0 }
+.lr-nav ~ .stack .dc-item .btn { white-space:normal; line-height:1.4; padding-block:8px; height:auto; min-width:0; overflow-wrap:anywhere }
+.lr-nav ~ .stack .dc-item .small { line-height:1.5 }
+.lr-nav ~ .lr-grid #lr-results .item { width:100%; text-align:left }
+.lr-nav ~ .lr-grid #lr-results .item .cover { flex:none; width:33px }
+.lr-nav ~ .lr-grid .lr-aside:has(#lr-results .item) { position:static }
+@media(hover:hover) {
+  .lr-destination:hover { border-color:var(--wash); text-decoration:none }
+  .lr-destination:hover .lr-next { color:var(--text) }
+}
+@media(prefers-reduced-motion:no-preference) and (hover:hover) {
+  .lr-destination .lr-drawing { transition:transform .25s ease }
+  .lr-destination:hover .lr-drawing { transform:translateY(-3px) rotate(-3deg) }
+}
+
+/* Remember old games */
+.memories { max-width:1160px; margin-inline:auto }
+.mem-tools { display:grid; grid-template-columns:1fr .65fr 1fr; gap:15px }
+.mem-tools label, .mem-edit label { display:grid; min-width:0; gap:7px; color:var(--muted); font-size:.84rem; font-weight:500 }
+.mem-quick { gap:7px; flex-wrap:wrap; margin-top:14px }
+.mem-tools .input, .mem-edit .input { width:100%; min-width:0; min-height:44px; color:var(--text) }
+.mem-info, .mem-retro, .mem-result, .mem-game p, .mem-line p { font-size:.88rem; color:var(--muted); line-height:1.45 }
+.mem-info { margin-top:14px }
+.mem-retro { margin:4px 0 5px }
+.mem-retro input { max-width:100%; margin-bottom:8px }
+.mem-retro summary { cursor:pointer; color:var(--accent-ink); padding:8px 0 }
+.mem-heading { justify-content:space-between; flex-wrap:wrap; margin:20px 0 12px }
+.mem-heading h2, .mem-review h2 { margin:0; font-size:1.25rem; letter-spacing:-.025em }
+.mem-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr)); gap:14px; align-items:start }
+.mem-game { display:flex; flex-direction:column; min-width:0; gap:15px; padding:16px; border:1px solid var(--line); background:var(--panel); border-radius:var(--radius) }
+.mem-game:has(.mem-edit) { border-color:var(--accent-ink) }
+.mem-card { display:grid; grid-template-columns:79px minmax(0,1fr); gap:16px; align-items:center }
+.mem-card .cover { width:100%; aspect-ratio:2/3; border-radius:9px }
+.mem-card .cover .ph .full { display:none }
+.mem-card .cover .ph .ini { display:block; font-size:clamp(18px,32cqi,32px) }
+.mem-card .cover .ph { background:linear-gradient(155deg,transparent 45%,#ffffff12 45% 61%,transparent 61% 68%,#fff1 68% 73%,transparent 73%) }
+.mem-meta { color:var(--muted); font-size:.78rem; font-weight:500; font-variant-numeric:tabular-nums; margin-bottom:5px }
+.mem-game h3, .mem-line b { margin:0; font-size:1.04rem; letter-spacing:-.015em; line-height:1.24; overflow-wrap:anywhere }
+.mem-game p, .mem-line p { margin:5px 0 0 }
+.mem-game small, .mem-game strong { font-size:.82rem; color:var(--accent-ink); margin-top:6px; display:block }
 .mem-game strong { color:var(--good) }
-.mem-edit { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,189px),1fr)); gap:10px; padding-top:14px }
-.mem-edit label { display:grid; min-width:0; gap:6px; font-size:.88rem }
-.mem-edit .input { min-width:0; width:100% }
-.mem-line { padding:14px 0; border-bottom:1px solid var(--line) }
-.mem-error { color:var(--bad); overflow-wrap:anywhere }
-.memories .mem-choices button, .memories .mem-tools button, .memories .input { min-height:44px }
-@media (max-width:560px) {
-  .memories .mem-tools > *, .memories .mem-choices button { flex:auto }
-  .mem-tools .input, .mem-choices { width:100% }
-  .memories .mem-game { padding:13px }
-  .memories .mem-edit .input { font-size:16px }
+.mem-choices { gap:7px; flex-wrap:wrap }
+.mem-choices .btn { flex:1 1 auto; min-height:42px }
+.mem-edit { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); padding-top:13px; border-top:1px solid var(--line) }
+.mem-review { max-width:720px; margin:auto }
+.mem-line { border-bottom:1px solid var(--line); padding:16px 0 }
+.mem-end { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:18px 0 }
+.mem-end span { width:100%; font-size:.81rem; color:var(--muted); line-height:1.5 }
+.mem-tray { position:sticky; z-index:5; bottom:12px; padding:12px; border-radius:18px; box-shadow:0 5px 25px #0002; background:var(--panel); border:1px solid var(--line); margin-top:12px }
+.mem-tray-row { justify-content:space-between; flex-wrap:wrap }
+.mem-tray .btn { min-height:44px; flex:1 1 auto }
+.mem-error { margin:0 0 10px; color:var(--bad); overflow-wrap:anywhere }
+.mem-error:empty { display:none }
+@media(max-width:1050px) {
+  .lr-home { grid-template-columns:1fr; gap:11px }
+  .lr-destination, .lr-destination:first-child { padding:18px; min-height:0 }
+  .lr-destination p { max-width:55ch }
+}
+@media(max-width:860px) {
+  .lr-nav ~ .lr-grid .lr-aside { position:static }
+  .lr-nav ~ .lr-grid .lr-actions, .lr-nav ~ .lr-grid .lr-states { flex-wrap:wrap }
+  .lr-nav ~ .lr-grid .lr-item .btn, .lr-switches .btn, .memories .btn, .lr-nav ~ .card .btn, .lr-nav ~ .stack .btn { min-height:44px }
+  .lr-nav ~ .lr-grid .lr-states { column-gap:13px }
+  .lr-nav ~ .lr-grid .lr-shortcuts { display:none }
+  .mem-tray { bottom:calc(var(--nav-h) + var(--safe-b) + 7px); padding:9px; margin-inline:-3px }
+  .memories .input { font-size:16px }
+  .mem-tools { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:12px }
+  .mem-tools label:last-child { grid-column:1/-1 }
+  .mem-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+  .mem-quick .btn { padding-inline:2px; font-size:.81rem }
+  .mem-retro summary { padding-block:12px }
+  .mem-tray-row { gap:6px }
+  .mem-tray-row .btn { padding-inline:8px }
+}
+@media(max-width:600px) {
+  .lr-nav { margin:-10px 0 4px }
+  .lr-destination, .lr-destination:first-child { padding:15px 13px; gap:12px; border-radius:17px }
+  .lr-drawing { flex:0 0 57px }
+  .lr-destination:first-child .lr-drawing { flex-basis:28%; margin:0 0 0 auto }
+  .lr-destination:first-child .lr-next { display:none }
+  .lr-destination:first-child h2 { font-size:1.22rem }
+  .lr-destination h2 { font-size:1.03rem }
+  .lr-destination p, .lr-destination:first-child p { font-size:.85rem; margin-top:4px }
+  .lr-destination strong { font-size:.79rem; margin-top:5px }
+  .lr-destination:first-child strong { font-size:.82rem; padding:7px 10px; margin-top:10px }
+  .mem-card { grid-template-columns:67px minmax(0,1fr); gap:12px }
+  .mem-game { padding:14px }
+  .mem-info { font-size:.82rem }
+  .mem-choices { gap:4px }
+  .mem-choices .btn { padding-inline:6px }
+  .mem-list { gap:10px }
+  .lr-nav ~ .lr-grid .lr-item { overflow-wrap:anywhere }
+}
+
+.lr-filter, .lr-log-filter { margin:12px 0 }
+.lr-nav ~ .card .hist-how summary { padding:10px 0 0; cursor:pointer }
+.lr-nav ~ .card .hist-how p { margin-bottom:0 }
+.lr-nav ~ .card .hist-row, .lr-nav ~ .card .fx-log { overflow-wrap:anywhere }
+.mem-game, .mem-edit, .mem-choices { scroll-margin-block:100px 190px }
+@media (max-width:680px) {
+  .mem-search-label { display:none }
+  .mem-controls.card { padding:12px }
+  .mem-quick { margin-top:8px }
+  .mem-tools { gap:8px }
+  .mem-tools label { gap:4px }
+  .mem-info, .mem-heading { margin-top:9px }
+  .mem-retro { margin:0 }
+  .mem-retro summary { padding:9px 0 }
+  .mem-heading { margin:4px 0 10px }
+  .mem-choices button { scroll-margin-bottom:165px }
+  .lr-switches .btn { padding-inline:10px }
 }

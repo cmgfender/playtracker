@@ -33,6 +33,13 @@ for (const runtime of ['server','ios']) {
         await page.screenshot({path:process.env.LIBRARIAN_PREVIEWS + '/' + runtime + '-' + name + '.png'});
       }
     };
+    await page.locator('#lr-review').waitFor();
+    assert.equal(await page.locator('.lr-destination').count(),5);
+    await snap('home');
+    await page.locator('#lr-review').click();
+    await page.locator('#lr-filter').fill('missing-title-test');
+    assert.equal(await page.locator('.lr-item').count(),0);
+    await page.locator('#lr-filter').fill('');
     await snap('queue');
     await page.locator('.lr-explain summary').first().click();
     await page.locator('#lr-mark').click();

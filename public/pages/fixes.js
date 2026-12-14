@@ -14,7 +14,7 @@ function effectLine(x) {
   const t = e.total.after - e.total.before;
   if (t) return `${t < 0 ? 'Took' : 'Added'} <b>${hrs(t)}</b> ${t < 0 ? 'from' : 'to'} your lifetime total`;
   const moved = e.games.filter((g) => g.before && g.after && g.before.minutes !== g.after.minutes);
-  if (moved.length || e.games.some((g) => !g.before || !g.after)) return 'Moved time between games; your lifetime total stayed the same';
+  if (moved.length || e.games.some((g) => !g.before || !g.after)) return moved.length ? 'Time moved between games · same total' : 'Library updated · same total';
   const charted = e.games.find((g) => g.before && g.after && Math.abs(g.before.charted - g.after.charted) >= 1);
   if (charted) return `${charted.after.charted < charted.before.charted ? 'Took' : 'Put'} ${hrs(charted.after.charted - charted.before.charted)} ${charted.after.charted < charted.before.charted ? 'out of' : 'into'} charts; totals unchanged`;
   return 'Your hours did not change';
@@ -31,13 +31,15 @@ const dayLabel = (t) => {
 export async function fixesPage(view, stale) {
   const [r, settings] = await Promise.all([api('/changes?limit=200'), api('/settings')]);
   if (stale()) return;
-  view.innerHTML = `<div class="page-h"><h1>Recent fixes</h1><a class="btn sm" href="/librarian" data-link>${icon('book')}Librarian</a></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Recent fixes</h1><p>See how your totals changed and reverse a correction.</p></div></div>
     <div class="search">${icon('search')}<input class="input" id="fix-search" type="search" aria-label="Search fixes" placeholder="Search fixes by game or action"></div>
+    <div class="lr-switches lr-log-filter" role="group" aria-label="Filter fixes"></div>
+    <section class="card" id="fix-log"></section>
     <details class="lr-retain"><summary>Keep up to ${settings.fixes_keep} fixes for ${settings.fixes_days} days</summary>
       <form><div class="lr-fields"><label>Fixes<input required class="input" name="fixes_keep" type="number" min="20" max="2000" value="${settings.fixes_keep}"></label>
       <label>Days<input required class="input" name="fixes_days" type="number" min="7" max="3650" value="${settings.fixes_days}"></label></div>
       <p class="small muted">Shortening these limits removes older undo records the next time you make a fix.</p><button class="btn">Save limits</button></form></details>
-    <section class="card" id="fix-log"></section>`;
+    `;
   view.querySelector('form').onsubmit = async ev => {
     ev.preventDefault();
     const body = Object.fromEntries([...new FormData(ev.target)].map(([k,v]) => [k,Number(v)]));
@@ -46,17 +48,31 @@ export async function fixesPage(view, stale) {
   const input = view.querySelector('#fix-search');
   const repairsOnly = new URLSearchParams(location.search).get('review') === 'transfers';
   if (repairsOnly) input.placeholder = 'Search transfer repairs';
+  let scope = 'all';
+  const options = view.querySelector('.lr-log-filter');
+  options.innerHTML = repairsOnly ? '<a href="/librarian/fixes" data-link class="link">See all fixes</a>' :
+    [['all','All'],['undo','Can undo'],['redo','Can redo'],['undone','Undone']].map(([k,l]) =>
+      `<button class="btn sm" data-scope="${k}" aria-pressed="${k === scope}">${l}</button>`).join('');
+  options.onclick = e => {
+    const b = e.target.closest('[data-scope]');
+    if (!b) return;
+    scope = b.dataset.scope;
+    for (const tab of options.querySelectorAll('button')) tab.setAttribute('aria-pressed',String(b === tab));
+    paint();
+  };
+  const matches = x => scope === 'all' || (scope === 'undone' ? x.undone_at :
+    x.can_undo && !x.repair && (scope === 'redo') === (x.kind === 'undo'));
   input.oninput = paint;
   function paint() {
-  const query = input.value.trim().toLowerCase();
+    const query = input.value.trim().toLowerCase();
     if (stale()) return;
     let lastDay = '';
-    const rows = r.items.filter(x => !repairsOnly || x.repair).filter(x => [x.label,x.kind,...x.games.map(g => g.title),...(x.effect?.games || []).map(g => g.title)].join(' ').toLowerCase().includes(query)).map((x) => {
+    const rows = r.items.filter(matches).filter(x => !repairsOnly || x.repair).filter(x => [x.label,x.kind,...x.games.map(g => g.title),...(x.effect?.games || []).map(g => g.title)].join(' ').toLowerCase().includes(query)).map((x) => {
       const day = dayLabel(x.at);
       const head = day !== lastDay ? `<div class="day-h">${day}</div>` : '';
       lastDay = day;
       const g = x.games[0];
-      const btn = x.repair?.blocked ? '<a class="btn sm" data-link href="/librarian">Compare restore points</a>'
+      const btn = x.repair?.blocked ? '<a class="btn sm" data-link href="/librarian/review?restore=1">Compare restore points</a>'
         : x.repair ? `<button class="btn sm" data-undo="${x.id}" data-repair>Review repair</button>`
         : x.can_undo ? `<button class="btn sm" data-undo="${x.id}" data-kind="${x.kind}">${icon(x.kind === 'undo' ? 'redo' : 'undo')}${x.kind === 'undo' ? 'Redo' : 'Undo'}</button>`
         : x.undone_at ? '<span class="badge">Undone</span>' : '';
@@ -64,7 +80,7 @@ export async function fixesPage(view, stale) {
         ${g ? `<a href="/game/${g.id}" data-link tabindex="-1" aria-hidden="true">${cover(g)}</a>` : `<span class="fx-log-ic" aria-hidden="true">${icon(x.kind === 'undo' ? 'undo' : 'edit')}</span>`}
         <div class="grow">${x.repair ? '<strong>Earlier transfer changed your total</strong>' : ''}<div class="ttl">${esc(x.label)}</div><div class="sub"><span>${effectLine(x)} · ${fmtTime(x.at)}</span></div>${x.effect ? `<details><summary class="small">Before and after</summary>${effectHtml(x.effect,x.kind)}</details>` : ''}</div>${btn}</div>`;
     }).join('');
-    view.querySelector('#fix-log').innerHTML = rows ? `<div class="list dated">${rows}</div>` : query ? 'No matching fixes' : repairsOnly ? '<a href="/fixes" data-link>No transfer repairs pending. View all fixes</a>' : emptyState('undo', 'No fixes yet', 'Your changes will appear here.');
+    view.querySelector('#fix-log').innerHTML = rows ? `<div class="list dated">${rows}</div>` : query || scope !== 'all' ? 'No matching fixes' : repairsOnly ? '<a href="/librarian/fixes" data-link>No transfer repairs pending. View all fixes</a>' : emptyState('undo', 'No fixes yet', 'Your changes will appear here.');
   }
   paint();
   while (r.next && !stale()) {

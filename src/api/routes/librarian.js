@@ -1,5 +1,5 @@
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
-import { missingClassics } from '../../services/classics.js';
+import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
 import { findDuplicates } from '../../services/duplicates.js';
@@ -119,7 +119,7 @@ function review(db, include) {
     const missing = [!g.cover_url && 'cover', !g.igdb_id && 'database match', !g.release_date && 'release date'].filter(Boolean);
     if (missing.length) add(g.id, 'Details', 'details:' + g.id, 'Missing ' + missing.join(', ') + '.', { missing });
   }
-  return { repairs:transferRepairs(db).length, ledger:hours(db,include), checked: games.length, issues, scanned_at: Date.now() };
+  return { repairs:transferRepairs(db).length, ledger:hours(db,include), duplicate_count:dup.counts.suggestions + dup.counts.double_counted + (dup.counts.different_games || 0), checked: games.length, issues, scanned_at: Date.now() };
 }
 
 export function register(r, app, ctx) {
@@ -138,8 +138,20 @@ export function register(r, app, ctx) {
   };
   r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
 
-  r.get('/api/v1/librarian/classics', () => ({ items: missingClassics(db) }),
-    { summary: 'Nintendo 64 and GameCube suggestions absent from the library, with North American release years' });
+  r.get('/api/v1/librarian/overview', () => {
+    const { checked, issues, repairs, ledger, duplicate_count } = scan();
+    const open = issues.filter(x => x.state === 'open');
+    const details = open.filter(x => x.group === 'Details').length;
+    return { checked, repairs, total:ledger.total, dates:ledger.undated, systems:systems.length,
+      duplicates:duplicate_count, pending:open.length - details, details,
+      latest:db.prepare('SELECT at FROM changes ORDER BY id DESC LIMIT 1').get()?.at ?? null };
+  }, { summary: 'Library check totals, available systems and most recent change' });
+
+  r.get('/api/v1/librarian/classics', () => ({ items: missingClassics(db), systems, igdb: !!app.igdb?.configured() }),
+    { summary: 'Built-in suggestions absent from the library, with North American release years' });
+  r.get('/api/v1/librarian/discover', c => discoverClassics(db, app.igdb, c.query),
+    { summary: 'Browse releases on one system through IGDB, excluding games already in your library',
+      query: { platform:'system key', year:'release year', q:'title', page:'page starting at zero' } });
 
   r.get('/api/v1/librarian/hours/:id', c => {
     const id = Number(c.params.id);

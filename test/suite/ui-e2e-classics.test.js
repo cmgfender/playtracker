@@ -22,12 +22,17 @@ for (const runtime of ['server', 'ios']) {
     await waitView(page);
     const count = () => s.db.prepare('SELECT COUNT(*) n FROM games').get().n;
     await page.locator('#lr-remember').click();
-    const sheet = page.locator('.modal.memories');
+    const sheet = page.locator('#view .memories');
     const game = title => sheet.getByRole('article', {name:title, exact:true});
     const mario = game('Super Mario 64');
     await mario.waitFor();
     assert.equal(await game('Mario Kart 64').count(), 0);
     assert.equal(await sheet.evaluate(m => m.scrollWidth <= m.clientWidth + 1), true);
+    for (const [name,title] of [['PS1','PlayStation (PS1)'],['PS2','PlayStation 2'],['PS3','PlayStation 3'],['N64','Nintendo 64']]) {
+      await sheet.getByRole('button',{name,exact:true}).click();
+      assert.equal(await sheet.locator('.mem-heading h2').innerText(),title);
+      assert.ok(await sheet.locator('article').count() > 0);
+    }
     await sheet.locator('.mem-retro summary').click();
     await sheet.locator('input[type=file]').setInputFiles({
       name:'progress.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({Results:[
@@ -38,7 +43,7 @@ for (const runtime of ['server', 'ios']) {
     assert.equal(await sheet.locator('[data-go]').isDisabled(), true);
     await mario.getByText('Beat it',{exact:true}).click();
     await mario.locator('select').selectOption('1996');
-    await sheet.getByText('GameCube',{exact:true}).click();
+    await sheet.getByRole('button',{name:'GameCube',exact:true}).click();
     await sheet.locator('#mem-era').selectOption('2002');
     const prime = game('Metroid Prime');
     await prime.getByText('Played',{exact:true}).click();
@@ -66,3 +71,87 @@ for (const runtime of ['server', 'ios']) {
     assert.deepEqual(rec.consoleErrors, []);
   });
 }
+
+test('Librarian keeps the next date after answering and invalidates a preview edited in flight',{skip:skipReason || false},async t => {
+  const s = await startApp();
+  t.after(() => s.close());
+  const games = Array.from({length:36}, (_,i) => ({title:'Date fixture '+i,platform:'steam',playtime_minutes:1200+i}));
+  await s.ok('/import',{method:'POST',body:{games}});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const {page,rec} = await openPage(browser,s.origin,{viewport:PHONE});
+  page.setDefaultTimeout(6500);
+  await page.goto(s.origin + '/history');
+  await waitView(page);
+  assert.equal(new URL(page.url()).pathname,'/librarian/dates');
+  const first = page.locator('#hist-list .hist-row [data-undated]').first();
+  await first.click();
+  await page.locator('.hist-row[data-done]').waitFor();
+  await page.locator('#hist-more').click();
+  await page.locator('#hist-more').waitFor({state:'detached'});
+  const ids = await page.locator('#hist-list .hist-row').evaluateAll(rows => rows.map(row => row.dataset.entry));
+  assert.equal(new Set(ids).size,36);
+  await page.locator('[data-tool=add]').click();
+  const input = page.locator('#played-before [name=title]').first();
+  await input.fill('Test Play');
+  let resume;
+  const pause = new Promise(resolve => { resume = resolve; });
+  await page.route('**/playthroughs/bulk?dry_run=true',async route => {
+    const response = await route.fetch();
+    await pause;
+    await route.fulfill({response});
+  },{times:1});
+  const sent = page.waitForRequest(r => r.url().includes('playthroughs/bulk?dry_run=true'));
+  await page.locator('#ptb-preview').click();
+  await sent;
+  await input.fill('Revised Play');
+  const arrived = page.waitForResponse(r => r.url().includes('playthroughs/bulk?dry_run=true'));
+  resume();
+  await arrived;
+  await page.locator('[data-tool=dates]').click();
+  await page.locator('[data-tool=add]').click();
+  assert.equal(await input.inputValue(),'Revised Play');
+  assert.equal(await page.locator('#ptb-save').isDisabled(),true);
+  await page.locator('#ptb-preview').click();
+  await page.locator('#ptb-save:enabled').waitFor();
+  await page.goto(s.origin + '/librarian/dates?add=1&system=ps2');
+  await waitView(page);
+  await page.waitForFunction(() => document.querySelector('#played-before [name=on]')?.value === 'PlayStation 2');
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('A delayed PlayStation result cannot replace the current system or discard selections',{skip:skipReason || false},async t => {
+  const s = await startApp();
+  t.after(() => s.close());
+  s.app.igdb.configured = () => true;
+  s.app.igdb.query = async () => [];
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const {page,rec} = await openPage(browser,s.origin,{viewport:PHONE});
+  page.setDefaultTimeout(6500);
+  let release;
+  const pause = new Promise(resolve => { release = resolve; });
+  await page.route('**/librarian/discover?**',async route => {
+    const platform = new URL(route.request().url()).searchParams.get('platform');
+    if (platform === 'ps1') await pause;
+    const item = {title:'Result on '+platform,year:2007,platform,aliases:[],igdb_id:123};
+    await route.fulfill({json:{items:[item],more:false}});
+  });
+  await page.goto(s.origin + '/librarian/remember');
+  await waitView(page);
+  const requested = page.waitForRequest(r => r.url().includes('discover?platform=ps1'));
+  await page.locator('[data-system=ps1]').click();
+  await requested;
+  await page.locator('[data-system=ps3]').click();
+  const game = page.getByRole('article',{name:'Result on ps3'});
+  await game.locator('[data-pick=played]').click();
+  await game.locator('[data-hours]').fill('2.5');
+  const arrived = page.waitForResponse(r => r.url().includes('discover?platform=ps1'));
+  release();
+  await arrived;
+  await page.locator('[data-mem-back]').click();
+  assert.equal(await game.locator('[data-hours]').inputValue(),'2.5');
+  await page.locator('[data-mem-back]').click();
+  assert.equal(await page.getByText('Result on ps1').count(),0);
+  assert.deepEqual(rec.pageErrors,[]);
+});

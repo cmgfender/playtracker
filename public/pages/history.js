@@ -1,4 +1,4 @@
-import { $, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
+import { plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
 import { changeToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 
@@ -11,7 +11,7 @@ export async function historyPage(view, stale) {
   if (stale()) return;
   const steam = (accts.items || accts).filter((a) => a.platform === 'steam');
   const m = rev.meter;
-  const all = Object.values(m).reduce((a, x) => a + x, 0) || 1;
+  const all = Object.values(m).reduce((a, x) => a + x, 0);
   const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', 'color-mix(in srgb, var(--good) 45%, var(--panel))', 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'On no date']];
   // years from the oldest evidence (release, first unlock, first played...) to tracking start;
   // with none, 25 years back (and never later than 1970: an old console's games go back that far)
@@ -54,34 +54,53 @@ export async function historyPage(view, stale) {
           <button class="btn sm ghost" data-auto>Use Vestigo’s guess</button>
           <button class="btn sm ghost" data-keep>Keep mine</button></div>
       </div></div>`;
+  const tabs = [['dates','Review dates'],['add','Add by hand'],...(steam.length ? [['steam','Steam dates']] : [])];
+  const params = new URLSearchParams(location.search);
   view.innerHTML = `
-    <div class="page-h"><div><h1>Date old games</h1><p>For play from before Vestigo was watching, your platforms report how many hours, not when. Tell it roughly when you played, and every chart and Year in review gets more accurate. Each answer can be undone.</p><details class="hist-how"><summary class="small link">How the dates are guessed</summary><p class="small muted">Vestigo guesses the dates from clues like achievements, release dates and when you first played. The hours are real and always count; the dates only decide which days, months and years they show up in. The games it's least sure about are the ones worth answering.</p></details></div></div>
-    <div class="card"><div class="card-h"><h2>How sure the dates are</h2><span class="small muted"><b class="hist-sure" data-sure="${m.high + m.manual + m.medium}" data-all="${all}">${fmtHours(m.high + m.manual + m.medium, 0)}h</b> of ${fmtHours(all, 0)}h dated from clues</span></div>
+    <div class="page-h"><div><h1>Date old games</h1><p>Place earlier play on your timeline. A rough year is enough.</p></div></div>
+    <div class="lr-switches" role="group" aria-label="Date tools">${tabs.map(([id,name]) =>
+      `<button class="btn sm" data-tool="${id}">${name}</button>`).join('')}</div>
+    ${all ? `    <div class="card" data-panel="dates"><div class="card-h"><h2>Playtime by date confidence</h2><span class="small muted"><b class="hist-sure" data-sure="${m.high + m.manual + m.medium}" data-all="${all}">${fmtMin(m.high + m.manual + m.medium)}</b> of ${fmtMin(all)} placed with confidence</span></div>
       <div class="meter" style="height:12px;display:flex">${seg.map(([k, c]) => (m[k] ? `<i style="width:${(m[k] / all) * 100}%;background:${c}" title="${k}"></i>` : '')).join('')}</div>
-      <div class="row wrap" style="margin-top:10px;gap:14px">${seg.map(([k, c, l]) => `<span class="tiny"><span class="dot" style="background:${c}"></span> ${l} ${fmtHours(m[k], 0)}h</span>`).join('')}</div>
-      <p class="tiny muted" style="margin-bottom:0">${rev.style ? `Dating uses your own play pattern, learned from ${rev.style.games} games tracked from start to finish.` : 'Once a few games have been tracked from first session to last, Vestigo learns how you spread play over a game and dates history the same way.'}</p></div>
-    <div class="card" style="margin-top:16px" id="played-before"><div class="card-h"><h2>Games you played before Vestigo</h2><span class="tiny muted">from the 80s on</span></div>
-      <p class="small muted" style="margin-top:-6px">One line per time you played a game: the console, the year, roughly how long if you remember. Games are found in your library or added. Each line is a play of its own, and one Undo takes the whole list back.</p>
+      <div class="row wrap" style="margin-top:10px;gap:14px">${seg.filter(([k]) => m[k]).map(([k, c, l]) => `<span class="tiny"><span class="dot" style="background:${c}"></span> ${l} ${fmtMin(m[k])}</span>`).join('')}</div>
+      <details class="hist-how"><summary class="small link">How the dates are guessed</summary>
+        <p class="small muted">Release dates, achievements and first sessions help place earlier play. Changing the dates moves hours between years without changing your lifetime total.</p>
+        ${rev.style ? `<p class="small muted">Your estimates also use your play pattern from ${plural(rev.style.games,'game')} tracked from start to finish.</p>` : ''}</details></div>` : ''}
+    <div class="card" data-panel="add" id="played-before"><div class="card-h"><h2>Add past play</h2></div>
+      <p class="small muted">Add a row for each playthrough. Only the title is required. One undo reverses this batch.</p>
+      <p class="small"><a class="link" href="/librarian/remember" data-link>Browse games by system</a></p>
       <datalist id="ptb-plats"></datalist>
       <div class="ptb-rows stack" style="gap:8px">${Array.from({ length: 3 }, (_, i) => ptbRow(i === 0)).join('')}</div>
       <div class="row wrap" style="margin-top:10px;gap:8px"><button class="btn sm ghost" id="ptb-more">${icon('plus')}Another line</button><span class="grow"></span><button class="btn sm" id="ptb-preview">See what changes</button><button class="btn sm primary" id="ptb-save" disabled>Add them</button></div>
       <section class="fx-preview" id="ptb-out" aria-live="polite" hidden></section></div>
-    ${steam.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Steam purchase dates</h2><a class="small link" href="https://store.steampowered.com/account/licenses/" target="_blank" rel="noopener">Open your licenses page${icon('external', 'ic-inline')}</a></div>
+    ${steam.length ? `<div class="card" data-panel="steam"><div class="card-h"><h2>Steam purchase dates</h2><a class="small link" href="https://store.steampowered.com/account/licenses/" target="_blank" rel="noopener">Open your licenses page${icon('external', 'ic-inline')}</a></div>
       <p class="small muted" style="margin-top:0">Steam never shares when you got a game, but its licenses page lists it. Select the whole table there${window.vestigoApp ? ' (easiest on a computer)' : ' (Ctrl+A works)'}, copy, and paste it here — every matched game gets a start date for its history.</p>
       <div class="field"><textarea class="input" id="lic-text" aria-label="Steam licenses table" rows="4" style="height:auto;padding:10px 12px;font-family:var(--mono, monospace);font-size:12.5px" placeholder="20 Nov, 2015	Counter-Strike: Global Offensive	Steam Store"></textarea></div>
       <div class="row wrap" style="margin-top:10px">${steam.length > 1 ? `<select class="input sm" id="lic-acc" style="width:auto" aria-label="Steam account">${steam.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>` : `<input type="hidden" id="lic-acc" value="${steam[0].id}">`}
         <button class="btn primary sm" id="lic-go">Import purchase dates</button><span class="tiny muted" id="lic-res"></span></div></div>` : ''}
-    ${rev.check?.length ? `<div class="card" style="margin-top:16px" id="hist-check"><div class="card-h"><h2>Check your dates</h2><span class="tiny muted">${rev.check.length} game${rev.check.length === 1 ? '' : 's'}</span></div>
+    ${rev.check?.length ? `<div class="card" style="margin-top:16px" data-panel="dates" id="hist-check"><div class="card-h"><h2>Check your dates</h2><span class="tiny muted">${rev.check.length} game${rev.check.length === 1 ? '' : 's'}</span></div>
       <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let Vestigo date them from the evidence, or keep yours.</p>
       ${rev.check.map(checkRow).join('')}</div>` : ''}
-    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${rev.total} games · ${fmtHours(rev.uncertain_minutes, 0)}h uncertain</span></div>
-      <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>Nothing left to answer</h2><p>All your play from before Vestigo is dated from good clues or by you.</p></div>`}</div>
+    <div class="card" data-panel="dates" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${plural(rev.total,'game')}${rev.uncertain_minutes ? ' · ' + fmtMin(rev.uncertain_minutes) + ' uncertain' : ''}</span></div>
+      <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>No dates waiting</h2><p>There are no more dates to estimate. <a class="link" href="/librarian/remember" data-link>Remember old games</a></p></div>`}</div>
       ${rev.total > rev.items.length ? '<button class="btn sm ghost" id="hist-more" style="margin-top:10px">Show more</button>' : ''}</div>`;
-  bindBulk(view);
+  const choose = id => {
+    for (const tab of view.querySelectorAll('[data-tool]')) tab.setAttribute('aria-pressed', String(tab.dataset.tool === id));
+    for (const panel of view.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== id;
+  };
+  for (const tab of view.querySelectorAll('[data-tool]')) tab.onclick = () => choose(tab.dataset.tool);
+  choose(params.has('add') || !(all || rev.total || rev.check?.length) ? 'add' : 'dates');
+  bindBulk(view, params.get('system'));
   let offset = rev.items.length;
   // a row answered fades; its toast can take the answer back (and the page then shows it again)
-  const done = (el, msg, r) => { el.style.opacity = '.45'; el.querySelectorAll('button,select,input').forEach((x) => { x.disabled = true; }); if (msg) changeToast(r?.change, rerender, msg); };
+  const done = (el, msg, r) => {
+    if (el.matches('.hist-row') && !el.dataset.done) { el.dataset.done = '1'; offset--; }
+    el.style.opacity = '.45'; el.querySelectorAll('button,select,input').forEach((x) => { x.disabled = true; }); if (msg) changeToast(r?.change, rerender, msg); };
   const patch = (entry, body) => api(`/entries/${entry}/history`, { method: 'PATCH', body });
+  let revision = 0;
+  const invalidateSteam = () => { ++revision; view.querySelector('#lic-res').textContent = ''; };
+  view.querySelector('#lic-text')?.addEventListener('input',invalidateSteam);
+  view.querySelector('#lic-acc')?.addEventListener('change',invalidateSteam);
   view.addEventListener('change', periodChange);
   view.addEventListener('click', async (e) => {
     const ck = e.target.closest('.hist-check');
@@ -115,25 +134,40 @@ export async function historyPage(view, stale) {
       return undefined;
     }
     if (e.target.closest('#hist-more')) {
-      const more = await api(`/history/review?limit=30&offset=${offset}`);
-      offset += more.items.length;
-      $('#hist-list').insertAdjacentHTML('beforeend', more.items.map(row).join(''));
-      if (offset >= more.total || !more.items.length) e.target.closest('#hist-more').remove();
+      const control = e.target.closest('#hist-more');
+      control.disabled = true;
+      try {
+        const start = offset;
+        const more = await api(`/history/review?limit=30&offset=${start}`);
+        if (stale() || start !== offset) return;
+        offset += more.items.length;
+        view.querySelector('#hist-list').insertAdjacentHTML('beforeend', more.items.map(row).join(''));
+        if (offset >= more.total || !more.items.length) control.remove();
+      } catch (err) { fail(err); }
+      finally { control.disabled = false; }
       return;
     }
     if (e.target.closest('#lic-go')) {
       const text = $('#lic-text').value.trim();
       if (!text) return toast('Paste the licenses table first', { bad: true });
-      const url = (dry) => `/accounts/${$('#lic-acc').value}/licenses${dry ? '?dry_run=true' : ''}`;
+      invalidateSteam();
+      const request = revision;
+      const account = $('#lic-acc').value;
+      const url = (dry) => `/accounts/${account}/licenses${dry ? '?dry_run=true' : ''}`;
       try {
         const p = await api(url(true), { method: 'POST', body: { text } });
+        if (stale() || request !== revision) return;
         $('#lic-res').innerHTML = `Preview: ${p.licenses} licenses · ${p.matched} games matched · ${p.history_redated} would be re-dated${p.unmatched ? ` · ${p.unmatched} not in library (bundles, DLC, removed)` : ''} <button class="btn sm primary" id="lic-apply">Apply</button>`;
-        $('#lic-apply').addEventListener('click', async () => {
+        $('#lic-apply').addEventListener('click', async ev => {
+          const apply = ev.currentTarget;
+          if (request !== revision || apply.disabled) return;
+          apply.disabled = true;
           try {
             const r = await api(url(false), { method: 'POST', body: { text } });
+            if (stale() || request !== revision) return;
             $('#lic-res').textContent = `${r.licenses} licenses read · ${r.matched} games matched · ${r.history_redated} re-dated`;
             toast(`Purchase dates added to ${r.matched} games`);
-          } catch (err) { fail(err); }
+          } catch (err) { apply.disabled = false; fail(err); }
         });
       } catch (err) { fail(err); }
     }
@@ -149,16 +183,20 @@ function ptbRow(example = false) {
     <input class="input sm" name="title" placeholder="${example ? 'Super Mario Bros. 3' : 'Game'}" aria-label="Game">
     <input class="input sm" name="on" list="ptb-plats" placeholder="${example ? 'NES' : 'Console'}" aria-label="Played on">
     <input class="input sm" name="year" type="number" min="1950" max="${yr}" placeholder="${example ? '1990' : 'Year'}" aria-label="Year">
-    <input class="input sm" name="hours" type="number" min="0" step="0.5" placeholder="Hours" aria-label="Hours, roughly (optional)">
+    <input class="input sm" name="hours" type="number" min="0.01" step="any" placeholder="Hours" aria-label="Hours, roughly (optional)">
     <select class="input sm" name="status" aria-label="Status"><option value="">No status</option><option value="beaten">Beaten</option><option value="completed">Completed (100%)</option><option value="dropped">Dropped</option></select>
     <button class="btn sm ghost icon-only" data-ptb-del aria-label="Remove this line">${icon('x')}</button></div>`;
 }
 
-function bindBulk(view) {
+function bindBulk(view, system) {
   const box = view.querySelector('#played-before');
   if (!box) return;
   // the page may be left or redrawn before the list arrives (as fix.js does)
-  playedOnList().then((items) => { const dl = box.querySelector('#ptb-plats'); if (dl) dl.innerHTML = (items || []).map((x) => `<option value="${esc(x.label)}">`).join(''); });
+  playedOnList().then((items) => {
+    const input = box.querySelector('[name=on]');
+    const match = items?.find(x => x.platform === system);
+    if (input && match && !input.value) { input.value = match.label; stale(); }
+    const dl = box.querySelector('#ptb-plats'); if (dl) dl.innerHTML = (items || []).map((x) => `<option value="${esc(x.label)}">`).join(''); });
   const out = box.querySelector('#ptb-out'); const save = box.querySelector('#ptb-save');
   const rows = () => [...box.querySelectorAll('.ptb-row')].map((r) => {
     const v = (n) => r.querySelector(`[name=${n}]`).value.trim();
@@ -166,30 +204,37 @@ function bindBulk(view) {
     const h = Number(v('hours'));
     return { title: v('title'), platform: v('on') || 'other', ...(v('year') ? { year: Number(v('year')) } : {}), ...(h > 0 ? { minutes: Math.round(h * 60) } : {}), ...(v('status') ? { status: v('status') } : {}) };
   }).filter(Boolean);
-  const stale = () => { save.disabled = true; out.hidden = true; };
+  let revision = 0, approved;
+  const stale = () => { ++revision; approved = null; save.disabled = true; out.hidden = true; };
   box.addEventListener('input', stale);
   box.addEventListener('click', async (e) => {
     if (e.target.closest('#ptb-more')) { box.querySelector('.ptb-rows').insertAdjacentHTML('beforeend', ptbRow()); box.querySelector('.ptb-row:last-child [name=title]').focus(); return; }
     const del = e.target.closest('[data-ptb-del]');
     if (del) { del.closest('.ptb-row').remove(); stale(); return; }
     if (e.target.closest('#ptb-preview')) {
+      stale();
+      const request = revision;
+      for (const input of box.querySelectorAll('input[type=number]')) if (!input.reportValidity()) return;
       const list = rows();
       if (!list.length) { toast('Type a game on the first line', { bad: true }); return; }
       out.hidden = false; out.innerHTML = '<h3>What changes</h3><p class="fx-note pulse">Working it out…</p>';
       try {
         const p = await api('/playthroughs/bulk?dry_run=true', { method: 'POST', body: { rows: list } });
+        if (request !== revision) return;
+        approved = list;
         out.innerHTML = `<h3>What changes</h3>${effectHtml(p.effect, p.kind)}`;
         save.disabled = false; save.textContent = list.length === 1 ? 'Add it' : `Add ${list.length} plays`;
-      } catch (err) { out.innerHTML = `<h3>What changes</h3><p class="fx-warn">${icon('info', 'ic-inline')}${esc(err.message)}</p>`; }
+      } catch (err) { if (request !== revision) return; out.innerHTML = `<h3>What changes</h3><p class="fx-warn">${icon('info', 'ic-inline')}${esc(err.message)}</p>`; }
       return;
     }
-    if (e.target.closest('#ptb-save') && !save.disabled) {
+    if (e.target.closest('#ptb-save') && !save.disabled && approved) {
+      box.inert = true;
       save.disabled = true;
       try {
-        const r = await api('/playthroughs/bulk', { method: 'POST', body: { rows: rows() } });
+        const r = await api('/playthroughs/bulk', { method: 'POST', body: { rows: approved } });
         changeToast(r.change, rerender);
         rerender();
-      } catch (err) { fail(err); save.disabled = false; }
+      } catch (err) { fail(err); box.inert = false; save.disabled = false; }
     }
   });
 }

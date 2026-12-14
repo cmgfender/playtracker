@@ -91,7 +91,7 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
     if (s) return ['good', `${plural(s.games_seen || 0, 'game')} ${a.push ? 'reported' : 'imported'}`];
     return ['', a.push ? 'Waiting for the first report' : 'Waiting for the first sync'];
   };
-  const nd = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
+  const nd = dupes ? dupes.counts.suggestions + dupes.counts.double_counted + (dupes.counts.different_games || 0) : 0;
   const rows = hist?.rows || [];
   const histMin = rows.reduce((t, r) => t + r.minutes, 0);
   const solid = rows.filter((r) => r.confidence === 'high' || r.confidence === 'medium').reduce((t, r) => t + r.minutes, 0);
@@ -104,10 +104,10 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
       text: connected ? `<ul class="ck-acc">${accounts.map((a) => { const [cls, t] = status(a); return `<li class="${cls}">${platDot(a.platform)}<b>${esc(a.name)}</b><span>${esc(t)}</span></li>`; }).join('')}</ul>` : 'Your library and lifetime hours arrive with the first sync, dated as history.' },
     { title: 'Review duplicates', done: hasData && !nd,
       text: !hasData ? 'Editions and copies on several platforms, looked for after the import.' : nd ? `${plural(nd, 'possible duplicate')} found` : 'Nothing is counted twice',
-      act: hasData && nd ? '<a class="btn sm" href="/duplicates" data-link>Review</a>' : '' },
+      act: hasData && nd ? '<a class="btn sm" href="/librarian/duplicates" data-link>Review</a>' : '' },
     { title: 'Date old playtime', done: hasData && pctSolid >= 80,
       text: !hasData ? 'Hours played before tracking are dated from what the platforms report.' : histMin ? `${pctSolid}% of the ${fmtHours(histMin)}h before tracking is dated solidly` : 'No history before tracking to date',
-      act: hasData && pctSolid < 80 ? '<a class="btn sm" href="/history" data-link>Date old games</a>' : '' },
+      act: hasData && pctSolid < 80 ? '<a class="btn sm" href="/librarian/dates" data-link>Date old games</a>' : '' },
     ...(state.authEnabled || state.runtime === 'ios' ? [] : [{ title: 'Protect with a password', done: false, text: 'Until you set one, anyone who can reach this server can see and change your data.', act: `<a class="btn sm" href="/settings#security" data-link>${icon('key')}Set a password</a>` }]),
   ];
   const active = steps.findIndex((s) => !s.done);
@@ -230,7 +230,7 @@ export async function dashboard(view, stale) {
   const health = trackingHealth(d.accounts);
   const sample = window.vestigoApp?.demo === true;
   // things to look at, each only while there is something to do
-  const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted : 0;
+  const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted + (dupes.counts.different_games || 0) : 0;
   const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
   const attention = [
     // a sign-in to renew (turned down, or running out within 10 days): its own fix, in its own words
@@ -238,10 +238,10 @@ export async function dashboard(view, stale) {
     health && health.level !== 'good' && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
       && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
     // only a real double count says "counted twice": merge suggestions are separate copies, each counted once
-    nDupes && ['/duplicates', 'dupes', dupes.counts.double_counted
+    nDupes && ['/librarian/duplicates', 'dupes', dupes.counts.double_counted
       ? (dupes.counts.double_counted === 1 ? 'A game may be counted twice' : `${dupes.counts.double_counted} games may be counted twice`)
       : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Merge them or leave one out' : 'Merge copies of one game, or keep them apart'],
-    nRough && ['/history', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
+    nRough && ['/librarian/dates', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
     gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
     // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself

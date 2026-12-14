@@ -109,7 +109,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], ['/librarian', 'Librarian', 'Librarian · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/duplicates', 'Duplicates', 'Duplicates · Vestigo'], ['/history', 'Date old games', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
+    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Librarian','Recent fixes · Vestigo'], ['/librarian/review','Librarian','Library review · Vestigo'], ['/librarian/remember','Librarian','Remember old games · Vestigo'], ['/duplicates', 'Librarian', 'Duplicates · Vestigo'], ['/history', 'Librarian', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
   ];
@@ -227,8 +227,8 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(new URL(p.page.url()).pathname, '/library');
       await spa(p, p.page.locator('.topbar .top-more'), 'More');
       const links = (await p.page.locator('#view .more-feature .ttl, #view .more-row .ttl').allInnerTexts()).map((x) => x.trim());
-      assert.deepEqual(links, ['Duplicates', 'Date old games', 'Recent fixes', 'Accounts', 'Settings', 'System', 'API']);
-      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['tidy up', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
+      assert.deepEqual(links, ['Accounts', 'Settings', 'System', 'API']);
+      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
       await spa(p, p.page.locator('#view .item', { hasText: 'Accounts' }), 'Accounts');
       assert.equal(await p.page.title(), 'Accounts · Vestigo');
       await p.page.goBack();
@@ -2391,12 +2391,12 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('4.2 grouped navigation: Track (Today, Library, Librarian, Trophies, Activity, You), Tidy up, Setup, Advanced; Year in review in You; the phone settings gear shows a dot named with the counts, and More counts them per row', async () => {
+  test('4.2 grouped navigation: Track (Today, Library, Librarian, Trophies, Activity, You), Setup, Advanced; Year in review in You; the Librarian tab counts duplicates and More counts errors', async () => {
     const extra = await S.ok('/games', { method: 'POST', body: { title: 'Hollow Knight Voidheart Edition', merge: false } });
     const log = S.db.prepare('INSERT INTO logs(time, level, source, message) VALUES (?, ?, ?, ?)').run(Date.now(), 'error', 'sync', 'e2e: Steam said no').lastInsertRowid;
     try {
       const sum = await S.ok('/duplicates?summary=true');
-      const dupes = sum.counts.suggestions + sum.counts.double_counted;
+      const dupes = sum.counts.suggestions + sum.counts.double_counted + (sum.counts.different_games || 0);
       const errors = (await S.ok('/logs?level=error&limit=1')).counts_24h.error;
       assert.ok(dupes > 0 && errors > 0, `the fixture has duplicates (${dupes}) and errors (${errors})`);
       const accounts = (await S.ok('/accounts')).length;
@@ -2408,7 +2408,6 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         }));
         assert.deepEqual(groups, [
           ['group', 'Track', ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You']],
-          ['group', 'Tidy up', ['Duplicates', 'Date old games', 'Recent fixes']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);
@@ -2425,11 +2424,13 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         const tab = p.page.locator('.topbar .top-more');
         await tab.locator('.pip:not(.hide)').waitFor();
         assert.ok(await tab.locator('.pip').evaluate((e) => e.classList.contains('bad')), 'errors make the dot the error colour');
-        assert.equal(await tab.getAttribute('aria-label'), `Settings and more, ${errors} error${errors === 1 ? '' : 's'}, ${dupes} duplicate${dupes === 1 ? '' : 's'}`, 'the tab says what the dot means');
+        assert.equal(await tab.getAttribute('aria-label'), `Settings and more, ${errors} error${errors === 1 ? '' : 's'}`, 'the tab says what the dot means');
         assert.deepEqual((await p.page.locator('.tabbar a').allInnerTexts()).map((x) => x.trim()), ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You'], 'six tabs, none of them a catch-all');
         await spa(p, tab, 'More');
         const row = (t) => p.page.locator('#view .more-row', { hasText: t });
-        await waitUntil(async () => (await row('Duplicates').locator('[data-count="dupes"]').textContent()) === String(dupes), { message: 'More counts duplicates' });
+        const badge = p.page.locator('.tabbar [data-nav="/librarian"]');
+        await badge.locator('.lr-pip:not(.hide)').waitFor();
+        assert.equal(await badge.getAttribute('aria-label'), `Librarian, ${dupes} possible duplicate${dupes === 1 ? '' : 's'}`);
         assert.equal(await row('System').locator('[data-count="errors"]').textContent(), String(errors));
         assert.match(await row('Accounts').innerText(), new RegExp(`${accounts} accounts?`));
         assert.equal(await row('Settings').locator('.badge').count(), 0, 'rows without anything to count show no number');
@@ -2887,7 +2888,7 @@ describe('Home: tracking health', UI, () => {
     const extra = [];
     for (const title of ['Celeste', 'Celeste Deluxe Edition']) extra.push((await S.ok('/games', { method: 'POST', body: { title, merge: false } })).id);
     const dupes = await S.ok('/duplicates?summary=true');
-    const n = dupes.counts.suggestions + dupes.counts.double_counted;
+    const n = dupes.counts.suggestions + dupes.counts.double_counted + (dupes.counts.different_games || 0);
     const { h, page } = await home();
     try {
       assert.ok(n > 0, 'the fixture has duplicates');
@@ -2952,7 +2953,8 @@ describe('Offline: service worker cache and banner', UI, () => {
       assert.equal(await page.locator('#view h1').innerText(), shown, 'Home shows its last data');
       assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Retry$/);
       assert.equal(await page.locator('#offline-bar').getAttribute('role'), 'status');
-      await page.locator('.side a.nav-link', { hasText: 'Duplicates' }).click();
+      await page.locator('.side a.nav-link', { hasText: 'Librarian' }).click();
+      await page.locator('#lr-duplicates').click();
       await waitView(page);
       assert.match(await page.locator('#view').innerText(), /Can’t reach your Vestigo server[\s\S]*not been saved for offline use/, 'a page never cached says so instead of failing (the device is online: the server is what is out of reach)');
       assert.deepEqual(h.rec.pageErrors, []);

@@ -1,10 +1,9 @@
 import { api, cover, esc, fail, fmtDate, fmtTime, fmtMin, icon, modal, navigate, plat, rerender, toast } from '../app.js';
 import { changeToast, effectHtml, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
-import { rememberGames } from './remember.js';
 import { addPlaySteps } from './addplay.js';
 
-const art = `<svg class="lr-art" viewBox="0 0 254 156" aria-hidden="true">
+export const reviewArt = `<svg class="lr-art" viewBox="0 0 254 156" aria-hidden="true">
   <defs><linearGradient id="lr-book" x2="1" y2="1"><stop stop-color="#b8aaff"/><stop offset="1" stop-color="#674ae1"/></linearGradient></defs>
   <g transform="translate(26,6)" stroke-linejoin="round">
     <ellipse cx="108" cy="128" rx="94" ry="10" fill="#191639" opacity=".35"/>
@@ -127,7 +126,7 @@ async function tools(id, issue) {
     } });
 }
 
-export async function librarian(view, stale) {
+export async function libraryReview(view, stale) {
   const { checked, issues, ledger, scanned_at, repairs } = await api('/librarian');
   const key = 'vestigo.librarian.review';
   let seen = null;
@@ -141,25 +140,24 @@ export async function librarian(view, stale) {
   const open = count('open');
   const details = issues.filter(x => x.state === 'open' && x.group === 'Details').length;
   const priority = open - details;
-  view.innerHTML = `<div class="page-h"><h1>Librarian</h1><a class="btn sm" href="/fixes" data-link>${icon('history')}Recent fixes</a></div>
-    ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
-    <section class="lr-hero">${art}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
-      <h2>${priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
-      <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}Preview each fix before saving.</p></div></section>
+  view.innerHTML = `<div class="page-h"><h1>Library review</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
+    ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/librarian/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
+    <section class="lr-hero">${reviewArt}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
+      <h2>${!checked ? 'Your first review' : priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
+      <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}${checked ? 'Preview each fix before saving.' : 'Add a game or connect a library to get suggestions.'}</p></div></section>
     <div class="lr-health">
       ${explainHours(ledger)}
-      <div class="lr-actions"><button class="btn sm" id="lr-remember">${icon('library')}Remember old games</button>
+      <div class="lr-actions">
       <button class="btn sm" id="lr-new">New since review</button>
       <button class="btn sm" id="lr-mark" title="Remember this scan on this device">Mark scan reviewed</button>
       <button class="btn sm" id="lr-points">${icon('history')}Restore points</button></div>
       <span class="muted small">Checked ${esc(fmtTime(scanned_at))} · Review markers stay on this device.</span></div>
-    <div class="lr-grid"><section><div id="lr-tabs"></div><div id="lr-list"></div></section>
+    <div class="lr-grid"><section><div class="search lr-filter">${icon('search')}<input type="search" class="input" id="lr-filter" placeholder="Filter suggestions…" aria-label="Filter suggestions by game, platform or reason"></div><div id="lr-tabs"></div><div id="lr-list"></div></section>
     <aside class="card lr-aside"><h2>Fix a game</h2><p class="muted small">Adjust hours, move play between releases or fill in missing history.</p>
-      <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game…" aria-label="Find a game"></div>
+      <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game to fix…" aria-label="Find a game"></div>
       <div class="list" id="lr-results" aria-live="polite"></div>
-      <div class="lr-shortcuts"><a href="/history" data-link>${icon('history')}Date old games</a><a href="/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></aside></div>`;
+      <div class="lr-shortcuts"><a href="/librarian/dates" data-link>${icon('history')}Date old games</a><a href="/librarian/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></aside></div>`;
   const q = s => view.querySelector(s);
-  q('#lr-remember').onclick = e => rememberGames(e.currentTarget);
   function draw() {
     const rows = issues.filter(x => x.state === state);
     const groups = ['All', ...new Set(rows.map(x => x.group))];
@@ -168,7 +166,8 @@ export async function librarian(view, stale) {
     q('#lr-new').setAttribute('aria-pressed', String(group === 'New'));
     if (group === 'New' && state === 'open' && newCount()) groups.push('New');
     if (!groups.includes(group)) group = 'All';
-    const filtered = rows.filter(x => group === 'All' || x.group === group || (group === 'New' && fresh(x)));
+    const term = q('#lr-filter').value.trim().toLowerCase();
+    const filtered = rows.filter(x => [x.title,x.other,x.why,x.group,x.platform,...(x.copies || []).map(e => e.platform)].join(' ').toLowerCase().includes(term)).filter(x => group === 'All' || x.group === group || (group === 'New' && fresh(x)));
     const index = new Map(issues.map((x,i) => [x,i]));
     q('#lr-tabs').innerHTML = `<div class="lr-states">${[['open','Queue'],['later','Later'],['kept','Kept']].map(([key,label]) => `<button data-state="${key}" aria-pressed="${key === state}">${label} <span>${count(key)}</span></button>`).join('')}</div>
       ${rows.length ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${k === 'All' ? rows.length : k === 'New' ? newCount() : rows.filter(x => x.group === k).length}</button>`).join('')}</div>` : ''}
@@ -183,8 +182,9 @@ export async function librarian(view, stale) {
           ${state === 'open' ? '<button class="btn sm ghost" data-decide="later" title="Review in seven days">Later</button><button class="btn sm ghost" data-decide="kept">Keep as is</button>' : '<button class="btn sm ghost" data-decide="open">Reopen</button>'}</div></div>
       ${x.action && state === 'open' ? `<input type="checkbox" aria-label="Select ${esc(x.title)}" ${selected.has(x) ? 'checked' : ''}>` : ''}</article>`).join('') +
       (filtered.length > limit ? '<button class="btn" id="lr-more">Show more</button>' : '') +
-      (!rows.length ? `<p class="card lr-empty">${state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : 'No pending suggestions. You can still search for a game to make a correction.'}</p>` : '');
+      (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : 'No pending suggestions. You can still search for a game to make a correction.'}</p>` : '');
   }
+  q('#lr-filter').oninput = () => { limit = 30; draw(); };
   draw();
   let timer;
   q('#lr-search').oninput = ev => {
@@ -247,9 +247,10 @@ export async function librarian(view, stale) {
       draw();
     } catch (err) { b.disabled = false; fail(err); }
   });
+  if (new URLSearchParams(location.search).has('restore')) await restorePoints().catch(fail);
   const game = Number(new URLSearchParams(location.search).get('game'));
   if (game) {
-    history.replaceState(history.state, '', '/librarian');
+    history.replaceState(history.state, '', '/librarian/review');
     await tools(game).catch(fail);
   }
 }
