@@ -6,10 +6,12 @@ import { consoleQuery } from '../../public/find.js';
 test('A console shortcut must not absorb a game title', () => {
   for (const [text,id] of [['PS1','ps1'], ['PlayStation 2','ps2'], ['my PS3 games','ps3'],
     ['games I played on N64','n64'], ['GameCube','gamecube'], ['Game Cube games','gamecube'], ['Game Boy','gb'],
+    ['What did I play on Nintendo 64?', 'n64'], ['I had a PS2','ps2'], ['my Nintendo GameCube','gamecube'],
+    ['my PlayStation 2 collection','ps2'], ['I had a PS1','ps1'], ['my n64 games?','n64'],
     ['Game Boy Color','gbc'], ['Game Boy Advance','gba']]) {
     assert.equal(consoleQuery(text),id);
   }
-  for (const text of ['Super Mario 64','Mario Kart 64','Wii Sports','PS2 Classics Collection','Xbox 360 Arcade Hits','toString','constructor']) {
+  for (const text of ['Super Mario 64','Mario Kart 64','Wii Sports','PS2 Classics Collection','PlayStation 2 Collection','Game Boy Advance Wars','My Wii Sports Collection','Xbox 360 Arcade Hits','toString','constructor']) {
     assert.equal(consoleQuery(text),null,text);
   }
 });

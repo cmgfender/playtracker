@@ -319,6 +319,9 @@ export function setTitle(page = '') {
 }
 
 // ---------- API client ----------
+// A connected device can still be talking to an older server.
+export const hasPlayed = (g) => g.is_played ?? !!(g.minutes || g.last_played_at || ['playing', 'beaten', 'completed', 'dropped'].includes(g.status));
+
 export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   const generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
@@ -1714,16 +1717,16 @@ export function palette() {
         const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
         if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
           sub:'Passwords and TV pairing are managed on your Vestigo server. Open Help.'});
-        const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : 'Unplayed'}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
+        const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q } : {}), limit: '6', hidden: 'all', sort: 'recent' })}`), series]).then(([r, fr]) => {
+        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all' } : { played: 'true' }), limit: '6', sort: 'recent' })}`), series]).then(([r, fr]) => {
           if (my !== seq || !el.isConnected) return;
           // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
           const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
           const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Not in your library: add it, played or not', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
-          draw([{ id: 'games', title: q ? 'Games' : 'Recently played', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
+          draw([{ id: 'games', title: q ? 'Games' : 'Played games', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
         }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
         return pending;
       };

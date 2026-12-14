@@ -38,6 +38,9 @@ const goals = [
   ['PlayStation 3', 'Remember old games','/librarian/remember?system=ps3','PlayStation 3'],
   ['games I played on N64', 'Remember old games','/librarian/remember?system=n64','Nintendo 64'],
   ['GameCube', 'Remember old games','/librarian/remember?system=gamecube','GameCube'],
+  ['I had a PS2', 'Remember old games','/librarian/remember?system=ps2','PlayStation 2'],
+  ['What did I play on Nintendo 64?', 'Remember old games','/librarian/remember?system=n64','Nintendo 64'],
+  ['my Nintendo GameCube', 'Remember old games','/librarian/remember?system=gamecube','GameCube'],
   ['fix my hours','Library review','/librarian/review'],
   ['counted twice','Duplicates','/librarian/duplicates'],
   ['missing dates','Date old games','/librarian/dates'],
@@ -228,4 +231,126 @@ test('Manual first library with unavailable duplicate and date checks, then reco
   assert.equal(await page.getByText('Finish setting up',{exact:true}).count(),0);
   assert.equal(await page.getByText('Couldn’t check play dates.',{exact:true}).count(),0);
   assert.equal(app.db.prepare('SELECT count(*) n FROM games').get().n,1);
+});
+
+async function openLibrary(h) {
+  await h.home();
+  await h.page.getByRole('navigation',{name:'Tabs'}).getByRole('link',{name:'Library',exact:true}).click();
+  await h.page.getByRole('searchbox',{name:'Search library'}).waitFor();
+}
+
+for (const [runtime,width] of [['ios',375],['server',393]]) {
+  test(runtime + ' • a shelf promises games hidden by the default view', UI, async t => {
+    const h = await start(t,runtime,width);
+    const {app,page,rec,search} = h;
+    const games = Array.from({length:21}, (_,i) => ({
+      title:'Someday ' + (i+1), status:i < 15 ? 'wishlist' : 'backlog', platform:'steam',
+    }));
+    await app.ok('/import',{method:'POST',body:{games}});
+    await app.ok('/settings',{method:'PUT',body:{library_hide_unplayed:true}});
+    await openLibrary(h);
+    const all = page.getByRole('button',{name:'Show all visible games'});
+    await all.waitFor();
+    await page.getByRole('region',{name:'Want to play'}).getByRole('button',{name:/See all/}).click();
+    await page.getByText(/^15 games ·/).waitFor();
+    const field = page.getByRole('searchbox',{name:'Search library'});
+    await field.fill('Someday 21');
+    await page.getByRole('heading',{name:'Nothing matches'}).waitFor();
+    await page.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await all.click();
+    await page.getByText(/^21 games ·/).waitFor();
+    await page.reload();
+    await page.getByText(/^21 games ·/).waitFor();
+    await page.getByRole('button',{name:'Clear all',exact:true}).click();
+    await all.waitFor();
+    await field.fill('Someday 21');
+    await page.getByText(/^1 game ·/).waitFor();
+    await search('wishlist');
+    await page.getByRole('option').filter({hasText:'Library: Wishlist'}).click();
+    await page.getByText(/^15 games ·/).waitFor();
+    assert.equal((await app.ok('/settings')).library_hide_unplayed,true);
+    assert.deepEqual(rec.pageErrors,[]);
+  });
+
+  test(runtime + ' • all hidden, no public names until requested, no accidental unhide', UI, async t => {
+    const h = await start(t,runtime,width);
+    const {app,page,rec} = h;
+    const {id} = await app.ok('/games',{method:'POST',body:{title:'Private journal'}});
+    await app.ok('/games/' + id,{method:'PATCH',body:{hidden:true}});
+    await app.ok('/settings',{method:'PUT',body:{library_hide_unplayed:runtime === 'ios'}});
+    await openLibrary(h);
+    const show = page.getByRole('button',{name:'View hidden games'});
+    await show.waitFor();
+    assert.equal(await page.getByText('Private journal',{exact:true}).count(),0);
+    await show.click();
+    await page.getByText('Private journal',{exact:true}).first().waitFor();
+    await page.getByRole('button',{name:'Clear all',exact:true}).click();
+    await show.waitFor();
+    assert.equal((await app.ok('/games')).total,0);
+    assert.equal((await app.ok('/games?hidden=only')).items[0].id,id);
+    assert.deepEqual(rec.pageErrors,[]);
+  });
+}
+
+test('Unknown time, unknown date and hidden history in Find, covers and list', UI, async t => {
+  const h = await start(t,'ios',375);
+  const {page,app,rec} = h;
+  await app.ok('/playthroughs/bulk',{method:'POST',body:{remember:true,rows:[
+    {title:'Metroid Prime',platform:'gamecube',status:null,year:null,minutes:null},
+  ]}});
+  await app.ok('/import',{method:'POST',body:{games:[
+    {title:'Undated import',platform:'steam',playtime_minutes:65},
+    {title:'Private journal',platform:'steam',playtime_minutes:120},
+    {title:'Still waiting',platform:'steam',playtime_minutes:0},
+  ]}});
+  const id = (await app.ok('/games?q=Private')).items[0].id;
+  await app.ok('/games/' + id,{method:'PATCH',body:{hidden:true}});
+  await openLibrary(h);
+  const memory = page.getByRole('link').filter({hasText:'Metroid Prime'}).first();
+  await memory.waitFor();
+  assert.match(await memory.innerText(),/\bPlayed\b/);
+  await page.getByRole('button',{name:'Show as a list'}).click();
+  await page.getByText('Never played',{exact:true}).first().waitFor();
+  for (const title of ['Metroid Prime','Undated import']) {
+    const row = page.getByRole('link').filter({hasText:title}).first();
+    assert.doesNotMatch(await row.innerText(),/never played|unplayed/i);
+  }
+  await page.getByRole('button',{name:/^Search/}).first().click();
+  const options = page.getByRole('option');
+  await options.filter({hasText:'Metroid Prime'}).waitFor();
+  assert.equal(await options.filter({hasText:/Private journal|Still waiting/}).count(),0);
+  assert.doesNotMatch(await options.filter({hasText:'Metroid Prime'}).innerText(),/unplayed/i);
+  await page.getByRole('combobox',{name:/Search games/}).fill('Private journal');
+  await options.filter({hasText:'Private journal'}).filter({hasText:'Hidden'}).waitFor();
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('A failed search and interrupted second page recover without stale games or duplicates', UI, async t => {
+  const h = await start(t,'server',393);
+  const {app,page,rec} = h;
+  const games = Array.from({length:134}, (_,i) => ({title:'Disc number ' + (i+1), platform:'steam',playtime_minutes:1}));
+  games.push({title:'Something else', platform:'psn',playtime_minutes:54});
+  await app.ok('/import',{method:'POST',body:{games}});
+  await openLibrary(h);
+  await page.getByText('Something else',{exact:true}).first().waitFor();
+  const fail = new Set(['0','120']);
+  await page.route(url => url.pathname.endsWith('/games') && url.searchParams.get('q') === 'Disc', async route => {
+    const off = new URL(route.request().url()).searchParams.get('offset');
+    if (fail.delete(off)) return route.fulfill({status:503,json:{error:'offline'}});
+    return route.fallback();
+  });
+  await page.getByRole('searchbox',{name:'Search library'}).fill('Disc');
+  const retry = page.getByRole('button',{name:'Try again',exact:true});
+  await retry.waitFor();
+  assert.equal(await page.getByText('Something else',{exact:true}).count(),0);
+  await retry.click();
+  await page.getByText(/^134 games ·/).waitFor();
+  const discs = page.getByRole('link').filter({hasText:/Disc number/});
+  await discs.nth(119).scrollIntoViewIfNeeded();
+  await retry.click();
+  await discs.nth(133).waitFor({state:'attached'});
+  assert.equal(await discs.count(),134);
+  assert.equal(new Set(await discs.allTextContents()).size,134);
+  assert.equal(fail.size,0);
+  assert.deepEqual(rec.pageErrors,[]);
 });

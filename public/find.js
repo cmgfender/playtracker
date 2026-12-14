@@ -1,7 +1,7 @@
 // Keep navigation search separate from title search. An owned game still
 // leads the results, and a new title can still be added by its full name.
 const consoles = {
-  n64:'n64', nintendo64:'n64', gamecube:'gamecube', gc:'gamecube',
+  n64:'n64', nintendo64:'n64', gamecube:'gamecube', nintendogamecube:'gamecube', gc:'gamecube',
   ps1:'ps1', psx:'ps1', playstation1:'ps1', ps2:'ps2', playstation2:'ps2',
   ps3:'ps3', playstation3:'ps3', ps4:'ps4', playstation4:'ps4', ps5:'ps5', playstation5:'ps5',
   xbox360:'x360', x360:'x360', originalxbox:'xbox_og', xboxone:'xone',
@@ -12,7 +12,9 @@ const consoles = {
 };
 
 export function consoleQuery(query) {
-  const name = query.toLowerCase()
+  const name = query.toLowerCase().trim().replace(/[?!]+$/, '').trim()
+    .replace(/^(?:i (?:had|owned|used to (?:have|own)) (?:an? )?|what (?:games )?did i play on (?:an? )?)/, '')
+    .replace(/^my (.+) collection$/, '$1')
     .replace(/\bgame[\s-]+(boy|cube)\b/g,'game$1')
     .replace(/\b(?:my|old|remember|games?|played|for|on|the|from|i)\b/g,'').replace(/[\s-]/g,'');
   return Object.hasOwn(consoles, name) ? consoles[name] : null;

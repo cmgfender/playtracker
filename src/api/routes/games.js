@@ -14,7 +14,7 @@ import { whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIE
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { gameStory } from '../../services/gamestory.js';
 import { HttpError, toInt } from '../../util.js';
-import { SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, dateHttp, recentFromDay, GAME_LIST, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, dateHttp, recentFromDay, GAME_LIST, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -59,8 +59,8 @@ export function register(r, app, ctx) {
     else if (q.hidden !== 'true' && q.hidden !== 'all') where.push('g.hidden = 0');
     if (q.platform) { where.push(`g.id IN (SELECT game_id FROM entries WHERE platform IN (${q.platform.split(',').map(() => '?').join(',')}))`); args.push(...q.platform.split(',')); }
     if (q.account_id) { where.push('g.id IN (SELECT game_id FROM entries WHERE account_id = ?)'); args.push(toInt(q.account_id)); }
-    if (q.played === 'true') where.push('agg.minutes > 0');
-    if (q.played === 'false') where.push('agg.minutes = 0');
+    if (q.played === 'true') where.push(IS_PLAYED);
+    if (q.played === 'false') where.push(`NOT ${IS_PLAYED}`);
     if (q.multi === 'true') where.push('agg.entry_count > 1');
     if (q.recent === 'true') where.push('rec.recent_minutes > 0');
     // tag=genre:Shooter|genre:Indie|mode:Co-operative (IGDB metadata; | apart, as names hold commas):
@@ -79,7 +79,7 @@ export function register(r, app, ctx) {
     const totals = memo(db, `games-count:${JSON.stringify(args)}:${where.join('|')}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${base})`).get(...args));
     const items = memo(db, `games:${JSON.stringify(args)}:${where.join('|')}:${order}:${limit}:${offset}`, () => db.prepare(`${base} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset).map(gameRow));
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 

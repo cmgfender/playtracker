@@ -1,4 +1,5 @@
 // Helpers and API doc strings shared by the route files in this folder (src/api/routes.js lists them).
+import { GAME_HISTORY, ENTRY_HISTORY } from '../../services/played.js';
 import { env } from '../../env.js';
 import { providers } from '../../providers/index.js';
 import { describeSchedule } from '../../services/schedule.js';
@@ -87,7 +88,7 @@ export function gameRow(g) {
     favorite: !!g.favorite, hidden: !!g.hidden, merge_locked: !!g.merge_locked,
     minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
     platforms: g.platforms ? String(g.platforms).split(',').filter(Boolean) : [],
-    entry_count: g.entry_count ?? 0,
+    entry_count: g.entry_count ?? 0, is_played: !!g.is_played,
     last_played_at: Math.max(g.last_played_entry || 0, g.last_session || 0) || null,
     created_at: g.created_at, updated_at: g.updated_at,
   };
@@ -102,17 +103,19 @@ export function recentFromDay() {
   const d = new Date(); d.setDate(d.getDate() - (RECENT_DAYS - 1)); // calendar days (DST-safe)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+export const IS_PLAYED = `(agg.played_entry OR ${GAME_HISTORY})`;
 export const GAME_LIST = `WITH agg AS (
     SELECT game_id,
       COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT platform) platforms,
       COUNT(*) entry_count,
-      MAX(COALESCE(last_played_at, 0)) last_played_entry,
+      MAX(${ENTRY_HISTORY}) played_entry,
+      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session
-    FROM entries GROUP BY game_id),
+    FROM entries e GROUP BY game_id),
   rec AS (
     SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND day >= ? GROUP BY game_id)
-  SELECT g.*, agg.minutes, agg.platforms, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
+  SELECT g.*, ${IS_PLAYED} is_played, agg.minutes, agg.platforms, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
   FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
 
 export const GAME_SORTS = {

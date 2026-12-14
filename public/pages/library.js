@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, fmtHours, ago, hasPlayed, plat, platDot, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
@@ -20,8 +20,8 @@ function libState() {
     account: q.get('account_id') || '',
     sort: q.get('sort') || state.settings?.default_library_sort || 'recent', // the URL keeps any other sort
     view: state.settings?.library_view || 'grid',
-    // "hide never-played" setting: show played games unless a filter in the URL says otherwise
-    played: q.get('played') ?? (state.settings?.library_hide_unplayed ? 'true' : ''), hidden: q.get('hidden') || '',
+    // null follows the owner's preference. An explicit filter survives reloads.
+    played: q.get('played'), hidden: q.get('hidden') || '',
     ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, q.get(k) === 'true'])),
   };
 }
@@ -32,13 +32,16 @@ export async function library(view, stale) {
   if (stale()) return;
   const platList = platforms.platforms.map((p) => p.platform);
   const playedDef = state.settings?.library_hide_unplayed ? 'true' : '';
+  // The setting applies to browsing. A deliberate title, shelf, status or hidden
+  // lookup should find those games too, unless the person explicitly filtered play.
+  const playedFilter = () => st.played ?? (st.q || st.status.length || st.favorite || st.hidden ? '' : playedDef);
   // the Genre menu and the release sort appear once IGDB has tagged games
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
   const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
-    <div class="page-h"><div><h1>Library</h1><p id="lib-count">&nbsp;</p></div>
+    <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status">&nbsp;</p></div>
       <div class="row"><a class="btn" href="/librarian" data-link>${icon('book')}Librarian</a><button class="btn desk-only" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
@@ -69,8 +72,8 @@ export async function library(view, stale) {
     const host = box.firstElementChild;
     host.insertAdjacentHTML('beforeend', items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
-          <div class="t">${esc(g.title)}</div><div class="m">${g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map(platDot).join('')}<span>${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? 'Played' : 'Unplayed'}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
-      : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ellipsis" style="font-weight:620">${esc(g.title)}</div><div class="small muted row" style="gap:6px">${g.platforms.map(platDot).join('')}${g.last_played_at ? `Played ${ago(g.last_played_at)}` : 'Never played'}${g.status !== 'unset' ? ` · ${STATUSES[g.status]?.label}` : ''}</div></div><div class="amt" style="font-weight:700">${fmtMin(g.minutes, { short: g.minutes >= 600 })}</div></a>`).join(''));
+          <div class="t">${esc(g.title)}</div><div class="m">${g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map(platDot).join('')}<span>${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
+      : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ellipsis" style="font-weight:620">${esc(g.title)}</div><div class="small muted row" style="gap:6px">${g.platforms.map(platDot).join('')}${g.last_played_at ? `Played ${ago(g.last_played_at)}` : hasPlayed(g) ? 'Played' : 'Never played'}${g.status !== 'unset' ? ` · ${STATUSES[g.status]?.label}` : ''}</div></div><div class="amt" style="font-weight:700">${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : ''}</div></a>`).join(''));
   };
   /** The filters as query parameters (the same names in the page URL and in GET /games). */
   const filterParams = () => {
@@ -87,11 +90,11 @@ export async function library(view, stale) {
   const params = (offset) => {
     const p = filterParams();
     p.set('limit', String(PAGE)); p.set('offset', String(offset)); p.set('sort', st.sort);
-    if (st.played) p.set('played', st.played);
+    if (playedFilter()) p.set('played', playedFilter());
     return p;
   };
   const more = async () => {
-    if (loading || loaded >= total) return;
+    if (loading || loaded >= total || box.querySelector('[data-retry]')) return;
     loading = true;
     const my = seq;
     try {
@@ -100,17 +103,40 @@ export async function library(view, stale) {
       loaded += r.items.length;
       render(r.items);
       if (!r.items.length) total = loaded;
-    } finally { loading = false; }
+    } catch {
+      if (my !== seq || stale()) return;
+      io.unobserve($('#lib-more'));
+      box.insertAdjacentHTML('beforeend', '<div role="status">Couldn’t load more games. <button class="btn" data-retry>Try again</button></div>');
+      return;
+    } finally { if (my === seq) loading = false; }
     checkMore();
   };
   const load = async () => {
     const my = ++seq;
     loading = true;
-    let r;
-    try { r = await api(`/games?${params(0)}`); } finally { loading = false; }
+    let r, hasVisible = false;
+    try {
+      r = await api(`/games?${params(0)}`);
+      if (my !== seq || stale()) return;
+      if (!r.total && platforms.games && !st.q && !activeCount() && playedFilter()) {
+        hasVisible = (await api('/games?limit=1')).total > 0;
+      }
+    } catch {
+      if (my !== seq || stale()) return;
+      total = loaded = 0;
+      $('#lib-count').textContent = 'Library unavailable';
+      box.innerHTML = emptyState('library', 'Couldn’t load these games', 'Your search and filters are still here.', '<button class="btn primary" data-retry>Try again</button>');
+      return;
+    } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
     total = r.total; loaded = r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
     $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
+    if (!r.items.length && platforms.games && !st.q && !activeCount()) {
+      box.innerHTML = hasVisible
+        ? emptyState('library', 'No played games yet', 'Your settings hide games you haven’t played. Show them here without changing your settings.', '<button class="btn primary" data-reveal="unplayed">Show all visible games</button>')
+        : emptyState('library', 'All your games are hidden', 'View them here without changing which games are hidden.', '<button class="btn primary" data-reveal="hidden-only">View hidden games</button>');
+      return;
+    }
     if (!r.items.length) {
       box.innerHTML = platforms.games
         ? emptyState('search', 'Nothing matches', `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)
@@ -126,7 +152,7 @@ export async function library(view, stale) {
   const SHELVES = [
     ['playing', 'Playing', { status: 'playing', sort: 'recent' }, 1, () => { st.status = ['playing']; }],
     ['favorite', 'Favorites', { favorite: 'true', sort: 'recent' }, 2, () => { st.favorite = true; }],
-    ['top', 'Most played', { sort: 'playtime', played: 'true' }, 4, () => { st.sort = 'playtime'; $('#lib-sort').value = 'playtime'; }],
+    ['top', 'Most played', { sort: 'playtime', played: 'true' }, 4, () => { st.played = 'true'; st.sort = 'playtime'; $('#lib-sort').value = 'playtime'; }],
     ['backlog', 'Waiting in the backlog', { status: 'backlog', sort: 'added' }, 2, () => { st.status = ['backlog']; }],
     ['wishlist', 'Want to play', { status: 'wishlist', sort: 'added' }, 1, () => { st.status = ['wishlist']; }],
   ];
@@ -144,14 +170,14 @@ export async function library(view, stale) {
     const small = platforms.games < SHELF_MIN;
     const rows = await Promise.all(SHELVES.map(([k, , q]) => (small && !SMALL_SHELVES.has(k) ? null : api(`/games?${new URLSearchParams({ ...q, limit: '12', offset: '0' })}`).catch(() => null))));
     if (my !== shelfSeq || stale() || !plain()) return;
-    const sub = (g) => (g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? ago(g.last_played_at) : 'Not played yet');
+    const sub = (g) => (g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? ago(g.last_played_at) : hasPlayed(g) ? 'Played' : 'Not played yet');
     const html = SHELVES.map(([k, title, , min], i) => {
       const items = rows[i]?.items || [];
       if (items.length < (small ? 1 : min)) return '';
       return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
         <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span><span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
     }).join('');
-    host.innerHTML = html ? `${html}<h2 class="shelf-all-h">All games</h2>` : '';
+    host.innerHTML = html ? `${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';
   };
   $('#lib-shelves').addEventListener('click', (e) => {
     const b = e.target.closest('[data-shelf-all]');
@@ -175,8 +201,7 @@ export async function library(view, stale) {
   const sync = () => {
     if (stale()) return; // a search typed just before leaving the page
     const p = filterParams();
-    // the URL only records a played filter that differs from the default
-    if (st.played !== playedDef) p.set('played', st.played);
+    if (st.played !== null) p.set('played', st.played);
     if (st.sort !== (state.settings?.default_library_sort || 'recent')) p.set('sort', st.sort);
     history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
@@ -187,8 +212,8 @@ export async function library(view, stale) {
   // ---- filter menus: Platform (platforms + one account), Status, More; pills for what is on
   const accName = (id) => accounts.find((a) => String(a.id) === String(id))?.name || `Account ${id}`;
   const statusCount = (k) => platforms.status?.[k] || 0;
-  const MORE = [...LIB_FLAGS, ['never', 'Never played'], ...(playedDef ? [['unplayed', 'Include never-played']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
-  const moreOn = (k) => (k === 'never' ? st.played === 'false' : k === 'unplayed' ? st.played === '' : k === 'hidden-all' ? st.hidden === 'all' : k === 'hidden-only' ? st.hidden === 'only' : st[k]);
+  const MORE = [...LIB_FLAGS, ['played', 'Played only'], ['never', 'Never played'], ...(playedDef ? [['unplayed', 'Include never-played']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
+  const moreOn = (k) => (k === 'played' ? st.played === 'true' : k === 'never' ? st.played === 'false' : k === 'unplayed' ? st.played === '' : k === 'hidden-all' ? st.hidden === 'all' : k === 'hidden-only' ? st.hidden === 'only' : st[k]);
   const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, more: MORE.filter(([k]) => moreOn(k)).length });
   const tagName = (t) => t.slice(t.indexOf(':') + 1);
   const activeCount = () => Object.values(counts()).reduce((a, b) => a + b, 0);
@@ -229,15 +254,16 @@ export async function library(view, stale) {
   const apply = (name, value, on) => {
     if (name === 'platform' || name === 'status' || name === 'tag') st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
     else if (name === 'account') st.account = on ? value : '';
-    else if (value === 'never') st.played = on ? 'false' : playedDef;
-    else if (value === 'unplayed') st.played = on ? '' : playedDef;
+    else if (value === 'played') st.played = on ? 'true' : null;
+    else if (value === 'never') st.played = on ? 'false' : null;
+    else if (value === 'unplayed') st.played = on ? '' : null;
     else if (value === 'hidden-all') st.hidden = on ? 'all' : (st.hidden === 'all' ? '' : st.hidden);
     else if (value === 'hidden-only') st.hidden = on ? 'only' : (st.hidden === 'only' ? '' : st.hidden);
     else st[value] = on;
     sync();
   };
   const clearAll = () => {
-    Object.assign(st, { platform: [], status: [], tag: [], account: '', played: playedDef, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+    Object.assign(st, { platform: [], status: [], tag: [], account: '', played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
     sync();
   };
   let menu = null; // the open popover: { el, btn, close }
@@ -280,7 +306,7 @@ export async function library(view, stale) {
             if (kind === 'platform') Object.assign(st, { platform: [], account: '' });
             else if (kind === 'status') st.status = [];
             else if (kind === 'tag') st.tag = [];
-            else Object.assign(st, { played: playedDef, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+            else Object.assign(st, { played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
             sync();
             el.querySelector('.fbody').innerHTML = menuBody(kind);
           });
@@ -329,6 +355,18 @@ export async function library(view, stale) {
   });
   // "Clear all" by the pills keeps the search; the no-match state's "Clear filters" clears it too
   view.addEventListener('click', (e) => {
+    const retry = e.target.closest('[data-retry]');
+    if (retry) {
+      if (!loaded) { retry.disabled = true; load(); }
+      else { retry.parentElement.remove(); more(); }
+      return;
+    }
+    const reveal = e.target.closest('[data-reveal]');
+    if (reveal) {
+      apply('more', reveal.dataset.reveal, true);
+      $('#lib-q').focus();
+      return;
+    }
     const c = e.target.closest('[data-clear]');
     if (!c) return;
     if (!c.matches('.pill-clear')) { st.q = ''; $('#lib-q').value = ''; }
