@@ -12,7 +12,9 @@ const consoles = {
 };
 
 export function consoleQuery(query) {
-  const name = query.toLowerCase().replace(/\b(?:my|old|remember|games?|played|for|on|the|from|i)\b/g,'').replace(/[\s-]/g,'');
+  const name = query.toLowerCase()
+    .replace(/\bgame[\s-]+(boy|cube)\b/g,'game$1')
+    .replace(/\b(?:my|old|remember|games?|played|for|on|the|from|i)\b/g,'').replace(/[\s-]/g,'');
   return Object.hasOwn(consoles, name) ? consoles[name] : null;
 }
 

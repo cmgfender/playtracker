@@ -146,3 +146,86 @@ for (const runtime of ['server','ios']) test('Search only offers available setti
   await result.filter({hasText:local ? 'managed on your Vestigo server' : 'Settings: API tokens'}).waitFor();
   assert.equal(await result.filter({hasText:'Settings: API tokens'}).count(),local ? 0 : 1);
 });
+
+const routes = [
+  ['Find the collection', 'Library', null, 'Library'],
+  ['Check hours', 'Librarian', 'Library review', 'Library review'],
+  ['Revisit a console', 'Librarian', 'Remember old games', 'Remember old games'],
+  ['Check for two copies', 'Librarian', 'Duplicates', 'Duplicates'],
+  ['Place existing hours', 'Librarian', 'Date old games', 'Date old games'],
+  ['Find undo', 'Librarian', 'Recent fixes', 'Recent fixes'],
+  ['Find individual sessions', 'Activity', 'Sessions', 'Sessions'],
+  ['Find unlocks', 'Trophies', 'Achievements', 'Achievements'],
+];
+
+for (const [condition,width] of [
+  ['first visit',375], ['wishlist only',360], ['beaten without hours',393],
+  ['two copies',390], ['large collection',430], ['played today',375],
+]) test('Navigate without search from Today with ' + condition, UI, async t => {
+  const {app,home,page,rec} = await start(t,'ios',width);
+  const post = (path,body) => app.ok(path,{method:'POST',body});
+  if (condition === 'first visit') {
+    await home();
+    await page.getByRole('navigation',{name:'Tabs'}).getByRole('link',{name:'Library',exact:true}).click();
+    await page.getByRole('link',{name:'remember old games',exact:true}).click();
+    await page.getByRole('heading',{name:'Remember old games',exact:true}).waitFor();
+  } else if (condition === 'wishlist only') {
+    await post('/import',{games:[{title:'New adventure', platform:'steam',status:'wishlist',playtime_minutes:0}]});
+    assert.equal(app.db.prepare("SELECT count(*) n FROM games WHERE status='wishlist'").get().n,1);
+  } else if (condition === 'beaten without hours') {
+    await post('/playthroughs/bulk',{remember:true,rows:[
+      {title:'Super Mario 64',platform:'n64',status:'beaten',year:1996,minutes:null},
+    ]});
+  } else if (condition === 'two copies') {
+    await post('/import',{games:['steam','switch'].map(platform => ({title:'Celeste',platform,playtime_minutes:699}))});
+  } else if (condition === 'large collection') {
+    await post('/import',{games:Array.from({length:180},(_,i) => ({
+      title:'Long distance racing championship ' + i,platform:'steam',playtime_minutes:i * 60 + 1,
+    }))});
+    assert.equal(app.db.prepare('SELECT COUNT(*) n FROM games').get().n,180);
+  } else {
+    const {id} = await post('/games',{title:'Puzzle Quest',played_on:'PC'});
+    await post('/sessions',{game_id:id,minutes:35,ended_at:Date.now()-3600000});
+  }
+  const snapshot = () => app.db.prepare('SELECT (SELECT COUNT(*) FROM games) games, (SELECT COUNT(*) FROM sessions) records, SUM(playtime_min) minutes FROM entries').get();
+  const before = snapshot();
+  for (const [goal,tab,section,heading] of routes) {
+    await t.test(goal,async () => {
+      await home();
+      const tabs = page.getByRole('navigation',{name:'Tabs'});
+      const name = tab === 'Librarian' ? /^Librarian/ : tab;
+      await tabs.getByRole('link',{name,exact:true}).click();
+      if (section) await page.getByRole('link',{name:section,exact:true}).first().click();
+      await page.getByRole('heading',{level:1,name:heading,exact:true}).waitFor();
+      await waitView(page);
+      if (condition === 'two copies' && section === 'Duplicates') {
+        await page.getByRole('button',{name:'Choose which copy to count'}).first().click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByText(/Keep Steam/).first().waitFor();
+        await dialog.getByText(/Keep Switch/).first().waitFor();
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'hidden'});
+      }
+      assert.deepEqual(snapshot(),before,'looking around must not change the library');
+    });
+  }
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('Manual first library with unavailable duplicate and date checks, then recovery', UI, async t => {
+  const {app,page,home} = await start(t,'ios',375);
+  await home();
+  await page.getByText('Getting started',{exact:true}).waitFor();
+  await app.ok('/games',{method:'POST',body:{title:'First game'}});
+  const checks = url => /\/(duplicates|history\/summary)$/.test(url.pathname);
+  await page.route(checks,r => r.fulfill({status:503,json:{error:'Try again'}}));
+  await home();
+  await page.getByRole('link',{name:'Check duplicates',exact:true}).waitFor();
+  await page.getByRole('link',{name:'Check dates',exact:true}).waitFor();
+  assert.equal(await page.getByText('First import',{exact:true}).count(),0);
+  await page.unroute(checks);
+  await home();
+  assert.equal(await page.getByText('Finish setting up',{exact:true}).count(),0);
+  assert.equal(await page.getByText('Couldn’t check play dates.',{exact:true}).count(),0);
+  assert.equal(app.db.prepare('SELECT count(*) n FROM games').get().n,1);
+});
