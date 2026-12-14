@@ -288,6 +288,15 @@ for (const [runtime,width] of [['ios',375],['server',393]]) {
     await show.waitFor();
     assert.equal((await app.ok('/games')).total,0);
     assert.equal((await app.ok('/games?hidden=only')).items[0].id,id);
+    await page.getByRole('navigation',{name:'Tabs'}).getByRole('link',{name:'Librarian',exact:true}).click();
+    await page.getByText('Your games are hidden. Their hours still count.',{exact:true}).waitFor();
+    await page.getByRole('link',{name:'Library review',exact:true}).click();
+    const inspect = page.getByRole('link',{name:'View hidden games',exact:true});
+    await inspect.waitFor();
+    assert.equal(await page.getByText(/Your first review|Your review is complete|Private journal/).count(),0);
+    await inspect.click();
+    await page.getByRole('link').filter({hasText:'Private journal'}).first().waitFor();
+    assert.equal((await app.ok('/games')).total,0);
     assert.deepEqual(rec.pageErrors,[]);
   });
 }

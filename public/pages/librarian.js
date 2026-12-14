@@ -132,7 +132,7 @@ async function tools(id, issue) {
 }
 
 export async function libraryReview(view, stale) {
-  const { checked, issues, ledger, scanned_at, repairs } = await api('/librarian');
+  const { checked, hidden = 0, issues, ledger, scanned_at, repairs } = await api('/librarian');
   const key = 'vestigo.librarian.review';
   let seen = null;
   try { const saved = JSON.parse(localStorage.getItem(key)); if (Array.isArray(saved)) seen = new Set(saved); } catch { /* storage unavailable */ }
@@ -147,6 +147,9 @@ export async function libraryReview(view, stale) {
   function heading() {
     const details = count('details');
     const priority = count('open');
+    if (!checked && hidden) return `${reviewArt}<div><h2>All your games are hidden</h2>
+      <p>Hidden games stay out of suggestions. Their playtime still counts unless you exclude it.</p>
+      <a class="btn sm" href="/library?hidden=only" data-link>View hidden games</a></div>`;
     return `${reviewArt}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
       <h2>${!checked ? 'Your first review' : priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
       <p>${details ? `${details} optional detail${details === 1 ? '' : 's'} · ` : ''}${checked ? 'Preview changes before saving.' : 'Add a game or connect a library to get suggestions.'}</p></div>`;
@@ -191,7 +194,7 @@ export async function libraryReview(view, stale) {
           ${x.state === 'open' ? '<button class="btn sm ghost" data-decide="later" title="Review in seven days">Later</button><button class="btn sm ghost" data-decide="kept">Keep as is</button>' : '<button class="btn sm ghost" data-decide="open">Reopen</button>'}</div></div>
       ${x.action && x.state === 'open' ? `<input type="checkbox" aria-label="Select ${esc(x.title)}" ${selected.has(x) ? 'checked' : ''}>` : ''}</article>`).join('') +
       (filtered.length > limit ? '<button class="btn" id="lr-more">Show more</button>' : '') +
-      (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'details' ? 'No optional details to add.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : count('details') ? 'Your review is complete. Open Optional to fill in missing details.' : 'Your review is complete. Use Fix a game for manual changes.'}</p>` : '');
+      (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'details' ? 'No optional details to add.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : !checked ? (hidden ? 'Unhide a game in Library to get suggestions for it.' : 'Suggestions will appear here when you add games.') : count('details') ? 'Your review is complete. Open Optional to fill in missing details.' : 'Your review is complete. Use Fix a game for manual changes.'}</p>` : '');
   }
   q('#lr-filter').oninput = () => { limit = 30; draw(); };
   draw();
@@ -205,7 +208,7 @@ export async function libraryReview(view, stale) {
     timer = setTimeout(async () => {
       try {
         const r = await api('/games?hidden=all&limit=10&q=' + encodeURIComponent(term));
-        if (token === seq && !stale()) q('#lr-results').innerHTML = r.items.map(g => `<button class="item" data-game="${g.id}">${cover(g)} ${esc(g.title)}</button>`).join('') || '<p>No games found</p>';
+        if (token === seq && !stale()) q('#lr-results').innerHTML = r.items.map(g => `<button class="item" data-game="${g.id}">${cover(g)} ${esc(g.title)}${g.hidden ? ' · Hidden' : ''}</button>`).join('') || '<p>No games found</p>';
       } catch (err) { fail(err); }
     }, 180);
   };

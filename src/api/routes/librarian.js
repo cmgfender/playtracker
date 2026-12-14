@@ -119,7 +119,8 @@ function review(db, include) {
     const missing = [!g.cover_url && 'cover', !g.igdb_id && 'database match', !g.release_date && 'release date'].filter(Boolean);
     if (missing.length) add(g.id, 'Details', 'details:' + g.id, 'Missing ' + missing.join(', ') + '.', { missing });
   }
-  return { repairs:transferRepairs(db).length, ledger:hours(db,include), duplicate_count:dup.counts.suggestions + dup.counts.double_counted + (dup.counts.different_games || 0), checked: games.length, issues, scanned_at: Date.now() };
+  return { repairs:transferRepairs(db).length, ledger:hours(db,include), duplicate_count:dup.counts.suggestions + dup.counts.double_counted + (dup.counts.different_games || 0), checked: games.length,
+    hidden: db.prepare('SELECT COUNT(*) n FROM games WHERE hidden=1').get().n, issues, scanned_at: Date.now() };
 }
 
 export function register(r, app, ctx) {
@@ -139,10 +140,10 @@ export function register(r, app, ctx) {
   r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
 
   r.get('/api/v1/librarian/overview', () => {
-    const { checked, issues, repairs, ledger, duplicate_count } = scan();
+    const { checked, hidden, issues, repairs, ledger, duplicate_count } = scan();
     const open = issues.filter(x => x.state === 'open');
     const details = open.filter(x => x.group === 'Details').length;
-    return { checked, repairs, total:ledger.total, dates:ledger.undated, systems:systems.length,
+    return { checked, hidden, repairs, total:ledger.total, dates:ledger.undated, systems:systems.length,
       duplicates:duplicate_count, pending:open.length - details, details,
       latest:db.prepare('SELECT at FROM changes ORDER BY id DESC LIMIT 1').get()?.at ?? null };
   }, { summary: 'Library check totals, available systems and most recent change' });
