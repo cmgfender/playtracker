@@ -317,8 +317,13 @@ export function setTitle(page = '') {
 }
 
 // ---------- API client ----------
-export async function api(path, { method = 'GET', body, raw = false, headers = {} } = {}) {
+export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false } = {}) {
+  const generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (path === '/auth/status' && method === 'GET') {
+    opts.cache = 'no-store';
+    if (typeof globalThis.AbortSignal?.timeout === 'function') opts.signal = AbortSignal.timeout(9000);
+  }
   if (body !== undefined) {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
@@ -328,14 +333,21 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     res = await fetch(`/api/v1${path}`, opts);
   } catch (err) {
     // the server is out of reach (away from home): the last answer this page had, with the offline bar
-    const copy = keep && await offlineCopy(path);
+    const copy = keep && !live && await offlineCopy(path);
+    if (generation !== sessionGeneration) throw new Error('Session changed');
     // no copy: a plain "can't reach" (never the browser's "Failed to fetch" / "Load failed"); the
     // on-device library has no network between the page and its engine, so its errors stay as they are
     if (!copy) throw window.vestigoApp?.mode === 'device' ? err : Object.assign(new Error(window.vestigoApp ? 'Can’t reach your server' : 'Can’t reach the server'), { offline: true, cause: err });
     setOffline(copy.at);
     return copy.data;
   }
-  if (res.status === 401 && !path.startsWith('/auth')) { state.needLogin = true; render(); throw new Error('Login required'); }
+  if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (res.status === 401 && !path.startsWith('/auth')) {
+    endSession();
+    state.needLogin = true;
+    render();
+    throw new Error('Login required');
+  }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
   if (cached) setOffline(Number(cached) || Date.now());
@@ -343,7 +355,16 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data.error || `HTTP ${res.status}`), { status: res.status, data, offline: data.error === 'offline' });
-  if (keep && !cached) keepOffline(path, data);
+  if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (path === '/auth/logout' && method === 'POST') {
+    if (data?.ok !== true) throw new Error('Could not confirm logout');
+    endSession();
+  }
+  if (path === '/auth/status' && !cached) {
+    if (data?.authenticated === false) endSession();
+    else if (data?.authenticated === true) beginOfflineSession();
+  }
+  if (keep && !cached && data?.authenticated !== false) keepOffline(path, data);
   return data;
 }
 
@@ -351,30 +372,60 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
 // each answer (IndexedDB), for when the server is out of reach. The library on the iPhone needs none.
 const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
 let offlineDb = null;
+let sessionGeneration = 0;
+// A local cache label, never an authentication credential. Only a live,
+// successful status response can open a new offline library.
+const offlineKey = 'vestigo-offline-library';
+function storedLibrary() {
+  if (!OFFLINE_COPIES) return null;
+  try { return localStorage.getItem(offlineKey); } catch { return null; }
+}
+let offlineLibrary = storedLibrary();
+function beginOfflineSession() {
+  if (!OFFLINE_COPIES || offlineLibrary) return;
+  const label = Date.now() + '-' + Math.random();
+  try { localStorage.setItem(offlineKey, label); offlineLibrary = label; } catch { /* no offline storage */ }
+}
+function endSession() {
+  sessionGeneration++;
+  if (!OFFLINE_COPIES) return;
+  offlineLibrary = null;
+  try { localStorage.removeItem(offlineKey); } catch { /* private storage */ }
+  // Revoke access before waiting on IndexedDB. The generation check above
+  // also stops a read started before sign-out from putting the old data back.
+  openOffline().then(db => {
+    if (!offlineLibrary) db?.transaction('answers', 'readwrite').objectStore('answers').clear();
+  }).catch(() => {});
+}
 function openOffline() {
   offlineDb ??= new Promise((resolve) => {
     try {
       const r = indexedDB.open('vestigo-offline', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('answers');
       r.onsuccess = () => resolve(r.result);
-      r.onerror = () => resolve(null);
+      r.onerror = r.onblocked = () => resolve(null);
     } catch { resolve(null); }
   });
   return offlineDb;
 }
 async function keepOffline(path, data) {
+  const library = offlineLibrary;
+  if (!library) return;
   try {
     const db = await openOffline();
-    db?.transaction('answers', 'readwrite').objectStore('answers').put({ at: Date.now(), data }, path);
+    if (library !== offlineLibrary || library !== storedLibrary()) return;
+    db?.transaction('answers', 'readwrite').objectStore('answers').put({ at: Date.now(), data, library }, path);
   } catch { /* a full or private store: no copy, nothing else changes */ }
 }
 async function offlineCopy(path) {
+  const library = offlineLibrary;
+  if (!library) return null;
   try {
     const db = await openOffline();
     if (!db) return null;
     return await new Promise((resolve) => {
       const r = db.transaction('answers').objectStore('answers').get(path);
-      r.onsuccess = () => resolve(r.result || null);
+      r.onsuccess = () => resolve(library === storedLibrary() && library === r.result?.library ? r.result : null);
       r.onerror = () => resolve(null);
     });
   } catch { return null; }
@@ -1228,7 +1279,7 @@ function render() {
         return;
       }
       state.needLogin = false;
-      try { await boot({ focus: true }); }
+      try { await boot({ focus: true, afterLogin: true }); }
       catch (err) { submit.disabled = false; fail(err); }
     });
     return;
@@ -1420,7 +1471,12 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'back') goBack();
   if (act.dataset.action === 'add-play') $('#view :is(.fab, #g-log)')?.click();
   if (act.dataset.action === 'retry') rerender();
-  if (act.dataset.action === 'logout') api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); });
+  if (act.dataset.action === 'logout') {
+    if (act.disabled) return;
+    act.disabled = true;
+    api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); })
+      .catch(() => { act.disabled = false; fail(new Error('Could not confirm logout. Check the connection and try again.')); });
+  }
 });
 // Back: in the iOS app the page goes back to where it was scrolled (kept in the history entry).
 // A page that moves within itself (Settings opening a section) answers Back on its own: state.onPop returns true.
@@ -1794,8 +1850,24 @@ export function applyTheme(s) {
 }
 
 let themeWatch = false;
-async function boot({ focus = false } = {}) {
-  const st = await api('/auth/status').catch(() => ({ auth_enabled: false, authenticated: true }));
+async function boot({ focus = false, afterLogin = false } = {}) {
+  let st;
+  try {
+    st = await api('/auth/status', { live: afterLogin });
+    if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
+  } catch (error) {
+    // The standalone browser's service worker keeps pages, not auth/status.
+    // In the native server view an offline launch needs a matching saved status.
+    if (!window.vestigoApp && error.offline && navigator.serviceWorker?.controller) {
+      st = { auth_enabled: false, authenticated: true };
+    } else {
+      setTitle('Check connection');
+      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
+      const retry = $('#retry-sign-in');
+      retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
+      return;
+    }
+  }
   state.authEnabled = st.auth_enabled;
   // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:
   // inside the iOS app, in either mode (its native settings are reached from Settings and More)
