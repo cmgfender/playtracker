@@ -132,6 +132,25 @@ test('a session that expires while loading settings stops the remaining startup 
   assert.deepEqual(c.calls, ['/auth/status','/settings']);
 });
 
+test('only a returning session gets an explanation on the password form', async () => {
+  const first = () => ({body:{auth_enabled:true, authenticated:false}});
+  const newVisit = client({send:first});
+  await newVisit.boot();
+  assert.equal(newVisit.state.sessionEnded, false);
+  const denied = client({send:() => ({body:{...first().body, session_ended:true}})});
+  await denied.boot();
+  assert.equal(denied.state.sessionEnded, true);
+  assert.equal(denied.main.innerHTML, 'login');
+  const stores = {db:new Map(), storage:new Map()};
+  const signedIn = client({...stores,send:ok});
+  await signedIn.boot();
+  await signedIn.api('/auth/logout', {method:'POST'});
+  assert.equal(signedIn.state.sessionEnded, false);
+  const signedOut = client({...stores,send:first});
+  await signedOut.boot();
+  assert.equal(signedOut.state.sessionEnded, false);
+});
+
 test('a rejected status revokes the old offline launch before retry', async () => {
   const stores = {db:new Map(), storage:new Map()};
   await client({...stores,send:ok}).boot();
@@ -139,6 +158,7 @@ test('a rejected status revokes the old offline launch before retry', async () =
   const rejected = client({...stores,send:()=>({status:401})});
   await rejected.boot();
   assert.equal(rejected.main.innerHTML, 'login');
+  assert.equal(rejected.state.sessionEnded, true);
   const again = client({...stores,send:offline});
   await again.boot();
   assert.notEqual(again.main.innerHTML, 'library');

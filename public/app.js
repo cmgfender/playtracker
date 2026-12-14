@@ -347,7 +347,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   }
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
-    showSignIn();
+    showSignIn(Boolean(offlineLibrary));
     throw Object.assign(new Error('Login required'), { status: 401 });
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
@@ -363,7 +363,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     showSignIn();
   }
   if (path === '/auth/status' && !cached) {
-    if (data?.authenticated === false) showSignIn();
+    if (data?.authenticated === false) showSignIn(data.session_ended === true || Boolean(offlineLibrary));
     else if (data?.authenticated === true) beginOfflineSession();
   }
   // A proxy can return a successful response without a usable status.
@@ -392,8 +392,9 @@ function beginOfflineSession() {
 }
 // A status denial can arrive before the other requests for Settings.
 // Hide the library immediately, even if those responses are still pending.
-function showSignIn() {
+function showSignIn(sessionEnded = false) {
   endSession();
+  state.sessionEnded = sessionEnded;
   state.needLogin = true;
   render();
 }
@@ -1280,8 +1281,9 @@ function render() {
     document.documentElement.style.overflow = '';
     setTitle('Sign in');
     $('#app').innerHTML = `<div class="login"><form class="card stack" id="login-form">
-      <div class="login-head">${brand({ stacked: true, link: false })}${tagline()}</div>
-      <div class="field"><label for="login-password">Password</label><input class="input" id="login-password" type="password" name="password" autocomplete="current-password" aria-describedby="login-error" required autofocus>
+      <div class="login-head">${brand({ stacked: true, link: false })}${state.sessionEnded
+        ? '<p class="tagline" id="session-ended">Your session ended. Sign in again.</p>' : tagline()}</div>
+      <div class="field"><label for="login-password">Password</label><input class="input" id="login-password" type="password" name="password" autocomplete="current-password" aria-describedby="${state.sessionEnded ? 'session-ended ' : ''}login-error" required autofocus>
         <div id="login-error" role="alert"></div></div>
       <button class="btn primary" style="width:100%">Sign in</button></form></div>`;
     linkLabels($('#app'));

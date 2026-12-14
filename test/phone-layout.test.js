@@ -53,7 +53,13 @@ test('a rejected password followed by success leaves no error on the library', a
     api: async () => { if (!attempts++) throw Error('Wrong password'); },
     fail: (e) => globalErrors.push(e.message), boot: async () => { opened = true; },
   };
-  new Function(...Object.keys(deps), render + '\nrender();')(...Object.values(deps));
+  const draw = new Function(...Object.keys(deps), render + '\nreturn render;')(...Object.values(deps));
+  draw();
+  assert.doesNotMatch(app.innerHTML, /Your session ended/);
+  state.sessionEnded = true;
+  draw();
+  assert.match(app.innerHTML, /id="session-ended">Your session ended\. Sign in again\./);
+  assert.match(app.innerHTML, /aria-describedby="session-ended login-error"/);
   const event = { preventDefault() {}, target: form, currentTarget: form };
   await submit(event);
   assert.equal(error.textContent, 'Wrong password');
