@@ -2,7 +2,9 @@
 
 Librarian brings together **Library review**, **Remember old games**, **Date old games**, **Duplicates** and **Recent fixes**. The original queue, manual corrections, restore points and undo history remain available. Bookmarks to the original pages still work.
 
-Remember old games has 298 built-in choices across 32 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus PS1, PS2, PS3, handhelds, PC and more. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
+Remember old games has 299 built-in choices across 32 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus PS1, PS2, PS3, handhelds, PC and more. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
+
+For a shared name, Remember checks the existing series catalog and its hardware years. A confirmed release can be listed separately from a later remake or reboot. An uncertain title stays off the shelf when it might already be in your library. Locked games and different matched IGDB identities are excluded from merge suggestions.
 
 With **Settings → Game details** connected, the existing [IGDB client](https://api-docs.igdb.com/) also looks up popular releases, covers and typical main-story time. System and year filters and text searches are sent to IGDB. Library exclusions are computed in Vestigo. Choose Show more to browse another page. A failed lookup offers Retry and leaves built-in picks usable. The selected platform must have a listed release. We prefer North America, then worldwide, then the earliest eligible region. Provider times are optional. The server keeps recent results briefly in memory to validate a selection during preview and save. A restart or expired selection can require another lookup.
 

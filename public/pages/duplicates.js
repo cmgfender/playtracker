@@ -13,7 +13,7 @@ const capped = (rows, key, what) => (shown[key] || rows.length <= FIRST + 5 ? ro
 
 const copyLabel = (x, e) => {
   const named = e.title && e.title !== x.game.title ? e.title : null;
-  const src = e.imported ? `Imported (${plat(e.platform).label})` : (e.account_name || plat(e.platform).label);
+  const src = e.imported ? `${plat(e.platform).label.replace(/ \(imported\)$/i,'')} · Import` : (e.account_name || plat(e.platform).label);
   return named ? `${src}: ${named}` : src;
 };
 const what = (x, e) => (e.imported ? `the imported ${fmtMin(e.playtime_min)}` : `the ${fmtMin(e.playtime_min)} copy`);
@@ -21,6 +21,7 @@ const what = (x, e) => (e.imported ? `the imported ${fmtMin(e.playtime_min)}` : 
 // (never beside them: on a phone the buttons squeezed the copies into a column a word wide)
 function doubleRow(x) {
   const drop = x.entries.find((e) => e.id === x.suggest_exclude) || x.entries[0];
+  const compare = x.entries.every(e => e.imported === drop.imported);
   const total = x.entries.reduce((a, e) => a + e.playtime_min, 0);
   const why = x.kind === 'import'
     ? (x.entries.every((e) => e.imported) ? 'Two imports both count this game, probably the same play from two files.' : 'An import and your synced account both count this game. The import is probably older numbers for the same play.')
@@ -32,7 +33,8 @@ function doubleRow(x) {
       <div class="small muted" style="margin:2px 0 6px">${esc(why)} Counted now: ${fmtMin(total)}.</div>
       ${x.entries.map((e) => `<div class="small row" style="gap:6px;min-width:0">${platDot(e.platform)}<span class="ellipsis" style="min-width:0">${esc(copyLabel(x, e))}</span><b style="margin-left:auto;white-space:nowrap">${fmtMin(e.playtime_min)}</b></div>`).join('')}
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">
-        <button class="btn sm primary" data-exclude="${drop.id}" data-what="${esc(what(x, drop))}">Don’t count ${esc(what(x, drop))}</button>
+        ${compare ? `<button class="btn sm primary" data-compare="${esc(x.key)}">Choose which copy to count</button>` :
+          `<button class="btn sm primary" data-exclude="${drop.id}" data-what="${esc(what(x, drop))}">Don’t count ${esc(what(x, drop))}</button>`}
         <button class="btn sm ghost" data-dismiss="${esc(x.key)}">Both are real</button>
       </div>
     </div></div>`;
@@ -101,9 +103,15 @@ export async function duplicates(view, stale) {
       for (const card of view.querySelectorAll('[data-dup]')) card.hidden = show !== 'all' && show !== card.dataset.dup;
       return;
     }
-    const b = e.target.closest('[data-merge],[data-split],[data-dismiss],[data-exclude],[data-open],#merge-all,#dupes-unhide');
+    const b = e.target.closest('[data-compare],[data-merge],[data-split],[data-dismiss],[data-exclude],[data-open],#merge-all,#dupes-unhide');
     if (!b) return;
     try {
+      if (b.dataset.compare) {
+        const x = d.double_counted.find(item => item.key === b.dataset.compare);
+        const e = x.entries.find(entry => entry.id === x.suggest_exclude);
+        return review([{title:x.game.title,why:x.reason,copies:x.entries,
+          action:{type:'exclude',entry:e.id,game:x.game.id,expected:e.playtime_min}}]);
+      }
       if (b.dataset.open) {
         shown[b.dataset.open] = true;
       } else if (b.dataset.merge) {

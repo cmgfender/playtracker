@@ -12,7 +12,7 @@ export async function historyPage(view, stale) {
   const steam = (accts.items || accts).filter((a) => a.platform === 'steam');
   const m = rev.meter;
   const all = Object.values(m).reduce((a, x) => a + x, 0);
-  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', 'color-mix(in srgb, var(--good) 45%, var(--panel))', 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'On no date']];
+  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', 'color-mix(in srgb, var(--good) 45%, var(--panel))', 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'Undated']];
   // years from the oldest evidence (release, first unlock, first played...) to tracking start;
   // with none, 25 years back (and never later than 1970: an old console's games go back that far)
   const years = (it) => {
@@ -31,7 +31,7 @@ export async function historyPage(view, stale) {
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
         <div class="tiny muted">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.window
           ? `Vestigo’s guess: <b>${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} – ${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
-          : 'No dates yet: the hours count, on no date'}${it.undated ? ` · ${fmtMin(it.undated)} on no date` : ''}</div>
+          : 'Included in your total. Choose a date to include this play in charts.'}${it.window && it.undated ? ` · ${fmtMin(it.undated)} undated` : ''}</div>
         ${ev ? `<div class="tiny">${esc(ev)}</div>` : ''}
         ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>'
           : it.window ? `<div class="row wrap" style="gap:6px"><button class="btn sm" data-confirm>${icon('check')}The guess is right</button><span class="tiny muted">or say when you played it:</span></div>` : ''}
@@ -81,7 +81,7 @@ export async function historyPage(view, stale) {
     ${rev.check?.length ? `<div class="card" style="margin-top:16px" data-panel="dates" id="hist-check"><div class="card-h"><h2>Check your dates</h2><span class="tiny muted">${rev.check.length} game${rev.check.length === 1 ? '' : 's'}</span></div>
       <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let Vestigo date them from the evidence, or keep yours.</p>
       ${rev.check.map(checkRow).join('')}</div>` : ''}
-    <div class="card" data-panel="dates" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${plural(rev.total,'game')}${rev.uncertain_minutes ? ' · ' + fmtMin(rev.uncertain_minutes) + ' uncertain' : ''}</span></div>
+    <div class="card" data-panel="dates" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${plural(rev.total,'entry','entries')}${rev.uncertain_minutes ? ' · ' + fmtMin(rev.uncertain_minutes) + ' uncertain' : ''}</span></div>
       <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>No dates waiting</h2><p>There are no more dates to estimate. <a class="link" href="/librarian/remember" data-link>Remember old games</a></p></div>`}</div>
       ${rev.total > rev.items.length ? '<button class="btn sm ghost" id="hist-more" style="margin-top:10px">Show more</button>' : ''}</div>`;
   const choose = id => {

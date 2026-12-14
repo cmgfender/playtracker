@@ -49,14 +49,18 @@ function correction(build, cta, fields = {}) {
 export function review(items) {
   const [first] = items;
   if (items.length === 1 && first.copies) {
+    const label = copy => {
+      const same = first.copies.filter(e => source(e) === source(copy));
+      return source(copy) + (same.length > 1 ? ' · Copy ' + (same.indexOf(copy) + 1) : '');
+    };
     const choices = first.copies.map(e => {
       const keep = first.copies.find(other => other.id !== e.id);
       return correction(() => [{ ...first.action, entry: e.id, expected: e.playtime_min }], 'Count once', {
-        id: 'skip' + e.id, label: 'Keep ' + source(keep) + ' · ' + fmtMin(keep.playtime_min),
-        desc: 'Leave ' + source(e) + ' out of totals. Both copies stay in your library.',
+        id: 'skip' + e.id, label: 'Keep ' + label(keep) + ' · ' + fmtMin(keep.playtime_min),
+        desc: 'Leave ' + label(e) + ' out of totals. Both copies stay in your library.',
       });
     });
-    return fixSheet({ title: 'Is this the same play?', lead: `<b>${esc(first.title)}</b> · ${esc(first.why)}. If you played both separately, cancel and choose Keep as is.`, choices, pick: 'skip' + first.action.entry });
+    return fixSheet({ title: 'Is this the same play?', lead: `<b>${esc(first.title)}</b> · ${esc(first.why)}. If these were separate plays, cancel to keep both totals.`, choices, pick: 'skip' + first.action.entry });
   }
   const lead = items.map(x => `<strong>${describe(x)}</strong><br>${esc(x.why)}${x.copies ? '<br>' + x.copies.map(e => source(e) + ' · ' + fmtMin(e.playtime_min)).join(' / ') : ''}`).join('<br><br>');
   fixSheet({ title: items.length > 1 ? 'Review selected fixes' : 'Review correction', lead,

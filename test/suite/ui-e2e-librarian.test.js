@@ -36,6 +36,17 @@ for (const runtime of ['server','ios']) {
     await page.locator('#lr-review').waitFor();
     assert.equal(await page.locator('.lr-destination').count(),5);
     await snap('home');
+    await page.locator('#lr-duplicates').click();
+    const overlaps = page.locator('[data-dup=hours]');
+    assert.equal(await overlaps.locator('[data-exclude]').count(),0);
+    await overlaps.locator('[data-compare]').click();
+    await page.waitForSelector('#fx-go:enabled');
+    const comparison = await page.locator('.modal').innerText();
+    assert.match(comparison,/Keep Steam/);
+    assert.match(comparison,/Keep Switch/);
+    await page.keyboard.press('Escape');
+    await page.locator('.modal').waitFor({state:'detached'});
+    await page.locator('.lr-nav a[href="/librarian"]').click();
     await page.locator('#lr-review').click();
     await page.locator('#lr-filter').fill('missing-title-test');
     assert.equal(await page.locator('.lr-item').count(),0);

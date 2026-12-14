@@ -1907,7 +1907,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const solid = async () => { const b = page.locator('.hist-sure'); return Math.round(1000 * Number(await b.getAttribute('data-sure')) / Number(await b.getAttribute('data-all'))) / 10; };
       const solid0 = await solid();
       assert.equal(await page.locator('.hist-row').count(), Math.min(30, rev.items.length), 'one row per uncertain game');
-      assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} games`));
+      assert.match(await page.locator('.card-h', { hasText: 'Least certain first' }).innerText(), new RegExp(`${rev.total} entries`));
 
       await row('Mario Kart 8 Deluxe').locator('[data-confirm]').click();
       await toast(page, 'Kept Vestigo’s guess');
