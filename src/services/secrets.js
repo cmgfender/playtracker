@@ -7,9 +7,10 @@
 // puts them back (putSecrets, on the library), filling only what is empty, so a newer sign-in made
 // on this device is never replaced by an older one.
 //
-// The shape handed to the app: { v: 1, accounts: { '<id>:<platform>': { config: {...}, state: {...} } },
-// settings: {...} }: plain JSON, nothing in it but the values taken out.
-
+// Only the copy gets a random ID. A delayed Keychain item can fill it once.
+// Older unbound items cannot prove which library or destination they belong to.
+import { createHash, randomUUID } from 'node:crypto';
+import { tx } from '../db.js';
 import { providers } from '../providers/index.js';
 
 /** Settings that are sign-ins (never sent to the browser either: settings.js public()). */
@@ -28,14 +29,34 @@ function configSecret(platform, key) {
 
 const parse = (s) => { try { const v = JSON.parse(s || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
 const empty = (v) => v == null || v === '';
+const copyKey = 'icloud_sign_in_copy';
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+// SQLite can reuse the last deleted account ID. Bind to the account and
+// its remaining configuration as it was when those values were removed.
+function accountBinding(a, config, state) {
+  // Remember which empty token fields were already present. A later
+  // explicit clear changes the binding just like a new sign-in does.
+  const placeholders = SECRET_STATE.filter(key => Object.hasOwn(state, key));
+  return digest([a.created_at, config, state.account_id, state.steamid64, state.xuid, state.nsa_id, placeholders]);
+}
+
+function destinations(db) {
+  const get = db.prepare('SELECT value FROM settings WHERE key=?');
+  const value = key => get.get(key)?.value ?? null;
+  return {
+    yamtrack: digest([value('yamtrack_url'), value('yamtrack_username')]),
+    igdb: digest(value('igdb_client_id')),
+  };
+}
 
 /**
  * Take the sign-ins out of `db` (a copy about to be uploaded: never the library itself) and return
  * them. Every other value stays as it was. A copy with none is left unwritten.
  */
 export function takeSecrets(db) {
-  const out = { v: 1, accounts: {}, settings: {} };
-  const accounts = db.prepare('SELECT id, platform, config, state FROM accounts').all();
+  const out = { v: 2, copy: randomUUID(), destinations: destinations(db), accounts: {}, settings: {} };
+  const accounts = db.prepare('SELECT id, platform, config, state, created_at FROM accounts').all();
   const settings = db.prepare(`SELECT key, value FROM settings WHERE key IN (${SECRET_SETTINGS.map(() => '?').join(', ')})`).all(...SECRET_SETTINGS);
   const writes = [];
   for (const a of accounts) {
@@ -44,7 +65,7 @@ export function takeSecrets(db) {
     for (const k of Object.keys(config)) if (configSecret(a.platform, k) && !empty(config[k])) { took.config[k] = config[k]; delete config[k]; }
     for (const k of SECRET_STATE) if (!empty(state[k])) { took.state[k] = state[k]; delete state[k]; }
     if (Object.keys(took.config).length || Object.keys(took.state).length) {
-      out.accounts[`${a.id}:${a.platform}`] = took;
+      out.accounts[`${a.id}:${a.platform}`] = { ...took, binding: accountBinding(a, config, state) };
       writes.push(['UPDATE accounts SET config = ?, state = ? WHERE id = ?', JSON.stringify(config), JSON.stringify(state), a.id]);
     }
   }
@@ -55,6 +76,7 @@ export function takeSecrets(db) {
     writes.push(['DELETE FROM settings WHERE key = ?', s.key]);
   }
   if (writes.length) {
+    writes.push(['INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)', copyKey, JSON.stringify(out.copy)]);
     // (secure_delete: the old text is overwritten, not left in a free page of the file sent out)
     db.exec('PRAGMA secure_delete = ON');
     db.exec('BEGIN');
@@ -75,32 +97,41 @@ export function takeSecrets(db) {
  */
 export function putSecrets(db, secrets) {
   const s = typeof secrets === 'string' ? parse(secrets) : (secrets || {});
-  if (s.v !== 1) return 0;
+  if (s.v !== 2 || typeof s.copy !== 'string' || !s.copy) return 0;
+  const marker = db.prepare('SELECT value FROM settings WHERE key=?').get(copyKey);
+  if (marker?.value !== JSON.stringify(s.copy)) return 0;
+  // Claim the copy before checking any destinations. Failure rolls back
+  // the claim along with the changes, so the same handoff can be retried.
+  return tx(db, () => {
+    const result = db.prepare('DELETE FROM settings WHERE key=? AND value=?').run(copyKey, marker.value);
+    return result.changes === 1 ? fillMissing(db, s) : 0;
+  });
+}
+
+function fillMissing(db, s) {
+  const destination = destinations(db);
   let n = 0;
-  const writes = [];
-  for (const a of db.prepare('SELECT id, platform, config, state FROM accounts').all()) {
+  for (const a of db.prepare('SELECT id, platform, config, state, created_at FROM accounts').all()) {
     const took = s.accounts?.[`${a.id}:${a.platform}`];
     if (!took) continue;
     const config = parse(a.config); const state = parse(a.state);
+    // Never combine a partial new login with tokens from the old one.
+    if (took.binding !== accountBinding(a, config, state) ||
+        SECRET_STATE.some(k => !empty(state[k]))) continue;
     let changed = false;
     for (const [k, v] of Object.entries(took.config || {})) if (configSecret(a.platform, k) && empty(config[k]) && !empty(v)) { config[k] = v; changed = true; n++; }
     for (const [k, v] of Object.entries(took.state || {})) if (SECRET_STATE.includes(k) && empty(state[k]) && !empty(v)) { state[k] = v; changed = true; n++; }
-    if (changed) writes.push(['UPDATE accounts SET config = ?, state = ? WHERE id = ?', JSON.stringify(config), JSON.stringify(state), a.id]);
+    if (changed) db.prepare('UPDATE accounts SET config = ?, state = ? WHERE id = ?').run(JSON.stringify(config), JSON.stringify(state), a.id);
   }
-  const have = new Map(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, parse(`{"v":${r.value}}`).v]));
+  // Extraction deletes a setting. An explicitly saved empty string or
+  // null therefore means the person cleared it after the download.
+  const have = new Set(db.prepare('SELECT key FROM settings').all().map(r => r.key));
   for (const [k, v] of Object.entries(s.settings || {})) {
-    if (!SECRET_SETTINGS.includes(k) || empty(v)) continue;
-    const cur = have.get(k);
-    if (!(empty(cur) || (typeof cur === 'object' && !Object.keys(cur).length))) continue;
-    writes.push(['INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v)]);
+    if (!SECRET_SETTINGS.includes(k) || empty(v) || have.has(k)) continue;
+    if (k === 'yamtrack_password' && s.destinations?.yamtrack !== destination.yamtrack) continue;
+    if (k.startsWith('igdb_') && (s.destinations?.igdb !== destination.igdb || have.has('igdb_client_secret'))) continue;
+    db.prepare('INSERT INTO settings(key, value) VALUES (?, ?)').run(k, JSON.stringify(v));
     n++;
-  }
-  if (writes.length) {
-    db.exec('BEGIN');
-    try {
-      for (const [sql, ...args] of writes) db.prepare(sql).run(...args);
-      db.exec('COMMIT');
-    } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
   return n;
 }
