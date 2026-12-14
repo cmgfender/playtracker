@@ -1,4 +1,5 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
+import { checkMemories } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -202,6 +203,7 @@ export function register(r, app, ctx) {
     });
     const label = read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
     return fix(c, { kind: 'playthroughs', label, scope: {}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
+      if (c.body.remember === true) checkMemories(db, rows);
       const out = [];
       for (const [i, { title, p }] of read.entries()) {
         const gid = findOrCreateGame(db, { title }, { autoMerge: true, now });
@@ -211,7 +213,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, status?, separate? }], separate? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, status?, separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
