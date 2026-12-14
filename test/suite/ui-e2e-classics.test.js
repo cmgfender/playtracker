@@ -33,6 +33,27 @@ for (const runtime of ['server', 'ios']) {
       assert.equal(await sheet.locator('.mem-heading h2').innerText(),title);
       assert.ok(await sheet.locator('article').count() > 0);
     }
+    const restore = sheet.locator('[data-restore]');
+    await mario.locator('[data-skip]').click();
+    assert.equal(await mario.count(),0);
+    assert.equal(await restore.innerText(),'Show skipped (1)');
+    await sheet.getByRole('button',{name:'PS2',exact:true}).click();
+    assert.equal(await restore.isVisible(),false);
+    const psGame = sheet.locator('article').first();
+    await psGame.locator('[data-skip]').click();
+    await restore.click();
+    await sheet.getByRole('button',{name:'N64',exact:true}).click();
+    assert.equal(await mario.count(),0);
+    await restore.click();
+    assert.equal(await mario.count(),1);
+    if (runtime === 'ios') {
+      const original = page.viewportSize();
+      await page.setViewportSize({width:320,height:640});
+      await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+      assert.equal(await sheet.evaluate(m => m.scrollWidth <= m.clientWidth + 1),true);
+      await page.evaluate(() => { document.documentElement.style.removeProperty('font-size'); });
+      await page.setViewportSize(original);
+    }
     await sheet.locator('.mem-retro summary').click();
     await sheet.locator('input[type=file]').setInputFiles({
       name:'progress.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({Results:[
@@ -42,7 +63,14 @@ for (const runtime of ['server', 'ios']) {
     await mario.getByText('Beaten on RetroAchievements').waitFor();
     assert.equal(await sheet.locator('[data-go]').isDisabled(), true);
     await mario.getByText('Beat it',{exact:true}).click();
+    const launch = mario.locator('[data-launch]');
+    await launch.click();
+    assert.equal(await mario.locator('select').inputValue(),'1996');
+    assert.equal(await mario.locator('[data-hours]').inputValue(),'');
+    await launch.click();
+    assert.equal(await mario.locator('select').inputValue(),'');
     await mario.locator('select').selectOption('1996');
+    assert.equal(await launch.getAttribute('aria-pressed'),'true');
     await sheet.getByRole('button',{name:'GameCube',exact:true}).click();
     await sheet.locator('#mem-era').selectOption('2002');
     const prime = game('Metroid Prime');

@@ -138,16 +138,17 @@ export async function libraryReview(view, stale) {
   const fresh = x => seen && x.state === 'open' && !seen.has(x.id);
   const newCount = () => issues.filter(fresh).length;
   if (stale()) return;
-  let state = 'open', group = 'All', limit = 30, seq = 0;
+  // Optional metadata should never inflate the count the person came here to review.
+  const bucket = x => x.state === 'open' && x.group === 'Details' ? 'details' : x.state;
+  const count = key => issues.filter(x => bucket(x) === key).length;
+  let state = count('open') || !count('details') ? 'open' : 'details', group = 'All', limit = 30, seq = 0;
   const selected = new Set();
-  const count = key => issues.filter(x => x.state === key).length;
   function heading() {
-    const open = count('open');
-    const details = issues.filter(x => x.state === 'open' && x.group === 'Details').length;
-    const priority = open - details;
+    const details = count('details');
+    const priority = count('open');
     return `${reviewArt}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
       <h2>${!checked ? 'Your first review' : priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
-      <p>${details ? `Plus ${details} optional detail${details === 1 ? '' : 's'}. ` : ''}${checked ? 'Preview each fix before saving.' : 'Add a game or connect a library to get suggestions.'}</p></div>`;
+      <p>${details ? `${details} optional detail${details === 1 ? '' : 's'} · ` : ''}${checked ? 'Preview changes before saving.' : 'Add a game or connect a library to get suggestions.'}</p></div>`;
   }
   view.innerHTML = `<div class="page-h"><h1>Library review</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
     ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/librarian/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
@@ -160,24 +161,24 @@ export async function libraryReview(view, stale) {
       <button class="btn sm" id="lr-points">${icon('history')}Restore points</button></div>
       <span class="muted small">Checked ${esc(fmtTime(scanned_at))} · Review markers stay on this device.</span></div>
     <div class="lr-grid"><section><div class="search lr-filter">${icon('search')}<input type="search" class="input" id="lr-filter" placeholder="Filter suggestions…" aria-label="Filter suggestions by game, platform or reason"></div><div id="lr-tabs"></div><div id="lr-list"></div></section>
-    <aside class="card lr-aside"><h2>Fix a game</h2><p class="muted small">Adjust hours, move play between releases or fill in missing history.</p>
+    <details class="card lr-aside"${matchMedia('(min-width:851px)').matches ? ' open' : ''}><summary>${icon('search')}Fix a game${icon('chevR')}</summary><p class="muted small">Adjust hours, move play between releases or fill in missing history.</p>
       <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game to fix…" aria-label="Find a game"></div>
       <div class="list" id="lr-results" aria-live="polite"></div>
-      <div class="lr-shortcuts"><a href="/librarian/dates" data-link>${icon('history')}Date old games</a><a href="/librarian/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></aside></div>`;
+      <div class="lr-shortcuts"><a href="/librarian/dates" data-link>${icon('history')}Date old games</a><a href="/librarian/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></details></div>`;
   const q = s => view.querySelector(s);
   function draw() {
-    const rows = issues.filter(x => x.state === state);
+    if (state === 'new' && !newCount()) state = 'open';
+    const rows = issues.filter(x => state === 'new' ? fresh(x) : bucket(x) === state);
     const groups = ['All', ...new Set(rows.map(x => x.group))];
     q('#lr-new').textContent = 'New since review · ' + newCount();
     q('#lr-new').disabled = !newCount();
-    q('#lr-new').setAttribute('aria-pressed', String(group === 'New'));
-    if (group === 'New' && state === 'open' && newCount()) groups.push('New');
+    q('#lr-new').setAttribute('aria-pressed', String(state === 'new'));
     if (!groups.includes(group)) group = 'All';
     const term = q('#lr-filter').value.trim().toLowerCase();
-    const filtered = rows.filter(x => [x.title,x.other,x.why,x.group,x.platform,...(x.copies || []).map(e => e.platform)].join(' ').toLowerCase().includes(term)).filter(x => group === 'All' || x.group === group || (group === 'New' && fresh(x)));
+    const filtered = rows.filter(x => [x.title,x.other,x.why,x.group,x.platform,...(x.copies || []).map(e => e.platform)].join(' ').toLowerCase().includes(term)).filter(x => group === 'All' || x.group === group);
     const index = new Map(issues.map((x,i) => [x,i]));
-    q('#lr-tabs').innerHTML = `<div class="lr-states">${[['open','Queue'],['later','Later'],['kept','Kept']].map(([key,label]) => `<button data-state="${key}" aria-pressed="${key === state}">${label} <span>${count(key)}</span></button>`).join('')}</div>
-      ${rows.length ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${k === 'All' ? rows.length : k === 'New' ? newCount() : rows.filter(x => x.group === k).length}</button>`).join('')}</div>` : ''}
+    q('#lr-tabs').innerHTML = `<div class="lr-states">${[['open','Review'],['details','Optional'],['later','Later'],['kept','Kept']].map(([key,label]) => `<button data-state="${key}" aria-pressed="${key === state}">${label} <span>${count(key)}</span></button>`).join('')}</div>
+      ${groups.length > 2 ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${k === 'All' ? rows.length : rows.filter(x => x.group === k).length}</button>`).join('')}</div>` : ''}
       ${selected.size ? `<button class="btn primary" id="lr-batch">Review selected (${selected.size})</button>` : ''}`;
     q('#lr-list').innerHTML = filtered.slice(0,limit).map(x => `<article class="lr-item card" data-row="${index.get(x)}">
       <a href="/game/${x.game}" data-link aria-label="${esc(x.title)}">${cover(x)}</a>
@@ -185,11 +186,11 @@ export async function libraryReview(view, stale) {
         <h3><button data-game="${x.game}">${esc(x.title)}${x.other ? ' / ' + esc(x.other) : ''}</button></h3>
         <p>${esc(x.why)}</p>
         ${x.copies ? `<div class="lr-sources">${x.copies.map(e => `<span>${source(e)} <b>${fmtMin(e.playtime_min)}</b></span>`).join('')}</div>` : ''}
-        <div class="lr-actions"><button class="btn sm primary" data-review>Review</button>
-          ${state === 'open' ? '<button class="btn sm ghost" data-decide="later" title="Review in seven days">Later</button><button class="btn sm ghost" data-decide="kept">Keep as is</button>' : '<button class="btn sm ghost" data-decide="open">Reopen</button>'}</div></div>
-      ${x.action && state === 'open' ? `<input type="checkbox" aria-label="Select ${esc(x.title)}" ${selected.has(x) ? 'checked' : ''}>` : ''}</article>`).join('') +
+        <div class="lr-actions" role="group" aria-label="${esc([x.title,x.group,x.platform].filter(Boolean).join(', '))}"><button class="btn sm primary" data-review>Review</button>
+          ${x.state === 'open' ? '<button class="btn sm ghost" data-decide="later" title="Review in seven days">Later</button><button class="btn sm ghost" data-decide="kept">Keep as is</button>' : '<button class="btn sm ghost" data-decide="open">Reopen</button>'}</div></div>
+      ${x.action && x.state === 'open' ? `<input type="checkbox" aria-label="Select ${esc(x.title)}" ${selected.has(x) ? 'checked' : ''}>` : ''}</article>`).join('') +
       (filtered.length > limit ? '<button class="btn" id="lr-more">Show more</button>' : '') +
-      (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : 'No pending suggestions. You can still search for a game to make a correction.'}</p>` : '');
+      (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'details' ? 'No optional details to add.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : count('details') ? 'Your review is complete. Open Optional to fill in missing details.' : 'Your review is complete. Use Fix a game for manual changes.'}</p>` : '');
   }
   q('#lr-filter').oninput = () => { limit = 30; draw(); };
   draw();
@@ -218,13 +219,14 @@ export async function libraryReview(view, stale) {
         const ids = issues.filter(x => x.state === 'open').map(x => x.id);
         localStorage.setItem(key,JSON.stringify(ids));
         seen = new Set(ids);
-        if (group === 'New') group = 'All';
+        if (state === 'new') { state = 'open'; group = 'All'; selected.clear(); }
         toast('Review saved on this device');
         return draw();
       }
       if (b.id === 'lr-new') {
-        state = 'open';
-        group = group === 'New' ? 'All' : 'New';
+        state = state === 'new' ? 'open' : 'new';
+        group = 'All';
+        limit = 30;
         selected.clear();
         return draw();
       }
@@ -252,7 +254,17 @@ export async function libraryReview(view, stale) {
         selected.delete(x);
         changeToast(r.change, rerender, x.state === 'later' ? 'Deferred for seven days' : null);
       }
+      const previous = b.closest('[data-row]');
+      const position = previous ? [...q('#lr-list').querySelectorAll('[data-row]')].indexOf(previous) : -1;
       draw();
+      // Rebuilding the queue removes the focused button. Continue where the person was.
+      if (d.state || d.group) {
+        q(d.state ? '[data-state][aria-pressed=true]' : '[data-group][aria-pressed=true]')?.focus({preventScroll:true});
+      } else if (d.decide || b.type === 'checkbox') {
+        const items = view.querySelectorAll('#lr-list [data-row]');
+        const target = items[Math.min(position,items.length-1)];
+        (target?.querySelector(d.decide ? '[data-review]' : 'input[type=checkbox]') || q('.lr-states [aria-pressed=true]') || q('#lr-new'))?.focus({preventScroll:true});
+      }
     } catch (err) { b.disabled = false; fail(err); }
   });
   if (new URLSearchParams(location.search).has('restore')) await restorePoints().catch(fail);

@@ -59,10 +59,10 @@ export async function librarianHome(view, stale) {
     state.badges.dupes = duplicates;
     applyBadges();
   }
-  const entry = ([slug,title]) => `<a class="lr-destination lr-${slug}" id="lr-${slug}" href="/librarian/${slug}" data-link aria-labelledby="lb-${slug}" aria-describedby="ld-${slug}">
+  const entry = ([slug,title]) => `<a class="lr-destination lr-${slug}" id="lr-${slug}" href="/librarian/${slug}" data-link aria-labelledby="lb-${slug}" aria-describedby="ld-${slug}${info[slug] ? ` ls-${slug}` : ''}">
     <span class="lr-drawing">${illustration(slug)}</span>
     <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && summary && !summary.checked ? 'Add your first games, or check your library after import.' : copy[slug]}</p>
-      ${info[slug] ? `<strong>${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
+      ${info[slug] ? `<strong id="ls-${slug}">${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
   const [review,dupes,dates,remember,fixes] = sections;
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
     ${summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
