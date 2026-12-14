@@ -317,12 +317,16 @@ export function setTitle(page = '') {
 }
 
 // ---------- API client ----------
-export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false } = {}) {
+export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   const generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
-  if (path === '/auth/status' && method === 'GET') {
-    opts.cache = 'no-store';
-    if (typeof globalThis.AbortSignal?.timeout === 'function') opts.signal = AbortSignal.timeout(9000);
+  const statusCheck = path === '/auth/status' && method === 'GET';
+  if (statusCheck) opts.cache = 'no-store';
+  // A stalled request must not leave the login form or the first screen
+  // disabled forever. Never repeat a password submission automatically.
+  if ((statusCheck || opening || path === '/auth/login' || path === '/auth/logout')
+      && typeof globalThis.AbortSignal?.timeout === 'function') {
+    opts.signal = AbortSignal.timeout(statusCheck ? 9000 : 15000);
   }
   if (body !== undefined) {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
@@ -342,11 +346,9 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     return copy.data;
   }
   if (generation !== sessionGeneration) throw new Error('Session changed');
-  if (res.status === 401 && !path.startsWith('/auth')) {
-    endSession();
-    state.needLogin = true;
-    render();
-    throw new Error('Login required');
+  if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
+    showSignIn();
+    throw Object.assign(new Error('Login required'), { status: 401 });
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
@@ -358,10 +360,10 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (path === '/auth/logout' && method === 'POST') {
     if (data?.ok !== true) throw new Error('Could not confirm logout');
-    endSession();
+    showSignIn();
   }
   if (path === '/auth/status' && !cached) {
-    if (data?.authenticated === false) endSession();
+    if (data?.authenticated === false) showSignIn();
     else if (data?.authenticated === true) beginOfflineSession();
   }
   if (keep && !cached && data?.authenticated !== false) keepOffline(path, data);
@@ -385,6 +387,13 @@ function beginOfflineSession() {
   if (!OFFLINE_COPIES || offlineLibrary) return;
   const label = Date.now() + '-' + Math.random();
   try { localStorage.setItem(offlineKey, label); offlineLibrary = label; } catch { /* no offline storage */ }
+}
+// A status denial can arrive before the other requests for Settings.
+// Hide the library immediately, even if those responses are still pending.
+function showSignIn() {
+  endSession();
+  state.needLogin = true;
+  render();
 }
 function endSession() {
   sessionGeneration++;
@@ -1474,7 +1483,7 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'logout') {
     if (act.disabled) return;
     act.disabled = true;
-    api('/auth/logout', { method: 'POST' }).then(() => { state.needLogin = true; render(); })
+    api('/auth/logout', { method: 'POST' })
       .catch(() => { act.disabled = false; fail(new Error('Could not confirm logout. Check the connection and try again.')); });
   }
 });
@@ -1858,7 +1867,9 @@ async function boot({ focus = false, afterLogin = false } = {}) {
   } catch (error) {
     // The standalone browser's service worker keeps pages, not auth/status.
     // In the native server view an offline launch needs a matching saved status.
-    if (!window.vestigoApp && error.offline && navigator.serviceWorker?.controller) {
+    if (error.status === 401) {
+      st = { auth_enabled: true, authenticated: false };
+    } else if (!window.vestigoApp && error.offline && navigator.serviceWorker?.controller) {
       st = { auth_enabled: false, authenticated: true };
     } else {
       setTitle('Check connection');
@@ -1872,8 +1883,15 @@ async function boot({ focus = false, afterLogin = false } = {}) {
   // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:
   // inside the iOS app, in either mode (its native settings are reached from Settings and More)
   state.runtime = st.runtime || 'server';
-  if (!st.authenticated) { state.needLogin = true; return render(); }
-  state.settings = await api('/settings').catch(() => ({}));
+  if (!st.authenticated) {
+    if (!state.needLogin) showSignIn();
+    if (afterLogin) $('#login-error').textContent = 'Your server didn’t save your session. Check that cookies are allowed and try again.';
+    return;
+  }
+  const generation = sessionGeneration;
+  const settings = await api('/settings', { opening: true }).catch(() => ({}));
+  if (generation !== sessionGeneration || state.needLogin) return;
+  state.settings = settings;
   applyTheme(state.settings);
   // follow the theme when it is 'auto' and the system switches (once, however often you sign in)
   if (!themeWatch) matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (state.settings?.theme === 'auto') applyTheme(state.settings); });
@@ -1887,6 +1905,7 @@ async function boot({ focus = false, afterLogin = false } = {}) {
   // (Today keeps this up to date after a sync; here it is right on whatever page opens first)
   api('/games?limit=1&hidden=all').then((r) => document.documentElement.classList.toggle('no-data', !r.total)).catch(() => {});
   await route({ focus });
+  if (generation !== sessionGeneration || state.needLogin) return;
   watchSync({ refresh: true });
   refreshDupeBadge();
   refreshYear();

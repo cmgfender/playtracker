@@ -124,3 +124,57 @@ test('a previously saved answer cannot establish a new login', async () => {
   assert.match(c.main.innerHTML, /Try again/);
   assert.ok(!c.calls.includes('/settings'));
 });
+
+test('a session that expires while loading settings stops the remaining startup requests', async () => {
+  const c = client({send:p => p === '/settings' ? {status:401} : ok(p)});
+  await c.boot();
+  assert.equal(c.main.innerHTML, 'login');
+  assert.deepEqual(c.calls, ['/auth/status','/settings']);
+});
+
+test('a rejected status revokes the old offline launch before retry', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  await client({...stores,send:ok}).boot();
+  await tick();
+  const rejected = client({...stores,send:()=>({status:401})});
+  await rejected.boot();
+  assert.equal(rejected.main.innerHTML, 'login');
+  const again = client({...stores,send:offline});
+  await again.boot();
+  assert.notEqual(again.main.innerHTML, 'library');
+});
+
+test('login, logout and opening settings have bounded waits and never retry a POST', async () => {
+  const paths = [];
+  const c = client({send:(p,opts) => {
+    if (['/auth/login','/auth/logout','/settings'].includes(p)) paths.push([p,Boolean(opts.signal)]);
+    return ok(p);
+  }});
+  await c.api('/auth/login', {method:'POST',body:{}});
+  await c.boot({afterLogin:true});
+  await c.api('/auth/logout', {method:'POST'});
+  assert.deepEqual(paths, [['/auth/login',true],['/settings',true],['/auth/logout',true]]);
+});
+
+test('a sign-in response without a usable session explains why the form came back', async () => {
+  const c = client({send:()=>({body:{authenticated:false,auth_enabled:true}})});
+  await c.boot({afterLogin:true});
+  assert.equal(c.main.innerHTML, 'login');
+  assert.match(c.main.textContent, /session/i);
+  assert.deepEqual(c.calls, ['/auth/status']);
+});
+
+test('a denial in the Settings status check returns to sign-in even when it arrives before other requests', async () => {
+  for (const loss of [{status:401}, {body:{authenticated:false,auth_enabled:true}}]) {
+    let denied = false, finish;
+    const c = client({send:p => !denied ? ok(p) : p === '/auth/status' ? loss : new Promise(resolve => { finish = resolve; })});
+    await c.boot();
+    denied = true;
+    const pending = c.api('/settings');
+    await c.api('/auth/status').catch(() => {});
+    finish({body:{stale:true}});
+    await assert.rejects(pending);
+    assert.equal(c.main.innerHTML, 'login');
+    assert.equal(c.state.needLogin, true);
+  }
+});
