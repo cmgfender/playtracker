@@ -2,6 +2,14 @@
 // dates are sent to Vestigo. A modern award doesn't date an original play.
 const key = s => s.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
 
+// RetroAchievements files a leading article at the end ("Legend of Zelda, The - Ocarina of Time")
+// and joins regional names with " | ". Read each name with the article back in front.
+// Tagged sets (~Hack~, ~Homebrew~, [Subset - ...]) are other games and never match.
+function retroTitles(title) {
+  if (/^~|\[subset/i.test(title)) return [title];
+  return [title, ...title.split(' | ')].map(t => t.replace(/^(.+?), (The|A|An)\b(?=\s*(?:[:\-–]|$))/i, '$2 $1'));
+}
+
 export function retroClues(input, games, labels = null) {
   const results = Array.isArray(input) ? input : input?.Results;
   if (!Array.isArray(results) || results.length > 10000 ||
@@ -15,10 +23,10 @@ export function retroClues(input, games, labels = null) {
   const matches = new Map();
   for (const r of results) {
     if (typeof r?.Title !== 'string' || typeof r.ConsoleName !== 'string') continue;
-    const consoleName = key(r.ConsoleName);
-    const platform = consoles.get(consoleName);
+    // RetroAchievements names some consoles by two names ("SNES/Super Famicom", "NES/Famicom").
+    const platform = [r.ConsoleName, ...r.ConsoleName.split('/')].map(key).map(c => consoles.get(c)).find(Boolean);
     if (!platform) continue;
-    const title = names.get(platform + key(r.Title));
+    const title = retroTitles(r.Title).map(t => names.get(platform + key(t))).find(Boolean);
     if (!title) continue;
     const beaten = ['beaten', 'beaten-softcore', 'beaten-hardcore', 'mastered', 'completed'].includes(r.HighestAwardKind);
     if (beaten) matches.set(title, 'Beaten on RetroAchievements');

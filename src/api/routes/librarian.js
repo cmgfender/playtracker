@@ -94,8 +94,12 @@ function review(db, include) {
     }
   }
   for (const x of dup.suggestions) pair(...x.games.map(g => byId.get(g.id)), 'Similar titles. Check whether these are the same release.', x.key);
-  for (const row of db.prepare(`SELECT day, SUM(minutes) AS minutes, MIN(game_id) AS game FROM play_days
-    WHERE excluded=0 GROUP BY day HAVING SUM(minutes)>1440 ORDER BY day DESC`).all()) {
+  // Name a visible game for the day: a hidden game's minutes still count, so the
+  // day must not drop out of the review because the first game on it is hidden.
+  for (const row of db.prepare(`SELECT p.day, SUM(p.minutes) AS minutes,
+      COALESCE(MIN(CASE WHEN g.hidden=0 THEN p.game_id END), MIN(p.game_id)) AS game
+    FROM play_days p JOIN games g ON g.id=p.game_id
+    WHERE p.excluded=0 GROUP BY p.day HAVING SUM(p.minutes)>1440 ORDER BY p.day DESC`).all()) {
     add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + row.day + '.', { date: row.day });
   }
   for (const e of db.prepare(`SELECT id,game_id,baseline_min,hist,first_played_at,platform FROM entries
@@ -142,7 +146,9 @@ export function register(r, app, ctx) {
     const { checked, issues, repairs, ledger, duplicate_count } = scan();
     const open = issues.filter(x => x.state === 'open');
     const details = open.filter(x => x.group === 'Details').length;
-    return { checked, repairs, total:ledger.total, dates:ledger.undated, systems:systems.length,
+    // Dated history that is only a rough guess: Date old games is where it is checked.
+    const date_checks = open.filter(x => x.group === 'Dates').length;
+    return { checked, repairs, total:ledger.total, dates:ledger.undated, date_checks, systems:systems.length,
       duplicates:duplicate_count, pending:open.length - details, details,
       latest:db.prepare('SELECT at FROM changes ORDER BY id DESC LIMIT 1').get()?.at ?? null };
   }, { summary: 'Library check totals, available systems and most recent change' });
@@ -170,7 +176,10 @@ export function register(r, app, ctx) {
   }, { summary: 'Keep, reopen or defer a suggestion for seven days', query: FIX_Q });
 
   async function apply(c, actions, exactGroups = false) {
-    if (!Array.isArray(actions) || !actions.length || actions.length > 50) throw new HttpError(400, 'Choose 1 to 50 corrections.');
+    // Regroup sends every exact IGDB match at once, as one fix with one Undo.
+    // A library with more than 50 of them must not be refused outright.
+    const most = exactGroups ? 2000 : 50;
+    if (!Array.isArray(actions) || !actions.length || actions.length > most) throw new HttpError(400, `Choose 1 to ${most} corrections.`);
     const games = new Set();
     const targets = new Set();
     for (const a of actions) {
@@ -228,7 +237,10 @@ export function register(r, app, ctx) {
           created.push(id);
         } else if (a.type === 'hours') correctHours(db,e,a.minutes,settings.all());
         else {
-          if (e.excluded || !Number.isSafeInteger(a.minutes) || a.minutes <= 0 || a.minutes > e.baseline_min) conflict();
+          if (e.excluded) throw new HttpError(409, 'This copy is not counted. Count it again before moving its play.');
+          if (!Number.isSafeInteger(a.minutes) || a.minutes <= 0 || a.minutes > e.baseline_min) {
+            throw new HttpError(400, e.baseline_min > 0 ? 'Move between 1 minute and ' + fmtMinutes(e.baseline_min) + ', the earlier play on this copy.' : 'This copy has no earlier play to move.');
+          }
           const p = readPlaythrough(db,a.target,{ minutes:a.minutes, year:a.year, platform:a.platform, separate:true });
           checkPlaythrough(db,a.target,p);
           correctHours(db,e,e.playtime_min - a.minutes,settings.all());

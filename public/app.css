@@ -2526,6 +2526,9 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
 .lr-nav details { position:relative; z-index:8; color:var(--text) }
 .lr-nav a, .lr-nav summary { min-height:44px; cursor:pointer; text-decoration:none }
 .lr-nav summary { list-style:none; color:var(--muted) }
+/* In the iPhone app the top bar already has Back to Librarian: keep only the section menu. */
+html.in-app .lr-nav { justify-content:flex-end }
+html.in-app .lr-nav > a[href="/librarian"] { display:none }
 .lr-nav summary::-webkit-details-marker { display:none }
 .lr-nav summary svg { transform:rotate(90deg) }
 .lr-nav details[open] summary svg { transform:rotate(-90deg) }

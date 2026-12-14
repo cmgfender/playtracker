@@ -80,8 +80,8 @@ function hours(g, e, move) {
     lead: `<b>${esc(g.title)} · ${source(e)}</b><br>` + (move ? `Move up to ${fmtMin(value)} to another release. Recorded sessions stay here.` :
       `Currently ${fmtMin(value)}. Your correction carries forward as new play arrives. To change recorded sessions, edit them individually.`),
     choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
-      ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 : minutes(el) !== value),
-      waiting: move ? 'Choose a destination and amount.' : 'Enter a new total to compare.' })] });
+      ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 && minutes(el) <= value : minutes(el) !== value),
+      waiting: move ? 'Choose a destination and up to ' + fmtMin(value) + '.' : 'Enter a new total to compare.' })] });
 }
 
 async function tools(id, issue) {

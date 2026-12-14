@@ -50,10 +50,10 @@ export async function librarianHome(view, stale) {
   if (stale()) return;
   const info = {};
   if (summary) {
-    const { checked, pending, details, duplicates, dates, latest, systems, repairs } = summary;
+    const { checked, pending, details, duplicates, dates, date_checks, latest, systems, repairs } = summary;
     info.review = checked ? (pending ? plural(pending, 'suggestion') + ' to review' : details ? plural(details,'optional detail') : 'All caught up') : 'Start with a game';
     info.duplicates = duplicates ? plural(duplicates,'possible match','possible matches') : 'No matches to check';
-    info.dates = dates ? fmtMin(dates) + ' to place' : 'Add a year or a date';
+    info.dates = dates ? fmtMin(dates) + ' to place' : date_checks ? plural(date_checks,'date') + ' to check' : 'Add a year or a date';
     info.remember = systems + ' systems';
     info.fixes = repairs ? plural(repairs,'transfer to review','transfers to review') : latest ? 'Last change · ' + fmtDate(latest) : 'Your change history';
     state.badges.dupes = duplicates;

@@ -116,3 +116,23 @@ test('Remember uses series release identity and preserves editions after save an
   await call('/games',{title:'God of War',merge:false});
   assert.equal((await list()).filter(g=>g.title==='God of War').length,0);
 });
+
+test('RetroAchievements matches two-name consoles and titles with the article at the end', async () => {
+  const { retroClues } = await import('../public/memories.js');
+  const games = [
+    { title: 'The Legend of Zelda: Ocarina of Time', platform: 'n64', aliases: ['Ocarina of Time'] },
+    { title: 'Super Metroid', platform: 'snes', aliases: [] },
+    { title: 'The Legend of Zelda', platform: 'nes', aliases: [] },
+  ];
+  const labels = { n64: 'Nintendo 64', snes: 'SNES', nes: 'NES' };
+  const clues = retroClues({ Results: [
+    { Title: 'Legend of Zelda, The: Ocarina of Time', ConsoleName: 'Nintendo 64', NumAwarded: 3 },
+    { Title: 'Super Metroid', ConsoleName: 'SNES/Super Famicom', HighestAwardKind: 'mastered' },
+    { Title: '~Hack~ Legend of Zelda, The', ConsoleName: 'NES/Famicom', NumAwarded: 9 },
+    { Title: 'Legend of Zelda, The [Subset - Bonus]', ConsoleName: 'NES/Famicom', NumAwarded: 9 },
+  ] }, games, labels);
+  assert.deepEqual([...clues], [
+    ['n64:The Legend of Zelda: Ocarina of Time', 'RetroAchievements progress'],
+    ['snes:Super Metroid', 'Beaten on RetroAchievements'],
+  ]);
+});
