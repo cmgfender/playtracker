@@ -1,6 +1,6 @@
 import { state, applyBadges, esc, fmtMin, plat, platDot, cover, icon, api, fail, rerender, plural } from '../app.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
-import { review } from './librarian.js';
+import { correction, review } from './librarian.js';
 
 // =====================================================================
 // Duplicates
@@ -123,7 +123,7 @@ export async function duplicates(view, stale) {
         fixSheet({
           title: 'Merge these into one game?',
           lead: `<b>${esc(src.title)}</b> joins <b>${esc(target.title)}</b>, with its copies, hours and sessions.`,
-          choices: [{ id: 'merge', label: '', cta: 'Merge', request: fixCall(`/games/${target.id}/merge`, { body: { source_ids: [src.id] } }) }],
+          choices: [correction(() => [{type:'merge',game:target.id,source:src.id,suggested:true}], 'Merge')],
         });
         return;
       } else if (b.dataset.split) {

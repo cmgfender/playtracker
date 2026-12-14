@@ -29,7 +29,7 @@ const describe = x => x.action.type === 'merge' ? `Merge ${esc(x.other)} into ${
   `Stop counting ${source(x.copies.find(e => e.id === x.action.entry))} · ${fmtMin(x.action.expected)} in ${esc(x.title)}`;
 
 // Only the response actually displayed by fixSheet may authorize a save.
-function correction(build, cta, fields = {}) {
+export function correction(build, cta, fields = {}) {
   let preview;
   return { id: 'correct', cta, ...fields,
     preview(p) {

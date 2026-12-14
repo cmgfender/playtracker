@@ -155,3 +155,38 @@ test('Duplicates, Library review and suggested corrections respect locks and dif
   assert.equal((await attempt()).status,409);
   assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,2);
 });
+
+for (const runtime of ['server','ios']) test('Existing imports use the same release evidence at scan, preview and save on '+runtime, async t => {
+  const s = await startApp({runtime});
+  t.after(() => s.close());
+  const title = 'God of War';
+  const add = played_on => s.ok('/games',{method:'POST',body:{title,played_on,merge:false}});
+  const a = await add('PS2');
+  const remaining = async () => (await s.ok('/librarian/classics')).items.filter(g => g.title === title).map(g=>g.platform);
+  assert.deepEqual(await remaining(),['ps4']);
+  const b = await add('PlayStation 2');
+  const count = async n => {
+    assert.equal((await s.ok('/duplicates')).counts.suggestions,n);
+    assert.equal((await s.ok('/librarian')).issues.filter(x=>x.group==='Matches').length,n);
+    assert.equal((await s.ok('/librarian/overview')).duplicates,n);
+  };
+  await count(1);
+  const actions = [{type:'merge',game:a.id,source:b.id,suggested:true}];
+  const preview = () => s.api('/librarian/apply?dry_run=true',{method:'POST',body:{actions}});
+  const {version} = await s.ok('/librarian/apply?dry_run=true',{method:'POST',body:{actions}});
+  const entry = s.db.prepare('SELECT id FROM entries WHERE game_id=?').get(b.id);
+  await s.ok('/entries/'+entry.id,{method:'PATCH',body:{played_on:'ps4'}});
+  await count(0);
+  assert.deepEqual(await remaining(),[]);
+  assert.equal((await preview()).status,409);
+  assert.equal((await s.api('/librarian/apply',{method:'POST',body:{actions,version}})).status,409);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,2);
+});
+
+test('Remember reads a hardware suffix on an imported title before dropping it',async t => {
+  const s = await startApp();
+  t.after(() => s.close());
+  await s.ok('/games',{method:'POST',body:{title:'Demon’s Souls (PS3)',merge:false}});
+  const list = (await s.ok('/librarian/classics')).items;
+  assert.deepEqual(list.filter(x => x.title==='Demon’s Souls').map(g=>g.platform),['ps5']);
+});

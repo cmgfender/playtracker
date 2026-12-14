@@ -1,9 +1,8 @@
 // An offline, hand-picked starting shelf, not a ranking. Years refer to the original
 // North American console releases. Optional ranges are orientation only, never play
 // entries. See docs/REMEMBER.md for sources and scope.
-import { BY_KEY, yearless } from './franchises/catalog.js';
-import { entryOf } from './franchises/match.js';
-import { hardwareYears } from './franchises/parts.js';
+import { yearless } from './franchises/catalog.js';
+import { releaseOf, splitSystem } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
 import { moreGames } from './classic-systems.js';
 import { LAUNCH, END } from './playoptions.js';
@@ -84,23 +83,6 @@ export const systems = Object.entries(families).flatMap(([family, members]) =>
     start: LAUNCH[key] || ({ pc:1981, arcade:1971, mobile:2007 })[key], end: END[key] || null })));
 
 const key = title => normalizeTitle(title).replace(/[^\p{Letter}\p{Number}]/gu, '');
-// Use the series catalog and its hardware windows for same-name releases.
-// An unresolved title stays excluded. Never guess a release from the latest year.
-function releaseOf(title, year, hardware) {
-  const versions = BY_KEY.get(normalizeTitle(yearless(title)));
-  if (!versions || versions.length < 2) return null;
-  const typed = /\(((?:19|20)\d{2})\)$/.exec(title);
-  if (typed) year = Number(typed[1]);
-  if (!year) {
-    const span = hardwareYears(hardware);
-    if (!span) return null;
-    const sameEra = versions.filter(({e}) => e.year >= span[0] && (!span[1] || e.year <= span[1]));
-    if (sameEra.length !== 1) return null;
-    year = sameEra[0].e.year;
-  }
-  const hit = entryOf({title,release_year:year})?.e;
-  return hit && Math.abs(hit.year - year) <= 1 ? hit.year : null;
-}
 function distinguish(game, year = game.year) {
   const release = releaseOf(game.title,year);
   return release ? {...game,release,library_title:yearless(game.title) + ' (' + release + ')'} : game;
@@ -118,9 +100,9 @@ function knownGames(db) {
     const year = row.release_date ? new Date(row.release_date).getUTCFullYear() : null;
     for (const title of new Set([row.title,row.copy,row.name])) {
       if (!title) continue;
-      const name = title.replace(/\s*\((?:N64|Nintendo 64|GCN|GameCube|PS[1-5]|PlayStation(?: [1-5])?|Xbox(?: 360| One)?|[A-Z]{2,3}S)\)$/i, '');
+      const { name, system } = splitSystem(title);
       const id = key(yearless(name));
-      const release = releaseOf(name,year,row.hardware);
+      const release = releaseOf(name,year,system || row.hardware);
       if (!known.has(id)) known.set(id,new Set());
       known.get(id).add(release);
     }

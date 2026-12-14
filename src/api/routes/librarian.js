@@ -77,7 +77,7 @@ function review(db, include) {
   for (const x of dup.different_games) add(x.game.id, 'Editions', x.key, x.reason, { split: x.copies });
   const pairs = new Set();
   function pair(a, b, why, key) {
-    if (!canSuggestMerge(a,b)) return;
+    if (!canSuggestMerge(db,a,b)) return;
     const k = [a.id,b.id].sort((x,y) => x-y).join(':');
     if (pairs.has(k)) return;
     pairs.add(k);
@@ -188,13 +188,13 @@ export function register(r, app, ctx) {
       [...games].map(id => [
       db.prepare('SELECT * FROM games WHERE id=?').get(id),
       db.prepare('SELECT igdb_id,release_date FROM game_meta WHERE game_id=?').get(id),
-      db.prepare('SELECT id,account_id,platform,ext_id,first_seen_at,first_played_at,playtime_min,baseline_min,excluded,hist FROM entries WHERE game_id=? ORDER BY id').all(id),
+      db.prepare('SELECT id,account_id,platform,ext_id,first_seen_at,first_played_at,playtime_min,baseline_min,excluded,hist,meta FROM entries WHERE game_id=? ORDER BY id').all(id),
       db.prepare('SELECT s.id,s.entry_id,s.kind,s.minutes,s.started_at,s.ended_at,s.window_start,s.window_end FROM sessions s JOIN entries e ON e.id=s.entry_id WHERE e.game_id=? ORDER BY s.id').all(id),
     ])])).digest('hex');
     // A match might have been corrected or locked since the list was loaded.
-    const match = db.prepare('SELECT g.merge_locked,m.igdb_id FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?');
+    const match = db.prepare('SELECT g.id,g.title,g.merge_locked,m.igdb_id,m.release_date FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?');
     for (const a of actions) {
-      if (a.type === 'merge' && a.suggested && !canSuggestMerge(match.get(a.game),match.get(a.source))) conflict();
+      if (a.type === 'merge' && a.suggested && !canSuggestMerge(db,match.get(a.game),match.get(a.source))) conflict();
     }
     const version = describe();
     if (c.body.version != null && c.body.version !== version) conflict();
@@ -204,7 +204,8 @@ export function register(r, app, ctx) {
     }
     const title = ctx.gameTitle(actions[0].game);
     const label = actions.length > 1 ? 'Applied ' + actions.length + ' Librarian corrections' :
-      ({ merge:'Merged copies of ', split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
+      actions[0].type === 'merge' ? 'Merged ' + ctx.gameTitle(actions[0].source) + ' into ' + title :
+      ({ split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
     const out = fix(c, { kind: 'librarian', label, scope: { games: [...games], deep: actions.some(a => a.type === 'merge') }, extraGames: x => x.created }, () => {
       // The snapshot may have yielded. Check again under the write lock.
       if (!dry(c) && version !== describe()) conflict();
