@@ -52,7 +52,7 @@ export const SHOWCASE = {
   'comparisons?': [{ id: 'str', text: 'str', value: 'num' }],
   'art?': { '*': { 'hero?': 'str', 'hero_alt?': 'str', 'logo?': 'str', 'cover?': 'str' } },
   'clock?': { hours: ['num'], 'weekday?': ['num'], 'grid?': [['num']] },
-  'year_race?': { year: 'int', months: ['str'], games: [{ game_id: 'int', title: 'str', 'cover?': 'str', minutes: ['num'] }] },
+  'year_race?': { year: 'int', months: ['str'], games: [{ game_id: 'int', title: 'str', 'cover?': 'str', minutes: ['num'] }], 'leaders?': [{ month: 'str', game_id: 'int', title: 'str', minutes: 'num' }] },
   'platform_years?': [{ year: 'int', platforms: [{ platform: 'str', minutes: 'num' }] }],
   'rarity?': { total: 'int', steps: [{ from: 'num', to: 'num', count: 'int' }] },
   'unlocks?': [{ 'name?': 'str', 'icon_url?': 'str', 'rarity?': 'num', 'unlocked_at?': 'num', 'grade?': 'str', 'points?': 'num', 'platform?': 'str', 'game_id?': 'int', 'title?': 'str' }],

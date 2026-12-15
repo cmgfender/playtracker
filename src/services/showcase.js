@@ -122,7 +122,8 @@ const monthKeys = (fromKey, toKey) => {
 
 /**
  * The year as a race: this year's most played games (up to `limit`), each with its minutes month by
- * month from January to this month. { year, months: [YYYY-MM], games: [{ game_id, title, cover, minutes: [per month] }] }
+ * month from January to this month, and each month's own most played game (any game).
+ * { year, months: [YYYY-MM], games: [{ game_id, title, cover, minutes: [per month] }], leaders: [{ month, game_id, title, minutes }] }
  * or null before two games have play this year. Dated play only (play_days), estimates as the year's stats.
  */
 export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now() } = {}) {
@@ -139,9 +140,20 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
     const games = new Map(db.prepare(`SELECT id, title, cover_url FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((g) => [g.id, g]));
     const per = new Map(ids.map((id) => [id, months.map(() => 0)]));
     for (const r of rows) if (at.has(r.k)) per.get(r.game_id)[at.get(r.k)] += r.m;
+    // each month's own most played game, from every game (not only the year's top few): a month
+    // led by a game outside the race still names the right game. Ties go to the lower id.
+    const leaders = [];
+    const lead = db.prepare(`SELECT p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) AND substr(p.day, 1, 7) = ? GROUP BY p.game_id HAVING m > 0 ORDER BY m DESC, p.game_id LIMIT 1`);
+    for (const k of months) {
+      const r = lead.get(...f.args, k);
+      if (!r) continue;
+      const title = games.get(r.game_id)?.title ?? db.prepare('SELECT title FROM games WHERE id = ?').get(r.game_id)?.title ?? '';
+      leaders.push({ month: k, game_id: r.game_id, title, minutes: round1(r.m) });
+    }
     return {
       year: Number(year), months,
       games: ids.map((id) => ({ game_id: id, title: games.get(id)?.title || '', cover: bigCover(games.get(id)?.cover_url) || null, minutes: per.get(id).map(round1) })),
+      leaders,
     };
   }, { keep: true });
 }
