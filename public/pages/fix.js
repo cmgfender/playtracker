@@ -80,6 +80,9 @@ export function effectHtml(effect, kind = '') {
   return `<div class="fx-rows">${games.join('')}</div>${total}`;
 }
 
+// Capture the game that was shown, not just its reusable row ID.
+export const expectedGame = (g) => ({ title: g.title, created_at: g.created_at ?? undefined });
+
 /** The toast after a fix: what was done, and Undo (an undo offers Redo). */
 export function changeToast(change, after = rerender, msg = null) {
   if (!change) return toast(msg || 'Saved');
@@ -706,7 +709,7 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
         const keep = !!el.querySelector(`[data-pt="${id}"] [name=keep_assumed]`)?.checked;
         if (fromSay && !dry) await say.saveEras();
         const body = fromSay ? say.body(keep) : readPlaythroughForm(el, id);
-        const r0 = await fixCall(`/games/${g.id}/playthroughs`, { body })(dry);
+        const r0 = await fixCall(`/games/${g.id}/playthroughs`, { body: { ...body, expected_game: expectedGame(g) } })(dry);
         const r = fromSay && dry && say.warn() ? { ...r0, warn: esc(say.warn()) } : r0;
         if (fromSay) { const ps = body.plays || [body]; body.minutes = ps.reduce((a, x) => a + (x.minutes || 0), 0); body.keep_assumed = keep; }
         // what happens to the guess, said where the change is previewed

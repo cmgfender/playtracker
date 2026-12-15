@@ -9,7 +9,7 @@ import { stampStatusDate, restampStatusDates } from '../../services/statusdates.
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
-import { MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
+import { checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -180,6 +180,7 @@ export function register(r, app, ctx) {
     const b = c.body;
     const gameId = toInt(b.game_id);
     const minutes = toInt(b.minutes) ?? (b.hours ? Math.round(Number(b.hours) * 60) : null);
+    checkSelectedGame(db, gameId, b.expected_game);
     if (!gameId || !db.prepare('SELECT id FROM games WHERE id = ?').get(gameId)) throw new HttpError(400, 'Valid game_id is required');
     if (!minutes || minutes <= 0 || minutes > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
     const note = textField(b, 'note', MAX_NOTE);
@@ -222,7 +223,7 @@ export function register(r, app, ctx) {
       return Number(r2.lastInsertRowid);
     }), (id, change) => ({ ...sessionOut(id), change }));
     return logged;
-  }, { summary: 'Log a manual session', body: '{ game_id, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
+  }, { summary: 'Log a manual session', body: '{ game_id, expected_game?: { title, created_at? }, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
 
   // Only manual play owns this timestamp. Preserve independent dates reported by an account or API.
   function updateManualLastPlayed(s) {

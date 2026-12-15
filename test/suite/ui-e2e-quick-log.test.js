@@ -183,3 +183,52 @@ test('Welcome • setup without a provider is visible on a small phone and cance
   assert.equal((await app.ok('/games')).total,0);
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+test('Editing a sentence or typing a game overrides a delayed automatic match', UI, async t => {
+  const {app,page,open,run,rec} = await launch(t,'server');
+  const first = await app.ok('/games',{method:'POST',body:{title:'Hades'}});
+  await app.ok('/games',{method:'POST',body:{title:'Tunic'}});
+  await open();
+  await run({action:'more'});
+  const modal = page.locator('.overlay:not(.closing) .modal');
+  const box = modal.locator('textarea');
+  const game = modal.locator('#add-gp');
+  let release;
+  const gate = new Promise(resolve=>{ release = resolve; });
+  const url = app.origin + '/api/v1/games/' + first.id;
+  await page.route(url,async route=>{ await gate; await route.continue(); },{times:1});
+  const pending = page.waitForRequest(url);
+  try {
+    await box.fill('30 minutes of Hades today');
+    await pending;
+    await box.fill('45 minutes of Tunic today');
+    await page.waitForFunction(()=>document.querySelector('#add-gp')?.value === 'Tunic');
+  } finally { release(); }
+  await modal.locator('#fx-go:enabled').waitFor();
+  assert.equal(await game.inputValue(),'Tunic');
+  await game.fill('Had');
+  await modal.locator('#fx-go:disabled').waitFor();
+  assert.equal(await game.inputValue(),'Had');
+  await modal.getByRole('option').filter({hasText:'Hades'}).first().click();
+  await modal.locator('#fx-go:enabled').waitFor();
+  assert.equal(await game.inputValue(),'Hades');
+  await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal((await app.ok('/sessions')).total,0);
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('The iPhone sheet cannot save to a replacement game with the same ID', UI, async t => {
+  const {app,open,run} = await launch(t,'server');
+  const original = await app.ok('/games',{method:'POST',body:{title:'Sunrise'}});
+  await open();
+  const {games} = await run({action:'games',query:'Sunrise'});
+  assert.equal(games[0].id,original.id);
+  await app.ok('/games/'+original.id,{method:'DELETE'});
+  const other = await app.ok('/games',{method:'POST',body:{title:'Sunset',status:'wishlist'}});
+  assert.equal(other.id,original.id);
+  const reply = await run({action:'save',id:original.id,minutes:45,ended:Date.now()-1000,note:'Sunrise only'});
+  assert.ok(reply.blocked);
+  assert.match(reply.error,/pick it again/i);
+  assert.equal((await app.ok('/sessions')).total,0);
+  assert.equal((await app.ok('/games/'+other.id)).status,'wishlist');
+});

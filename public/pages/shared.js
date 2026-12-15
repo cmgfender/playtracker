@@ -3,7 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { effectHtml, expectedGame, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -335,6 +335,7 @@ function sessionAchLine(s) {
  */
 function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
   let timer; let seq = 0; let active = -1;
+  let results = [];
   let pickedTitle = null; // WEB-3: retyping the title un-picks the game, so Save never goes to the old one
   const box = document.createElement('div');
   box.className = 'list card gp-list';
@@ -365,16 +366,25 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
     if (!q) { open(false); live.textContent = ''; return; }
     const r = await api(`/games?q=${encodeURIComponent(q)}&limit=8&sort=recent&hidden=all`);
     if (my !== seq) return;
-    box.innerHTML = r.items.map((g, i) => `<button type="button" class="item gp-opt" role="option" id="gp-o-${i}" tabindex="-1" aria-selected="false" data-pick="${g.id}">${cover(g)}<span class="grow"><span class="ttl ellipsis">${esc(g.title)}</span><span class="sub">${g.platforms.map(platDot).join('')} ${fmtMin(g.minutes)}</span></span></button>`).join('')
+    results = r.items;
+    box.innerHTML = r.items.map((g, i) => `<button type="button" class="item gp-opt" role="option" id="gp-o-${i}" tabindex="-1" aria-selected="false" data-pick="${g.id}">${cover(g)}<span class="grow"><span class="ttl ellipsis">${esc(g.title)}</span><span class="sub">${esc(g.manual_system || g.platforms.map(p => plat(p).label).join(' · '))} · ${fmtMin(g.minutes)}</span></span></button>`).join('')
       + `<button type="button" class="item gp-opt" role="option" id="gp-o-new" tabindex="-1" aria-selected="false" data-new="1"><span class="grow muted">${icon('plus', 'ic-inline')} Add “${esc(q)}” as a new game</span></button>`;
     open(true);
     active = -1;
     live.textContent = `${plural(r.items.length, 'game')} found`;
   };
   const pick = async (o) => {
+    if (!box.contains(o) || box.hidden) return;
+    clearTimeout(timer);
     const typed = input.value;
+    const my = ++seq;
+    const match = results.find(g => String(g.id) === o.dataset.pick);
+    open(false);
     const g = o.dataset.pick ? await api(`/games/${o.dataset.pick}`) : await api('/games', { method: 'POST', body: { title: input.value.trim() } });
-    if (input.value !== typed) return; // retyped while it loaded: what is typed now wins
+    if (input.value !== typed || my !== seq || !input.isConnected) return;
+    if (o.dataset.pick && (!match || match.title !== g.title || match.created_at !== g.created_at)) {
+      throw new Error('This game changed. Search for it again.');
+    }
     input.value = g.title;
     pickedTitle = g.title;
     open(false);
@@ -382,6 +392,7 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
     onPick(g);
   };
   input.addEventListener('input', () => {
+    seq++; open(false);
     if (pickedTitle != null && input.value.trim() !== pickedTitle.trim()) { pickedTitle = null; onUnpick(); }
     clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160); });
   input.addEventListener('keydown', async (e) => {
@@ -444,7 +455,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         saving = true;
         b.setAttribute('aria-busy', 'true');
         try {
-          const r = await api('/sessions', { method: 'POST', body: { game_id: picked.id, minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
+          const r = await api('/sessions', { method: 'POST', body: { game_id: picked.id, expected_game: expectedGame(picked), minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
           close(); changeToast(r.change, onDone, `Logged ${fmtMin(minutes)} of ${picked.title}`); onDone();
         } catch (e) { fail(e); } finally { saving = false; b.removeAttribute('aria-busy'); }
       });
@@ -467,7 +478,6 @@ export function sessionEnd(p, now = Date.now()) {
   const [h, mi] = p.end_at.split(':').map(Number);
   return Math.min(new Date(y, m - 1, d, h, mi).getTime(), now);
 }
-let namesP = null;
 /** The likeliest title among words a sentence didn't use: the longest run, without its filler ("of Hades" -> "Hades"). */
 const TITLE_LEAD = /^(?:(?:i|we|played|play|playing|of|some|more|a bit of|bit of)\s+)+/i;
 const TITLE_TRAIL = /(?:\s+(?:and|of|on|at|for|with|in|the))+$/i;
@@ -475,8 +485,6 @@ export function sentenceTitle(unused) {
   const runs = unused.map((x) => String(x).trim().replace(TITLE_LEAD, '').replace(TITLE_TRAIL, '').trim()).filter((x) => x.length >= 2 && /\p{L}/u.test(x));
   return runs.sort((a, b) => b.length - a.length)[0] || '';
 }
-// (null when the server could not be reached: then no game is offered as new, the library is just out of sight)
-const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return null; }));
 /** Where `phrase` stands in `text` as whole words (any case), as findGame reports a game: { start, end }, or null. */
 function phraseAt(text, phrase) {
   const t = text.toLowerCase(); const w = phrase.toLowerCase().trim();
@@ -494,7 +502,7 @@ function quickLog(game, onDone) {
   const usable = () => session() && !state.needLogin && !document.documentElement.classList.contains('read-only');
   const shown = new Map();
   const describe = (g) => {
-    shown.set(g.id, g.title);
+    shown.set(g.id, expectedGame(g));
     const platforms = (g.platforms || []).filter(p => p !== 'manual' || g.platforms.length === 1);
     return { id: g.id, title: g.title, platform: g.manual_system || platforms.map(p => plat(p).label).join(' · '),
       time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite };
@@ -544,14 +552,15 @@ function quickLog(game, onDone) {
     closed = true;
     let result;
     try {
-      result = await api('/sessions', { method: 'POST', body: { game_id: id, minutes, ended_at: ended, note } });
+      result = await api('/sessions', { method: 'POST', body: { game_id: id, expected_game: shown.get(id), minutes, ended_at: ended, note } });
     } catch (e) {
       if (!usable()) return expired;
+      if (e.status === 409) return { error: e.message, blocked: true };
       if (e.status === 400 || e.status === 422) { closed = false; return { error: e.message }; }
       return uncertain;
     }
     if (!result?.id || !usable()) return uncertain;
-    changeToast(result.change, onDone, `Logged ${fmtMin(minutes)} of ${shown.get(id)}`);
+    changeToast(result.change, onDone, `Logged ${fmtMin(minutes)} of ${shown.get(id).title}`);
     onDone();
     return { ok: true };
   };
@@ -565,7 +574,11 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   const id = 'add';
   let picked = game; let hint = game ? playthroughHints(game) : {};
   let byHand = !!game; // a game you picked (or this page's) is not changed by the sentence
-  let names = []; let found = null; let loading = 0;
+  // Share a pending request only within this sheet. A later visit can have
+  // different names after an import, a hide, a rename or a library switch.
+  let namesP = null;
+  const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return null; }));
+  let names = []; let found = null; let loading = false; let lookup = 0;
   let namesDown = false; // the library's names could not be read (the server is out of reach)
   // words the sentence names that no title matches whole ("stardew", "witcher 3"): the games the
   // search palette finds for them (the same search, /games?q=), offered before "add as a new game"
@@ -574,7 +587,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   let say = null;
   let newTitle = ''; // a title the sentence names that is not in the library yet ("Hades", on a new library)
   const sessionBody = (p) => {
-    const b = { game_id: picked.id, minutes: Math.round(p.minutes) };
+    const b = { game_id: picked.id, expected_game: expectedGame(picked), minutes: Math.round(p.minutes) };
     const end = sessionEnd(p);
     if (end) b.ended_at = end; else b.date = p.from;
     if (p.status) b.status = p.status;
@@ -678,11 +691,29 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           },
         });
         const follow = async () => {
+          // Even an empty sentence or a manually typed title supersedes a
+          // pending game. Do not let a late match overwrite a newer choice.
+          const my = ++lookup;
+          loading = false;
           if (byHand) return;
-          if (!found) { if (picked) take(null); return; }
+          if (!box.value.trim()) found = null;
+          if (!found) { if (picked) take(null); else show(); return; }
           if (found.id === picked?.id) return;
-          const my = ++loading;
-          try { const g = await api(`/games/${found.id}`); if (my === loading && el.isConnected && !byHand) take(g, 'said'); } catch (e) { fail(e); } finally { if (my === loading) loading = 0; }
+          const target = found;
+          loading = true;
+          if (picked) take(null);
+          show();
+          try {
+            const g = await api(`/games/${target.id}`);
+            if (my !== lookup || !el.isConnected || byHand) return;
+            if (g.title !== target.title) throw new Error('This game changed. Search for it again.');
+            loading = false;
+            take(g, 'said');
+          } catch (e) {
+            if (my !== lookup || !el.isConnected || byHand) return;
+            loading = false;
+            fail(e); show();
+          }
         };
         let retry = null;
         const readNames = () => gameNames().then((xs) => {
@@ -697,9 +728,18 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         box.addEventListener('input', () => { if (namesDown) readNames(); else follow(); }); // (out of reach: asked again as you type)
         readNames();
         if (gp) {
-          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => { if (byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
-          // clearing the search lets the sentence name the game again
-          gp.addEventListener('input', () => { if (!gp.value.trim() && byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
+          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => {});
+          // Editing a suggested title must also unpick an automatic match.
+          // Preserve the text being typed. Only clearing it hands control back.
+          gp.addEventListener('input', () => {
+            lookup++; loading = false;
+            byHand = !!gp.value.trim();
+            picked = null;
+            if (note) { note.hidden = true; delete note.dataset.offer; }
+            say.setGame(null, {});
+            if (!byHand) follow();
+            show();
+          });
         }
         el.querySelector('.add-alt').addEventListener('click', (e) => {
           const b = e.target.closest('[data-alt]');
@@ -716,7 +756,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         const sWords = (xs) => xs.map((p) => { const l = dayLabel(new Date(`${p.from}T12:00`)); return `${fmtMin(p.minutes)} ${/^(Today|Yesterday)$/.test(l) ? l.toLowerCase() : `on ${l}`}`; }).join(', ');
         if (dry) {
           if (plays.length) {
-            const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: say.body(false) })(true);
+            const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: { ...say.body(false), expected_game: expectedGame(picked) } })(true);
             const warn = [say.warn(), sessions.length ? `Also logged as ${sessions.length === 1 ? 'a session' : 'sessions'}: ${sWords(sessions)}.` : '', assumedWords(ptMins)].filter(Boolean).join(' ');
             return warn ? { ...r, warn: esc(warn) } : r;
           }
@@ -726,7 +766,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         }
         await say.saveEras();
         const done = [];
-        if (plays.length) done.push(await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: say.body(false) }));
+        if (plays.length) done.push(await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: { ...say.body(false), expected_game: expectedGame(picked) } }));
         for (const p of sessions) done.push(await api('/sessions', { method: 'POST', body: sessionBody(p) }));
         const changes = done.map((r) => r.change).filter(Boolean);
         return { change: changes.length === 1 ? changes[0] : null, changes, title: picked.title, minutes: ptMins + sessions.reduce((a, p) => a + p.minutes, 0) };
@@ -743,7 +783,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
 
 /** Log a deleted manual session again: same game, start, end, minutes, note, and history or not. */
 export async function restoreSession(s) {
-  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, minutes: s.minutes, started_at: s.started_at, ended_at: s.ended_at, note: s.note || '' } });
+  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, expected_game: s.title ? { title: s.title } : undefined, minutes: s.minutes, started_at: s.started_at, ended_at: s.ended_at, note: s.note || '' } });
   if (s.kind === 'baseline') await api(`/sessions/${n.id}`, { method: 'PATCH', body: { kind: 'baseline' } });
   return n;
 }

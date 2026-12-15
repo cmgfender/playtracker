@@ -82,6 +82,18 @@ export function requireFields(platform, config) {
   if (problem) throw new HttpError(400, problem);
 }
 
+// A second client can delete the last game and add another while a sheet is
+// open. SQLite can then reuse its integer ID. Check the selection on both
+// preview and commit. Old API clients that only send game_id keep working.
+export function checkSelectedGame(db, id, expected) {
+  if (expected === undefined) return;
+  const row = db.prepare('SELECT title, created_at FROM games WHERE id = ?').get(id);
+  if (!row || !expected || expected.title !== row.title ||
+      (expected.created_at !== undefined && expected.created_at !== row.created_at)) {
+    throw new HttpError(409, 'This game changed or was removed. Pick it again before saving.');
+  }
+}
+
 export function gameRow(g) {
   return {
     id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, rating: g.rating, notes: g.notes,

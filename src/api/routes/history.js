@@ -17,7 +17,7 @@ import { weeklySummary, summaryText } from '../../services/digest.js';
 import { sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, toInt, fmtMinutes as fmtMins } from '../../util.js';
-import { STATUSES, timeField, tooLong } from './common.js';
+import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -155,6 +155,7 @@ export function register(r, app, ctx) {
     { summary: 'The platforms a playthrough can name (any other name is kept as you write it), with the other names each is known by', returns: '{ items: [{ platform, label, aliases: [normalised names: "n64", "nintendo64"] }] }' });
   r.post('/api/v1/games/:id/playthroughs', (c) => {
     const gid = toInt(c.params.id);
+    checkSelectedGame(db, gid, c.body?.expected_game);
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
     const now = Date.now();
     const b = c.body || {};
