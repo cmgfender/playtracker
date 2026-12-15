@@ -327,6 +327,7 @@ export function sessionGuard() {
 export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   const generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  const view = loadingView;
   const statusCheck = path === '/auth/status' && method === 'GET';
   if (statusCheck) opts.cache = 'no-store';
   // A stalled request must not leave the login form or the first screen
@@ -349,6 +350,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     // no copy: a plain "can't reach" (never the browser's "Failed to fetch" / "Load failed"); the
     // on-device library has no network between the page and its engine, so its errors stay as they are
     if (!copy) throw window.vestigoApp?.mode === 'device' ? err : Object.assign(new Error(window.vestigoApp ? 'Can’t reach your server' : 'Can’t reach the server'), { offline: true, cause: err });
+    if (view) view.saved = true;
     setOffline(copy.at);
     return copy.data;
   }
@@ -359,12 +361,19 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
-  if (cached) setOffline(Number(cached) || Date.now());
-  else if (state.offline && res.status !== 503) setOffline(null);
+  if (cached && live) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
+  if (cached) {
+    if (view) view.saved = true;
+    setOffline(Number(cached) || Date.now());
+  }
   if (raw) return res;
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => {
+    if (res.ok && method === 'GET') throw new Error('The server sent an unreadable response. Try again.');
+    return {};
+  });
   if (!res.ok) throw Object.assign(new Error(data.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data.error || `HTTP ${res.status}`), { status: res.status, data, offline: data.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (view && !cached && method === 'GET') view.live = true;
   if (path === '/auth/logout' && method === 'POST') {
     if (data?.ok !== true) throw new Error('Could not confirm logout');
     showSignIn();
@@ -383,6 +392,8 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
 // each answer (IndexedDB), for when the server is out of reach. The library on the iPhone needs none.
 const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
 let offlineDb = null;
+// A background badge or sync poll says nothing about the page still on screen.
+let loadingView = null;
 let sessionGeneration = 0;
 // A local cache label, never an authentication credential. Only a live,
 // successful status response can open a new offline library.
@@ -401,6 +412,7 @@ function beginOfflineSession() {
 // Hide the library immediately, even if those responses are still pending.
 function showSignIn(sessionEnded = false) {
   endSession();
+  setOffline(null);
   state.sessionEnded = sessionEnded;
   state.needLogin = true;
   render();
@@ -1134,8 +1146,10 @@ export async function route({ focus = false } = {}) {
       if (!view.firstElementChild) view.innerHTML = skeleton(name);
       showView(view);
     }, 150);
+    const load = loadingView = { live: false, saved: false };
     try {
       await pages[name](view, ...m.slice(1), stale);
+      if (!stale() && load.live && !load.saved) setOffline(null);
       if (!stale() && p.startsWith('/librarian/')) sectionNav(view, p.slice('/librarian/'.length));
       if (!stale() && !isPushed(name)) {
         const bar = sectionBar(p);
@@ -1147,6 +1161,8 @@ export async function route({ focus = false } = {}) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
       view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
         : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
+    } finally {
+      if (loadingView === load) loadingView = null;
     }
     clearTimeout(timer);
     if (stale()) return;
@@ -1906,12 +1922,10 @@ async function boot({ focus = false, afterLogin = false } = {}) {
     st = await api('/auth/status', { live: afterLogin });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
-    // The standalone browser's service worker keeps pages, not auth/status.
-    // In the native server view an offline launch needs a matching saved status.
+    // Both the worker and iPhone now supply a saved status only for a
+    // confirmed offline session. The page shell alone grants no access.
     if (error.status === 401) {
       st = { auth_enabled: true, authenticated: false };
-    } else if (!window.vestigoApp && error.offline && navigator.serviceWorker?.controller) {
-      st = { auth_enabled: false, authenticated: true };
     } else {
       setTitle('Check connection');
       $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';

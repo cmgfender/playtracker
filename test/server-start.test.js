@@ -14,7 +14,7 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     const path = url.replace('/api/v1', '');
     calls.push(path);
     const reply = await send(path, opts);
-    return new Response(JSON.stringify(reply.body ?? {}), { status: reply.status || 200 });
+    return new Response(reply.text ?? JSON.stringify(reply.body ?? {}), { status: reply.status || 200, headers: reply.headers });
   };
   const store = {
     getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k),
@@ -232,4 +232,42 @@ test('a malformed status never opens the library or erases the last valid offlin
   const again = client({...stores,send:offline});
   await again.boot();
   assert.equal(again.main.innerHTML, 'library');
+});
+
+test('a malformed library response cannot overwrite the last readable iPhone copy', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const saved = { items: [{ title: 'Lantern Lake' }] };
+  let reply = {body:saved};
+  const c = client({...stores, send:path => path === '/games' ? reply : ok(path)});
+  await c.boot();
+  await c.api('/games');
+  await tick();
+  reply = {text:'<html>Maintenance</html>'};
+  await c.api('/games').catch(() => {});
+  await tick();
+  const next = client({...stores, send:offline});
+  await next.boot();
+  assert.deepEqual(await next.api('/games'), saved);
+});
+
+test('a cached status cannot confirm a new login even if the worker supplies it', async () => {
+  const c = client({send:() => ({ ...allowed, headers:{ 'X-Vestigo-Offline':'1234' } })});
+  await c.boot({afterLogin:true});
+  assert.match(c.main.innerHTML, /Try again/);
+  assert.deepEqual(c.calls, ['/auth/status']);
+});
+
+test('a background badge cannot hide an offline library that is still on screen', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const live = client({...stores,send:ok});
+  await live.boot();
+  await live.api('/games');
+  await tick();
+  const next = client({...stores,send:path => path === '/stats/years' ? ok(path) : offline()});
+  await next.boot();
+  await next.api('/games');
+  const t = next.state.offline;
+  assert.ok(t);
+  await next.api('/stats/years');
+  assert.equal(next.state.offline, t);
 });
