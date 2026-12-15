@@ -1,6 +1,6 @@
 # Vestigo Media Tracker (formerly PlayTracker) - zero-dependency Node app (built-in SQLite, bundled ICU time zones).
 # No packages are installed: the image builds offline and starts with no configuration.
-FROM node:22-alpine
+FROM node:25-alpine
 
 # The data folder default keeps its PlayTracker name on purpose: the app reads VESTIGO_DATA first,
 # so a VESTIGO_DATA baked in here would silently beat the PLAYTRACKER_DATA of an existing install.
