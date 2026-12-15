@@ -142,6 +142,7 @@ export async function checkPage(view, id, stale) {
     return;
   }
   const size = 12;
+  const single = items.length === 1;
   const label = x => fill ? (x.sure ? 'Sure' : 'Likely') : kind==='statuses'
     ? ({playing:'Playing',completed:'Completed',backlog:'Backlog'})[x.status]
     : kind==='still' ? (x.days_idle == null ? 'No play date' : x.days_idle >= 365 ? 'Over a year' : 'Under a year')
@@ -158,7 +159,7 @@ export async function checkPage(view, id, stale) {
   let offset = saved.offset || 0, shown = [], filtered = [], busy = false;
   const fold = text => String(text || '').normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu,'');
   view.innerHTML = heading + `<div class="check-desk">
-    <div class="card check-controls">
+    <div class="card check-controls" ${single?'hidden':''}>
       <div class="check-search"><input type="search" class="input" aria-label="Search these games" placeholder="Search these games" maxlength="120"><button type="button" class="btn sm" data-filters aria-expanded="false" aria-controls="check-options">Filters</button></div>
       <div id="check-options" hidden>
       <div class="check-filters">
@@ -170,7 +171,7 @@ export async function checkPage(view, id, stale) {
       </div>
       <div class="check-active" hidden><span></span><button type="button" class="btn ghost sm" data-reset>Clear filters</button></div>
     </div>
-    <div class="check-summary"><span role="status" aria-live="polite"></span><button type="button" class="btn ghost sm" data-page-all>Select page</button></div>
+    <div class="check-summary" ${single && finding?'hidden':''}><span role="status" aria-live="polite"></span><button type="button" class="btn ghost sm" data-page-all>Select page</button></div>
     <div class="check-rows"></div>
     <div class="check-pages"></div>
     <section class="card tidy-apply"><div class="check-summary"><span id="tidy-say" aria-live="polite"></span><button type="button" class="btn primary" id="tidy-go"><span></span></button></div></section>
@@ -188,7 +189,7 @@ export async function checkPage(view, id, stale) {
     const badge = label(x);
     const controls = finding ? `<div class="check-buttons">${findingActs(id,x).map(([l,a],i)=>`<button type="button" class="btn sm${i?' ghost':' primary'}" data-act="${a}">${esc(l)}</button>`).join('')}<button type="button" class="btn sm ghost" data-act="right">This is right</button></div>` : '';
     return `<div class="item check-row ${finding?'tidy-finding':'tidy-pick'}" data-g="${x.game_id}" data-idx="${index}">
-      <label class="check-select"><input type="checkbox" aria-label="Select ${title}" data-g="${x.game_id}" ${choices.has(x)?'checked':''}></label>
+      <label class="check-select" ${single && finding?'hidden':''}><input type="checkbox" aria-label="Select ${title}" data-g="${x.game_id}" ${choices.has(x)?'checked':''}></label>
       ${cover({title:x.title,cover_url:x.cover_url,id:x.game_id})}
       <div class="grow"><a class="ttl" href="/librarian/checkup/game/${x.game_id}" data-link>${title}</a>
         <div class="check-meta">${devices}${badge?` <span class="badge${x.sure?' good':''}">${esc(badge)}</span>`:''}</div>
@@ -200,7 +201,7 @@ export async function checkPage(view, id, stale) {
   function say() {
     const n = selected().length;
     const all = q('[data-page-all]');
-    all.hidden = !shown.length;
+    all.hidden = single || !shown.length;
     all.textContent = n===shown.length ? 'Clear page' : 'Select page';
     const go = q('#tidy-go');
     q('.tidy-apply').hidden = !n;
@@ -225,7 +226,8 @@ export async function checkPage(view, id, stale) {
     choices.clear();
     if (initial && fill && items.length<=size && !term && !system && !year && !facet) for (const x of shown) if (x.sure) choices.add(x);
     for (const b of view.querySelectorAll('[data-facet]')) b.setAttribute('aria-pressed',String(b.dataset.facet===facet));
-    q('.check-summary [role=status]').textContent = (shown.length ? (offset+1)+'–'+(offset+shown.length)+' of ' : '')+filtered.length+(filtered.length!==items.length?' matches · '+items.length+' total':' games');
+    const range = filtered.length>size ? (offset+1)+'–'+(offset+shown.length)+' of ' : '';
+    q('.check-summary [role=status]').textContent = range+(filtered.length===items.length ? plural(items.length,'game') : plural(filtered.length,'match','matches')+' · '+items.length+' total');
     q('.check-rows').innerHTML = shown.length ? '<div class="card list">'+shown.map((x,i)=>`<div data-group="${x.sure?'sure':'likely'}">${line(x,i)}</div>`).join('')+'</div>'
       : '<div class="card empty"><h2>No matches</h2><p>Try another title or clear your filters.</p><button type="button" class="btn" data-reset>Clear filters</button></div>';
     q('.check-pages').innerHTML = filtered.length<=size?'':`<button class="btn" data-page="-1" ${!offset?'disabled':''}>Previous</button><span>${1+offset/size} / ${Math.ceil(filtered.length/size)}</span><button class="btn" data-page="1" ${offset+size>=filtered.length?'disabled':''}>Next</button>`;
@@ -325,8 +327,10 @@ async function findingAct(id, act, x, gid) {
   const title = esc(x.title);
   if (act === 'repair-launch') {
     const w = x.why;
-    fixSheet({ title:'Start at release?', lead:`${title} · Move the start from January 1 to ${esc(dateWords(w.released))}. Keep the December 31 end date and all ${fmtMin(w.minutes)}. Only this play changes.`,
-      choices:[{id:'repair',label:'',cta:'Move start to release',request:fixCall('/librarian/repair-launch',{body:{game_id:gid,entry_id:w.entry_id,released:w.released,end:w.end,minutes:w.minutes}})}] });
+    const dates = start => esc(dateWords(start))+' – '+esc(dateWords(w.released.slice(0,4)+'-12-31'));
+    const preview = () => `<div class="launch-diff"><span>Before</span><span>${dates(w.first_play)}</span><span>After</span><strong>${dates(w.released)}</strong></div><p class="small">${fmtMin(w.minutes)} of play · Total unchanged</p>`;
+    fixSheet({ title:'Start at release?', lead:`${title} · Move only this play into the months it was available.`,
+      choices:[{id:'repair',label:'',preview,cta:'Move start to release',request:fixCall('/librarian/repair-launch',{body:{game_id:gid,entry_id:w.entry_id,released:w.released,end:w.end,minutes:w.minutes}})}] });
   } else if (act === 'right') {
     const res = await api(`/librarian/checks/${id}/dismiss`, { method: 'POST', body: { game_ids: [gid] } });
     changeToast(res.change, rerender, `${x.title}: marked as right`);

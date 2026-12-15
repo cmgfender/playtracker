@@ -97,7 +97,7 @@ test('First visit with no accounts, no dates and no known playtime', UI, async t
   await page.getByRole('button',{name:'Review 1 game'}).click();
   await page.getByText(/Year unknown · No hours added/).waitFor();
   await page.getByRole('button',{name:'Back',exact:true}).last().click();
-  await game.getByRole('button',{name:/Around launch/}).click();
+  await game.getByRole('button',{name:'Release year · 1996',exact:true}).click();
   await page.getByRole('button',{name:'Review 1 game'}).click();
   await page.getByText(/Beaten · 1996 · No hours added/).waitFor();
   assert.equal(app.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);

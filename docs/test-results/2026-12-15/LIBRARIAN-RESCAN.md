@@ -30,3 +30,5 @@ Production is on hold. All examples here use isolated libraries. No saved histor
 - The combined local run passed 203 checks with no skips. A further 44 checks covering the shortcut and related logic passed. These suites overlap.
 - The first local engine staging directory lacked PlayRequest.swift. With the source fixture restored all 51 existing engine tests passed. The first CI lint job found an unused import in Checkup. It was removed.
 - Manual browser review at 390 and 320 pixels included selection, a GameCube filter, an Xbox/N64 preview, a December-only ten-hour Melee preview and editing a selection. Browser tests use isolated data.
+- The first full browser run found three stale selectors. The first-visit case now selects Release year by its exact name. Both platform flows use the accessible combobox role. The expected dates, counts and database checks remain in place.
+- A single finding no longer comes with a search box, a bulk checkbox and a page selector. The date repair shows both ranges and the preserved total. A manual apply and Undo restored the original finding in a synthetic library.
