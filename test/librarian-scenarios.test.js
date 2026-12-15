@@ -103,9 +103,14 @@ for (const runtime of ['server','ios']) {
     igdb.configured=()=>true;
     igdb.browseReleases=async()=>[{id:123,name:row.title,first_release_date:Date.UTC(2000,0,1)/1000,
       release_dates:[[7,2000,1,'North America'],[8,2004,4,'Japan'],[8,2004,11,'North America'],[8,2004,10,'North America']]
-        .map(([platform,y,m,region])=>({platform,y,date:Date.UTC(y,m-1,15)/1000,release_region:{region}}))}];
+        .map(([platform,y,m,region])=>({platform,y,date:Date.UTC(y,m-1,15)/1000,date_format:{format:'YYYYMMMMDD'},release_region:{region}}))}];
     const r=await s.ok('/librarian/discover?platform=ps2');
     assert.equal(r.items[0].release_on,'2004-10-15');
+    const formats=['YYYYMMMMDD','YYYY-MM-DD','YYYYMMMM','YYYYQ4','YYYY','TBD',null];
+    igdb.browseReleases=async()=>formats.map((format,i)=>({id:200+i,name:'Precision '+i,
+      release_dates:[{platform:8,y:2004,date:Date.UTC(2004,9,15)/1000,date_format:format?{format}:null}]}));
+    const mixed=await s.ok('/librarian/discover?platform=ps2&q=precision');
+    assert.deepEqual(mixed.items.map(g=>g.release_on),['2004-10-15','2004-10-15',null,null,null,null,null]);
     for (const bad of [{year:2003},{year:null,last_played_at:'2004-10-14'},{first_played_at:'2004-01-01'}]) {
       assert.equal((await s.api(bulk,save(smash,{...row,...bad}))).status,400);
       assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);

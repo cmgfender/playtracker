@@ -164,7 +164,9 @@ function edition(g, platform) {
   const aliases = (Array.isArray(g.alternative_names) ? g.alternative_names : []).map(n => n?.name).filter(n => typeof n === 'string' && n.length <= 200);
   // IGDB can supply a placeholder timestamp for a year, month or quarter.
   const format = release.date_format?.format;
-  const exact = format ? /^YYYY[. -]?MM[. -]?DD$/i.test(format) : release.category == null || release.category === 0;
+  // IGDB calls its day-precision format YYYYMMMMDD. An unqualified
+  // timestamp can be a placeholder, so fail closed when precision is absent.
+  const exact = format ? /^YYYY[. -]?MM(?:MM)?[. -]?DD$/i.test(format) : release.category === 0;
   const day = exact && Number.isSafeInteger(release.date) && release.date > 0 && new Date(release.date * 1000).getUTCFullYear() === release.y
     ? calendarDay(release.date * 1000) : null;
   const release_on = day || (local?.year === release.y ? local.release_on : null);
