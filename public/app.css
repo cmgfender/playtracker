@@ -3012,7 +3012,7 @@ html.read-only .start-memories { display:none }
 .check-desk .check-active { display:flex; gap:8px; justify-content:space-between; align-items:center; padding-inline:6px; color:var(--accent-ink); font-size:.88rem }
 .check-desk .check-active span { min-width:0; overflow-wrap:anywhere }
 .check-desk .check-active button { flex-shrink:0 }
-.check-desk [data-filters][aria-expanded=true] { background:var(--accent); color:white }
+.check-desk [data-filters][aria-expanded=true] { background:var(--accent); color:var(--on-accent) }
 .check-desk .check-row { scroll-margin:90px 0 190px }
 .check-desk .check-rows .check-date { color:var(--accent-ink) }
 @media(max-width:760px) {
@@ -3022,3 +3022,27 @@ html.read-only .start-memories { display:none }
  .check-desk #tidy-go { width:auto; flex:1 1 auto }
  .check-desk #tidy-say { font-size:.82rem; flex:1 1 90px }
 }
+.mem-owned { margin-top:14px; display:grid; gap:8px }
+.mem-owned:empty { display:none }
+.mem-owned h3 { font-size:1rem; margin:0 }
+.mem-owned .mem-match { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; justify-content:space-between; min-height:48px; overflow-wrap:anywhere }
+.mem-match span { color:var(--accent-ink); font-size:.88rem }
+.mem-review .mem-line { grid-template-columns:52px minmax(0,1fr) auto; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); margin-top:12px }
+.mem-line [data-edit] { min-height:44px; padding-inline:8px; color:var(--accent-ink) }
+.mem-game p.mem-window,.mem-line p.mem-window { display:grid; min-width:0; gap:2px; background:var(--bg); font-size:.86rem; line-height:1.4; font-variant-numeric:tabular-nums }
+.mem-game p.mem-copy,.mem-line p.mem-copy { margin:0; font-size:.86rem; line-height:1.45 }
+.mem-window b { font-size:.9rem; font-weight:600 }
+.mem-months { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); margin:7px 0 0; gap:3px; text-align:center; font-size:min(.72rem,3.25vw); color:var(--muted) }
+.mem-months span::before { content:''; display:block; background:color-mix(in srgb,var(--muted) 20%,transparent); height:7px; border-radius:3px; margin-bottom:3px }
+.mem-months .on { color:var(--accent-ink); font-weight:600 }
+.mem-months .on::before { background:var(--accent) }
+.mem-when button { min-height:44px; font-size:.9rem; text-align:start; white-space:normal }
+@media(max-width:359px) {
+ .mem-review .mem-line { grid-template-columns:minmax(0,1fr) auto }
+ .mem-line>div[aria-hidden] { display:none }
+}
+.lr-launch { min-height:64px; gap:14px; color:var(--text); border-inline-start:4px solid var(--accent) }
+.lr-launch small { display:block; font-size:.88rem; color:var(--muted); line-height:1.45; margin-top:4px }
+.check-desk .check-row .cover { padding:0; flex:none }
+.check-desk .check-row .cover .ph { padding:0; color:var(--ph-ink) }
+.check-desk .check-row .cover .ph .ini { display:block; font-weight:600; font-size:min(.85rem,30cqi) }

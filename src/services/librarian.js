@@ -68,7 +68,7 @@ export function firstPlays(db, { gameId = null } = {}) {
     const w = one ? 'AND e.game_id = ?' : '';
     const args = one ? [gameId] : [];
     const entries = db.prepare(`SELECT e.id, e.game_id, e.account_id, e.ext_id, e.platform, e.playtime_min, e.baseline_min, e.first_played_at, e.last_played_at, e.first_seen_at, e.meta, e.hist
-      FROM entries e WHERE e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL) ${w}`).all(...args);
+      FROM entries e WHERE e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL OR (e.ext_id LIKE 'playthrough:%' AND json_extract(e.meta,'$.memory.year') IS NOT NULL)) ${w}`).all(...args);
     const firstSession = new Map(db.prepare(`SELECT s.entry_id, MIN(COALESCE(s.started_at, s.window_start, s.window_end)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
       WHERE e.excluded = 0 AND s.kind = 'play' AND s.minutes > 0 AND s.source <> 'inferred' ${w} GROUP BY s.entry_id`).all(...args).map((r) => [r.entry_id, r.t]));
     const firstUnlock = new Map(db.prepare(`SELECT e.game_id, MIN(a.unlocked_at) t FROM achievements a JOIN entries e ON e.id = a.entry_id
@@ -85,6 +85,10 @@ export function firstPlays(db, { gameId = null } = {}) {
       if (e.first_played_at > 0) {
         const from = e.account_id != null ? 'platform' : typed ? 'yours' : 'file';
         g.firsts.push({ on: typed ? playthroughStart(e) : dayOf(e.first_played_at), t: e.first_played_at, from, entry_id: e.id, platform: e.platform });
+      } else if (typed && Number.isInteger(meta.memory?.year)) {
+        // Only the year is known. Never turn a launch-year memory into a
+        // dated session or a fabricated timestamp on the evidence strip.
+        g.firsts.push({ on:String(meta.memory.year), t:null, from:'yours', entry_id:e.id, platform:e.platform });
       } else if (e.baseline_min === 0 && firstSession.has(e.id) && !(e.last_played_at && e.last_played_at < firstSession.get(e.id) - DAY)) {
         // watched from its first minute (and the platform's own last play is not older than it)
         const t = firstSession.get(e.id);
@@ -103,7 +107,7 @@ export function firstPlays(db, { gameId = null } = {}) {
       if (first && !g.unknown && beforeUnlock) sure = first;
       else {
         // the earliest clue of any kind; only its month
-        const clues = [...g.firsts.map((f) => ({ t: f.t, from: f.from, on: f.on, platform: f.platform })), ...(unlock ? [{ t: unlock, from: 'first_achievement', on: dayOf(unlock) }] : [])].sort((a, b) => a.t - b.t);
+        const clues = [...g.firsts.map((f) => ({ t: f.t, from: f.from, on: f.on, platform: f.platform })), ...(unlock ? [{ t: unlock, from: 'first_achievement', on: dayOf(unlock) }] : [])].sort((a, b) => compareDates(a.on,b.on) || a.on.length-b.on.length);
         if (clues[0]) likely = { on: clues[0].on.slice(0, 7), t: clues[0].t, from: clues[0].from, platform: clues[0].platform ?? null };
       }
       out.set(id, { sure, likely, first_unlock: unlock, firsts: g.firsts, unknown_copies: g.unknown });
@@ -162,7 +166,7 @@ export function fillItems(db, check, { gameId = null, now = Date.now(), dismisse
 
 // Only the distinctive full-year playthrough shape is eligible. A logged
 // session, store date or user's custom stretch is never rewritten by this fix.
-function launchRepair(e) {
+export function launchRepair(e) {
   if (e.account_id != null || !e.ext_id?.startsWith('playthrough:') || !e.first_played_at) return null;
   const m = JSON.parse(e.meta || '{}'), h = JSON.parse(e.hist || '{}');
   const a = h.manual;
@@ -171,6 +175,7 @@ function launchRepair(e) {
   const system = copyPlatform(e,m);
   const release = m.memory?.platform === system && m.memory.release_on || launchDay(system,e.title);
   if (!release || dayOf(a.start) !== y+'-01-01' || dayOf(a.end) !== y+'-12-31' || !release.startsWith(y+'-') || localDay(release) <= a.start) return null;
+  if (e.baseline_min > Math.floor((a.end - localDay(release))/60000)) return null;
   return {entry_id:e.id,first_play:dayOf(a.start),released:release,from:'year',minutes:e.baseline_min,platform:system,end:a.end};
 }
 
@@ -303,16 +308,19 @@ export function gameCheckup(db, gameId, { now = Date.now() } = {}) {
   // days: what the clues of when it was played are, oldest first (for the strip on the page)
   const marks = [];
   if (meta?.release_date) marks.push({ key: 'released', at: meta.release_date });
-  for (const x of f?.firsts || []) marks.push({ key: `first_${x.from}`, at: x.t, entry_id: x.entry_id });
+  for (const x of f?.firsts || []) if (x.t) marks.push({ key: `first_${x.from}`, at: x.t, on:x.on, entry_id: x.entry_id });
   if (f?.first_unlock) marks.push({ key: 'first_achievement', at: f.first_unlock });
   const seen = db.prepare('SELECT MIN(first_seen_at) t FROM entries WHERE game_id = ? AND account_id IS NOT NULL AND excluded = 0').get(gameId).t;
   if (seen) marks.push({ key: 'tracking_start', at: seen });
-  if (last) marks.push({ key: 'last_played', at: last });
+  const lastEntry = last && db.prepare('SELECT hist FROM entries WHERE game_id=? AND excluded=0 AND last_played_at=? ORDER BY id LIMIT 1').get(gameId,last);
+  const manual = JSON.parse(lastEntry?.hist || '{}').manual;
+  const lastOn = manual?.year_only && manual.end===last ? dayOf(last).slice(0,4) : null;
+  if (last) marks.push({ key: 'last_played', at: last, on:lastOn });
   marks.sort((a, b) => a.at - b.at);
   return {
     game_id: g.id, title: g.title,
     first_play: f ? { sure: f.sure, likely: f.likely, first_unlock: f.first_unlock, unknown_copies: f.unknown_copies, firsts: f.firsts } : null,
-    last_played_at: last,
+    last_played_at: last, last_played_on:lastOn,
     release: meta?.release_date ? { at: meta.release_date, from: 'igdb' } : null,
     typical_minutes: meta ? { main: meta.ttb_main ?? null, extra: meta.ttb_extra ?? null, complete: meta.ttb_complete ?? null } : null,
     details: meta ? { matched: meta.igdb_id != null, name: meta.name ?? null, by: meta.matched_by } : null,

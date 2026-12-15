@@ -1,4 +1,5 @@
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
+import { launchRepair, checkKey } from '../../services/librarian.js';
 import { copyRelease } from '../../services/release-evidence.js';
 import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
@@ -103,7 +104,8 @@ function review(db, include) {
     WHERE p.excluded=0 GROUP BY p.day HAVING SUM(p.minutes)>1440 ORDER BY p.day DESC`).all()) {
     add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + row.day + '.', { date: row.day });
   }
-  for (const e of db.prepare(`SELECT id,game_id,baseline_min,hist,first_played_at,platform,meta,title FROM entries
+  const accepted = new Set(db.prepare("SELECT key FROM dismissed_duplicates WHERE key LIKE 'check:before-release:%'").all().map(x=>x.key));
+  for (const e of db.prepare(`SELECT id,game_id,account_id,ext_id,baseline_min,hist,first_played_at,last_played_at,platform,meta,title FROM entries
     WHERE excluded=0 AND (baseline_min>0 OR first_played_at IS NOT NULL)`).all()) {
     const h = JSON.parse(e.hist || '{}');
     const g = byId.get(e.game_id);
@@ -113,7 +115,11 @@ function review(db, include) {
     const reason = h.manual && !h.manual.ack && e.baseline_min ? historyContext(db, e.id)?.conflicts?.[0]?.text : null;
     const info = { entry: e.id, platform: e.platform };
     if (h.same_play && !h.same_play.answered) add(g.id, 'Hours', 'overlap:' + e.id, 'Your import and account report different hours.', info);
-    if (reason || (first && release && first + day < release && !h.manual?.ack)) {
+    const launch = launchRepair(e);
+    if (launch) {
+      if (!accepted.has(checkKey('before-release',g.id))) add(g.id,'Dates','date:'+e.id,
+        'This full-year estimate includes time before the release. Review the play window.', {...info,launch:true});
+    } else if (reason || (first && release && first + day < release && !h.manual?.ack)) {
       add(g.id, 'Dates', 'date:' + e.id, reason || 'The first play predates this release. Check the edition and year.', info);
     } else if (e.baseline_min && !h.manual && (!h.mode || h.mode === 'auto') && (!h.inference?.window || h.inference?.confidence !== 'high')) {
       add(g.id, 'Dates', 'estimate:' + e.id, 'The dates for ' + fmtMinutes(e.baseline_min) + ' of earlier play are uncertain.', info);
@@ -150,12 +156,16 @@ export function register(r, app, ctx) {
     const details = open.filter(x => x.group === 'Details').length;
     // Dated history that is only a rough guess: Date old games is where it is checked.
     const date_checks = open.filter(x => x.group === 'Dates').length;
-    return { checked, hidden, repairs, total:ledger.total, dates:ledger.undated, date_checks, systems:systems.length,
+    const launches = new Set(open.filter(x=>x.launch).map(x=>x.game)).size;
+    return { checked, hidden, repairs, launches, total:ledger.total, dates:ledger.undated, date_checks, systems:systems.length,
       duplicates:duplicate_count, pending:open.length - details, details,
       latest:db.prepare('SELECT at FROM changes ORDER BY id DESC LIMIT 1').get()?.at ?? null };
   }, { summary: 'Library check totals, available systems and most recent change' });
 
-  r.get('/api/v1/librarian/classics', () => ({ items: missingClassics(db), systems, igdb: !!app.igdb?.configured() }),
+  r.get('/api/v1/librarian/classics', () => {
+    const owned = [];
+    return {items:missingClassics(db,owned),owned,systems,igdb:!!app.igdb?.configured()};
+  },
     { summary: 'Built-in suggestions absent from the library, with North American release years' });
   r.get('/api/v1/librarian/discover', c => discoverClassics(db, app.igdb, c.query),
     { summary: 'Browse releases on one system through IGDB, excluding games already in your library',

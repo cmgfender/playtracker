@@ -78,6 +78,7 @@ export async function librarianHome(view, stale) {
   const order = [lead, ...[review,remember,dates,dupes,checkup,fixes].filter(x => x !== lead)];
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
     ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
+    ${summary?.launches ? `<a data-link class="card lr-alert lr-launch" href="/librarian/checkup/check/before-release"><span><b>Review ${plural(summary.launches,'release-year estimate')}</b><small>Some hours fall before launch. Preview the dates and keep your total.</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
     <nav class="lr-home" aria-label="Librarian sections">
       ${order.map(entry).join('')}

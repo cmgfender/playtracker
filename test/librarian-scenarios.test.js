@@ -29,6 +29,9 @@ for (const runtime of ['server','ios']) {
     const days = s.db.prepare('SELECT min(day) first, sum(minutes) minutes FROM play_days').get();
     assert.ok(days.first >= '2001-12-03',JSON.stringify(days));
     assert.equal(days.minutes,600);
+    const details=await s.ok('/games/'+result.game_ids[0]+'/checkup');
+    assert.equal(details.last_played_on,'2001');
+    assert.equal(details.marks.find(x=>x.key==='first_yours').on,'2001');
     assert.deepEqual(invariantViolations(s.db),[]);
     await s.ok('/changes/'+result.change.id+'/undo',post({}));
     for (const url of [bulk+'?dry_run=true',bulk]) assert.equal((await s.api(url,bad)).status,400);
@@ -41,6 +44,8 @@ for (const runtime of ['server','ios']) {
     const res = await s.ok(bulk,save(bond));
     assert.notEqual(res.game_ids[0],xbox.id);
     assert.equal(await shelf(),undefined);
+    const existing=(await s.ok('/librarian/classics')).owned.find(x=>x.title===bond.title);
+    assert.equal(existing.id,res.game_ids[0]);
     assert.equal((await s.api(bulk,save(bond))).status,409);
     assert.equal((await s.ok('/duplicates')).counts.suggestions,0);
     assert.equal((await s.ok('/games/'+xbox.id)).minutes,0);
@@ -69,6 +74,7 @@ for (const runtime of ['server','ios']) {
     const endpoint='/librarian/repair-launch';
     const item=(await s.ok(checks)).items[0];
     assert.equal(item.game_id,res.game_ids[0]);
+    assert.equal((await s.ok('/librarian/overview')).launches,1);
     assert.equal(item.why.released,'2001-12-03');
     const input={game_id:item.game_id,...item.why};
     const first=()=>s.db.prepare('SELECT min(day) onset,sum(minutes) minutes FROM play_days').get();
@@ -80,6 +86,7 @@ for (const runtime of ['server','ios']) {
     const fixed=await s.ok(endpoint,post(input));
     assert.ok(first().onset>='2001-12-03');
     assert.equal(first().minutes,600);
+    assert.equal((await s.ok('/librarian/overview')).launches,0);
     assert.equal((await s.ok(checks)).total,0);
     assert.equal((await s.api(endpoint,post(input))).status,409);
     await s.ok('/changes/'+fixed.change.id+'/undo',post({}));
@@ -109,7 +116,10 @@ for (const runtime of ['server','ios']) {
   test(runtime+' • incomplete release precision keeps hours off invented days and preserves the year', async t=>{
     const s=await setup(t,runtime);
     const row={title:'Wave Race 64',platform:'n64',year:1996,status:'beaten',minutes:144};
-    await s.ok(bulk,save(row));
+    const saved=await s.ok(bulk,save(row));
+    const k=await s.ok('/games/'+saved.game_ids[0]+'/checkup');
+    assert.equal(k.first_play.sure.on,'1996');
+    assert.equal(k.first_play.sure.t,null);
     assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,144);
     assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
     assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'1996');
@@ -130,6 +140,40 @@ for (const runtime of ['server','ios']) {
     await s.ok('/changes/'+action.change.id+'/undo',post({}));
     assert.equal((await s.ok(url)).total,201);
     for (const id of ['statuses','still']) assert.ok(Array.isArray((await s.ok('/librarian/checks/'+id)).items));
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+}
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • optional date, valid local launch day, invalid calendar input and excessive hours', async t=>{
+    const s=await setup(t,runtime);
+    const row = {...smash,year:null,status:null};
+    const resolve=async r=>s.ok(bulk,save(r));
+    const revert=async r=>s.ok('/changes/'+r.change.id+'/undo',post({}));
+    for (const input of ['2001-12-02','2001-02-30','2001-12-32','2001-12-03T00:00:00+14:00']) {
+      const bad = await s.api(bulk,save({...row,first_played_at:input}));
+      if (input.includes('+14') && new Date(input).getDate()===3) {
+        await revert(bad.data || bad.body);
+      } else assert.equal(bad.status,400, input);
+    }
+    const unknown=await resolve(row);
+    assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+    await revert(unknown);
+    const valid=await resolve({...row,first_played_at:'2001-12-03'});
+    assert.equal(iso(s.db.prepare('SELECT first_played_at d FROM entries').get().d),'2001-12-03');
+    await revert(valid);
+    assert.equal((await s.api(bulk,save({...smash,minutes:700*60}))).status,400);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • the real original-play route keeps PS3 history off the remaster warning', async t=>{
+    const s=await setup(t,runtime);
+    const name='METAL GEAR SOLID 4: Guns of the Patriots - Master Collection Version';
+    const g=await s.ok('/games',post({title:name,played_on:'Steam'}));
+    s.db.prepare("INSERT INTO game_meta(game_id,igdb_id,matched_by,name,release_date,fetched_at) VALUES (?,52,'manual',?,?,1)").run(g.id,name,Date.UTC(2026,7,1));
+    await s.ok('/games/'+g.id+'/playthroughs',post({platform:'PS3',release:'original',at_release:true,minutes:2400}));
+    assert.equal((await s.ok(checks)).total,0);
+    assert.equal((await s.ok('/librarian/checks/start-dates')).total,0);
+    assert.equal((await s.ok('/librarian')).issues.filter(i=>i.group==='Dates').length,0);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
 }

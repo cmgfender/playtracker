@@ -5,7 +5,7 @@
 // platform family reports it and has hours from before tracking), adding it is refused with an
 // offer to date those hours instead, unless you say it was another play (separate).
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
-import { launchDay, localDay } from './release-evidence.js';
+import { launchDay, localDay, copyRelease, calendarDay } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { HttpError } from '../util.js';
 import { reinferMany } from './inference.js';
@@ -69,9 +69,12 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     start = new Date(y, 0, 1, 12).getTime(); end = Math.min(now, new Date(y, 11, 31, 20).getTime()); coarse = true;
   }
   if (b.at_release) {
-    const rel = gameId ? db.prepare('SELECT release_date FROM game_meta WHERE game_id = ?').get(gameId)?.release_date : null;
+    const game = gameId && db.prepare('SELECT g.title,m.release_date,m.name FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?').get(gameId);
+    const platform = playedOn(b.platform ?? b.played_on).platform;
+    const raw = game && copyRelease({title:game.title,platform},game);
+    const rel = raw && raw===game.release_date ? localDay(calendarDay(raw)) : raw;
     if (!rel) throw new HttpError(400, 'Vestigo does not know when this game came out: give the dates instead');
-    const d = new Date(rel); d.setUTCMonth(d.getUTCMonth() + 3);
+    const d = new Date(rel); d.setMonth(d.getMonth() + 3);
     start = rel; end = Math.min(now, d.getTime());
   }
   if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');

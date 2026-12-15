@@ -94,23 +94,23 @@ const classics = Object.entries({ ...shelves, ...moreGames }).flatMap(([platform
 
 // Classify copies, not titles. Unknown hardware is deliberately conservative.
 // Running this again at save time protects against a sync while the shelf is open.
-function knownGames(db) {
+function knownGames(db, owned) {
   const known = new Map();
   const add = (k, value) => {
     if (!known.has(k)) known.set(k,[]);
     known.get(k).push(value);
   };
-  for (const r of db.prepare(`SELECT g.id,g.title,e.title AS copy,e.meta,e.platform,m.name,m.igdb_id,m.release_date
+  for (const r of db.prepare(`SELECT g.id,g.title,g.hidden,e.title AS copy,e.meta,e.platform,m.name,m.igdb_id,m.release_date
     FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`).iterate()) {
     const platform = copyPlatform({...r,title:r.copy || r.title});
     const year = r.release_date ? new Date(r.release_date).getUTCFullYear() : null;
-    if (r.igdb_id) add('#'+r.igdb_id,{id:r.id,platform});
+    if (r.igdb_id) add('#'+r.igdb_id,{id:r.id,hidden:r.hidden,platform});
     for (const title of new Set([r.title,r.copy,r.name])) {
       if (!title) continue;
       const { name, system } = splitSystem(title);
       const hardware = system || PLAYED_ON[platform] || platform;
       const release = releaseOf(name, null, hardware) || releaseOf(name,year,hardware);
-      add(key(yearless(name)),{id:r.id,platform,release});
+      add(key(yearless(name)),{id:r.id,hidden:r.hidden,platform,release});
     }
   }
   return g => {
@@ -122,14 +122,17 @@ function knownGames(db) {
       const p = prev.platform;
       if (p === g.platform || !Object.hasOwn(PLAYED_ON,p) || p === 'other' ||
           (p === 'xbox' && ['xbox_og','x360','xone','xsx'].includes(g.platform)) ||
-          (['pc','steam'].includes(p) && g.platform === 'pc')) return null;
+          (['pc','steam'].includes(p) && g.platform === 'pc')) {
+        if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,platform:g.platform,year:g.year,aliases:g.aliases});
+        return null;
+      }
       related.add(PLAYED_ON[p]);
     }
     return related.size ? {...g, also_on:[...related].sort()} : g;
   };
 }
-export function missingClassics(db) {
-  return classics.map(knownGames(db)).filter(Boolean);
+export function missingClassics(db, owned) {
+  return classics.map(knownGames(db,owned)).filter(Boolean);
 }
 
 // Track only results actually offered by this engine. A preview and save can
@@ -257,12 +260,23 @@ export function checkMemories(db, rows, igdb) {
 export function dateMemory(p, game, row, now) {
   p.memory = { platform:game.platform, year:row.year || null, release_on:game.release_on, release_year:game.year };
   if (!p.start && !p.end) p.undated = true;
-  if (row.year !== game.year) return;
-  if (!game.release_on) {
-    p.start = p.end = null;
-    p.undated = true;
-    return;
+  if (row.year === game.year) {
+    if (!game.release_on) {
+      p.start = p.end = null;
+      p.undated = true;
+      return;
+    }
+    p.start = localDay(game.release_on);
+  } else if (row.year) {
+    p.start = localDay(row.year+'-01-01');
+  } else if (!p.start && p.end && game.release_on) {
+    p.start = localDay(game.release_on);
   }
-  p.start = localDay(game.release_on);
+  if (row.year) {
+    p.end = Math.min(now, localDay((row.year+1)+'-01-01')-1);
+    if (p.minutes > Math.floor((p.end-p.start+1)/60000)) {
+      throw new HttpError(400, game.title+' has more hours than fit in '+row.year+'. Check the hours or choose Year unknown for a lifetime total.');
+    }
+  }
   if (p.start > now) throw new HttpError(400,'This release is still in the future.');
 }

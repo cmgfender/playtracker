@@ -6,13 +6,20 @@ import { memoryKey as fold, memoryRows, retroClues } from '../memories.js';
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
 const key = g => g.platform + ':' + fold(g.library_title || g.title);
 const releaseLabel = g => g.release_on ? new Date(g.release_on+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : String(g.year);
+// The text carries the entire meaning. The strip is an overview of months,
+// not a claim to know which specific days were played.
 function timing(g,year) {
-  if (!year) return 'Leave the year open. Hours count toward your lifetime total only.';
-  if (Number(year)!==g.year) return 'Hours spread across '+year+(Number(year)===new Date().getFullYear()?' through today.':'.');
-  if (!g.release_on) return 'Only the release year is known. The year is saved. Hours count toward lifetime totals until you add dates.';
-  return 'Hours start no earlier than '+releaseLabel(g)+' and run through '+(g.year===new Date().getFullYear()?'today.':'December '+g.year+'.');
+  if (!year) return 'Year unknown · Hours count toward your lifetime total only.';
+  const launch = Number(year)===g.year;
+  if (launch && !g.release_on) return 'Saved as '+esc(year)+'. Hours count toward your lifetime total until you add dates. The launch day is unknown.';
+  const now = new Date(), current = Number(year)===now.getFullYear();
+  const start = launch ? Number(g.release_on.slice(5,7))-1 : 0;
+  const end = current ? now.getMonth() : 11;
+  const dates = (launch ? releaseLabel(g) : 'Jan 1, '+year)+' – '+(current ? 'today' : 'Dec 31, '+year);
+  const months = Array.from('JFMAMJJASOND',(m,i)=>`<span class="${i>=start && i<=end?'on':''}">${m}</span>`).join('');
+  return `<b>Estimated play window</b><span>${esc(dates)}</span><span class="mem-months" aria-hidden="true">${months}</span>`;
 }
-const otherCopy = (g,labels) => g.also_on?.length ? `<p class="mem-copy">Already on ${esc(g.also_on.join(', '))}. Add a separate ${esc(labels[g.platform])} copy here.</p>` : '';
+const otherCopy = (g,labels) => g.also_on?.length ? `<p class="mem-copy">Separate ${esc(labels[g.platform])} copy · ${esc(g.also_on.join(', '))} stays unchanged</p>` : '';
 // Decorative media behind the actual cover. If artwork is unavailable,
 // the built-in selection still has a distinct cartridge or disc sleeve.
 const cartridge = new Set(['nes','snes','n64','gb','gbc','gba','nds','3ds','switch','switch2','vita','genesis','sms','atari2600']);
@@ -26,7 +33,7 @@ export async function rememberGames(view, stale) {
     await state.memoryDraft.saving.catch(() => {});
     if (stale()) return;
   }
-  const {items,systems,igdb} = await api('/librarian/classics');
+  const {items,systems,igdb,owned=[]} = await api('/librarian/classics');
   if (stale()) return;
   const labels = Object.fromEntries(systems.map(s => [s.key, s.label]));
   // Retain unfinished choices in memory during navigation. Neither imported
@@ -62,6 +69,7 @@ export async function rememberGames(view, stale) {
         <div class="mem-heading"><h2></h2><span class="mem-result" role="status"></span>
           <button class="link linkbtn" data-restore hidden></button></div>
         <div class="mem-network"></div><div class="mem-list"></div>
+        <div class="mem-owned"></div>
         <div class="mem-end"></div>
       </section>
       <section class="mem-review" hidden></section>
@@ -86,28 +94,27 @@ export async function rememberGames(view, stale) {
     const years = Array.from({length:Math.max(0,current - g.year)},(_,n) => g.year + n + 1);
     const year = pick?.year;
     const clue = clues.get(g.platform + ':' + g.title);
-    const change = pick && g.platform !== pick.game.platform;
     const meta = [labels[g.platform],releaseLabel(g),g.igdb_id ? 'IGDB' : ''].filter(Boolean).join(' · ');
     return `<article class="mem-game" data-i="${i}" aria-label="${esc(g.title)}">
       <div class="mem-card"><div aria-hidden="true">${cover({title:g.title,cover_url:g.cover_url},sleeve(g.platform))}</div>
         <div><div class="mem-meta">${esc(meta)}</div>
-          <h3>${esc(g.title)}</h3>${otherCopy(g,labels)}
+          <h3>${esc(g.title)}</h3>
           ${g.cue ? `<p>${esc(g.cue)}</p>` : ''}
           ${g.hours ? `<small>Main story · about ${esc(g.hours)} hours</small>` : ''}
           ${clue ? `<strong>${esc(clue)}</strong>` : ''}
-          ${change ? `<p>Selected on ${esc(labels[pick.game.platform])}.</p>` : ''}
         </div>
       </div>
-      <div class="mem-choices" role="group" aria-label="${esc(g.title + ' · ' + labels[g.platform])}">${change ? '<button class="btn sm" data-unpick>Remove selection</button>' : `
+      ${otherCopy(g,labels)}
+      <div class="mem-choices" role="group" aria-label="${esc(g.title + ' · ' + labels[g.platform])}">
         <button class="btn sm" data-pick="played" aria-pressed="${pick?.status === null}">Played</button>
         <button class="btn sm" data-pick="beaten" aria-pressed="${pick?.status === 'beaten'}">Beat it</button>
-        <button class="btn sm ghost" data-skip>${pick ? 'Remove' : 'Skip'}</button>`}</div>
-      ${pick && !change ? `<div class="mem-edit">
+        <button class="btn sm ghost" data-skip>${pick ? 'Remove' : 'Skip'}</button></div>
+      ${pick ? `<div class="mem-edit">
         <div class="mem-when"><label>Year played<select class="input" data-when>
           ${option('','Year unknown',!year)}${option(g.year,String(g.year),year === String(g.year))}
           ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
           <button type="button" class="link linkbtn" data-launch aria-pressed="${year === String(g.year)}">Release year · ${g.year}</button></div>
-        <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label><p class="mem-window" role="status">${esc(timing(g,year))}</p></div>` : ''}
+        <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label><p class="mem-window" role="status">${timing(g,year)}</p></div>` : ''}
     </article>`;
   }
   function draw() {
@@ -135,7 +142,9 @@ export async function rememberGames(view, stale) {
     q('.mem-heading h2').textContent = onlyPicked ? 'Your selections' : labels[platform];
     q('.mem-result').textContent = plural(visible.length,'game') + (loading && !onlyPicked ? ' · Checking IGDB…' : '');
     q('.mem-network').innerHTML = failed && !onlyPicked ? '<p role="status">IGDB couldn’t load. Showing built-in picks. <button class="link linkbtn" data-retry>Try again</button></p>' : '';
-    list.innerHTML = visible.map(card).join('') || `<div class="card mem-empty">${onlyPicked ? 'No games selected.' : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : 'No matches here. Try another year or search by title.'}</div>`;
+    const found = onlyPicked || !fold(query) ? [] : owned.filter(g=>g.platform===platform && (!year || String(g.year)===year) && titles(g).some(t=>t.includes(fold(query))));
+    q('.mem-owned').innerHTML = found.length ? '<h3>Already in your library</h3>'+found.map(g=>`<a class="card mem-match" data-link href="/librarian/review?game=${g.id}"><b>${esc(g.title)}</b><span>Edit plays and dates →</span></a>`).join('') : '';
+    list.innerHTML = visible.map(card).join('') || (found.length ? '' : `<div class="card mem-empty">${onlyPicked ? 'No games selected.' : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : 'No matches here. Try another year or search by title.'}</div>`);
     q('.mem-end').innerHTML = onlyPicked ? '' : `
       ${more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
       <a class="link" data-link href="/librarian/dates?add=1&system=${platform}">Add a game by hand</a>
@@ -178,7 +187,7 @@ export async function rememberGames(view, stale) {
     query = search.value.trim();
     const def = systems.find(s => s.key === platform);
     const last = Math.min(current,def.end || current);
-    const available = [...new Set(items.filter(g => g.platform === k).map(g => g.year))].sort((a,b) => a-b);
+    const available = [...new Set([...items,...owned].filter(g => g.platform === k).map(g => g.year))].sort((a,b) => a-b);
     const years = igdb ? Array.from({length:last-def.start+1},(_,n)=>def.start+n) : available;
     filter.innerHTML = option('','All years',true) + years.map(y => option(y,y)).join('');
     if (resume && years.some(y => String(y) === draft.year)) filter.value = draft.year;
@@ -222,7 +231,7 @@ export async function rememberGames(view, stale) {
     const pick = picks.get(key(visible[row.dataset.i]));
     if (e.target.matches('[data-when]')) {
       pick.year = e.target.value;
-      row.querySelector('.mem-window').textContent = timing(pick.game,pick.year);
+      row.querySelector('.mem-window').innerHTML = timing(pick.game,pick.year);
       row.querySelector('[data-launch]').setAttribute('aria-pressed',String(pick.year === String(pick.game.year)));
     }
     if (e.target.matches('[data-hours]')) {
@@ -250,7 +259,7 @@ export async function rememberGames(view, stale) {
     if (b.hasAttribute('data-launch')) {
       previous.year = previous.year === String(game.year) ? '' : String(game.year);
       row.querySelector('[data-when]').value = previous.year;
-      row.querySelector('.mem-window').textContent = timing(game,previous.year);
+      row.querySelector('.mem-window').innerHTML = timing(game,previous.year);
       b.setAttribute('aria-pressed',String(!!previous.year));
       return;
     }
@@ -298,6 +307,18 @@ export async function rememberGames(view, stale) {
     }
     error.textContent = '';
   };
+  review.onclick = e => {
+    const edit = e.target.closest('[data-edit]');
+    if (!edit || busy || !reviewing) return;
+    const index = Number(edit.dataset.edit);
+    back.click();
+    onlyPicked = true;
+    q('.mem-controls').hidden = q('.mem-sources').hidden = true;
+    draw();
+    const card = q(`[data-i="${index}"]`);
+    card?.scrollIntoView({block:'center'});
+    card?.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  };
   go.onclick = async () => {
     if (busy || !picks.size) return;
     busy = true;
@@ -314,7 +335,9 @@ export async function rememberGames(view, stale) {
         const chosen = Array.from(picks.values(), p => p.game);
         review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map((r,i) =>
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
-            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? exactPlaytime(r.minutes) : 'No hours added'}</p>${otherCopy(chosen[i],labels)}${r.minutes ? '<p class="mem-window">'+esc(timing(chosen[i],r.year))+'</p>':''}</div></div>`
+            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? exactPlaytime(r.minutes) : 'No hours added'}</p></div>
+            <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(r.title)}">Edit</button>
+            ${otherCopy(chosen[i],labels)}${r.minutes ? '<p class="mem-window">'+timing(chosen[i],r.year)+'</p>':''}</div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your lifetime hours stay the same'}</b>
           <p>Only your own hours count. You can undo this addition in Recent fixes.</p>
           <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;

@@ -33,7 +33,11 @@ export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
   const title = e.title || game.title || '';
   const platform = copyPlatform(e,m);
   if (originalPlay(m)) return null;
-  if (m.memory?.release_on && m.memory.platform === platform) return localDay(m.memory.release_on);
+  if (m.memory?.platform === platform) {
+    if (m.memory.release_on) return localDay(m.memory.release_on);
+    // The earliest IGDB date can refer to a different port or region.
+    if (m.memory.release_year) return null;
+  }
   if (h.release_at > 0) return h.release_at;
   const exact = launchDay(platform,title);
   if (exact) return localDay(exact);
@@ -47,6 +51,8 @@ export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
   const name = game.igdb_name || game.name || '';
   const version = /\b(remaster(?:ed)?|remake|re[- ]?release|definitive edition|hd collection|master collection)\b/i;
   if (version.test(name) && !version.test(title)) return null;
+  if ((version.test(name) || version.test(title)) && e.account_id == null &&
+      e.first_played_at && new Date(e.first_played_at).getFullYear() < y) return null;
   const explicitly = /\(((?:19|20)\d\d)\)$/.exec(splitSystem(title).name);
   if (explicitly && Number(explicitly[1]) + 1 < y) return null;
   const catalog = BY_KEY.get(identity(title)) || [];

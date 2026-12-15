@@ -1,4 +1,4 @@
-import { $, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges } from '../app.js';
+import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges } from '../app.js';
 import { fixSheet, fixCall, changeToast, statusSuggestSheet, stillPlayingSheet, playthroughSheet } from './fix.js';
 import { dateWords } from './statusdates.js';
 import { whenDialog } from './when.js';
@@ -65,9 +65,9 @@ export async function tidyPage(view, stale) {
       <div class="grow"><div class="ttl">${title} ${pill(n, 'accent')}</div><div class="small muted">${why}</div>${covers(sample)}</div>
       <button class="btn sm primary" data-quick="${id}">${cta}</button></div>`;
   const quicks = [
-    c.statuses.count && quick('statuses', 'library', 'Set statuses your platforms show', 'Every achievement or a Platinum means Completed, play in the last three weeks means Playing, never played means Backlog.', c.statuses.count, c.statuses.sample),
+    c.statuses.count && quick('statuses', 'library', 'Set statuses your platforms show', 'Review suggestions based on recent play, achievements and unplayed games.', c.statuses.count, c.statuses.sample),
     ...c.fills.filter((f) => f.count).map((f) => quick(f.id, FILLS[f.id].ic, FILLS[f.id].title, `${FILLS[f.id].why}${f.sure < f.count ? ` ${f.sure ? `${f.sure.toLocaleString()} sure, ` : ''}${(f.count - f.sure).toLocaleString()} likely.` : ''}`, f.count, f.sample)),
-    c.still_playing.count && quick('still', 'clock', 'Playing, but not touched in 3 months', 'Move them to On hold or Dropped, or keep them as Playing.', c.still_playing.count, c.still_playing.sample),
+    c.still_playing.count && quick('still', 'clock', 'Playing, but not touched in 3 months', 'Put games on hold, mark them beaten or keep playing.', c.still_playing.count, c.still_playing.sample),
   ].filter(Boolean);
   const looks = c.findings.filter((f) => f.count);
   const dupN = m.duplicates.counted_twice + m.duplicates.suggestions + m.duplicates.different_games;
@@ -111,16 +111,18 @@ export async function tidyPage(view, stale) {
 function bindSearch(view) {
   const q = view.querySelector('#tidy-q'); const out = view.querySelector('#tidy-hits');
   let names = null; let t = 0;
+  const fold = value => value.normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu,'');
   const show = async () => {
-    const s = q.value.trim().toLowerCase();
+    const s = fold(q.value);
     if (s.length < 2) { out.hidden = true; return; }
     names ||= await api('/games/names').then((r) => r.items || r).catch(() => []);
-    const hits = names.filter((g) => (g.title || '').toLowerCase().includes(s)).slice(0, 8);
+    if (s !== fold(q.value)) return;
+    const hits = names.filter(g=>fold(g.title || '').includes(s)).sort((a,b)=>Number(fold(b.title)===s)-Number(fold(a.title)===s)).slice(0,8);
     out.hidden = false;
     out.innerHTML = hits.map((g) => `<a class="item" href="/librarian/checkup/game/${g.id}" data-link>${cover({ title: g.title, cover_url: g.cover_url, id: g.id })}<span class="grow ttl ellipsis">${esc(g.title)}</span>${icon('chevR', 'ic-16')}</a>`).join('') || '<p class="small muted" style="padding:10px 0">No game by that name.</p>';
   };
-  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(show, 120); });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const a = out.querySelector('a'); if (a) { e.preventDefault(); navigate(a.getAttribute('href')); } } });
+  q.addEventListener('input', () => { clearTimeout(t); out.replaceChildren(); out.hidden=true; t = setTimeout(show, 120); });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const a = !out.hidden && out.querySelector('a'); if (a) { e.preventDefault(); navigate(a.getAttribute('href')); } } });
 }
 
 // ---------------------------------------------------------------------
@@ -311,6 +313,7 @@ function findingWhy(id, x) {
 function findingActs(id, x) {
   const w = x.why || {};
   if (id === 'before-release' && w.from === 'year') return [['Review dates','repair-launch'],['Open game','open']];
+  if (id === 'before-release') return [['Check edition and dates','tools'],['Open game','open']];
   if (id === 'start-after-play' && w.value) return [[`Use ${dateWords(w.value)}`, 'use-start']];
   if (id === 'gone') return [['Stop counting it', 'stop-count']];
   if (id === 'finished-no-play') return [['Add the play', 'add-play']];
@@ -322,12 +325,14 @@ async function findingAct(id, act, x, gid) {
   const title = esc(x.title);
   if (act === 'repair-launch') {
     const w = x.why;
-    fixSheet({ title:'Start at release?', lead:`${title} · ${esc(dateWords(w.released))} through December ${w.released.slice(0,4)}. Your total stays the same. Only this play changes.`,
+    fixSheet({ title:'Start at release?', lead:`${title} · Move the start from January 1 to ${esc(dateWords(w.released))}. Keep the December 31 end date and all ${fmtMin(w.minutes)}. Only this play changes.`,
       choices:[{id:'repair',label:'',cta:'Move start to release',request:fixCall('/librarian/repair-launch',{body:{game_id:gid,entry_id:w.entry_id,released:w.released,end:w.end,minutes:w.minutes}})}] });
   } else if (act === 'right') {
     const res = await api(`/librarian/checks/${id}/dismiss`, { method: 'POST', body: { game_ids: [gid] } });
     changeToast(res.change, rerender, `${x.title}: marked as right`);
     rerender();
+  } else if (act === 'tools') {
+    navigate('/librarian/review?game='+gid);
   } else if (act === 'open') {
     navigate(`/game/${gid}`);
   } else if (act === 'use-start') {
@@ -351,6 +356,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   const [g, k] = await Promise.all([api(`/games/${id}`), api(`/games/${id}/checkup`)]);
   if (stale()) return;
   const s = k.suggestions;
+  const editionDay = t => dateWords(new Date(t).toISOString().slice(0,10));
   const day = (t) => (t ? fmtDate(t, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
   // what to fix: each a sentence, why, and the fix as the first button
   const todo = [];
@@ -369,7 +375,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   for (const p of s.duplicates.merge) sug('warn', 'Maybe the same game twice', `${esc(g.title)} and ${esc(p.other.title)} look like one game.`, [['Open Duplicates', 'dupes']]);
   // what Vestigo knows, each with where it comes from
   const fp = k.first_play;
-  const firstText = fp?.sure ? [esc(dateWords(fp.sure.on)), esc(fromWords({ ...fp.sure, at: fp.sure.t }))] : fp?.likely ? [`Likely ${esc(dateWords(fp.likely.on))}`, esc(fromWords({ ...fp.likely, at: fp.likely.t, sure: false }))] : ['Not known', 'No platform says, and it was played before Vestigo'];
+  const firstText = fp?.sure ? [esc(dateWords(fp.sure.on)), esc(fromWords({ ...fp.sure, at: fp.sure.t }))] : fp?.likely ? [`Likely ${esc(dateWords(fp.likely.on))}`, esc(fromWords({ ...fp.likely, at: fp.likely.t, sure: false }))] : ['Not known', 'No first play recorded'];
   const ach = g.achievements;
   const D = g.dates || {};
   const dateCell = (r) => (D[r]?.on ? esc(dateWords(D[r].on)) : '—');
@@ -378,9 +384,9 @@ export async function gameCheckupPage(view, idStr, stale) {
     ['Tracked by Vestigo', g.summary?.tracked_minutes ? `${fmtMin(g.summary.tracked_minutes)} in ${plural(g.summary.sessions, 'session')}` : 'None yet', g.summary?.tracking_since ? `since ${day(g.summary.tracking_since)}` : ''],
     ['Before Vestigo', g.summary?.baseline_minutes || g.summary?.estimated_minutes ? fmtMin((g.summary.baseline_minutes || 0) + (g.summary.estimated_minutes || 0)) : 'None', 'What the platforms reported when Vestigo started'],
     ['First played', firstText[0], firstText[1]],
-    ['Last played', k.last_played_at ? day(k.last_played_at) : 'Not known', ''],
+    ['Last played', k.last_played_on || (k.last_played_at ? day(k.last_played_at) : 'Not known'), ''],
     ['Achievements', ach?.total ? `${ach.unlocked} of ${ach.total}${fp?.first_unlock ? ` · first ${day(fp.first_unlock)}` : ''}` : 'None read', ach?.total ? 'From your platforms' : ''],
-    ['Matched edition', k.release ? day(k.release.at) : 'Not known', k.release ? 'Game details' : (k.details ? 'Not matched' : 'Game details are off')],
+    ['Matched edition', k.release ? editionDay(k.release.at) : 'Not known', k.release ? esc(k.details?.name || 'Game details') : (k.details ? 'Not matched' : 'Game details are off')],
     ['Status', esc({ unset: 'No status', backlog: 'Backlog', playing: 'Playing', paused: 'On hold', completed: 'Completed (100%)', beaten: 'Beaten', dropped: 'Dropped', wishlist: 'Want to play' }[g.status] || g.status), g.status === 'unset' ? '' : 'You set it'],
     ['Started · Beaten · 100%', `${dateCell('started')} · ${dateCell('beaten')} · ${dateCell('completed')}`, ['started', 'beaten', 'completed'].some((r) => D[r]?.on) ? 'Your dates' : 'No dates yet'],
     ...(g.franchise?.name ? [['Series', `${esc(g.franchise.name)}${g.franchise.position ? ` · ${g.franchise.position} of ${g.franchise.of}` : ''}`, 'Series guide']] : []),
@@ -397,7 +403,7 @@ export async function gameCheckupPage(view, idStr, stale) {
         <section class="card"><div class="card-h"><h2>What to fix</h2></div>
           <div class="list">${todo.join('') || `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing to fix. Something still wrong? “Fix this game” on its page has every fix.</p>`}</div></section>
         ${marks.length > 1 ? `<section class="card"><div class="card-h"><h2>When it was played</h2><span class="tiny muted">Every clue, oldest first</span></div>
-          <ol class="tidy-marks">${marks.map((x) => `<li style="--x:${pos(x.at).toFixed(1)}%"><b>${MARK[x.key]}</b><span>${day(x.at)}</span></li>`).join('')}</ol></section>` : ''}
+          <ol class="tidy-marks">${marks.map((x) => `<li style="--x:${pos(x.at).toFixed(1)}%"><b>${MARK[x.key]}</b><span>${x.on ? esc(dateWords(x.on)) : x.key==='released' ? editionDay(x.at) : day(x.at)}</span></li>`).join('')}</ol></section>` : ''}
       </div>
       <section class="card"><div class="card-h"><h2>What Vestigo knows</h2></div>
         <dl class="tidy-facts">${facts.map(([a, b, c]) => `<div><dt>${a}</dt><dd><b>${b}</b>${c ? `<span>${c}</span>` : ''}</dd></div>`).join('')}</dl></section>

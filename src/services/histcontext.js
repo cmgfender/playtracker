@@ -142,7 +142,7 @@ export function conflicts(ctx, h, w) {
     // IGDB's bounds nothing, so hours would be charted before the game came out.
     const igdb = realTime(h.release_at) ? null : ctx.marks.find((m) => m.key === 'release_igdb')?.at ?? null;
     if (igdb && s < igdb - 30 * DAY && (times[0] ?? Infinity) > igdb - DAY) {
-      out.push({ kind: 'before_release', at: igdb, text: `This start is before the release date IGDB has (${fmt(igdb)}): hours are charted before the game came out. An early-access game's or another edition's date can be later than yours` });
+      out.push({ kind: 'before_release', at: igdb, text: `This play starts before the matched release on ${fmt(igdb)}. Check the edition, region or early access before changing dates.` });
     }
   }
   if (en != null) {

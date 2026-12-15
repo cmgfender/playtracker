@@ -23,6 +23,7 @@ for (const runtime of ['server','ios']) {
     await bond.locator('[data-launch]').click();
     await page.getByRole('button',{name:'GameCube',exact:true}).click();
     await page.locator('#mem-find').fill('smash brothers');
+    await page.waitForFunction(()=>document.querySelectorAll('.mem-list article').length===1);
     const melee=page.getByRole('article',{name:'Super Smash Bros. Melee',exact:true});
     await melee.locator('[data-pick=beaten]').click();
     await melee.locator('[data-launch]').click();
@@ -32,6 +33,11 @@ for (const runtime of ['server','ios']) {
     await page.locator('[data-go]').click();
     await page.getByText('Check your memories').waitFor();
     assert.match(await page.locator('.mem-review').innerText(),/Dec 3, 2001/);
+    assert.equal(await page.locator('.mem-review .mem-months .on').count(),1);
+    await page.getByRole('button',{name:'Edit Super Smash Bros. Melee'}).click();
+    assert.equal(await melee.locator('[data-hours]').inputValue(),'10');
+    await page.locator('[data-go]').click();
+    await page.getByText('Check your memories').waitFor();
     const n = () => s.db.prepare('SELECT COUNT(*) n FROM games').get().n;
     assert.equal(n(),1);
     await page.locator('[data-go]').click();
@@ -52,8 +58,8 @@ for (const runtime of ['server','ios']) {
     await grid.getByRole('button',{name:'Next',exact:true}).click();
     assert.equal(await go.isVisible(),false);
     await grid.locator('[data-filters]').click();
-    await grid.getByLabel('Platform',{exact:true}).selectOption({label:'PlayStation 3'});
-    await grid.getByLabel('Year',{exact:true}).selectOption('2009');
+    await grid.getByRole('combobox',{name:'Platform',exact:true}).selectOption({label:'PlayStation 3'});
+    await grid.getByRole('combobox',{name:'Year',exact:true}).selectOption('2009');
     await grid.locator('[data-filters]').click();
     await grid.locator('[data-page-all]').click();
     await grid.getByRole('searchbox').fill('archive 41');

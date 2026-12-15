@@ -18,3 +18,15 @@ Production is on hold. All examples here use isolated libraries. No saved histor
 - The original targeted suite passed 27 tests. Six new server and iOS-mode reproductions failed before the fixes and passed after them.
 - The expanded local Node run passed 177 tests with zero skips, covering history, separate releases, imports, Checkup, IGDB fixtures, Librarian and playthroughs. One test expectation was extended to include its new platform label.
 - Browser coverage in `test/suite/ui-e2e-librarian-scenarios.test.js` exercises both runtimes. See the pull request for the current CI result. Browser emulation does not establish physical iPhone behavior.
+
+## Follow-up scenarios
+
+- A 700-hour Melee estimate fit into a window of less than 700 hours. Both runtimes now reject it before saving and explain how to keep a lifetime total. A repair cannot force too many hours into a shortened interval.
+- Missing dates could produce an exact day on Checkup even for a year-only memory. Show the supplied precision on the evidence strip and keep an undated launch year available for a start-date suggestion.
+- A built-in game already on the chosen system could disappear behind an empty result. Search now links to the existing game’s editing tools. Existing copies on other systems are labeled separately.
+- Changing a search in Library review retained invisible selections. Changing the query now clears the selection. Checkup also clears its stale game links immediately on typing.
+- Review used to require backing out and hunting for the selected game. Each preview now has an Edit button, an estimated play window and a twelve-month strip when dates are known.
+- A prior launch-year estimate was hard to find again. Eligible games now have a shortcut on the Librarian home page and in Library review. Preview shows what stays unchanged.
+- The combined local run passed 203 checks with no skips. A further 44 checks covering the shortcut and related logic passed. These suites overlap.
+- The first local engine staging directory lacked PlayRequest.swift. With the source fixture restored all 51 existing engine tests passed. The first CI lint job found an unused import in Checkup. It was removed.
+- Manual browser review at 390 and 320 pixels included selection, a GameCube filter, an Xbox/N64 preview, a December-only ten-hour Melee preview and editing a selection. Browser tests use isolated data.

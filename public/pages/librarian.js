@@ -88,6 +88,7 @@ function hours(g, e, move) {
 async function tools(id, issue) {
   const [g, ledger] = await Promise.all([api('/games/' + id), api('/librarian/hours/' + id)]);
   const en = g.entries.find(e => e.id === issue?.entry);
+  if (issue?.launch) return navigate('/librarian/checkup/game/'+id);
   if (issue?.idle && g.still_playing) return stillPlayingSheet([g.still_playing]);
   if (issue?.date) return navigate(`/sessions?from=${issue.date}&to=${issue.date}`);
   if (issue?.typed && g.same_play_questions?.some(q => q.playthrough_id === issue.typed && q.entry_id === issue.entry)) {
@@ -198,7 +199,7 @@ export async function libraryReview(view, stale) {
       (filtered.length > limit ? '<button class="btn" id="lr-more">Show more</button>' : '') +
       (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'details' ? 'No optional details to add.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : !checked ? (hidden ? 'Unhide a game in Library to get suggestions for it.' : 'Suggestions will appear here when you add games.') : count('details') ? 'Your review is complete. Open Optional to fill in missing details.' : 'Your review is complete. Use Fix a game for manual changes.'}</p>` : '');
   }
-  q('#lr-filter').oninput = () => { limit = 30; draw(); };
+  q('#lr-filter').oninput = () => { selected.clear(); limit = 30; draw(); };
   draw();
   let timer;
   q('#lr-search').oninput = ev => {
