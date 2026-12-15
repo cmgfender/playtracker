@@ -96,7 +96,12 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
       platforms = [...by.entries()].map(([platform, hours]) => ({ platform, hours: hours.map((m) => Math.round(m * 10) / 10) }))
         .filter((p) => sum(p.hours) > 0).sort((a, b) => sum(b.hours) - sum(a.hours) || a.platform.localeCompare(b.platform));
     }
-    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday, grid: pc.minutes, platforms } : null;
+    // Use the punchcard's own reporting period and unrounded source sums.
+    // Summing the displayed cells can change the total and omit window-only play.
+    const clock = pc.hours.some((m) => m > 0) ? {
+      hours: pc.hours, weekday: pc.weekday, grid: pc.minutes, platforms,
+      total_minutes: pc.total_minutes, tracked_minutes: pc.tracked_minutes, untimed_minutes: pc.untimed_minutes,
+    } : null;
     // the newest unlocks, every platform, with their icons
     const unlocks = db.prepare(`SELECT a.name, a.icon_url, a.rarity, a.unlocked_at, a.grade, a.points, e.platform, e.game_id, g.title FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id

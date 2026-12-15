@@ -51,7 +51,10 @@ export const SHOWCASE = {
   'series?': [{ id: 'str', name: 'str', games: 'int', 'played?': 'int', 'finished?': 'int', minutes: 'num', 'first_year?': 'int', 'last_year?': 'int', 'covers?': ['str'] }],
   'comparisons?': [{ id: 'str', text: 'str', value: 'num' }],
   'art?': { '*': { 'hero?': 'str', 'hero_alt?': 'str', 'logo?': 'str', 'cover?': 'str' } },
-  'clock?': { hours: ['num'], 'weekday?': ['num'], 'grid?': [['num']], 'platforms?': [{ platform: 'str', hours: ['num'] }] },
+  'clock?': {
+    hours: ['num'], 'weekday?': ['num'], 'grid?': [['num']], 'platforms?': [{ platform: 'str', hours: ['num'] }],
+    'total_minutes?': 'num', 'tracked_minutes?': 'num', 'untimed_minutes?': 'num',
+  },
   'year_race?': { year: 'int', months: ['str'], games: [{ game_id: 'int', title: 'str', 'cover?': 'str', minutes: ['num'] }], 'leaders?': [{ month: 'str', game_id: 'int', title: 'str', minutes: 'num' }] },
   'platform_years?': [{ year: 'int', platforms: [{ platform: 'str', minutes: 'num' }] }],
   'rarity?': { total: 'int', steps: [{ from: 'num', to: 'num', count: 'int' }] },
