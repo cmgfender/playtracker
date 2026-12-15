@@ -132,7 +132,7 @@ async function tools(id, issue) {
 }
 
 export async function libraryReview(view, stale) {
-  const { checked, hidden = 0, issues, ledger, scanned_at, repairs } = await api('/librarian');
+  const { checked, hidden = 0, issues, ledger, scanned_at, repairs, igdb = true } = await api('/librarian');
   const key = 'vestigo.librarian.review';
   let seen = null;
   try { const saved = JSON.parse(localStorage.getItem(key)); if (Array.isArray(saved)) seen = new Set(saved); } catch { /* storage unavailable */ }
@@ -184,7 +184,9 @@ export async function libraryReview(view, stale) {
     q('#lr-tabs').innerHTML = `<div class="lr-states">${[['open','Review'],['details','Optional'],['later','Later'],['kept','Kept']].map(([key,label]) => `<button data-state="${key}" aria-pressed="${key === state}">${label} <span>${count(key)}</span></button>`).join('')}</div>
       ${groups.length > 2 ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${k === 'All' ? rows.length : rows.filter(x => x.group === k).length}</button>`).join('')}</div>` : ''}
       ${selected.size ? `<button class="btn primary" id="lr-batch">Review selected (${selected.size})</button>` : ''}`;
-    q('#lr-list').innerHTML = filtered.slice(0,limit).map(x => `<article class="lr-item card" data-row="${index.get(x)}">
+    // Without IGDB, missing covers and release dates can only be typed by hand: say how to fill them all at once.
+    const hint = state === 'details' && !igdb && filtered.length ? `<p class="card lr-hint">${icon('info')}<span>Connect <a class="link" href="/settings#metadata" data-link>Game details</a> to fill in covers, release dates and database matches for every game at once.</span></p>` : '';
+    q('#lr-list').innerHTML = hint + filtered.slice(0,limit).map(x => `<article class="lr-item card" data-row="${index.get(x)}">
       <a href="/game/${x.game}" data-link aria-label="${esc(x.title)}">${cover(x)}</a>
       <div class="grow"><div class="lr-tag">${fresh(x) ? 'New · ' : ''}${x.group}${x.evidence ? ' · ' + esc(x.evidence) : ''}${x.platform ? ' · ' + esc(x.platform) : ''}</div>
         <h3><button data-game="${x.game}">${esc(x.title)}${x.other ? ' / ' + esc(x.other) : ''}</button></h3>

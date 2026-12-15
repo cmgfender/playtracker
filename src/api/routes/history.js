@@ -201,7 +201,9 @@ export function register(r, app, ctx) {
       tooLong(title);
       try { return { title, p: readPlaythrough(db, null, { ...row, at_release: false }, { now }) }; } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
     });
-    const label = read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
+    // Remember old games adds games, not "playthroughs": say it the way the shelf does.
+    const label = c.body?.remember === true ? (read.length === 1 ? `Remembered ${cleanTitle(read[0].title)}` : `Remembered ${read.length} old games`)
+      : read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
     return fix(c, { kind: 'playthroughs', label, scope: {}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
       const out = [];

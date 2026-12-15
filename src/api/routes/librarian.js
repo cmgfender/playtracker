@@ -141,7 +141,7 @@ export function register(r, app, ctx) {
     }
     return cached.result;
   };
-  r.get('/api/v1/librarian', () => scan(), { summary: 'Library checks with evidence and review choices' });
+  r.get('/api/v1/librarian', () => ({ ...scan(), igdb: !!app.igdb?.configured() }), { summary: 'Library checks with evidence and review choices (igdb: whether game details can be looked up)' });
 
   r.get('/api/v1/librarian/overview', () => {
     const { checked, hidden, issues, repairs, ledger, duplicate_count } = scan();

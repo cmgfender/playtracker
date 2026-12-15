@@ -66,10 +66,17 @@ export async function librarianHome(view, stale) {
     <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && empty ? 'Add your first games, or check your library after import.' : slug === 'review' && allHidden ? 'View hidden games or check how your hours add up.' : copy[slug]}</p>
       ${info[slug] ? `<strong id="ls-${slug}">${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
   const [review,dupes,dates,remember,fixes] = sections;
+  // The large card is whatever needs you most: hours to check, then dates, then
+  // possible duplicates. A small library is invited to remember more games.
+  // (Date checks are also in the review queue: when they are all it holds, Date old games is the better place.)
+  const lead = !summary ? review : empty ? remember : summary.pending > (summary.date_checks || 0) ? review
+    : summary.dates || summary.date_checks ? dates : summary.duplicates ? dupes
+    : summary.checked < 25 && !allHidden ? remember : review;
+  const order = [lead, ...[review,remember,dates,dupes,fixes].filter(x => x !== lead)];
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
     ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
     <nav class="lr-home" aria-label="Librarian sections">
-      ${empty ? [remember,review,dupes,dates,fixes].map(entry).join('') : [review,remember,dates,dupes,fixes].map(entry).join('')}
+      ${order.map(entry).join('')}
     </nav>`;
 }
