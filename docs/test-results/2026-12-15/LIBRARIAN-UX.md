@@ -63,3 +63,9 @@ All Checkup dates now start unchecked. “Review start dates” explains what to
 Manually repeated at 320 pixels with synthetic data. All three opened unchecked. Selecting the page chose three. Filtering to Imported file removed every selection. Picking just Melee named it beside Add 1 start date, the list count went from three to two, and Undo restored it to three.
 
 Local service verification passed 785 tests in 109 suites without skips. An overlapping set of 41 checks per time zone also passed in Los Angeles, New York, Kiritimati, Berlin, Kolkata and UTC. These use the server and iOS API modes on the Mac. They do not establish device behavior.
+
+## Playing for just one day
+
+A 30-minute Super Mario 64 play dated September 27, 1996 saved with no chart entry. Both date-only inputs had been read as the beginning of the day. An end date now includes that day through the last millisecond before the next local midnight, capped at the present for today. The parser rejects tomorrow. Explicit timestamps keep their time of day.
+
+The local regression group passed 125 checks including the day before, on and after each of the six known offline launch days, both ways of adding games, Undo, spring and fall clock changes, today and tomorrow. A separate run in Los Angeles, Kolkata and Kiritimati exercised 36 combinations per API mode per zone. All six games could also be saved in one batch, including two different God of War releases, with 720 minutes in total and none before launch. Undo returned to an empty library.

@@ -440,3 +440,53 @@ test('5,000 games • the last copy is found, stays separate and survives Undo',
   assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,5000);
   assert.deepEqual(invariantViolations(s.db),[]);
 });
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • day before launch, launch day and a one-day memory keep the right calendar day',async t=>{
+    const s=await setup(t,runtime);
+    const exact=(await s.ok('/librarian/classics')).items.filter(x=>x.release_on);
+    assert.ok(exact.some(x=>x.title==='Super Mario 64'));
+    for (const {title,platform,release_on} of exact) {
+      const date = n => new Date(Date.parse(release_on+'T00:00:00Z') + n*86400000).toISOString().slice(0,10);
+      for (const remember of [true,false]) {
+        for (const offset of [-1,0,1]) {
+          const first=date(offset);
+          const payload=post({remember,rows:[{title,platform,minutes:30,first_played_at:first,last_played_at:first}]});
+          const preview=await s.api(bulk+'?dry_run=true',payload);
+          assert.equal(preview.status,offset<0?400:200,title+' '+first);
+          assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
+          const result=await s.api(bulk,payload);
+          assert.equal(result.status,preview.status,title+' '+first);
+          if (offset>=0) {
+            const days=s.db.prepare('SELECT day,minutes FROM play_days').all();
+            assert.deepEqual(days.map(x=>[x.day,x.minutes]),[[first,30]],title);
+            await s.ok('/changes/'+result.body.change.id+'/undo',post({}));
+          }
+          assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
+        }
+      }
+    }
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • date-only end includes a daylight saving change and stops at today',async t=>{
+    const s=await setup(t,runtime);
+    for(const day of ['2024-03-10','2024-11-03']) {
+      const result=await s.ok(bulk,post({rows:[{title:'One day',platform:'pc',minutes:45,first_played_at:day,last_played_at:day}]}));
+      const dates=s.db.prepare('SELECT first_played_at a,last_played_at b FROM entries').get();
+      assert.equal(iso(dates.a),day);
+      assert.equal(iso(dates.b),day);
+      assert.equal(new Date(dates.b+1).getHours(),0);
+      assert.equal(new Date(dates.b).getHours(),23);
+      const hours=s.db.prepare('SELECT day,minutes FROM play_days').get();
+      assert.equal(hours.day,day);
+      assert.equal(hours.minutes,45);
+      await s.ok('/changes/'+result.change.id+'/undo',post({}));
+    }
+    const tomorrow=new Date();
+    tomorrow.setDate(tomorrow.getDate()+1);
+    const request=day=>post({rows:[{title:'Recent play',platform:'pc',last_played_at:day,minutes:5}]});
+    assert.equal((await s.api(bulk,request(iso(tomorrow)))).status,400);
+    await s.ok(bulk,request(iso(Date.now())));
+    assert.ok(s.db.prepare('SELECT last_played_at b FROM entries').get().b<=Date.now());
+  });
+}

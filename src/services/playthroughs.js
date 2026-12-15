@@ -51,6 +51,14 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
       const day = localDay(v);
       if (dayOf(day) !== v) throw new HttpError(400, name + ' must be a real calendar day');
+      if (day > now) throw new HttpError(400, 'Choose today or an earlier date.');
+      // A date without a clock time includes its last day. Use the next
+      // local midnight so a DST change cannot move minutes to another day.
+      if (name === 'last_played_at') {
+        const next = new Date(day);
+        next.setDate(next.getDate()+1);
+        return Math.min(now,next.getTime()-1);
+      }
       return day;
     }
     const x = typeof v === 'number' ? v : Date.parse(v);
