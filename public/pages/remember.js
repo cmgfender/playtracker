@@ -1,5 +1,5 @@
 import { exactPlaytime } from '../playtext.js';
-import { api, cover, esc, navigate, plural, rerender, state } from '../app.js';
+import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
 import { memoryKey as fold, memoryRows, retroClues } from '../memories.js';
 
@@ -81,7 +81,10 @@ export async function rememberGames(view, stale) {
   const browse = q('.mem-browse'), list = q('.mem-list'), review = q('.mem-review');
   const go = q('[data-go]'), back = q('[data-mem-back]'), error = q('.mem-error');
   const system = q('#mem-system'), filter = q('#mem-era'), search = q('#mem-find');
-  let onlyPicked = false, hiddenMatches = [];
+  let onlyPicked = false, hiddenMatches = [], resultCount = '';
+  function showCount() {
+    q('.mem-result').textContent = resultCount + (loading && !onlyPicked ? ' · Checking IGDB…' : '');
+  }
   function actions() {
     q('.mem-tray').hidden = !picks.size && !onlyPicked && !error.textContent;
     go.disabled = busy || !picks.size;
@@ -140,10 +143,11 @@ export async function rememberGames(view, stale) {
     restore.hidden = onlyPicked || !hiddenMatches.length;
     restore.textContent = 'Show skipped (' + hiddenMatches.length + ')';
     q('.mem-heading h2').textContent = onlyPicked ? 'Your selections' : labels[platform];
-    q('.mem-result').textContent = plural(visible.length,'game') + (loading && !onlyPicked ? ' · Checking IGDB…' : '');
     q('.mem-network').innerHTML = failed && !onlyPicked ? '<p role="status">IGDB couldn’t load. Showing built-in picks. <button class="link linkbtn" data-retry>Try again</button></p>' : '';
     const found = onlyPicked || !fold(query) ? [] : owned.filter(g=>g.platform===platform && (!year || String(g.year)===year) && titles(g).some(t=>t.includes(fold(query))));
-    q('.mem-owned').innerHTML = found.length ? '<h3>Already in your library</h3>'+found.map(g=>`<a class="card mem-match" data-link href="/librarian/review?game=${g.id}"><b>${esc(g.title)}</b><span>Edit plays and dates →</span></a>`).join('') : '';
+    resultCount = found.length ? (visible.length ? visible.length+' to add · ' : '')+found.length+' in your library' : plural(visible.length,'game');
+    showCount();
+    q('.mem-owned').innerHTML = found.length ? '<h3>Already in your library</h3>'+found.map(g=>`<a class="card mem-match" data-link href="/librarian/review?game=${g.id}"><b>${esc(g.title)}</b><span>Edit plays and dates ${icon('chevR','ic-inline')}</span></a>`).join('') : '';
     list.innerHTML = visible.map(card).join('') || (found.length ? '' : `<div class="card mem-empty">${onlyPicked ? 'No games selected.' : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : 'No matches here. Try another year or search by title.'}</div>`);
     q('.mem-end').innerHTML = onlyPicked ? '' : `
       ${more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
@@ -172,7 +176,7 @@ export async function rememberGames(view, stale) {
         loading = false;
         // Never replace an input while the user is editing it.
         if (list.contains(document.activeElement) || reviewing || onlyPicked || busy) {
-          q('.mem-result').textContent = plural(visible.length,'game');
+          showCount();
           q('.mem-network').innerHTML = '<button class="btn sm" data-refresh>' + (failed ? 'IGDB unavailable' : 'Show updated list') + '</button>';
         } else draw();
       }

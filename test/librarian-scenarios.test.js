@@ -220,3 +220,30 @@ for (const runtime of ['server','ios']) {
     assert.deepEqual(invariantViolations(s.db),[]);
   });
 }
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • PSN categories and Nintendo device codes identify modern copies without hiding a classic',async t=>{
+    const old={title:'Super Mario 64',platform:'n64'};
+    const original={title:'Metal Gear Solid',platform:'ps1'};
+    const rows=[
+      [old,'nintendo',{device:'HAC'},'Switch'],
+      [old,'nintendo',{device:'BEE'},'Switch 2'],
+      [old,'nintendo',{device:'HAC+BEE'},'Nintendo Switch family'],
+      [original,'psn',{category:'ps4_game'},'PlayStation 4'],
+      [original,'psn',{category:'ps5_native_game'},'PlayStation 5'],
+      [original,'psn',{},'PlayStation Network'],
+      [original,'psn',{category:'pspc_game'},'PC'],
+      [old,'xbox',{devices:['Xbox360']},'Xbox 360'],
+      [old,'xbox',{devices:['XboxOne','XboxSeries']},'Xbox'],
+    ];
+    for(const [game,platform,meta,label] of rows) {
+      const s=await setup(t,runtime);
+      const saved=await s.ok(bulk,post({rows:[{title:game.title,platform:'other',year:2022,minutes:60}]}));
+      s.db.prepare('UPDATE entries SET platform=?,meta=? WHERE game_id=?').run(platform,JSON.stringify(meta),saved.game_ids[0]);
+      const candidate=(await s.ok('/librarian/classics')).items.find(x=>x.title===game.title && x.platform===game.platform);
+      assert.deepEqual(candidate?.also_on,[label],label);
+      const checks=await s.ok('/librarian/checks/start-dates');
+      assert.deepEqual(checks.items[0].systems,[label]);
+    }
+  });
+}

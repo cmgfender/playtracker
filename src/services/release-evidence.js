@@ -1,6 +1,8 @@
 // A title can have one IGDB match but several generations of play. This module
 // deals in calendar days (not instants) until the user's local chart is built.
-import { playedOn } from './playedon.js';
+import { PLAYED_ON, playedOn } from './playedon.js';
+import { copyConsoles } from './legends/consoles.js';
+import { canonicalPlatform } from './platforms.js';
 import { normalizeTitle } from './titles.js';
 import { BY_KEY, yearless, VERSION_KINDS } from './franchises/catalog.js';
 import { hardwareYears, splitSystem } from './franchises/parts.js';
@@ -22,8 +24,29 @@ export const localDay = day => {
   return new Date(y,m-1,d).getTime();
 };
 export const originalPlay = m => m?.release === 'original' || typeof m?.release?.title === 'string';
+const networks = {psn:'PlayStation Network',nintendo:'Nintendo Switch family'};
+export function copyLabel(platform) {
+  return PLAYED_ON[platform] || networks[platform];
+}
 export function copyPlatform(e, m = JSON.parse(e.meta || '{}')) {
-  return playedOn(m.played_on || m.device || splitSystem(e.title || '').system || e.platform).platform;
+  // An explicit correction wins. A service's name alone is not hardware.
+  if (m?.played_on) return playedOn(m.played_on).platform;
+  if (['psn','xbox','nintendo'].includes(e.platform)) {
+    // Use the same hardware rules as Legends, without guessing a generation
+    // from today's date when an account reports several devices.
+    const {keys,place} = copyConsoles(e.platform,m);
+    if (place==='pc') return place;
+    if (e.platform==='nintendo' && !m?.device) return 'nintendo';
+    if (keys.length===1) return keys[0];
+    const suffix = splitSystem(e.title || '').system;
+    return suffix ? playedOn(suffix).platform : e.platform;
+  }
+  const device = m?.device || splitSystem(e.title || '').system;
+  if (device) {
+    const p = playedOn(device).platform;
+    if (Object.hasOwn(PLAYED_ON,p)) return p;
+  }
+  return canonicalPlatform(e.platform);
 }
 
 // A newer edition's release cannot date a play on an older system. Don't

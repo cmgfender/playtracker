@@ -46,6 +46,11 @@ for (const runtime of ['server','ios']) {
     assert.equal((await s.ok('/games/'+xbox.id)).minutes,0);
     assert.ok(s.db.prepare('SELECT min(day) day FROM play_days').get().day >= '2001-12-03');
 
+    await page.goto(s.origin+'/librarian/remember?system=gamecube');
+    await page.locator('#mem-find').fill('melee');
+    await page.getByRole('link',{name:/Edit plays and dates/}).waitFor();
+    assert.equal(await page.locator('.mem-result').innerText(),'1 in your library');
+    assert.equal(await melee.count(),0);
     await s.ok('/playthroughs/bulk',post({rows:Array.from({length:43},(_,i)=>({title:'Archive '+i,year:i%2 ? 2009 : 2008,platform:i%2?'ps3':'x360',minutes:40}))}));
     await page.goto(s.origin+'/librarian/checkup/check/start-dates');
     await waitView(page);

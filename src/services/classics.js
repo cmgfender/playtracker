@@ -7,7 +7,8 @@ import { normalizeTitle } from './titles.js';
 import { moreGames } from './classic-systems.js';
 import { LAUNCH, END } from './playoptions.js';
 import { dayOf } from './statusdates.js';
-import { calendarDay, launchDay, localDay, copyPlatform } from './release-evidence.js';
+import { calendarDay, launchDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
+import { familyOf } from './platforms.js';
 import { PLAYED_ON } from './playedon.js';
 import { saneTimes } from './igdb.js';
 import { HttpError } from '../util.js';
@@ -120,13 +121,14 @@ function knownGames(db, owned) {
     for (const name of names) for (const prev of known.get(name) || []) {
       if (g.release && prev.release && prev.release !== g.release) continue;
       const p = prev.platform;
-      if (p === g.platform || !Object.hasOwn(PLAYED_ON,p) || p === 'other' ||
+      if (p === g.platform || !copyLabel(p) || p === 'other' ||
+          (['psn','nintendo'].includes(p) && familyOf(g.platform) === p) ||
           (p === 'xbox' && ['xbox_og','x360','xone','xsx'].includes(g.platform)) ||
           (['pc','steam'].includes(p) && g.platform === 'pc')) {
         if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,platform:g.platform,year:g.year,aliases:g.aliases});
         return null;
       }
-      related.add(PLAYED_ON[p]);
+      related.add(copyLabel(p));
     }
     return related.size ? {...g, also_on:[...related].sort()} : g;
   };

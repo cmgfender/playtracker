@@ -1,8 +1,7 @@
 // The Checkup (Tidy up): library health, bulk fills of dates Vestigo knows, findings worth a look,
 // and one game's checkup. services/librarian.js holds the rules.
 import { libraryCheckup, fillItems, findingItems, gameCheckup, applyFill, readPicks, checkKey, FILLS, FINDINGS } from '../../services/librarian.js';
-import { copyPlatform, localDay } from '../../services/release-evidence.js';
-import { PLAYED_ON } from '../../services/playedon.js';
+import { copyPlatform, copyLabel, localDay } from '../../services/release-evidence.js';
 import { statusSuggestions } from '../../services/statussuggest.js';
 import { stillPlaying } from '../../services/status.js';
 import { reinferMany } from '../../services/inference.js';
@@ -38,7 +37,7 @@ export function register(r, app, ctx) {
     const systems = new Map();
     for (const e of db.prepare('SELECT game_id,title,meta,platform FROM entries WHERE excluded=0').iterate()) {
       const platform = copyPlatform(e);
-      const label = PLAYED_ON[platform] || ({psn:'PlayStation',manual:'Manual',custom:'Import'})[e.platform] || e.platform;
+      const label = copyLabel(platform) || ({manual:'Manual',custom:'Import'})[e.platform] || e.platform;
       if (!systems.has(e.game_id)) systems.set(e.game_id,new Set());
       systems.get(e.game_id).add(label);
     }
