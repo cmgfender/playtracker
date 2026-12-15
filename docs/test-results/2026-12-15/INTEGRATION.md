@@ -13,6 +13,10 @@ The two integration PRs are [server #184](https://github.com/cmgfender/playtrack
 | Two features registered GET /api/v1/librarian. | Keep the existing review endpoint. Give Checkup a dedicated endpoint, a home in Librarian and links to individual games. Older /tidy links remain valid. |
 | The history test tried to select an option hidden by the new year chips. | Open More choices before leaving a game out of charts. |
 
+## Combined browser run
+
+The [first combined run](https://github.com/cmgfender/playtracker/actions/runs/49634197573) passed 2,682 tests with two failures and one skip. The Favorites button timeout coincided with the missing haptic import reported by lint. The totals test picked up the new error message from the Library status element. It now exercises the successful response and still checks all three exact strings for minutes, mixed hours and decimal hours.
+
 ## Runtime
 
 The dependency PR targeted Node 25, which is [end of life](https://nodejs.org/en/about/previous-releases). Use Node 26 LTS in the Docker image, server suite, lint and server-side engine check. CI checks the test runtime against the Dockerfile before running the suite.

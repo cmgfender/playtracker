@@ -77,7 +77,10 @@ test('unrelated fragments and transient history values stay out of the saved tab
 
 test('Library totals match Librarian for short sessions, partial hours and decimal time', () => {
   const library = readFileSync(new URL('../public/pages/library.js', import.meta.url), 'utf8');
-  const line = library.split('\n').find(s => s.includes("$('#lib-count').textContent ="));
+  // An unavailable library also writes this status element. Exercise the
+  // successful response path even if the error handler appears first.
+  const line = library.split('\n').find(s => s.includes("$('#lib-count').textContent =") && s.includes('r.total_minutes'));
+  assert.ok(line, 'Library renders the successful response total');
   const format = src.slice(src.indexOf('export function fmtMin('), src.indexOf('export const plural')).replace('export ', '');
   const count = new Function('state', 'r', `const platforms = {games:2}, el = {}, $ = () => el;
     ${format}
