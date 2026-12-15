@@ -97,6 +97,7 @@ export function plat(p) {
   return { label, color: `hsl(${h} 70% 60%)`, short: String(p)[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
+export const platformNames = (g) => g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
 export const platTag = (p) => `<span class="plat">${platDot(p)}${esc(plat(p).label)}</span>`;
 /** Account chip: the platform's letter on a tint of its colour, never white text on a solid fill. */
 export const platIcon = (p, size = 34) => `<span class="plat-ic" style="--pc:${plat(p).color};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px" title="${esc(plat(p).label)}" aria-hidden="true">${esc(plat(p).short)}</span>`;
@@ -186,7 +187,11 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-reload],[data-back]');
   if (!el) return;
   if ('reload' in el.dataset) { location.reload(); return; }
-  if (history.length > 1) { e.preventDefault(); e.stopPropagation(); history.back(); }
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+  // A deep link can have history on a completely different site.
+  e.preventDefault(); e.stopPropagation();
+  if (history.state?.n > 0) history.back();
+  else navigate(el.getAttribute('href') || '/library', { replace: true });
 }, true);
 
 /** Cover art, or a tinted placeholder (colours from app.css, per theme) with the title and a monogram. */
@@ -1717,7 +1722,7 @@ export function palette() {
         const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
         if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
           sub:'Passwords and TV pairing are managed on your Vestigo server. Open Help.'});
-        const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
+        const gameItem = (g) => ({ game: g, label: g.title, sub: `${esc(platformNames(g))} · ${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
