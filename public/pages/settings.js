@@ -435,6 +435,7 @@ export async function settings(view, stale) {
           <div id="imp-r" class="small" style="margin-top:10px;overflow-wrap:anywhere" aria-live="polite"></div>
         </div>
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
+          <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. Both leave out hours estimated from achievements, so your playtime may look lower after import.</p>
           <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a>${bk?.can_download === false ? '' : `<a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a>`}</div>${bk?.can_download === false ? '<p class="small muted" style="margin:6px 0 0">The SQLite backup and the kept backups download once a password is set (Security): each holds your account keys.</p>' : ''}
           <p class="small muted">${onDevice ? 'Your library is kept on this iPhone and in your iCloud. The files above are copies you can keep anywhere, or move to a Vestigo server.' : 'Everything is stored in the container’s <code>/data</code> volume — on Unraid, map it to a folder under <code>/mnt/user/appdata</code>. <a href="/system" data-link class="link">System</a> shows the database file in use.'}</p>
           ${bk ? `<h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>

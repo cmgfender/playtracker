@@ -1,7 +1,7 @@
 // Use only gameRow fields for a new list item. Edit receipts and details
 // (including entries, dates and private change history) stay out of lists.
 const listFields = ['id','title','cover_url','status','rating','notes','favorite','hidden','merge_locked',
-  'minutes','recent_minutes','manual_system','platforms','entry_count','last_played_at','created_at','updated_at'];
+  'played','minutes','recent_minutes','manual_system','platforms','entry_count','last_played_at','created_at','updated_at'];
 
 function belongs(game, url) {
   if (!game) return false;
@@ -41,7 +41,7 @@ function gameEdit(path, method, status, data) {
   if (!remove && !(method === 'PATCH' && ok && data?.id === id && typeof data.title === 'string')) return null;
   function patch(game) {
     const next = {...game};
-    for (const key of ['title','notes','status','rating','cover_url','hidden','favorite','merge_locked','dates','updated_at']) {
+    for (const key of ['title','notes','status','rating','cover_url','hidden','favorite','merge_locked','played','dates','updated_at']) {
       if (key in data && key in game) next[key] = data[key];
     }
     if (Array.isArray(game.sessions) && game.title !== data.title) {

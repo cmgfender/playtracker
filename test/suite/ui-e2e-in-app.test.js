@@ -339,3 +339,65 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await close(); }
   });
 });
+
+test('phone library • retry a failed page, return to the same cover and filter favorites', UI, async () => {
+  const lib = await startApp();
+  let h;
+  try {
+    const games = Array.from({length:302},(_,i) => ({title:'Garden '+(1000+i),platform:'PC',playtime_minutes:310-i,favorite:i===4||i===8}));
+    await lib.ok('/import',{method:'POST',body:{games}});
+    h = await openPage(browser,lib.origin,{viewport:{width:375,height:667},reducedMotion:true});
+    const {page} = h;
+    await page.addInitScript(() => { window.vestigoApp = {mode:'server',nav(){},haptic(){},openSettings(){}}; });
+    let attempts = 0;
+    await page.route('**/api/v1/games?**',route => {
+      const q = new URL(route.request().url()).searchParams;
+      if (q.get('offset') === '120' && ++attempts === 1) return route.fulfill({status:503,json:{error:'Paused'}});
+      return route.continue();
+    });
+    await page.goto(lib.origin + '/library?sort=title');
+    const items = page.locator('#lib-items .tile');
+    await items.nth(119).scrollIntoViewIfNeeded();
+    await page.locator('#lib-more button').waitFor();
+    assert.equal(await items.count(),120);
+    await page.locator('#lib-more button').click();
+    const card = items.nth(167);
+    await card.scrollIntoViewIfNeeded();
+    const title = await card.locator('.t').innerText();
+    const y = await page.evaluate(() => scrollY);
+    const returned = async () => {
+      await page.locator('#lib-items .tile').nth(167).waitFor();
+      await h.settle();
+      assert.equal(await card.locator('.t').innerText(),title);
+      assert.ok(Math.abs(await page.evaluate(() => scrollY)-y)<=2);
+    };
+    await card.click();
+    await page.locator('.topbar .top-back').click();
+    await returned();
+    await page.locator('.tabbar a[href="/stats"]').click();
+    await page.locator('#view h1').filter({hasText:'Activity'}).waitFor();
+    await page.locator('.tabbar a[href="/library"]').click();
+    await returned();
+    const star = page.getByRole('button',{name:'Favorites only'});
+    await star.click();
+    await page.waitForFunction(() => document.querySelectorAll('#lib-items .tile').length === 2);
+    assert.equal(await star.getAttribute('aria-pressed'),'true');
+    assert.equal(new URL(page.url()).searchParams.get('sort'),'title');
+    await page.locator('#lib-view-t').click();
+    await page.locator('#lib-items .li').first().waitFor();
+    assert.doesNotMatch(await page.locator('#lib-items').innerText(),/Never played/);
+    for (const width of [320,375,430]) {
+      await page.setViewportSize({width,height:667});
+      const geometry = await page.evaluate(() => ({
+        overflow:document.documentElement.scrollWidth-innerWidth,
+        controls:[...document.querySelectorAll('#lib-q,#lib-view-t,#lib-sort,#lib-favorites,.lib-row2 .fbtn')]
+          .map(b=>Math.min(b.getBoundingClientRect().height,b.getBoundingClientRect().width)),
+      }));
+      assert.ok(geometry.overflow<=1);
+      assert.ok(geometry.controls.every(n=>n>=44));
+    }
+    await star.click();
+    await page.waitForFunction(() => document.querySelectorAll('#lib-items .li').length >= 120);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  } finally { await h?.close(); lib.close(); }
+});

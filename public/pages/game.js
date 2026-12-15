@@ -625,12 +625,12 @@ function hoursLine(e, g) {
 function datedLine(e) {
   const h = e.history;
   if (!h) return '';
-  if (h.mode === 'undated') return 'Left out of charts: the hours count, on no date';
-  if (!h.window) return `No dates yet: the hours count, on no date${h.enrich_pending ? ' · reading achievement times…' : ''}`;
+  if (h.mode === 'undated') return 'These hours count toward your lifetime total and stay off the charts.';
+  if (!h.window) return `No dates yet. These hours count toward your lifetime total.${h.enrich_pending ? ' · reading achievement times…' : ''}`;
   const mine = h.manual && !h.manual.confirmed ? h.manual : null;
   const from = mine?.start ?? h.window[0]; const to = mine?.end ?? h.window[1];
   const span = `<b>${fmtDate(from, DAYF)} – ${fmtDate(to, DAYF)}</b>`;
-  const rest = h.undated ? ` · ${fmtMin(h.undated)} on no date` : '';
+  const rest = h.undated ? ` · ${fmtMin(h.undated)} undated` : '';
   if (h.manual?.stretches?.length) return `You set ${h.manual.stretches.length} stretches: ${h.manual.stretches.map(([a, b, m]) => `<b>${fmtDate(a, MONF)}${fmtDate(a, MONF) === fmtDate(b, MONF) ? '' : ` – ${fmtDate(b, MONF)}`}</b> (${fmtMin(m, { short: m >= 600 })})`).join(', ')}`;
   if (h.manual?.confirmed) return `You confirmed ${span}${rest}`;
   if (h.manual) return `You set ${span}${rest}`;

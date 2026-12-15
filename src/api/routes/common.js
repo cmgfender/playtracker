@@ -1,4 +1,5 @@
 // Helpers and API doc strings shared by the route files in this folder (src/api/routes.js lists them).
+import { GAME_PLAYED } from '../../services/stats.js';
 import { playedOn } from '../../services/playedon.js';
 import { env } from '../../env.js';
 import { providers } from '../../providers/index.js';
@@ -98,7 +99,7 @@ export function gameRow(g) {
   return {
     id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, rating: g.rating, notes: g.notes,
     favorite: !!g.favorite, hidden: !!g.hidden, merge_locked: !!g.merge_locked,
-    minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
+    played: !!g.played, minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
     // A manual entry is where future sessions are logged. Keep that source
     // for filters, but also expose the system its owner actually selected.
     ...(g.entry_count === 1 && typeof g.manual_system === 'string' && g.manual_system.trim()
@@ -125,12 +126,12 @@ export const GAME_LIST = `WITH agg AS (
       GROUP_CONCAT(DISTINCT platform) platforms,
       MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system,
       COUNT(*) entry_count,
-      MAX(COALESCE(last_played_at, 0)) last_played_entry,
+      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session
     FROM entries GROUP BY game_id),
   rec AS (
     SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND day >= ? GROUP BY game_id)
-  SELECT g.*, agg.minutes, agg.platforms, agg.manual_system, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
+  SELECT g.*, ${GAME_PLAYED} AS played, agg.minutes, agg.platforms, agg.manual_system, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
   FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
 
 export const GAME_SORTS = {

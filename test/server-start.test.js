@@ -456,3 +456,15 @@ test('the phone page uses saved detail to adjust totals for an off-page deletion
   const cold = client({...stores,send:offline});
   assert.deepEqual(await cold.api(all),{...initial,total:2,total_minutes:105});
 });
+
+test('the iPhone drops saved tab trails across sign-out and library restore, preserving them on refusal', async () => {
+  for (const op of ['logout','denied','restore','refused']) {
+    const stores = {db:new Map(),storage:new Map([['vestigo-tabs','{"/library":[{"p":"/game/8"}]}']])};
+    const c = client({...stores,send:p => p === '/auth/status' ? allowed : op === 'denied'
+      ? {status:401} : op === 'refused' ? {status:409} : {body:{ok:true,safety:'old.db'}}});
+    await c.api('/auth/status');
+    const path = op === 'logout' ? '/auth/logout' : op === 'denied' ? '/games' : '/backups/old.db/restore';
+    await c.api(path,{method:op === 'denied' ? 'GET' : 'POST'}).catch(()=>{});
+    assert.equal(stores.storage.has('vestigo-tabs'),op === 'refused',op);
+  }
+});

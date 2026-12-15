@@ -274,6 +274,15 @@ export function register(r, app, ctx) {
     }
     if (!e.baseline_min && !(minutes > 0)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
+    const saveHistory = () => {
+      // Only a typed playthrough takes its dates from this window. A
+      // platform's own first and last played timestamps must stay intact.
+      if (isPlaythrough(e) && h.manual !== undefined) {
+        const start = h.manual?.start ?? null;
+        db.prepare('UPDATE entries SET hist = ?, first_played_at = ?, last_played_at = ? WHERE id = ?')
+          .run(JSON.stringify(h), start, h.manual?.end ?? start, id);
+      } else db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+    };
     if ('mode' in b) { if (!['auto', 'undated'].includes(b.mode)) throw new HttpError(400, 'mode must be auto or undated'); h.mode = b.mode; }
     if ('first_played_at' in b || 'last_played_at' in b) {
       // empty / null clears the window; text that is not a date is refused (and changes nothing)
@@ -315,7 +324,7 @@ export function register(r, app, ctx) {
       // "keep my dates": the evidence that disagrees with them is no longer pointed out
       if (!h.manual) throw new HttpError(400, 'There are no dates of yours to keep');
       h.manual.ack = true;
-      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+      saveHistory();
       return getGame(e.game_id);
     }
     // history ends where tracking of the game began: when it was added
@@ -329,7 +338,7 @@ export function register(r, app, ctx) {
       h.mode = 'auto';
       h.inference = { ...h.inference, confidence: 'high', reasons: ['You confirmed this estimate', ...(h.inference.reasons || []).filter((r) => r !== 'You confirmed this estimate')] };
       tx(db, () => {
-        db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+        saveHistory();
         db.prepare("UPDATE sessions SET confidence = 'high', basis = CASE WHEN basis = 'assumed' THEN 'assumed' ELSE 'confirmed' END WHERE entry_id = ? AND source = 'inferred' AND kind = 'estimate'").run(id);
         db.prepare("INSERT OR IGNORE INTO rollup_queue(session_id) SELECT id FROM sessions WHERE entry_id = ? AND source = 'inferred' AND kind = 'estimate'").run(id);
         flushRollups(db);
@@ -337,7 +346,7 @@ export function register(r, app, ctx) {
       return getGame(e.game_id);
     }
     tx(db, () => {
-      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+      saveHistory();
       if (minutes != null) db.prepare('UPDATE entries SET baseline_min = ?, playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(minutes, minutes - e.baseline_min, id);
       flushRollups(db);
       reinferMany(db, [id], { settings: settings.all() });

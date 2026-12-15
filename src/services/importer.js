@@ -127,6 +127,11 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     // imports assist: they fill what is empty and never overwrite what is already set
     game: db.prepare('SELECT status, rating, notes, favorite FROM games WHERE id = ?'),
     setGame: db.prepare('UPDATE games SET status = ?, rating = ?, notes = ?, favorite = ?, updated_at = ? WHERE id = ?'),
+    // Older builds edited the manual window without rewriting the entry's
+    // first/last columns. Compare the window the person actually saved.
+    playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist FROM entries e JOIN games g ON g.id = e.game_id
+      WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
+        AND e.platform = ? AND e.playtime_min = ? ORDER BY e.id`),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
     findImported: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id'),
     raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
@@ -363,15 +368,26 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           // its hours still came back from the export, undated - a restore never loses play
           try { p = readPlaythrough(db, null, { ...said, first_played_at: null, last_played_at: null, coarse: false }, { now }); } catch { res.skipped++; res.games--; continue; }
         }
-        const gid = findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null }, { autoMerge: settings?.auto_merge_titles !== false, now });
-        const had = db.prepare("SELECT id FROM entries WHERE game_id = ? AND account_id IS NULL AND ext_id LIKE 'playthrough:%' AND platform = ? AND playtime_min = ? AND COALESCE(first_played_at, 0) = ?")
-          .get(gid, p.platform, p.minutes, p.start || 0);
+        const had = st.playthroughs.all(norm, p.platform, p.minutes).find(e => {
+          if (copy && usedHere.has(e.id)) return false;
+          const window = JSON.parse(e.hist || '{}').manual;
+          return (window?.start ?? null) === p.start && (window?.end ?? null) === p.end;
+        });
+        const gid = had?.game_id ?? findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null }, { autoMerge: settings?.auto_merge_titles !== false, now });
         if (!had) {
-          const id = insertPlaythrough(db, gid, p, { now, settings });
+          if (!st.hasEntries.get(gid)) {
+            if (flag(row.hidden)) st.hide.run(gid);
+            if (flag(row.merge_locked)) lock.add(gid);
+          }
+          const id = insertPlaythrough(db, gid, p, { now, settings, trackingStart:past(row.tracked_from) });
+          usedHere.add(id);
           if (flag(row.excluded)) { st.exclude.run(id); res.excluded = (res.excluded || 0) + 1; }
           res.entries_created++; res.playthroughs = (res.playthroughs || 0) + 1;
           if (p.minutes) res.baseline_minutes += p.minutes;
-        } else res.unchanged++;
+        } else {
+          usedHere.add(had.id);
+          res.unchanged++;
+        }
         if (fillGame(gid, row)) res.details_filled++;
         continue;
       }
@@ -513,7 +529,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         res.baseline_minutes += baseline;
       } else {
         if (baseline < 0) { st.addHistory.run(baseline, entry.id); toInfer.add(entry.id); }
-        if (existed && fillEvidence(entry.id, evidenceOf(row))) { changed = true; if (entry.baseline_min > 0) toInfer.add(entry.id); }
+        // Dates are evidence even on a platform which never reports hours,
+        // or when every minute is already explained by logged sessions.
+        if (fillEvidence(entry.id, evidenceOf(row))) { changed = true; if (entry.baseline_min > 0) toInfer.add(entry.id); }
       }
       st.updEntry.run(newTotal, lastPlayed, entry.id);
       // ENGINE-9: achievements a file brought (TrueAchievements' 360 lists, GameTrack) come back from
@@ -597,7 +615,7 @@ export function* exportChunks(db, format = 'json') {
   const playthroughOf = (r) => {
     if (r.account_id != null || !String(r.ext_id || '').startsWith('playthrough:')) return {};
     const m = JSON.parse(r.hist || '{}').manual || {};
-    return { kind: 'playthrough', played_on: JSON.parse(r.meta || '{}').played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: 'auto', confirmed: !!m.confirmed } };
+    return { kind: 'playthrough', last_played: iso(m.end || m.start), played_on: JSON.parse(r.meta || '{}').played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
@@ -615,7 +633,7 @@ export function* exportChunks(db, format = 'json') {
       Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
-      if (pt.kind) Object.assign(rec, { kind: pt.kind, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }

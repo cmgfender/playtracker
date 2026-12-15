@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, haptic, toast, modal, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
@@ -28,6 +28,8 @@ function libState() {
 
 export async function library(view, stale) {
   const st = libState();
+  const restoreRows = window.vestigoApp && history.state?.y > 0 && Number.isSafeInteger(history.state.rows)
+    ? history.state.rows : 0;
   const [platforms, accounts, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => []), api('/tags').catch(() => [])]);
   if (stale()) return;
   const platList = platforms.platforms.map((p) => p.platform);
@@ -43,7 +45,9 @@ export async function library(view, stale) {
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search…' : `Search ${platforms.games.toLocaleString()} games…`}" value="${esc(st.q)}" aria-label="Search library"></div>
-        <select class="input" id="lib-sort" style="width:auto" aria-label="Sort by">${sortOpts.map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        ${window.vestigoApp ? `<button class="btn icon" id="lib-favorites" aria-label="Favorites only" aria-pressed="false" title="Favorites only">${icon('heart')}</button>` : ''}
+        <span class="lib-sort-control"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4m-4 4 4-4 4 4M17 4v16m-4-4 4 4 4-4"/></svg>
+          <select class="input" id="lib-sort" style="width:auto" aria-label="Sort by">${sortOpts.map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
         <div class="seg desk-only" aria-label="View"><button data-view="grid" class="${st.view === 'grid' ? 'on' : ''}" aria-label="Covers">${icon('grid', 'ic-16')}</button><button data-view="list" class="${st.view === 'list' ? 'on' : ''}" aria-label="List">${icon('list', 'ic-16')}</button></div>
         <button class="btn icon mob-only" id="lib-view-t" aria-label="${st.view === 'grid' ? 'Show as a list' : 'Show as covers'}">${icon(st.view === 'grid' ? 'list' : 'grid')}</button>
       </div>
@@ -72,8 +76,8 @@ export async function library(view, stale) {
     const host = box.firstElementChild;
     host.insertAdjacentHTML('beforeend', items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
-          <div class="t">${esc(g.title)}</div><div class="m">${source(g)}<span>${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? 'Played' : 'Unplayed'}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
-      : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ellipsis" style="font-weight:620">${esc(g.title)}</div><div class="small muted row" style="gap:6px">${source(g)}${g.last_played_at ? `Played ${ago(g.last_played_at)}` : 'Never played'}${g.status !== 'unset' ? ` · ${STATUSES[g.status]?.label}` : ''}</div></div><div class="amt" style="font-weight:700">${fmtMin(g.minutes, { short: g.minutes >= 600 })}</div></a>`).join(''));
+          <div class="t">${esc(g.title)}</div><div class="m">${source(g)}<span>${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.played || g.last_played_at ? 'Played' : 'Unplayed'}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
+      : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ellipsis" style="font-weight:620">${esc(g.title)}</div><div class="small muted row" style="gap:6px">${source(g)}${g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.minutes ? 'Date unknown' : g.played ? 'Played' : 'Never played'}${g.status !== 'unset' ? ` · ${STATUSES[g.status]?.label}` : ''}</div></div><div class="amt" style="font-weight:700">${!g.minutes && g.played ? 'No time recorded' : fmtMin(g.minutes, { short: g.minutes >= 600 })}</div></a>`).join(''));
   };
   /** The filters as query parameters (the same names in the page URL and in GET /games). */
   const filterParams = () => {
@@ -93,8 +97,10 @@ export async function library(view, stale) {
     if (st.played) p.set('played', st.played);
     return p;
   };
-  const more = async () => {
-    if (loading || loaded >= total) return;
+  const sentinel = $('#lib-more');
+  let paused = false;
+  const more = async (restoring = false) => {
+    if (loading || paused || loaded >= total || stale()) return;
     loading = true;
     const my = seq;
     try {
@@ -103,14 +109,26 @@ export async function library(view, stale) {
       loaded += r.items.length;
       render(r.items);
       if (!r.items.length) total = loaded;
-    } finally { loading = false; }
-    checkMore();
+    } catch (error) {
+      if (my !== seq || stale() || state.needLogin) return;
+      paused = true;
+      io.unobserve(sentinel);
+      sentinel.innerHTML = `<span role="status">${error.offline ? 'More games need a connection.' : 'Couldn’t load more games.'}</span> <button class="btn sm">Try again</button>`;
+      sentinel.querySelector('button').onclick = () => {
+        paused = false;
+        sentinel.replaceChildren();
+        more();
+      };
+    } finally { if (my === seq) loading = false; }
+    if (!restoring) checkMore();
   };
-  const load = async () => {
+  const load = async (resume = 0) => {
+    paused = false;
+    sentinel.replaceChildren();
     const my = ++seq;
     loading = true;
     let r;
-    try { r = await api(`/games?${params(0)}`); } finally { loading = false; }
+    try { r = await api(`/games?${params(0)}`); } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
     total = r.total; loaded = r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
     $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
@@ -122,7 +140,14 @@ export async function library(view, stale) {
     }
     box.innerHTML = st.view === 'grid' ? '<div class="lib-grid"></div>' : '<div class="card pad-0 lib-list"></div>';
     render(r.items);
-    checkMore();
+    // Only replay the pages this tab actually visited. Keep the regular
+    // request keys so previously loaded pages also reopen offline.
+    while (my === seq && !stale() && !paused && loaded < Math.min(total, resume)) {
+      const previous = loaded;
+      await more(true);
+      if (loaded === previous) break;
+    }
+    if (my === seq && !stale()) checkMore();
   };
   // ---- shelves: the library as a person sees it (what you are playing, your favourites, your
   // most played, what is waiting), shown above everything while no filter or search narrows it
@@ -168,7 +193,7 @@ export async function library(view, stale) {
   const checkMore = () => {
     const el = $('#lib-more');
     // a view still being prepared has no layout yet: the observer takes over once it shows
-    if (!el || stale() || loaded >= total) return;
+    if (!el || stale() || paused || loaded >= total) return;
     // A fast scroll can put the end back on screen before the observer ever
     // sees it leave. Request a fresh observation after appending each page.
     io.unobserve(el);
@@ -183,8 +208,8 @@ export async function library(view, stale) {
     if (st.sort !== (state.settings?.default_library_sort || 'recent')) p.set('sort', st.sort);
     history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
-    load();
-    shelves();
+    load().catch(fail);
+    shelves().catch(fail);
   };
 
   // ---- filter menus: Platform (platforms + one account), Status, More; pills for what is on
@@ -211,7 +236,18 @@ export async function library(view, stale) {
     return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>`;
   };
   const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
+  const star = $('#lib-favorites');
+  star?.addEventListener('click', () => {
+    haptic('selection');
+    st.favorite = !st.favorite;
+    sync();
+    window.scrollTo({ top:0 });
+  });
   const drawFilters = () => {
+    if (star) {
+      star.setAttribute('aria-pressed',String(st.favorite));
+      star.innerHTML = icon(st.favorite ? 'heartFill' : 'heart');
+    }
     const c = counts();
     for (const b of $$('[data-menu]', view)) {
       const k = b.dataset.menu;
@@ -361,7 +397,7 @@ export async function library(view, stale) {
   $('#lib-play').addEventListener('click', addPlay);
   $('#fab-add').addEventListener('click', addPlay);
   const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
-  io.observe($('#lib-more'));
-  shelves();
-  await load();
+  const shelfReady = shelves();
+  await load(restoreRows);
+  if (restoreRows) await shelfReady;
 }

@@ -418,23 +418,26 @@ export function heatmap(db, { year, gameId, platform, estimates = 'include' } = 
   });
 }
 
-/**
- * The games you have played, the one count every page uses ("games played"): a game with play on a
- * platform it isn't hidden from (minutes, or a last played date), or one you marked beaten, completed,
- * playing or dropped, or gave a start, finish or drop date (a beaten game back in the backlog was played). A game only on a wish list, or only hidden copies, is not one.
- */
+// Use one rule for Library, game detail, Lifetime and the played-game set.
+// An older console may only supply a date or unlock. A locked achievement
+// or a purchase date isn't evidence. Never count an excluded copy.
+export const GAME_PLAYED = `EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND (
+  e.playtime_min > 0 OR e.last_played_at > 0 OR e.last_session_at > 0 OR e.first_played_at > 0
+  OR g.status IN ('beaten', 'completed', 'playing', 'dropped')
+  OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL
+  OR (e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%')
+  OR json_extract(e.hist, '$.first_played_at') > 0
+  OR EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
+))`;
 export function playedGameIds(db) {
-  return memo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL))
-      OR ((g.status IN ('beaten', 'completed', 'playing', 'dropped') OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL)
-        AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id))`).all().map((r) => r.id)));
+  return memo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE ${GAME_PLAYED}`).all().map(r => r.id)));
 }
 
 export function lifetime(db) {
   return memo(db, 'lifetime', () => {
     const tot = db.prepare(`SELECT
         COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) total,
-        COUNT(DISTINCT game_id) games,
-        COUNT(DISTINCT CASE WHEN excluded = 0 AND (playtime_min > 0 OR last_played_at IS NOT NULL) THEN game_id END) played
+        COUNT(DISTINCT game_id) games
       FROM entries`).get();
     // a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it
     tot.played = playedGameIds(db).size;

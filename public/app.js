@@ -365,7 +365,10 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
       if (finishRestore) finishRestore(refused);
       // Even a lost receipt can follow a commit. Reject earlier reads on
       // both success and uncertainty, without reviving a signed-out session.
-      if (!refused && generation === sessionGeneration) generation = ++sessionGeneration;
+      if (!refused && generation === sessionGeneration) {
+        generation = ++sessionGeneration;
+        clearTabTrail();
+      }
     }
   }
   if (generation !== sessionGeneration) throw new Error('Session changed');
@@ -458,6 +461,14 @@ async function reviseSavedGames(edit) {
 // A background badge or sync poll says nothing about the page still on screen.
 let loadingView = null;
 let sessionGeneration = 0;
+let tabStacks = {};
+try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
+function clearTabTrail() {
+  if (!window.vestigoApp) return;
+  tabStacks = {};
+  try { sessionStorage.removeItem('vestigo-tabs'); } catch { /* private mode */ }
+  if (window.history?.state?.tab) window.history.replaceState({ n:0 }, '', '/');
+}
 // A local cache label, never an authentication credential. Only a live,
 // successful status response can open a new offline library.
 const offlineKey = 'vestigo-offline-library';
@@ -516,6 +527,7 @@ function showSignIn(sessionEnded = false) {
 }
 function endSession() {
   sessionGeneration++;
+  clearTabTrail();
   if (!OFFLINE_COPIES) return;
   offlineLibrary = null;
   try { localStorage.removeItem(offlineKey); } catch { /* private storage */ }
@@ -895,18 +907,19 @@ function tabOf(path) {
   if (p === '/more') return '/more';
   return NAV.find((n) => n.tab && (n.match ? n.match.test(p) : n.path === p))?.path || '/more';
 }
-let tabStacks = {};
-try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 /** Note this page, and how far down it is, as the current tab's page at its depth. */
 function keepPlace() {
   if (!window.vestigoApp) return;
   const y = Math.round(window.scrollY);
-  history.replaceState({ ...history.state, y }, '');
+  // Returning to a long list needs the same number of rows before WebKit
+  // can restore the old scroll offset. Save a count, never game data.
+  const rows = current() === '/library' ? $('#lib-items')?.firstElementChild?.childElementCount : undefined;
+  history.replaceState({ ...history.state, y, rows }, '');
   const tab = history.state?.tab || tabOf(current());
   const n = history.state?.n || 0;
   const stack = (tabStacks[tab] ||= []);
   stack.length = Math.min(stack.length, n + 1);
-  stack[n] = { p: location.pathname + location.search, y, t: barTitle() };
+  stack[n] = { p: location.pathname + location.search, y, rows, t: barTitle() };
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
 }
 /**
@@ -923,10 +936,19 @@ async function switchTab(href) {
   keepPlace();
   const stack = (tabStacks[href] || []).filter(Boolean);
   if (!stack.length) { navigate(href, { root: true }); return; }
-  history.replaceState({ n: 0, tab: href, y: stack[0].y }, '', stack[0].p);
-  for (let i = 1; i < stack.length; i++) history.pushState({ n: i, tab: href, y: stack[i].y }, '', stack[i].p);
-  await route({ focus: true });
-  window.scrollTo({ top: stack[stack.length - 1].y });
+  history.replaceState({ n: 0, tab: href, y: stack[0].y, rows:stack[0].rows }, '', stack[0].p);
+  for (let i = 1; i < stack.length; i++) history.pushState({ n: i, tab: href, y: stack[i].y, rows:stack[i].rows }, '', stack[i].p);
+  await returnToPage(stack[stack.length - 1].y);
+}
+
+async function returnToPage(y) {
+  const pending = route({ focus:true });
+  const revision = renderSeq;
+  await pending;
+  if (revision === renderSeq && window.vestigoApp && !state.needLogin && y != null) {
+    window.scrollTo({ top:y });
+    keepPlace();
+  }
 }
 
 function current() {
@@ -1645,9 +1667,7 @@ document.addEventListener('click', (e) => {
 // A page that moves within itself (Settings opening a section) answers Back on its own: state.onPop returns true.
 window.addEventListener('popstate', async () => {
   if (state.onPop?.()) return;
-  const y = history.state?.y;
-  await route({ focus: true });
-  if (window.vestigoApp && y != null) window.scrollTo({ top: y });
+  await returnToPage(history.state?.y);
 });
 if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
 // Pull to refresh in the iOS app: pull a tab's page down past its top (the web view's bounce) and let go to sync every account

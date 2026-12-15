@@ -2703,3 +2703,30 @@ input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transpa
   body:has(#view .lr-grid) .toasts { left:auto; right:20px; transform:none; max-width:275px; align-items:flex-end }
 }
 .mem-review summary { padding:12px 0; cursor:pointer }
+
+/* On the iPhone keep the search field usable while browsing a long list.
+   Sort remains a native select with its selected value exposed to VoiceOver. */
+.lib-sort-control { display: contents; }
+.lib-sort-control > svg, #lib-favorites { display: none; }
+#lib-more:not(:empty) { min-height: 68px; height: auto !important; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; align-items: center; }
+@media (max-width: 860px) {
+  html.in-app .lib-row1 { gap: 4px; margin-bottom: 6px; }
+  html.in-app .lib-row1 .search { min-width: 0; margin-right: 3px; }
+  html.in-app .lib-row1 .search input { border-radius: 13px; min-height: 44px; }
+  html.in-app .lib-row1 .btn.icon, html.in-app .lib-row1 #lib-favorites, html.in-app .lib-sort-control {
+    display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 44px; width: 44px; height: 44px; position: relative; border-radius: 13px;
+    color: var(--accent-ink); background: var(--panel2); border: 0; box-shadow: none;
+  }
+  html.in-app .lib-row1 #lib-favorites[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); }
+  html.in-app .lib-sort-control:focus-within { outline: 2px solid var(--accent-ink); }
+  html.in-app .lib-row1 .lib-sort-control #lib-sort {
+    position: absolute; inset: 0; width: 100% !important; height: 100%;
+    min-width: 0; max-width: none; opacity: 0; padding: 0; cursor: pointer;
+  }
+  html.in-app .lib-sort-control > svg, html.in-app .lib-row1 .btn.icon svg { display: block; width: 21px; height: 21px; }
+  html.in-app .lib-row2 .fbtn, html.in-app .lib-row2 .pill, html.in-app .topbar .btn.icon,
+  html.in-app .lib-row2 .pill-clear, html.in-app #lib-items .empty button, html.in-app #lib-more button { min-height: 44px; min-width: 44px; }
+  html.in-app #lib-items .li .amt { max-width: 34%; white-space: normal; text-align: right; }
+  html.in-app .lib-tb { padding-bottom: 6px; }
+}
