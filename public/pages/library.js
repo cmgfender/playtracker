@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, fmtHours, ago, plat, platDot, STATUSES, cover, icon, api, fail, haptic, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, ago, plat, platDot, STATUSES, cover, icon, api, fail, haptic, toast, modal, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
@@ -131,7 +131,7 @@ export async function library(view, stale) {
     try { r = await api(`/games?${params(0)}`); } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
     total = r.total; loaded = r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
-    $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtHours(r.total_minutes)}h total`;
+    $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes)} total`;
     if (!r.items.length) {
       box.innerHTML = platforms.games
         ? emptyState('search', 'Nothing matches', `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)

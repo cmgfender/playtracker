@@ -464,6 +464,7 @@ let sessionGeneration = 0;
 let tabStacks = {};
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 function clearTabTrail(resumeSettings = false) {
+  delete state.memoryDraft;
   if (!window.vestigoApp) return;
   tabStacks = {};
   try { sessionStorage.removeItem('vestigo-tabs'); } catch { /* private mode */ }
@@ -913,7 +914,7 @@ function tabOf(path) {
   return NAV.find((n) => n.tab && (n.match ? n.match.test(p) : n.path === p))?.path || '/more';
 }
 /** Note this page, and how far down it is, as the current tab's page at its depth. */
-function keepPlace() {
+export function keepPlace() {
   if (!window.vestigoApp) return;
   const y = Math.round(window.scrollY);
   // Returning to a long list needs the same number of rows before WebKit
@@ -924,7 +925,13 @@ function keepPlace() {
   const n = history.state?.n || 0;
   const stack = (tabStacks[tab] ||= []);
   stack.length = Math.min(stack.length, n + 1);
-  stack[n] = { p: location.pathname + location.search, y, rows, t: barTitle() };
+  // Only persist Settings anchors and the two navigation hints used by
+  // Back. Arbitrary URL fragments and transient page state can be private.
+  const hash = current() === '/settings' && /^#[a-z][a-z0-9-]*$/.test(location.hash) ? location.hash : '';
+  const entry = { p: location.pathname + location.search + hash, y, rows, t: barTitle() };
+  if (hash && history.state?.set === hash.slice(1)) entry.set = history.state.set;
+  if (current().startsWith('/librarian/') && history.state?.lrHome) entry.lrHome = true;
+  stack[n] = entry;
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
 }
 /**
@@ -941,8 +948,13 @@ async function switchTab(href) {
   keepPlace();
   const stack = (tabStacks[href] || []).filter(Boolean);
   if (!stack.length) { navigate(href, { root: true }); return; }
-  history.replaceState({ n: 0, tab: href, y: stack[0].y, rows:stack[0].rows }, '', stack[0].p);
-  for (let i = 1; i < stack.length; i++) history.pushState({ n: i, tab: href, y: stack[i].y, rows:stack[i].rows }, '', stack[i].p);
+  stack.forEach(({ p, y, rows, set, lrHome }, n) => {
+    const page = { n, tab: href, y, rows };
+    if (set) page.set = set;
+    if (lrHome) page.lrHome = true;
+    if (n === 0) history.replaceState(page, '', p);
+    else history.pushState(page, '', p);
+  });
   await returnToPage(stack[stack.length - 1].y);
 }
 
@@ -1166,6 +1178,8 @@ const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', '
 const PARENT = { libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
+  const section = current() === '/settings' && $('#set-h1')?.textContent;
+  if (section) return section;
   const t = document.title.replace(new RegExp(`( · )?${APP}$`), '');
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
@@ -1187,11 +1201,6 @@ function appChrome(name) {
   const back = bar.querySelector('.top-back');
   const title = bar.querySelector('.top-title');
   back.hidden = !pushed;
-  if (pushed) {
-    const label = backLabel();
-    back.querySelector('.bl').textContent = label;
-    back.setAttribute('aria-label', label === 'Back' ? 'Back' : `Back to ${label}`);
-  }
   // as an iOS navigation bar: no logo, the page's name once its large heading has scrolled away
   title.hidden = false;
   bar.querySelector('.brand').hidden = true;
@@ -1205,6 +1214,13 @@ function appChrome(name) {
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
 export function appCanGoBack() {
+  // A Settings pane pushes a step without rerendering the whole page.
+  const back = window.vestigoApp && $('#app .top-back');
+  if (back && !back.hidden) {
+    const label = backLabel();
+    back.querySelector('.bl').textContent = label;
+    back.setAttribute('aria-label', label === 'Back' ? 'Back' : `Back to ${label}`);
+  }
   // hasBack: the bar shows Back with nothing behind it in history (a page opened from elsewhere); the app's edge swipe then taps it
   try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0, hasBack: !!document.querySelector('#app .top-back:not([hidden])') }); } catch { /* an older app */ }
 }

@@ -463,9 +463,11 @@ test('the iPhone drops saved tab trails across sign-out and library restore, pre
     const c = client({...stores,send:p => p === '/auth/status' ? allowed : op === 'denied'
       ? {status:401} : op === 'refused' ? {status:409} : {body:{ok:true,safety:'old.db'}}});
     await c.api('/auth/status');
+    c.state.memoryDraft = { picks: new Map([['private', 1]]) };
     const path = op === 'logout' ? '/auth/logout' : op === 'denied' ? '/games' : '/backups/old.db/restore';
     await c.api(path,{method:op === 'denied' ? 'GET' : 'POST'}).catch(()=>{});
     assert.equal(stores.storage.has('vestigo-tabs'),op === 'refused',op);
+    assert.equal(!!c.state.memoryDraft,op === 'refused',op);
   }
 });
 

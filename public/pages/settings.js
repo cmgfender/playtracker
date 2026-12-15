@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, state, applyTheme, paintAccent, plat, plural,
-  accentOf, scrollMotion, appCanGoBack, sessionGuard, CONTACT,
+  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
@@ -182,7 +182,7 @@ const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' 
  * place on a phone (a step in history, so Back and the app's swipe-back return to the list). The #hash
  * names the open section, so links, a reload and rerender() land on it. Search finds any one setting.
  */
-function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }) {
+function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, version }) {
   const split = view.querySelector('#set-split');
   const list = view.querySelector('#set-list');
   const hits = view.querySelector('#set-hits');
@@ -203,7 +203,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
     schedule: state.runtime === 'ios' ? 'While the app is open' : esc(clockWords(st.schedule_label)),
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
-    export: { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
+    export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
     metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
     yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
     notifications: st.webhook_url ? (st.weekly_summary ? 'Webhook · weekly' : 'Webhook') : 'Off',
@@ -248,7 +248,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
     if (!res) return;
     found = res;
     hits.innerHTML = res.length
-      ? `<div class="card pad-0" role="list">${res.map((x, i) => `<button type="button" role="listitem" class="item set-hit" data-hit="${i}"><span class="mi set-ic" style="--c:${meta[x.pane].c}">${icon(meta[x.pane].ic, 'ic-16')}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="sub">${x.el ? esc(x.sec) : 'Section'}</span></span>${icon('chevR', 'ic-16 chev')}</button>`).join('')}</div>`
+      ? `<div class="card pad-0">${res.map((x, i) => `<button type="button" class="item set-hit" data-hit="${i}"><span class="mi set-ic" style="--c:${meta[x.pane].c}">${icon(meta[x.pane].ic, 'ic-16')}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="sub">${x.el ? esc(x.sec) : 'Section'}</span></span>${icon('chevR', 'ic-16 chev')}</button>`).join('')}</div>`
       : `<p class="small muted set-none">No setting matches “${esc(q.value.trim())}”.</p>`;
     $('#set-st').textContent = res.length ? `${plural(res.length, 'result')}` : 'No results';
   };
@@ -293,8 +293,10 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
     if (!meta[id]) return;
     // on a phone the iPhone app's row opens the app's own settings at once: its pane only held a button to them
     if (id === 'ios-app' && !target && narrow.matches && window.vestigoApp?.openSettings) { window.vestigoApp.openSettings(); return; }
-    if (narrow.matches) history.pushState({ n: (history.state?.n || 0) + 1, tab: history.state?.tab, set: id }, '', `/settings#${id}`);
-    else history.replaceState(history.state, '', `/settings#${id}`);
+    if (narrow.matches) {
+      keepPlace();
+      history.pushState({ n: (history.state?.n || 0) + 1, tab: history.state?.tab, set: id }, '', `/settings#${id}`);
+    } else history.replaceState(history.state, '', `/settings#${id}`);
     show(id);
     appCanGoBack();
     if (target) { flash(target); return; }
@@ -336,7 +338,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version }
   state.onPop = () => {
     if (stale() || !split.isConnected || (location.pathname.replace(/\/+$/, '') || '/') !== '/settings') return false;
     const h = fromHash();
-    if (h) show(h.id); else toList();
+    if (h) { show(h.id); appCanGoBack(); } else toList();
     return true;
   };
   const onWidth = () => { if (stale() || !split.isConnected) { narrow.removeEventListener('change', onWidth); return; } show(fromHash()?.id); };
@@ -437,12 +439,17 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. Both leave out hours estimated from achievements, so your playtime may look lower after import.</p>
           <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a>${bk?.can_download === false ? '' : `<a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a>`}</div>${bk?.can_download === false ? '<p class="small muted" style="margin:6px 0 0">The SQLite backup and the kept backups download once a password is set (Security): each holds your account keys.</p>' : ''}
-          <p class="small muted">${onDevice ? 'Your library is kept on this iPhone and in your iCloud. The files above are copies you can keep anywhere, or move to a Vestigo server.' : 'Everything is stored in the container’s <code>/data</code> volume — on Unraid, map it to a folder under <code>/mnt/user/appdata</code>. <a href="/system" data-link class="link">System</a> shows the database file in use.'}</p>
-          ${bk ? `<h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
-          ${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, bk.dir ? `${onDevice ? 'Copies of your library kept on this iPhone' : `Copies of the database in <code>${esc(bk.dir)}</code>`}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}` : 'Not available: this instance keeps its database in memory')}
+          <p class="small muted">${window.vestigoApp?.demo ? 'You’re viewing the sample library. Exports contain sample data only.'
+            : onDevice ? 'Your library is on this iPhone. Check iCloud status in App settings before switching phones or removing the app.'
+            : bk && !bk.dir ? 'This server keeps the library in memory. Restarting it clears the library.'
+            : 'Check <a href="/system" data-link class="link">System</a> for the database location. On Unraid, map the container’s <code>/data</code> folder to persistent storage.'}</p>
+          <h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
+          ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
+            : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'
+            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? 'Copies of your library kept on this iPhone' : `Copies of the database in <code>${esc(bk.dir)}</code>`}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
           <div class="setting"><div><div class="t">Keep</div><div class="d">The oldest are removed beyond this many. A copy made before an update changes the database, or before an import, is kept apart (the last 3 of each).</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
-          <div id="bk-box">${backupBox(bk)}</div>` : ''}
+          <div id="bk-box">${backupBox(bk)}</div>`}
         </div>
         <div class="card set-pane" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
           <p class="small muted" style="margin-top:-6px">Keep your <a class="link" href="https://github.com/FuzzyGrim/Yamtrack" target="_blank" rel="noopener">Yamtrack</a> in step with what you play. Vestigo sends each game’s time, status, rating and notes to your Yamtrack server after a sync. Yamtrack merges them in: time only goes up and nothing you set there is replaced.</p>
@@ -494,7 +501,7 @@ export async function settings(view, stale) {
     </div>`;
   bindScheduleFields(view);
   // the list of sections that open one at a time, and the search over every setting
-  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, secFirst, version: health?.version });
+  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, version: health?.version });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
     if (!p) return;

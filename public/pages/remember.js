@@ -1,4 +1,4 @@
-import { api, cover, esc, fmtMin, navigate, plural, rerender } from '../app.js';
+import { api, cover, esc, fmtMin, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
 import { memoryRows, retroClues } from '../memories.js';
 
@@ -8,11 +8,19 @@ const key = g => fold(g.library_title || g.title);
 const option = (value, text, selected) => `<option value="${esc(String(value))}"${selected ? ' selected' : ''}>${esc(String(text))}</option>`;
 
 export async function rememberGames(view, stale) {
+  // A return during Save must see the result before fetching missing games.
+  if (state.memoryDraft?.saving) {
+    await state.memoryDraft.saving.catch(() => {});
+    if (stale()) return;
+  }
   const {items,systems,igdb} = await api('/librarian/classics');
   if (stale()) return;
   const labels = Object.fromEntries(systems.map(s => [s.key, s.label]));
-  const picks = new Map(), skipped = new Set();
-  let platform = 'n64', query = '', year = '', reviewing = false, busy = false, approved = null;
+  // Retain unfinished choices in memory during navigation. Neither imported
+  // RetroAchievements files nor permission to save survive a page change.
+  const draft = state.memoryDraft ??= { picks: new Map(), skipped: new Set() };
+  const { picks, skipped } = draft;
+  let platform = systems.some(s => s.key === draft.platform) ? draft.platform : 'n64', query = '', year = '', reviewing = false, busy = false, approved = null;
   let records = [], page = 0, more = false, token = 0, loading = false, failed = false, timer, browseY = 0;
   let retro = null, clues = new Map(), visible = [];
   const current = new Date().getFullYear();
@@ -142,16 +150,20 @@ export async function rememberGames(view, stale) {
       }
     }
   }
-  function switchSystem(k) {
+  function switchSystem(k, resume = false) {
     clearTimeout(timer);
     platform = k;
     system.value = k;
-    year = query = search.value = '';
+    draft.platform = k;
+    draft.query = search.value = resume ? draft.query || '' : '';
+    query = search.value.trim();
     const def = systems.find(s => s.key === platform);
     const last = Math.min(current,def.end || current);
     const available = [...new Set(items.filter(g => g.platform === k).map(g => g.year))].sort((a,b) => a-b);
     const years = igdb ? Array.from({length:last-def.start+1},(_,n)=>def.start+n) : available;
     filter.innerHTML = option('','All years',true) + years.map(y => option(y,y)).join('');
+    if (resume && years.some(y => String(y) === draft.year)) filter.value = draft.year;
+    draft.year = year = filter.value;
     for (const b of view.querySelectorAll('[data-system]')) b.setAttribute('aria-pressed',String(b.dataset.system === k));
     load();
   }
@@ -159,10 +171,15 @@ export async function rememberGames(view, stale) {
   filter.onchange = () => { clearTimeout(timer); loadWithFilters(); };
   function loadWithFilters() {
     query = search.value.trim();
-    year = filter.value;
+    draft.year = year = filter.value;
     load();
   }
-  search.oninput = () => { ++token; clearTimeout(timer); timer = setTimeout(loadWithFilters,300); };
+  search.oninput = () => {
+    draft.query = search.value;
+    ++token;
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!stale()) loadWithFilters(); }, 300);
+  };
   q('input[type=file]').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
@@ -263,7 +280,9 @@ export async function rememberGames(view, stale) {
         review.querySelector('h2').focus({preventScroll:true});
         window.scrollTo(0,0);
       } else if (approved) {
-        const result = await api('/playthroughs/bulk',{method:'POST',body:approved});
+        draft.saving = api('/playthroughs/bulk',{method:'POST',body:approved});
+        const result = await draft.saving;
+        if (state.memoryDraft === draft) delete state.memoryDraft;
         approved = null;
         if (stale()) return;
         if (history.state?.lrHome) history.back();
@@ -271,7 +290,7 @@ export async function rememberGames(view, stale) {
         changeToast(result.change, rerender);
       }
     } catch (err) { error.textContent = err.message; }
-    finally { busy = false; browse.inert = false; actions(); }
+    finally { delete draft.saving; busy = false; browse.inert = false; actions(); }
   };
-  switchSystem(platform);
+  switchSystem(platform, true);
 }

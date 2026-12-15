@@ -10,6 +10,8 @@ With **Settings → Game details** connected, the existing [IGDB client](https:/
 
 Choose a console, browse by release year, then choose **Played** or **Beat it**. A short cue on each card can help you recognize the game. The built-in dates use the North American release year. **Around launch** keeps only the year. You can also pick a later year or leave it unknown. For an earlier import release or a game outside this selection, use the existing manual history tools.
 
+Switching tabs keeps the console, filters and unsaved choices in memory while the app stays open. Return to **Selected** to see choices across systems. Review the list again before saving. Reloading, signing out or replacing the library clears the draft. If you were matching a RetroAchievements file, choose it again when you return.
+
 Duration ranges are approximate main-story guides. A blank personal duration adds no minutes. Open-ended and multiplayer games often have no useful story length. Skip lasts until you leave this page. **Review** shows all picks across systems before anything changes. Saving uses the existing playthrough journal, with one Undo for the batch.
 
 ## Optional RetroAchievements clues
