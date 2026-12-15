@@ -20,6 +20,24 @@ export function register(r, app, ctx) {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    if ('kept_playing' in c.body) {
+      if (typeof c.body.kept_playing !== 'boolean' || Object.keys(c.body).length!==1)
+        throw new HttpError(400,'Change this memory separately from hours or dates.');
+      if (e.account_id != null || !e.ext_id?.startsWith('playthrough:') || e.excluded)
+        throw new HttpError(400,'Choose a play you added yourself.');
+      const keep = c.body.kept_playing;
+      const meta = JSON.parse(e.meta || '{}');
+      const game = db.prepare('SELECT status FROM games WHERE id=?').get(e.game_id);
+      if (keep && !['beaten','completed'].includes(game.status))
+        throw new HttpError(409,'Mark the game Beaten first, then check this play again.');
+      const label = (keep ? 'Recorded play after the ending of ' : 'Removed the note about playing after the ending of ') + gameTitle(e.game_id);
+      return fix(c,{kind:'playthroughs',label,scope:{games:[e.game_id]}},()=>{
+        if (keep) meta.kept_playing = true;
+        else delete meta.kept_playing;
+        db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify(meta),e.id);
+        return getGame(e.game_id);
+      });
+    }
     if ('playtime_min' in c.body) {
       return fix(c, { kind: 'hours', label: 'Corrected hours for ' + gameTitle(e.game_id), scope: { games: [e.game_id] } }, () => {
         correctHours(db, e, c.body.playtime_min, ctx.settings.all());

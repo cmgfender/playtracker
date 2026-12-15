@@ -218,7 +218,7 @@ function ptbRow(example = false) {
     <input class="input sm" name="on" list="ptb-plats" placeholder="${example ? 'NES' : 'Console'}" aria-label="Played on">
     <input class="input sm" name="year" type="number" inputmode="numeric" min="1950" max="${yr}" placeholder="${example ? '1990' : 'Year'}" aria-label="Year">
     <input class="input sm" name="hours" type="number" inputmode="decimal" min="0.01" step="any" placeholder="Hours" aria-label="Hours, roughly (optional)">
-    <select class="input sm" name="status" aria-label="Status"><option value="">No status</option><option value="beaten">Beaten</option><option value="completed">Completed (100%)</option><option value="dropped">Dropped</option></select>
+    <select class="input sm" name="status" aria-label="Status"><option value="">Just played</option><option value="beaten">Beaten</option><option value="kept">Beat it and kept playing</option><option value="playing">Still playing</option><option value="paused">Taking a break</option><option value="completed">Completed (100%)</option><option value="dropped">Dropped</option></select>
     <button class="btn sm ghost icon-only" data-ptb-del aria-label="Remove this line">${icon('x')}</button></div>`;
 }
 
@@ -237,7 +237,7 @@ function bindBulk(view, system, title) {
     const v = (n) => r.querySelector(`[name=${n}]`).value.trim();
     if (!v('title')) return null;
     const h = Number(v('hours'));
-    return { title: v('title'), platform: v('on') || 'other', ...(v('year') ? { year: Number(v('year')) } : {}), ...(h > 0 ? { minutes: Math.round(h * 60) } : {}), ...(v('status') ? { status: v('status') } : {}) };
+    return { title: v('title'), platform: v('on') || 'other', ...(v('year') ? { year: Number(v('year')) } : {}), ...(h > 0 ? { minutes: Math.round(h * 60) } : {}), ...(v('status') === 'kept' ? {status:'beaten',kept_playing:true} : v('status') ? { status: v('status') } : {}) };
   }).filter(Boolean);
   let revision = 0, approved;
   const stale = () => { ++revision; approved = null; save.disabled = true; out.hidden = true; };
@@ -263,7 +263,8 @@ function bindBulk(view, system, title) {
         const p = await api('/playthroughs/bulk?dry_run=true', { method: 'POST', body: { rows: list } });
         if (request !== revision) return;
         approved = list;
-        out.innerHTML = `<h3>What changes</h3>${effectHtml(p.effect, p.kind)}`;
+        const memories = list.filter(x=>x.kept_playing).map(x=>`<p><b>${esc(x.title)}</b> · Beat it and kept playing. ${x.minutes ? 'Hours include all your play.' : 'Hours unknown.'} No finish date added.</p>`).join('');
+        out.innerHTML = `<h3>What changes</h3>${memories}${effectHtml(p.effect, p.kind)}`;
         save.disabled = false; save.textContent = list.length === 1 ? 'Add it' : `Add ${list.length} plays`;
       } catch (err) { if (request !== revision) return; out.innerHTML = `<h3>What changes</h3><p class="fx-warn">${icon('info', 'ic-inline')}${esc(err.message)}</p>`; }
       return;

@@ -70,6 +70,8 @@ export async function librarianHome(view, stale) {
     <span class="lr-drawing">${illustration(slug)}</span>
     <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && empty ? 'Add your first games, or check your library after import.' : slug === 'review' && allHidden ? 'View hidden games or check how your hours add up.' : copy[slug]}</p>
       ${info[slug] ? `<strong id="ls-${slug}">${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
+  const saved=state.savedMemory;
+  delete state.savedMemory;
   const picks = state.memoryDraft?.picks.size;
   const [review,dupes,dates,remember,checkup,fixes] = sections;
   // The large card is whatever needs you most: hours to check, then dates, then
@@ -80,7 +82,13 @@ export async function librarianHome(view, stale) {
     : summary.checked < 25 && !allHidden ? remember : review;
   const order = [lead, ...[review,remember,dates,dupes,checkup,fixes].filter(x => x !== lead)];
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
-    ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${exactPlaytime(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
+    ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked${summary.total ? ' · '+exactPlaytime(summary.total)+' of play' : ''}</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
+    ${saved?.id ? `<section class="card lr-saved" aria-label="Just saved">
+      <span>${icon('check','ic-inline')} Saved to your library</span>
+      <strong>${esc(saved.title)} · ${esc(saved.platform)}</strong>
+      <p>${esc(saved.story)} ${esc(saved.time)}</p>
+      <a class="btn sm" href="/game/${saved.id}" data-link>View game</a></section>`
+      : saved?.count ? `<a class="card lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>` : ''}
     <div class="lr-lookup" role="search" aria-label="Librarian">
       <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
       <p class="lr-found" role="status"></p><div class="lr-matches"></div>

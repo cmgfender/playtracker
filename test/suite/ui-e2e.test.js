@@ -713,8 +713,19 @@ describe('Vestigo web UI (no password)', UI, () => {
       await page.reload();
       await waitView(page);
       await page.locator('#s-q').fill('Edit Lab');
+      await page.locator('#s-list:not([inert])').waitFor();
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 2, { message: 'two sessions' });
       await page.locator('#s-select').click();
+      await page.locator(`[data-sel="${b1.id}"]`).check();
+      await page.locator(`[data-sel="${b2.id}"]`).check();
+      // Re-entering the same filter must leave the selection alone. Changing
+      // it invalidates the old list immediately, before the request returns.
+      await page.locator('#s-q').fill('Edit Lab ');
+      assert.equal(await page.locator('#s-bulk-n').innerText(), '2 selected');
+      await page.locator('#s-q').fill('Nothing matches Edit Lab');
+      assert.equal(await page.locator('#s-bulk-n').innerText(), '0 selected');
+      await page.locator('#s-q').fill('Edit Lab');
+      await page.locator('#s-list:not([inert])').waitFor();
       await page.locator(`[data-sel="${b1.id}"]`).check();
       await page.locator(`[data-sel="${b2.id}"]`).check();
       assert.equal(await page.locator('#s-bulk-n').innerText(), '2 selected');

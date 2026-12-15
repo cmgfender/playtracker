@@ -69,3 +69,17 @@ Local service verification passed 785 tests in 109 suites without skips. An over
 A 30-minute Super Mario 64 play dated September 27, 1996 saved with no chart entry. Both date-only inputs had been read as the beginning of the day. An end date now includes that day through the last millisecond before the next local midnight, capped at the present for today. The parser rejects tomorrow. Explicit timestamps keep their time of day.
 
 The local regression group passed 125 checks including the day before, on and after each of the six known offline launch days, both ways of adding games, Undo, spring and fall clock changes, today and tomorrow. A separate run in Los Angeles, Kolkata and Kiritimati exercised 36 combinations per API mode per zone. All six games could also be saved in one batch, including two different God of War releases, with 720 minutes in total and none before launch. Undo returned to an empty library.
+
+## I beat it, kept playing, and have no idea when
+
+The original choices lost what happened after the ending. A person could give the impression of 100% completion or get asked for a finish date they never gave. Remember old games, manual titles, adding another play and correcting an existing play now keep the extra detail with that play. “I kept playing after I beat it” and “I got 100%” are independent. Hours mean the total including time after the ending. The later play date cannot stand in for a finish date. No date means no calendar activity and no hours means no invented minutes.
+
+On a narrow screen, choosing Beat it still led to “Just remember playing?”, a wall of fields and no clear way to check the result. The outcome now reads back as a sentence. Year and hours are optional under one disclosure. Review spells out what will be saved. A single save offers View game and Undo. A search for a saved memory with missing time shows Hours unknown and offers Add hours. The game no longer warns about the deliberately missing date, repeats the same verdict or shows an empty session section for a play added from memory. The date can still be edited.
+
+The separate add-play path also used December 31 for “a year or two later” when that year is still in progress. Its upper limit is now today.
+
+Local checks cover eight outcomes, three levels of date knowledge and three choices of time in each API mode. They include saving, correcting, Undo, repeated CSV and JSON imports and rejecting inconsistent combinations. Manual phone-width checks used synthetic data, including finding Melee from a partial name, saving without a year or hours, opening the game, adding hours later and undoing the correction. These are developer walkthroughs. First-time use by someone unfamiliar with Vestigo and physical iPhone behavior still need observation.
+
+## Session selection during search
+
+One browser run timed out trying to review two deletions. Typing the same search again could schedule a reload that wiped out a new selection. The same trimmed search now keeps the selection. A different search immediately clears the selection and disables the stale rows until the new list arrives. The regression checks both paths before reviewing and undoing a deletion.

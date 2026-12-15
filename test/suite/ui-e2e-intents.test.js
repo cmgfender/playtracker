@@ -95,11 +95,13 @@ test('First visit with no accounts, no dates and no known playtime', UI, async t
   const game = page.getByRole('article',{name:'Super Mario 64'});
   await game.getByRole('button',{name:'Beat it'}).click();
   await page.getByRole('button',{name:'Review 1 game'}).click();
-  await page.getByText(/Year unknown · No hours added/).waitFor();
+  await page.getByText('No dates or hours added.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Back',exact:true}).last().click();
+  await game.locator('.mem-details summary').click();
   await game.getByRole('button',{name:'Release year · 1996',exact:true}).click();
   await page.getByRole('button',{name:'Review 1 game'}).click();
-  await page.getByText(/Beaten · 1996 · No hours added/).waitFor();
+  await page.locator('.mem-review').getByText('You beat it.',{exact:true}).waitFor();
+  await page.getByText(/1996 · No hours added/).waitFor();
   assert.equal(app.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
   await page.getByRole('button',{name:'Save 1 game'}).click();
   await page.getByRole('heading',{name:'Librarian',exact:true}).waitFor();

@@ -420,6 +420,7 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await page.locator('#mem-era').selectOption('2000');
     const ssx = page.getByRole('article', { name:'SSX', exact:true });
     await ssx.getByRole('button', { name:'Beat it' }).click();
+    await ssx.locator('.mem-details summary').click();
     await ssx.locator('[data-when]').selectOption('2000');
     await ssx.locator('[data-hours]').fill('7.5');
     await tab('/stats');

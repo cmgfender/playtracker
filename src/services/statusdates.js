@@ -130,7 +130,10 @@ function playPrecision(entries,day) {
 }
 function lastDate(db,gameId,last) {
   const rows = db.prepare('SELECT ext_id,meta,hist FROM entries WHERE game_id=? AND excluded=0 AND last_played_at=?').all(gameId,last);
-  return playPrecision(rows,dayOf(last));
+  // If play continued after the ending, the last day does not tell us
+  // when the story ended. Keep it available for the chart and last play.
+  const usable = rows.filter(e=>!JSON.parse(e.meta || '{}').kept_playing);
+  return rows.length && !usable.length ? null : playPrecision(usable,dayOf(last));
 }
 
 /**

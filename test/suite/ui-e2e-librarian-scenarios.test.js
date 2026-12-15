@@ -20,12 +20,14 @@ for (const runtime of ['server','ios']) {
     await bond.locator('.mem-copy').waitFor();
     assert.match(await bond.innerText(),/Xbox/);
     await bond.locator('[data-pick=played]').click();
+    await bond.locator('.mem-details summary').click();
     await bond.locator('[data-launch]').click();
     await page.getByRole('button',{name:'GameCube',exact:true}).click();
     await page.locator('#mem-find').fill('smash brothers');
     await page.waitForFunction(()=>document.querySelectorAll('.mem-list article').length===1);
     const melee=page.getByRole('article',{name:'Super Smash Bros. Melee',exact:true});
     await melee.locator('[data-pick=beaten]').click();
+    await melee.locator('.mem-details summary').click();
     await melee.locator('[data-launch]').click();
     await melee.locator('[data-hours]').fill('10');
     assert.equal(await melee.locator('[data-when]').inputValue(),'2001');

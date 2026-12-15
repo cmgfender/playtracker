@@ -186,7 +186,7 @@ export function register(r, app, ctx) {
     const label = `Added a playthrough of ${gameTitle(tg)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
     return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, tg])] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, tg, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: tg, ...(tg !== gid ? { added_to: { game_id: tg, title: gameTitle(tg) } } : {}) })));
   }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
-    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date; with release: "original", the original’s year), release? ("original": a play of the original this remake, remaster or re-release is of, e.g. MGS4 on PS3 in 2008 on the Master Collection’s page; never counted as the same play as an account’s hours), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
+    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date; with release: "original", the original’s year), release? ("original": a play of the original this remake, remaster or re-release is of, e.g. MGS4 on PS3 in 2008 on the Master Collection’s page; never counted as the same play as an account’s hours), coarse? (spread evenly), minutes? (total including any play after the ending), kept_playing? (boolean, with beaten or completed), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
     returns: `{ playthrough_id, playthrough_ids? (plays), game_id }.${FIX_RET}` });
   // ---------- the original of a remake, remaster or re-release: the release a play can be of ----------
   r.get('/api/v1/games/:id/original', (c) => {
@@ -230,7 +230,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, status?, separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),

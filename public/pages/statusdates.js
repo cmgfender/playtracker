@@ -40,7 +40,9 @@ export function missingFor(g) {
 /** The game page's card: each date, or what hints at it, and a way to set them. */
 export function datesCard(g) {
   if (!g.dates) return '';
-  const miss = missingFor(g);
+  const plays = g.entries?.filter(e=>!e.excluded) || [];
+  const leftOpen = plays.length && plays.every(e=>e.kind==='playthrough' && (e.meta?.kept_playing || !e.last_played_at));
+  const miss = leftOpen ? null : missingFor(g);
   const rows = rowsFor(g).map((r) => {
     const d = g.dates[r.kind];
     // (marked Completed with every achievement: the last one's day counts until you set one)

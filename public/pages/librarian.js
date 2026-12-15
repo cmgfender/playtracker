@@ -72,13 +72,15 @@ function hours(g, e, move) {
   const pick = move ? gamePickInput('destination', { exclude: [g.id] }) : {};
   const minutes = el => Math.round(Number(el.querySelector('#lr-hours').value) * 60) + Number(el.querySelector('#lr-min').value);
   const value = move ? e.baseline_min : e.playtime_min;
+  const unknown = !move && !value && e.kind==='playthrough';
   const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" min="0" required value="${Math.floor(value / 60)}"></label>
     <label>Minutes<input class="input" id="lr-min" type="number" min="0" max="59" required value="${value % 60}"></label></div>
     ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
   const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected: e.playtime_min, minutes: minutes(el),
     ...(move ? { target: pick.picked(el), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
-  fixSheet({ title: move ? 'Move earlier play' : 'Correct total time',
+  fixSheet({ title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
     lead: `<b>${esc(g.title)} · ${source(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
+      unknown ? 'Enter your total time, including any play after the ending. No date needed.' :
       `Currently ${exactPlaytime(value)}. Enter the total you want. New play adds to it. Your recorded sessions stay as they are.`),
     choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
       ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 && minutes(el) <= value : minutes(el) !== value),
@@ -111,8 +113,18 @@ export async function tools(id, issue, stale = () => false) {
     input: '<label>Played on<input class="input" placeholder="PS2" id="lr-console"></label>',
     ready: el => !!el.querySelector('#lr-console').value.trim(),
     request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { played_on: el.querySelector('#lr-console').value } })(dry) }] });
-  const noTime = !ledger.total && g.entries.some(e=>e.kind==='playthrough' && !e.excluded);
-  modal({ title: esc(g.title), body: `<div class="lr-tools">${noTime ? '<p>Played · Hours unknown</p>' : explainHours(ledger)}
+  const afterEnding = e => () => {
+    const kept = !!e.meta?.kept_playing;
+    const action = kept ? 'Remove this detail' : 'Save this detail';
+    return fixSheet({title:kept ? 'Remove “kept playing”?' : 'Played after the ending?',
+      lead:esc(g.title)+' · '+source(e),
+      choices:[{id:'after',cta:action,preview:()=>`<p>${kept?'Remove the note about playing after the ending.':'Remember that you beat it and kept playing.'} Your finish date, status and hours stay the same.</p>`,
+        request:fixCall('/entries/'+e.id,{method:'PATCH',body:{kept_playing:!kept}})}]});
+  };
+  const manualPlays=g.entries.filter(e=>e.kind==='playthrough' && !e.excluded);
+  const noTime = !ledger.total && manualPlays.length;
+  const progress = manualPlays.some(e=>e.meta?.kept_playing) ? 'Beat it and kept playing' : ({beaten:'Beaten',completed:'100% complete',paused:'Taking a break',dropped:'Stopped playing',playing:'Still playing'})[g.status] || 'Played';
+  modal({ title: esc(g.title), body: `<div class="lr-tools">${noTime ? `<p>${progress} · Hours unknown</p>` : explainHours(ledger)}
     ${issue ? `<p>${esc(issue.why)}</p>` : ''}
     <h3>What would you like to change?</h3>
     <div class="lr-intent">
@@ -124,7 +136,9 @@ export async function tools(id, issue, stale = () => false) {
     ${g.entries.map(e => `<section><h3>${source(e)} · ${e.kind==='playthrough' && !e.playtime_min ? 'Hours unknown' : exactPlaytime(e.playtime_min)}${e.excluded ? ' · Not counted' : ''}</h3>
       ${e.title !== g.title ? `<p class="muted">${esc(e.title)}</p>` : ''}
       <div class="lr-intent">
-        ${button('Correct hours', () => hours(g, e, false))}
+        ${button(!e.playtime_min && e.kind==='playthrough' ? 'Add hours' : 'Correct hours', () => hours(g, e, false))}
+        ${e.kind==='playthrough' && !e.excluded && (e.meta?.kept_playing || ['beaten','completed'].includes(g.status)) ?
+          button(e.meta?.kept_playing ? 'Remove “kept playing”' : 'I kept playing after I beat it',afterEnding(e)) : ''}
         ${e.history?.minutes ? button('Change play dates', fix('hist:' + e.id)) : ''}
         ${e.platform === 'manual' || e.kind === 'playthrough' ? button('Change system', platform(e)) : ''}
         ${e.baseline_min && !e.excluded ? button('Move play to another game', () => hours(g, e, true)) : ''}

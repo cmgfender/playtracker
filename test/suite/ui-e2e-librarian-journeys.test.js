@@ -49,9 +49,9 @@ journey('I only know part of the name, no year or hours',null,async({p,s,find,li
   await find.fill('smash brothers');
   await link(/Melee.*GameCube.*Remember/).click();
   await button('Beat it').click();
-  await p.getByText(/Leave both fields blank/).waitFor();
+  await p.getByText('You beat it.',{exact:true}).waitFor();
   await button('Review 1 game').click();
-  await p.getByText(/Year unknown · No hours added/).waitFor();
+  await p.getByText('No dates or hours added.',{exact:true}).waitFor();
   assert.equal(count(),0);
   await button('Save 1 game').click();
   await find.waitFor();
@@ -79,6 +79,7 @@ journey('I played on N64 too, leave my Xbox copy alone',xbox,async({p,find,link,
   await card(bond).waitFor();
   assert.match(await card(bond).innerText(),/Xbox hours stay the same/);
   await button('Played').click();
+  await card(bond).locator('.mem-details summary').click();
   await button('Release year · 1997').click();
   await p.getByLabel('Hours (optional)').fill('1.5');
   await button('Review 1 game').click();
@@ -126,6 +127,7 @@ journey('I switched systems before noticing bad hours, then left and came back',
   await link('Remember old games').click();
   const game=card(bond), input=game.getByLabel('Hours (optional)');
   await game.getByRole('button',{name:'Played',exact:true}).click();
+  await game.locator('.mem-details summary').click();
   await input.fill('-5');
   await button('GameCube').click();
   await card(melee).getByRole('button',{name:'Beat it'}).click();
@@ -292,3 +294,99 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   const saved=s.db.prepare('SELECT title,started_on FROM games WHERE started_on IS NOT NULL').all();
   assert.deepEqual(saved.map(x=>[x.title,x.started_on]),[[melee,'2001']]);
 });
+
+const findMelee = async ({find,link,button})=>{
+  await find.fill('Melee');
+  await link(/Melee.*GameCube.*Remember/).click();
+  await button('Beat it').click();
+};
+const keepLabel='I kept playing after I beat it';
+journey('I beat it and kept going, no idea when or for how long',null,async h=>{
+  const {p,link,button,count,fits}=h;
+  await p.setViewportSize({width:360,height:755});
+  await findMelee(h);
+  assert.equal(await p.locator('[data-hours]').isVisible(),false);
+  await p.getByRole('checkbox',{name:keepLabel}).check();
+  await p.getByText('You beat it and kept playing.',{exact:true}).waitFor();
+  await fits();
+  await button('Review 1 game').click();
+  await p.locator('.mem-review').getByText('You beat it and kept playing.',{exact:true}).waitFor();
+  assert.equal(count(),0);
+  await button('Save 1 game').click();
+  await link('View game').click();
+  await p.getByRole('heading',{name:melee,level:1}).waitFor();
+  assert.match(await p.locator('.hero-line').innerText(),/You beat it and kept playing/);
+  assert.equal(await p.locator('.sd-ask,#g-no-sessions').count(),0);
+  assert.equal(await p.locator('#g-dates [data-sd=beaten]').count(),1);
+  assert.equal(count(),1);
+  await fits();
+});
+
+journey('My 25 hours and 30 minutes include the ending, even after editing my pick',null,async h=>{
+  const {p,button,s,card}=h;
+  await findMelee(h);
+  await p.getByLabel(keepLabel).check();
+  await card(melee).locator('.mem-details summary').click();
+  await p.getByLabel('Hours (optional)').fill('25.5');
+  await button('Review 1 game').click();
+  await button('Edit '+melee).click();
+  assert.equal(await p.getByLabel(keepLabel).isChecked(),true);
+  assert.equal(await p.getByLabel('Hours (optional)').inputValue(),'25.5');
+  await button('Review 1 game').click();
+  await p.locator('.mem-review').getByText(/25h 30m in all/).waitFor();
+  await button('Save 1 game').click();
+  await p.getByText('Saved to your library').waitFor();
+  assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,1530);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+  assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,null);
+});
+
+journey('I got 100 percent, then remembered I only borrowed it and stopped',null,async h=>{
+  const {p,button,find,s}=h;
+  await findMelee(h);
+  await p.getByLabel(keepLabel).check();
+  await p.getByLabel('I got 100%').check();
+  await button('Review 1 game').click();
+  await p.locator('.mem-review').getByText('You got 100% and kept playing.').waitFor();
+  await button('Edit '+melee).click();
+  await button('Played').click();
+  await p.locator('[data-progress]').selectOption({label:'Stopped playing'});
+  await button('Review 1 game').click();
+  await p.locator('.mem-review').getByText('You stopped playing.').waitFor();
+  await button('Save 1 game').click();
+  await find.waitFor();
+  const r=s.db.prepare('SELECT status,beaten_on,completed_on,meta FROM games JOIN entries ON games.id=game_id').get();
+  assert.deepEqual([r.status,r.beaten_on,r.completed_on,!!JSON.parse(r.meta).kept_playing],['dropped',null,null,false]);
+});
+
+journey('I beat a game that is not on the list and kept playing',null,async({p,find,link,button,s})=>{
+  await find.fill('The Sunday Cartridge');
+  await link('Add a game by hand').click();
+  const row=p.locator('.ptb-row').first();
+  await row.getByLabel('Played on').fill('PS2');
+  await row.getByLabel('Status').selectOption({label:'Beat it and kept playing'});
+  await button('See what changes').click();
+  await p.getByText(/Hours unknown. No finish date added/).waitFor();
+  await button('Add it').click();
+  await p.getByRole('button',{name:'Undo',exact:true}).waitFor();
+  const r=s.db.prepare('SELECT status,beaten_on,playtime_min,meta FROM games JOIN entries ON games.id=game_id').get();
+  assert.deepEqual([r.status,r.beaten_on,r.playtime_min,JSON.parse(r.meta).kept_playing],['beaten',null,0,true]);
+});
+
+journey('I remember a detail later and can change my mind without adding a second copy',
+  s=>s.ok('/playthroughs/bulk',post({remember:true,rows:[{title:melee,platform:'gamecube',status:'beaten',minutes:90}]})),
+  async({p,s,find,link,button,count})=>{
+    await find.fill('melee');
+    await link(/Melee.*Edit game/).click();
+    await button(keepLabel).click();
+    await button('Save this detail').click();
+    const undo=button('Undo');
+    await undo.waitFor();
+    const kept=()=>!!JSON.parse(s.db.prepare('SELECT meta FROM entries').get().meta).kept_playing;
+    assert.equal(kept(),true);
+    await undo.click();
+    await button('Redo').waitFor();
+    assert.equal(kept(),false);
+    assert.equal(count(),1);
+    assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,90);
+  });

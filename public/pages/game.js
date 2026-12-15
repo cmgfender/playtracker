@@ -197,6 +197,7 @@ export async function game(view, id, stale) {
   const nSessions = Math.max(s.sessions, plays.length);
   const counted = g.entries.filter(e=>!e.excluded);
   const addedOnly = !nSessions && counted.length>0 && counted.every(e=>e.kind==='playthrough');
+  const keptPlaying = counted.some(e=>e.kind==='playthrough' && e.meta?.kept_playing);
   const recalled = addedOnly && counted.length===1 ? playYears(counted[0]) : '';
   const unknownHours = addedOnly && !s.total_minutes && !ach?.summary?.unlocked;
   // hours assumed for copies their platform reports no time for: a part of their own, never "estimated history"
@@ -253,10 +254,10 @@ export async function game(view, id, stale) {
           <div class="row wrap" style="margin-bottom:8px">${g.manual_system ? `<span class="plat">${esc(g.manual_system)}</span>` : g.platforms.map(platTag).join('')}</div>
           <h1>${esc(g.title)}</h1>
           ${relLine ? `<div class="hero-rel small" id="g-release">${relLine}</div>` : ''}
-          ${(() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}
+          ${addedOnly && (keptPlaying || unknownHours) ? '' : (() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}
           <div class="hero-life">${unknownHours ? '<span class="big">Played</span><span class="muted">Hours unknown</span>' : s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${addedOnly ? exactPlaytime(s.total_minutes) : fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })}</span><span class="muted">lifetime</span>`
     : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${ach.summary.total.toLocaleString()} achievements · its platform reported no playtime</span>`}</div>
-          <div class="hero-line small muted">${addedOnly ? (recalled ? 'Played in '+recalled : 'Added from memory') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked play yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'not played yet'}</div>
+          <div class="hero-line small muted">${addedOnly ? [keptPlaying ? 'You beat it and kept playing.' : '',recalled ? 'Played in '+recalled : keptPlaying ? '' : 'Added from memory'].filter(Boolean).join(' ') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked play yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'not played yet'}</div>
           ${stand.length ? `<div class="lg-stand hero-stand" id="g-stand">${stand.join('')}</div>` : ''}
           ${s.total_minutes ? `<div class="hero-split">
             <div class="split-bar">${parts.map(([m, , st, cls]) => `<i ${st ? `style="width:${pct(m)}%;${st}"` : `class="${cls === 'hatch' ? 'hatch-bg' : cls}" style="width:${pct(m)}%"`}></i>`).join('')}</div>
@@ -342,7 +343,7 @@ export async function game(view, id, stale) {
         </div>`;
     const platCard = sourcesCard(g);
     // the story: what this game was to you, told from everything above (services/gamestory.js)
-    const storyCard = story?.chapters.length ? `<div class="card lg-story" id="g-story"><div class="card-h"><h2>Your story with it</h2></div>
+    const storyCard = !unknownHours && story?.chapters.length ? `<div class="card lg-story" id="g-story"><div class="card-h"><h2>Your story with it</h2></div>
           ${story.chapters.map((c, i) => `<div class="lg-ch${i >= 3 ? ' later' : ''}" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('')}
           ${story.chapters.length > 3 ? `<button class="btn sm ghost" id="g-story-more" aria-expanded="false">The rest of the story${icon('arrowR', 'ic-inline')}</button>` : ''}</div>` : '';
     const notesCard = `<div class="card" data-either><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
@@ -353,7 +354,7 @@ export async function game(view, id, stale) {
     // your plays lead (where to fix or add one), then the story; Activity follows the curve in the wide column (a year of days reads best at that width)
     const left = [platCard, storyCard, curveCard, heatCard];
     const right = [datesCard(g), seriesCard, about, hasAch ? achBlock(ach) : ''];
-    left.push(sessCard);
+    if (!addedOnly) left.push(sessCard);
     right.push(notesCard);
     return `<div class="stack">${left.join('')}</div><div class="stack">${right.join('')}</div>`;
   }
@@ -677,7 +678,7 @@ function sourceRow(e, g) {
   // a play you added says so, with its years: the tracking words (before tracking, spread evenly) are for copies
   const added = e.kind === 'playthrough';
   const yrs = playYears(e);
-  const what = added ? `You added this play${yrs ? ` · ${yrs}` : ''}` : hoursLine(e, g);
+  const what = added ? `${e.meta?.kept_playing ? 'Beat it and kept playing' : 'You added this play'}${yrs ? ` · ${yrs}` : ''}` : hoursLine(e, g);
   const dated = added ? '' : datedLine(e);
   const key = `${isAssumed(e) ? 'assumed' : 'copy'}:${e.id}`;
   // (the platform line, unless it only repeats the row's name)

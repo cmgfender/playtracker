@@ -2818,6 +2818,22 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 .mem-when [aria-pressed=true]::before { content:"✓"; margin-right:6px }
 .mem-edit { align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)) }
 .mem-edit .input { max-width:100% }
+.mem-finish { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:0 18px }
+.mem-edit .mem-finish label { display:flex; min-height:44px; gap:10px; align-items:center; cursor:pointer; color:var(--text); font-size:.93rem }
+.mem-details,.mem-progress,.mem-sentence,.mem-result-note { grid-column:1/-1; min-width:0 }
+.mem-details { scroll-margin-block:100px 170px; border-top:1px solid var(--line) }
+.mem-details summary { color:var(--accent-ink); cursor:pointer; min-height:44px; padding:12px 0 6px; font-weight:600; font-size:.94rem }
+.mem-edit .mem-details summary small { display:inline; color:var(--muted); margin-left:7px; font-weight:400 }
+.mem-inputs { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); align-items:start; margin-top:10px }
+.mem-sentence,.mem-result-note { font-size:.95rem; line-height:1.45; color:var(--text) }
+.mem-sentence { display:grid; gap:4px; padding-top:12px; border-top:1px solid var(--line) }
+.mem-result-note { color:var(--accent-ink); font-weight:600 }
+.lr-saved { display:grid; gap:6px; margin-bottom:16px; padding:16px; overflow-wrap:anywhere }
+.lr-saved>span { color:var(--good); font-size:.87rem; font-weight:600 }
+.lr-saved>p { margin:0; font-size:.95rem }
+.lr-saved>a { margin-top:6px; justify-self:start; min-height:44px }
+.mem-tray .btn[hidden] { display:none }
+.mem-finish input { flex:none; width:21px; height:21px; margin:0; accent-color:var(--accent) }
 .mem-when { display:grid }
 .mem-when button { justify-self:start }
 .memories .mem-card p, .memories .mem-meta, .memories .mem-tray-row button { overflow-wrap:anywhere }

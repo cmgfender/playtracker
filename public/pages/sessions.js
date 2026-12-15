@@ -160,6 +160,7 @@ export async function sessions(view, stale) {
     more.firstElementChild.onclick = () => load(retry);
   };
   const load = async (reset = true, initial = null) => {
+    if (reset) clearTimeout(t);
     // only the latest request may draw (fast filter clicks / typing overlap)
     const my = ++seq;
     loading = true;
@@ -220,7 +221,22 @@ export async function sessions(view, stale) {
     history.replaceState(history.state, '', `/sessions${p.toString() ? `?${p}` : ''}`);
   };
   let t;
-  $('#s-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { if (stale()) return; f.q = e.target.value.trim(); syncUrl(); load(); }, 200); });
+  $('#s-q').addEventListener('input', (e) => {
+    const term = e.target.value.trim();
+    if (term === f.q) return;
+    clearTimeout(t);
+    f.q = term;
+    syncUrl();
+    // Invalidate the old list immediately, including any page still in flight.
+    // A repeated search for the same title must not clear a new selection.
+    ++seq;
+    loading = true;
+    list.inert = true;
+    lastPick = null;
+    sel.clear();
+    if (selecting) { draw(); dayBoxes(); }
+    t = setTimeout(() => { if (!stale()) load(); }, 200);
+  });
   // a segment on wide screens, a select on a phone; both stay in step
   const setPeriod = (k) => {
     f.period = k;
