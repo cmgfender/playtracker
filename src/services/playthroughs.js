@@ -88,13 +88,14 @@ export function playEndDate(p) {
   return p.coarse ? day.slice(0, 7) : day;
 }
 
-export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [], trackingStart = now } = {}) {
+export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [], trackingStart = now, undated = false } = {}) {
   const title = db.prepare('SELECT title FROM games WHERE id = ?').get(gameId)?.title || 'Playthrough';
   const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ?');
   let ext = `${PLAYTHROUGH}${gameId}:${now}`;
   for (let i = 2; taken.get(p.platform, ext); i++) ext = `${PLAYTHROUGH}${gameId}:${now}:${i}`;
   const hist = { tracking_start: trackingStart, manual: { ...(p.start ? { start: p.start } : {}), ...(p.end ? { end: p.end } : {}), ...(p.coarse ? { coarse: true } : {}) } };
   if (!p.start && !p.end) delete hist.manual;
+  if (undated) hist.mode = 'undated';
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}), ...(p.release ? { release: p.release } : {}) }), JSON.stringify(hist)).lastInsertRowid);

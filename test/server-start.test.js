@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 // Run the actual client against disposable network, DOM and IndexedDB stand-ins.
 // Recreating a client keeps the persistent stores and discards page state.
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall }) {
+function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall, history, location = {pathname:'/'} }) {
   const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   const apiSource = chunk('export async function api(', '/** A tap the iPhone app').replace('export ', '');
   const bootSource = chunk('let themeWatch = false;', '// offline support needs');
@@ -34,13 +34,13 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
   const body = [
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
-    "const sessionStorage = localStorage, current = () => '/', route = () => { main.innerHTML = 'library'; };",
+    "const sessionStorage = localStorage, location = window.location, current = () => location.pathname, route = () => { main.innerHTML = 'library'; };",
     'const watchSync = () => {}, refreshYear = () => {}, refreshDupeBadge = () => {};',
     'const document = {documentElement:{classList:{toggle() {}}}};',
     apiSource, bootSource, 'return {api, boot, state};',
   ].join('\n');
   const run = new Function('window','fetch','indexedDB','localStorage','main',body);
-  return { ...run({vestigoApp:{mode}},fetch,indexedDB,store,main), main, calls };
+  return { ...run({vestigoApp:{mode}, history, location},fetch,indexedDB,store,main), main, calls };
 }
 const allowed = { body: { auth_enabled:true, authenticated:true } };
 const offline = () => { throw new Error('offline'); };
@@ -466,5 +466,21 @@ test('the iPhone drops saved tab trails across sign-out and library restore, pre
     const path = op === 'logout' ? '/auth/logout' : op === 'denied' ? '/games' : '/backups/old.db/restore';
     await c.api(path,{method:op === 'denied' ? 'GET' : 'POST'}).catch(()=>{});
     assert.equal(stores.storage.has('vestigo-tabs'),op === 'refused',op);
+  }
+});
+
+test('reauthentication returns to the clean import section without reusing a private route or draft', async () => {
+  for (const [path, action, expected] of [
+    ['/settings#import','denied','/settings#import'], ['/settings#import','logout','/'],
+    ['/settings#import','restore','/'], ['/game/52','denied','/'], ['/library?q=private','denied','/'],
+  ]) {
+    let next;
+    const history = {state:{tab:'/more',n:3,y:900},replaceState:(state,_,url)=>{ next = [state,url]; }};
+    const c = client({history,location:new URL(path,'https://example.test'),send:p => p === '/auth/status' ? allowed
+      : action === 'denied' ? {status:401} : {body:{ok:true,safety:'old.db'}}});
+    await c.api('/auth/status');
+    const write = action === 'denied' ? '/import' : action === 'restore' ? '/backups/old.db/restore' : '/auth/logout';
+    await c.api(write,{method:'POST'}).catch(e => { if (action !== 'denied') throw e; });
+    assert.deepEqual(next,[{n:0},expected]);
   }
 });

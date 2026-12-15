@@ -129,7 +129,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     setGame: db.prepare('UPDATE games SET status = ?, rating = ?, notes = ?, favorite = ?, updated_at = ? WHERE id = ?'),
     // Older builds edited the manual window without rewriting the entry's
     // first/last columns. Compare the window the person actually saved.
-    playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist FROM entries e JOIN games g ON g.id = e.game_id
+    playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.first_seen_at FROM entries e JOIN games g ON g.id = e.game_id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
         AND e.platform = ? AND e.playtime_min = ? ORDER BY e.id`),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
@@ -241,7 +241,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const sameAsLogged = (entryId, start, end) => st.overlapping.all(entryId, end, start)
     .some((o) => Math.min(end, o.e) - Math.max(start, o.s) >= Math.min(end - start, o.e - o.s) / 2);
 
-  /** Status / rating / notes / favourite: only where the library has nothing yet. True if any was filled. */
+  const detailedGames = new Set();
+  /** Count a game once, even if separate copies contribute different details. */
   const fillGame = (gameId, row) => {
     const g = st.game.get(gameId);
     if (!g) return false;
@@ -262,12 +263,11 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const dated = fillDates(db, gameId, {
       started_on: row.started_on ?? row.started, beaten_on: row.beaten_on ?? row.beaten, completed_on: row.completed_on ?? row.completed, dropped_on: row.dropped_on ?? row.dropped,
     }, { now });
-    if (next.status !== g.status || next.rating !== g.rating || next.notes !== g.notes || next.favorite !== (g.favorite || 0)) {
-      st.setGame.run(next.status, next.rating, next.notes, next.favorite, now, gameId);
-      res.details_filled++;
-      return true;
-    }
-    return dated > 0;
+    const changed = next.status !== g.status || next.rating !== g.rating || next.notes !== g.notes || next.favorite !== (g.favorite || 0);
+    if (changed) st.setGame.run(next.status, next.rating, next.notes, next.favorite, now, gameId);
+    if (changed || dated > 0) detailedGames.add(gameId);
+    res.details_filled = detailedGames.size;
+    return changed || dated > 0;
   };
 
   /** Dates from the file, as evidence: fill gaps, keep the earliest first-played. */
@@ -374,21 +374,35 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           return (window?.start ?? null) === p.start && (window?.end ?? null) === p.end;
         });
         const gid = had?.game_id ?? findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null }, { autoMerge: settings?.auto_merge_titles !== false, now });
+        const tracked = past(row.tracked_from);
+        const trackingStart = tracked && tracked >= (p.end || p.start || 0) ? tracked : undefined;
         if (!had) {
           if (!st.hasEntries.get(gid)) {
             if (flag(row.hidden)) st.hide.run(gid);
             if (flag(row.merge_locked)) lock.add(gid);
           }
-          const id = insertPlaythrough(db, gid, p, { now, settings, trackingStart:past(row.tracked_from) });
+          const undated = str(row.history?.mode ?? row.history_mode).toLowerCase() === 'undated';
+          const id = insertPlaythrough(db, gid, p, { now, settings, trackingStart, undated });
+          if (undated) res.history_choices = (res.history_choices || 0) + 1;
           usedHere.add(id);
           if (flag(row.excluded)) { st.exclude.run(id); res.excluded = (res.excluded || 0) + 1; }
           res.entries_created++; res.playthroughs = (res.playthroughs || 0) + 1;
           if (p.minutes) res.baseline_minutes += p.minutes;
+          fillGame(gid, row);
         } else {
           usedHere.add(had.id);
-          res.unchanged++;
+          const h = JSON.parse(had.hist || '{}');
+          // Older transfers used the import instant. Only a matching Vestigo
+          // export can supply an earlier boundary for that default.
+          const recover = ownExport && trackingStart != null && trackingStart < had.first_seen_at && h.tracking_start === had.first_seen_at;
+          if (recover) {
+            h.tracking_start = trackingStart;
+            st.setHist.run(JSON.stringify(h), had.id);
+            if (p.minutes) toInfer.add(had.id);
+          }
+          if (fillGame(gid, row) || recover) res.entries_updated++;
+          else res.unchanged++;
         }
-        if (fillGame(gid, row)) res.details_filled++;
         continue;
       }
 
@@ -614,8 +628,9 @@ export function* exportChunks(db, format = 'json') {
   // a playthrough you typed: where, and its dates as you set them (an import makes it a playthrough again)
   const playthroughOf = (r) => {
     if (r.account_id != null || !String(r.ext_id || '').startsWith('playthrough:')) return {};
-    const m = JSON.parse(r.hist || '{}').manual || {};
-    return { kind: 'playthrough', last_played: iso(m.end || m.start), played_on: JSON.parse(r.meta || '{}').played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: 'auto', confirmed: !!m.confirmed } };
+    const h = JSON.parse(r.hist || '{}');
+    const m = h.manual || {};
+    return { kind: 'playthrough', last_played: iso(m.end || m.start), played_on: JSON.parse(r.meta || '{}').played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';

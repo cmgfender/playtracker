@@ -463,11 +463,16 @@ let loadingView = null;
 let sessionGeneration = 0;
 let tabStacks = {};
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
-function clearTabTrail() {
+function clearTabTrail(resumeSettings = false) {
   if (!window.vestigoApp) return;
   tabStacks = {};
   try { sessionStorage.removeItem('vestigo-tabs'); } catch { /* private mode */ }
-  if (window.history?.state?.tab) window.history.replaceState({ n:0 }, '', '/');
+  if (window.history?.state?.tab) {
+    // After reauthentication return to the settings section, never a
+    // previous preview, search, game ID or pending write.
+    const section = resumeSettings && current() === '/settings' && /^#[a-z-]+$/.test(location.hash);
+    window.history.replaceState({ n:0 }, '', section ? '/settings' + location.hash : '/');
+  }
 }
 // A local cache label, never an authentication credential. Only a live,
 // successful status response can open a new offline library.
@@ -519,15 +524,15 @@ function beginOfflineSession() {
 // A status denial can arrive before the other requests for Settings.
 // Hide the library immediately, even if those responses are still pending.
 function showSignIn(sessionEnded = false) {
-  endSession();
+  endSession(sessionEnded);
   setOffline(null);
   state.sessionEnded = sessionEnded;
   state.needLogin = true;
   render();
 }
-function endSession() {
+function endSession(sessionEnded) {
   sessionGeneration++;
-  clearTabTrail();
+  clearTabTrail(sessionEnded);
   if (!OFFLINE_COPIES) return;
   offlineLibrary = null;
   try { localStorage.removeItem(offlineKey); } catch { /* private storage */ }

@@ -550,7 +550,7 @@ export async function settings(view, stale) {
       ${li(r.sessions, `${r.sessions} session${r.sessions === 1 ? '' : 's'} (${fmtMin(r.tracked_minutes)})`)}
       ${li(r.baseline_minutes, `${fmtMin(r.baseline_minutes)} added as history`)}
       ${li(r.invalid_playtimes, `<span style="color:var(--warn)">Couldn’t read ${plural(r.invalid_playtimes, 'playtime total')}. These totals won’t count. Existing time and valid sessions are kept. Check ${(r.invalid_playtime_titles || []).map(esc).join(', ')}${r.invalid_playtimes > 5 ? ' and others' : ''}.</span>`)}
-      ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} a status, rating or notes ${r.details_filled === 1 ? 'it' : 'they'} did not have (yours are never replaced)`)}
+      ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} new details such as dates, ratings or favorites. Your existing details are kept.`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
       ${(r.warnings || []).slice(0, 5).map((w) => `<li style="color:var(--warn)">${esc(w)}</li>`).join('')}
       ${r.unchanged && !r.skipped && !r.invalid_playtimes && !r.entries_created && !r.entries_updated && !r.synced_updated ? '<li>Nothing new — everything in this file is already here.</li>' : ''}

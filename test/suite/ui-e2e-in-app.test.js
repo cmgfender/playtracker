@@ -346,7 +346,7 @@ test('phone library • retry a failed page, return to the same cover and filter
   try {
     const games = Array.from({length:302},(_,i) => ({title:'Garden '+(1000+i),platform:'PC',playtime_minutes:310-i,favorite:i===4||i===8}));
     await lib.ok('/import',{method:'POST',body:{games}});
-    h = await openPage(browser,lib.origin,{viewport:{width:375,height:667},reducedMotion:true});
+    h = await openPage(browser,lib.origin,{viewport:{width:375,height:667},reducedMotion:'reduce'});
     const {page} = h;
     await page.addInitScript(() => { window.vestigoApp = {mode:'server',nav(){},haptic(){},openSettings(){}}; });
     let attempts = 0;
