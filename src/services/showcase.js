@@ -81,7 +81,27 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
     // when in the day play happens, over the last year (tracked play with times)
     const pc = punchcard(db, { range: '365d', weekStartsOn, now });
     // grid: [weekday 0 = Sunday][hour] minutes, for a week-by-hour glow
-    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday, grid: pc.minutes } : null;
+    // and per platform, by hour of the day (same window and rules), so a scene can place each
+    // platform where in the day it is really played: [{ platform, hours[24] }], most played first
+    let platforms = [];
+    if (pc.hours.some((m) => m > 0)) {
+      const fh = filter('h', { fromDay: dayKey(pc.range.from), toDay: dayKey(pc.range.to), estimates: 'exclude' });
+      const by = new Map();
+      for (const r of db.prepare(`SELECT h.platform pl, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.platform, h.hour`).iterate(...fh.args)) {
+        if (!(r.hour >= 0 && r.hour < 24) || !(r.m > 0)) continue;
+        if (!by.has(r.pl)) by.set(r.pl, Array.from({ length: 24 }, () => 0));
+        by.get(r.pl)[r.hour] += r.m;
+      }
+      const sum = (a) => a.reduce((x, y) => x + y, 0);
+      platforms = [...by.entries()].map(([platform, hours]) => ({ platform, hours: hours.map((m) => Math.round(m * 10) / 10) }))
+        .filter((p) => sum(p.hours) > 0).sort((a, b) => sum(b.hours) - sum(a.hours) || a.platform.localeCompare(b.platform));
+    }
+    // Use the punchcard's own reporting period and unrounded source sums.
+    // Summing the displayed cells can change the total and omit window-only play.
+    const clock = pc.hours.some((m) => m > 0) ? {
+      hours: pc.hours, weekday: pc.weekday, grid: pc.minutes, platforms,
+      total_minutes: pc.total_minutes, tracked_minutes: pc.tracked_minutes, untimed_minutes: pc.untimed_minutes,
+    } : null;
     // the newest unlocks, every platform, with their icons
     const unlocks = db.prepare(`SELECT a.name, a.icon_url, a.rarity, a.unlocked_at, a.grade, a.points, e.platform, e.game_id, g.title FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
@@ -122,7 +142,8 @@ const monthKeys = (fromKey, toKey) => {
 
 /**
  * The year as a race: this year's most played games (up to `limit`), each with its minutes month by
- * month from January to this month. { year, months: [YYYY-MM], games: [{ game_id, title, cover, minutes: [per month] }] }
+ * month from January to this month, and each month's own most played game (any game).
+ * { year, months: [YYYY-MM], games: [{ game_id, title, cover, minutes: [per month] }], leaders: [{ month, game_id, title, minutes }] }
  * or null before two games have play this year. Dated play only (play_days), estimates as the year's stats.
  */
 export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now() } = {}) {
@@ -139,9 +160,20 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
     const games = new Map(db.prepare(`SELECT id, title, cover_url FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((g) => [g.id, g]));
     const per = new Map(ids.map((id) => [id, months.map(() => 0)]));
     for (const r of rows) if (at.has(r.k)) per.get(r.game_id)[at.get(r.k)] += r.m;
+    // each month's own most played game, from every game (not only the year's top few): a month
+    // led by a game outside the race still names the right game. Ties go to the lower id.
+    const leaders = [];
+    const lead = db.prepare(`SELECT p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) AND substr(p.day, 1, 7) = ? GROUP BY p.game_id HAVING m > 0 ORDER BY m DESC, p.game_id LIMIT 1`);
+    for (const k of months) {
+      const r = lead.get(...f.args, k);
+      if (!r) continue;
+      const title = games.get(r.game_id)?.title ?? db.prepare('SELECT title FROM games WHERE id = ?').get(r.game_id)?.title ?? '';
+      leaders.push({ month: k, game_id: r.game_id, title, minutes: round1(r.m) });
+    }
     return {
       year: Number(year), months,
       games: ids.map((id) => ({ game_id: id, title: games.get(id)?.title || '', cover: bigCover(games.get(id)?.cover_url) || null, minutes: per.get(id).map(round1) })),
+      leaders,
     };
   }, { keep: true });
 }
