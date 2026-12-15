@@ -14,7 +14,7 @@ import { whenDialog } from './when.js';
 const FILLS = {
   'start-dates': { ic: 'play', title: 'Add start dates you already have', what: 'start date', cta: (n) => `Add ${plural(n, 'start date')}`,
     why: 'When you first played: from your platforms, plays you added, or games Vestigo watched from the very first minute. Never a guess.',
-    lead: 'A start date says when you first played a game. These come from what your platforms report and what you told Vestigo, never from a guess. Untick any you know is wrong.' },
+    lead: 'Check when you first played each game. Select the dates you want to keep.' },
   'completed-dates': { ic: 'trophy', title: 'Add 100% dates from achievements', what: '100% date', cta: (n) => `Add ${plural(n, '100% date')}`,
     why: 'Completed games with every achievement: the day the last one unlocked is the day you finished.',
     lead: 'These games are Completed and every achievement is unlocked, so the day of the last one is the day you got to 100%.' },
@@ -23,7 +23,7 @@ const FILLS = {
     lead: 'The last day you played each of these is likely when you stopped. Tick the ones that are right.' },
 };
 const FINDINGS = {
-  'before-release': { title: 'Played before it came out', why: 'Play dated before the release date: matched to the wrong game, or the dates are off.' },
+  'before-release': { title: 'Check release dates', why: 'Compare the play with its edition. Early access and imported copies can have different dates.' },
   'start-after-play': { title: 'Started after you played it', why: 'Your start date is later than your first play or first achievement.' },
   'finished-no-play': { title: 'Finished, but no play at all', why: 'Marked Beaten or Completed with no hours and no achievements.' },
   gone: { title: 'Gone from your account', why: 'A platform stopped listing it (a refund, a removal, family sharing ended). Its hours still count.' },
@@ -82,7 +82,7 @@ export async function tidyPage(view, stale) {
         <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game: everything Vestigo knows, and what to fix" aria-controls="tidy-hits"></label>
         <div class="tidy-hits list" id="tidy-hits" hidden></div></div>
       <div class="kpis k4 tidy-meters">
-        ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', '/library')}
+        ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}
         ${meter('Start dates known', m.start_dates.have, m.start_dates.of, m.start_dates.can_fill ? `${m.start_dates.can_fill.toLocaleString()} known for sure` : m.start_dates.likely ? `${m.start_dates.likely.toLocaleString()} likely` : 'Of the games you played', '/librarian/checkup/check/start-dates')}
         ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'game')} to date` : 'All dated from clues or by you', '/librarian/dates', 'h')}
         ${meter('Games counted once', Math.max(0, m.statuses.of - m.duplicates.counted_twice), m.statuses.of, dupN ? `${plural(dupN, 'pair')} to look at` : 'Nothing counted twice', '/librarian/duplicates')}
@@ -102,10 +102,7 @@ export async function tidyPage(view, stale) {
     const b = e.target.closest('button[data-quick]');
     if (!b) return;
     const id = b.dataset.quick;
-    try {
-      if (id === 'statuses') { const r = await api('/statuses/suggestions'); if (r.total) statusSuggestSheet(r); return; }
-      if (id === 'still') { const r = await api('/still-playing'); stillPlayingSheet(r.items || r); return; }
-      navigate(`/librarian/checkup/check/${id}`);
+    try { navigate(`/librarian/checkup/check/${id}`);
     } catch (err) { fail(err); }
   });
 }
@@ -130,64 +127,179 @@ function bindSearch(view) {
 // One check: a fill (ticked list, What changes, one button) or a finding (each game with its fix)
 // ---------------------------------------------------------------------
 export async function checkPage(view, id, stale) {
-  const r = await api(`/librarian/checks/${encodeURIComponent(id)}`);
+  const r = await api('/librarian/checks/'+encodeURIComponent(id));
   if (stale()) return;
-  const back = `<a class="small link tidy-back" href="/librarian/checkup" data-link>${icon('back', 'ic-inline')}Checkup</a>`;
-  if (r.kind === 'fill') return fillPage(view, id, r, back);
-  return findingPage(view, id, r, back);
-}
-
-function fillPage(view, id, r, back) {
-  const F = FILLS[id];
-  const sure = r.items.filter((x) => x.sure); const likely = r.items.filter((x) => !x.sure);
-  const row = (x) => `<label class="item tidy-pick"><input type="checkbox" data-g="${x.game_id}" data-v="${esc(x.value)}"${x.sure ? ' checked' : ''}>
-      ${cover({ title: x.title, cover_url: x.cover_url, id: x.game_id })}
-      <span class="grow"><a class="ttl" href="/librarian/checkup/game/${x.game_id}" data-link>${esc(x.title)}</a><span class="tiny muted">${x.platform && x.from === 'platform' ? `${platDot(x.platform)} ` : ''}${esc(fromWords(x))}</span></span>
-      <span class="tidy-val"><b>${esc(dateWords(x.value))}</b>${x.sure ? '<span class="badge good">Sure</span>' : '<span class="badge">Likely</span>'}</span></label>`;
-  const group = (h, list, note = '', on = true) => (list.length ? `<section class="card" data-group="${on ? 'sure' : 'likely'}"><div class="card-h"><h2>${h} ${pill(list.length, on ? 'good' : '')}</h2><button type="button" class="btn sm ghost" data-all="${on ? 'sure' : 'likely'}">${on ? 'Untick all' : 'Tick all'}</button></div>
-      ${note ? `<p class="small muted" style="margin-top:-6px">${note}</p>` : ''}<div class="list">${list.map(row).join('')}</div></section>` : '');
-  view.innerHTML = `<div class="page-h"><div>${back}<h1>${F.title}</h1><p>${F.lead}</p></div></div>
-    ${r.items.length ? `<div class="stack">
-      ${group('Sure', sure)}
-      ${group('Likely', likely, id === 'start-dates' ? 'You played these before Vestigo was watching, so the first day is not known. The earliest clue is used, and only its month. Off until you tick them.' : 'Off until you tick them.', false)}
-      <section class="card tidy-apply" aria-live="polite"><h3>What changes</h3><p class="small" id="tidy-say"></p>
-        <p class="tiny muted" style="margin-top:6px">One Undo takes them all back, from the message that follows or from Recent fixes.</p>
-        <div class="row wrap" style="gap:8px;margin-top:10px;justify-content:flex-end"><a class="btn ghost" href="/librarian/checkup" data-link>Cancel</a><button class="btn primary" id="tidy-go">${icon('check')}<span></span></button></div></section>
-    </div>` : `<div class="empty"><div class="em-ic">${icon('check')}</div><h2>Nothing to fill in</h2><p>Every game Vestigo can date this way already has its ${F.what}.</p><a class="btn" href="/librarian/checkup" data-link>Back to the Checkup</a></div>`}`;
-  if (!r.items.length) return;
-  const picked = () => [...view.querySelectorAll('.tidy-pick input:checked')].map((i) => ({ game_id: Number(i.dataset.g), value: i.dataset.v }));
-  const say = () => {
-    const n = picked().length;
-    $('#tidy-say').textContent = n ? `${plural(n, 'game')} get${n === 1 ? 's' : ''} a ${F.what}. Hours, charts and totals stay the same${id === 'start-dates' ? '' : '; Year in review counts each one in the year of its date'}. Games that already have a ${F.what} are left alone.` : 'Nothing is ticked.';
-    const go = $('#tidy-go'); go.disabled = !n; go.querySelector('span').textContent = n ? F.cta(n) : 'Tick a game first';
+  const back = '<a class="small link tidy-back" href="/librarian/checkup" data-link>'+icon('back','ic-inline')+'Checkup</a>';
+  const {items,kind} = r, fill = kind==='fill', finding = kind==='finding';
+  const F = FILLS[id] || FINDINGS[id] || (kind==='still'
+    ? {title:'Still playing?',lead:'Choose the games you want to update together. Keep the rest for later.'}
+    : {title:'Review suggested statuses',lead:'Choose games to review. Nothing changes for the games you leave out.'});
+  const heading = `<div class="page-h"><div>${back}<h1>${esc(F.title)}</h1><p>${esc(F.lead || F.why)}</p></div></div>`;
+  if (!items.length) {
+    view.innerHTML = heading + '<section class="empty"><div class="em-ic">'+icon('check')+'</div><h2>All caught up</h2><p>No games need this check.</p><a class="btn" href="/librarian/checkup" data-link>Back to Checkup</a></section>';
+    return;
+  }
+  const size = 12;
+  const label = x => fill ? (x.sure ? 'Sure' : 'Likely') : kind==='statuses'
+    ? ({playing:'Playing',completed:'Completed',backlog:'Backlog'})[x.status]
+    : kind==='still' ? (x.days_idle == null ? 'No play date' : x.days_idle >= 365 ? 'Over a year' : 'Under a year')
+    : ({year:'Launch window',yours:'Your play',first_achievement:'Achievement',file:'Import',platform:'Platform',tracked:'Tracked'})[x.why?.from] || '';
+  const date = x => x.value || x.why?.first_play || (x.last_played_at || x.why?.since ? new Date(x.last_played_at || x.why.since).toISOString().slice(0,10) : '');
+  const systems = x => x.systems || (x.platform ? [plat(x.platform).label] : []);
+  const all = fn => [...new Set(items.flatMap(fn).filter(Boolean))].sort();
+  const facets = all(label), hardware = all(systems), years = all(x=>date(x).slice(0,4)).reverse();
+  const options = (list,any) => '<option value="">'+any+'</option>'+list.map(v=>`<option>${esc(v)}</option>`).join('');
+  const prefs = history.state?.checkup;
+  const saved = prefs?.id===id ? prefs : {};
+  const hasDates = years.length>0;
+  const choices = new Set();
+  let offset = saved.offset || 0, shown = [], filtered = [], busy = false;
+  const fold = text => String(text || '').normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu,'');
+  view.innerHTML = heading + `<div class="check-desk">
+    <div class="card check-controls">
+      <div class="check-search"><input type="search" class="input" aria-label="Search these games" placeholder="Search these games" maxlength="120"><button type="button" class="btn sm" data-filters aria-expanded="false" aria-controls="check-options">Filters</button></div>
+      <div id="check-options" hidden>
+      <div class="check-filters">
+        ${hardware.length>1 ? '<label>Platform<select class="input" data-for="system">'+options(hardware,'All platforms')+'</select></label>' : ''}
+        ${years.length>1 ? '<label>Year<select class="input" data-for="year">'+options(years,'All years')+'</select></label>' : ''}
+        <label>Sort by<select class="input" data-for="sort"><option value="">Suggested</option><option value="az">Title A–Z</option><option value="za">Title Z–A</option>${hasDates ? '<option value="recent">Newest first</option><option value="early">Oldest first</option>' : ''}</select></label>
+      </div>
+      ${facets.length>1 ? '<div class="check-chips" role="group" aria-label="Narrow results">'+['',...facets].map(f=>`<button type="button" class="btn sm" data-facet="${esc(f)}">${esc(f || 'All')} <span>${f ? items.filter(x=>label(x)===f).length : items.length}</span></button>`).join('')+'</div>' : ''}
+      </div>
+      <div class="check-active" hidden><span></span><button type="button" class="btn ghost sm" data-reset>Clear filters</button></div>
+    </div>
+    <div class="check-summary"><span role="status" aria-live="polite"></span><button type="button" class="btn ghost sm" data-page-all>Select page</button></div>
+    <div class="check-rows"></div>
+    <div class="check-pages"></div>
+    <section class="card tidy-apply"><div class="check-summary"><span id="tidy-say" aria-live="polite"></span><button type="button" class="btn primary" id="tidy-go"><span></span></button></div></section>
+  </div>`;
+  const q = s => view.querySelector(s);
+  const fields = [...view.querySelectorAll('[data-for]')];
+  const search = q('input[type=search]');
+  search.value = saved.query || '';
+  for (const field of fields) field.value = saved[field.dataset.for] || '';
+  let facet = facets.includes(saved.facet) ? saved.facet : '';
+  function line(x,index) {
+    const title = esc(x.title), devices = esc(systems(x).join(' · '));
+    const why = finding ? findingWhy(id,x) : fill ? esc(fromWords(x)) : kind==='statuses' ? esc(x.why)
+      : x.last_played_at ? 'Last played '+esc(ago(x.last_played_at)) : 'No recorded play date';
+    const badge = label(x);
+    const controls = finding ? `<div class="check-buttons">${findingActs(id,x).map(([l,a],i)=>`<button type="button" class="btn sm${i?' ghost':' primary'}" data-act="${a}">${esc(l)}</button>`).join('')}<button type="button" class="btn sm ghost" data-act="right">This is right</button></div>` : '';
+    return `<div class="item check-row ${finding?'tidy-finding':'tidy-pick'}" data-g="${x.game_id}" data-idx="${index}">
+      <label class="check-select"><input type="checkbox" aria-label="Select ${title}" data-g="${x.game_id}" ${choices.has(x)?'checked':''}></label>
+      ${cover({title:x.title,cover_url:x.cover_url,id:x.game_id})}
+      <div class="grow"><a class="ttl" href="/librarian/checkup/game/${x.game_id}" data-link>${title}</a>
+        <div class="check-meta">${devices}${badge?` <span class="badge${x.sure?' good':''}">${esc(badge)}</span>`:''}</div>
+        ${fill?'<b class="check-date">'+esc(dateWords(x.value))+'</b>':''}
+        <div class="small muted">${why}</div>${controls}</div>
+      </div>`;
+  }
+  const selected = () => shown.filter(x=>choices.has(x));
+  function say() {
+    const n = selected().length;
+    const all = q('[data-page-all]');
+    all.hidden = !shown.length;
+    all.textContent = n===shown.length ? 'Clear page' : 'Select page';
+    const go = q('#tidy-go');
+    q('.tidy-apply').hidden = !n;
+    go.disabled = !n || busy;
+    q('#tidy-say').textContent = n ? n+' selected on this page' : 'Only selected games change';
+    go.querySelector('span').textContent = !n ? 'Select games' : fill ? F.cta(n) : (finding?'Mark reviewed':'Review')+' ('+n+')';
+  }
+  function draw(initial=false) {
+    const params = Object.fromEntries(fields.map(f=>[f.dataset.for,f.value]));
+    const {year,system,sort} = params;
+    const active = [system,year,facet,sort && q('[data-for=sort]').selectedOptions[0].text].filter(Boolean);
+    q('[data-filters]').textContent = active.length ? 'Filters ('+active.length+')' : 'Filters';
+    q('.check-active').hidden = !active.length;
+    q('.check-active span').textContent = active.join(' · ');
+    const term = fold(search.value);
+    filtered = items.filter(x=>(!term || fold(x.title).includes(term)) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!facet || label(x)===facet));
+    if (sort==='az' || sort==='za') filtered.sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true})*(sort==='az'?1:-1));
+    if (sort==='recent' || sort==='early') filtered.sort((a,b)=>!date(a)-!date(b) || date(a).localeCompare(date(b))*(sort==='early'?1:-1));
+    offset = Math.min(offset,Math.max(0,Math.floor((filtered.length-1)/size)*size));
+    history.replaceState({...history.state,checkup:{id,offset,facet,query:search.value,...params}},'');
+    shown = filtered.slice(offset,offset+size);
+    choices.clear();
+    if (initial && fill && items.length<=size && !term && !system && !year && !facet) for (const x of shown) if (x.sure) choices.add(x);
+    for (const b of view.querySelectorAll('[data-facet]')) b.setAttribute('aria-pressed',String(b.dataset.facet===facet));
+    q('.check-summary [role=status]').textContent = (shown.length ? (offset+1)+'–'+(offset+shown.length)+' of ' : '')+filtered.length+(filtered.length!==items.length?' matches · '+items.length+' total':' games');
+    q('.check-rows').innerHTML = shown.length ? '<div class="card list">'+shown.map((x,i)=>`<div data-group="${x.sure?'sure':'likely'}">${line(x,i)}</div>`).join('')+'</div>'
+      : '<div class="card empty"><h2>No matches</h2><p>Try another title or clear your filters.</p><button type="button" class="btn" data-reset>Clear filters</button></div>';
+    q('.check-pages').innerHTML = filtered.length<=size?'':`<button class="btn" data-page="-1" ${!offset?'disabled':''}>Previous</button><span>${1+offset/size} / ${Math.ceil(filtered.length/size)}</span><button class="btn" data-page="1" ${offset+size>=filtered.length?'disabled':''}>Next</button>`;
+    say();
+  }
+  const filter = () => {offset=0;draw();};
+  search.oninput = filter;
+  for (const f of fields) f.onchange = filter;
+  const desk=q('.check-desk');
+  desk.onchange=e=>{
+    if (!e.target.matches('input[type=checkbox]')) return;
+    const x=shown[Number(e.target.closest('[data-idx]').dataset.idx)];
+    if(e.target.checked) choices.add(x); else choices.delete(x);
+    say();
   };
-  say();
-  view.addEventListener('change', (e) => { if (e.target.matches('.tidy-pick input')) say(); });
-  view.addEventListener('click', async (e) => {
-    const all = e.target.closest('[data-all]');
-    if (all) {
-      const boxes = [...view.querySelectorAll(`[data-group="${all.dataset.all}"] .tidy-pick input`)];
-      const on = !boxes.every((b) => b.checked);
-      boxes.forEach((b) => { b.checked = on; }); all.textContent = on ? 'Untick all' : 'Tick all'; say();
+  desk.onclick = async e=>{
+    if (busy) return;
+    const b=e.target.closest('button');
+    if (!b) {
+      if (!finding && !e.target.closest('a,label,input,select') && e.target.closest('.check-row')) e.target.closest('.check-row').querySelector('input').click();
       return;
     }
-    if (e.target.closest('#tidy-go')) {
-      const items = picked();
-      if (!items.length) return;
-      const go = $('#tidy-go'); go.disabled = true;
-      try {
-        const res = await api(`/librarian/checks/${id}/apply`, { method: 'POST', body: { items } });
-        changeToast(res.change, rerender, res.count ? `Added ${plural(res.count, F.what)}${res.stale ? ` (${res.stale} had changed and were left alone)` : ''}` : 'Nothing changed: those games have dates now');
-        navigate('/librarian/checkup', { replace: true });
-      } catch (err) { fail(err); go.disabled = false; }
+    if (b.hasAttribute('data-filters')) {
+      const panel = q('#check-options');
+      panel.hidden = !panel.hidden;
+      b.setAttribute('aria-expanded',String(!panel.hidden));
+      return;
     }
-  });
+    if (b.hasAttribute('data-reset')) {if (!b.closest('.check-active')) search.value='';facet='';fields.forEach(f=>f.value='');filter();search.focus();return;}
+    if (b.hasAttribute('data-facet')) {facet=b.dataset.facet;filter();return;}
+    if (b.dataset.page) {
+      offset+=Number(b.dataset.page)*size;draw();
+      q('[data-page-all]').focus({preventScroll:true});
+      q('.check-summary').scrollIntoView({block:'start'});
+      return;
+    }
+    if (b.hasAttribute('data-page-all')) {
+      const on=selected().length!==shown.length;
+      choices.clear();
+      if(on) shown.forEach(x=>choices.add(x));
+      for (const box of desk.querySelectorAll('input[type=checkbox]')) box.checked=on;
+      say();return;
+    }
+    try {
+      if (b.dataset.act) {
+        const x=shown[Number(b.closest('[data-idx]').dataset.idx)];
+        b.disabled=true;
+        try {await findingAct(id,b.dataset.act,x,x.game_id);} finally {b.disabled=false;}
+        return;
+      }
+      if (b.id!=='tidy-go') return;
+      const picked=selected();
+      if(!picked.length) return;
+      if (kind==='still') return stillPlayingSheet(picked);
+      if (kind==='statuses') return statusSuggestSheet({items:picked},{selected:true});
+      if (finding) {
+        return fixSheet({title:'Mark '+plural(picked.length,'game')+' as right?',lead:'These games will leave this check. No play history will change.',
+          intro:'<ul>'+picked.map(x=>'<li>'+esc(x.title)+'</li>').join('')+'</ul>',
+          choices:[{id:'keep',label:'',cta:'Mark reviewed',request:fixCall('/librarian/checks/'+id+'/dismiss',{body:{game_ids:[...new Set(picked.map(x=>x.game_id))]}})}]});
+      }
+      busy=true;desk.inert=true;say();
+      const res=await api('/librarian/checks/'+id+'/apply',{method:'POST',body:{items:picked.map(x=>({game_id:x.game_id,value:x.value}))}});
+      if (stale()) return;
+      changeToast(res.change,rerender,res.count ? 'Added '+plural(res.count,F.what)+(res.stale?' · '+res.stale+' changed and were skipped':'') : 'No dates changed');
+      if (r.items.length>size) rerender(); else navigate('/librarian/checkup',{replace:true});
+    } catch(err) {busy=false;desk.inert=false;say();fail(err);}
+  };
+  draw(true);
 }
+
 
 /** A finding's line for one game, in words. */
 function findingWhy(id, x) {
   const w = x.why || {};
-  if (id === 'before-release') return `First played ${esc(dateWords(w.first_play))}${w.from === 'first_achievement' ? ' (an achievement)' : ''}, but it came out ${esc(dateWords(w.released))}.`;
+  if (id === 'before-release' && w.from === 'year') return `Your ${w.released.slice(0,4)} estimate starts in January. This release arrived ${esc(dateWords(w.released))}. Keep your hours and move the start.`;
+  if (id === 'before-release') return `First played ${esc(dateWords(w.first_play))}${w.from === 'first_achievement' ? ' (an achievement)' : ''}, and the matched release is dated ${esc(dateWords(w.released))}.`;
   if (id === 'start-after-play') return `You set Started ${esc(dateWords(w.started_on))}, but you played it by ${esc(dateWords(w.first_play))}.`;
   if (id === 'finished-no-play') return `Marked ${w.status === 'completed' ? 'Completed' : 'Beaten'}, with no hours and no achievements.`;
   if (id === 'gone') return `${esc(w.account_name || plat(w.platform).label)} stopped listing it ${ago(w.since)}. Its ${fmtMin(w.minutes)} still count.`;
@@ -198,37 +310,21 @@ function findingWhy(id, x) {
 /** A finding's own fix for one game: [label, data-act]. */
 function findingActs(id, x) {
   const w = x.why || {};
+  if (id === 'before-release' && w.from === 'year') return [['Review dates','repair-launch'],['Open game','open']];
   if (id === 'start-after-play' && w.value) return [[`Use ${dateWords(w.value)}`, 'use-start']];
   if (id === 'gone') return [['Stop counting it', 'stop-count']];
   if (id === 'finished-no-play') return [['Add the play', 'add-play']];
   return [['Open the game', 'open']];
 }
 
-function findingPage(view, id, r, back) {
-  const F = FINDINGS[id];
-  const row = (x) => `<div class="item tidy-finding" data-g="${x.game_id}" style="align-items:flex-start">
-      ${cover({ title: x.title, cover_url: x.cover_url, id: x.game_id })}
-      <div class="grow"><a class="ttl" href="/librarian/checkup/game/${x.game_id}" data-link>${esc(x.title)}</a><div class="small muted" style="margin:2px 0 8px">${findingWhy(id, x)}</div>
-        <div class="row wrap" style="gap:8px">${findingActs(id, x).map(([l, a], i) => `<button class="btn sm${i ? ' ghost' : ' primary'}" data-act="${a}">${esc(l)}</button>`).join('')}
-        <button class="btn sm ghost" data-act="right">This is right</button></div></div></div>`;
-  view.innerHTML = `<div class="page-h"><div>${back}<h1>${F.title}</h1><p>${F.why} Fix each one, or say it is right and it won’t be listed again. Both can be undone.</p></div></div>
-    ${r.items.length ? `<div class="card"><div class="list">${r.items.map(row).join('')}</div></div>`
-      : `<div class="empty"><div class="em-ic">${icon('check')}</div><h2>Nothing here</h2><p>No game looks like this now.</p><a class="btn" href="/librarian/checkup" data-link>Back to the Checkup</a></div>`}`;
-  view.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-act]');
-    if (!b) return;
-    const el = b.closest('.tidy-finding'); const gid = Number(el.dataset.g);
-    const x = r.items.find((y) => y.game_id === gid);
-    try {
-      await findingAct(id, b.dataset.act, x, gid);
-    } catch (err) { fail(err); }
-  });
-}
-
 /** Run a finding's fix (shared by its page and a game's checkup). */
 async function findingAct(id, act, x, gid) {
   const title = esc(x.title);
-  if (act === 'right') {
+  if (act === 'repair-launch') {
+    const w = x.why;
+    fixSheet({ title:'Start at release?', lead:`${title} · ${esc(dateWords(w.released))} through December ${w.released.slice(0,4)}. Your total stays the same. Only this play changes.`,
+      choices:[{id:'repair',label:'',cta:'Move start to release',request:fixCall('/librarian/repair-launch',{body:{game_id:gid,entry_id:w.entry_id,released:w.released,end:w.end,minutes:w.minutes}})}] });
+  } else if (act === 'right') {
     const res = await api(`/librarian/checks/${id}/dismiss`, { method: 'POST', body: { game_ids: [gid] } });
     changeToast(res.change, rerender, `${x.title}: marked as right`);
     rerender();
@@ -248,7 +344,7 @@ async function findingAct(id, act, x, gid) {
 // ---------------------------------------------------------------------
 // One game's checkup
 // ---------------------------------------------------------------------
-const MARK = { released: 'Released', first_platform: 'First played (platform)', first_yours: 'Your play', first_file: 'First played (file)', first_tracked: 'First session', first_achievement: 'First achievement', tracking_start: 'Vestigo started', last_played: 'Last played' };
+const MARK = { released: 'Matched edition', first_platform: 'First played (platform)', first_yours: 'Your play', first_file: 'First played (file)', first_tracked: 'First session', first_achievement: 'First achievement', tracking_start: 'Vestigo started', last_played: 'Last played' };
 
 export async function gameCheckupPage(view, idStr, stale) {
   const id = Number(idStr);
@@ -284,7 +380,7 @@ export async function gameCheckupPage(view, idStr, stale) {
     ['First played', firstText[0], firstText[1]],
     ['Last played', k.last_played_at ? day(k.last_played_at) : 'Not known', ''],
     ['Achievements', ach?.total ? `${ach.unlocked} of ${ach.total}${fp?.first_unlock ? ` · first ${day(fp.first_unlock)}` : ''}` : 'None read', ach?.total ? 'From your platforms' : ''],
-    ['Released', k.release ? day(k.release.at) : 'Not known', k.release ? 'Game details' : (k.details ? 'Not matched' : 'Game details are off')],
+    ['Matched edition', k.release ? day(k.release.at) : 'Not known', k.release ? 'Game details' : (k.details ? 'Not matched' : 'Game details are off')],
     ['Status', esc({ unset: 'No status', backlog: 'Backlog', playing: 'Playing', paused: 'On hold', completed: 'Completed (100%)', beaten: 'Beaten', dropped: 'Dropped', wishlist: 'Want to play' }[g.status] || g.status), g.status === 'unset' ? '' : 'You set it'],
     ['Started · Beaten · 100%', `${dateCell('started')} · ${dateCell('beaten')} · ${dateCell('completed')}`, ['started', 'beaten', 'completed'].some((r) => D[r]?.on) ? 'Your dates' : 'No dates yet'],
     ...(g.franchise?.name ? [['Series', `${esc(g.franchise.name)}${g.franchise.position ? ` · ${g.franchise.position} of ${g.franchise.of}` : ''}`, 'Series guide']] : []),

@@ -1,5 +1,5 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
-import { checkMemories } from '../../services/classics.js';
+import { checkMemories, dateMemory } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -210,6 +210,10 @@ export function register(r, app, ctx) {
       const out = [];
       for (const [i, { title, p }] of read.entries()) {
         const gid = findOrCreateGame(db, { title:matches?.[i].title || title }, { autoMerge: !matches, now });
+        if (matches) {
+          dateMemory(p, matches[i].game, rows[i], now);
+          if (matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
+        }
         if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
         try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
         out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });

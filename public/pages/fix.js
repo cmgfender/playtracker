@@ -780,26 +780,26 @@ const SUGGEST_GROUPS = [
   ['playing', 'Playing', 'Played in the last 3 weeks (or, from your Backlog or On hold, on several days of them).'],
   ['backlog', 'Backlog', 'Owned and never played. Not ticked, since bundles and free games land here too: tick the ones you mean to play.'],
 ];
-export function statusSuggestSheet(data, { onDone = rerender } = {}) {
+export function statusSuggestSheet(data, { onDone = rerender, selected = false } = {}) {
   const id = 'ss';
   const items = data.items || [];
   const group = ([k, label, about]) => {
     const xs = items.filter((x) => x.status === k);
     if (!xs.length) return '';
     // the backlog starts unticked: "owned, never played" is also every bundle and free game
-    const on = k !== 'backlog' ? ' checked data-def="1"' : '';
+    const on = selected || k !== 'backlog' ? ' checked data-def="1"' : '';
     return `<fieldset class="ss-group" data-group="${k}"><legend class="row" style="gap:8px;width:100%"><label class="row grow" style="gap:8px"><input type="checkbox" data-all="${k}"${on ? ' checked' : ''}> <b>${label}</b> <span class="small muted">${xs.length}</span></label></legend>
-      <p class="tiny muted" style="margin:0 0 6px">${about}</p>
+      <p class="tiny muted" style="margin:0 0 6px">${selected && k==='backlog' ? 'These games have no recorded play.' : about}</p>
       <ul class="fx-list ss-list">${xs.map((x) => `<li class="fx-li"><label class="row grow" style="gap:10px;align-items:center"><input type="checkbox" data-game="${x.game_id}" data-status="${k}"${on}>${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${esc(x.why)}</span></span></label></li>`).join('')}</ul></fieldset>`;
   };
   // turned down (not suggested again): one you unticked, or ticked and then unticked; a backlog
   // game you never touched is only left as it is
   const pairs = (el, on) => [...el.querySelectorAll(`input[data-game]${on ? ':checked' : ':not(:checked)'}`)]
-    .filter((x) => on || x.dataset.def || x.dataset.touched).map((x) => ({ game_id: Number(x.dataset.game), status: x.dataset.status }));
+    .filter((x) => on || (!selected && (x.dataset.def || x.dataset.touched))).map((x) => ({ game_id: Number(x.dataset.game), status: x.dataset.status }));
   const picked = (el) => pairs(el, true);
   return fixSheet({
     title: items.length === 1 ? `Give ${esc(items[0].title)} a status` : `Give ${items.length} games a status`,
-    lead: 'Your platforms already say this much. Untick anything that is wrong and it is not suggested again. Nothing changes until you save, and it can be undone from Recent fixes.',
+    lead: selected ? 'Only checked games will change. Uncheck a game to keep it for later.' : 'Your platforms already say this much. Untick anything that is wrong and it is not suggested again. Nothing changes until you save, and it can be undone from Recent fixes.',
     choices: [{
       id, label: '', cta: 'Set statuses',
       input: SUGGEST_GROUPS.map(group).join(''),

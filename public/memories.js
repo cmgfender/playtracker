@@ -55,6 +55,6 @@ export function memoryRows(picks) {
     if (invalid || (minutes !== null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 10000000))) {
       throw new Error('Check your hours for ' + game.title + ' or leave them blank.');
     }
-    return { title: game.title, ...(game.igdb_id ? {igdb_id:game.igdb_id} : {}), platform: game.platform, status, year: year ? Number(year) : null, minutes };
+    return { title: game.title, ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id} : {}), platform: game.platform, status, year: year ? Number(year) : null, minutes };
   });
 }

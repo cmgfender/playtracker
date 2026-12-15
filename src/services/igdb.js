@@ -271,7 +271,7 @@ export class Igdb {
     if (year) where.push(`release_dates.y = ${year}`);
     if (!query) where.push('total_rating_count != null');
     const body = [
-      'fields name,slug,url,first_release_date,total_rating,total_rating_count,genres.name,cover.image_id,alternative_names.name,release_dates.platform,release_dates.y,release_dates.date,release_dates.release_region.region,artworks.image_id,screenshots.image_id,platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,themes.name,game_modes.name,player_perspectives.name,franchises.name,game_engines.name;',
+      'fields name,slug,url,first_release_date,total_rating,total_rating_count,genres.name,cover.image_id,alternative_names.name,release_dates.platform,release_dates.y,release_dates.date,release_dates.date_format.format,release_dates.release_region.region,artworks.image_id,screenshots.image_id,platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,themes.name,game_modes.name,player_perspectives.name,franchises.name,game_engines.name;',
       query ? `search ${quote(query)};` : 'sort total_rating_count desc;',
       `where ${where.join(' & ')}; limit ${size}; offset ${page * size};`
     ].join(' ');

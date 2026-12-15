@@ -4,7 +4,15 @@ import { changeToast, effectHtml } from './fix.js';
 import { memoryKey as fold, memoryRows, retroClues } from '../memories.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
-const key = g => fold(g.library_title || g.title);
+const key = g => g.platform + ':' + fold(g.library_title || g.title);
+const releaseLabel = g => g.release_on ? new Date(g.release_on+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : String(g.year);
+function timing(g,year) {
+  if (!year) return 'Leave the year open. Hours count toward your lifetime total only.';
+  if (Number(year)!==g.year) return 'Hours spread across '+year+(Number(year)===new Date().getFullYear()?' through today.':'.');
+  if (!g.release_on) return 'Only the release year is known. The year is saved. Hours count toward lifetime totals until you add dates.';
+  return 'Hours start no earlier than '+releaseLabel(g)+' and run through '+(g.year===new Date().getFullYear()?'today.':'December '+g.year+'.');
+}
+const otherCopy = (g,labels) => g.also_on?.length ? `<p class="mem-copy">Already on ${esc(g.also_on.join(', '))}. Add a separate ${esc(labels[g.platform])} copy here.</p>` : '';
 // Decorative media behind the actual cover. If artwork is unavailable,
 // the built-in selection still has a distinct cartridge or disc sleeve.
 const cartridge = new Set(['nes','snes','n64','gb','gbc','gba','nds','3ds','switch','switch2','vita','genesis','sms','atari2600']);
@@ -79,11 +87,11 @@ export async function rememberGames(view, stale) {
     const year = pick?.year;
     const clue = clues.get(g.platform + ':' + g.title);
     const change = pick && g.platform !== pick.game.platform;
-    const meta = [labels[g.platform],g.year,g.igdb_id ? 'IGDB' : ''].filter(Boolean).join(' · ');
+    const meta = [labels[g.platform],releaseLabel(g),g.igdb_id ? 'IGDB' : ''].filter(Boolean).join(' · ');
     return `<article class="mem-game" data-i="${i}" aria-label="${esc(g.title)}">
       <div class="mem-card"><div aria-hidden="true">${cover({title:g.title,cover_url:g.cover_url},sleeve(g.platform))}</div>
         <div><div class="mem-meta">${esc(meta)}</div>
-          <h3>${esc(g.title)}</h3>
+          <h3>${esc(g.title)}</h3>${otherCopy(g,labels)}
           ${g.cue ? `<p>${esc(g.cue)}</p>` : ''}
           ${g.hours ? `<small>Main story · about ${esc(g.hours)} hours</small>` : ''}
           ${clue ? `<strong>${esc(clue)}</strong>` : ''}
@@ -98,8 +106,8 @@ export async function rememberGames(view, stale) {
         <div class="mem-when"><label>Year played<select class="input" data-when>
           ${option('','Year unknown',!year)}${option(g.year,String(g.year),year === String(g.year))}
           ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
-          <button type="button" class="link linkbtn" data-launch aria-pressed="${year === String(g.year)}">Around launch · ${g.year}</button></div>
-        <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label></div>` : ''}
+          <button type="button" class="link linkbtn" data-launch aria-pressed="${year === String(g.year)}">Release year · ${g.year}</button></div>
+        <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label><p class="mem-window" role="status">${esc(timing(g,year))}</p></div>` : ''}
     </article>`;
   }
   function draw() {
@@ -214,6 +222,7 @@ export async function rememberGames(view, stale) {
     const pick = picks.get(key(visible[row.dataset.i]));
     if (e.target.matches('[data-when]')) {
       pick.year = e.target.value;
+      row.querySelector('.mem-window').textContent = timing(pick.game,pick.year);
       row.querySelector('[data-launch]').setAttribute('aria-pressed',String(pick.year === String(pick.game.year)));
     }
     if (e.target.matches('[data-hours]')) {
@@ -241,6 +250,7 @@ export async function rememberGames(view, stale) {
     if (b.hasAttribute('data-launch')) {
       previous.year = previous.year === String(game.year) ? '' : String(game.year);
       row.querySelector('[data-when]').value = previous.year;
+      row.querySelector('.mem-window').textContent = timing(game,previous.year);
       b.setAttribute('aria-pressed',String(!!previous.year));
       return;
     }
@@ -304,7 +314,7 @@ export async function rememberGames(view, stale) {
         const chosen = Array.from(picks.values(), p => p.game);
         review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map((r,i) =>
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
-            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? exactPlaytime(r.minutes) : 'No hours added'}</p></div></div>`
+            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? exactPlaytime(r.minutes) : 'No hours added'}</p>${otherCopy(chosen[i],labels)}${r.minutes ? '<p class="mem-window">'+esc(timing(chosen[i],r.year))+'</p>':''}</div></div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your lifetime hours stay the same'}</b>
           <p>Only your own hours count. You can undo this addition in Recent fixes.</p>
           <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;

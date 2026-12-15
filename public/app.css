@@ -2959,3 +2959,66 @@ html.read-only .start-memories { display:none }
 .fx-games-list { display: grid; gap: 6px; margin-top: 4px; }
 .fx-games-list .cover { width: 22px; border-radius: 4px; }
 @media (max-width: 600px) { .fx-find { flex-basis: 100%; } }
+
+/* Checkup · a bounded list with an action scoped to the visible page. */
+.check-desk { max-width:900px; margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.check-controls,.check-filters label { display:grid; gap:12px; min-width:0 }
+.check-controls { grid-template-columns:minmax(0,1fr); background:var(--panel) }
+.check-search { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px }
+.check-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:12px }
+.check-filters label { font-weight:500; gap:5px; font-size:.82rem; color:var(--muted) }
+.check-controls .input { width:100%; min-width:0; min-height:44px; color:var(--text); font-size:1rem }
+.check-summary,.check-pages,.check-chips,.check-buttons,.check-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0 }
+.check-chips .btn[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 15%,var(--panel)); border-color:var(--accent-ink); color:var(--accent-ink) }
+.check-chips .btn span { font-size:.8em; font-variant-numeric:tabular-nums }
+.check-summary,.check-pages { justify-content:space-between; scroll-margin-top:90px; font-variant-numeric:tabular-nums; color:var(--muted); font-size:.88rem }
+.check-pages:empty { display:none }
+.check-row.item { gap:12px; padding:15px 0; border:0; scroll-margin-block:110px 200px; align-items:center }
+.check-rows .card { padding-block:0 }
+.check-rows [data-group]+[data-group] { border-top:1px solid var(--line) }
+.check-desk .check-select { flex:none; width:44px; min-height:44px; display:grid; place-items:center; margin-inline:-9px; cursor:pointer }
+.check-row input { width:22px; height:22px; accent-color:var(--accent); margin:0 }
+.check-row .grow { min-width:0; overflow-wrap:anywhere; display:grid; gap:5px; flex:1 }
+.check-row .ttl { font-size:1.03rem; letter-spacing:-.012em; width:fit-content; max-width:100%; line-height:1.35 }
+.check-meta { color:var(--muted); font-size:.82rem; line-height:1.4 }
+.check-date { color:var(--accent-ink); font-variant-numeric:tabular-nums; font-size:.96rem }
+.check-buttons { margin-top:6px }
+.check-desk .btn { min-height:44px; white-space:normal; max-width:100%; overflow-wrap:anywhere }
+.check-desk .tidy-apply { position:sticky; bottom:calc(12px + var(--safe-b)); z-index:4; background:var(--panel); box-shadow:0 6px 28px #0002; padding:12px 16px }
+.check-desk .tidy-apply[hidden],.check-desk [hidden] { display:none }
+.check-desk .tidy-apply .check-summary { color:var(--text) }
+.mem-window,.mem-game p.mem-copy,.mem-line p.mem-copy { padding:9px 12px; background:color-mix(in srgb,var(--accent) 10%,var(--panel)); border-radius:10px; grid-column:1/-1; font-size:.86rem; line-height:1.4; overflow-wrap:anywhere }
+.mem-game p.mem-window,.mem-line p.mem-window { color:var(--text); margin:0 }
+.mem-game p.mem-copy,.mem-line p.mem-copy { color:var(--accent-ink); font-weight:500 }
+@media(max-width:760px) {
+ .check-desk .tidy-apply { bottom:calc(75px + var(--safe-b)) }
+ .check-desk .tidy-apply .check-summary { justify-content:center; text-align:center; gap:7px }
+ .check-desk #tidy-go { width:100% }
+ .check-desk .check-filters { gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+ .check-filters label:last-child:nth-child(odd) { grid-column:1/-1 }
+ .check-desk .check-row.item { gap:8px; align-items:flex-start }
+ .check-desk .check-row .cover { width:40px; height:56px; flex-shrink:0 }
+ .check-buttons .btn { flex:1 1 auto; padding-inline:10px }
+ .check-desk .check-chips { gap:6px }
+}
+@media(max-height:580px) { .check-desk .tidy-apply { position:static } }
+@media(max-width:359px) {
+ .check-desk .check-row .cover { display:none }
+ .check-desk .check-filters { grid-template-columns:minmax(0,1fr) }
+}
+.check-desk .check-controls { padding:10px; gap:8px }
+.check-desk #check-options { display:grid; gap:10px; padding:4px }
+.check-desk #check-options[hidden] { display:none }
+.check-desk .check-active { display:flex; gap:8px; justify-content:space-between; align-items:center; padding-inline:6px; color:var(--accent-ink); font-size:.88rem }
+.check-desk .check-active span { min-width:0; overflow-wrap:anywhere }
+.check-desk .check-active button { flex-shrink:0 }
+.check-desk [data-filters][aria-expanded=true] { background:var(--accent); color:white }
+.check-desk .check-row { scroll-margin:90px 0 190px }
+.check-desk .check-rows .check-date { color:var(--accent-ink) }
+@media(max-width:760px) {
+ .check-desk { gap:6px }
+ .check-desk .tidy-apply { padding:9px 12px }
+ .check-desk .tidy-apply .check-summary { justify-content:space-between }
+ .check-desk #tidy-go { width:auto; flex:1 1 auto }
+ .check-desk #tidy-say { font-size:.82rem; flex:1 1 90px }
+}

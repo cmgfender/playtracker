@@ -6,6 +6,8 @@ import { releaseOf, splitSystem } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
 import { moreGames } from './classic-systems.js';
 import { LAUNCH, END } from './playoptions.js';
+import { dayOf } from './statusdates.js';
+import { calendarDay, launchDay, localDay, copyPlatform } from './release-evidence.js';
 import { PLAYED_ON } from './playedon.js';
 import { saneTimes } from './igdb.js';
 import { HttpError } from '../util.js';
@@ -41,7 +43,7 @@ const shelves = {
   ],
   gamecube: [
     [2001, 'Luigi’s Mansion', 'Catching ghosts with a vacuum', '5–8'],
-    [2001, 'Super Smash Bros. Melee', 'Unlocking fighters and collecting trophies'],
+    [2001, 'Super Smash Bros. Melee', 'Unlocking fighters and collecting trophies', null, ['Super Smash Brothers Melee', 'SSBM']],
     [2001, 'Pikmin', 'Olimar and the missing ship parts', '7–10'],
     [2001, 'Star Wars Rogue Squadron II: Rogue Leader', 'The Death Star trench run', null, ['Rogue Leader', 'Star Wars: Rogue Leader']],
     [2001, 'Super Monkey Ball', 'Tilting platforms above the clouds'],
@@ -88,32 +90,46 @@ function distinguish(game, year = game.year) {
   return release ? {...game,release,library_title:yearless(game.title) + ' (' + release + ')'} : game;
 }
 const classics = Object.entries({ ...shelves, ...moreGames }).flatMap(([platform, rows]) => rows.map(([year, title, cue, hours, aliases]) =>
-  distinguish({ platform, year, title, cue, hours: hours || null, aliases: aliases || [] })));
+  distinguish({ platform, year, title, release_on: launchDay(platform,title), cue, hours: hours || null, aliases: aliases || [] })));
 
+// Classify copies, not titles. Unknown hardware is deliberately conservative.
+// Running this again at save time protects against a sync while the shelf is open.
 function knownGames(db) {
-  const known = new Map(), matched = new Set();
-  const rows = db.prepare(`SELECT g.title, e.title AS copy, m.name, m.igdb_id, m.release_date,
-      COALESCE(json_extract(e.meta, '$.device'), json_extract(e.meta, '$.played_on'),e.platform) AS hardware
-    FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`);
-  for (const row of rows.iterate()) {
-    if (row.igdb_id) matched.add(row.igdb_id);
-    const year = row.release_date ? new Date(row.release_date).getUTCFullYear() : null;
-    for (const title of new Set([row.title,row.copy,row.name])) {
+  const known = new Map();
+  const add = (k, value) => {
+    if (!known.has(k)) known.set(k,[]);
+    known.get(k).push(value);
+  };
+  for (const r of db.prepare(`SELECT g.id,g.title,e.title AS copy,e.meta,e.platform,m.name,m.igdb_id,m.release_date
+    FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`).iterate()) {
+    const platform = copyPlatform({...r,title:r.copy || r.title});
+    const year = r.release_date ? new Date(r.release_date).getUTCFullYear() : null;
+    if (r.igdb_id) add('#'+r.igdb_id,{id:r.id,platform});
+    for (const title of new Set([r.title,r.copy,r.name])) {
       if (!title) continue;
       const { name, system } = splitSystem(title);
-      const id = key(yearless(name));
-      const release = releaseOf(name,year,system || row.hardware);
-      if (!known.has(id)) known.set(id,new Set());
-      known.get(id).add(release);
+      const hardware = system || PLAYED_ON[platform] || platform;
+      const release = releaseOf(name, null, hardware) || releaseOf(name,year,hardware);
+      add(key(yearless(name)),{id:r.id,platform,release});
     }
   }
-  return g => !matched.has(g.igdb_id) && ![g.title,...g.aliases].some(t => {
-    const releases = known.get(key(yearless(t)));
-    return releases && (!g.release || releases.has(null) || releases.has(g.release));
-  });
+  return g => {
+    const related = new Set();
+    const names = [g.title,...g.aliases].map(t=>key(yearless(t))).filter(Boolean);
+    if (g.igdb_id) names.push('#'+g.igdb_id);
+    for (const name of names) for (const prev of known.get(name) || []) {
+      if (g.release && prev.release && prev.release !== g.release) continue;
+      const p = prev.platform;
+      if (p === g.platform || !Object.hasOwn(PLAYED_ON,p) || p === 'other' ||
+          (p === 'xbox' && ['xbox_og','x360','xone','xsx'].includes(g.platform)) ||
+          (['pc','steam'].includes(p) && g.platform === 'pc')) return null;
+      related.add(PLAYED_ON[p]);
+    }
+    return related.size ? {...g, also_on:[...related].sort()} : g;
+  };
 }
 export function missingClassics(db) {
-  return classics.filter(knownGames(db));
+  return classics.map(knownGames(db)).filter(Boolean);
 }
 
 // Track only results actually offered by this engine. A preview and save can
@@ -135,7 +151,7 @@ function edition(g, platform) {
     && Number.isInteger(d.y) && d.y >= 1950 && d.y <= new Date().getFullYear() && (!d.date || d.date * 1000 <= Date.now()));
   const region = d => String(d.release_region?.region || '').toLowerCase().replace(/[^a-z]/g,'');
   const rank = d => region(d) === 'northamerica' ? 0 : region(d) === 'worldwide' ? 1 : 2;
-  const release = dates.sort((a,b) => rank(a) - rank(b) || a.y - b.y)[0];
+  const release = dates.sort((a,b) => rank(a) - rank(b) || a.y - b.y || (a.date || Infinity) - (b.date || Infinity))[0];
   if (!release) return null;
   const minutes = v => Math.round(v / 60);
   const time = saneTimes({ main:minutes(g.ttb?.hastily), extra:minutes(g.ttb?.normally), complete:minutes(g.ttb?.completely) }).main;
@@ -143,7 +159,13 @@ function edition(g, platform) {
   const title = g.name.trim();
   const local = classics.find(c => c.platform === platform && key(c.title) === key(title));
   const aliases = (Array.isArray(g.alternative_names) ? g.alternative_names : []).map(n => n?.name).filter(n => typeof n === 'string' && n.length <= 200);
-  return distinguish({ platform, title, year: release.y, region: release.release_region?.region || 'First known release',
+  // IGDB can supply a placeholder timestamp for a year, month or quarter.
+  const format = release.date_format?.format;
+  const exact = format ? /^YYYY[. -]?MM[. -]?DD$/i.test(format) : release.category == null || release.category === 0;
+  const day = exact && Number.isSafeInteger(release.date) && release.date > 0 && new Date(release.date * 1000).getUTCFullYear() === release.y
+    ? calendarDay(release.date * 1000) : null;
+  const release_on = day || (local?.year === release.y ? local.release_on : null);
+  return distinguish({ platform, title, release_on, year: release.y, region: release.release_region?.region || 'First known release',
     cue: local?.cue || (Array.isArray(g.genres) ? g.genres : []).map(x => x?.name).filter(Boolean).slice(0,2).join(' · '),
     cover_url: typeof image === 'string' && /^[a-zA-Z0-9_-]+$/.test(image) ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${image}.jpg` : null,
     igdb_id: g.id, hours: time ? String(Math.max(.5, Math.round(time / 30) / 2)) : local?.hours || null,
@@ -176,10 +198,11 @@ export async function discoverClassics(db, igdb, params) {
   const missing = knownGames(db);
   const items = [], seen = new Set();
   for (const record of records) {
-    const game = edition(record, platform);
-    if (!game || (year && game.year !== year) || !missing(game) || seen.has(key(game.library_title || game.title))) continue;
+    const candidate = edition(record, platform);
+    const game = candidate && missing(candidate);
+    if (!game || (year && game.year !== year) || seen.has(key(game.library_title || game.title))) continue;
     seen.add(key(game.library_title || game.title));
-    keep(choices, platform + ':' + record.id, { game, record:game.cover_url ? record : {...record,cover:null} }, 3000);
+    keep(choices, platform + ':' + record.id, { game:candidate, record:game.cover_url ? record : {...record,cover:null} }, 3000);
     items.push(game);
   }
   return { items, more:records.length === size && page < 99 };
@@ -188,24 +211,58 @@ export async function discoverClassics(db, igdb, params) {
 export function checkMemories(db, rows, igdb) {
   const missing = knownGames(db);
   const selected = new Set(), matched = new Set();
-  return rows.map(row => {
+  const verified = rows.map(row => {
     const choice = row.igdb_id != null && igdb?.configured() && cacheFor(igdb).choices.get(row.platform + ':' + row.igdb_id);
-    const game = row.igdb_id == null ? classics.find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
+    const found = row.igdb_id == null ? classics.find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
+    const game = found && missing(found);
+    const identities = game ? [game.title,...game.aliases].map(key).filter(Boolean).map(k=>row.platform+':'+k+':'+(game.release || '')) : [];
     if (!game || game.title !== row.title || game.platform !== row.platform || (choice && game.igdb_id !== row.igdb_id) ||
-        !missing(game) || selected.has(key(game.library_title || game.title)) || (choice && matched.has(game.igdb_id))) {
+        identities.some(name=>selected.has(name)) || (choice && matched.has(row.platform + ':' + game.igdb_id))) {
       throw new HttpError(409, 'A game was added twice, is already in your library or needs a fresh lookup. Check your selections before saving.');
     }
-    selected.add(key(game.library_title || game.title));
-    if (choice) matched.add(game.igdb_id);
-    // Dates count as much as a year: a play can't start before the release on this system.
-    const early = ['first_played_at','last_played_at'].some(k => {
-      if (row[k] == null) return false;
-      const at = new Date(row[k]);
-      return Number.isNaN(at.getTime()) || at.getUTCFullYear() < game.year;
-    });
-    if (early || (row.year != null && (!Number.isInteger(row.year) || row.year < game.year))) {
-      throw new HttpError(400, 'Choose the release year on this system or later, or leave the year open.');
+    identities.forEach(name=>selected.add(name));
+    if (choice) matched.add(row.platform + ':' + game.igdb_id);
+    const expected = game.also_on || [];
+    if (row.also_on != null && JSON.stringify(expected) !== JSON.stringify(row.also_on))
+      throw new HttpError(409, 'Your copies of ' + game.title + ' changed. Refresh before adding another system.');
+    if (row.release_on !== undefined && row.release_on !== game.release_on)
+      throw new HttpError(409, 'The release date changed. Refresh and review ' + game.title + ' again.');
+    const dates = [row.first_played_at,row.last_played_at].filter(v=>v != null && v !== '');
+    if (dates.length && row.year != null) throw new HttpError(400, 'Choose either a year or specific dates for ' + game.title + '.');
+    const floor = game.release_on || game.year + '-01-01';
+    const invalid = d => {
+      const t = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? localDay(d) : new Date(d).getTime();
+      return !Number.isFinite(t) || dayOf(t) < floor || dayOf(t) > dayOf(Date.now());
+    };
+    if (dates.some(invalid) ||
+        (row.year != null && (!Number.isInteger(row.year) || row.year < game.year))) {
+      throw new HttpError(400, game.title + ' on ' + PLAYED_ON[game.platform] + ' was released ' + (game.release_on || game.year) + '. Choose that date or later.');
     }
-    return {title:game.library_title || game.title,record:choice?.record};
+    return {game,record:choice?.record};
   });
+  const repeated = new Set(), seen = new Set();
+  for (const {game} of verified) {
+    const name = key(game.library_title || game.title);
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return verified.map(({game,record})=>{
+    const title = game.library_title || game.title;
+    const separate = !!game.also_on || repeated.has(key(title));
+    return {title:separate ? title + ' (' + PLAYED_ON[game.platform] + ')' : title,game,separate,record};
+  });
+}
+
+// Keep the precision of the memory distinct from the interval usable by the chart.
+export function dateMemory(p, game, row, now) {
+  p.memory = { platform:game.platform, year:row.year || null, release_on:game.release_on, release_year:game.year };
+  if (!p.start && !p.end) p.undated = true;
+  if (row.year !== game.year) return;
+  if (!game.release_on) {
+    p.start = p.end = null;
+    p.undated = true;
+    return;
+  }
+  p.start = localDay(game.release_on);
+  if (p.start > now) throw new HttpError(400,'This release is still in the future.');
 }

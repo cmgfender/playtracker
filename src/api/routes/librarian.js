@@ -1,4 +1,5 @@
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
+import { copyRelease } from '../../services/release-evidence.js';
 import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
@@ -43,7 +44,7 @@ function hours(db, include, game = null) {
 
 function review(db, include) {
   const issues = [];
-  const games = db.prepare(`SELECT g.id,g.title,g.cover_url,g.merge_locked,g.created_at,m.igdb_id,m.release_date
+  const games = db.prepare(`SELECT g.id,g.title,g.cover_url,g.merge_locked,g.created_at,m.igdb_id,m.release_date,m.name AS igdb_name
     FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.hidden=0 ORDER BY g.id`).all();
   const byId = new Map(games.map(g => [g.id, g]));
   const ignored = new Map(db.prepare("SELECT key,created_at FROM dismissed_duplicates WHERE key LIKE 'lib:%'").all().map(r => [r.key, r.created_at]));
@@ -102,13 +103,13 @@ function review(db, include) {
     WHERE p.excluded=0 GROUP BY p.day HAVING SUM(p.minutes)>1440 ORDER BY p.day DESC`).all()) {
     add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + row.day + '.', { date: row.day });
   }
-  for (const e of db.prepare(`SELECT id,game_id,baseline_min,hist,first_played_at,platform FROM entries
+  for (const e of db.prepare(`SELECT id,game_id,baseline_min,hist,first_played_at,platform,meta,title FROM entries
     WHERE excluded=0 AND (baseline_min>0 OR first_played_at IS NOT NULL)`).all()) {
     const h = JSON.parse(e.hist || '{}');
     const g = byId.get(e.game_id);
     if (!g) continue;
     const first = h.manual?.start || e.first_played_at || h.first_played_at;
-    const release = h.release_at || g.release_date;
+    const release = copyRelease(e,g,h);
     const reason = h.manual && !h.manual.ack && e.baseline_min ? historyContext(db, e.id)?.conflicts?.[0]?.text : null;
     const info = { entry: e.id, platform: e.platform };
     if (h.same_play && !h.same_play.answered) add(g.id, 'Hours', 'overlap:' + e.id, 'Your import and account report different hours.', info);

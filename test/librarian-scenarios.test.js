@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startApp, invariantViolations } from './suite/helpers/ui-e2e-harness.js';
+
+const post = body => ({ method:'POST', body });
+const bulk = '/playthroughs/bulk';
+const save = (...rows) => post({ remember:true, rows });
+const smash = { title:'Super Smash Bros. Melee', platform:'gamecube', year:2001, status:'beaten', minutes:600 };
+const bond = { title:'GoldenEye 007', platform:'n64', year:1997, minutes:120 };
+const checks = '/librarian/checks/before-release';
+const iso = n => new Date(n).toLocaleDateString('sv-SE');
+async function setup(t,runtime) {
+  const s = await startApp({runtime});
+  t.after(() => s.close());
+  return s;
+}
+for (const runtime of ['server','ios']) {
+  test(runtime+' • Melee at launch is a December memory, never January play', async t => {
+    const s = await setup(t,runtime);
+    const bad = save({...smash,year:null,first_played_at:'2001-12-02'});
+    const preview = await s.ok(bulk+'?dry_run=true', save(smash));
+    assert.equal(preview.dry_run,true);
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
+    const result = await s.ok(bulk,save(smash));
+    const e = s.db.prepare('SELECT * FROM entries').get();
+    assert.equal(iso(e.first_played_at),'2001-12-03');
+    assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2001');
+    assert.equal((await s.ok('/librarian/checks/start-dates')).items[0].value,'2001');
+    const days = s.db.prepare('SELECT min(day) first, sum(minutes) minutes FROM play_days').get();
+    assert.ok(days.first >= '2001-12-03',JSON.stringify(days));
+    assert.equal(days.minutes,600);
+    assert.deepEqual(invariantViolations(s.db),[]);
+    await s.ok('/changes/'+result.change.id+'/undo',post({}));
+    for (const url of [bulk+'?dry_run=true',bulk]) assert.equal((await s.api(url,bad)).status,400);
+  });
+  test(runtime+' • an Xbox import does not hide GoldenEye on N64, or inherit its history', async t => {
+    const s = await setup(t,runtime);
+    const xbox = await s.ok('/games',post({title:bond.title,played_on:'Xbox',merge:false}));
+    const shelf = async () => (await s.ok('/librarian/classics')).items.find(g=>g.title===bond.title && g.platform==='n64');
+    assert.deepEqual((await shelf())?.also_on,['Xbox']);
+    const res = await s.ok(bulk,save(bond));
+    assert.notEqual(res.game_ids[0],xbox.id);
+    assert.equal(await shelf(),undefined);
+    assert.equal((await s.api(bulk,save(bond))).status,409);
+    assert.equal((await s.ok('/duplicates')).counts.suggestions,0);
+    assert.equal((await s.ok('/games/'+xbox.id)).minutes,0);
+    await s.ok('/changes/'+res.change.id+'/undo',post({}));
+    assert.deepEqual((await shelf()).also_on,['Xbox']);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • saved original objects never become false remaster warnings or start dates', async t => {
+    const s = await setup(t,runtime);
+    const res = await s.ok(bulk,post({rows:[{title:'The Last of Us Remastered',platform:'ps3',first_played_at:'2013-08-01',minutes:90}]}));
+    s.db.prepare('UPDATE entries SET meta=json_set(meta,\'$.release\',json(?))').run(JSON.stringify({title:'The Last of Us',year:2013}));
+    s.db.prepare("INSERT INTO game_meta(game_id,igdb_id,matched_by,name,release_date,fetched_at) VALUES (?, 33,'manual',?,?,1)").run(res.game_ids[0],'The Last of Us Remastered',Date.UTC(2014,6,29));
+    assert.equal((await s.ok(checks)).total,0);
+    assert.equal((await s.ok('/librarian/checks/start-dates')).total,0);
+    assert.equal((await s.ok('/librarian')).issues.filter(i=>i.key?.startsWith('date:')).length,0);
+  });
+}
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • repair an old full-year estimate with preview, stale protection and Undo', async t=>{
+    const s=await setup(t,runtime);
+    // Seed the shape written by the previous release, before date guards.
+    const res=await s.ok(bulk,post({rows:[{...smash,title:'Legacy full year'}]}));
+    s.db.prepare('UPDATE games SET title=?').run(smash.title);
+    s.db.prepare('UPDATE entries SET title=?').run(smash.title);
+    const endpoint='/librarian/repair-launch';
+    const item=(await s.ok(checks)).items[0];
+    assert.equal(item.game_id,res.game_ids[0]);
+    assert.equal(item.why.released,'2001-12-03');
+    const input={game_id:item.game_id,...item.why};
+    const first=()=>s.db.prepare('SELECT min(day) onset,sum(minutes) minutes FROM play_days').get();
+    const old=first();
+    assert.ok(old.onset<'2001-12-03');
+    assert.equal((await s.api(endpoint,post({...input,minutes:555}))).status,409);
+    await s.ok(endpoint+'?dry_run=true',post(input));
+    assert.deepEqual(first(),old);
+    const fixed=await s.ok(endpoint,post(input));
+    assert.ok(first().onset>='2001-12-03');
+    assert.equal(first().minutes,600);
+    assert.equal((await s.ok(checks)).total,0);
+    assert.equal((await s.api(endpoint,post(input))).status,409);
+    await s.ok('/changes/'+fixed.change.id+'/undo',post({}));
+    assert.deepEqual(first(),old);
+    assert.equal((await s.ok(checks)).total,1);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • the IGDB date is scoped to hardware and region, even in a mixed batch', async t=>{
+    const s=await setup(t,runtime);
+    const row = {title:'Port Demo',platform:'ps2',igdb_id:123,year:2004,minutes:360};
+    const igdb=s.app.igdb;
+    igdb.configured=()=>true;
+    igdb.browseReleases=async()=>[{id:123,name:row.title,first_release_date:Date.UTC(2000,0,1)/1000,
+      release_dates:[[7,2000,1,'North America'],[8,2004,4,'Japan'],[8,2004,11,'North America'],[8,2004,10,'North America']]
+        .map(([platform,y,m,region])=>({platform,y,date:Date.UTC(y,m-1,15)/1000,release_region:{region}}))}];
+    const r=await s.ok('/librarian/discover?platform=ps2');
+    assert.equal(r.items[0].release_on,'2004-10-15');
+    for (const bad of [{year:2003},{year:null,last_played_at:'2004-10-14'},{first_played_at:'2004-01-01'}]) {
+      assert.equal((await s.api(bulk,save(smash,{...row,...bad}))).status,400);
+      assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
+    }
+    await s.ok(bulk,save(row));
+    assert.equal(iso(s.db.prepare('SELECT first_played_at t FROM entries').get().t),'2004-10-15');
+    assert.ok(s.db.prepare('SELECT min(day) onset FROM play_days').get().onset>='2004-10-15');
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • incomplete release precision keeps hours off invented days and preserves the year', async t=>{
+    const s=await setup(t,runtime);
+    const row={title:'Wave Race 64',platform:'n64',year:1996,status:'beaten',minutes:144};
+    await s.ok(bulk,save(row));
+    assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,144);
+    assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+    assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'1996');
+    assert.equal((await s.ok('/librarian/checks/finished-no-play')).total,0);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • Checkup can filter platform evidence and operate on just the reviewed subset', async t=>{
+    const s=await setup(t,runtime);
+    await s.ok(bulk,post({rows:Array.from({length:201},(_,i)=>({title:'Archive '+i,year:2008+i%4,platform:i%2?'ps3':'x360',minutes:12}))}));
+    const url='/librarian/checks/start-dates';
+    const grid=await s.ok(url);
+    assert.equal(grid.total,201);
+    const items=grid.items.filter(x=>x.systems.includes('PlayStation 3') && x.value==='2009').slice(0,12);
+    assert.equal(items.length,12);
+    const action=await s.ok(url+'/apply',post({items}));
+    assert.equal((await s.ok(url)).total,189);
+    assert.equal(s.db.prepare("SELECT COUNT(*) n FROM games g JOIN entries e ON e.game_id=g.id WHERE g.started_on IS NOT NULL AND e.platform='x360'").get().n,0);
+    await s.ok('/changes/'+action.change.id+'/undo',post({}));
+    assert.equal((await s.ok(url)).total,201);
+    for (const id of ['statuses','still']) assert.ok(Array.isArray((await s.ok('/librarian/checks/'+id)).items));
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+}
