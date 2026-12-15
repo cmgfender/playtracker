@@ -81,7 +81,22 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
     // when in the day play happens, over the last year (tracked play with times)
     const pc = punchcard(db, { range: '365d', weekStartsOn, now });
     // grid: [weekday 0 = Sunday][hour] minutes, for a week-by-hour glow
-    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday, grid: pc.minutes } : null;
+    // and per platform, by hour of the day (same window and rules), so a scene can place each
+    // platform where in the day it is really played: [{ platform, hours[24] }], most played first
+    let platforms = [];
+    if (pc.hours.some((m) => m > 0)) {
+      const fh = filter('h', { fromDay: dayKey(pc.range.from), toDay: dayKey(pc.range.to), estimates: 'exclude' });
+      const by = new Map();
+      for (const r of db.prepare(`SELECT h.platform pl, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.platform, h.hour`).iterate(...fh.args)) {
+        if (!(r.hour >= 0 && r.hour < 24) || !(r.m > 0)) continue;
+        if (!by.has(r.pl)) by.set(r.pl, Array.from({ length: 24 }, () => 0));
+        by.get(r.pl)[r.hour] += r.m;
+      }
+      const sum = (a) => a.reduce((x, y) => x + y, 0);
+      platforms = [...by.entries()].map(([platform, hours]) => ({ platform, hours: hours.map((m) => Math.round(m * 10) / 10) }))
+        .filter((p) => sum(p.hours) > 0).sort((a, b) => sum(b.hours) - sum(a.hours) || a.platform.localeCompare(b.platform));
+    }
+    const clock = pc.hours.some((m) => m > 0) ? { hours: pc.hours, weekday: pc.weekday, grid: pc.minutes, platforms } : null;
     // the newest unlocks, every platform, with their icons
     const unlocks = db.prepare(`SELECT a.name, a.icon_url, a.rarity, a.unlocked_at, a.grade, a.points, e.platform, e.game_id, g.title FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id

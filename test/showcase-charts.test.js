@@ -59,6 +59,12 @@ test('demo: platforms by year, the week grid, rarity and today\'s hours agree wi
   assert.ok(g.every((row) => row.length === 24));
   for (let h = 0; h < 24; h++) assert.ok(Math.abs(sum(g.map((row) => row[h])) - s.clock.hours[h]) <= 4, `hour ${h}`); // 7 values each rounded
   for (let w = 0; w < 7; w++) assert.ok(Math.abs(sum(g[w]) - s.clock.weekday[w]) <= 12, `weekday ${w}`); // 24 values each rounded
+  // each platform by hour: together they make the clock's hours, most played first
+  const pl = s.clock.platforms;
+  assert.ok(pl.length >= 1 && pl.every((p) => p.hours.length === 24 && p.hours.every((m) => m >= 0)));
+  for (let h = 0; h < 24; h++) assert.ok(Math.abs(sum(pl.map((p) => p.hours[h])) - s.clock.hours[h]) <= 2, `platform hours at ${h}`);
+  const tot = pl.map((p) => sum(p.hours));
+  assert.deepEqual(tot, [...tot].sort((a, b) => b - a), 'most played first');
   assert.equal(s.rarity.steps.length, RARITY_STEPS.length);
   assert.equal(sum(s.rarity.steps.map((x) => x.count)), s.rarity.total);
   assert.equal(s.today.hours.length, 24);
