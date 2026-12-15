@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { splitSystem } from '../src/services/franchises/parts.js';
-import { PLAYED_ON } from '../src/services/playedon.js';
+import { dateTypedPlay, systems } from '../src/services/classics.js';
+import { playedOn, PLAYED_ON } from '../src/services/playedon.js';
 import { startApp, invariantViolations } from './suite/helpers/ui-e2e-harness.js';
 
 const post = body => ({ method:'POST', body });
@@ -353,4 +354,22 @@ for (const runtime of ['server','ios']) test(runtime+' • editing progress, a s
   assert.equal(changed.dates.completed.clue.on,'2001-12-29','an explicit correction supersedes the old estimate');
   assert.equal(s.db.prepare('SELECT sum(minutes) n FROM play_days').get().n,600);
   assert.deepEqual(invariantViolations(s.db),[]);
+});
+
+test('Every displayed console and every title spelling enforce the same first year',async t=>{
+  const s=await setup(t,'server');
+  const labels=new Map(systems.map(x=>[x.key,x.label]));
+  for (const [k,v] of [...Object.entries(PLAYED_ON),...labels]) {
+    assert.equal(playedOn(v).platform,k,v);
+    assert.equal(playedOn(v.toUpperCase()).platform,k,v);
+  }
+  for (const game of (await s.ok('/librarian/classics')).items) {
+    const year=game.year-1;
+    for(const title of [game.title,...game.aliases]) {
+      for(const name of [game.platform,labels.get(game.platform)]) {
+        const p={...playedOn(name),year_only:true,start:new Date(year,0,1,12).getTime()};
+        assert.throws(()=>dateTypedPlay(p,title,{year},Date.now()),e=>e.status===400,title+' on '+name);
+      }
+    }
+  }
 });

@@ -11,7 +11,12 @@ export const PLAYED_ON = {
   xbox_og: 'Xbox (original)', x360: 'Xbox 360', xone: 'Xbox One', xsx: 'Xbox Series X|S', xbox: 'Xbox',
   other: 'Somewhere else',
 };
+// Everything the picker prints must work again when typed, pasted or
+// passed back by the client. Keep separate labels for network and system.
+const compact = name => name.toLowerCase().replace(/[^a-z0-9]+/g,'');
+const LABELS = new Map(Object.entries(PLAYED_ON).map(([k,v])=>[compact(v),k]));
 const ALIAS = {
+  playstationps1: 'ps1',
   windows: 'pc', computer: 'pc', iphone: 'mobile', ipad: 'mobile', ios: 'mobile', android: 'mobile', phone: 'mobile',
   atari: 'atari2600', famicom: 'nes', nintendo: 'nes', supernintendo: 'snes', superfamicom: 'snes', nintendo64: 'n64', ngc: 'gamecube', gc: 'gamecube',
   gameboy: 'gb', gameboycolor: 'gbc', gameboyadvance: 'gba', ds: 'nds', nintendods: 'nds', nintendo3ds: '3ds', nintendoswitch: 'switch', ns: 'switch',
@@ -39,8 +44,8 @@ export function playedOnList() {
 export function playedOn(text) {
   const raw = String(text ?? '').trim();
   if (!raw) return { platform: 'other', label: PLAYED_ON.other };
-  const k = raw.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const key = PLAYED_ON[raw.toLowerCase()] ? raw.toLowerCase() : PLAYED_ON[k] ? k : ALIAS[k] || null;
+  const k = compact(raw);
+  const key = Object.hasOwn(PLAYED_ON,raw.toLowerCase()) ? raw.toLowerCase() : Object.hasOwn(PLAYED_ON,k) ? k : LABELS.get(k) || (Object.hasOwn(ALIAS,k) ? ALIAS[k] : null);
   if (key) return { platform: key, label: PLAYED_ON[key] };
   // a name Vestigo does not know: kept as you wrote it (never "manual": that is the copy sessions you log go to)
   const slug = k.slice(0, 24) || 'other';
