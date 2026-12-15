@@ -74,17 +74,31 @@ export function numberOf(v) {
   return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
 }
 
+// Report a bounded sample even when every row of a large file uses an unknown format.
+export function noteInvalidPlaytime(report, title) {
+  report.invalid_playtimes = (report.invalid_playtimes || 0) + 1;
+  const examples = report.invalid_playtime_titles ||= [];
+  if (examples.length < 5) examples.push(title.slice(0, 80));
+}
+
 function minutesOf(row) {
-  const pick = (...keys) => keys.map((k) => row[k]).find((v) => v !== undefined && v !== null && v !== '');
+  const pick = (...keys) => keys.map(k => row[k]).find(v => v != null && (typeof v !== 'string' || v.trim()));
   const m = pick('playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes');
-  if (m !== undefined) return Math.max(0, Math.round(numberOf(m) || 0));
-  const h = pick('playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played');
-  if (h !== undefined) {
-    const hm = /^(\d+):(\d{2})(?::(\d{2}))?$/.exec(String(h)); // h:mm, or a spreadsheet's [h]:mm:ss
-    if (hm) return Number(hm[1]) * 60 + Number(hm[2]) + Math.round(Number(hm[3] || 0) / 60);
-    return Math.max(0, Math.round((numberOf(h) || 0) * 60));
+  const value = m ?? pick('playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played');
+  if (value === undefined) return 0; // a library can include games with no recorded time
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim();
+  if (m === undefined) {
+    // Spreadsheet clocks may exceed 24 hours. Only seconds and minutes wrap.
+    const clock = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(text);
+    if (clock) return Number(clock[1]) * 60 + Number(clock[2]) + Math.round(Number(clock[3] || 0) / 60);
+    const units = /^(\d+)\s*(?:h|hrs?|hours?)\s*([0-5]?\d)\s*(?:m|mins?|minutes?)$/i.exec(text);
+    if (units) return Number(units[1]) * 60 + Number(units[2]);
   }
-  return 0;
+  const minutes = /(?:m|mins?|minutes?)$/i.test(text);
+  const amount = numberOf(text.replace(/(?:m|mins?|minutes?|h|hrs?|hours?)$/i, ''));
+  if (!(amount >= 0) || (m !== undefined && /(?:h|hrs?|hours?)$/i.test(text))) return null;
+  return Math.round(amount * (m !== undefined || minutes ? 1 : 60));
 }
 
 /**
@@ -318,12 +332,15 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // copies the library kept apart - so they arrive as the entries they were, not folded into one)
       const copy = Number.isInteger(Number(row.copy)) && Number(row.copy) >= 2 && Number(row.copy) <= 99 ? Number(row.copy) : 0;
       const acc = `${str(row.account).trim().toLowerCase()}${copy ? ` (copy ${copy})` : ''}`.trim();
-      const reported = minutesOf(row);
       // ENGINE-12: a quote left open swallows the rest of the file into one title
       if (title.length > 300 || /[\r\n]/.test(title)) {
         (res.warnings ||= []).push(`A row whose title runs over several lines (${title.slice(0, 40).replace(/\s+/g, ' ')}…) was left out: a quote in the file may be left open`);
         res.skipped++; continue;
       }
+      const duration = minutesOf(row);
+      if (duration === null) noteInvalidPlaytime(res, title);
+      // Keep usable sessions, metadata and previous hours even if the total is broken.
+      const reported = duration ?? 0;
       if (reported > MAX_ROW_MINUTES) {
         (res.warnings ||= []).push(`${title.slice(0, 80)}: ${Math.round(reported / 60).toLocaleString('en-US')} hours is more than a hundred years, so this row was left out`);
         res.skipped++; continue;

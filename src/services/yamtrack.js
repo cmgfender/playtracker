@@ -16,7 +16,7 @@
 // notes changed since the last send are sent.
 import { dayOf } from './statusdates.js';
 import crypto from 'node:crypto';
-import { parseCsv, importRows } from './importer.js';
+import { parseCsv, importRows, noteInvalidPlaytime } from './importer.js';
 import { normalizeTitle } from './titles.js';
 import { HttpError } from '../util.js';
 
@@ -36,15 +36,20 @@ export function isYamtrackCsv(text) {
  * (h:mm) and a bare number (hours, "1.5" is 1h 30m). Anything else is 0.
  */
 export function yamtrackMinutes(v) {
+  return readProgress(v) ?? 0;
+}
+
+// Keep invalid values distinct from an actual zero until the preview can flag them.
+function readProgress(v) {
   const s = String(v ?? '').trim().toLowerCase();
   if (!s) return 0;
   let m = /^(\d+(?:\.\d+)?)$/.exec(s);
   if (m) return Math.round(Number(m[1]) * 60);
-  m = /^(\d+):(\d{1,2})$/.exec(s);
+  m = /^(\d+):([0-5]?\d)$/.exec(s);
   if (m) return Number(m[1]) * 60 + Number(m[2]);
   m = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*min)?$/.exec(s);
-  if (m && (m[1] || m[2])) return Number(m[1] || 0) * 60 + Number(m[2] || 0);
-  return 0;
+  if (m && (m[1] || m[2]) && !(m[1] && Number(m[2]) >= 60)) return Number(m[1] || 0) * 60 + Number(m[2] || 0);
+  return null;
 }
 
 /** Minutes as Yamtrack writes them ("3h 05min", "45min"): never a bare number, which it reads as hours. */
@@ -74,6 +79,7 @@ const isoOf = (t) => (t ? new Date(t).toISOString() : '');
 export function yamtrackGames(text) {
   const rows = parseCsv(text, { commaOnly: true });
   const games = new Map();
+  const warnings = {};
   let otherMedia = 0;
   for (const r of rows) {
     const type = String(r.media_type || '').toLowerCase();
@@ -84,7 +90,9 @@ export function yamtrackGames(text) {
     const id = String(r.media_id || '').trim();
     const key = id ? `${source}:${id}` : `title:${title.toLowerCase()}`;
     const g = games.get(key) || { title, source, id, image: '', minutes: 0, status: null, score: null, notes: [], first: null, last: null, ends: {} };
-    g.minutes += yamtrackMinutes(r.progress);
+    const duration = readProgress(r.progress);
+    if (duration === null) noteInvalidPlaytime(warnings, title);
+    else g.minutes += duration;
     const st = FROM_YAMTRACK[String(r.status || '').trim().toLowerCase()];
     if (st && (!g.status || RANK[st] > RANK[g.status])) g.status = st;
     const score = Number(r.score);
@@ -122,7 +130,7 @@ export function yamtrackGames(text) {
     cover_url: g.image,
     igdb_id: g.source === 'igdb' && /^\d+$/.test(g.id) ? Number(g.id) : null,
   }));
-  return { games: list, otherMedia, rows: rows.length };
+  return { games: list, otherMedia, rows: rows.length, warnings };
 }
 
 /**
@@ -132,8 +140,9 @@ export function yamtrackGames(text) {
  */
 export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
   if (!isYamtrackCsv(text)) throw new HttpError(400, 'That is not a Yamtrack CSV: export it in Yamtrack under Settings › Import / Export › Export CSV');
-  const { games, otherMedia, rows } = yamtrackGames(text);
+  const { games, otherMedia, rows, warnings } = yamtrackGames(text);
   const res = importRows(db, games.map(({ igdb_id: _, ...g }) => g), { settings, now });
+  Object.assign(res, warnings);
   res.yamtrack_rows = rows;
   res.yamtrack_games = games.length;
   res.other_media = otherMedia;
