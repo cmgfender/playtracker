@@ -1961,6 +1961,8 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .say-quick { margin: 6px 0 0; }
 .add-game { margin-top: 4px; }
 .add-game .add-found { margin: 4px 0 0; }
+.add-found [data-edition] { display: flex; width: 100%; min-height: 48px; margin-top: 6px; padding: 8px 12px; flex-direction: column; align-items: start; gap: 2px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.add-found [data-edition] span { color: var(--muted); font-weight: 400; }
 .add-alt { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .add-alt .link { min-height: 32px; }
 @media (max-width: 480px) { .add-alt { flex-direction: column; align-items: flex-start; gap: 2px; } .add-alt > .dim { display: none; } }

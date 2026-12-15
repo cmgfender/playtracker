@@ -687,7 +687,8 @@ export function playWords(p) {
 // ---------------------------------------------------------------------------------------------
 const gnorm = (t) => String(t || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[™®©]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9']+/g, ' ').replace(/'/g, '').trim();
 /**
- * The game a sentence names: { id, title, start, end } (the words in the text) or null. The longest
+ * A match has { id, title, start, end }. An ambiguous span has { choices, start, end }
+ * and no default ID. No match returns null. The longest
  * name wins; a one-word name counts only when you wrote it with a capital or began with it
  * ("Control in 2019", not "in control"). Titles answer to their subtitle too ("Ocarina of Time").
  */
@@ -710,18 +711,29 @@ export function findGame(text, games) {
     const [head, ...rest] = String(g.title).split(/\s*[:–—]\s+|\s+-\s+/);
     if (rest.length) { const sub = gnorm(rest.join(' ')); if (sub.split(' ').length >= 2 || sub.length >= 8) names.add(sub); const h = gnorm(head); if (h.split(' ').length >= 2) names.add(h); }
     for (const name of names) {
-      if (name.length < 3 || (best && name.length <= best.len)) continue;
+      if (name.length < 3 || (best && name.length < best.len)) continue;
       let i = n.indexOf(name);
       while (i >= 0) {
         const okL = i === 0 || n[i - 1] === ' '; const okR = i + name.length === n.length || n[i + name.length] === ' ';
         const one = !name.includes(' ');
         const start = at[i]; const end = at[i + name.length - 1] + 1;
-        if (okL && okR && (!one || (name.length >= 4 && (i === 0 || /[A-Z0-9]/.test(src[start]))))) { best = { id: g.id, title: g.title, start, end, len: name.length }; break; }
+        if (okL && okR && (!one || (name.length >= 4 && (i === 0 || /[A-Z0-9]/.test(src[start]))))) {
+          if (!best || name.length > best.len) {
+            best = { id: g.id, title: g.title, start, end, len: name.length };
+          } else if (best.start === start && best.end === end && best.id !== g.id) {
+            // Two editions can share a title or subtitle. Their order is
+            // recent play, which says nothing about this particular session.
+            best.choices ||= [{ id: best.id, title: best.title }];
+            best.choices.push({ id: g.id, title: g.title });
+          }
+          break;
+        }
         i = n.indexOf(name, i + 1);
       }
     }
   }
   if (!best) return null;
+  if (best.choices) return { choices: best.choices, start: best.start, end: best.end };
   const { len, ...hit } = best;
   return hit;
 }

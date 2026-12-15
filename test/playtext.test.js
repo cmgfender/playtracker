@@ -538,3 +538,22 @@ describe('a console you name wins, whatever version Vestigo matched', () => {
     }
   });
 });
+
+test('A shared title or subtitle never silently chooses the most recent game', () => {
+  const copies = [{id:2,title:'God of War'},{id:4,title:'God of War'}];
+  for (const order of [copies, [...copies].reverse()]) {
+    for (const suffix of ['', ' on PS2', ' on PS4']) {
+      const text = '30 minutes of God of War' + suffix + ' today';
+      const match = findGame(text, order);
+      assert.equal(match.id,undefined);
+      assert.equal(text.slice(match.start,match.end),'God of War');
+      assert.deepEqual(match.choices,order);
+    }
+  }
+  const subtitle = [{id:1,title:'First: Into the Woods'},{id:2,title:'Second: Into the Woods'}];
+  assert.equal(findGame('Into the Woods yesterday',subtitle).choices.length,2);
+  assert.equal(findGame('Second: Into the Woods yesterday',subtitle).id,2);
+  const sequel={id:3,title:'God of War III'};
+  assert.equal(findGame('God of War III today',[...copies,sequel]).id,3);
+  assert.equal(findGame('God of War yesterday',[sequel,...copies]).choices.length,2);
+});

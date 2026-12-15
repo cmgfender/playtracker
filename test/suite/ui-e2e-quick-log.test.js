@@ -240,3 +240,36 @@ test('The iPhone sheet cannot save to a replacement game with the same ID', UI, 
   assert.equal((await app.ok('/sessions')).total,0);
   assert.equal((await app.ok('/games/'+other.id)).status,'wishlist');
 });
+
+for (const runtime of ['ios','server']) test('Add play • a sentence with two editions requires a console choice • '+runtime,UI,async t=>{
+  const {app,page,open,run,rec} = await launch(t,runtime);
+  await page.setViewportSize({width:375,height:667});
+  const add = played_on => app.ok('/games',{method:'POST',body:{title:'God of War',played_on,history:{minutes:120},merge:false}});
+  const ps2 = await add('PS2');
+  const ps4 = await add('PS4');
+  await open();
+  assert.ok((await run({action:'more'})).ok);
+  const modal = page.locator('.overlay:not(.closing) .modal');
+  const box = modal.locator('textarea');
+  const play = '37 minutes of God of War today';
+  await box.fill(play);
+  const option = modal.locator('[data-edition]').filter({hasText:'PlayStation 4'});
+  await option.waitFor();
+  assert.equal(await modal.locator('[data-edition]').count(),2);
+  assert.ok(await modal.locator('#fx-go').isDisabled());
+  await box.fill('');
+  await option.waitFor({state:'hidden'});
+  assert.ok(await modal.locator('#fx-go').isDisabled());
+  await box.fill(play);
+  await option.waitFor();
+  const size = await option.boundingBox();
+  assert.ok(size && size.height>=44 && size.x>=0 && size.x+size.width<=375);
+  await option.click();
+  await modal.locator('#fx-go:enabled').waitFor();
+  assert.match(await modal.locator('.add-found').innerText(),/PlayStation 4/);
+  await modal.locator('#fx-go').click();
+  await modal.waitFor({state:'detached'});
+  assert.equal((await app.ok('/games/'+ps2.id)).minutes,120);
+  assert.equal((await app.ok('/games/'+ps4.id)).minutes,157);
+  assert.deepEqual(rec.pageErrors,[]);
+});

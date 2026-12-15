@@ -610,12 +610,13 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
     choices: [{
       id: 'add', label: '', cta: 'Add play',
       input: `${addSayField(id)}
-        ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" hidden></p></div>`}
+        ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" tabindex="-1" aria-live="polite" hidden></p></div>`}
         <p class="add-alt small">${links.map((l, i) => `<button type="button" class="link" data-alt="${i}">${esc(l.label)}</button>`).join('<span class="dim" aria-hidden="true"> · </span>')}</p>`,
       ready: () => !!picked && !!say?.ready(),
       get waiting() {
         if (!say?.active()) return 'Say what you played: the game, how long and when.';
         if (!picked) {
+          if (!byHand && found?.choices) return 'Choose the game you played above, or search for it.';
           if (namesDown && !byHand) return 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
           return loading ? 'Finding the game…' : nearHit ? `Which game? Did you mean ${esc(nearHit.title)}? Pick it above, or search for it.` : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
         }
@@ -625,16 +626,28 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         const gp = el.querySelector('#add-gp');
         const note = el.querySelector('.add-found');
         const box = el.querySelector(`#${id}-say`);
+        let copies = [];
+        let copyRequest;
+        const details = (g) => [
+          g.manual_system || g.platforms.map(p => plat(p).label).join(' · '),
+          g.meta?.release_date && new Date(g.meta.release_date).getUTCFullYear(),
+          fmtMin(g.minutes),
+        ].filter(Boolean).join(' · ');
         const take = (g, how) => {
           picked = g; hint = g ? playthroughHints(g) : {};
           if (gp) gp.value = g ? g.title : '';
-          if (note) { delete note.dataset.offer; note.hidden = how !== 'said'; note.textContent = 'Found in what you typed. Not it? Search for the game here.'; }
+          if (note) {
+            delete note.dataset.offer;
+            note.hidden = how !== 'said' && how !== 'hand';
+            note.textContent = how === 'hand' ? details(g) : 'Found in what you typed. Not it? Search for the game here.';
+          }
           say.setGame(g, hint);
           show();
         };
         // what the sentence names but the library doesn't have: offered as a new game, one tap
         const offer = () => {
           if (!note || !gp) return;
+          if (!byHand && found?.choices) { nearHit = null; newTitle = ''; return; }
           // (with the library out of reach, a game you have would be offered as new: nothing is offered)
           newTitle = picked || byHand || loading || namesDown ? '' : sentenceTitle(say?.unused() || []);
           const hits = newTitle ? near.get(newTitle.toLowerCase()) : null;
@@ -665,6 +678,16 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           });
         };
         note?.addEventListener('click', async (e) => {
+          const copy = e.target.closest('[data-edition]');
+          if (copy) {
+            const g = copies.find(item => String(item.id) === copy.dataset.edition);
+            if (!byHand && g && found?.choices?.some(c => c.id === g.id)) {
+              byHand = true;
+              take(g, 'hand');
+              note.focus({ preventScroll: true });
+            }
+            return;
+          }
           const n = e.target.closest('[data-near]');
           if (n && nearHit && newTitle) {
             // that game, named by these words: marked in the sentence as a title found there is
@@ -693,7 +716,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           pre: (text) => {
             found = findGame(text, names);
             if (!found && alias) { const at = phraseAt(text, alias.phrase); if (at) found = { id: alias.id, title: alias.title, ...at }; }
-            const use = found && (!byHand || found.id === picked?.id);
+            const use = found && (!byHand || (picked && (found.id === picked.id || found.choices?.some(c => c.id === picked.id))));
             if (!use) return null;
             return { text: text.slice(0, found.start) + ' '.repeat(found.end - found.start) + text.slice(found.end), marks: [{ start: found.start, end: found.end, kind: 'game' }] };
           },
@@ -705,7 +728,40 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           loading = false;
           if (byHand) return;
           if (!box.value.trim()) found = null;
-          if (!found) { if (picked) take(null); else show(); return; }
+          if (!found) {
+            if (note.dataset.offer === 'editions') { note.hidden = true; delete note.dataset.offer; }
+            if (picked) take(null); else show();
+            return;
+          }
+          if (found.choices) {
+            const matches = found.choices;
+            const key = matches.map(c => c.id).join(',');
+            if (picked) take(null);
+            // Reuse the request while the user continues typing the duration.
+            if (copyRequest?.key !== key) {
+              const rows = Promise.all(matches.slice(0, 6).map(c => api(`/games/${c.id}`)));
+              copyRequest = { key, rows };
+            }
+            copies = [];
+            note.dataset.offer = 'editions';
+            note.hidden = false;
+            note.textContent = 'Finding matching games…';
+            show();
+            try {
+              const rows = await copyRequest.rows;
+              if (my !== lookup || !el.isConnected || byHand) return;
+              if (rows.some((g, i) => g.id !== matches[i].id || g.title !== matches[i].title || g.hidden)) throw new Error();
+              copies = rows;
+              note.innerHTML = 'Which game did you play?' + rows.map(g =>
+                `<button type="button" class="btn" data-edition="${g.id}"><b>${esc(g.title)}</b><span>${esc(details(g))}</span></button>`
+              ).join('') + (matches.length > rows.length ? 'Search above for another copy.' : '');
+            } catch {
+              if (my !== lookup || !el.isConnected || byHand) return;
+              copyRequest = null;
+              note.textContent = 'Couldn’t confirm these games. Search above to pick a copy.';
+            }
+            return;
+          }
           if (found.id === picked?.id) return;
           const target = found;
           loading = true;
