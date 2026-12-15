@@ -7,12 +7,15 @@ import { test } from 'node:test';
 
 const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
 const origin = 'https://library.test';
-const pathOf = key => new URL(key.url ?? key, origin).pathname;
+const pathOf = key => {
+  const url = new URL(key.url ?? key, origin);
+  return url.pathname + url.search;
+};
 const ok = () => Response.json({ authenticated: true, auth_enabled: true, private_field: 'omit' });
 const game = () => Response.json({ title: 'Lantern Lake' });
 const disconnected = () => { throw new TypeError('Disconnected'); };
 
-function worker(entries = new Map()) {
+function worker(entries = new Map(), waitForLifetime = true) {
   const cache = {
     async keys() { return [...entries.keys()].map(key => new Request(new URL(key, origin))); },
     async put(key, value) { entries.set(pathOf(key), value.clone()); },
@@ -32,7 +35,7 @@ function worker(entries = new Map()) {
     let response;
     listeners.fetch({ request, respondWith(promise) { response = promise; }, waitUntil(promise) { tasks.push(promise); } });
     const reply = await (response || send(request));
-    await Promise.all(tasks);
+    if (waitForLifetime) await Promise.all(tasks);
     return reply;
   };
 }
@@ -310,4 +313,30 @@ test('cached game detail corrects the totals for an edit outside the saved first
   assert.deepEqual(await read(),single);
   await run('/games/2',() => Response.json({error:'Game not found'},{status:404}));
   assert.deepEqual(await read(),single);
+});
+
+
+test('an immediate edit updates Favorites before the next offline launch', async () => {
+  // The browser can consume respondWith while waitUntil still has work to do.
+  const cache = new Map(), run = worker(cache, false);
+  const favorites = '/games?favorite=true&sort=playtime';
+  await run('/auth/status', ok);
+  const empty = Response.json({items:[], total:0, total_minutes:0, max_minutes:0});
+  const copy = empty.clone();
+  empty.clone = () => ({
+    async text() {
+      await new Promise(resolve => setTimeout(resolve, 35));
+      return copy.text();
+    },
+  });
+  await run(favorites, () => empty);
+  const saved = {id:1, title:'Evening Pond', platforms:['manual'], manual_system:'PS2',
+    minutes:37, favorite:true, is_played:true, played:true, entry_count:1};
+  await run('/games/1', () => Response.json(saved), 'PATCH');
+  const next = worker(cache);
+  const offline = await next(favorites, disconnected);
+  assert.equal(offline.status, 200);
+  const list = await offline.json();
+  assert.deepEqual(list.items, [saved]);
+  assert.equal(list.total_minutes, 37);
 });

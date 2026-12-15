@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, hasPlayed, plat, platDot, platformNames, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, ago, hasPlayed, haptic, plat, platDot, platformNames, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
 import { emptyState, saveSettings } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';

@@ -3,6 +3,20 @@
 // Every SHELL file must exist: one failed request fails the whole install.
 self.importScripts('/offline-edits.js');
 const gameRequest = globalThis.vestigoGameRequests();
+// A page may issue a PATCH as soon as a GET resolves, even while the worker
+// is copying that GET for offline use. Track received responses only. Never
+// wait for an outstanding network read or hold up rendering the library.
+const savingGames = new Set();
+async function finishGameCopies() {
+  if (!savingGames.size) return;
+  let timer;
+  try {
+    await Promise.race([
+      Promise.allSettled([...savingGames]),
+      new Promise(resolve => { timer = setTimeout(resolve, 1000); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
 const VERSION = 'vestigo-v2';
 const SHELL = ['/', '/app.css', '/app.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
   '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js'];
@@ -163,6 +177,7 @@ async function apiResponse(e, url) {
     });
   } else if (game && (req.method === 'PATCH' || req.method === 'DELETE' || res.status === 404)) {
     const data = await res.clone().json().catch(() => null);
+    await finishGameCopies();
     if (epoch !== generation || revision !== libraryRevision) return res;
     const edit = game.confirm(req.method, res.status, data);
     if (edit) await updateCache(cache => reviseSavedGames(cache, edit));
@@ -172,7 +187,7 @@ async function apiResponse(e, url) {
     headers.set('X-Vestigo-Cached-At', String(Date.now()));
     // A proxy may return a maintenance page with HTTP 200. Preserve the
     // previous answer unless this response is readable JSON.
-    e.waitUntil(copy.text().then(body => {
+    const saving = copy.text().then(body => {
       JSON.parse(body);
       return updateCache(async cache => {
         const session = await savedSession(cache);
@@ -181,7 +196,12 @@ async function apiResponse(e, url) {
         await cache.put(req, new Response(body, { status: res.status, headers }));
         await trim(cache);
       });
-    }).catch(() => {}));
+    }).catch(() => {});
+    if (game) {
+      savingGames.add(saving);
+      saving.then(() => savingGames.delete(saving));
+    }
+    e.waitUntil(saving);
   }
   return res;
 }
