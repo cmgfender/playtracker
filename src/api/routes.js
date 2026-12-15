@@ -39,7 +39,13 @@ function context(app) {
   // nothing is imported (a full disk is better found now than after the import).
   const copyBeforeImport = async (c) => {
     if (c.query.dry_run === 'true' || c.query.dry_run === '1' || !app.backups) return null;
-    try { return await app.backups.beforeImport(); } catch (err) { throw new HttpError(409, `Could not save a copy of your library first, so nothing was imported: ${err.message}`); }
+    try {
+      return await app.backups.beforeImport();
+    } catch {
+      const next = app.backups.running ? 'Wait for the current backup to finish and try again.' :
+        'Check free space and write access in the backup folder, then try again.';
+      throw new HttpError(409, 'Could not save a safety copy. Your library is unchanged. ' + next);
+    }
   };
   const arr = (v, name) => {
     if (v == null) return [];

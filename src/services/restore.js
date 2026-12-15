@@ -179,7 +179,10 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       const expected = pending;
       pending = null;
       checkContent(source, expected.content);
-      const safety = await backups.beforeRestore();
+      // Refuse before replacing anything. The client can safely keep its
+      // offline games after this response, even if the backup disk is full.
+      const safety = await backups.beforeRestore().catch(() => null);
+      if (!safety) refuse('Could not save a safety copy. Your library is unchanged. Check free space and write access in the backup folder, then preview again.');
       return tx(db, () => {
         if (expected.version !== version() || app.sync?.running?.size) stale();
         replace(db,source);
