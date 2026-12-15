@@ -85,8 +85,9 @@ function hours(g, e, move) {
       waiting: move ? 'Choose a destination and up to ' + exactPlaytime(value) + '.' : 'Enter a new total to compare.' })] });
 }
 
-async function tools(id, issue) {
+export async function tools(id, issue, stale = () => false) {
   const [g, ledger] = await Promise.all([api('/games/' + id), api('/librarian/hours/' + id)]);
+  if (stale()) return;
   const en = g.entries.find(e => e.id === issue?.entry);
   if (issue?.launch) return navigate('/librarian/checkup/game/'+id);
   if (issue?.idle && g.still_playing) return stillPlayingSheet([g.still_playing]);
@@ -110,7 +111,8 @@ async function tools(id, issue) {
     input: '<label>Played on<input class="input" placeholder="PS2" id="lr-console"></label>',
     ready: el => !!el.querySelector('#lr-console').value.trim(),
     request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { played_on: el.querySelector('#lr-console').value } })(dry) }] });
-  modal({ title: esc(g.title), body: `<div class="lr-tools">${explainHours(ledger)}
+  const noTime = !ledger.total && g.entries.some(e=>e.kind==='playthrough' && !e.excluded);
+  modal({ title: esc(g.title), body: `<div class="lr-tools">${noTime ? '<p>Played · Hours unknown</p>' : explainHours(ledger)}
     ${issue ? `<p>${esc(issue.why)}</p>` : ''}
     <h3>What would you like to change?</h3>
     <div class="lr-intent">
@@ -119,7 +121,7 @@ async function tools(id, issue) {
       ${button('Edit a play session', () => navigate('/sessions?game_id=' + id))}
       ${button('View game', () => navigate('/game/' + id))}
     </div>
-    ${g.entries.map(e => `<section><h3>${source(e)} · ${exactPlaytime(e.playtime_min)}${e.excluded ? ' · Not counted' : ''}</h3>
+    ${g.entries.map(e => `<section><h3>${source(e)} · ${e.kind==='playthrough' && !e.playtime_min ? 'Hours unknown' : exactPlaytime(e.playtime_min)}${e.excluded ? ' · Not counted' : ''}</h3>
       ${e.title !== g.title ? `<p class="muted">${esc(e.title)}</p>` : ''}
       <div class="lr-intent">
         ${button('Correct hours', () => hours(g, e, false))}

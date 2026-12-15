@@ -59,6 +59,12 @@ journey('I only know part of the name, no year or hours',null,async({p,s,find,li
   const g=s.db.prepare('SELECT status,beaten_on FROM games').get();
   assert.equal(g.status,'beaten');
   assert.equal(g.beaten_on,null);
+  await find.fill('melee');
+  await link(/Melee.*Hours unknown.*Edit game/).click();
+  await button('View game').click();
+  await p.getByRole('heading',{level:1,name:melee}).waitFor();
+  assert.match(await p.locator('.hero-life').innerText(),/Hours unknown/);
+  assert.doesNotMatch(await p.locator('.hero-line').innerText(),/not played yet|last opened/i);
   assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
 });
 
@@ -96,14 +102,13 @@ journey('I need to change my Xbox hours, not add a game',xbox,async({p,find,link
   await p.locator('.modal').getByRole('button',{name:'Cancel'}).click();
   await p.locator('.modal').waitFor({state:'detached'});
   assert.equal(count(),1);
-  await p.locator('.lr-nav a[href="/librarian"]').click();
-  await find.fill('goldeneye');
+  assert.equal(await find.inputValue(),'goldeneye');
   await link(/Xbox.*0m.*Edit game/).waitFor();
 });
 
 journey('I searched on the wrong console and filtered the wrong year',null,async({p,link,card,button})=>{
   await link('Remember old games').click();
-  await p.getByLabel('Release year',{exact:true}).selectOption('1996');
+  await p.getByRole('combobox',{name:'Release year',exact:true}).selectOption('1996');
   const q=p.getByPlaceholder('Search by title');
   await q.fill('Melee');
   await button(/GameCube.*Melee/).click();
@@ -228,4 +233,29 @@ journey('Rapid typing, keyboard navigation, zoom and clearing the search',xbox,a
   assert.equal(await find.inputValue(),'');
   assert.equal(await link(/Melee.*GameCube/).count(),0);
   await fits();
+});
+
+const tenHours = s=>s.ok('/playthroughs/bulk',post({remember:true,rows:[{title:melee,platform:'gamecube',year:2001,minutes:600,status:'beaten'}]}));
+
+journey('Use my year, see the game chart and keep the same ten hours',tenHours,async({p,s,find,link,button})=>{
+  await find.fill('melee');
+  await link(/Melee.*Edit game/).click();
+  await button('View game').click();
+  await p.getByRole('heading',{level:1,name:melee}).waitFor();
+  assert.match(await p.locator('.hero-line').innerText(),/Played in 2001/);
+  assert.match(await p.locator('#g-plays').innerText(),/You entered the hours/);
+  await p.getByRole('img',{name:/Melee, playtime over time: 10h from December 2001 to December 2001/}).waitFor();
+  await p.locator('#g-dates [data-sd="started"]').click();
+  await p.locator('[data-col="started_on"] [data-clue]').click();
+  const year=p.getByRole('spinbutton',{name:'Started',exact:true});
+  assert.equal(await year.inputValue(),'2001');
+  await year.fill('1997');
+  await p.locator('[data-col=started_on] .sd-message').filter({hasText:/Dec 3, 2001/}).waitFor();
+  assert.equal(await year.getAttribute('aria-invalid'),'true');
+  assert.equal(await button('Save dates').isDisabled(),true);
+  await year.fill('2001');
+  await button('Save dates').click();
+  await p.locator('.modal').waitFor({state:'detached'});
+  assert.equal(s.db.prepare('SELECT started_on FROM games').get().started_on,'2001');
+  assert.equal(s.db.prepare('SELECT sum(minutes) n FROM play_days').get().n,600);
 });

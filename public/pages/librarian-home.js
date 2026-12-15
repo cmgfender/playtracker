@@ -1,7 +1,7 @@
 import { applyBadges, api, icon, fmtMin, fmtDate, state, plural, esc, plat } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memoryMatch } from '../memories.js';
-import { reviewArt } from './librarian.js';
+import { reviewArt, tools } from './librarian.js';
 
 export const sections = [
   ['review','Library review','book','scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
@@ -126,7 +126,7 @@ function finder(view, stale) {
       const picks = (catalog?.items || []).filter(g => memoryMatch(g,k));
       const labels = Object.fromEntries((catalog?.systems || []).map(s => [s.key,s.label]));
       const own = [...owned.values()].slice(0,6).map(g => {
-        const meta = g.platforms ? [g.manual_system || g.platforms.map(p=>plat(p).label).join(', '),exactPlaytime(g.minutes)].filter(Boolean).join(' · ') : 'Matching title';
+        const meta = g.platforms ? [g.manual_system || g.platforms.map(p=>plat(p).label).join(', '),g.played && !g.minutes ? 'Hours unknown' : exactPlaytime(g.minutes)].filter(Boolean).join(' · ') : 'Matching title';
         return row('/librarian/review?game='+g.id, g.title, meta, 'Edit game');
       });
       const add = picks.slice(0,6).map(g => row('/librarian/remember?'+new URLSearchParams({system:g.platform,title:g.title}),
@@ -142,10 +142,27 @@ function finder(view, stale) {
         '<div class="lr-options"><a data-link href="/librarian/remember">Browse by system</a><a data-link href="/librarian/dates?add=1&amp;title=' + encodeURIComponent(q) + '">Add a game by hand</a></div>';
     },180);
   }
-  results.addEventListener('click',e=>{ if (e.target.closest('[data-retry]')) { input.focus(); search(); } });
+  results.addEventListener('click',async e=>{
+    if (e.target.closest('[data-retry]')) { input.focus(); search(); return; }
+    const edit = e.target.closest('a[href^="/librarian/review?game="]');
+    if (!edit || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    // Cancel should leave the person looking at the same search results.
+    e.preventDefault();
+    e.stopPropagation();
+    const ticket = ++seq;
+    const gone = () => stale() || ticket !== seq || !edit.isConnected;
+    try {
+      await tools(Number(new URL(edit.href).searchParams.get('game')),null,gone);
+    } catch {
+      if (!gone()) status.textContent = 'Couldn’t open this game. Search again to refresh the list.';
+    }
+  });
   input.addEventListener('input',search);
   input.addEventListener('keydown',e=>{
     if (e.key === 'Escape' && input.value) { e.preventDefault(); input.value = ''; search(); }
-    if (e.key === 'ArrowDown') results.querySelector('a,button')?.focus();
+    if (e.key === 'ArrowDown' && results.firstChild) {
+      e.preventDefault();
+      results.querySelector('a,button')?.focus();
+    }
   });
 }

@@ -169,7 +169,7 @@ export async function rememberGames(view, stale) {
       `<button type="button" class="lr-hit" data-other="${esc(k)}"><span><b>${k===platform ? 'All years on ' : ''}${esc(labels[k])}</b><small>${esc(names[0])}${names.length>1 ? ' + '+(names.length-1)+' more' : ''}</small></span>${icon('chevR','ic-inline')}</button>`).join('') : '';
     q('.mem-end').innerHTML = onlyPicked ? '' : `
       ${more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
-      <a class="link" data-link href="/librarian/dates?add=1&amp;system=${platform}&amp;title=${encodeURIComponent(query)}">Add a game by hand</a>
+      ${browse.classList.contains('mem-target') || found.length ? '' : `<a class="link" data-link href="/librarian/dates?add=1&amp;system=${platform}&amp;title=${encodeURIComponent(query)}">Add a game by hand</a>`}
       <details><summary>About dates and hours</summary><p>Story times are a guide. Only the hours you enter count. Release dates are for this system in North America. When that date is missing, IGDB uses the worldwide date or the earliest region it knows.</p></details>`;
     actions();
   }

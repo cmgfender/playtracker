@@ -50,6 +50,25 @@ export function copyPlatform(e, m = JSON.parse(e.meta || '{}')) {
   return canonicalPlatform(e.platform);
 }
 
+// User-entered dates may be partial. Only a release identified for the
+// actual copy is a hard limit. A store's remaster match is never one.
+export function knownLaunch(e) {
+  const m=JSON.parse(e.meta || '{}');
+  if (originalPlay(m)) return Number.isInteger(m.release?.year) ? String(m.release.year) : null;
+  const system=copyPlatform(e,m);
+  if (system && m.memory?.platform===system) {
+    return m.memory.release_on || (Number.isInteger(m.memory.release_year) ? String(m.memory.release_year) : null);
+  }
+  return launchDay(system,e.title);
+}
+
+// Dates for the game as a whole can only be bounded if every counted
+// copy is known. A different or unidentified copy may be older.
+export function earliestLaunch(entries) {
+  const launches = entries.filter(e=>!e.excluded).map(knownLaunch);
+  return launches.length && launches.every(Boolean) ? launches.sort()[0] : null;
+}
+
 // A newer edition's release cannot date a play on an older system. Don't
 // infer an exact original day from a year, a remaster, or the play itself.
 export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {

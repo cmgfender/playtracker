@@ -1,6 +1,7 @@
 // Every API route. registerRoutes builds what the route files share (the context below), then has each
 // file in ./routes register its routes, in the order they have always been registered (the first match wins).
 import { tx } from '../db.js';
+import { earliestLaunch } from '../services/release-evidence.js';
 import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta } from '../services/igdb.js';
@@ -124,6 +125,7 @@ function context(app) {
     return {
       ...gameRow(g),
       entries,
+      earliest_release: earliestLaunch(rows),
       meta: gameMeta(db, id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,

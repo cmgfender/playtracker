@@ -294,3 +294,63 @@ for (const runtime of ['server','ios']) {
     assert.deepEqual(invariantViolations(s.db),[]);
   });
 }
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • the progress editor never turns a year into an exact start or finish',async t=>{
+    const s=await setup(t,runtime);
+    const batch=await s.ok(bulk,save({...smash,status:null}));
+    const id=batch.game_ids[0];
+    const game=await s.ok('/games/'+id);
+    for (const kind of ['started','beaten','completed','dropped']) {
+      assert.equal(game.dates[kind].clue?.on,'2001',kind);
+      assert.equal(game.dates[kind].on,null);
+    }
+    const withYear=await s.ok('/games/'+id+'/dates',{method:'PATCH',body:{started_on:game.dates.started.clue.on}});
+    assert.equal((await s.ok('/games/'+id)).dates.started.on,'2001');
+    await s.ok('/changes/'+withYear.change.id+'/undo',post({}));
+    assert.equal((await s.ok('/games/'+id)).dates.started.on,null);
+    const recent=await s.ok(bulk,save({...bond,year:new Date().getFullYear()}));
+    const path='/games/'+recent.game_ids[0];
+    await s.ok(path,{method:'PATCH',body:{status:'beaten'}});
+    assert.equal((await s.ok(path)).dates.beaten.on,null,'the chart end is not a finish date');
+  });
+  test(runtime+' • real dates on another game stay exact and original plays cannot date a remaster',async t=>{
+    const s=await setup(t,runtime);
+    const rec=await s.ok(bulk,post({rows:[{title:'Precise',platform:'ps3',first_played_at:'2016-07-10',last_played_at:'2016-07-21',minutes:270}]}));
+    const path='/games/'+rec.game_ids[0];
+    const g=await s.ok(path);
+    assert.equal(g.dates.beaten.clue.on,'2016-07-21');
+    s.db.prepare(`UPDATE entries SET meta=json_set(meta,'$.release',json(?))`).run(JSON.stringify({title:'Original',year:2016}));
+    const a=await s.ok(path);
+    assert.equal(a.dates.started.clue,null);
+    assert.equal(a.dates.beaten.clue,null);
+  });
+}
+
+for (const runtime of ['server','ios']) test(runtime+' • editing progress, a single interval or split hours cannot reintroduce pre-launch days',async t=>{
+  const s=await setup(t,runtime);
+  const batch=await s.ok(bulk,save(smash));
+  const game='/games/'+batch.game_ids[0];
+  const entry='/entries/'+batch.items[0].playthrough_id+'/history';
+  const patch=body=>({method:'PATCH',body});
+  const part=(a,b)=>({first_played_at:a+'T12:00:00',last_played_at:b+'T20:00:00'});
+  for (const when of ['1997','2001-11','2001-12-02']) {
+    for (const url of [game,game+'/dates?dry_run=true',game+'/dates']) {
+      const r=await s.api(url,patch({started_on:when}));
+      assert.equal(r.status,400,when+' '+url);
+      assert.match(r.body.error,/2001-12-03/);
+    }
+  }
+  for (const body of [part('2001-11-01','2001-12-30'),{...part('2000-01-01','2000-12-31'),coarse:true},
+    {stretches:[{...part('2001-09-01','2001-10-01'),minutes:300},part('2001-12-03','2001-12-29')]}]) {
+    for(const suffix of ['?dry_run=true','']) assert.equal((await s.api(entry+suffix,patch(body))).status,400);
+  }
+  assert.equal((await s.ok(game)).dates.started.on,null);
+  await s.ok(game+'/dates',patch({started_on:'2001-12'}));
+  assert.equal((await s.ok(game)).dates.started.on,'2001-12');
+  await s.ok(entry,patch(part('2001-12-07','2001-12-29')));
+  const changed=await s.ok(game);
+  assert.equal(changed.dates.completed.clue.on,'2001-12-29','an explicit correction supersedes the old estimate');
+  assert.equal(s.db.prepare('SELECT sum(minutes) n FROM play_days').get().n,600);
+  assert.deepEqual(invariantViolations(s.db),[]);
+});

@@ -20,6 +20,7 @@
 // A date is history: it stays when the status moves on (a beaten game you replay was still
 // beaten that year), until you clear it.
 // =====================================================================
+import { originalPlay } from './release-evidence.js';
 import { lastPlayOf } from './status.js';
 import { entrySummaries, combineSummaries } from './achievements.js';
 
@@ -111,6 +112,27 @@ export function writeDates(db, gameId, set, { now = Date.now() } = {}) {
   return r.changes > 0;
 }
 
+// A chart needs bounds for a remembered year. Its first or last plotted
+// day isn't a date the user supplied. A play of another edition isn't
+// evidence about this edition, even if both live on the same page.
+function playPrecision(entries,day) {
+  if (!entries.length) return day;
+  let yearOnly = false;
+  for (const e of entries) {
+    if (!e.ext_id?.startsWith('playthrough:')) return day;
+    const meta = JSON.parse(e.meta || '{}');
+    if (originalPlay(meta)) continue;
+    const m = JSON.parse(e.hist || '{}').manual;
+    if (m ? !m.year_only : !Number.isInteger(meta.memory?.year)) return day;
+    yearOnly = true;
+  }
+  return yearOnly ? day.slice(0,4) : null;
+}
+function lastDate(db,gameId,last) {
+  const rows = db.prepare('SELECT ext_id,meta,hist FROM entries WHERE game_id=? AND excluded=0 AND last_played_at=?').all(gameId,last);
+  return playPrecision(rows,dayOf(last));
+}
+
 /**
  * You set a game's status in Vestigo: a status that dates itself (Beaten, Completed, Dropped)
  * gets the day of the last play when there was play in the last STAMP_DAYS and it has no date
@@ -123,6 +145,7 @@ export function stampStatusDate(db, gameId, status, { now = Date.now() } = {}) {
   if (!g || g[col]) return null;
   const last = lastPlayOf(db, gameId, { counted: true });
   if (!last || last > now + DAY || now - last > STAMP_DAYS * DAY) return null;
+  if (lastDate(db,gameId,last)?.length !== 10) return null;
   const day = dayOf(Math.min(last, now));
   // (never against the game's other dates: a start you set after that play leaves it to you)
   try { checkDates(g, { [col]: day }, { now }); } catch { return null; }
@@ -165,7 +188,8 @@ export function restampStatusDates(db, { now = Date.now(), gameIds = null } = {}
     if (!g || g[col] !== day || STATUS_DATE[g.status] !== col || now - at > RESTAMP_DAYS * DAY) { drop.run(key); continue; }
     const last = lastPlayOf(db, gameId, { counted: true, before: at });
     if (!last) continue;
-    const to = dayOf(last);
+    const to = lastDate(db,gameId,last);
+    if (to?.length !== 10) continue;
     if (to <= day) continue;
     try { checkDates(g, { [col]: to }, { now }); } catch { continue; }
     db.prepare(`UPDATE games SET ${col} = ? WHERE id = ? AND ${col} = ?`).run(to, gameId, day);
@@ -230,11 +254,19 @@ export function gameDates(db, gameId, { summary = undefined } = {}) {
   const firstPlay = db.prepare('SELECT MIN(day) d, MIN(CASE WHEN estimated = 0 THEN day END) t FROM play_days WHERE game_id = ? AND excluded = 0 AND minutes > 0').get(gameId);
   const last = lastPlayOf(db, gameId, { counted: true });
   const ach = summary !== undefined ? summary : achSummary(db, gameId);
+  let first = firstPlay?.d;
+  if (first && first!==firstPlay.t) {
+    const entries=db.prepare(`SELECT DISTINCT e.ext_id,e.meta,e.hist FROM play_days d JOIN entries e ON e.id=d.entry_id
+      WHERE d.game_id=? AND d.excluded=0 AND d.minutes>0 AND d.day=?`).all(gameId,first);
+    first = playPrecision(entries,first);
+  }
+  const on = last ? lastDate(db,gameId,last) : null;
+  const end = on ? {on,from:'last_play'} : null;
   const clue = {
-    started_on: firstPlay?.d ? { on: firstPlay.d, from: firstPlay.t === firstPlay.d ? 'first_play' : 'first_play_estimated' } : null,
-    beaten_on: last ? { on: dayOf(last), from: 'last_play' } : null,
-    completed_on: ach?.completed && ach.completed_at ? { on: dayOf(ach.completed_at), from: 'achievements' } : last ? { on: dayOf(last), from: 'last_play' } : null,
-    dropped_on: last ? { on: dayOf(last), from: 'last_play' } : null,
+    started_on: first ? { on:first, from:firstPlay.t === firstPlay.d ? 'first_play' : 'first_play_estimated' } : null,
+    beaten_on: end,
+    completed_on: ach?.completed && ach.completed_at ? { on: dayOf(ach.completed_at), from: 'achievements' } : end,
+    dropped_on: end,
   };
   const out = {};
   for (const k of DATE_KINDS) {

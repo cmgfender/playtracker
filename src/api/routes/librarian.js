@@ -57,7 +57,7 @@ function review(db, include) {
     if (ids.has(id)) return;
     ids.add(id);
     const until = ignored.get(id);
-    const evidence = /^(balance:|igdb:|details:|day:)/.test(key) ? 'Verified data' :
+    const evidence = group === 'Details' ? 'Optional' : /^(balance:|igdb:|day:)/.test(key) ? 'Verified data' :
       group === 'Matches' || group === 'Editions' ? 'Possible match' : 'Needs review';
     issues.push({ id, group, evidence, game, title: g.title, cover_url: g.cover_url, why,
       state: until === 0 ? 'kept' : until > Date.now() ? 'later' : 'open', ...extra });

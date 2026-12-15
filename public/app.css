@@ -3085,3 +3085,9 @@ html.read-only .start-memories { display:none }
 
 .mem-end details { width:100%; color:var(--muted); font-size:.88rem; line-height:1.5 }
 .mem-end summary { cursor:pointer; min-height:44px; align-content:center }
+
+#g-plays .play-open { white-space:normal; overflow-wrap:anywhere; text-overflow:clip }
+#g-plays .play-row .amt { white-space:normal; max-width:38%; overflow-wrap:anywhere }
+
+.sd-message:not(:empty) { color:var(--bad); font-size:.88rem; line-height:1.45; margin-top:8px }
+.sd-edit input[aria-invalid=true] { border-color:var(--bad) }

@@ -1,4 +1,6 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
+import { knownLaunch } from '../../services/release-evidence.js';
+import { compareDates, dayOf } from '../../services/statusdates.js';
 import { checkMemories, dateMemory, dateTypedPlay } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
@@ -287,6 +289,12 @@ export function register(r, app, ctx) {
     }
     if (!e.baseline_min && !(minutes > 0)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
+    const floor = byHand && knownLaunch(e);
+    const checkStart = t => {
+      if (floor && t && compareDates(dayOf(t),floor)<0) {
+        throw new HttpError(400,e.title+' came out '+floor+'. Choose a date on or after release, or check the system.');
+      }
+    };
     const saveHistory = () => {
       // Only a typed playthrough takes its dates from this window. A
       // platform's own first and last played timestamps must stay intact.
@@ -305,6 +313,8 @@ export function register(r, app, ctx) {
       // coarse: answered as a period ("mostly 2018"), spread evenly over it - from the release
       // on, when the period began before the game came out
       const from = b.coarse === true ? periodStart(db, e, h, start, end) : start;
+      checkStart(from);
+      checkStart(end);
       h.manual = from || end ? { start: from || undefined, end: end || undefined, ...(b.coarse === true ? { coarse: true } : {}) } : null;
     }
     if ('stretches' in b) {
@@ -318,6 +328,7 @@ export function register(r, app, ctx) {
         const s0 = timeField(x || {}, 'first_played_at'); const e0 = timeField(x || {}, 'last_played_at');
         if (!s0 || !e0) throw new HttpError(400, `stretch ${i + 1} needs first_played_at and last_played_at`);
         if (e0 < s0) throw new HttpError(400, `stretch ${i + 1} ends before it starts`);
+        checkStart(s0);
         if (ts && s0 >= ts) throw new HttpError(400, `stretch ${i + 1} starts after tracking began`);
         const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
         if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `stretch ${i + 1}: minutes must be a whole number, 0 or more`);

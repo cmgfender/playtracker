@@ -2,6 +2,7 @@ import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
   undoToast, fail, modal, navigate, rerender, state, plural, setTitle, coverHue, tagHref, sized, imgSrc,
 } from '../app.js';
+import { exactPlaytime } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
 import { arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
@@ -194,9 +195,13 @@ export async function game(view, id, stale) {
   const plays = g.sessions.filter((x) => x.kind === 'play');
   const recent = plays.slice(0, 10).map((x) => ({ ...x, achievements: bySession.get(x.id) || { count: 0, items: [] } }));
   const nSessions = Math.max(s.sessions, plays.length);
+  const counted = g.entries.filter(e=>!e.excluded);
+  const addedOnly = !nSessions && counted.length>0 && counted.every(e=>e.kind==='playthrough');
+  const recalled = addedOnly && counted.length===1 ? playYears(counted[0]) : '';
+  const unknownHours = addedOnly && !s.total_minutes && !ach?.summary?.unlocked;
   // hours assumed for copies their platform reports no time for: a part of their own, never "estimated history"
   const assumedMin = Math.min(s.estimated_minutes || 0, g.entries.filter((e) => isAssumed(e) && !e.excluded).reduce((a, e) => a + e.playtime_min, 0));
-  const parts = [[s.tracked_minutes, 'since tracking', 'background:var(--accent-mark)'], [(s.estimated_minutes || 0) - assumedMin, 'before tracking', null, 'hatch'], [assumedMin, 'assumed', null, 'basis-assumed'],
+  const parts = [[s.tracked_minutes, 'since tracking', 'background:var(--accent-mark)'], [(s.estimated_minutes || 0) - assumedMin, addedOnly ? 'you added' : 'before tracking', null, 'hatch'], [assumedMin, 'assumed', null, 'basis-assumed'],
     [s.baseline_minutes, 'undated', 'background:var(--line-strong)']].filter(([m]) => m > 0);
   const relLine = releaseLine(g.franchise, { hasOriginalPlay: g.entries.some((e) => e.meta?.release) });
   const series = (curve?.series || []).map((x) => ({ ...x, label: x.key.endsWith('-01') && curve.series.length > 12 ? x.key.slice(0, 4) : seriesLabel(x.key, 'month'), major: x.key.endsWith('-01') && curve.series.length > 36, name: seriesName(x.key, 'month') }));
@@ -249,9 +254,9 @@ export async function game(view, id, stale) {
           <h1>${esc(g.title)}</h1>
           ${relLine ? `<div class="hero-rel small" id="g-release">${relLine}</div>` : ''}
           ${(() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}
-          <div class="hero-life">${s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })}</span><span class="muted">lifetime</span>`
+          <div class="hero-life">${unknownHours ? '<span class="big">Played</span><span class="muted">Hours unknown</span>' : s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${addedOnly ? exactPlaytime(s.total_minutes) : fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })}</span><span class="muted">lifetime</span>`
     : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${ach.summary.total.toLocaleString()} achievements · its platform reported no playtime</span>`}</div>
-          <div class="hero-line small muted">${nSessions ? `${plural(nSessions, 'session')} · ` : ''}${g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked play yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'not played yet'}</div>
+          <div class="hero-line small muted">${addedOnly ? (recalled ? 'Played in '+recalled : 'Added from memory') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked play yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'not played yet'}</div>
           ${stand.length ? `<div class="lg-stand hero-stand" id="g-stand">${stand.join('')}</div>` : ''}
           ${s.total_minutes ? `<div class="hero-split">
             <div class="split-bar">${parts.map(([m, , st, cls]) => `<i ${st ? `style="width:${pct(m)}%;${st}"` : `class="${cls === 'hatch' ? 'hatch-bg' : cls}" style="width:${pct(m)}%"`}></i>`).join('')}</div>
@@ -652,6 +657,16 @@ function evidenceChips(h) {
   ].filter(Boolean);
 }
 
+// A remembered year is not an exact launch or a session timestamp.
+function playYears(e) {
+  const manual = e.history?.manual;
+  const a = manual?.start ? new Date(manual.start).getFullYear() : null;
+  const b = manual?.end ? new Date(manual.end).getFullYear() : a;
+  if (a || b) return a && b && b!==a ? a+' – '+b : String(a || b);
+  const year = e.meta?.memory?.year;
+  return Number.isInteger(year) ? String(year) : '';
+}
+
 /** One copy of the game, as "Where your time comes from" shows it: nothing to press. */
 function sourceRow(e, g) {
   const h = e.history;
@@ -661,7 +676,7 @@ function sourceRow(e, g) {
     e.missing_since ? `<span style="color:var(--warn)">no longer in library since ${fmtDate(e.missing_since)}</span>` : ''].filter(Boolean).join(' · ');
   // a play you added says so, with its years: the tracking words (before tracking, spread evenly) are for copies
   const added = e.kind === 'playthrough';
-  const yrs = (() => { const m = h?.manual; const a = m?.start ? new Date(m.start).getFullYear() : null; const b = m?.end ? new Date(m.end).getFullYear() : a; return a ? (b && b !== a ? `${a} – ${b}` : String(a)) : ''; })();
+  const yrs = playYears(e);
   const what = added ? `You added this play${yrs ? ` · ${yrs}` : ''}` : hoursLine(e, g);
   const dated = added ? '' : datedLine(e);
   const key = `${isAssumed(e) ? 'assumed' : 'copy'}:${e.id}`;
@@ -680,7 +695,7 @@ function sourceRow(e, g) {
         ${h && !isAssumed(e) && !added && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map(esc).join(' · ')}</div>` : ''}
         ${facts && !added ? `<div class="sub">${facts}</div>` : ''}
         ${chips.length && !added ? `<details class="src-ev"><summary class="tiny muted">What the dates go by</summary><div class="evidence">${chips.map(([k, v]) => `<span class="badge">${k}: ${esc(v)}</span>`).join('')}</div></details>` : ''}</div>
-      <div class="amt">${fmtMin(e.playtime_min)}</div>
+      <div class="amt">${added ? (e.playtime_min ? exactPlaytime(e.playtime_min) : 'No time recorded') : fmtMin(e.playtime_min)}</div>
     </div>`;
 }
 
@@ -700,7 +715,10 @@ function sourcesCard(g) {
         <span class="small muted">${x.state === 'finished' ? 'finished · ' : x.state === 'playing' ? 'playing · ' : ''}${x.minutes ? fmtMin(x.minutes) : x.state === 'owned' ? 'not played' : 'no time on record'}</span></div>
       ${g.entries.filter((e) => x.entries.includes(e.id)).map((e) => sourceRow(e, g)).join('')}`).join('') + loose.map((e) => sourceRow(e, g)).join('');
   } else rows = g.entries.map((e) => sourceRow(e, g)).join('');
-  const kinds = [g.entries.some((e) => e.history && !isAssumed(e)) && '<span title="Hours the platform reported from before Vestigo was watching: the hours are real, their dates are estimated"><i class="dot hatch-dot"></i>From before tracking: real hours, estimated dates</span>',
+  const kinds = [
+    g.entries.some(e=>e.kind==='playthrough' && e.history?.manual?.year_only) && '<span><i class="dot hatch-dot"></i>You entered the hours. Dates within the year are estimates.</span>',
+    g.entries.some(e=>e.kind==='playthrough' && e.history?.mode==='undated') && '<span>Hours without dates count toward your total only.</span>',
+    g.entries.some(e=>e.history && e.kind!=='playthrough' && !isAssumed(e)) && '<span><i class="dot hatch-dot"></i>Earlier play can include estimated dates.</span>',
     g.entries.some(isAssumed) && '<span title="The platform reports no playtime for this game: the hours are a guess from its achievements, the dates come from the unlocks"><i class="dot basis-assumed"></i>Assumed: guessed hours</span>'].filter(Boolean);
   return `<div class="card" id="g-plays"><div class="card-h"><h2>Your plays</h2><span class="row" style="gap:6px">${warn ? `<a class="btn sm" href="#g-fix" id="g-fix-jump">${icon('info')}Dates to check</a>` : ''}<button type="button" class="btn sm" id="g-add-play" title="On another console, or years ago? Add that play.">${icon('plus')}Add a play</button></span></div>
       <div class="list">${rows}</div>
