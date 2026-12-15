@@ -741,3 +741,11 @@ export function findGame(text, games) {
   const { len, exact, ...hit } = best;
   return hit;
 }
+
+// Approval screens must show minute-level differences even for long games.
+export function exactPlaytime(minutes) {
+  const m = Math.round(Number(minutes) || 0);
+  const h = Math.floor(Math.abs(m) / 60), rest = Math.abs(m) % 60;
+  return (m < 0 ? '−' : '') + (h ? h.toLocaleString() + 'h' : '') +
+    (h && rest ? ' ' : '') + (rest || !h ? rest + 'm' : '');
+}

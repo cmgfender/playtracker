@@ -17,7 +17,7 @@
 // with seeded weights instead. The aggregates come from indexed SQL (entries, the per-day rollup,
 // achievements, session-length frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
-import { memo, dayKey, parseDay, addDays } from './stats.js';
+import { memo, dayKey, parseDay, addDays, playedGameIds } from './stats.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -106,6 +106,8 @@ function libraryRows(db, now) {
     }
     const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
     const overall = median([...all].sort((a, b) => a[0] - b[0]));
+    const played = playedGameIds(db);
+    for (const row of rows) row.is_played = played.has(row.id);
     return { rows, lengths, overall };
   });
 }
@@ -206,7 +208,7 @@ function signals(g, ctx) {
     why.dusty = { text: `${fmt(g.minutes)} played, untouched for ${span(daysSince)}`, value: Math.floor(daysSince) };
   }
   // played with no time on record (an older console reports unlocks and a last played date only): not new to you
-  const timeless = g.minutes === 0 && (lastAt > 0 || g.ach_unlocked > 0);
+  const timeless = g.minutes === 0 && (g.is_played || lastAt > 0 || g.ach_unlocked > 0);
   if (g.minutes < 60 && !timeless && (daysSince == null || daysSince >= 60)) {
     const since = typeof g.added === 'number' && g.added > 0 ? g.added : g.created_at;
     const age = Math.max(0, (now - since) / DAY);

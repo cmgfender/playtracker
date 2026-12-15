@@ -48,6 +48,22 @@ for (const runtime of ['server','ios']) {
     await page.locator('.modal').waitFor({state:'detached'});
     await page.locator('.lr-nav a[href="/librarian"]').click();
     await page.locator('#lr-review').click();
+    const queue = page.locator('[data-state=open]'), optional = page.locator('[data-state=details]');
+    await queue.waitFor(); // the click starts navigation before the review response arrives
+    const priority = await page.locator('.lr-item').count();
+    assert.ok(priority > 0);
+    assert.ok((await page.locator('.lr-hero h2').innerText()).startsWith(priority + ' '));
+    assert.equal(await queue.locator('span').innerText(),String(priority));
+    assert.equal(await page.locator('.lr-tag').filter({hasText:'Details'}).count(),0);
+    await optional.click();
+    assert.equal(await optional.evaluate(b => document.activeElement === b),true);
+    const detailCount = await page.locator('.lr-item').count();
+    assert.ok(detailCount > 0);
+    assert.equal(await optional.locator('span').innerText(),String(detailCount));
+    assert.equal(await page.locator('.lr-tag').filter({hasText:'Details'}).count(),detailCount);
+    await queue.click();
+    assert.equal(await queue.evaluate(b => document.activeElement === b),true);
+    if (runtime === 'ios') assert.equal(await page.locator('#lr-search').isVisible(),false);
     await page.locator('#lr-filter').fill('missing-title-test');
     assert.equal(await page.locator('.lr-item').count(),0);
     await page.locator('#lr-filter').fill('');
@@ -59,6 +75,12 @@ for (const runtime of ['server','ios']) {
     await page.locator('#lr-save-copy').click();
     await page.locator('.lr-line').filter({hasText:'scheduled'}).locator('[data-preview]').first().click();
     assert.ok(await page.locator('#lr-restore').isDisabled());
+    const preview = page.locator('.lr-restore-preview');
+    const hours = preview.getByRole('table',{name:'Library comparison'}).locator('tbody tr:last-child td');
+    assert.deepEqual(await hours.allTextContents(),['249h 30m','249h 30m']);
+    assert.match(await preview.locator('.lr-restore-notice').innerText(), /Recent fixes and current activity will be cleared/);
+    await preview.locator('summary').click();
+    assert.ok(await preview.locator('details p').isVisible());
     await page.locator('#lr-understand').check();
     await page.locator('#lr-restore').click();
     await page.getByText(/Library restored/).first().waitFor();
@@ -72,6 +94,7 @@ for (const runtime of ['server','ios']) {
     await page.locator('[data-decide="later"]').first().click();
     await page.locator('[data-state=later]').filter({hasText:'1'}).click();
     await page.locator('[data-decide=open]').first().click();
+    if (!await page.locator('#lr-search').isVisible()) await page.locator('.lr-aside summary').click();
     await page.locator('#lr-search').fill('Celeste');
     await page.locator('#lr-results button').first().click();
     await page.getByText('Correct hours',{exact:true}).first().click();

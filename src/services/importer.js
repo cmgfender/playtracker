@@ -129,7 +129,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     setGame: db.prepare('UPDATE games SET status = ?, rating = ?, notes = ?, favorite = ?, updated_at = ? WHERE id = ?'),
     // Older builds edited the manual window without rewriting the entry's
     // first/last columns. Compare the window the person actually saved.
-    playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.first_seen_at FROM entries e JOIN games g ON g.id = e.game_id
+    playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
         AND e.platform = ? AND e.playtime_min = ? ORDER BY e.id`),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
@@ -159,7 +159,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   let index = null; let synced = null; let byHand = null;
   const build = () => {
     index = new Map(); synced = new Map(); byHand = new Map();
-    for (const e of db.prepare("SELECT e.id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id").iterate()) {
+    for (const e of db.prepare("SELECT e.id, e.game_id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id").iterate()) {
       // (a playthrough you typed is never a file's or an account's copy)
       if (e.account_id == null && e.ext_id?.startsWith('playthrough:')) continue;
       const norm = normalizeTitle(e.title);
@@ -321,6 +321,25 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     return true;
   };
 
+  // A file can describe two releases with exactly the same title. Export numbers
+  // only relate rows in this file. They never identify a game in the destination.
+  const groups = new Map();
+  const owners = new Map();
+  const belongs = (key, id) => !key || ((!owners.has(id) || owners.get(id) === key)
+    && (!groups.has(key) || groups.get(key) === id));
+  const bind = (key, id) => {
+    if (key) { groups.set(key, id); owners.set(id, key); }
+  };
+  const importedGame = (key, title, row, match) => {
+    const id = groups.get(key) ?? match ?? findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null },
+      { autoMerge: !key && settings?.auto_merge_titles !== false, now });
+    bind(key, id);
+    if (!st.hasEntries.get(id)) {
+      if (flag(row.hidden)) st.hide.run(id);
+      if (flag(row.merge_locked)) lock.add(id);
+    }
+    return id;
+  };
   const fileHand = new Set();
   for (const row of rows) {
     if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(str(row.title || row.name || row.game).trim()));
@@ -333,6 +352,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (!title) { res.skipped++; continue; }
       const platform = canonicalPlatform(String(row.platform || row.source || 'import')) || 'import';
       const norm = normalizeTitle(title);
+      const group = Number(row.vestigo_group);
+      const key = Number.isSafeInteger(group) && group > 0 ? `${group}:${norm}` : null;
       // (an export numbers the second and later entries that share a title, platform and account - two
       // copies the library kept apart - so they arrive as the entries they were, not folded into one)
       const copy = Number.isInteger(Number(row.copy)) && Number(row.copy) >= 2 && Number(row.copy) <= 99 ? Number(row.copy) : 0;
@@ -368,19 +389,22 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           // its hours still came back from the export, undated - a restore never loses play
           try { p = readPlaythrough(db, null, { ...said, first_played_at: null, last_played_at: null, coarse: false }, { now }); } catch { res.skipped++; res.games--; continue; }
         }
-        const had = st.playthroughs.all(norm, p.platform, p.minutes).find(e => {
-          if (copy && usedHere.has(e.id)) return false;
+        // Match the saved window, then distinguish copies or same-title releases.
+        const matches = st.playthroughs.all(norm, p.platform, p.minutes).filter(e => {
           const window = JSON.parse(e.hist || '{}').manual;
           return (window?.start ?? null) === p.start && (window?.end ?? null) === p.end;
         });
-        const gid = had?.game_id ?? findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null }, { autoMerge: settings?.auto_merge_titles !== false, now });
+        const available = e => e && belongs(key, e.game_id) && (!usedHere.has(e.id) || (!copy && !key));
+        const candidates = matches.filter(available);
+        // A spreadsheet can reorder identical plays. Prefer matching details,
+        // then the original copy number, before falling back to export order.
+        const details = candidates.filter(e => e.status === row.status && (e.notes || '') === (row.notes || ''));
+        const numbered = matches[(copy || 1) - 1];
+        const had = details.length === 1 ? details[0] : available(numbered) ? numbered : candidates[0];
+        const gid = importedGame(key, title, row, had?.game_id);
         const tracked = past(row.tracked_from);
         const trackingStart = tracked && tracked >= (p.end || p.start || 0) ? tracked : undefined;
         if (!had) {
-          if (!st.hasEntries.get(gid)) {
-            if (flag(row.hidden)) st.hide.run(gid);
-            if (flag(row.merge_locked)) lock.add(gid);
-          }
           const undated = str(row.history?.mode ?? row.history_mode).toLowerCase() === 'undated';
           const id = insertPlaythrough(db, gid, p, { now, settings, trackingStart, undated });
           if (undated) res.history_choices = (res.history_choices || 0) + 1;
@@ -411,7 +435,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const extId = acc ? `import:${acc}:${norm}` : `import:${norm}`;
       // (the copy an earlier file made of this title on this platform family: "Xbox One" then
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
-      let entry = st.findEntry.get(platform, extId) ?? (GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
+      let entry = st.findEntry.get(platform, extId) ?? (key || GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
         : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && (!usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded)))) ?? null);
       // (Vestigo's own export lists each copy once: a Steam row and a PC row there are two copies the
       // library counted apart - "Same play?" answered separate, games merged - and stay two, or a
@@ -422,10 +446,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (entry && usedHere.has(entry.id) && !samePlatform(entry.platform, platform) && reported > 0) {
         markSame(db, entry.id, { importedMin: reported, platformMin: entry.playtime_min, from: platform, at: now });
       }
-      const same = entry ? null : indexed().get(`${platform}|${acc}|${norm}`);
-      const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : syncedFor(platform, acc, norm, reported)) : null;
+      const indexedEntry = entry ? null : indexed().get(`${platform}|${acc}|${norm}`);
+      const same = indexedEntry && belongs(key, indexedEntry.game_id) ? indexedEntry : null;
+      const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : key ? null : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
         let se = st.getEntry.get(syncedEntry.id);
+        bind(key, se.game_id);
         // the same play, counted once: the most either says (until you answer "Same play?"). The
         // platform's total stands; hours the file has beyond it are history from before tracking
         const surplus = wholeGame.has(norm) || !beyondRounding(Math.round(reported || 0), se.playtime_min) ? 0 : Math.round(reported) - se.playtime_min;
@@ -464,20 +490,18 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
       // 2) a manual / imported entry for this game is already here: join it
       let hand = null;
-      if (!entry && !same) {
+      if (!entry && !same && !key) {
         const spans = sessions.map((s) => { const m = Math.round(Number(s?.minutes)) || 0; const t = toTime(s?.started_at || s?.date || s?.start); return m > 0 && t ? [t, endOf(s, t, m), m] : null; }).filter(Boolean);
         hand = handLoggedFor(platform, acc, norm, reported || spans.reduce((a, x) => a + x[2], 0), lastPlayed, fileHand.has(norm), spans);
       }
       if (hand) { entry = st.getEntry.get(hand.id); rememberJoin(hand.id, norm); }
-      let gameId = entry?.game_id ?? same?.game_id ?? (same ? st.getEntry.get(same.id).game_id : null);
-      if (gameId == null) {
-        gameId = findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null }, { autoMerge: settings?.auto_merge_titles !== false, now });
-        if (!st.hasEntries.get(gameId)) {
-          // a game new to the library keeps the choices your export recorded
-          if (flag(row.hidden)) st.hide.run(gameId);
-          if (flag(row.merge_locked)) lock.add(gameId);
-        }
+      // The person may already have combined these editions in the destination.
+      // Leave their grouping alone rather than copying details across games.
+      if (entry && !belongs(key, entry.game_id)) {
+        (res.warnings ||= []).push(`${title}: this copy already belongs to a different game in your library. It was left unchanged.`);
+        res.skipped++; res.games--; continue;
       }
+      const gameId = importedGame(key, title, row, entry?.game_id ?? same?.game_id);
       if (!entry && same) entry = st.getEntry.get(same.id);
       const details = fillGame(gameId, row);
       const existed = !!entry;
@@ -583,7 +607,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -595,7 +619,17 @@ const iso = (t) => (Number.isFinite(t) && t && Math.abs(t) <= 8.64e15 ? new Date
  * histories never have to be built in memory. Yields string chunks.
  */
 export function* exportChunks(db, format = 'json') {
-  const rows = db.prepare(`SELECT e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name,
+  // Only names with multiple games need group numbers. Use local ordinals,
+  // not database IDs. Copies on different systems can belong to one game.
+  const groups = new Map();
+  const groupOf = r => {
+    if (!r.siblings) return {};
+    if (!groups.has(r.source_game)) groups.set(r.source_game, groups.size + 1);
+    return { vestigo_group: groups.get(r.source_game) };
+  };
+  const rows = db.prepare(`SELECT g.id source_game,
+      EXISTS (SELECT 1 FROM games other WHERE other.norm_title = g.norm_title AND other.id != g.id) siblings,
+      e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name,
       g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
@@ -640,7 +674,7 @@ export function* exportChunks(db, format = 'json') {
       const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
       const copy = (seenCsv.get(key) || 0) + 1;
       seenCsv.set(key, copy);
-      const rec = { title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
+      const rec = { ...groupOf(r), title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
         last_played: iso(r.last_played_at), status: r.status, rating: r.rating, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
@@ -667,7 +701,7 @@ export function* exportChunks(db, format = 'json') {
     const copy = (seen.get(key) || 0) + 1;
     seen.set(key, copy);
     const rec = {
-      title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
+      ...groupOf(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
       excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({

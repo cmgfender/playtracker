@@ -197,7 +197,13 @@ export function checkMemories(db, rows, igdb) {
     }
     selected.add(key(game.library_title || game.title));
     if (choice) matched.add(game.igdb_id);
-    if (row.year != null && (!Number.isInteger(row.year) || row.year < game.year)) {
+    // Dates count as much as a year: a play can't start before the release on this system.
+    const early = ['first_played_at','last_played_at'].some(k => {
+      if (row[k] == null) return false;
+      const at = new Date(row[k]);
+      return Number.isNaN(at.getTime()) || at.getUTCFullYear() < game.year;
+    });
+    if (early || (row.year != null && (!Number.isInteger(row.year) || row.year < game.year))) {
       throw new HttpError(400, 'Choose the release year on this system or later, or leave the year open.');
     }
     return {title:game.library_title || game.title,record:choice?.record};

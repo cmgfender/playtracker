@@ -1,3 +1,4 @@
+import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // Stats are computed from 'play' sessions. A session only tells us minutes played inside a
 // window (the time between two syncs); when the exact time is unknown the minutes are spread
 // evenly across the window so weekly/monthly syncs still yield sensible daily charts.
@@ -418,21 +419,8 @@ export function heatmap(db, { year, gameId, platform, estimates = 'include' } = 
   });
 }
 
-// Use one rule for Library, game detail, Lifetime and the played-game set.
-// An older console may only supply a date or unlock. A locked achievement
-// or a purchase date isn't evidence. Never count an excluded copy.
-// Excluding a copy removes that copy's evidence, including unlocks. A
-// completion date or status belongs to the game regardless of its copies.
-export const GAME_PLAYED = `EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND (
-  g.status IN ('beaten', 'completed', 'playing', 'dropped')
-  OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL
-  OR (e.excluded = 0 AND (
-    e.playtime_min > 0 OR e.last_played_at > 0 OR e.last_session_at > 0 OR e.first_played_at > 0
-    OR (e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%')
-    OR json_extract(e.hist, '$.first_played_at') > 0
-    OR EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
-  ))
-))`;
+// Apply the same evidence rules in Library, Lifetime and the played-game set.
+export const GAME_PLAYED = `EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND (${GAME_HISTORY} OR ${ENTRY_HISTORY}))`;
 export function playedGameIds(db) {
   return memo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE ${GAME_PLAYED}`).all().map(r => r.id)));
 }

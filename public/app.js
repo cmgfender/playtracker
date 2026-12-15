@@ -1,4 +1,5 @@
 import './offline-edits.js';
+import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
@@ -97,6 +98,7 @@ export function plat(p) {
   return { label, color: `hsl(${h} 70% 60%)`, short: String(p)[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
+export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
 export const platTag = (p) => `<span class="plat">${platDot(p)}${esc(plat(p).label)}</span>`;
 /** Account chip: the platform's letter on a tint of its colour, never white text on a solid fill. */
 export const platIcon = (p, size = 34) => `<span class="plat-ic" style="--pc:${plat(p).color};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px" title="${esc(plat(p).label)}" aria-hidden="true">${esc(plat(p).short)}</span>`;
@@ -186,7 +188,11 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-reload],[data-back]');
   if (!el) return;
   if ('reload' in el.dataset) { location.reload(); return; }
-  if (history.length > 1) { e.preventDefault(); e.stopPropagation(); history.back(); }
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+  // A deep link can have history on a completely different site.
+  e.preventDefault(); e.stopPropagation();
+  if (history.state?.n > 0) history.back();
+  else navigate(el.getAttribute('href') || '/library', { replace: true });
 }, true);
 
 /** Cover art, or a tinted placeholder (colours from app.css, per theme) with the title and a monogram. */
@@ -319,6 +325,9 @@ export function setTitle(page = '') {
 }
 
 // ---------- API client ----------
+// A connected device can still be talking to an older server.
+export const hasPlayed = (g) => g.is_played ?? g.played ?? !!(g.minutes || g.last_played_at || ['playing', 'beaten', 'completed', 'dropped'].includes(g.status));
+
 // Long-lived native sheets must not carry an old game ID across sign-out.
 export function sessionGuard() {
   const generation = sessionGeneration;
@@ -1774,11 +1783,14 @@ if (window.vestigoApp) {
 
 // ---------- command palette and keyboard shortcuts ----------
 /** Settings sections with the words their own search knows ("dark", "csv"): the palette finds them by those too. */
-const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => id !== 'ios-app' || window.vestigoApp);
+const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => {
+  if (id === 'ios-app') return !!window.vestigoApp;
+  return state.runtime !== 'ios' || !['security','tokens'].includes(id);
+});
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -1798,13 +1810,13 @@ function download(href) {
   document.body.append(a); a.click(); a.remove();
 }
 const ACTIONS = () => [
-  { label: 'Add play', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
-  { label: 'Add a game', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
-  { label: 'What should I play?', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
+  { label: 'Add play', kw: 'log a session record time minutes hours played yesterday manually', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
+  { label: 'Add a game', kw: 'new game manually by hand without play', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
+  { label: 'What should I play?', kw: 'recommend a game next suggestion pick', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
   { label: 'Sync all', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
-  { label: 'Connect an account', icon: 'plus', run: () => navigate('/accounts?add=1') },
+  { label: 'Connect an account', kw: 'link account sign in', icon: 'plus', run: () => navigate('/accounts?add=1') },
   { label: 'Toggle theme', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
@@ -1814,16 +1826,13 @@ const PAGES = () => [
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
   // the pages inside Activity and You
-  ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
+  ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
     ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
   // a status word opens the library on those games ("backlog", "wishlist", "finished")
   ...Object.entries(STATUSES).filter(([k]) => k !== 'unset').map(([k, v]) => ({ label: `Library: ${v.label}`, icon: 'library', href: `/library?status=${k}`, sub: 'Games with this status', kw: STATUS_WORDS[k] || '' })),
   ...SETTINGS_SECTIONS().map(([id, label, , , kw]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup', kw })),
 ];
 const STATUS_WORDS = { wishlist: 'want to play wish', backlog: 'to play pile shame', beaten: 'finished done', completed: 'finished 100% platinum done', playing: 'now current', dropped: 'abandoned gave up quit', paused: 'on hold' };
-/** Does every word of the query start a word of `text` (or appear in it)? */
-const matches = (text, q) => { const t = text.toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
-
 let paletteOpen = null;
 /** The open palette, not one still sliding away. */
 const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
@@ -1866,25 +1875,28 @@ export function palette() {
       const search = () => {
         const q = input.value.trim();
         const my = ++seq;
-        // a page's name first, then pages found only by their words
-        const named = (p) => matches(`${p.label} ${p.sub}`, q);
-        const pagesHit = (q ? [...PAGES().filter(named), ...PAGES().filter((p) => !named(p) && p.kw && matches(p.kw, q))] : navItems().slice(0, 6).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group }))).slice(0, 6);
-        const actionsHit = q ? ACTIONS().filter((a) => matches(a.label, q)) : ACTIONS().slice(0, 4);
-        const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.manual_system ? `${esc(g.manual_system)} · ` : g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : 'Unplayed'}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
+        const {pagesHit,actionsHit} = q ? searchDestinations(q,PAGES(),ACTIONS()) : {
+          pagesHit: navItems().slice(0,6).map(n => ({ label:n.label, icon:n.icon, href:n.href, sub:n.group === 'Track' ? '' : n.group })),
+          actionsHit: ACTIONS().slice(0,4),
+        };
+        const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
+        if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
+          sub:'Passwords and TV pairing are managed on your Vestigo server. Open Help.'});
+        const gameItem = (g) => ({ game: g, label: g.title, sub: `${esc(platformNames(g))} · ${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q } : {}), limit: '6', hidden: 'all', sort: 'recent' })}`), series]).then(([r, fr]) => {
+        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all' } : { played: 'true' }), limit: '6', sort: 'recent' })}`), series]).then(([r, fr]) => {
           if (my !== seq || !el.isConnected) return;
           // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
           const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
           const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Not in your library: add it, played or not', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
-          draw([{ id: 'games', title: q ? 'Games' : 'Recently played', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
+          draw([{ id: 'games', title: q ? 'Games' : 'Played games', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
         }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
         return pending;
       };
       const run = async (o, shift = false) => {
-        if (!o) return;
+        if (!o || !el.isConnected || el.closest('.overlay.closing')) return;
         close();
         if (o.game) {
           if (shift) addPlaySheet(await api(`/games/${o.game.id}`).catch(() => o.game));
@@ -1892,7 +1904,17 @@ export function palette() {
         } else if (o.href) navigate(o.href);
         else o.run();
       };
-      input.addEventListener('input', () => { clearTimeout(timer); const t = new Promise((r) => { timer = setTimeout(() => r(search()), 120); }); pending = t; });
+      input.addEventListener('input', () => {
+        // Retire the old query immediately. Its response and tap targets
+        // must not survive while the next search is waiting to start.
+        ++seq;
+        clearTimeout(timer);
+        opts = [];
+        list.replaceChildren();
+        input.removeAttribute('aria-activedescendant');
+        el.querySelector('#pal-live').textContent = 'Searching…';
+        pending = new Promise(resolve => { timer = setTimeout(() => resolve(search()), 120); });
+      });
       input.addEventListener('keydown', async (e) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive(active + (e.key === 'ArrowDown' ? 1 : -1)); } else if (e.key === 'Enter') {
           e.preventDefault();

@@ -116,3 +116,46 @@ test('Remember uses series release identity and preserves editions after save an
   await call('/games',{title:'God of War',merge:false});
   assert.equal((await list()).filter(g=>g.title==='God of War').length,0);
 });
+
+test('RetroAchievements matches two-name consoles and titles with the article at the end', async () => {
+  const { retroClues } = await import('../public/memories.js');
+  const games = [
+    { title: 'The Legend of Zelda: Ocarina of Time', platform: 'n64', aliases: ['Ocarina of Time'] },
+    { title: 'Super Metroid', platform: 'snes', aliases: [] },
+    { title: 'The Legend of Zelda', platform: 'nes', aliases: [] },
+  ];
+  const labels = { n64: 'Nintendo 64', snes: 'SNES', nes: 'NES' };
+  const clues = retroClues({ Results: [
+    { Title: 'Legend of Zelda, The: Ocarina of Time', ConsoleName: 'Nintendo 64', NumAwarded: 3 },
+    { Title: 'Super Metroid', ConsoleName: 'SNES/Super Famicom', HighestAwardKind: 'mastered' },
+    { Title: '~Hack~ Legend of Zelda, The', ConsoleName: 'NES/Famicom', NumAwarded: 9 },
+    { Title: 'Legend of Zelda, The [Subset - Bonus]', ConsoleName: 'NES/Famicom', NumAwarded: 9 },
+  ] }, games, labels);
+  assert.deepEqual([...clues], [
+    ['n64:The Legend of Zelda: Ocarina of Time', 'RetroAchievements progress'],
+    ['snes:Super Metroid', 'Beaten on RetroAchievements'],
+  ]);
+});
+
+test('RetroAchievements matches distinct scripts, ignores empty names and withholds ambiguous badges', async () => {
+  const {retroClues} = await import('../public/memories.js');
+  const games = [
+    {platform:'ps2', title:'勇者', aliases:['Hero', 'Shared', '勇者']},
+    {platform:'ps2', title:'大冒険', aliases:['Shared', '']},
+    {platform:'ps1', title:'Hero', aliases:[]},
+    {platform:'gb', title:'Pokémon Red', aliases:[]},
+    {platform:'ps2', title:'ガ', aliases:[]},
+  ];
+  const labels = {ps2:'PlayStation 2', ps1:'PlayStation', gb:'Game Boy'};
+  const read = (Title, ConsoleName = 'PlayStation 2', list = games) =>
+    [...retroClues([{Title, ConsoleName, HighestAwardKind:'mastered'}],list,labels).keys()];
+  assert.deepEqual(read('勇者'),['ps2:勇者']);
+  assert.deepEqual(read('Hero'),['ps2:勇者']);
+  assert.deepEqual(read('Hero','PlayStation'),['ps1:Hero']);
+  assert.deepEqual(read('Pokemon Red','Game Boy'),['gb:Pokémon Red']);
+  assert.deepEqual(read('カ'),[]);
+  for (const title of ['別作品', '', '   ', '!!!', 'Shared']) {
+    assert.deepEqual(read(title),[]);
+    assert.deepEqual(read(title,'PlayStation 2',games.slice().reverse()),[]);
+  }
+});
