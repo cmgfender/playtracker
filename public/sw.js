@@ -118,6 +118,8 @@ async function fetchRestore(req) {
 async function reviseSavedGames(cache, edit) {
   const session = await savedSession(cache);
   if (!session?.label) return;
+  const prior = await cache.match('/api/v1' + edit.route);
+  const detail = prior?.headers.get(LABEL) === session.label ? await prior.json().catch(() => null) : null;
   await Promise.all((await cache.keys()).map(async req => {
     const url = new URL(req.url);
     const key = url.pathname.replace(/^\/api\/v1/, '') + url.search;
@@ -125,7 +127,7 @@ async function reviseSavedGames(cache, edit) {
     const hit = await cache.match(req);
     if (!hit || hit.headers.get(LABEL) !== session.label) return;
     const data = await hit.json().catch(() => null);
-    const updated = edit.update(key, data);
+    const updated = edit.update(key, data, detail);
     if (!updated) await cache.delete(req);
     else if (updated !== data) {
       const headers = new Headers(hit.headers);

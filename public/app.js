@@ -432,15 +432,18 @@ async function reviseSavedGames(edit) {
         const tx = db.transaction('answers', 'readwrite');
         tx.oncomplete = tx.onabort = resolve;
         const store = tx.objectStore('answers');
+        // IndexedDB processes these requests in order in one transaction.
+        const prior = store.get(edit.route);
         const keys = store.getAllKeys();
         keys.onsuccess = () => {
+          const detail = prior.result?.library === library ? prior.result.data : null;
           for (const key of keys.result) {
             if (!edit.matches(key)) continue;
             const read = store.get(key);
             read.onsuccess = () => {
               const record = read.result;
               if (record?.library !== library) return;
-              const data = edit.update(key, record.data);
+              const data = edit.update(key, record.data, detail);
               if (!data) store.delete(key);
               else if (data !== record.data) store.put({...record,data}, key);
             };

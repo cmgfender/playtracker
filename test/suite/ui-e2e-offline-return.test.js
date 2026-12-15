@@ -128,12 +128,19 @@ for (const phone of [false, true]) {
     await page.evaluate(async id => {
       const {api} = await import('/app.js');
       await api('/games?limit=1&hidden=all');
-      await api('/games/' + id, {method:'PATCH',body:{title:'Evening Pond',notes:'Second playthrough'}});
+      await api('/games?favorite=true&sort=playtime');
+      await api('/games/' + id, {method:'PATCH',body:{title:'Evening Pond',notes:'Second playthrough',favorite:true}});
     }, saved.id);
     await offline();
     page = await open();
     await page.locator('#lib-items .tile .t').filter({hasText:/^Evening Pond$/}).waitFor();
     assert.equal(await detail(page), 'Evening Pond');
+    const savedList = (page, path) => page.evaluate(async path => {
+      const {api} = await import('/app.js');
+      const list = await api(path);
+      return [list.items.map(g => g.title),list.total,list.total_minutes,list.max_minutes];
+    }, path);
+    assert.deepEqual(await savedList(page,'/games?favorite=true&sort=playtime'),[['Evening Pond'],1,37,37]);
     await online();
     await page.evaluate(async id => {
       const {api} = await import('/app.js');
@@ -142,12 +149,8 @@ for (const phone of [false, true]) {
     await offline();
     page = await open();
     assert.equal(await detail(page), null);
-    const savedTitles = await page.evaluate(async () => {
-      const {api} = await import('/app.js');
-      const list = await api('/games?limit=1&hidden=all');
-      return list.items.map(g => g.title);
-    });
-    assert.deepEqual(savedTitles, []);
+    assert.deepEqual(await savedList(page,'/games?limit=1&hidden=all'),[[],0,0,0]);
+    assert.deepEqual(await savedList(page,'/games?favorite=true&sort=playtime'),[[],0,0,0]);
     await online();
     await page.goto(server.origin + '/more');
     await page.locator('#view [data-action="logout"]').click();

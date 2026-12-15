@@ -1,3 +1,32 @@
+// Use only gameRow fields for a new list item. Edit receipts and details
+// (including entries, dates and private change history) stay out of lists.
+const listFields = ['id','title','cover_url','status','rating','notes','favorite','hidden','merge_locked',
+  'minutes','recent_minutes','manual_system','platforms','entry_count','last_played_at','created_at','updated_at'];
+
+function belongs(game, url) {
+  if (!game) return false;
+  const hidden = url.get('hidden');
+  if (hidden === 'only' ? !game.hidden : !['true','all'].includes(hidden) && game.hidden) return false;
+  if (['true','1'].includes(url.get('favorite')) && !game.favorite) return false;
+  return !url.get('status') || url.get('status').split(',').includes(game.status);
+}
+
+// Match the server's explicit sorts when inserting or repositioning a row.
+// Release dates and the user's default sort aren't part of a saved list.
+function orderRows(items, sort) {
+  const playtime = (a, b) => b.minutes - a.minutes || a.id - b.id;
+  const fold = title => title.replace(/[A-Z]/g, c => c.toLowerCase());
+  if (sort === 'playtime') items.sort(playtime);
+  if (sort === 'added') items.sort((a,b) => b.created_at - a.created_at || a.id - b.id);
+  if (sort === 'rating') items.sort((a,b) => (b.rating ?? -1) - (a.rating ?? -1) || playtime(a,b));
+  if (sort === 'recent') items.sort((a,b) => b.last_played_at - a.last_played_at || playtime(a,b));
+  if (sort === 'trending') items.sort((a,b) => b.recent_minutes - a.recent_minutes || playtime(a,b));
+  if (sort === 'title') items.sort((a,b) => {
+    const x = fold(a.title), y = fold(b.title);
+    return x === y ? a.id - b.id : x < y ? -1 : 1;
+  });
+}
+
 // Shared by the page (IndexedDB) and the classic service worker (CacheStorage).
 // Only a live, confirmed result can change an offline game. The PATCH reply
 // lacks the detail page's sessions and charts. Keep those from the GET.
@@ -15,37 +44,65 @@ function gameEdit(path, method, status, data) {
     for (const key of ['title','notes','status','rating','cover_url','hidden','favorite','merge_locked','dates','updated_at']) {
       if (key in data && key in game) next[key] = data[key];
     }
+    if (Array.isArray(game.sessions) && game.title !== data.title) {
+      next.sessions = game.sessions.map(row => row.game_id === id ? {...row,title:data.title} : row);
+    }
     return next;
   }
   return {
+    route,
     matches(key) {
       const p = key.split('?')[0];
       return p === '/games' || p === route || (remove && p.startsWith(route + '/'));
     },
     // A null answer removes the saved response. Returning the original
     // object avoids rewriting pages that don't contain the affected game.
-    update(key, value) {
+    update(key, value, detail) {
       const [p, params] = key.split('?');
       if (p !== '/games') return remove || value?.id !== id ? null : patch(value);
       if (!Array.isArray(value?.items)) return value;
       const index = value.items.findIndex(g => g.id === id);
-      if (index === -1) return value;
-      // A saved search or a later page may have different membership now.
       const url = new URLSearchParams(params);
-      if (url.get('q') || Number(url.get('offset'))) return null;
-      const items = [...value.items];
-      const next = remove ? null : patch(items[index]);
-      const visibility = url.get('hidden');
-      const visible = next && (visibility === 'only' ? next.hidden :
-        visibility === 'all' || visibility === 'true' || !next.hidden);
-      const favorites = ['true','1'].includes(url.get('favorite'));
-      const status = url.get('status');
-      if (!visible || (favorites && !next.favorite) || (status && !status.split(',').includes(next.status))) {
-        items.splice(index, 1);
-        return {...value, items, total:Math.max(0, (value.total ?? value.items.length) - 1)};
+      if (url.get('q') || Number(url.get('offset'))) return index < 0 ? value : null;
+      const total = value.total ?? value.items.length;
+      let before = value.items[index];
+      let next;
+      if (index < 0) {
+        // For an incomplete page we need the previous detail from this
+        // session to know whether the totals already included the game.
+        if ([...url.keys()].some(k => !['limit','offset','sort','hidden','favorite','status'].includes(k))) return value;
+        const hasRow = g => g?.id === id && g.entry_count > 0 && Number.isFinite(g.minutes) && Array.isArray(g.platforms);
+        if (total > value.items.length) {
+          if (!hasRow(detail)) return value;
+          if (belongs(detail,url)) before = detail;
+        }
+        if (!remove) {
+          if (!hasRow(data)) return value;
+          if (belongs(data,url)) next = Object.fromEntries(listFields.filter(k => k in data).map(k => [k,data[k]]));
+        }
+        if (!!before === !!next) return value;
+      } else {
+        next = remove ? null : patch(before);
+        if (!belongs(next,url)) next = null;
       }
-      items[index] = next;
-      return {...value, items};
+      const items = [...value.items];
+      if (index < 0) {
+        if (next) items.push(next);
+      } else if (next) items[index] = next;
+      else items.splice(index,1);
+      const result = {...value,items};
+      if (next && (!before || before.title !== next.title || before.rating !== next.rating)) orderRows(items,url.get('sort'));
+      if (!before || !next) {
+        result.total = Math.max(0, total + (next ? 1 : -1));
+        // Counts cover all pages even when only the first one is saved.
+        if ('total_minutes' in value) result.total_minutes = Math.max(0,value.total_minutes + (next?.minutes ?? 0) - (before?.minutes ?? 0));
+        if ('max_minutes' in value) {
+          if (next) result.max_minutes = Math.max(value.max_minutes,next.minutes);
+          else if (before.minutes === value.max_minutes) result.max_minutes = items.reduce((n,g) => Math.max(n,g.minutes),0);
+        }
+        if (value.limit > 0 && items.length > value.limit) items.length = value.limit;
+      }
+      return result;
     },
   };
 }

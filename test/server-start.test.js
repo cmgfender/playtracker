@@ -439,3 +439,20 @@ for (const order of ['separate games', 'same game', 'reversed']) {
     assert.deepEqual((await saved('/games')).items.map(g => g.title),id === 2 ? ['Day','Night'] : ['Night','Mountain']);
   });
 }
+
+test('the phone page uses saved detail to adjust totals for an off-page deletion only once', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const first = {id:1,title:'Highland',minutes:85};
+  const other = {id:2,title:'Meadow',minutes:30,hidden:false,entry_count:1,platforms:['manual']};
+  const initial = {total:3,limit:1,items:[first],total_minutes:135,max_minutes:85};
+  const all = '/games?limit=1&hidden=all&sort=playtime';
+  const c = client({...stores,send:(p,opt) => p === '/auth/status' ? allowed : opt.method === 'DELETE' ?
+    {body:{ok:true}} : {body:p === all ? initial : other}});
+  await c.api('/auth/status');
+  await c.api(all);
+  await c.api('/games/2');
+  await c.api('/games/2',{method:'DELETE'});
+  await c.api('/games/2',{method:'DELETE'});
+  const cold = client({...stores,send:offline});
+  assert.deepEqual(await cold.api(all),{...initial,total:2,total_minutes:105});
+});

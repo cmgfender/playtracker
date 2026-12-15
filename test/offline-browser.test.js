@@ -247,3 +247,67 @@ test('offline edits leave other game IDs and unrelated HTTP errors alone', () =>
   assert.ok(!remove.matches('/games/70'));
   assert.ok(!remove.matches('/games/70/achievements'));
 });
+
+test('confirmed edits add eligible rows to saved collections, in order and without detail fields', () => {
+  const request = globalThis.vestigoGameRequests();
+  const game = {id:7,title:'Evergreen',hidden:false,favorite:true,status:'completed',minutes:61,
+    platforms:['manual'],entry_count:1,manual_system:'PS2',last_played_at:123};
+  const edit = request('/games/7').confirm('PATCH',200,{...game,change:{id:99},entries:[{meta:'private'}],stamped:true});
+  const other = {...game,id:8,title:'Bay',minutes:40};
+  const saved = {total:1,total_minutes:40,max_minutes:40,items:[other]};
+  const path = '/games?favorite=true&status=playing,completed&sort=playtime';
+  const expected = {total:2,total_minutes:101,max_minutes:61,items:[game,other]};
+  const result = edit.update(path,saved);
+  assert.deepEqual(result,expected);
+  assert.deepEqual(edit.update(path,result),expected);
+  assert.deepEqual(edit.update('/games?sort=title',saved).items,[other,game]);
+  assert.deepEqual(edit.update(path,{...saved,limit:1}),{...expected,limit:1,items:[game]});
+  for (const excluded of ['hidden=only','status=playing','platform=steam','q=other','offset=5','tag=genre:Shooter']) {
+    assert.equal(edit.update('/games?'+excluded,saved),saved,excluded);
+  }
+  const partial = {...saved,total:400};
+  assert.equal(edit.update(path,partial),partial);
+});
+
+test('removing the longest game fixes minutes and scale, retaining minutes from later pages', () => {
+  const request = globalThis.vestigoGameRequests();
+  const old = {id:7,title:'Evergreen',minutes:61,favorite:true};
+  const other = {id:8,title:'Bay',minutes:40,favorite:true};
+  const saved = {total:2,total_minutes:101,max_minutes:61,items:[old,other]};
+  const path = '/games?sort=playtime&favorite=true';
+  const edit = request('/games/7').confirm('PATCH',200,{...old,favorite:false});
+  const remaining = {total:1,total_minutes:40,max_minutes:40,items:[other]};
+  assert.deepEqual(edit.update(path,saved),remaining);
+  const remove = request('/games/7').confirm('DELETE',200,{ok:true});
+  assert.deepEqual(remove.update(path,{...saved,total:3,total_minutes:130}),{...remaining,total:2,total_minutes:69});
+  const missing = request('/games/8').confirm('GET',404,{error:'Game not found'});
+  assert.deepEqual(missing.update(path,remaining),{total:0,total_minutes:0,max_minutes:0,items:[]});
+});
+
+test('renaming a game keeps its session history with the current game title', () => {
+  const old = {id:7,title:'Evergreen',sessions:[{game_id:7,title:'Evergreen',minutes:61,note:'Evergreen'}],
+    entries:[{title:'Store name'}]};
+  const edit = globalThis.vestigoGameRequests()('/games/7').confirm('PATCH',200,{id:7,title:'Summit'});
+  assert.deepEqual(edit.update('/games/7?sessions=8',old),{...old,title:'Summit',sessions:[{...old.sessions[0],title:'Summit'}]});
+  assert.equal(old.sessions[0].title,'Evergreen');
+});
+
+test('cached game detail corrects the totals for an edit outside the saved first page', async () => {
+  const cache = new Map(), run = worker(cache);
+  await run('/auth/status',ok);
+  const first = {id:1,title:'Highland',minutes:85};
+  const other = {id:2,title:'Meadow',minutes:30,hidden:false,entry_count:1,platforms:['manual']};
+  const initial = {total:2,limit:1,items:[first],total_minutes:115,max_minutes:85};
+  await run('/games',() => Response.json(initial));
+  await run('/games/2',() => Response.json(other));
+  const read = async () => (await worker(cache)('/games',disconnected)).json();
+  await run('/games/2',() => Response.json({...other,hidden:true}),'PATCH');
+  const single = {...initial,total:1,total_minutes:85};
+  assert.deepEqual(await read(),single);
+  await run('/games/2',() => Response.json(other),'PATCH');
+  assert.deepEqual(await read(),initial);
+  await run('/games/2',() => Response.json({ok:true}),'DELETE');
+  assert.deepEqual(await read(),single);
+  await run('/games/2',() => Response.json({error:'Game not found'},{status:404}));
+  assert.deepEqual(await read(),single);
+});
