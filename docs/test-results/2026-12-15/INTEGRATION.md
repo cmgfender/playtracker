@@ -13,6 +13,10 @@ The two integration PRs are [server #184](https://github.com/cmgfender/playtrack
 | Two features registered GET /api/v1/librarian. | Keep the existing review endpoint. Give Checkup a dedicated endpoint, a home in Librarian and links to individual games. Older /tidy links remain valid. |
 | The history test tried to select an option hidden by the new year chips. | Open More choices before leaving a game out of charts. |
 
+## Runtime
+
+The dependency PR targeted Node 25, which is [end of life](https://nodejs.org/en/about/previous-releases). Use Node 26 LTS in the Docker image, server suite, lint and server-side engine check. CI checks the test runtime against the Dockerfile before running the suite.
+
 ## Local evidence
 
 - The targeted server run passed 389 of 389 tests, including history, played counts, imports, playthroughs, Checkup and Library.

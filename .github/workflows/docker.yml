@@ -18,7 +18,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
+      - name: Check the test runtime matches the image
+        run: |
+          node --version
+          node -e "const tag = /^FROM node:(\d+)-alpine$/m.exec(require('node:fs').readFileSync('Dockerfile','utf8')); if (tag?.[1] !== process.versions.node.split('.')[0]) process.exit(1)"
       # The browser UI tests (test/suite/ui-e2e*.test.js) skip without Playwright, so it is installed
       # for the run only: the app itself has no dependencies, and nothing is added to package.json.
       # the browser is kept between runs (keyed by the Playwright version below)
@@ -51,8 +55,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
-      - run: npm install --no-save --no-package-lock eslint@9 @eslint/js@9 globals@17 typescript@5 @types/node@22
+          node-version: 26
+      - run: npm install --no-save --no-package-lock eslint@9 @eslint/js@9 globals@17 typescript@5 @types/node@26
       - run: npx eslint src public scripts test
       - run: npx tsc -p jsconfig.json
 
@@ -82,7 +86,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.HAS_TOKEN == 'true'
         with:
-          node-version: 22
+          node-version: 26
       - name: Build the iPhone engine from this checkout and run its tests
         if: env.HAS_TOKEN == 'true'
         working-directory: vestigo-ios/engine
