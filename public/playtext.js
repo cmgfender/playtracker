@@ -718,9 +718,13 @@ export function findGame(text, games) {
         const one = !name.includes(' ');
         const start = at[i]; const end = at[i + name.length - 1] + 1;
         if (okL && okR && (!one || (name.length >= 4 && (i === 0 || /[A-Z0-9]/.test(src[start]))))) {
-          if (!best || name.length > best.len) {
-            best = { id: g.id, title: g.title, start, end, len: name.length };
-          } else if (best.start === start && best.end === end && best.id !== g.id) {
+          // Prefer a full title over another game's shortened alias for
+          // the same words, regardless of which result was returned first.
+          const exact = name === full;
+          const same = best && best.start === start && best.end === end;
+          if (!best || name.length > best.len || (same && exact && !best.exact)) {
+            best = { id: g.id, title: g.title, start, end, len: name.length, exact };
+          } else if (same && exact === best.exact && best.id !== g.id) {
             // Two editions can share a title or subtitle. Their order is
             // recent play, which says nothing about this particular session.
             best.choices ||= [{ id: best.id, title: best.title }];
@@ -734,6 +738,6 @@ export function findGame(text, games) {
   }
   if (!best) return null;
   if (best.choices) return { choices: best.choices, start: best.start, end: best.end };
-  const { len, ...hit } = best;
+  const { len, exact, ...hit } = best;
   return hit;
 }

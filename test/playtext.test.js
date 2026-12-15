@@ -557,3 +557,17 @@ test('A shared title or subtitle never silently chooses the most recent game', (
   assert.equal(findGame('God of War III today',[...copies,sequel]).id,3);
   assert.equal(findGame('God of War yesterday',[sequel,...copies]).choices.length,2);
 });
+
+test('An exact game name takes priority over a shared short form in any order', () => {
+  const game = { id: 1, title: 'Hollow Knight' };
+  const edition = { id: 2, title: 'Hollow Knight: Voidheart Edition' };
+  const sequel = { id: 3, title: 'Hollow Knight: Silksong' };
+  for (const library of [[game, edition, sequel], [edition, game, sequel], [sequel, edition, game]]) {
+    assert.equal(findGame('45 min hollow knight this morning', library).id, game.id);
+    assert.equal(findGame('2 hours of Hollow Knight yesterday', library).id, game.id);
+    assert.equal(findGame('30 min Hollow Knight: Voidheart Edition', library).id, edition.id);
+    assert.equal(findGame('Hollow Knight: Silksong yesterday', library).id, sequel.id);
+  }
+  const twin = { id: 4, title: game.title };
+  assert.deepEqual(findGame('Hollow Knight today', [edition, game, twin, sequel]).choices, [game, twin]);
+});
