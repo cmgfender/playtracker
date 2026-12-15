@@ -6,7 +6,7 @@ import { statusSuggestions } from '../../services/statussuggest.js';
 import { stillPlaying } from '../../services/status.js';
 import { reinferMany } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
-import { HttpError, toInt } from '../../util.js';
+import { scanRows, HttpError, toInt } from '../../util.js';
 
 const CHECKS = [...Object.keys(FILLS), ...FINDINGS];
 const WORD = { 'start-dates': 'start date', 'completed-dates': '100% date', 'dropped-dates': 'dropped date' };
@@ -35,7 +35,7 @@ export function register(r, app, ctx) {
       : kind === 'fill' ? fillItems(db,id) : findingItems(db,id);
     // One indexed scan, no per-card fetches or hidden/excluded copies.
     const systems = new Map();
-    for (const e of db.prepare('SELECT game_id,title,meta,platform FROM entries WHERE excluded=0').iterate()) {
+    for (const e of scanRows(db, 'SELECT game_id,title,meta,platform FROM entries WHERE excluded=0')) {
       const platform = copyPlatform(e);
       const label = copyLabel(platform) || ({manual:'Manual',custom:'Import'})[e.platform] || e.platform;
       if (!systems.has(e.game_id)) systems.set(e.game_id,new Set());

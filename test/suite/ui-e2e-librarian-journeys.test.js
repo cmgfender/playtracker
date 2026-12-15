@@ -259,3 +259,30 @@ journey('Use my year, see the game chart and keep the same ten hours',tenHours,a
   assert.equal(s.db.prepare('SELECT started_on FROM games').get().started_on,'2001');
   assert.equal(s.db.prepare('SELECT sum(minutes) n FROM play_days').get().n,600);
 });
+
+journey('Find dates from a file, keep only a year and leave other dates alone',async s=>{
+  await s.ok('/import',post({games:[
+    {title:melee,platform:'gamecube',first_played:'2001',last_played:'2001',playtime_minutes:600},
+    {title:'Winter break',platform:'steam',first_played:'2014-02',last_played:'2014-03',playtime_minutes:60}
+  ]}));
+  await s.ok('/playthroughs/bulk',post({rows:[{title:'Summer trip',platform:'ps3',year:2011,minutes:60}]}));
+},async({p,s,link,button,fits})=>{
+  await link('Checkup').click();
+  await p.locator('button[data-quick="start-dates"]').click();
+  const desk=p.locator('.check-desk');
+  const meleeBox=desk.getByRole('checkbox',{name:'Select '+melee,exact:true});
+  await meleeBox.waitFor();
+  assert.equal(await meleeBox.isChecked(),false);
+  await button('Filters').click();
+  await desk.locator('[data-for="source"]').selectOption({label:'Imported file'});
+  assert.equal(await desk.locator('.check-row').count(),2);
+  assert.equal(await desk.locator('input:checked').count(),0);
+  await desk.getByText(/only the year/).waitFor();
+  await desk.getByText(/only the month/).waitFor();
+  await fits();
+  await meleeBox.check();
+  await button('Add 1 start date').click();
+  await p.getByRole('heading',{name:'Checkup',exact:true,level:1}).waitFor();
+  const saved=s.db.prepare('SELECT title,started_on FROM games WHERE started_on IS NOT NULL').all();
+  assert.deepEqual(saved.map(x=>[x.title,x.started_on]),[[melee,'2001']]);
+});

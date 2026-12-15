@@ -22,7 +22,7 @@ import { lastPlayOf, stillPlaying } from './status.js';
 import { statusSuggestions } from './statussuggest.js';
 import { findDuplicates } from './duplicates.js';
 
-import { copyRelease, originalPlay, copyPlatform, launchDay, localDay } from './release-evidence.js';
+import { filePeriod, knownLaunch, copyRelease, originalPlay, copyPlatform, launchDay, localDay } from './release-evidence.js';
 const DAY = 86_400_000;
 /** The key that keeps a game you said is right out of a check. */
 export const checkKey = (check, gameId) => `check:${check}:${gameId}`;
@@ -67,13 +67,14 @@ export function firstPlays(db, { gameId = null } = {}) {
   return keptMemo(db, `lib-first-plays:${gameId}`, () => {
     const w = one ? 'AND e.game_id = ?' : '';
     const args = one ? [gameId] : [];
-    const entries = db.prepare(`SELECT e.id, e.game_id, e.account_id, e.ext_id, e.platform, e.playtime_min, e.baseline_min, e.first_played_at, e.last_played_at, e.first_seen_at, e.meta, e.hist
+    const entries = db.prepare(`SELECT e.id, e.game_id, e.account_id, e.ext_id, e.platform, e.title, e.playtime_min, e.baseline_min, e.first_played_at, e.last_played_at, e.first_seen_at, e.meta, e.hist
       FROM entries e WHERE e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL OR (e.ext_id LIKE 'playthrough:%' AND json_extract(e.meta,'$.memory.year') IS NOT NULL)) ${w}`).all(...args);
     const firstSession = new Map(db.prepare(`SELECT s.entry_id, MIN(COALESCE(s.started_at, s.window_start, s.window_end)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
       WHERE e.excluded = 0 AND s.kind = 'play' AND s.minutes > 0 AND s.source <> 'inferred' ${w} GROUP BY s.entry_id`).all(...args).map((r) => [r.entry_id, r.t]));
     const firstUnlock = new Map(db.prepare(`SELECT e.game_id, MIN(a.unlocked_at) t FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at > 0 ${w} GROUP BY e.game_id`).all(...args).map((r) => [r.game_id, r.t]));
     const by = new Map();
+    const blocked = new Set();
     for (const e of entries) {
       const meta = JSON.parse(e.meta || '{}');
       const typed = e.account_id == null && String(e.ext_id).startsWith('playthrough:');
@@ -82,9 +83,17 @@ export function firstPlays(db, { gameId = null } = {}) {
       if (String(e.ext_id).startsWith('assumed:') && e.account_id == null) continue; // hours guessed from achievements: no play of its own
       if (!by.has(e.game_id)) by.set(e.game_id, { firsts: [], unknown: 0 });
       const g = by.get(e.game_id);
+      const imported = e.account_id == null && e.ext_id?.startsWith('import:') && JSON.parse(e.hist || '{}');
       if (e.first_played_at > 0) {
         const from = e.account_id != null ? 'platform' : typed ? 'yours' : 'file';
         g.firsts.push({ on: typed ? playthroughStart(e) : dayOf(e.first_played_at), t: e.first_played_at, from, entry_id: e.id, platform: e.platform });
+      } else if (imported?.first_played_at > 0) {
+        // Import stores the file's evidence in hist, separately from platform
+        // timestamps. Never infer a first play from the chart's start or purchase.
+        const t = imported.first_played_at;
+        const on = filePeriod(imported) || dayOf(t);
+        if (e.last_played_at && compareDates(on,dayOf(e.last_played_at)) > 0) blocked.add(e.id);
+        g.firsts.push({ on, t:on.length === 10 ? t : null, from:'file', entry_id:e.id, platform:e.platform });
       } else if (typed && Number.isInteger(meta.memory?.year)) {
         // Only the year is known. Never turn a launch-year memory into a
         // dated session or a fabricated timestamp on the evidence strip.
@@ -95,6 +104,11 @@ export function firstPlays(db, { gameId = null } = {}) {
         g.firsts.push({ on: dayOf(t), t, from: 'tracked', entry_id: e.id, platform: e.platform });
       } else {
         g.unknown++;
+      }
+      const clue = g.firsts.at(-1);
+      if (clue?.entry_id === e.id) {
+        const floor = knownLaunch(e);
+        if (floor && compareDates(clue.on,floor) < 0) blocked.add(e.id);
       }
     }
     const out = new Map();
@@ -110,6 +124,9 @@ export function firstPlays(db, { gameId = null } = {}) {
         const clues = [...g.firsts.map((f) => ({ t: f.t, from: f.from, on: f.on, platform: f.platform })), ...(unlock ? [{ t: unlock, from: 'first_achievement', on: dayOf(unlock) }] : [])].sort((a, b) => compareDates(a.on,b.on) || a.on.length-b.on.length);
         if (clues[0]) likely = { on: clues[0].on.slice(0, 7), t: clues[0].t, from: clues[0].from, platform: clues[0].platform ?? null };
       }
+      // Show contradictory evidence in Checkup, but never offer to write it
+      // as the start date, including via a stale bulk request.
+      if (first && blocked.has(first.entry_id)) { sure = null; likely = null; }
       out.set(id, { sure, likely, first_unlock: unlock, firsts: g.firsts, unknown_copies: g.unknown });
     }
     return out;
@@ -191,7 +208,14 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
     // Compare a clue only to the edition attached to its own copy. A
     // remaster on one account cannot date other systems or their unlocks.
     const firstByEntry = new Map();
-    for (const f of firsts.values()) for (const c of f.firsts) if (c.on.length === 10) firstByEntry.set(c.entry_id,c);
+    for (const f of firsts.values()) for (const c of f.firsts) {
+      if (c.on.length === 10) firstByEntry.set(c.entry_id,c);
+      else if (c.from === 'file') {
+        // Only flag the entire period if even its last day predates release.
+        const [year,month] = c.on.split('-').map(Number);
+        firstByEntry.set(c.entry_id,{...c,t:new Date(year,month || 12,0,23,59,59,999).getTime()});
+      }
+    }
     const hits = new Map();
     const rows = db.prepare(`SELECT e.id,e.title,e.game_id,e.platform,e.meta,e.hist,e.first_played_at,e.last_played_at,e.ext_id,e.account_id,e.baseline_min,g.title AS game_title,g.cover_url,
         m.name AS igdb_name,m.release_date,(SELECT MIN(a.unlocked_at) FROM achievements a
@@ -212,7 +236,7 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
       if (released && c.t < released - RELEASE_SLACK && !(hits.get(e.game_id)?.c.t <= c.t)) hits.set(e.game_id,{e,c,released});
     }
     for (const {e,c,released,repair} of hits.values()) {
-      push({id:e.game_id,title:e.game_title,cover_url:e.cover_url}, repair || { first_play:dayOf(c.t), from:c.from,
+      push({id:e.game_id,title:e.game_title,cover_url:e.cover_url}, repair || { first_play:c.on || dayOf(c.t), from:c.from,
         released:released === e.release_date && new Date(released).getUTCHours() === 0 ? new Date(released).toISOString().slice(0,10) : dayOf(released) });
     }
   } else if (check === 'finished-no-play') {
@@ -229,7 +253,7 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
       const c = clues[0];
       if (c && compareDates(c.on, g.started_on) < 0) {
         // the earlier day, if it fits the game's other dates
-        const value = fits(g, 'started_on', c.on) ? c.on : null;
+        const value = (f.sure || f.likely) && fits(g, 'started_on', c.on) ? c.on : null;
         push(g, { started_on: g.started_on, first_play: c.on, from: c.from, value });
       }
     }

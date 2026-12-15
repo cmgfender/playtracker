@@ -1,4 +1,16 @@
 // @ts-check
+
+// Some node:sqlite versions can finalize a temporary StatementSync while its
+// iterator is still active. Keep it alive only as long as the iterator, without
+// materializing an entire library or keeping abandoned readers alive.
+const scanStatements = new WeakMap();
+export function scanRows(db, sql) {
+  const statement = db.prepare(sql);
+  const rows = statement.iterate();
+  scanStatements.set(rows, statement);
+  return rows;
+}
+
 export function fmtMinutes(min) {
   const m = Math.round(Number(min) || 0);
   if (m < 60) return `${m}m`;

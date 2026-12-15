@@ -62,6 +62,17 @@ export function knownLaunch(e) {
   return launchDay(system,e.title);
 }
 
+// A file can supply a year or a month. The boundary in hist is for arithmetic.
+// Older files used local noon on the first day for both partial and exact dates.
+// When that is ambiguous, keep the less precise value.
+export function filePeriod(h) {
+  if (!h.first_played_at) return null;
+  if (h.first_played_precision) return /^\d{4}(-\d{2})?$/.test(h.first_played_precision) ? h.first_played_precision : null;
+  const d = new Date(h.first_played_at);
+  if (d.getDate() !== 1 || d.getHours() !== 12 || d.getMinutes() || d.getSeconds() || d.getMilliseconds()) return null;
+  return String(d.getFullYear()) + (d.getMonth() ? '-' + String(d.getMonth()+1).padStart(2,'0') : '');
+}
+
 // Dates for the game as a whole can only be bounded if every counted
 // copy is known. A different or unidentified copy may be older.
 export function earliestLaunch(entries) {
@@ -95,7 +106,7 @@ export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
   const version = /\b(remaster(?:ed)?|remake|re[- ]?release|definitive edition|hd collection|master collection)\b/i;
   if (version.test(name) && !version.test(title)) return null;
   if ((version.test(name) || version.test(title)) && e.account_id == null &&
-      e.first_played_at && new Date(e.first_played_at).getFullYear() < y) return null;
+      (e.first_played_at || h.first_played_at) && new Date(e.first_played_at || h.first_played_at).getFullYear() < y) return null;
   const explicitly = /\(((?:19|20)\d\d)\)$/.exec(splitSystem(title).name);
   if (explicitly && Number(explicitly[1]) + 1 < y) return null;
   const catalog = BY_KEY.get(identity(title)) || [];

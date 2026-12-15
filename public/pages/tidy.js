@@ -13,8 +13,8 @@ import { whenDialog } from './when.js';
 /** Each check in words: what it does, why, its button, and the date it fills. */
 const FILLS = {
   'start-dates': { ic: 'play', title: 'Add start dates you already have', what: 'start date', cta: (n) => `Add ${plural(n, 'start date')}`,
-    why: 'When you first played: from your platforms, plays you added, or games Vestigo watched from the very first minute. Never a guess.',
-    lead: 'Check when you first played each game. Select the dates you want to keep.' },
+    why: 'See when you first played each game and where the date came from.',
+    lead: 'Check the dates, then select the ones you want to keep. You can save just a year or a month.' },
   'completed-dates': { ic: 'trophy', title: 'Add 100% dates from achievements', what: '100% date', cta: (n) => `Add ${plural(n, '100% date')}`,
     why: 'Completed games with every achievement: the day the last one unlocked is the day you finished.',
     lead: 'These games are Completed and every achievement is unlocked, so the day of the last one is the day you got to 100%.' },
@@ -34,7 +34,7 @@ const FINDINGS = {
 const fromWords = (x) => ({
   platform: x.sure === false ? `${plat(x.platform).label} says ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, but another copy was played before Vestigo was watching` : `${plat(x.platform).label} says you first played it then`,
   yours: 'From a play you added',
-  file: 'From the file you imported',
+  file: x.value?.length === 4 ? 'Your file gives only the year. No day will be added' : x.value?.length === 7 && x.sure ? 'Your file gives only the month. No day will be added' : 'From the file you imported',
   tracked: 'Vestigo saw your very first session',
   first_achievement: `Your first achievement came ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}`,
   achievements: 'The day your last achievement unlocked',
@@ -143,13 +143,15 @@ export async function checkPage(view, id, stale) {
   }
   const size = 12;
   const single = items.length === 1;
-  const label = x => fill ? (x.sure ? 'Sure' : 'Likely') : kind==='statuses'
+  const label = x => fill ? (x.sure ? (x.from === 'file' ? 'From file' : 'Recorded') : 'Likely') : kind==='statuses'
     ? ({playing:'Playing',completed:'Completed',backlog:'Backlog'})[x.status]
     : kind==='still' ? (x.days_idle == null ? 'No play date' : x.days_idle >= 365 ? 'Over a year' : 'Under a year')
     : ({year:'Launch window',yours:'Your play',first_achievement:'Achievement',file:'Import',platform:'Platform',tracked:'Tracked'})[x.why?.from] || '';
   const date = x => x.value || x.why?.first_play || (x.last_played_at || x.why?.since ? new Date(x.last_played_at || x.why.since).toISOString().slice(0,10) : '');
   const systems = x => x.systems || (x.platform ? [plat(x.platform).label] : []);
   const all = fn => [...new Set(items.flatMap(fn).filter(Boolean))].sort();
+  const source = x => ({file:'Imported file',yours:'Your plays',platform:'Platform',tracked:'Tracked play',first_achievement:'Achievement',achievements:'Achievement',last_play:'Last play'})[x.from] || '';
+  const sources = fill ? all(source) : [];
   const facets = all(label), hardware = all(systems), years = all(x=>date(x).slice(0,4)).reverse();
   const options = (list,any) => '<option value="">'+any+'</option>'+list.map(v=>`<option>${esc(v)}</option>`).join('');
   const prefs = history.state?.checkup;
@@ -164,6 +166,7 @@ export async function checkPage(view, id, stale) {
       <div id="check-options" hidden>
       <div class="check-filters">
         ${hardware.length>1 ? '<label>Platform<select class="input" data-for="system">'+options(hardware,'All platforms')+'</select></label>' : ''}
+        ${sources.length>1 ? '<label>Date source<select class="input" data-for="source">'+options(sources,'All sources')+'</select></label>' : ''}
         ${years.length>1 ? '<label>Year<select class="input" data-for="year">'+options(years,'All years')+'</select></label>' : ''}
         <label>Sort by<select class="input" data-for="sort"><option value="">Suggested</option><option value="az">Title A–Z</option><option value="za">Title Z–A</option>${hasDates ? '<option value="recent">Newest first</option><option value="early">Oldest first</option>' : ''}</select></label>
       </div>
@@ -211,20 +214,20 @@ export async function checkPage(view, id, stale) {
   }
   function draw(initial=false) {
     const params = Object.fromEntries(fields.map(f=>[f.dataset.for,f.value]));
-    const {year,system,sort} = params;
-    const active = [system,year,facet,sort && q('[data-for=sort]').selectedOptions[0].text].filter(Boolean);
+    const {year,system,sort,source:origin} = params;
+    const active = [system,year,origin,facet,sort && q('[data-for=sort]').selectedOptions[0].text].filter(Boolean);
     q('[data-filters]').textContent = active.length ? 'Filters ('+active.length+')' : 'Filters';
     q('.check-active').hidden = !active.length;
     q('.check-active span').textContent = active.join(' · ');
     const term = fold(search.value);
-    filtered = items.filter(x=>(!term || fold(x.title).includes(term)) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!facet || label(x)===facet));
+    filtered = items.filter(x=>(!term || fold(x.title).includes(term)) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!origin || source(x)===origin) && (!facet || label(x)===facet));
     if (sort==='az' || sort==='za') filtered.sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true})*(sort==='az'?1:-1));
     if (sort==='recent' || sort==='early') filtered.sort((a,b)=>!date(a)-!date(b) || date(a).localeCompare(date(b))*(sort==='early'?1:-1));
     offset = Math.min(offset,Math.max(0,Math.floor((filtered.length-1)/size)*size));
     history.replaceState({...history.state,checkup:{id,offset,facet,query:search.value,...params}},'');
     shown = filtered.slice(offset,offset+size);
     choices.clear();
-    if (initial && fill && items.length<=size && !term && !system && !year && !facet) for (const x of shown) if (x.sure) choices.add(x);
+    if (initial && fill && items.length<=size && !term && !system && !year && !origin && !facet) for (const x of shown) if (x.sure && x.from!=='file') choices.add(x);
     for (const b of view.querySelectorAll('[data-facet]')) b.setAttribute('aria-pressed',String(b.dataset.facet===facet));
     const range = filtered.length>size ? (offset+1)+'–'+(offset+shown.length)+' of ' : '';
     q('.check-summary [role=status]').textContent = range+(filtered.length===items.length ? plural(items.length,'game') : plural(filtered.length,'match','matches')+' · '+items.length+' total');
@@ -310,6 +313,7 @@ export async function checkPage(view, id, stale) {
 function findingWhy(id, x) {
   const w = x.why || {};
   if (id === 'before-release' && w.from === 'year') return `Your ${w.released.slice(0,4)} estimate starts in January. This release arrived ${esc(dateWords(w.released))}. Keep your hours and move the start.`;
+  if (id === 'before-release' && w.from === 'file') return `Your file says ${esc(dateWords(w.first_play))}. This edition came out ${esc(dateWords(w.released))}. Check which version you played.`;
   if (id === 'before-release') return `First played ${esc(dateWords(w.first_play))}${w.from === 'first_achievement' ? ' (an achievement)' : ''}, and the matched release is dated ${esc(dateWords(w.released))}.`;
   if (id === 'start-after-play') return `You set Started ${esc(dateWords(w.started_on))}, but you played it by ${esc(dateWords(w.first_play))}.`;
   if (id === 'finished-no-play') return `Marked ${w.status === 'completed' ? 'Completed' : 'Beaten'}, with no hours and no achievements.`;

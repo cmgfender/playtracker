@@ -11,7 +11,7 @@ import { calendarDay, launchDay, localDay, copyPlatform, copyLabel } from './rel
 import { familyOf } from './platforms.js';
 import { PLAYED_ON } from './playedon.js';
 import { saneTimes } from './igdb.js';
-import { HttpError } from '../util.js';
+import { scanRows, HttpError } from '../util.js';
 
 const shelves = {
   n64: [
@@ -126,8 +126,8 @@ function knownGames(db, owned) {
     if (!known.has(k)) known.set(k,[]);
     known.get(k).push(value);
   };
-  for (const r of db.prepare(`SELECT g.id,g.title,g.hidden,e.title AS copy,e.meta,e.platform,m.name,m.igdb_id,m.release_date
-    FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`).iterate()) {
+  for (const r of scanRows(db, `SELECT g.id,g.title,g.hidden,e.title AS copy,e.meta,e.platform,m.name,m.igdb_id,m.release_date
+    FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`)) {
     const platform = copyPlatform({...r,title:r.copy || r.title});
     const year = r.release_date ? new Date(r.release_date).getUTCFullYear() : null;
     if (r.igdb_id) add('#'+r.igdb_id,{id:r.id,hidden:r.hidden,platform});

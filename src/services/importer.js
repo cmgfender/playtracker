@@ -1,9 +1,10 @@
+import { filePeriod } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
-import { toTime, HttpError } from '../util.js';
+import { scanRows, toTime, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
@@ -159,7 +160,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   let index = null; let synced = null; let byHand = null;
   const build = () => {
     index = new Map(); synced = new Map(); byHand = new Map();
-    for (const e of db.prepare("SELECT e.id, e.game_id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id").iterate()) {
+    for (const e of scanRows(db, "SELECT e.id, e.game_id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id")) {
       // (a playthrough you typed is never a file's or an account's copy)
       if (e.account_id == null && e.ext_id?.startsWith('playthrough:')) continue;
       const norm = normalizeTitle(e.title);
@@ -274,7 +275,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const fillEvidence = (entryId, ev) => {
     const h = JSON.parse(st.getEntry.get(entryId)?.hist || '{}');
     const patch = {};
-    if (ev.first_played_at && (!h.first_played_at || ev.first_played_at < h.first_played_at)) patch.first_played_at = ev.first_played_at;
+    if (ev.first_played_at && (!h.first_played_at || ev.first_played_at < h.first_played_at)) {
+      patch.first_played_at = ev.first_played_at;
+      patch.first_played_precision = ev.first_played_precision;
+    }
     if (ev.date_added && !h.date_added) patch.date_added = ev.date_added;
     if (ev.last_played_at && !h.last_played_at) patch.last_played_at = ev.last_played_at;
     if (ev.play_count && !(h.play_count >= ev.play_count)) patch.play_count = ev.play_count;
@@ -288,6 +292,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const past = (v, span = 'start') => { const t = toTime(v, { span }); return t > 0 && t <= now + DAY ? Math.min(t, now) : undefined; };
   const evidenceOf = (row) => ({
     first_played_at: past(row.first_played || row.first_played_at || row.started),
+    // The lower boundary used for charting a year or month is not a known day.
+    first_played_precision: String(row.first_played || row.first_played_at || row.started).trim().match(/^\d{4}(?:-\d{2})?$/)?.[0] || 'day',
     date_added: past(row.date_added || row.added || row.purchased || row.acquired || row.date_acquired),
     play_count: Math.round(numberOf(row.play_count || row.launches || row.sessions_count)) || undefined,
   });
@@ -655,7 +661,7 @@ export function* exportChunks(db, format = 'json') {
         : null;
     // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
     // history from the same evidence, never into weeks Vestigo was already watching)
-    return { first_played: iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
+    return { first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));

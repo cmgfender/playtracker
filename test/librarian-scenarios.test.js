@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { splitSystem } from '../src/services/franchises/parts.js';
+import { exportChunks } from '../src/services/importer.js';
 import { dateTypedPlay, systems } from '../src/services/classics.js';
 import { playedOn, PLAYED_ON } from '../src/services/playedon.js';
 import { startApp, invariantViolations } from './suite/helpers/ui-e2e-harness.js';
@@ -372,4 +373,70 @@ test('Every displayed console and every title spelling enforce the same first ye
       }
     }
   }
+});
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • the dates in my file keep their precision through Checkup, export, Apply and Undo', async t => {
+    const s = await setup(t,runtime);
+    const games = [
+      { title:smash.title,platform:smash.platform,first_played:'2001',last_played:'2001',playtime_minutes:600 },
+      { title:'Exact',platform:'steam',first_played:'2001-01-01',last_played:'2001-02-02',playtime_minutes:180 },
+      { title:'Month',platform:'steam',first_played:'2005-04',last_played:'2006',playtime_minutes:120 },
+      { title:'No start',platform:'steam',date_added:'2002',last_played:'2011',playtime_minutes:90 }
+    ];
+    await s.ok('/import',post({games}));
+    const start='/librarian/checks/start-dates';
+    const {items}=await s.ok(start);
+    assert.deepEqual(Object.fromEntries(items.map(x=>[x.title,x.value])),{[smash.title]:'2001',Month:'2005-04',Exact:'2001-01-01'});
+    assert.ok(items.every(x=>x.from==='file'));
+    const pick=items.find(x=>x.title===smash.title);
+    const days=s.db.prepare('SELECT min(day) first,sum(minutes) n FROM play_days WHERE game_id=?').get(pick.game_id);
+    assert.ok(days.first>='2001-12-03');
+    assert.equal(days.n,600);
+    const file=JSON.parse([...exportChunks(s.db)].join(''));
+    assert.equal(file.games.find(x=>x.title===smash.title).first_played,'2001');
+    assert.equal(file.games.find(x=>x.title==='Month').first_played,'2005-04');
+    const apply=await s.ok(start+'/apply',post({items:[pick]}));
+    assert.equal(s.db.prepare('SELECT started_on FROM games WHERE id=?').get(pick.game_id).started_on,'2001');
+    await s.ok('/changes/'+apply.change.id+'/undo',post({}));
+    assert.equal((await s.ok(start)).total,3);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • an impossible file date is evidence to review, never a start date or invented early chart', async t => {
+    const s=await setup(t,runtime);
+    await s.ok('/import',post({games:[
+      {title:bond.title,platform:'n64',first_played:'1995-03-20',last_played:'1995-05-12',playtime_minutes:45},
+      {title:'Super Mario 64',platform:'n64',first_played:'1996-08',last_played:'1996-11-17',playtime_minutes:60},
+      {title:'Wrong order',platform:'steam',first_played:'2020',last_played:'2019',playtime_minutes:3}
+    ]}));
+    const rows=(await s.ok(checks)).items;
+    assert.deepEqual(Object.fromEntries(rows.map(x=>[x.title,x.why.first_play])),{[bond.title]:'1995-03-20','Super Mario 64':'1996-08'});
+    assert.equal((await s.ok('/librarian/checks/start-dates')).total,0);
+    assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,108);
+    const days=s.db.prepare('SELECT min(day) first,sum(minutes) n FROM play_days').get();
+    assert.ok(days.first>='1996-09-26');
+    assert.equal(days.n,60);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+}
+
+test('5,000 games • the last copy is found, stays separate and survives Undo', async t => {
+  const s=await setup(t,'server');
+  s.db.exec(`
+    WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<5000)
+    INSERT INTO games(id,title,norm_title,created_at,updated_at)
+      SELECT n,'Archive '||n,'archive '||n,0,0 FROM seq;
+    UPDATE games SET title='GoldenEye 007',norm_title='goldeneye 007' WHERE id=5000;
+    INSERT INTO entries(game_id,platform,ext_id,title,first_seen_at)
+      SELECT id,'xbox','import:'||id,title,0 FROM games;
+  `);
+  const shelf=await s.ok('/librarian/classics');
+  assert.deepEqual(shelf.items.find(x=>x.title===bond.title && x.platform==='n64').also_on,['Xbox']);
+  const result=await s.ok(bulk,save(bond));
+  assert.notEqual(result.game_ids[0],5000);
+  assert.equal((await s.ok('/games?q=GoldenEye')).total,2);
+  await s.ok('/changes/'+result.change.id+'/undo',post({}));
+  assert.equal((await s.ok('/games?q=GoldenEye')).items[0].id,5000);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,5000);
+  assert.deepEqual(invariantViolations(s.db),[]);
 });
