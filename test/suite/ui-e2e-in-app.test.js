@@ -423,7 +423,7 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await ssx.locator('[data-when]').selectOption('2000');
     await ssx.locator('[data-hours]').fill('7.5');
     await tab('/stats');
-    await page.getByRole('heading', { name:'Activity', exact:true }).waitFor();
+    await page.getByRole('heading', { level:1, name:'Activity', exact:true }).waitFor();
     await tab('/librarian');
     await ssx.waitFor();
     assert.equal(await page.locator('#mem-system').inputValue(), 'ps2');
@@ -446,7 +446,7 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await page.getByText(/Automatic backups are unavailable/).waitFor();
     assert.equal(await page.getByLabel('Backup time').count(), 0);
     await tab('/stats');
-    await page.getByRole('heading', { name:'Activity', exact:true }).waitFor();
+    await page.getByRole('heading', { level:1, name:'Activity', exact:true }).waitFor();
     await tab('/library');
     await page.getByRole('heading', { level:1, name:'Export & backups', exact:true }).waitFor();
     await page.getByRole('button', { name:'Back to Settings' }).click();

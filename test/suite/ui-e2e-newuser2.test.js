@@ -76,7 +76,8 @@ describe('Vestigo web UI: On this iPhone talks like a phone, not a server', UI, 
       await h.settle();
       const exp = await page.locator('#export').innerText();
       assert.doesNotMatch(exp, /Unraid|container|\/data/);
-      assert.match(exp, /on this iPhone and in your iCloud/);
+      assert.match(exp, /Your library is on this iPhone\. Check iCloud status in App settings/);
+      assert.doesNotMatch(exp, /on this iPhone and in your iCloud/);
       assert.match(await page.locator('#schedule').textContent(), /while the app is open/);
       clean(h);
     } finally { await h.close(); }
