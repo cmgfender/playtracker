@@ -28,6 +28,16 @@ const dayLabel = (t) => {
   return fmtDate(t, { weekday: 'long', month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 };
 
+/** The filters: which kinds of fix each shows. */
+const KINDS = [
+  ['all', 'All', null],
+  ['dates', 'Dates', ['dates', 'history', 'which_days', 'checkup', 'playthrough', 'playthroughs']],
+  ['status', 'Statuses', ['statuses', 'still_playing', 'edit_game']],
+  ['merge', 'Merges', ['merge', 'split', 'move', 'merge-accounts', 'match', 'unmatch']],
+  ['count', 'Counting', ['same_play', 'dismiss', 'delete_game', 'add_game', 'log_session', 'edit_session', 'delete_session', 'bulk_sessions', 'played_on']],
+];
+
+
 export async function fixesPage(view, stale) {
   const [r, settings] = await Promise.all([api('/changes?limit=200'), api('/settings')]);
   if (stale()) return;
@@ -49,6 +59,12 @@ export async function fixesPage(view, stale) {
   const repairsOnly = new URLSearchParams(location.search).get('review') === 'transfers';
   if (repairsOnly) input.placeholder = 'Search transfer repairs';
   let scope = 'all';
+  const kind = document.createElement('select');
+  kind.className = 'input sm';
+  kind.setAttribute('aria-label', 'Type of fix');
+  kind.innerHTML = KINDS.map(([key,label]) => `<option value="${key}">${key === 'all' ? 'All types' : label}</option>`).join('');
+  kind.onchange = paint;
+  if (!repairsOnly) view.querySelector('.lr-log-filter').after(kind);
   const options = view.querySelector('.lr-log-filter');
   options.innerHTML = repairsOnly ? '<a href="/librarian/fixes" data-link class="link">See all fixes</a>' :
     [['all','All'],['undo','Can undo'],['redo','Can redo'],['undone','Undone']].map(([k,l]) =>
@@ -67,7 +83,8 @@ export async function fixesPage(view, stale) {
     const query = input.value.trim().toLowerCase();
     if (stale()) return;
     let lastDay = '';
-    const rows = r.items.filter(matches).filter(x => !repairsOnly || x.repair).filter(x => [x.label,x.kind,...x.games.map(g => g.title),...(x.effect?.games || []).map(g => g.title)].join(' ').toLowerCase().includes(query)).map((x) => {
+    const kinds = KINDS.find(([key]) => key === kind.value)?.[2];
+    const rows = r.items.filter(x => !kinds || kinds.includes(x.kind)).filter(matches).filter(x => !repairsOnly || x.repair).filter(x => [x.label,x.kind,...x.games.map(g => g.title),...(x.effect?.games || []).map(g => g.title)].join(' ').toLowerCase().includes(query)).map((x) => {
       const day = dayLabel(x.at);
       const head = day !== lastDay ? `<div class="day-h">${day}</div>` : '';
       lastDay = day;
@@ -78,9 +95,9 @@ export async function fixesPage(view, stale) {
         : x.undone_at ? '<span class="badge">Undone</span>' : '';
       return `${head}<div class="item fx-log${x.undone_at ? ' undone' : ''}">
         ${g ? `<a href="/game/${g.id}" data-link tabindex="-1" aria-hidden="true">${cover(g)}</a>` : `<span class="fx-log-ic" aria-hidden="true">${icon(x.kind === 'undo' ? 'undo' : 'edit')}</span>`}
-        <div class="grow">${x.repair ? '<strong>Earlier transfer changed your total</strong>' : ''}<div class="ttl">${esc(x.label)}</div><div class="sub"><span>${effectLine(x)} · ${fmtTime(x.at)}</span></div>${x.effect ? `<details><summary class="small">Before and after</summary>${effectHtml(x.effect,x.kind)}</details>` : ''}</div>${btn}</div>`;
+        <div class="grow">${x.repair ? '<strong>Earlier transfer changed your total</strong>' : ''}<div class="ttl">${esc(x.label)}</div><div class="sub"><span>${effectLine(x)} · ${fmtTime(x.at)}</span></div>${x.games.length > 1 ? `<details><summary class="small">${x.games.length} games</summary><ul>${x.games.map(game => `<li>${esc(game.title)}</li>`).join('')}</ul></details>` : ''}${x.effect ? `<details><summary class="small">Before and after</summary>${effectHtml(x.effect,x.kind)}</details>` : ''}</div>${btn}</div>`;
     }).join('');
-    view.querySelector('#fix-log').innerHTML = rows ? `<div class="list dated">${rows}</div>` : query || scope !== 'all' ? 'No matching fixes' : repairsOnly ? '<a href="/librarian/fixes" data-link>No transfer repairs pending. View all fixes</a>' : emptyState('undo', 'No fixes yet', 'Your changes will appear here.');
+    view.querySelector('#fix-log').innerHTML = rows ? `<div class="list dated">${rows}</div>` : query || kinds || scope !== 'all' ? 'No matching fixes' : repairsOnly ? '<a href="/librarian/fixes" data-link>No transfer repairs pending. View all fixes</a>' : emptyState('undo', 'No fixes yet', 'Your changes will appear here.');
   }
   paint();
   while (r.next && !stale()) {

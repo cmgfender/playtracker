@@ -1023,7 +1023,7 @@ function shell() {
     const on = navActive(p, n.path);
     return `<a class="${cls}${on ? ' active' : ''}" href="${n.href}" data-link data-nav="${n.path}"${on ? ' aria-current="page"' : ''}>${inner}</a>`;
   };
-  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : 'accent'} hide" id="${n.badge === 'errors' ? 'err-badge' : 'dupe-badge'}"></span>` : '');
+  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : n.badge === 'tidy' ? 'warn' : 'accent'} hide" id="${{ errors: 'err-badge', tidy: 'tidy-badge' }[n.badge] || 'dupe-badge'}"></span>` : '');
   // the skip link comes first, so the first Tab offers it; #view takes focus from script (tabindex -1)
   return `<div class="shell">
     <a class="skip" href="#view">Skip to content</a>
@@ -1069,6 +1069,7 @@ function syncShell() {
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
   dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Library review', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  tidy: 'Checkup', tidycheck: 'Checkup', tidygame: 'Game checkup',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -1097,6 +1098,9 @@ const ROUTES = [
   [/^\/system$/, 'system'],
   [/^\/librarian\/dates$/, 'history'],
   [/^\/librarian\/fixes$/, 'fixes'],
+  [/^\/librarian\/checkup$/, 'tidy'],
+  [/^\/librarian\/checkup\/check\/([a-z-]+)$/, 'tidycheck'],
+  [/^\/librarian\/checkup\/game\/(\d+)$/, 'tidygame'],
   [/^\/more$/, 'more'],
   [/^\/you$/, 'you'],
 ];
@@ -1184,7 +1188,7 @@ function waitForServer() {
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
+const PARENT = { tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
   const section = current() === '/settings' && $('#set-h1')?.textContent;
@@ -1263,6 +1267,10 @@ export async function route({ focus = false } = {}) {
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
   // Old bookmarks, transfer reviews and direct game corrections stay reachable.
+  // Keep bookmarks to the original Checkup pages inside Librarian.
+  if (/^\/tidy(?:\/|$)/.test(current())) {
+    history.replaceState({ ...history.state, tab:'/librarian' }, '', current().replace(/^\/tidy/, '/librarian/checkup') + location.search + location.hash);
+  }
   const oldSection = { '/duplicates':'duplicates', '/history':'dates', '/fixes':'fixes' }[current()]
     || (current() === '/librarian' && new URLSearchParams(location.search).has('game') ? 'review' : null);
   if (oldSection) {
@@ -1299,7 +1307,7 @@ export async function route({ focus = false } = {}) {
     try {
       await pages[name](view, ...m.slice(1), stale);
       if (!stale() && load.live && !load.saved) setOffline(null);
-      if (!stale() && p.startsWith('/librarian/')) sectionNav(view, p.slice('/librarian/'.length));
+      if (!stale() && p.startsWith('/librarian/')) sectionNav(view, p.slice('/librarian/'.length).split('/')[0]);
       if (!stale() && !isPushed(name)) {
         const bar = sectionBar(p);
         // in the iOS app it's a segmented control under the page's large title, not tabs above it
@@ -1616,7 +1624,7 @@ async function syncAll() {
 export function applyBadges() {
   const b = state.badges || {};
   const show = (n) => (n > 999 ? '999+' : String(n || 0));
-  for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors]]) {
+  for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['#tidy-badge', b.tidy], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors], ['[data-count="tidy"]', b.tidy]]) {
     for (const el of $$(sel)) { el.textContent = show(n); el.classList.toggle('hide', !n); }
   }
   for (const a of $$('[data-nav="/librarian"]')) {

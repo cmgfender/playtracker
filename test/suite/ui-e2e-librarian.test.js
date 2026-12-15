@@ -34,7 +34,7 @@ for (const runtime of ['server','ios']) {
       }
     };
     await page.locator('#lr-review').waitFor();
-    assert.equal(await page.locator('.lr-destination').count(),5);
+    assert.equal(await page.locator('.lr-destination').count(),6);
     await snap('home');
     await page.locator('#lr-duplicates').click();
     const overlaps = page.locator('[data-dup=hours]');

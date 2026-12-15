@@ -13,7 +13,7 @@ import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { GAME_PLAYED } from '../services/stats.js';
 import { signInStore, gameRow, recentFromDay } from './routes/common.js';
-import { register as librarianRoutes } from './routes/librarian.js';
+import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
 import { register as sessionsRoutes } from './routes/sessions.js';
@@ -24,6 +24,7 @@ import { register as settingsRoutes } from './routes/settings.js';
 import { register as transferRoutes } from './routes/transfer.js';
 import { register as historyRoutes } from './routes/history.js';
 import { register as systemRoutes } from './routes/system.js';
+import { register as librarianRoutes } from './routes/librarian.js';
 
 export { signInStore };
 
@@ -164,7 +165,7 @@ function context(app) {
 
 export function registerRoutes(r, app) {
   const ctx = context(app);
-  librarianRoutes(r, app, ctx);
+  checkupRoutes(r, app, ctx);
   metaRoutes(r, app, ctx);
   gamesRoutes(r, app, ctx);
   sessionsRoutes(r, app, ctx);
@@ -174,5 +175,6 @@ export function registerRoutes(r, app) {
   settingsRoutes(r, app, ctx);
   transferRoutes(r, app, ctx);
   historyRoutes(r, app, ctx);
+  librarianRoutes(r, app, ctx);
   systemRoutes(r, app, ctx);
 }

@@ -26,7 +26,7 @@ test('Librarian home leads with the section that needs attention', { skip: skipR
   await s.ok('/import', { method: 'POST', body: { games: [
     { title: 'Hades', platform: 'steam', playtime_minutes: 3840 }, { title: 'Hades', platform: 'switch', playtime_minutes: 3840 } ] } });
   assert.equal(await lead(), 'lr-review', 'hours that may count twice lead');
-  assert.equal(await page.locator('.lr-destination').count(), 5);
+  assert.equal(await page.locator('.lr-destination').count(), 6);
   // Optional details without IGDB point to one setting instead of 4 hand edits
   await page.goto(s.origin + '/librarian/review');
   await waitView(page);

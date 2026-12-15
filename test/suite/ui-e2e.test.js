@@ -1917,6 +1917,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(hist.manual?.confirmed, 'the estimate is pinned');
       assert.deepEqual(estimates(), estBefore, '"Looks right" keeps the estimate exactly as it was');
 
+      await row('Hades').locator('[data-more]').click();
       await row('Hades').locator('[data-undated]').click();
       await toast(page, 'Left out of charts');
       const hades = await game(D.ids.hades);
@@ -1927,6 +1928,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const allAfter = await S.ok('/stats?range=all&estimates=include');
       assert.equal(allBefore.total_minutes - allAfter.total_minutes, D.minutes.hades, 'Hades is no longer charted');
 
+      await row('Stardew Valley').locator('[data-more]').click();
       await row('Stardew Valley').locator('[data-skip]').click();
       assert.equal(await row('Stardew Valley').count(), 0, 'skipped row disappears');
       assertInvariant('after answering history questions');

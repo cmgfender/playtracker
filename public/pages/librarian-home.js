@@ -6,6 +6,7 @@ export const sections = [
   ['duplicates','Duplicates','dupes','match counted twice double hours merge copies duplicate games same game two copies split'],
   ['dates','Date old games','history','improve history dates old games before tracking sessions missing dates unknown year timeline'],
   ['remember','Remember old games','library','played before tracking childhood retro consoles retroachievements igdb nintendo playstation xbox old games remember'],
+  ['checkup','Checkup','check','library health status missing dates suggestions games bulk fix start dates checks'],
   ['fixes','Recent fixes','undo','undo redo recent changes journal mistake revert last fix'],
 ];
 
@@ -25,6 +26,7 @@ export function sectionNav(view, current) {
 
 // Small, original illustrations. Keep text and numerical cues outside the artwork.
 const art = {
+  checkup: `<g transform="rotate(8 55 47)"><rect x="22" y="13" width="66" height="74" rx="9" fill="#217663"/><rect x="16" y="7" width="66" height="74" rx="9" fill="#b5f1dd"/><path d="M30 28l5 5 9-12M30 47l5 5 9-12M30 66l5 5 9-12M53 28h16M53 47h16M53 66h16" stroke="#135c50" stroke-width="4" stroke-linecap="round" fill="none"/></g>`,
   duplicates: `<g transform="rotate(-13 46 47)"><rect x="16" y="12" width="51" height="70" rx="8" fill="#31799d"/><rect x="20" y="12" width="47" height="66" rx="7" fill="#78e4e1"/><path d="M29 25h22M29 33h14" stroke="#215d79"/></g>
     <g transform="rotate(12 69 49)"><rect x="48" y="15" width="52" height="70" rx="8" fill="#3468b1"/><rect x="52" y="15" width="48" height="66" rx="7" fill="#a6f6ef"/><path d="M61 23v51" stroke="#62c4cf" stroke-width="2"/><path d="M68 48h21m-7-7 7 7-7 7" stroke="#246b83" fill="none"/></g>`,
   dates: `<g transform="rotate(7 57 50)"><rect x="18" y="21" width="79" height="64" rx="11" fill="#b86b42"/><rect x="18" y="16" width="79" height="64" rx="11" fill="#ffe1b2"/><path d="M18 36V25Q18 16 29 16H86Q97 16 97 27V36" fill="#fc9071"/><path d="M37 10v13M78 10v13" stroke="#ffecce" stroke-width="6"/><path d="M33 48h5m12 0h5m12 0h5M33 62h5m12 0h5" stroke="#d68454" stroke-width="6"/></g><circle cx="86" cy="68" r="20" fill="#6951ac" stroke="#fbc78f"/><path d="M86 56v13l8 4" stroke="#fff1cc" fill="none"/>`,
@@ -38,6 +40,7 @@ const art = {
 };
 const illustration = slug => slug === 'review' ? reviewArt : `<svg aria-hidden="true" viewBox="0 0 120 96" class="lr-illustration" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${art[slug]}</svg>`;
 const copy = {
+  checkup:'Check a game or fill in missing dates for several games at once.',
   review:'Check suggestions, correct a game or explain your playtime.',
   duplicates:'Compare copies and spot hours counted twice.',
   dates:'Place hours already in your library on the timeline.',
@@ -65,14 +68,14 @@ export async function librarianHome(view, stale) {
     <span class="lr-drawing">${illustration(slug)}</span>
     <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && empty ? 'Add your first games, or check your library after import.' : slug === 'review' && allHidden ? 'View hidden games or check how your hours add up.' : copy[slug]}</p>
       ${info[slug] ? `<strong id="ls-${slug}">${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
-  const [review,dupes,dates,remember,fixes] = sections;
+  const [review,dupes,dates,remember,checkup,fixes] = sections;
   // The large card is whatever needs you most: hours to check, then dates, then
   // possible duplicates. A small library is invited to remember more games.
   // (Date checks are also in the review queue: when they are all it holds, Date old games is the better place.)
   const lead = !summary ? review : empty ? remember : summary.pending > (summary.date_checks || 0) ? review
     : summary.dates || summary.date_checks ? dates : summary.duplicates ? dupes
     : summary.checked < 25 && !allHidden ? remember : review;
-  const order = [lead, ...[review,remember,dates,dupes,fixes].filter(x => x !== lead)];
+  const order = [lead, ...[review,remember,dates,dupes,checkup,fixes].filter(x => x !== lead)];
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
     ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
