@@ -271,3 +271,89 @@ test('a background badge cannot hide an offline library that is still on screen'
   await next.api('/stats/years');
   assert.equal(next.state.offline, t);
 });
+
+const restorePath = '/backups/vestigo-before-import-2026-12-10-120000.db/restore';
+
+test('phone restore retires the previous library and pending reads across restart', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  let release, title = 'Lantern Lake';
+  const c = client({...stores, send:path => {
+    if (path === restorePath) return {body:{ok:true,safety:'saved.db',after:{games:1}}};
+    if (path === '/games/2' && title === 'Lantern Lake') return new Promise(resolve => { release = resolve; });
+    if (path.startsWith('/games/')) return {body:{title}};
+    return ok(path);
+  }});
+  await c.boot();
+  await c.api('/games/1');
+  await c.api('/games');
+  const old = c.api('/games/2').catch(() => null);
+  await c.api(restorePath,{method:'POST',body:{token:'preview'}});
+  title = 'Morning Tide';
+  await c.api('/games/2');
+  release({body:{title:'Lantern Lake'}});
+  await old;
+  await tick();
+  const next = client({...stores,send:offline});
+  await next.boot();
+  assert.equal(next.main.innerHTML, 'library');
+  await assert.rejects(next.api('/games/1'), e => e.offline);
+  await assert.rejects(next.api('/games'), e => e.offline);
+  assert.equal((await next.api('/games/2')).title, 'Morning Tide');
+});
+
+test('phone keeps saved games after a restore preview or refusal', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const c = client({...stores,send:path => path === restorePath ? {status:409} :
+    path.startsWith(restorePath) ? {body:{token:'preview'}} : ok(path)});
+  await c.boot();
+  await c.api('/games/1');
+  await c.api(restorePath + '?dry_run=true',{method:'POST'});
+  await assert.rejects(c.api(restorePath,{method:'POST'}), e => e.status === 409);
+  await tick();
+  assert.equal((await client({...stores,send:offline}).api('/games/1')).ok,true);
+});
+
+test('a proxy page or incomplete reply cannot confirm a library restore', async () => {
+  for (const reply of [{text:'<html>Maintenance</html>'},{body:{}},{body:{ok:true}}]) {
+    const c = client({send:() => reply});
+    await assert.rejects(c.api(restorePath,{method:'POST',body:{token:'preview'}}), /confirm.*restor/i);
+  }
+});
+
+test('phone restart after restore dispatch cannot reopen old IDs before the receipt arrives', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  let release, started;
+  const sent = new Promise(resolve => { started = resolve; });
+  const c = client({...stores,send:path => path === restorePath ?
+    new Promise(resolve => { release = resolve; started(); }) : ok(path)});
+  await c.boot();
+  await c.api('/games/1');
+  await tick();
+  const write = c.api(restorePath,{method:'POST',body:{token:'preview'}});
+  await sent;
+  try {
+    const next = client({...stores,send:offline});
+    await next.boot();
+    assert.equal(next.main.innerHTML,'library');
+    await assert.rejects(next.api('/games/1'), e => e.offline);
+  } finally { release({body:{ok:true,safety:'saved.db'}}); await write; }
+});
+
+test('a dropped restore receipt cannot let an earlier read repopulate phone storage', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  let release;
+  const c = client({...stores,send:path => {
+    if (path === restorePath) return offline();
+    if (path === '/games/1') return new Promise(resolve => { release = resolve; });
+    return ok(path);
+  }});
+  await c.boot();
+  const pending = c.api('/games/1').catch(() => null);
+  await assert.rejects(c.api(restorePath,{method:'POST'}), /confirm the restore/);
+  release({body:{title:'Lantern Lake'}});
+  await pending;
+  await tick();
+  const next = client({...stores,send:offline});
+  assert.equal((await next.api('/auth/status')).authenticated, true);
+  await assert.rejects(next.api('/games/1'), e => e.offline);
+});

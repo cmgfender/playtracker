@@ -325,7 +325,7 @@ export function sessionGuard() {
 }
 
 export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
-  const generation = sessionGeneration;
+  let generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
   const view = loadingView;
   const statusCheck = path === '/auth/status' && method === 'GET';
@@ -340,10 +340,14 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
   const keep = method === 'GET' && !raw && OFFLINE_COPIES;
+  const restore = method === 'POST' && /^\/backups\/[^/?]+\/restore(?:\?|$)/.test(path)
+    && !/[?&]dry_run=(?:1|true)(?:&|$)/.test(path);
+  const finishRestore = restore && prepareOfflineRestore();
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
   } catch (err) {
+    if (restore) throw new Error('Couldn’t confirm the restore. Check your library and recovery copies before trying again.');
     // the server is out of reach (away from home): the last answer this page had, with the offline bar
     const copy = keep && !live && await offlineCopy(path);
     if (generation !== sessionGeneration) throw new Error('Session changed');
@@ -353,6 +357,14 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     if (view) view.saved = true;
     setOffline(copy.at);
     return copy.data;
+  } finally {
+    if (restore) {
+      const refused = res?.status >= 400 && res.status < 500;
+      if (finishRestore) finishRestore(refused);
+      // Even a lost receipt can follow a commit. Reject earlier reads on
+      // both success and uncertainty, without reviving a signed-out session.
+      if (!refused && generation === sessionGeneration) generation = ++sessionGeneration;
+    }
   }
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
@@ -373,6 +385,11 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   });
   if (!res.ok) throw Object.assign(new Error(data.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data.error || `HTTP ${res.status}`), { status: res.status, data, offline: data.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (restore) {
+    if (data?.ok !== true || typeof data.safety !== 'string' || !data.safety.trim()) {
+      throw new Error('Couldn’t confirm the restore. Check your library and recovery copies before trying again.');
+    }
+  }
   if (view && !cached && method === 'GET') view.live = true;
   if (path === '/auth/logout' && method === 'POST') {
     if (data?.ok !== true) throw new Error('Could not confirm logout');
@@ -398,11 +415,45 @@ let sessionGeneration = 0;
 // A local cache label, never an authentication credential. Only a live,
 // successful status response can open a new offline library.
 const offlineKey = 'vestigo-offline-library';
-function storedLibrary() {
+const revisionKey = 'vestigo-offline-revision';
+function storedLibrary(key = offlineKey) {
   if (!OFFLINE_COPIES) return null;
-  try { return localStorage.getItem(offlineKey); } catch { return null; }
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 let offlineLibrary = storedLibrary();
+let offlineRevision = storedLibrary(revisionKey);
+
+// Persist the new revision before dispatch. If the app quits after the
+// server commits, the next launch cannot read games under their old IDs.
+// Keep the previous label in memory only, for an explicit refusal.
+function prepareOfflineRestore() {
+  if (!OFFLINE_COPIES || !offlineLibrary || offlineLibrary !== storedLibrary()) return null;
+  const session = offlineLibrary;
+  const previous = storedLibrary(revisionKey);
+  const next = Date.now() + '-' + Math.random();
+  try { localStorage.setItem(revisionKey, next); }
+  catch {
+    throw new Error('Couldn’t update the offline library. Check free space before restoring.');
+  }
+  return refused => {
+    if (session !== storedLibrary() || storedLibrary(revisionKey) !== next) return;
+    if (refused) {
+      try {
+        if (previous) localStorage.setItem(revisionKey, previous);
+        else localStorage.removeItem(revisionKey);
+      } catch { return; }
+    }
+    offlineRevision = refused ? previous : next;
+  };
+}
+
+function offlineLabel(path) {
+  if (!offlineLibrary || offlineLibrary !== storedLibrary()) return null;
+  if (path === '/auth/status' || path === '/settings') return offlineLibrary;
+  if (offlineRevision !== storedLibrary(revisionKey)) return null;
+  return offlineRevision ? offlineLibrary + '/' + offlineRevision : offlineLibrary;
+}
+
 function beginOfflineSession() {
   if (!OFFLINE_COPIES || offlineLibrary) return;
   const label = Date.now() + '-' + Math.random();
@@ -440,16 +491,16 @@ function openOffline() {
   return offlineDb;
 }
 async function keepOffline(path, data) {
-  const library = offlineLibrary;
+  const library = offlineLabel(path);
   if (!library) return;
   try {
     const db = await openOffline();
-    if (library !== offlineLibrary || library !== storedLibrary()) return;
+    if (library !== offlineLabel(path)) return;
     db?.transaction('answers', 'readwrite').objectStore('answers').put({ at: Date.now(), data, library }, path);
   } catch { /* a full or private store: no copy, nothing else changes */ }
 }
 async function offlineCopy(path) {
-  const library = offlineLibrary;
+  const library = offlineLabel(path);
   if (!library) return null;
   // A network timeout cannot interrupt a stalled IndexedDB open or read.
   // Let the user retry even if WebKit never completes the storage request.
@@ -467,7 +518,7 @@ async function readOfflineCopy(path, library) {
     if (!db) return null;
     return await new Promise((resolve) => {
       const r = db.transaction('answers').objectStore('answers').get(path);
-      r.onsuccess = () => resolve(library === storedLibrary() && library === r.result?.library ? r.result : null);
+      r.onsuccess = () => resolve(library === offlineLabel(path) && library === r.result?.library ? r.result : null);
       r.onerror = () => resolve(null);
     });
   } catch { return null; }

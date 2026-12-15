@@ -31,6 +31,8 @@ async function trim(cache) {
 const SESSION = '/.vestigo-offline-session';
 const LABEL = 'X-Vestigo-Library';
 let generation = 0;
+let libraryRevision = 0;
+let restoring = 0;
 let pending = Promise.resolve();
 
 // Serialize storage mutations, not network requests. A late game or status
@@ -56,7 +58,7 @@ function unavailable() {
   return Response.json({ error: 'offline' }, { status: 503 });
 }
 
-async function fromCache(req, status, epoch) {
+async function fromCache(req, status, epoch, revision) {
   try {
     await pending;
     const cache = await caches.open(VERSION);
@@ -67,7 +69,7 @@ async function fromCache(req, status, epoch) {
         { headers: { 'X-Vestigo-Offline': String(session.at) } });
     }
     const hit = await cache.match(req);
-    if (!hit || hit.headers.get(LABEL) !== session.label || epoch !== generation) return unavailable();
+    if (!hit || hit.headers.get(LABEL) !== session.label || epoch !== generation || revision !== libraryRevision) return unavailable();
     const headers = new Headers(hit.headers);
     headers.set('X-Vestigo-Offline', headers.get('X-Vestigo-Cached-At'));
     headers.delete(LABEL);
@@ -75,16 +77,52 @@ async function fromCache(req, status, epoch) {
   } catch { return unavailable(); }
 }
 
+function restoresLibrary(req, url) {
+  return req.method === 'POST' && /^\/api\/v1\/backups\/[^/]+\/restore$/.test(url.pathname)
+    && !['true','1'].includes(url.searchParams.get('dry_run'));
+}
+
+// Mark the old answers inaccessible before sending the request. The live
+// tab might disappear between the server commit and the confirmation.
+async function fetchRestore(req) {
+  restoring++;
+  libraryRevision++;
+  let previous;
+  const label = crypto.randomUUID();
+  try {
+    await updateCache(async cache => {
+      const session = await savedSession(cache);
+      if (!session?.label) return;
+      previous = session.label;
+      try { await cache.put(SESSION, Response.json({ ...session, label })); }
+      catch { await revoke(cache); }
+    });
+    const res = await fetch(req);
+    if (previous && res.status >= 400 && res.status < 500 && res.status !== 401) {
+      await updateCache(async cache => {
+        const session = await savedSession(cache);
+        if (session?.label === label) {
+          await cache.put(SESSION, Response.json({ ...session, label:previous }));
+        }
+      });
+    }
+    return res;
+  } finally {
+    restoring--;
+    libraryRevision++;
+  }
+}
+
 async function apiResponse(e, url) {
-  const epoch = generation;
+  const epoch = generation, revision = libraryRevision;
   const req = e.request;
   const status = url.pathname === '/api/v1/auth/status' && req.method === 'GET';
   const logout = url.pathname === '/api/v1/auth/logout' && req.method === 'POST';
-  const keep = req.method === 'GET' && cacheable(url);
+  const keep = req.method === 'GET' && !restoring && cacheable(url);
   let res;
-  try { res = await fetch(req); } catch (err) {
+  try { res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req); } catch (err) {
     if (req.method !== 'GET') throw err;
-    return status || keep ? fromCache(req, status, epoch) : unavailable();
+    return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
   }
   const auth = (status || logout) && res.ok ? await res.clone().json().catch(() => null) : null;
   if (epoch !== generation) return res;
@@ -108,7 +146,7 @@ async function apiResponse(e, url) {
       JSON.parse(body);
       return updateCache(async cache => {
         const session = await savedSession(cache);
-        if (!session?.label || generation !== epoch) return;
+        if (!session?.label || generation !== epoch || revision !== libraryRevision) return;
         headers.set(LABEL, session.label);
         await cache.put(req, new Response(body, { status: res.status, headers }));
         await trim(cache);
@@ -137,7 +175,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) {
-    if (/\/(export|backup)/.test(url.pathname)) return;
+    if (/\/(export|backup)/.test(url.pathname) && !restoresLibrary(e.request, url)) return;
     e.respondWith(apiResponse(e, url));
     return;
   }

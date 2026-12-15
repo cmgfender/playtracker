@@ -103,3 +103,49 @@ test('maintenance HTML cannot replace an offline game', async () => {
   assert.equal(saved.status, 200);
   assert.equal((await saved.json()).title, 'Lantern Lake');
 });
+
+const restorePath = '/backups/vestigo-before-import-2026-12-10-120000.db/restore';
+const restored = () => Response.json({ ok:true, safety:'saved.db', after:{games:1} });
+
+test('browser restore retires the previous library and pending reads across restart', async () => {
+  const cache = new Map(), run = worker(cache);
+  await run('/auth/status', ok);
+  await run('/games/1', game);
+  await run('/games', () => Response.json({items:[{title:'Lantern Lake'}]}));
+  let release;
+  const old = run('/games/2', () => new Promise(resolve => { release = resolve; }));
+  const result = await run(restorePath, restored, 'POST');
+  assert.equal((await result.json()).safety, 'saved.db');
+  await run('/games/2', () => Response.json({title:'Morning Tide'}));
+  release(game());
+  await old;
+  const next = worker(cache);
+  assert.equal((await next('/auth/status', disconnected)).status, 200);
+  assert.equal((await next('/games/1', disconnected)).status, 503);
+  assert.equal((await next('/games', disconnected)).status, 503);
+  assert.equal((await (await next('/games/2', disconnected)).json()).title, 'Morning Tide');
+});
+
+test('browser keeps saved games after a restore preview or refusal', async () => {
+  const cache = new Map(), run = worker(cache);
+  await run('/auth/status', ok);
+  await run('/games/1', game);
+  await run(restorePath + '?dry_run=true', () => Response.json({token:'preview'}), 'POST');
+  await run(restorePath, () => Response.json({error:'Preview again'}, {status:409}), 'POST');
+  assert.equal((await worker(cache)('/games/1', disconnected)).status, 200);
+});
+
+test('browser restart after restore dispatch cannot reopen old IDs before the receipt arrives', async () => {
+  const cache = new Map(), run = worker(cache);
+  await run('/auth/status', ok);
+  await run('/games/1', game);
+  let release, started;
+  const sent = new Promise(resolve => { started = resolve; });
+  const write = run(restorePath, () => new Promise(resolve => { release = resolve; started(); }), 'POST');
+  await sent;
+  try {
+    const next = worker(cache);
+    assert.equal((await next('/auth/status', disconnected)).status, 200);
+    assert.equal((await next('/games/1', disconnected)).status, 503);
+  } finally { release(restored()); await write; }
+});

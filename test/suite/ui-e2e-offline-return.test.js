@@ -15,8 +15,8 @@ const password = 'local-test-only';
 for (const phone of [false, true]) {
   test('Offline return • restart, retry and logout • ' + (phone ? 'iPhone page' : 'installed browser'), UI, async t => {
     const guard = installFetchGuard();
-    const server = await startApp();
     const root = await mkdtemp(join(tmpdir(), 'vestigo-return-'));
+    const server = await startApp({dbFile:join(root, 'library.db')});
     let context;
     let down = false;
     const errors = [];
@@ -26,11 +26,13 @@ for (const phone of [false, true]) {
       guard.restore();
       await rm(root, { recursive: true, force: true });
     });
-    await server.ok('/games', { method: 'POST', body: { title, history: { minutes: 37 } } });
+    const saved = await server.ok('/games', { method:'POST', body:{title:'Morning Tide', history:{minutes:37}} });
+    await server.ok('/backups', {method:'POST'});
+    await server.ok('/games/' + saved.id, {method:'PATCH',body:{title}});
     await server.ok('/auth/password', { method: 'PUT', body: { password } });
     const open = async () => {
       await context?.close();
-      context = await chromium.launchPersistentContext(root, {
+      context = await chromium.launchPersistentContext(join(root, 'profile'), {
         viewport: { width: 375, height: 667 }, locale: 'en-US', isMobile: true,
         hasTouch: true, reducedMotion: 'reduce', serviceWorkers: phone ? 'block' : 'allow',
       });
@@ -99,6 +101,28 @@ for (const phone of [false, true]) {
     await page.locator('#offline-bar [data-action=retry]').click();
     await page.locator('#offline-bar [data-action=retry]').waitFor({ state: 'detached' });
     await game(page).waitFor();
+    // Restore the same game ID under its saved title through Librarian.
+    // Immediately relaunch offline, before opening the restored library.
+    const detail = async page => page.evaluate(async id => {
+      const {api} = await import('/app.js');
+      try { return (await api('/games/' + id)).title; }
+      catch (e) { if (e.offline) return null; throw e; }
+    }, saved.id);
+    assert.equal(await detail(page), title);
+    await page.goto(server.origin + '/librarian/review');
+    await page.locator('#lr-points').click();
+    await page.locator('.lr-line').filter({hasText:'scheduled'}).locator('[data-preview]').first().click();
+    await page.locator('#lr-understand').check();
+    await page.locator('#lr-restore').click();
+    await page.locator('.toast-msg').filter({hasText:'Library restored'}).waitFor();
+    await offline();
+    page = await open();
+    assert.equal(await detail(page), null);
+    assert.equal(await game(page).count(), 0);
+    await online();
+    await page.goto(server.origin + '/library');
+    await page.locator('#lib-items .tile .t').filter({hasText:/^Morning Tide$/}).waitFor();
+    assert.equal(await detail(page), 'Morning Tide');
     await page.goto(server.origin + '/more');
     await page.locator('#view [data-action="logout"]').click();
     await page.locator('#login-form').waitFor();

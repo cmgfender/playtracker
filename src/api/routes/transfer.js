@@ -1,4 +1,5 @@
 // Import, export, Yamtrack, backups and the brief.
+import { tx } from '../../db.js';
 import { restoreHandler } from '../../services/restore.js';
 import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
@@ -20,7 +21,19 @@ import { fulfilWishes } from '../../services/status.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
-  const { preview, copyBeforeImport, db, settings, canDownload, NEEDS_PASSWORD } = ctx;
+  const { dry, copyBeforeImport, db, settings, canDownload, NEEDS_PASSWORD } = ctx;
+
+  // Commit the rows, status changes and derived history together. A crash
+  // between those steps used to leave played games on the wish list.
+  function importBatch(c, apply) {
+    const preview = dry(c);
+    const result = tx(db, () => {
+      const out = apply();
+      fulfilWishes(db);
+      return out;
+    }, { preview });
+    return preview ? { ...result, dry_run:true } : result;
+  }
 
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
@@ -36,10 +49,8 @@ export function register(r, app, ctx) {
     }
     // like every import: a copy of the library first, the way back from a file that was wrong
     const backup = rows.length ? await copyBeforeImport(c) : null;
-    const out = preview(c, () => {
+    const out = importBatch(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
-      // (a wish the file gave play to is no wish: migration 12's rule)
-      fulfilWishes(db);
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
@@ -51,7 +62,7 @@ export function register(r, app, ctx) {
     if (!isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
     const tables = gameTrackTables(readZip(buf));
     const backup = await copyBeforeImport(c);
-    const out = preview(c, () => importGameTrack(db, tables, { settings: settings.all() }));
+    const out = importBatch(c, () => importGameTrack(db, tables, { settings: settings.all() }));
     // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check
     if (out.matches && !out.dry_run) app.igdb?.kick?.();
     return { ...out, ...(backup ? { backup: backup.name } : {}) };
@@ -61,9 +72,8 @@ export function register(r, app, ctx) {
     const text = c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : null;
     if (text == null) throw new HttpError(400, 'Send the Yamtrack CSV (Content-Type: text/csv)');
     const backup = await copyBeforeImport(c);
-    const out = preview(c, () => {
+    const out = importBatch(c, () => {
       const res = importYamtrack(db, text, { settings: settings.all() });
-      fulfilWishes(db);
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
@@ -81,7 +91,7 @@ export function register(r, app, ctx) {
     // ENGINE-12: a file from a newer version of the tool may mean something else by its fields
     if (Number(c.body.version) > 1) throw new HttpError(400, `This TrueAchievements file was made by a newer version of the tool (version ${Number(c.body.version)}). Update Vestigo, then import it again.`);
     const backup = await copyBeforeImport(c);
-    const out = preview(c, () => {
+    const out = importBatch(c, () => {
       const res = importTrueAchievements(db, c.body, { settings: settings.all() });
       if (res.import) res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       // (the games it brought back have no time: with "Assume their hours" on they get an estimate,
