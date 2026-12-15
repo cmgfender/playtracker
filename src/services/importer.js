@@ -1,4 +1,4 @@
-import { filePeriod } from './release-evidence.js';
+import { filePeriod, launchDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
@@ -398,6 +398,20 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // This is a memory about the copy, independent of a later status change.
         // Restoring it must not create a finish date or add time.
         if (flag(row.kept_playing)) p.kept_playing = true;
+        // The year can be known even when there is no chart window. Restore
+        // that precision without turning the year into a day or a finish date.
+        const yr=Number(row.memory_year);
+        const rawRelease=str(row.memory_release);
+        const known=launchDay(p.platform,title);
+        const goodDay=/^\d{4}-\d{2}-\d{2}$/.test(rawRelease) && Number.isFinite(Date.parse(rawRelease)) &&
+          new Date(rawRelease).toISOString().slice(0,10)===rawRelease;
+        const release=known || (goodDay || /^\d{4}$/.test(rawRelease) ? rawRelease : null);
+        const released=Number(release?.slice(0,4));
+        const year=Number.isInteger(yr) && yr>=1950 && yr<=new Date(now).getFullYear() && (!released || yr>=released) ? yr : null;
+        if (year || (release && released>=1950 && released<=new Date(now).getFullYear())) {
+          p.memory={platform:p.platform,year,release_year:released || null,release_on:release?.length===10 ? release : null};
+          if (year && p.coarse && p.start && p.end) p.year_only=true;
+        }
         // Match the saved window, then distinguish copies or same-title releases.
         const matches = st.playthroughs.all(norm, p.platform, p.minutes).filter(e => {
           const window = JSON.parse(e.hist || '{}').manual;
@@ -616,7 +630,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -636,13 +650,13 @@ export function* exportChunks(db, format = 'json') {
     if (!groups.has(r.source_game)) groups.set(r.source_game, groups.size + 1);
     return { vestigo_group: groups.get(r.source_game) };
   };
-  const rows = db.prepare(`SELECT g.id source_game,
+  const rowQuery = `SELECT g.id source_game,
       EXISTS (SELECT 1 FROM games other WHERE other.norm_title = g.norm_title AND other.id != g.id) siblings,
       e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name,
       g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
-    ORDER BY (+g.title) COLLATE NOCASE, e.id`);
+    ORDER BY (+g.title) COLLATE NOCASE, e.id`;
   // ((+title): sorted whole before the first row goes out, never walked along games_title as it
   // streams - a game renamed during a slow download would move ahead in that index and come twice;
   // with table statistics SQLite would otherwise pick the index)
@@ -674,13 +688,15 @@ export function* exportChunks(db, format = 'json') {
     const h = JSON.parse(r.hist || '{}');
     const m = h.manual || {};
     const meta = JSON.parse(r.meta || '{}');
-    return { kind: 'playthrough', ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
+    const year=meta.memory?.year || (m.year_only && m.start ? new Date(m.start).getFullYear() : null);
+    const release=meta.memory?.platform===r.platform && (meta.memory.release_on || meta.memory.release_year);
+    return { kind: 'playthrough', ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
     let buf = '';
     const seenCsv = new Map();
-    for (const r of rows.iterate()) {
+    for (const r of scanRows(db, rowQuery)) {
       const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
       const copy = (seenCsv.get(key) || 0) + 1;
       seenCsv.set(key, copy);
@@ -692,7 +708,7 @@ export function* exportChunks(db, format = 'json') {
       Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
-      if (pt.kind) Object.assign(rec, { kind: pt.kind, kept_playing:pt.kept_playing, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }
@@ -706,7 +722,7 @@ export function* exportChunks(db, format = 'json') {
   // entries that share a title, platform and account (two copies kept apart): the second is copy 2, and
   // an import keeps them apart again. Without it a restore folded them into one and lost the smaller total.
   const seen = new Map();
-  for (const r of rows.iterate()) {
+  for (const r of scanRows(db, rowQuery)) {
     const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
     const copy = (seen.get(key) || 0) + 1;
     seen.set(key, copy);

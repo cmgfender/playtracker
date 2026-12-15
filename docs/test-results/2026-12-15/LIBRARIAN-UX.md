@@ -83,3 +83,21 @@ Local checks cover eight outcomes, three levels of date knowledge and three choi
 ## Session selection during search
 
 One browser run timed out trying to review two deletions. Typing the same search again could schedule a reload that wiped out a new selection. The same trimmed search now keeps the selection. A different search immediately clears the selection and disables the stale rows until the new list arrives. The regression checks both paths before reviewing and undoing a deletion.
+
+## Returning from View game
+
+A phone-width walkthrough found two “Add play” buttons. Tapping a saved memory opened “What is this copy?” with 0m instead of letting the user add the time they now remembered. The game and Librarian now share the same editor. A single saved play without hours has a direct Add hours action beside Log a session. Each counted memory opens its own hours. Moving it or changing how it counts is still available under Fix this game. An empty minutes or hours box needs no zero when filling in missing time.
+
+Saving 25h 30m, changing to 20h and undoing restored 25h 30m with the win intact. The old correction panel rounded it to 26h. The play, correction and date sheets now use the exact total. The page no longer suggests a tracking start for a game added solely from memory. A previous save notification covered the next form on narrow screens, and two Undo buttons could stack. Earlier success messages now stay out of the time and date editors. Errors remain visible. The latest Undo stays available and previous changes are in Recent fixes.
+
+## I only remembered the year afterwards
+
+The original editor demanded start and end dates and could describe a personal recollection as hours reported by a platform. Add year works before or after adding time and is separate from the finish date. Change year can also leave it unknown again. An exact-date editor is available when there are hours to place. A year edit checks for a stale play, uses that copy’s launch, keeps total hours, and never rewrites the status or finish date. Recorded sessions, exact windows and multiple stretches are excluded from the year shortcut. Corrections to hours cannot put more time in a year than fits after release.
+
+A 360px walkthrough exposed a contradictory preview saying the dates would stay the same. It now describes the chosen year and puts actual changes to the chart under Chart changes. Tested a win with no date or time, adding 2001, adding only 30 minutes, then removing the year. The 30 minutes stayed in the total. Separate offline-engine checks restarted after each save and Undo with no year, 2001 and 2006. All 1,530 minutes for the release year fell in December 3–31. The PS2 browser check expected the old single line. It now checks the title, system, win and year with time separately.
+
+## Export and restore
+
+The local 2,000-game export terminated during streaming. A forced garbage collection between chunks reproduced a finalized SQLite statement on Node 23.9. The JSON and CSV readers now hold their query through iteration using scanRows. The same forced-collection probe returned 2,000 games for each. Tests also interrupt an export and check subsequent database access.
+
+Reimporting SSX on PS2 lost the remembered year 2000 because there was no precise release day to put in the chart window. CSV and JSON now carry the year and release precision separately from timestamps. Repeated server exports into the iOS API retain SSX’s 450 minutes off the calendar and Melee’s 60 minutes in December, without a second copy or a made-up finish date.

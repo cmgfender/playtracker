@@ -432,7 +432,10 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     assert.equal(await ssx.locator('[data-hours]').inputValue(), '7.5');
     assert.equal(await ssx.locator('[data-when]').inputValue(), '2000');
     await page.getByRole('button', { name:'Review 1 game' }).click();
-    await page.getByText('PlayStation 2 · Beaten · 2000 · 7h 30m').waitFor();
+    const pick=page.locator('.mem-review .mem-line');
+    for (const text of ['SSX','PlayStation 2','You beat it.','2000 · 7h 30m in all']) {
+      await pick.getByText(text,{exact:true}).waitFor();
+    }
     await page.getByRole('button', { name:'Save 1 game' }).click();
     await page.getByText(/2 games checked · 13h 30m of play/).waitFor();
     await openMemories();

@@ -141,7 +141,7 @@ export async function rememberGames(view, stale) {
           ${['','playing','paused','dropped'].map(s=>option(s,s ? progress(s) : 'Just record the play',s===(pick.status||''))).join('')}</select></label>` : ''}
         <div class="mem-result-note" role="status">${outcome({status:pick.status,kept_playing:pick.kept})}</div>
         <details class="mem-details" ${pick.open || pick.invalid ? 'open' : ''}>
-          <summary><span>Add a year or hours</span><small>Optional</small></summary>
+          <summary><span>Add a year or hours</span> <small>Optional</small></summary>
           <div class="mem-inputs">
             <div class="mem-when"><label>Year played<select class="input" data-when>
               ${option('','Year unknown',!year)}${option(g.year,String(g.year),year === String(g.year))}

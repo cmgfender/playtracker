@@ -1,7 +1,7 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf } from '../../services/statusdates.js';
-import { checkMemories, dateMemory, dateTypedPlay } from '../../services/classics.js';
+import { checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -53,7 +53,7 @@ export function register(r, app, ctx) {
   // ---------- history inference ----------
   const HISTORY_DOC = {
     summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
-    body: '{ first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
+    body: '{ memory_year?: number|null (on a remembered play, send separately with expected_year, expected_game, expected_entry, expected_minutes and expected_platform), first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
       + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
       + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
   };
@@ -267,7 +267,7 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     const b = c.body || {};
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
-    const label = b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
+    const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
         : Array.isArray(b.stretches) ? `Split ${of} into ${b.stretches.length} stretches`
         : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;
@@ -287,8 +287,9 @@ export function register(r, app, ctx) {
       minutes = Number(b.minutes);
       if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number of minutes, 0 or more');
     }
-    if (!e.baseline_min && !(minutes > 0)) throw new HttpError(400, 'This entry has no pre-tracking history');
+    if (!e.baseline_min && !(minutes > 0) && !('memory_year' in b)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
+    const editedYear = 'memory_year' in b ? setMemoryYear(e,h,b) : null;
     const floor = byHand && knownLaunch(e);
     const checkStart = t => {
       if (floor && t && compareDates(dayOf(t),floor)<0) {
@@ -296,6 +297,16 @@ export function register(r, app, ctx) {
       }
     };
     const saveHistory = () => {
+      if (editedYear) db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify(editedYear),id);
+      else if (isPlaythrough(e) && ('first_played_at' in b || 'last_played_at' in b || 'stretches' in b || b.reset)) {
+        // A later exact date supersedes a remembered year, including a year
+        // whose release day was unavailable when the play was first saved.
+        const meta=JSON.parse(e.meta || '{}');
+        if (meta.memory?.year) {
+          meta.memory.year=null;
+          db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify(meta),id);
+        }
+      }
       // Only a typed playthrough takes its dates from this window. A
       // platform's own first and last played timestamps must stay intact.
       if (isPlaythrough(e) && h.manual !== undefined) {
@@ -343,7 +354,7 @@ export function register(r, app, ctx) {
       h.manual = { start: rows[0][0], end: rows.at(-1)[1], stretches: rows };
       h.mode = 'auto';
     }
-    if (b.reset) { delete h.manual; h.mode = 'auto'; }
+    if (b.reset) { if (isPlaythrough(e)) h.manual=null; else delete h.manual; h.mode = 'auto'; }
     if (b.acknowledge) {
       // "keep my dates": the evidence that disagrees with them is no longer pointed out
       if (!h.manual) throw new HttpError(400, 'There are no dates of yours to keep');

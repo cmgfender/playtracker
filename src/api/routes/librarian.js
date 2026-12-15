@@ -22,6 +22,10 @@ export function correctHours(db, entry, minutes, settings) {
   if (entry.baseline_min + delta < 0) throw new HttpError(409, 'That is less than the recorded sessions. Review those sessions first.');
   const hist = JSON.parse(entry.hist || '{}');
   if (hist.same_play && !hist.same_play.answered) throw new HttpError(409, 'Resolve the overlapping import before changing hours.');
+  if (hist.manual?.year_only && hist.manual.start && hist.manual.end &&
+      entry.baseline_min + delta > Math.floor((hist.manual.end-hist.manual.start+1)/60000)) {
+    throw new HttpError(400, 'That much time won’t fit in the year you chose. Check the hours or change the play year first.');
+  }
   hist.library_adjustment = (hist.library_adjustment || 0) + delta;
   if (!hist.library_adjustment) delete hist.library_adjustment;
   db.prepare('UPDATE entries SET playtime_min=?, baseline_min=baseline_min+?, hist=? WHERE id=?')

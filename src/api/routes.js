@@ -9,6 +9,7 @@ import { correction, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying } from '../services/status.js';
 import { gameDates } from '../services/statusdates.js';
 import { whichDays } from '../services/gaps.js';
+import { memoryYearOptions } from '../services/classics.js';
 import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/playthroughs.js';
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
@@ -101,6 +102,7 @@ function context(app) {
           missing_since: e.missing_since || null, group_key: e.group_key || null,
           // where the copy comes from: an account, a file, a playthrough you typed, sessions you logged, a guess
           kind: e.account_id != null ? 'synced' : isPlaythrough(e) ? 'playthrough' : e.platform === 'manual' ? 'by_hand' : String(e.ext_id).startsWith('assumed:') ? 'assumed' : 'imported',
+          ...(isPlaythrough(e) ? {year_options:memoryYearOptions(e,h)} : {}),
           platform_label: isPlaythrough(e) ? (JSON.parse(e.meta || '{}').played_on || PLAYED_ON[e.platform] || e.platform) : null,
           played_on: JSON.parse(e.meta || '{}').played_on || null,
           // a file and the account gave different hours: the most counts until you answer

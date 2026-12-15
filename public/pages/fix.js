@@ -9,6 +9,46 @@ import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js
 // take it back, and so can Recent fixes, later; an undo can be undone too.
 // =====================================================================
 
+export const playSource = e => esc(e.account_name || e.meta?.played_on || e.platform_label || plat(e.platform).label);
+
+// Only the response actually displayed by fixSheet may authorize a save.
+export function correction(build, cta, fields = {}) {
+  let preview;
+  return { id: 'correct', cta, ...fields,
+    preview(p) {
+      preview = p;
+      return effectHtml(p.effect, p.kind);
+    },
+    request(dry, el) {
+      const actions = build(el);
+      if (dry) return api('/librarian/apply?dry_run=true', { method: 'POST', body: { actions } })
+        .then(r => ({ ...r, actions }));
+      if (!preview?.version || JSON.stringify(actions) !== JSON.stringify(preview.actions)) throw new Error('Review the latest totals first.');
+      return api('/librarian/apply', { method: 'POST', body: { actions, version: preview.version } });
+    },
+  };
+}
+
+export function editPlayHours(g, e, move = false) {
+  const pick = move ? gamePickInput('destination', { exclude: [g.id] }) : {};
+  const minutes = el => Math.round(Number(el.querySelector('#lr-hours').value) * 60) + Number(el.querySelector('#lr-min').value);
+  const value = move ? e.baseline_min : e.playtime_min;
+  const unknown = !move && !value && e.kind==='playthrough';
+  const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" inputmode="numeric" min="0" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : Math.floor(value / 60)}"></label>
+    <label>Minutes<input class="input" id="lr-min" type="number" inputmode="numeric" min="0" max="59" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : value % 60}"></label></div>
+    ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
+  const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected: e.playtime_min, minutes: minutes(el),
+    ...(move ? { target: pick.picked(el), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
+  fixSheet({ title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
+    lead: `<b>${esc(g.title)} · ${playSource(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
+      unknown ? (e.meta?.kept_playing ? 'Include time after the ending.' : 'An estimate is fine.') + ' This updates the play you saved. No new session or date.' :
+      e.kind==='playthrough' ? 'Enter the total for this play, including any time after the ending. Other plays stay the same.' :
+      `Currently ${exactPlaytime(value)}. Enter the total you want. New play adds to it. Your recorded sessions stay as they are.`),
+    choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
+      ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 && minutes(el) <= value : minutes(el) !== value),
+      waiting: move ? 'Choose a destination and up to ' + exactPlaytime(value) + '.' : unknown ? 'Enter hours, minutes or both.' : 'Enter a new total to compare.' })] });
+}
+
 const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '');
 const hrs = (m) => exactPlaytime(Math.abs(m));
 
@@ -41,7 +81,7 @@ function gameSub(g, kind) {
 }
 
 /** For a change of dates: the years the hours move between (2019 loses 30h, 2018 gains them). */
-function yearsHtml(effect) {
+export function yearsHtml(effect) {
   const rows = [];
   for (const g of effect.games) {
     const a = g.before?.years; const b = g.after?.years;
@@ -67,7 +107,7 @@ export function effectHtml(effect, kind = '') {
       && (g.after.charted < g.before.charted ? `<p class="fx-note">${icon('info', 'ic-inline')}${hrs(g.before.charted - g.after.charted)} leave the charts. They still count in the game and your lifetime total.</p>`
         : `<p class="fx-note">${icon('info', 'ic-inline')}${hrs(g.after.charted - g.before.charted)} come back to the charts, on their dates.</p>`)).filter(Boolean).join('');
     if (same && (years || charts)) return `${years}${charts}<p class="fx-note">${icon('check', 'ic-inline')}Same hours, new dates: the game and your lifetime total don’t change.</p>`;
-    if (same) return `<p class="fx-note">${icon('check', 'ic-inline')}Nothing moves. The dates stay as they are, and Vestigo stops re-guessing them.</p>`;
+    if (same) return `<p class="fx-note">${icon('check', 'ic-inline')}Your total playtime stays the same.</p>`;
   }
   // the game that stays first (a merge's target above the one that joins it)
   const list = [...effect.games].sort((x, y) => (!x.after) - (!y.after));

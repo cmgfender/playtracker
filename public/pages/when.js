@@ -3,6 +3,7 @@
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
 import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
+import { exactPlaytime } from '../playtext.js';
 import { changeToast, effectHtml } from './fix.js';
 
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
@@ -175,7 +176,8 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       <span class="hm-v"><b>${day(m.at)}</b>${m.detail ? ` · “${esc(m.detail)}”` : ''}${m.source ? ` <span class="muted">· ${esc(m.source)}</span>` : ''}</span><span class="hm-b">${btn}</span></div>`;
   };
   const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} ${fmtDate(o.window[0], MONF)} – ${fmtDate(o.window[1], MONF)}` : ''}</div>`).join('');
-  const hrsShort = (x) => fmtMin(x, { short: x >= 600 });
+  const memory = entry?.kind === 'playthrough';
+  const hrsShort = (x) => memory ? exactPlaytime(x) : fmtMin(x, { short: x >= 600 });
   // played in stretches ("100 hours in 2024, then 1 in 2026"): a row each, oldest first
   const stretches0 = manual?.stretches?.length ? manual.stretches.map(([a, b, mins], i, all) => [a, b, i === all.length - 1 ? null : mins]) : null;
   const strRow = ([a, b, mins], i) => `<div class="hx-str" data-str>
@@ -188,6 +190,8 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
     title: byHand ? 'When did you play it before adding it?' : `When did you play these ${hrsShort(ctx.minutes)}?`,
     wide: true,
     body: `${byHand ? `<p class="fx-lead">Hours you played before adding it on ${day(ctx.tracking_start)}. Say when, and they land in those months and years.</p>`
+      : memory ? `<div class="hx-explain"><p>You added <b>${exactPlaytime(ctx.minutes)}</b> on ${where}. Dates decide where those hours appear in charts. Your total stays the same.</p>
+        <p class="hx-now">${manual ? nowLine : 'If you don’t remember when, close this without saving'}.</p></div>`
       : `<div class="hx-explain"><p><b>${fmtMin(ctx.minutes)}</b> on ${where} were played before Vestigo started watching on ${day(ctx.tracking_start)}. The platform reports the hours, not when you played them.</p>
         <p class="hx-now">${nowLine}.</p>
         <p class="tiny muted">The hours are real and always count. Only their dates are a guess, and the dates decide which days, months and years they show up in.</p></div>`}

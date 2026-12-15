@@ -7,7 +7,7 @@ import { normalizeTitle } from './titles.js';
 import { moreGames } from './classic-systems.js';
 import { LAUNCH, END } from './playoptions.js';
 import { dayOf } from './statusdates.js';
-import { calendarDay, launchDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
+import { knownLaunch, calendarDay, launchDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { PLAYED_ON } from './playedon.js';
 import { saneTimes } from './igdb.js';
@@ -309,4 +309,44 @@ export function dateMemory(p, game, row, now) {
     }
   }
   if (p.start > now) throw new HttpError(400,'This release is still in the future.');
+}
+
+// A year on a remembered play is a personal recollection. It is separate
+// from the game's start/finish dates and from an inferred chart window.
+export function memoryYearOptions(e, h = JSON.parse(e.hist || '{}')) {
+  if (e.account_id!=null || !e.ext_id?.startsWith('playthrough:') || e.excluded ||
+      (h.manual && (!h.manual.year_only || h.manual.stretches || h.manual.confirmed))) return null;
+  const m=JSON.parse(e.meta || '{}');
+  const platform=copyPlatform(e,m);
+  const game=bySystem.get(platform+':'+key(splitSystem(e.title).name));
+  const release=knownLaunch(e) || (game && (game.release_on || String(game.year))) || null;
+  const year=m.memory?.year ?? (h.manual?.start ? new Date(h.manual.start).getFullYear() : null);
+  const min=Number(release?.slice(0,4)) || LAUNCH[platform] || 1950;
+  const max=new Date(Math.min(h.tracking_start || e.first_seen_at || Date.now(),Date.now())).getFullYear();
+  return {year,min,max,release,platform};
+}
+
+export function setMemoryYear(e,h,b) {
+  const o=memoryYearOptions(e,h);
+  const year=b.memory_year;
+  if (!o || b.expected_year!==o.year || b.expected_game!==e.game_id ||
+      b.expected_entry!==e.ext_id || b.expected_minutes!==e.playtime_min || b.expected_platform!==o.platform) {
+    throw new HttpError(409,'This play changed. Open the game again to check it.');
+  }
+  if (Object.keys(b).some(k=>!['memory_year','expected_year','expected_game','expected_entry','expected_minutes','expected_platform'].includes(k))) {
+    throw new HttpError(400,'Change the year separately from other details.');
+  }
+  if (year!==null && (!Number.isInteger(year) || year<o.min || year>o.max)) {
+    throw new HttpError(400,'Choose a year from '+o.min+' to '+o.max+', or leave it unknown.');
+  }
+  const releaseYear=o.release ? Number(o.release.slice(0,4)) : null;
+  const game={title:e.title,platform:o.platform,year:releaseYear,release_on:o.release?.length===10 ? o.release : null};
+  const p={minutes:e.baseline_min,start:year ? localDay(year+'-01-01') : null,end:null};
+  const now=Math.min(h.tracking_start || e.first_seen_at || Date.now(),Date.now());
+  if (year) dateMemory(p,game,{year},now);
+  h.manual=p.start ? {start:p.start,end:p.end,coarse:true,year_only:true} : null;
+  h.mode=p.start ? 'auto' : 'undated';
+  const meta=JSON.parse(e.meta || '{}');
+  meta.memory=p.memory || {platform:o.platform,year:null,release_on:game.release_on,release_year:releaseYear};
+  return meta;
 }

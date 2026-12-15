@@ -601,6 +601,9 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 @media (max-width: 860px) { body:has(#view .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); } }
 .toast { pointer-events: auto; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 600; font-size: 0.875rem; box-shadow: var(--shadow); animation: up .2s ease-out; display: flex; gap: 10px; align-items: center; transition: opacity .3s; }
 .toast.out { opacity: 0; }
+/* A previous save should not cover the next time preview or its controls. */
+body:has(.overlay:not(.closing) :is(#lr-hours, #memory-year, #h-s)) .toasts .toast:not(.bad),
+body:has(#g-plays .memory-year) .toasts .toast:has(.toast-act):not(.bad):has(~ .toast:not(.bad) .toast-act) { display:none; }
 .toast.bad { background: var(--bad-solid); color: #fff; }
 .toast:has(button) { padding-right: 6px; }
 /* Undo, Show, Fix: outlined in the toast's own ink, so they read on every theme */
@@ -2423,6 +2426,12 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 
 /* "Your plays" on a game page: one line per time you played it, and Add a play */
 .play-row { cursor: pointer; }
+.memory-time { display:block; font-size:.875rem; margin-top:4px; }
+.play-row .memory-year { min-height:44px; padding-block:6px; font-size:.875rem; }
+html.read-only :is(.memory-time, .memory-year) { display:none; }
+@media (max-width:600px) {
+  .hero-act #g-fill-hours, .hero-act #g-fill-hours + #g-log { flex:1 1 114px; padding-inline:8px; }
+}
 .play-row:hover { background: var(--bg2); }
 .play-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .play-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
@@ -2450,7 +2459,7 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 #g-plays .card-h .btn { margin-block: -6px; }
 /* ---------- iPhone app: native-feel fixes from the build 16 UI scan ----------
    A library open read-only (the plan ran out, html.read-only): nothing that would change it shows */
-html.read-only :is(.top-add, .fab, #dash-log, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #st-log, [data-st-log],
+html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #st-log, [data-st-log],
   #checklist, details.card.fixes, .btn[data-edit-session], #g-more, #g-note-go, #g-add-play, [data-add-original]) { display: none !important; }
 html.read-only .play-row { pointer-events: none; }
 html.read-only #g-status-sel { pointer-events: none; }

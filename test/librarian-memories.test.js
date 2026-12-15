@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {startApp,invariantViolations} from './suite/helpers/ui-e2e-harness.js';
 import {memoryRows} from '../public/memories.js';
-import {exportChunks} from '../src/services/importer.js';
+import {exportChunks,parseCsv} from '../src/services/importer.js';
 
 const post=body=>({method:'POST',body});
 const patch=body=>({method:'PATCH',body});
@@ -113,3 +113,128 @@ for(const runtime of ['server','ios']) {
     assert.equal((await s.api(bulk,post(after))).status,409);
   });
 }
+
+for (const runtime of ['server','ios']) test(runtime+' • hours remembered later keep the original year and play',async t=>{
+  const s=await setups(t,runtime);
+  for (const year of [null,2001,2006]){
+    const saved=await s.ok(bulk,post({remember:true,rows:[{...melee,year}]}));
+    const {game_id,playthrough_id}=saved.items[0];
+    const actions=[{type:'hours',entry:playthrough_id,game:game_id,expected:0,minutes:1530}];
+    const url='/librarian/apply';
+    const preview=await s.ok(url+'?dry_run=true',post({actions}));
+    assert.equal(summary(s).playtime_min,0);
+    const applied=await s.ok(url,post({actions,version:preview.version}));
+    const g=await read(s,game_id);
+    assert.equal(g.entries.length,1);
+    assert.equal(g.entries[0].meta.kept_playing,true);
+    assert.equal(g.dates.beaten.on,null);
+    assert.equal(g.entries[0].playtime_min,1530);
+    const chart=s.db.prepare('SELECT min(day) first,max(day) last,sum(minutes) n FROM play_days').get();
+    assert.equal(chart.n,year ? 1530 : null);
+    if (year) {
+      assert.ok(chart.first>=(year===2001?'2001-12-03':'2006-01-01'));
+      assert.ok(chart.last<=year+'-12-31');
+    }
+    await undo(s,applied.change);
+    assert.equal(summary(s).playtime_min,0);
+    assert.equal(days(s),0);
+    await undo(s,saved.change);
+    empty(s);
+  }
+});
+
+// Run with --expose-gc to force statement collection between chunks on older Node releases.
+test('Both export formats can pause between chunks without losing games',async t=>{
+  const s=await setups(t,'server');
+  const games=Array.from({length:200},(_,i)=>({title:'Shelf '+i,platform:'steam',notes:'x'.repeat(800),playtime_minutes:23}));
+  await s.ok('/import',post({games}));
+  await s.ok(bulk,post(after));
+  for(const format of ['json','csv']){
+    const parts=[];
+    for(const part of exportChunks(s.db,format)){
+      parts.push(part);
+      await new Promise(resolve=>setImmediate(resolve));
+      globalThis.gc?.();
+    }
+    assert.ok(parts.length>2);
+    const data=parts.join('');
+    const rows=format==='json'?JSON.parse(data).games:parseCsv(data);
+    assert.equal(rows.length,games.length+1);
+    assert.equal(new Set(rows.map(x=>x.title)).size,rows.length);
+    assert.ok(rows.find(x=>x.title===melee.title).kept_playing);
+    const interrupted=exportChunks(s.db,format);
+    interrupted.next();
+    interrupted.next();
+    interrupted.return();
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,rows.length);
+  }
+});
+
+const playYear=(g,year)=>{
+  const e=g.entries[0];
+  return {memory_year:year,expected_year:e.year_options.year,expected_game:g.id,expected_entry:e.ext_id,expected_minutes:e.playtime_min,expected_platform:e.year_options.platform};
+};
+for(const runtime of ['server','ios']){
+  for (const minutes of [null,1530]) test(runtime+' • I only remember the year later, '+(minutes?'with':'without')+' hours',async t=>{
+    const s=await setups(t,runtime);
+    const result=await s.ok(bulk,post({remember:true,rows:[{...melee,minutes}]}));
+    const {game_id,playthrough_id}=result.items[0];
+    const game=()=>read(s,game_id);
+    const url='/entries/'+playthrough_id+'/history';
+    const initial=await game();
+    assert.equal(initial.entries[0].year_options.min,2001);
+    const body=playYear(initial,2001);
+    for(const y of [true,2000,2001.5,2098,'2001','']) assert.equal((await s.api(url,patch({...body,memory_year:y}))).status,400);
+    assert.equal((await s.api(url,patch({...body,minutes:15}))).status,400);
+    await s.ok(url+'?dry_run=true',patch(body));
+    assert.equal(summary(s).first_played_at,null);
+    await s.ok(url,patch(body));
+    assert.equal((await s.api(url,patch(body))).status,409);
+    const g=await game();
+    assert.equal(g.dates.beaten.on,null);
+    assert.equal(g.entries[0].year_options.year,2001);
+    assert.equal(new Date(g.entries[0].first_played_at).getMonth(),11);
+    assert.equal(new Date(g.entries[0].first_played_at).getDate(),3);
+    assert.equal(g.entries[0].playtime_min,minutes||0);
+    assert.equal(g.entries[0].meta.kept_playing,true);
+    const chart=s.db.prepare('SELECT min(day) first, sum(minutes) n FROM play_days').get();
+    assert.equal(chart.n,minutes);
+    if (minutes) assert.ok(chart.first>='2001-12-03');
+    const actions=[{type:'hours',entry:playthrough_id,game:game_id,expected:minutes||0,minutes:800*60}];
+    assert.equal((await s.api('/librarian/apply?dry_run=true',post({actions}))).status,400);
+    const remove=await s.ok(url,patch(playYear(g,null)));
+    assert.equal(summary(s).first_played_at,null);
+    assert.equal(summary(s).last_played_at,null);
+    assert.equal(days(s),0);
+    assert.equal((await game()).entries[0].year_options.year,null);
+    await undo(s,remove.change);
+    assert.equal((await game()).entries[0].year_options.year,2001);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+}
+
+for (const format of ['csv','json']) test(format+' • restoring a year with no known launch day keeps the year and leaves the chart blank',async t=>{
+  const s=await setups(t,'server');
+  const target=await setups(t,'ios');
+  await s.ok(bulk,post({remember:true,rows:[
+    {title:'SSX',platform:'ps2',status:'beaten',kept_playing:true,year:2000,minutes:450},
+    {...melee,year:2001,minutes:60}
+  ]}));
+  const content=[...exportChunks(s.db,format)].join('');
+  const request=post(format==='csv'?{csv:content}:JSON.parse(content));
+  await target.ok('/import',request);
+  await target.ok('/import',request);
+  const games=target.db.prepare('SELECT id,title FROM games ORDER BY title').all();
+  assert.equal(games.length,2);
+  for(const {title,id} of games){
+    const g=await read(target,id);
+    const ssx=title.startsWith('SSX');
+    assert.equal(g.entries.length,1);
+    assert.equal(g.entries[0].year_options?.year,ssx?2000:2001,title);
+    assert.equal(g.entries[0].playtime_min,ssx?450:60);
+    assert.equal(g.dates.beaten.on,null);
+    const chart=target.db.prepare('SELECT min(day) first, sum(minutes) n FROM play_days WHERE game_id=?').get(id);
+    assert.equal(chart.n,ssx?null:60);
+    if(!ssx)assert.ok(chart.first>='2001-12-03');
+  }
+});
