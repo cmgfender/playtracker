@@ -3,7 +3,7 @@
 // is the game unless a test says otherwise.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readPlayText, playBody, playWords, findGame } from '../public/playtext.js';
+import { exactPlaytime, readPlayText, playBody, playWords, findGame } from '../public/playtext.js';
 import { playedOnList } from '../src/services/playedon.js';
 
 const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
@@ -537,4 +537,14 @@ describe('a console you name wins, whatever version Vestigo matched', () => {
       }
     }
   });
+});
+
+test('correction and restore previews keep the last minute above ten and one hundred hours', () => {
+  assert.equal(exactPlaytime(0), '0m');
+  assert.equal(exactPlaytime(59), '59m');
+  assert.equal(exactPlaytime(600), '10h');
+  assert.equal(exactPlaytime(601), '10h 1m');
+  assert.equal(exactPlaytime(6000), '100h');
+  assert.equal(exactPlaytime(6001), '100h 1m');
+  assert.equal(exactPlaytime(-61), '−1h 1m');
 });

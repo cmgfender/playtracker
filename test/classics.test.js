@@ -136,3 +136,26 @@ test('RetroAchievements matches two-name consoles and titles with the article at
     ['snes:Super Metroid', 'Beaten on RetroAchievements'],
   ]);
 });
+
+test('RetroAchievements matches distinct scripts, ignores empty names and withholds ambiguous badges', async () => {
+  const {retroClues} = await import('../public/memories.js');
+  const games = [
+    {platform:'ps2', title:'勇者', aliases:['Hero', 'Shared', '勇者']},
+    {platform:'ps2', title:'大冒険', aliases:['Shared', '']},
+    {platform:'ps1', title:'Hero', aliases:[]},
+    {platform:'gb', title:'Pokémon Red', aliases:[]},
+    {platform:'ps2', title:'ガ', aliases:[]},
+  ];
+  const labels = {ps2:'PlayStation 2', ps1:'PlayStation', gb:'Game Boy'};
+  const read = (Title, ConsoleName = 'PlayStation 2', list = games) =>
+    [...retroClues([{Title, ConsoleName, HighestAwardKind:'mastered'}],list,labels).keys()];
+  assert.deepEqual(read('勇者'),['ps2:勇者']);
+  assert.deepEqual(read('Hero'),['ps2:勇者']);
+  assert.deepEqual(read('Hero','PlayStation'),['ps1:Hero']);
+  assert.deepEqual(read('Pokemon Red','Game Boy'),['gb:Pokémon Red']);
+  assert.deepEqual(read('カ'),[]);
+  for (const title of ['別作品', '', '   ', '!!!', 'Shared']) {
+    assert.deepEqual(read(title),[]);
+    assert.deepEqual(read(title,'PlayStation 2',games.slice().reverse()),[]);
+  }
+});

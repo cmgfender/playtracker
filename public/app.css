@@ -2695,3 +2695,132 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
   body:has(#view .lr-grid) .toasts { left:auto; right:20px; transform:none; max-width:275px; align-items:flex-end }
 }
 .mem-review summary { padding:12px 0; cursor:pointer }
+
+/* The tablet has room for two secondary destinations. Let text reflow at large sizes. */
+@media (min-width:760px) and (max-width:1050px) {
+  .lr-home { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .lr-destination:not(:first-child) { gap:12px; padding:18px 14px }
+  .lr-destination:not(:first-child) .lr-drawing { flex-basis:62px }
+}
+.lr-hero > div { position:relative; max-width:72% }
+.lr-hero > div p { max-width:none }
+.lr-hero h2, .lr-hero strong { overflow-wrap:anywhere }
+.lr-grid .lr-aside summary {
+  display:flex; align-items:center; gap:10px; list-style:none; font-weight:600; min-height:44px;
+  cursor:pointer; color:var(--accent-ink)
+}
+.lr-aside summary::-webkit-details-marker { display:none }
+.lr-aside summary svg { width:18px; height:18px; flex:none }
+.lr-aside summary svg:last-child { margin-left:auto; transform:rotate(90deg) }
+.lr-aside[open] summary svg:last-child { transform:rotate(-90deg) }
+.lr-grid .lr-aside .list:empty { margin:0 }
+.lr-grid .lr-states { column-gap:clamp(8px,2vw,20px); row-gap:0; margin-bottom:12px }
+.lr-nav ~ .lr-grid .lr-states button, .lr-nav ~ .lr-grid .lr-groups button,
+.lr-health .btn, .lr-explain summary { min-height:44px }
+.lr-explain summary { align-content:center }
+.lr-explain { padding-block:0 }
+.lr-item .grow, .lr-hero > div, .lr-item .lr-tag, .mem-when, .mem-card > div { min-width:0 }
+.lr-item .lr-tag { overflow-wrap:anywhere; padding-right:26px }
+.lr-item input[type=checkbox] { width:22px; height:22px; top:12px; right:12px }
+.lr-item input[type=checkbox]::before { content:""; position:absolute; inset:-10px }
+.lr-nav ~ .lr-grid .lr-groups { flex-wrap:wrap; gap:6px; margin:8px 0 12px }
+.lr-aside summary:focus-visible, .memories :is(button,summary,a):focus-visible,
+.lr-grid :is(button,input):focus-visible { outline:3px solid var(--accent-ink); outline-offset:2px }
+@media(max-width:850px) {
+  .lr-grid { gap:8px }
+  .lr-grid .lr-aside summary { border-radius:12px; padding:0 12px; border:1px solid var(--line); background:var(--panel) }
+  .lr-aside[open] summary { margin-bottom:8px }
+  .lr-health { gap:6px; margin-top:5px }
+  .lr-grid .lr-filter { margin:0 0 6px }
+  .lr-nav ~ .lr-grid .lr-states { justify-content:space-between; column-gap:9px }
+  .lr-states button { padding:8px 0; font-size:.9rem }
+  .lr-states span { margin-left:1px }
+}
+@media(max-width:365px) {
+  .lr-nav ~ .lr-grid .lr-states { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .lr-states button { text-align:center }
+}
+
+/* Keep the catalog above the fold. The system menu remains the full list. */
+.mem-sources:not([hidden]) { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 16px; justify-content:space-between }
+.mem-sources .mem-info, .mem-sources .mem-retro { margin:0; min-width:0; overflow-wrap:anywhere; max-width:100% }
+.mem-sources a, .mem-sources summary, .mem-heading button, .mem-when button {
+  display:inline-flex; min-height:44px; align-items:center; padding:0; font-size:.84rem; flex-wrap:wrap
+}
+.mem-sources summary { display:list-item; padding:10px 0; align-content:center }
+.mem-sources .mem-retro[open] { flex-basis:100% }
+.mem-heading { margin:6px 0 10px }
+.mem-heading h2 { margin-right:auto }
+.mem-heading button { white-space:normal }
+.mem-game:has(.mem-edit) { box-shadow:inset 0 0 0 1px var(--accent-ink) }
+.memories .mem-choices .btn, .memories .mem-quick .btn { min-height:44px; min-width:44px; white-space:normal; overflow-wrap:anywhere }
+.mem-when button { font-weight:600; color:var(--accent-ink) }
+.mem-when [aria-pressed=true]::before { content:"✓"; margin-right:6px }
+.mem-edit { align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)) }
+.mem-edit .input { max-width:100% }
+.mem-when { display:grid }
+.mem-when button { justify-self:start }
+.memories .mem-card p, .memories .mem-meta, .memories .mem-tray-row button { overflow-wrap:anywhere }
+@media(max-width:860px) {
+  .mem-controls.card { background:none; border:none; padding:0; box-shadow:none }
+  .mem-tools { gap:8px }
+  .mem-quick { margin:9px 0 0; display:flex; gap:4px }
+  .memories .mem-quick .btn { flex:1 0 auto; padding-inline:4px; font-size:.8rem; background:var(--panel) }
+  .memories .mem-quick [aria-pressed=true] { color:var(--on-accent); background:var(--accent) }
+  .mem-quick button { max-width:100% }
+  .mem-heading { margin-top:0 }
+  .memories .mem-tray-row button { white-space:normal }
+  .memories .mem-choices .btn { padding-inline:6px }
+}
+@media(max-width:395px) {
+  .memories .mem-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+}
+/* Covers load over these decorative cases, using the game's own title hue. */
+.mem-card .cover { box-shadow:0 3px 7px #0002 }
+.mem-card .cover .ph { color:white; padding:0; isolation:isolate; background:
+  linear-gradient(145deg,transparent 54%,#ffffff19 54% 59%,transparent 59% 62%,#ffffff12 62% 67%,transparent 67%),
+  linear-gradient(135deg,hsl(var(--ph-h) 57% 44%),hsl(calc(var(--ph-h) + 36) 52% 20%)) }
+.mem-card .cover .ph .ini { color:white; font-size:min(1.25rem,28cqi); letter-spacing:-.05em; text-shadow:0 1px 3px #0005 }
+.mem-card .mem-cart .ph {
+  background:repeating-linear-gradient(0deg,#fff2 0 1px,#0002 1px 3px) center 9% / 76% 9% no-repeat,
+    linear-gradient(105deg,#53586a,#242739 90%); box-shadow:inset 0 1px 2px #ffffff59 }
+.mem-cart .ph::before {
+  content:""; position:absolute; inset:20% 9% 24%; z-index:-1; border-radius:4px; box-shadow:0 -1px 1px #070814,0 1px 1px #fff4;
+  background:linear-gradient(155deg,transparent 60%,#fff2 60% 69%,transparent 69% 72%,#fff2 72% 76%,transparent 76%),
+    linear-gradient(145deg,hsl(var(--ph-h) 72% 57%),hsl(calc(var(--ph-h) + 42) 68% 25%)) }
+.mem-cart .ph::after { content:""; position:absolute; inset:85% 17% 1%; border:3px solid #161929; border-bottom:0; border-radius:3px 3px 0 0;
+  background:repeating-linear-gradient(90deg,#d9b378 0 3px,#715134 3px 4px) }
+.mem-card .mem-cart .ph .ini { transform:translateY(-10%) }
+.mem-disc .ph::before {
+  content:""; position:absolute; width:81%; aspect-ratio:1; bottom:7%; border-radius:50%; box-shadow:0 2px 5px #0005;
+  background:radial-gradient(circle,#222033 0 9%,#d8e3f9 10% 13%,#7c7a9b 14% 17%,transparent 18% 65%,#fff7 66%),
+    conic-gradient(from 13deg,#8789b2,#fff,#91d3f2,#b59ce8,#fdfafa,#979bca,#f6ceeb,#91f0df,#fff,#8789b2) }
+.mem-card .mem-disc .ph .ini { align-self:start; margin-top:8%; font-size:min(1.05rem,24cqi) }
+
+.mem-review .mem-line { grid-template-columns:52px minmax(0,1fr) }
+.mem-impact { margin-top:16px; padding:16px 16px 4px; border-radius:var(--radius); background:var(--panel); border:1px solid var(--line) }
+.mem-impact > p { font-size:.92rem; color:var(--muted); margin:5px 0 0 }
+.mem-impact summary { min-height:44px }
+/* Review values can grow to years of playtime. Group the values on their own line when needed. */
+.fx-row { flex-wrap:wrap }
+.fx-row > .grow { flex:1 1 9rem; min-width:0 }
+.fx-row .fx-val { flex-wrap:wrap; max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.fx-row .fx-name { white-space:normal; overflow-wrap:anywhere }
+.lr-restore-preview { overflow-wrap:anywhere }
+.lr-restore-preview table { border-collapse:collapse; width:100%; table-layout:fixed; font-variant-numeric:tabular-nums; font-size:.92rem }
+.lr-restore-preview :is(th,td) { text-align:right; padding:10px 3px; border-bottom:1px solid var(--line); vertical-align:bottom }
+.lr-restore-preview th:first-child { text-align:left; font-weight:500 }
+.lr-restore-preview :is(th,td):last-child { color:var(--accent-ink) }
+.lr-restore-preview summary { cursor:pointer; padding-block:10px; min-height:44px }
+.lr-restore-preview .lr-example { padding:10px 0; font-size:.9rem; border-top:1px solid var(--line) }
+.lr-restore-notice { border-radius:12px; padding:14px; background:color-mix(in srgb,var(--warn) 12%,var(--panel)); font-size:.92rem }
+.lr-restore-notice b { color:var(--warn-ink) }
+.lr-restore-notice p { margin:7px 0 0 }
+.lr-confirm { display:flex; gap:10px; align-items:center; min-height:48px; cursor:pointer; padding:12px 0 }
+.lr-confirm input { width:22px; height:22px; accent-color:var(--accent); flex:none }
+.start-memories { display:flex; align-items:center; gap:12px; padding:13px 14px; margin:16px 0; text-align:left; border-radius:14px;
+  color:var(--accent-ink); border:1px solid var(--line); background:var(--panel) }
+.start-memories > span { flex:1; min-width:0 }
+.start-memories span span { display:block; margin-top:3px; color:var(--muted); font-size:.9rem }
+.start-memories:hover { border-color:var(--accent) }
+html.read-only .start-memories { display:none }

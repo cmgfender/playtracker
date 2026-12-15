@@ -2,11 +2,11 @@ import { applyBadges, api, icon, fmtMin, fmtDate, state, plural } from '../app.j
 import { reviewArt } from './librarian.js';
 
 export const sections = [
-  ['review','Library review','book','scan correct hours editions details restore points'],
-  ['duplicates','Duplicates','dupes','match twice double merge copies'],
-  ['dates','Date old games','history','improve history dates old games before sessions'],
-  ['remember','Remember old games','library','played before consoles retroachievements igdb nintendo playstation xbox'],
-  ['fixes','Recent fixes','undo','undo redo recent changes journal'],
+  ['review','Library review','book','scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
+  ['duplicates','Duplicates','dupes','match counted twice double hours merge copies duplicate games same game two copies split'],
+  ['dates','Date old games','history','improve history dates old games before tracking sessions missing dates unknown year timeline'],
+  ['remember','Remember old games','library','played before tracking childhood retro consoles retroachievements igdb nintendo playstation xbox old games remember'],
+  ['fixes','Recent fixes','undo','undo redo recent changes journal mistake revert last fix'],
 ];
 
 // The same routes power the landing page, command palette and section switcher.
@@ -49,9 +49,11 @@ export async function librarianHome(view, stale) {
   const summary = await api('/librarian/overview').catch(() => null);
   if (stale()) return;
   const info = {};
+  const allHidden = !summary?.checked && summary?.hidden > 0;
+  const empty = summary && !summary.checked && !allHidden;
   if (summary) {
     const { checked, pending, details, duplicates, dates, date_checks, latest, systems, repairs } = summary;
-    info.review = checked ? (pending ? plural(pending, 'suggestion') + ' to review' : details ? plural(details,'optional detail') : 'All caught up') : 'Start with a game';
+    info.review = checked ? (pending ? plural(pending, 'suggestion') + ' to review' : details ? plural(details,'optional detail') : 'All caught up') : allHidden ? 'All games hidden' : 'Start with a game';
     info.duplicates = duplicates ? plural(duplicates,'possible match','possible matches') : 'No matches to check';
     info.dates = dates ? fmtMin(dates) + ' to place' : date_checks ? plural(date_checks,'date') + ' to check' : 'Add a year or a date';
     info.remember = systems + ' systems';
@@ -59,15 +61,15 @@ export async function librarianHome(view, stale) {
     state.badges.dupes = duplicates;
     applyBadges();
   }
-  const entry = ([slug,title]) => `<a class="lr-destination lr-${slug}" id="lr-${slug}" href="/librarian/${slug}" data-link aria-labelledby="lb-${slug}" aria-describedby="ld-${slug}">
+  const entry = ([slug,title]) => `<a class="lr-destination lr-${slug}" id="lr-${slug}" href="/librarian/${slug}" data-link aria-labelledby="lb-${slug}" aria-describedby="ld-${slug}${info[slug] ? ` ls-${slug}` : ''}">
     <span class="lr-drawing">${illustration(slug)}</span>
-    <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && summary && !summary.checked ? 'Add your first games, or check your library after import.' : copy[slug]}</p>
-      ${info[slug] ? `<strong>${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
+    <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && empty ? 'Add your first games, or check your library after import.' : slug === 'review' && allHidden ? 'View hidden games or check how your hours add up.' : copy[slug]}</p>
+      ${info[slug] ? `<strong id="ls-${slug}">${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
   const [review,dupes,dates,remember,fixes] = sections;
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
-    ${summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
+    ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
     <nav class="lr-home" aria-label="Librarian sections">
-      ${!summary?.checked && summary ? [remember,review,dupes,dates,fixes].map(entry).join('') : [review,remember,dates,dupes,fixes].map(entry).join('')}
+      ${empty ? [remember,review,dupes,dates,fixes].map(entry).join('') : [review,remember,dates,dupes,fixes].map(entry).join('')}
     </nav>`;
 }

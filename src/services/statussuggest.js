@@ -11,6 +11,7 @@
 // suggested; and Playing for a game in the Backlog or On hold played on MOVED_DAYS days lately. A game that fits more than one takes the first above (a 100% game you still play
 // is Completed: the status guide says Completed is "everything done").
 import { entrySummaries, combineSummaries } from './achievements.js';
+import { ENTRY_HISTORY } from './played.js';
 import { dayKey } from './stats.js';
 
 export const PLAYING_DAYS = 21;
@@ -28,6 +29,7 @@ const startOfDay = (t) => { const d = new Date(t); d.setHours(12, 0, 0, 0); retu
 export function statusSuggestions(db, { now = Date.now() } = {}) {
   const rows = db.prepare(`
     SELECT g.id, g.title, g.cover_url, COALESCE(g.started_on, g.beaten_on, g.completed_on, g.dropped_on) dated,
+      MAX(${ENTRY_HISTORY}) played_entry,
       SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min ELSE 0 END) minutes,
       MAX(CASE WHEN e.excluded = 0 THEN e.last_played_at END) entry_last,
       (SELECT MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) FROM sessions s JOIN entries e2 ON e2.id = s.entry_id
@@ -60,7 +62,7 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
       // calendar days where the person is (9 PM yesterday is "yesterday", not "today")
       const days = Math.max(0, Math.round((startOfDay(now) - startOfDay(last)) / DAY));
       why = days === 0 ? 'Played today' : days === 1 ? 'Played yesterday' : `Played ${days} days ago`;
-    } else if (r.owned > 0 && minutes === 0 && !last && !r.dated) {
+    } else if (r.owned > 0 && !r.played_entry && !last && !r.dated) {
       // (a game with a start, finish or drop date was played somewhere, so it is no backlog)
       status = 'backlog';
       why = 'Owned, never played';
