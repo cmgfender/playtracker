@@ -33,5 +33,12 @@ test('Librarian home leads with the section that needs attention', { skip: skipR
   await page.locator('[data-state=details]').click();
   await page.locator('.lr-hint').waitFor();
   assert.match(await page.locator('.lr-hint').innerText(), /Game details/);
+  // Move play names the most it can move and waits until the amount fits
+  const guessed = s.db.prepare("SELECT id FROM games WHERE title='Guessed'").get().id;
+  await page.goto(s.origin + '/librarian/review?game=' + guessed);
+  await page.locator('.lr-tools').waitFor();
+  await page.locator('.lr-tools [data-tool]', { hasText: 'Move play' }).click();
+  await page.locator('#lr-hours').fill('11');
+  await page.locator('.fx-note', { hasText: 'up to 10h' }).waitFor();
   assert.deepEqual([rec.pageErrors, rec.consoleErrors], [[], []]);
 });
