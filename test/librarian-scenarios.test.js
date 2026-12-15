@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { splitSystem } from '../src/services/franchises/parts.js';
+import { PLAYED_ON } from '../src/services/playedon.js';
 import { startApp, invariantViolations } from './suite/helpers/ui-e2e-harness.js';
 
 const post = body => ({ method:'POST', body });
@@ -174,6 +176,42 @@ for (const runtime of ['server','ios']) {
     assert.equal((await s.ok(checks)).total,0);
     assert.equal((await s.ok('/librarian/checks/start-dates')).total,0);
     assert.equal((await s.ok('/librarian')).issues.filter(i=>i.group==='Dates').length,0);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+}
+
+test('Every label used for a separate copy can be read back, including nested parentheses',()=>{
+  for(const system of Object.values(PLAYED_ON)) {
+    assert.deepEqual(splitSystem('Title (1997) ('+system+')'),{name:'Title (1997)',system});
+  }
+});
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • remember the entire offline catalog, reopen it and undo the batch', async t=>{
+    const s=await setup(t,runtime);
+    const catalog=()=>s.ok('/librarian/classics');
+    const {items}=await catalog();
+    const rows=items.map(({title,platform,year,release_on})=>({title,platform,year,release_on,minutes:120,status:'beaten'}));
+    await s.ok(bulk+'?dry_run=true',save(...rows));
+    assert.equal((await catalog()).items.length,items.length);
+    const saved=await s.ok(bulk,save(...rows));
+    assert.equal(new Set(saved.game_ids).size,items.length);
+    assert.deepEqual((await catalog()).items.map(x=>[x.title,x.platform]),[]);
+    assert.equal((await s.ok(checks)).total,0);
+    assert.equal((await s.ok('/duplicates')).counts.suggestions,0);
+    assert.equal((await s.ok('/librarian/checks/start-dates')).total,items.length);
+    const days=s.db.prepare('SELECT min(day) first,max(day) last,sum(minutes) minutes FROM play_days WHERE game_id=?');
+    for (const [i,g] of rows.entries()) {
+      const d=days.get(saved.game_ids[i]);
+      if (!g.release_on) assert.equal(d.first,null,g.title);
+      else {
+        assert.ok(d.first>=g.release_on && d.last<=g.year+'-12-31',g.title);
+        assert.equal(d.minutes,g.minutes);
+      }
+    }
+    assert.deepEqual(invariantViolations(s.db),[]);
+    await s.ok('/changes/'+saved.change.id+'/undo',post({}));
+    assert.deepEqual((await catalog()).items,items);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
 }

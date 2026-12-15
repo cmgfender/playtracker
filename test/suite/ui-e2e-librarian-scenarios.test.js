@@ -68,6 +68,7 @@ for (const runtime of ['server','ios']) {
     await grid.getByRole('checkbox',{name:'Select Archive 41'}).check();
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    assert.equal(await grid.locator('[data-page-all]').isVisible(),false);
     await go.click();
     await page.locator('.toast').filter({hasText:'Added 1 start date'}).waitFor();
     const changed=()=>s.db.prepare('SELECT title FROM games WHERE started_on IS NOT NULL').all().map(g=>g.title);

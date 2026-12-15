@@ -201,7 +201,7 @@ export async function checkPage(view, id, stale) {
   function say() {
     const n = selected().length;
     const all = q('[data-page-all]');
-    all.hidden = single || !shown.length;
+    all.hidden = shown.length < 2;
     all.textContent = n===shown.length ? 'Clear page' : 'Select page';
     const go = q('#tidy-go');
     q('.tidy-apply').hidden = !n;
@@ -229,7 +229,7 @@ export async function checkPage(view, id, stale) {
     const range = filtered.length>size ? (offset+1)+'–'+(offset+shown.length)+' of ' : '';
     q('.check-summary [role=status]').textContent = range+(filtered.length===items.length ? plural(items.length,'game') : plural(filtered.length,'match','matches')+' · '+items.length+' total');
     q('.check-rows').innerHTML = shown.length ? '<div class="card list">'+shown.map((x,i)=>`<div data-group="${x.sure?'sure':'likely'}">${line(x,i)}</div>`).join('')+'</div>'
-      : '<div class="card empty"><h2>No matches</h2><p>Try another title or clear your filters.</p><button type="button" class="btn" data-reset>Clear filters</button></div>';
+      : '<div class="card empty"><h2>No matches</h2><p>Try another title or clear your filters.</p><button type="button" class="btn" data-reset>Show all games</button></div>';
     q('.check-pages').innerHTML = filtered.length<=size?'':`<button class="btn" data-page="-1" ${!offset?'disabled':''}>Previous</button><span>${1+offset/size} / ${Math.ceil(filtered.length/size)}</span><button class="btn" data-page="1" ${offset+size>=filtered.length?'disabled':''}>Next</button>`;
     say();
   }
@@ -242,6 +242,13 @@ export async function checkPage(view, id, stale) {
     const x=shown[Number(e.target.closest('[data-idx]').dataset.idx)];
     if(e.target.checked) choices.add(x); else choices.delete(x);
     say();
+    // The newly visible action bar should never cover the date just chosen.
+    if (e.target.checked) {
+      const row = e.target.closest('.check-row').getBoundingClientRect();
+      const bar = q('.tidy-apply').getBoundingClientRect();
+      const overlap = Math.min(row.bottom - bar.top + 10,row.top - 75);
+      if (overlap>0 && bar.top<innerHeight) window.scrollBy(0,Math.ceil(overlap));
+    }
   };
   desk.onclick = async e=>{
     if (busy) return;
@@ -260,8 +267,8 @@ export async function checkPage(view, id, stale) {
     if (b.hasAttribute('data-facet')) {facet=b.dataset.facet;filter();return;}
     if (b.dataset.page) {
       offset+=Number(b.dataset.page)*size;draw();
-      q('[data-page-all]').focus({preventScroll:true});
-      q('.check-summary').scrollIntoView({block:'start'});
+      (shown.length>1 ? q('[data-page-all]') : q('.check-row input'))?.focus({preventScroll:true});
+      q('.check-controls').scrollIntoView({block:'start'});
       return;
     }
     if (b.hasAttribute('data-page-all')) {

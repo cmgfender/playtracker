@@ -10,6 +10,7 @@
 // When a game's entries land on different entries of one series, the game is told in parts: each
 // with its entries' minutes and dates and the release it is. Otherwise the game is placed as a whole.
 
+import { PLAYED_ON } from '../playedon.js';
 import { dayKey } from '../stats.js';
 import { BY_KEY, yearless } from './catalog.js';
 import { normalizeTitle } from '../titles.js';
@@ -67,7 +68,18 @@ export function hardwareYears(text) {
   return [Math.min(...out.map((x) => x[0])), out.some((x) => x[1] == null) ? null : Math.max(...out.map((x) => x[1]))];
 }
 
+// Accept every suffix used when two remembered copies share a name. These
+// include labels with parentheses, such as Xbox (original).
+const systemLabels = new Map(Object.values(PLAYED_ON).map(label=>[label.toLowerCase(),label]));
 export function splitSystem(title) {
+  title = String(title ?? '');
+  const start = title.indexOf('(');
+  if (start >= 0 && title.endsWith(')')) {
+    for (let i=start; i>=0; i=title.indexOf('(',i+1)) {
+      const system = systemLabels.get(title.slice(i+1,-1).toLowerCase());
+      if (system) return {name:title.slice(0,i).trimEnd(),system};
+    }
+  }
   const suffix = /\s*\((N64|Nintendo 64|GCN|GameCube|PS[1-5]|PlayStation(?: [1-5])?|Xbox(?: 360| One)?|[A-Z]{2,3}S)\)$/i.exec(title);
   return suffix ? { name:title.slice(0,suffix.index), system:suffix[1] } : { name:title, system:null };
 }

@@ -2963,7 +2963,7 @@ html.read-only .start-memories { display:none }
 /* Checkup · a bounded list with an action scoped to the visible page. */
 .check-desk { max-width:900px; margin-inline:auto; display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
 .check-controls,.check-filters label { display:grid; gap:12px; min-width:0 }
-.check-controls { grid-template-columns:minmax(0,1fr); background:var(--panel) }
+.check-controls { grid-template-columns:minmax(0,1fr); background:var(--panel); scroll-margin-top:80px }
 .check-search { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px }
 .check-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:12px }
 .check-filters label { font-weight:500; gap:5px; font-size:.82rem; color:var(--muted) }
