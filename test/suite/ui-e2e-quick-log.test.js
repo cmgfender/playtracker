@@ -24,7 +24,7 @@ async function launch(t, runtime) {
   const open = async (path = '/library') => {
     await page.goto(app.origin + path);
     await waitView(page);
-    await page.locator(path === '/library' ? '#fab-add' : '#g-log').click();
+    await page.getByRole('button',{name:'Add play',exact:true}).first().click();
     await page.waitForFunction(() => !!window.sheet);
   };
   const run = data => page.evaluate(x => window.sheet.action(x), data);
@@ -91,3 +91,67 @@ test('iPhone Add play • empty, unplayed, hidden, failed search and lost save r
   assert.equal(requests,1);
   assert.equal((await app.ok('/games/'+play.id)).minutes,23);
 });
+
+for (const runtime of ['ios','server']) {
+  test('First launch • no accounts • add an unplayed game from a failed title search • ' + runtime, UI, async t => {
+    const {page,app,run,rec} = await launch(t,runtime);
+    await page.goto(app.origin + '/');
+    await waitView(page);
+    await page.getByRole('button',{name:'Add play',exact:true}).first().click();
+    assert.equal((await run({action:'games',group:'recent'})).total,0);
+    const query = 'Čas & Stars';
+    assert.equal((await run({action:'games',query})).total,0);
+    assert.ok((await run({action:'new',query})).ok);
+    assert.equal(await page.locator('#ag-title').inputValue(),query);
+    await page.locator('#ag-on').fill('PS2');
+    await page.locator('#ag-st').selectOption('backlog');
+    await page.getByRole('button',{name:'Add game',exact:true}).click();
+    await page.locator('#ag').waitFor({state:'detached'});
+    const {items} = await app.ok('/games');
+    assert.equal(items.length,1);
+    assert.equal(items[0].title,query);
+    assert.equal(items[0].status,'backlog');
+    assert.equal(items[0].minutes,0);
+    assert.equal((await app.ok('/sessions')).total,0);
+    assert.deepEqual(rec.pageErrors,[]);
+  });
+
+  test('First launch • no accounts • remember a 1996 finish without inventing hours • ' + runtime, UI, async t => {
+    const {page,app,run,rec} = await launch(t,runtime);
+    await page.goto(app.origin + '/');
+    await waitView(page);
+    await page.getByRole('button',{name:'Add play',exact:true}).first().click();
+    assert.ok((await run({action:'remember'})).ok);
+    const mario = page.getByRole('article',{name:'Super Mario 64',exact:true});
+    await mario.getByText('Beat it',{exact:true}).click();
+    await mario.locator('select').selectOption('1996');
+    await page.getByText(/Review 1 game/).click();
+    const review = page.locator('.mem-review');
+    assert.match(await review.innerText(),/Beaten · 1996 · No hours added/);
+    assert.equal((await app.ok('/games')).total,0);
+    await page.getByText(/Save 1 game/).click();
+    await review.waitFor({state:'detached'});
+    const {items} = await app.ok('/games');
+    assert.equal(items.length,1);
+    assert.equal(items[0].title,'Super Mario 64');
+    assert.equal(items[0].minutes,0);
+    assert.equal(app.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'1996');
+    assert.deepEqual(rec.pageErrors,[]);
+  });
+
+  test('First launch • free-text session for a game outside the library • ' + runtime, UI, async t => {
+    const {page,app,run,rec} = await launch(t,runtime);
+    await page.goto(app.origin + '/');
+    await waitView(page);
+    await page.getByRole('button',{name:'Add play',exact:true}).first().click();
+    assert.ok((await run({action:'more'})).ok);
+    const sheet = page.locator('.overlay:not(.closing) .modal');
+    await sheet.locator('textarea').fill('2 hours of Hades last night');
+    await sheet.locator('[data-add-new]').click();
+    await sheet.locator('#fx-go').click();
+    await sheet.waitFor({state:'detached'});
+    const {items} = await app.ok('/games');
+    assert.deepEqual(items.map(g=>[g.title,g.minutes]),[['Hades',120]]);
+    assert.deepEqual(rec.pageErrors,[]);
+  });
+}

@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
-  rerender, state, sessionGuard, applyTheme, plural, imgSrc,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
 import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { findGame } from '../playtext.js';
@@ -504,6 +504,20 @@ function quickLog(game, onDone) {
   const uncertain = { error: 'Couldn’t confirm the save. Check Sessions before adding it again.', blocked: true };
   const perform = async (input) => {
     if (closed || !usable()) return expired;
+    if (!game && input.action === 'remember') {
+      closed = true;
+      navigate('/librarian/remember');
+      return { ok: true };
+    }
+    if (!game && input.action === 'new') {
+      closed = true;
+      try {
+        const { addGameModal } = await import('./when.js');
+        if (!usable()) return expired;
+        await addGameModal({ title: String(input.query || '').trim().slice(0,300) });
+        return { ok: true };
+      } catch { closed = false; return { error: 'Couldn’t open Add a game.' }; }
+    }
     if (input.action === 'more') {
       closed = true;
       addPlaySheet(game, { onDone, detailed: true });
