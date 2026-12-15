@@ -93,6 +93,31 @@ function distinguish(game, year = game.year) {
 const classics = Object.entries({ ...shelves, ...moreGames }).flatMap(([platform, rows]) => rows.map(([year, title, cue, hours, aliases]) =>
   distinguish({ platform, year, title, release_on: launchDay(platform,title), cue, hours: hours || null, aliases: aliases || [] })));
 
+// Match only a unique title on the named system. Never apply a shelf date
+// from a different console or to a different numbered edition.
+const bySystem = new Map();
+for (const game of classics) {
+  for (const title of [game.title,game.library_title,...game.aliases]) {
+    if (!title) continue;
+    const id = game.platform+':'+key(title);
+    bySystem.set(id,bySystem.has(id) && bySystem.get(id)!==game ? null : game);
+  }
+}
+export function dateTypedPlay(p,title,b,now) {
+  if (!p.start && !p.end) return p;
+  const {name,system} = splitSystem(title);
+  if (system && PLAYED_ON[p.platform]!==system) return p;
+  const game = bySystem.get(p.platform+':'+key(name));
+  if (!game) return p;
+  const floor = game.release_on || game.year+'-01-01';
+  if (p.year_only && Number(b.year)===game.year && !b.at_release) {
+    dateMemory(p,game,{year:game.year},now);
+  } else if ([p.start,p.end].some(d => d && dayOf(d)<floor)) {
+    throw new HttpError(400, game.title+' on '+p.label+' came out in North America '+(game.release_on ? 'on '+game.release_on : 'in '+game.year)+'. Check the year or system.');
+  }
+  return p;
+}
+
 // Classify copies, not titles. Unknown hardware is deliberately conservative.
 // Running this again at save time protects against a sync while the shelf is open.
 function knownGames(db, owned) {
@@ -218,22 +243,23 @@ export async function discoverClassics(db, igdb, params) {
 export function checkMemories(db, rows, igdb) {
   const missing = knownGames(db);
   const selected = new Set(), matched = new Set();
-  const verified = rows.map(row => {
+  const verified = rows.map((row,pickIndex) => {
     const choice = row.igdb_id != null && igdb?.configured() && cacheFor(igdb).choices.get(row.platform + ':' + row.igdb_id);
     const found = row.igdb_id == null ? classics.find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
     const game = found && missing(found);
     const identities = game ? [game.title,...game.aliases].map(key).filter(Boolean).map(k=>row.platform+':'+k+':'+(game.release || '')) : [];
     if (!game || game.title !== row.title || game.platform !== row.platform || (choice && game.igdb_id !== row.igdb_id) ||
         identities.some(name=>selected.has(name)) || (choice && matched.has(row.platform + ':' + game.igdb_id))) {
-      throw new HttpError(409, 'A game was added twice, is already in your library or needs a fresh lookup. Check your selections before saving.');
+      const reason = found && !game ? ' is already in your library.' : !game ? ' needs a fresh lookup.' : ' was selected twice.';
+      throw new HttpError(409, row.title + reason + ' Remove this pick to continue with the others.',{pickIndex});
     }
     identities.forEach(name=>selected.add(name));
     if (choice) matched.add(row.platform + ':' + game.igdb_id);
     const expected = game.also_on || [];
     if (row.also_on != null && JSON.stringify(expected) !== JSON.stringify(row.also_on))
-      throw new HttpError(409, 'Your copies of ' + game.title + ' changed. Refresh before adding another system.');
+      throw new HttpError(409, 'Your copies of ' + game.title + ' changed. Remove this pick and find it again to check the other copy.',{pickIndex});
     if (row.release_on !== undefined && row.release_on !== game.release_on)
-      throw new HttpError(409, 'The release date changed. Refresh and review ' + game.title + ' again.');
+      throw new HttpError(409, 'The release date changed. Refresh and review ' + game.title + ' again.',{pickIndex});
     const dates = [row.first_played_at,row.last_played_at].filter(v=>v != null && v !== '');
     if (dates.length && row.year != null) throw new HttpError(400, 'Choose either a year or specific dates for ' + game.title + '.');
     const floor = game.release_on || game.year + '-01-01';

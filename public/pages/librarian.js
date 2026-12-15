@@ -79,7 +79,7 @@ function hours(g, e, move) {
     ...(move ? { target: pick.picked(el), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
   fixSheet({ title: move ? 'Move earlier play' : 'Correct total time',
     lead: `<b>${esc(g.title)} · ${source(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
-      `Currently ${exactPlaytime(value)}. Your correction carries forward as new play arrives. To change recorded sessions, edit them individually.`),
+      `Currently ${exactPlaytime(value)}. Enter the total you want. New play adds to it. Your recorded sessions stay as they are.`),
     choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
       ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 && minutes(el) <= value : minutes(el) !== value),
       waiting: move ? 'Choose a destination and up to ' + exactPlaytime(value) + '.' : 'Enter a new total to compare.' })] });
@@ -112,16 +112,29 @@ async function tools(id, issue) {
     request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { played_on: el.querySelector('#lr-console').value } })(dry) }] });
   modal({ title: esc(g.title), body: `<div class="lr-tools">${explainHours(ledger)}
     ${issue ? `<p>${esc(issue.why)}</p>` : ''}
-    <div class="row wrap">${button('Add missing play', () => addPlaySteps(g))}${button('Completion dates', fix('dates'))}
-      ${button('Edit sessions', () => navigate('/sessions?game_id=' + id))}${button('Match metadata', fix('igdb'))}
-      ${button('Merge games', merge)}${button('Game details', () => navigate('/game/' + id))}</div>
-    ${g.entries.map(e => `<section><b>${source(e)} · ${exactPlaytime(e.playtime_min)}${e.excluded ? ' · Excluded' : ''}</b><p class="muted">${esc(e.title)} · ${exactPlaytime(e.playtime_min - (e.baseline_min || 0))} in sessions · ${exactPlaytime(e.baseline_min || 0)} in history${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${exactPlaytime(Math.abs(e.adjustment_min))}` : ''}</p><div class="row wrap">
-      ${button('Correct hours', () => hours(g, e, false))}
-      ${e.baseline_min && !e.excluded ? button('Move play', () => hours(g, e, true)) : ''}
-      ${e.history?.minutes ? button('Play dates', fix('hist:' + e.id)) : ''}
-      ${e.platform === 'manual' || e.kind === 'playthrough' ? button('Platform', platform(e)) : ''}
-      ${button('Counting rules', fix('copy:' + e.id))}
-      ${g.entries.length > 1 ? button('Separate release', split(e)) : ''}</div></section>`).join('')}</div>`,
+    <h3>What would you like to change?</h3>
+    <div class="lr-intent">
+      ${button('Add a time I played', () => addPlaySteps(g))}
+      ${button('When I started or finished', fix('dates'))}
+      ${button('Edit a play session', () => navigate('/sessions?game_id=' + id))}
+      ${button('View game', () => navigate('/game/' + id))}
+    </div>
+    ${g.entries.map(e => `<section><h3>${source(e)} · ${exactPlaytime(e.playtime_min)}${e.excluded ? ' · Not counted' : ''}</h3>
+      ${e.title !== g.title ? `<p class="muted">${esc(e.title)}</p>` : ''}
+      <div class="lr-intent">
+        ${button('Correct hours', () => hours(g, e, false))}
+        ${e.history?.minutes ? button('Change play dates', fix('hist:' + e.id)) : ''}
+        ${e.platform === 'manual' || e.kind === 'playthrough' ? button('Change system', platform(e)) : ''}
+        ${e.baseline_min && !e.excluded ? button('Move play to another game', () => hours(g, e, true)) : ''}
+      </div>
+      <details><summary>How these hours count</summary>
+        <p>${exactPlaytime(e.playtime_min - (e.baseline_min || 0))} in sessions · ${exactPlaytime(e.baseline_min || 0)} from earlier play${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${exactPlaytime(Math.abs(e.adjustment_min))}` : ''}</p>
+        ${button('Change what counts', fix('copy:' + e.id))}
+      </details>
+      ${g.entries.length > 1 ? button('Make this a separate game', split(e)) : ''}</section>`).join('')}
+    <section><h3>Wrong game or two copies?</h3><div class="lr-intent">
+      ${button('Find the right game details', fix('igdb'))}
+      ${button('Combine two games', merge)}</div></section></div>`,
     onMount(el, close) {
       el.addEventListener('click', async ev => {
         const b = ev.target.closest('[data-tool]');

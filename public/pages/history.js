@@ -78,7 +78,7 @@ export async function historyPage(view, stale) {
         <p class="small muted">Release dates, achievements and first sessions help place earlier play. Changing the dates moves hours between years without changing your lifetime total.</p>
         ${rev.style ? `<p class="small muted">Your estimates also use your play pattern from ${plural(rev.style.games,'game')} tracked from start to finish.</p>` : ''}</details></div>` : ''}
     <div class="card" data-panel="add" id="played-before"><div class="card-h"><h2>Add past play</h2></div>
-      <p class="small muted">Add a row for each playthrough. Only the title is required. One undo reverses this batch.</p>
+      <p class="small muted">One game per line. Leave anything you don’t know blank. You can undo all these games together.</p>
       <p class="small"><a class="link" href="/librarian/remember" data-link>Browse games by system</a></p>
       <datalist id="ptb-plats"></datalist>
       <div class="ptb-rows stack" style="gap:8px">${Array.from({ length: 3 }, (_, i) => ptbRow(i === 0)).join('')}</div>
@@ -102,7 +102,7 @@ export async function historyPage(view, stale) {
   };
   for (const tab of view.querySelectorAll('[data-tool]')) tab.onclick = () => choose(tab.dataset.tool);
   choose(params.has('add') || !(all || rev.total || rev.check?.length) ? 'add' : 'dates');
-  bindBulk(view, params.get('system'));
+  bindBulk(view, params.get('system'),params.get('title'));
   let offset = rev.items.length;
   // a row answered fades; its toast can take the answer back (and the page then shows it again)
   const done = (el, msg, r) => {
@@ -216,15 +216,16 @@ function ptbRow(example = false) {
   return `<div class="ptb-row">
     <input class="input sm" name="title" placeholder="${example ? 'Super Mario Bros. 3' : 'Game'}" aria-label="Game">
     <input class="input sm" name="on" list="ptb-plats" placeholder="${example ? 'NES' : 'Console'}" aria-label="Played on">
-    <input class="input sm" name="year" type="number" min="1950" max="${yr}" placeholder="${example ? '1990' : 'Year'}" aria-label="Year">
-    <input class="input sm" name="hours" type="number" min="0.01" step="any" placeholder="Hours" aria-label="Hours, roughly (optional)">
+    <input class="input sm" name="year" type="number" inputmode="numeric" min="1950" max="${yr}" placeholder="${example ? '1990' : 'Year'}" aria-label="Year">
+    <input class="input sm" name="hours" type="number" inputmode="decimal" min="0.01" step="any" placeholder="Hours" aria-label="Hours, roughly (optional)">
     <select class="input sm" name="status" aria-label="Status"><option value="">No status</option><option value="beaten">Beaten</option><option value="completed">Completed (100%)</option><option value="dropped">Dropped</option></select>
     <button class="btn sm ghost icon-only" data-ptb-del aria-label="Remove this line">${icon('x')}</button></div>`;
 }
 
-function bindBulk(view, system) {
+function bindBulk(view, system, title) {
   const box = view.querySelector('#played-before');
   if (!box) return;
+  if (title) box.querySelector('[name=title]').value = title.slice(0,200);
   // the page may be left or redrawn before the list arrives (as fix.js does)
   playedOnList().then((items) => {
     const input = box.querySelector('[name=on]');
@@ -240,7 +241,7 @@ function bindBulk(view, system) {
   }).filter(Boolean);
   let revision = 0, approved;
   const stale = () => { ++revision; approved = null; save.disabled = true; out.hidden = true; };
-  box.addEventListener('input', stale);
+  box.addEventListener('input',e=>{ e.target.setCustomValidity?.(''); stale(); });
   box.addEventListener('click', async (e) => {
     if (e.target.closest('#ptb-more')) { box.querySelector('.ptb-rows').insertAdjacentHTML('beforeend', ptbRow()); box.querySelector('.ptb-row:last-child [name=title]').focus(); return; }
     const del = e.target.closest('[data-ptb-del]');
@@ -248,7 +249,13 @@ function bindBulk(view, system) {
     if (e.target.closest('#ptb-preview')) {
       stale();
       const request = revision;
-      for (const input of box.querySelectorAll('input[type=number]')) if (!input.reportValidity()) return;
+      for (const row of box.querySelectorAll('.ptb-row')) {
+        const title = row.querySelector('[name=title]');
+        const hasPlay = [...row.querySelectorAll('[name=year],[name=hours],[name=status]')].some(input=>input.value);
+        title.setCustomValidity(hasPlay && !title.value.trim() ? 'Add the game title for this play or remove the line.' : '');
+        if (!title.reportValidity()) return;
+        for (const input of row.querySelectorAll('input[type=number]')) if (!input.reportValidity()) return;
+      }
       const list = rows();
       if (!list.length) { toast('Type a game on the first line', { bad: true }); return; }
       out.hidden = false; out.innerHTML = '<h3>What changes</h3><p class="fx-note pulse">Working it out…</p>';
@@ -266,6 +273,11 @@ function bindBulk(view, system) {
       save.disabled = true;
       try {
         const r = await api('/playthroughs/bulk', { method: 'POST', body: { rows: approved } });
+        if (title) {
+          const url = new URL(location.href);
+          url.searchParams.delete('title');
+          history.replaceState(history.state,'',url);
+        }
         changeToast(r.change, rerender);
         rerender();
       } catch (err) { fail(err); box.inert = false; save.disabled = false; }

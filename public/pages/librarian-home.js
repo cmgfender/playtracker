@@ -1,4 +1,6 @@
-import { applyBadges, api, icon, fmtMin, fmtDate, state, plural } from '../app.js';
+import { applyBadges, api, icon, fmtMin, fmtDate, state, plural, esc, plat } from '../app.js';
+import { exactPlaytime } from '../playtext.js';
+import { memoryKey, memoryMatch } from '../memories.js';
 import { reviewArt } from './librarian.js';
 
 export const sections = [
@@ -40,12 +42,12 @@ const art = {
 };
 const illustration = slug => slug === 'review' ? reviewArt : `<svg aria-hidden="true" viewBox="0 0 120 96" class="lr-illustration" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${art[slug]}</svg>`;
 const copy = {
-  checkup:'Check a game or fill in missing dates for several games at once.',
-  review:'Check suggestions, correct a game or explain your playtime.',
+  checkup:'Check dates and playtime. Fix several games at once.',
+  review:'Fix wrong hours or see how they add up.',
   duplicates:'Compare copies and spot hours counted twice.',
-  dates:'Place hours already in your library on the timeline.',
-  remember:'Explore the systems you owned and add games you recognize.',
-  fixes:'See what changed, undo a fix or put it back.',
+  dates:'Tell Vestigo when you played so your hours appear in charts.',
+  remember:'Pick a console and add games you remember. Dates and hours are optional.',
+  fixes:'See what changed. Undo a mistake or put it back.',
 };
 
 export async function librarianHome(view, stale) {
@@ -68,6 +70,7 @@ export async function librarianHome(view, stale) {
     <span class="lr-drawing">${illustration(slug)}</span>
     <div><h2 id="lb-${slug}">${title}</h2><p id="ld-${slug}">${slug === 'review' && empty ? 'Add your first games, or check your library after import.' : slug === 'review' && allHidden ? 'View hidden games or check how your hours add up.' : copy[slug]}</p>
       ${info[slug] ? `<strong id="ls-${slug}">${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
+  const picks = state.memoryDraft?.picks.size;
   const [review,dupes,dates,remember,checkup,fixes] = sections;
   // The large card is whatever needs you most: hours to check, then dates, then
   // possible duplicates. A small library is invited to remember more games.
@@ -77,10 +80,72 @@ export async function librarianHome(view, stale) {
     : summary.checked < 25 && !allHidden ? remember : review;
   const order = [lead, ...[review,remember,dates,dupes,checkup,fixes].filter(x => x !== lead)];
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
-    ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${fmtMin(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
-    ${summary?.launches ? `<a data-link class="card lr-alert lr-launch" href="/librarian/checkup/check/before-release"><span><b>Review ${plural(summary.launches,'release-year estimate')}</b><small>Some hours fall before launch. Preview the dates and keep your total.</small></span>${icon('chevR')}</a>` : ''}
+    ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked · ${exactPlaytime(summary.total)} of play</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
+    <div class="lr-lookup" role="search" aria-label="Librarian">
+      <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
+      <p class="lr-found" role="status"></p><div class="lr-matches"></div>
+    </div>
+    ${picks && !state.memoryDraft.saving ? `<a data-link class="card lr-alert lr-launch" href="/librarian/remember?draft=1"><span><b>Continue with ${plural(picks,'unsaved game')}</b><small>Your picks stay here until you close or reload Vestigo.</small></span>${icon('chevR')}</a>` : ''}
+    ${summary?.launches ? `<a data-link class="card lr-alert lr-launch" href="/librarian/checkup/check/before-release"><span><b>Review ${plural(summary.launches,'release-year estimate')}</b><small>Some play shows up before the game came out. Check the dates without changing your hours.</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
     <nav class="lr-home" aria-label="Librarian sections">
       ${order.map(entry).join('')}
     </nav>`;
+  finder(view,stale);
+}
+
+
+// The finder is local to this library and the built-in shelf. Only opening
+// a system in Remember can initiate discovery from a configured IGDB account.
+function finder(view, stale) {
+  const input = view.querySelector('#lr-find');
+  const results = view.querySelector('.lr-matches'), status = view.querySelector('.lr-found');
+  let seq = 0, timer, shelf;
+  const row = (href,title,meta,action) => `<a data-link class="lr-hit" href="${esc(href)}">
+    <span><b>${esc(title)}</b><small>${esc(meta)}</small></span><strong>${esc(action)} ${icon('chevR','ic-inline')}</strong></a>`;
+  function search() {
+    const q = input.value.trim(), k = memoryKey(q), ticket = ++seq;
+    clearTimeout(timer);
+    results.replaceChildren();
+    if (!k) {
+      status.textContent = q ? 'Try a word or number from the title.' : '';
+      return;
+    }
+    status.textContent = 'Searching…';
+    timer = setTimeout(async () => {
+      if (stale() || ticket !== seq) return;
+      shelf ??= api('/librarian/classics').catch(() => null);
+      const [games, catalog] = await Promise.all([
+        api('/games?'+new URLSearchParams({q,limit:6})).catch(() => null),shelf
+      ]);
+      if (stale() || ticket !== seq) return;
+      if (!catalog) shelf = null;
+      const owned = new Map((games?.items || []).map(g => [g.id, g]));
+      // Alternate names can match the shelf even when the user's title differs.
+      for (const g of catalog?.owned || []) if (memoryMatch(g,k) && !owned.has(g.id)) owned.set(g.id,g);
+      const picks = (catalog?.items || []).filter(g => memoryMatch(g,k));
+      const labels = Object.fromEntries((catalog?.systems || []).map(s => [s.key,s.label]));
+      const own = [...owned.values()].slice(0,6).map(g => {
+        const meta = g.platforms ? [g.manual_system || g.platforms.map(p=>plat(p).label).join(', '),exactPlaytime(g.minutes)].filter(Boolean).join(' · ') : 'Matching title';
+        return row('/librarian/review?game='+g.id, g.title, meta, 'Edit game');
+      });
+      const add = picks.slice(0,6).map(g => row('/librarian/remember?'+new URLSearchParams({system:g.platform,title:g.title}),
+        g.title,labels[g.platform]+' · '+g.year,g.also_on?.length ? 'Add separate copy' : 'Remember'));
+      const more = Math.max(games?.total || 0,owned.size)>own.length || picks.length>add.length;
+      const count = own.length + add.length;
+      status.textContent = [count ? plural(count,'result')+(more ? ' shown · Type more to narrow the list.' : '') :
+        games && catalog ? 'No match in your library or the built-in picks.' : '',
+        !games ? 'Couldn’t check your library.' : '',!catalog ? 'Couldn’t check the built-in picks.' : ''].filter(Boolean).join(' ');
+      results.innerHTML = (games && catalog ? '' : '<button type="button" class="btn sm" data-retry>Try again</button>') +
+        (own.length ? '<h2>In your library</h2>'+own.join('') : '') +
+        (add.length ? '<h2>Remember old games</h2>'+add.join('') : '') +
+        '<div class="lr-options"><a data-link href="/librarian/remember">Browse by system</a><a data-link href="/librarian/dates?add=1&amp;title=' + encodeURIComponent(q) + '">Add a game by hand</a></div>';
+    },180);
+  }
+  results.addEventListener('click',e=>{ if (e.target.closest('[data-retry]')) { input.focus(); search(); } });
+  input.addEventListener('input',search);
+  input.addEventListener('keydown',e=>{
+    if (e.key === 'Escape' && input.value) { e.preventDefault(); input.value = ''; search(); }
+    if (e.key === 'ArrowDown') results.querySelector('a,button')?.focus();
+  });
 }

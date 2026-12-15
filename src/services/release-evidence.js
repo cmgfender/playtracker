@@ -14,6 +14,7 @@ const days = [
   ['n64','Super Mario 64','1996-09-26'],
   ['ps2','God of War','2005-03-22'],
   ['ps4','God of War','2018-04-20'],
+  ['x360','The Elder Scrolls IV: Oblivion','2006-03-20'],
 ];
 const identity = title => normalizeTitle(yearless(splitSystem(title || '').name));
 const dates = new Map(days.map(([system,title,date]) => [system+':'+identity(title),date]));

@@ -37,3 +37,5 @@ Run `node --test test/classics.test.js test/librarian-discovery.test.js test/sui
 - The first browser run exposed a collision between the dialog's Back and Cancel button and the app's history shortcut. A dialog-specific attribute keeps the user in Librarian. Back also restores the scroll position. Both browser tests now check for the same release filter, play year and hours before saving. RetroAchievements matches show their release year even outside the year groups.
 - The design check caught a 650 weight in the new cards. They now use the existing 600 weight.
 - Repeat sync on Node 23.9 rejected numbered SQLite parameters. Three statements now bind each positional value explicitly and keep their unchanged-row checks. The 36 Librarian and correction cases passed on Node 22 and 23.9.
+
+The Xbox 360 copy of The Elder Scrolls IV: Oblivion uses the [original North American shipment on March 20, 2006](https://www.gamespot.com/articles/oblivion-ships-to-stores/1100-6146210/). The later digital listing and remaster dates belong to other releases.

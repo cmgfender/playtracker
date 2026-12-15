@@ -6,6 +6,9 @@ export const memoryKey = s => s.replace(/[™®©℠]/gu,'').normalize('NFKC').t
   .replace(/\p{Script=Latin}/gu, c => c.normalize('NFD').replace(/\p{Mark}/gu,''))
   .replace(/[^\p{Letter}\p{Number}\p{Mark}]/gu,'');
 
+// Both entry points accept partial names and the same regional aliases.
+export const memoryMatch = (g,k) => !!k && [g.title,...g.aliases].some(s => memoryKey(s).includes(k));
+
 // RetroAchievements files a leading article at the end ("Legend of Zelda, The - Ocarina of Time")
 // and joins regional names with " | ". Read each name with the article back in front.
 // Tagged sets (~Hack~, ~Homebrew~, [Subset - ...]) are other games and never match.
@@ -50,10 +53,10 @@ export function retroClues(input, games, labels = null) {
 }
 
 export function memoryRows(picks) {
-  return Array.from(picks.values(), ({ game, status, year, hours, invalid }) => {
+  return Array.from(picks.values(), ({ game, status, year, hours, invalid }, pickIndex) => {
     const minutes = hours === '' ? null : Math.round(Number(hours) * 60);
     if (invalid || (minutes !== null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 10000000))) {
-      throw new Error('Check your hours for ' + game.title + ' or leave them blank.');
+      throw Object.assign(new Error('Check your hours for ' + game.title + ' or leave them blank.'),{pickIndex});
     }
     return { title: game.title, ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id} : {}), platform: game.platform, status, year: year ? Number(year) : null, minutes };
   });

@@ -3049,3 +3049,39 @@ html.read-only .start-memories { display:none }
 .check-desk .check-row .cover { padding:0; flex:none }
 .check-desk .check-row .cover .ph { padding:0; color:var(--ph-ink) }
 .check-desk .check-row .cover .ph .ini { display:block; font-weight:600; font-size:min(.85rem,30cqi) }
+
+/* Find a title first, then choose an existing copy or a release to add. */
+.lr-lookup { margin-bottom:18px; min-width:0 }
+.lr-lookup label { display:flex; align-items:center; gap:10px; min-height:52px; padding:6px 13px; border:1px solid var(--line); border-radius:15px; background:var(--panel); color:var(--muted) }
+.lr-lookup label svg { flex:none; width:20px; height:20px }
+.lr-lookup input { min-width:0; flex:1; background:none; border:0; color:var(--text); font:inherit; font-size:max(1rem,16px); outline:none }
+.lr-lookup input::placeholder { color:var(--muted); opacity:1 }
+.lr-lookup label:focus-within,.lr-hit:focus-visible,.lr-options a:focus-visible { outline:2px solid var(--accent-ink); outline-offset:2px }
+.lr-matches:not(:empty),.mem-elsewhere:not(:empty) { margin-top:10px; padding:4px 15px; border:1px solid var(--line); background:var(--panel); border-radius:16px }
+.lr-matches h2,.mem-elsewhere h3 { margin:14px 0 4px; font-size:.92rem; color:var(--accent-ink); font-weight:600 }
+.lr-hit { display:flex; width:100%; min-height:52px; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 14px; text-align:left; color:var(--text); font:inherit; overflow-wrap:anywhere; background:none; border:0; cursor:pointer; padding:12px 0 }
+.lr-hit + .lr-hit,.lr-options { border-top:1px solid var(--line) }
+.lr-hit b { font-size:1rem; font-weight:600 }
+.lr-hit small,.lr-found:not(:empty) { display:block; font-size:.88rem; color:var(--muted); line-height:1.45; margin:3px 0 0 }
+.lr-found:empty { display:none }
+.lr-hit strong,.lr-options a { font-size:.92rem; font-weight:500; color:var(--accent-ink) }
+.lr-options { display:flex; gap:0 20px; flex-wrap:wrap; justify-content:space-between; margin-top:4px }
+.lr-options a { padding:12px 0; min-height:44px; display:flex; align-items:center }
+.lr-matches a:hover,.mem-elsewhere button:hover b { text-decoration:underline }
+.mem-edit .input[aria-invalid=true] { border-color:var(--bad) }
+.mem-edit input,.mem-choices button { scroll-margin-block:95px 150px }
+
+.mem-target .mem-controls,.mem-target .mem-sources { display:none }
+.mem-more-systems { min-height:44px }
+.mem-target .mem-heading { margin-top:14px }
+.mem-target .mem-list:has(> :only-child) { max-width:620px }
+.lr-hit strong { min-height:24px }
+
+.lr-tools h3 { font-size:1rem; margin:14px 0 10px; overflow-wrap:anywhere }
+.lr-tools section h3 { margin-top:0 }
+.lr-tools .lr-intent { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:8px }
+.lr-tools .btn, .lr-tools summary { min-height:44px; white-space:normal; height:auto; line-height:1.35; padding-block:9px; overflow-wrap:anywhere; text-align:left; justify-content:flex-start }
+.lr-tools summary { color:var(--accent-ink); cursor:pointer; align-content:center }
+
+.mem-end details { width:100%; color:var(--muted); font-size:.88rem; line-height:1.5 }
+.mem-end summary { cursor:pointer; min-height:44px; align-content:center }

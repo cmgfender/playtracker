@@ -1,5 +1,5 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
-import { checkMemories, dateMemory } from '../../services/classics.js';
+import { checkMemories, dateMemory, dateTypedPlay } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -124,8 +124,9 @@ export function register(r, app, ctx) {
   // A play of a version dated before the version came out, or on a console that was gone by then
   // (typed "at release on PS3" on the 2026 Master Collection, an import, the iPhone), is a play of
   // the original: the same rule wherever it comes from. release: "this" says it was this version.
+  const readDated = (gid,b,now) => dateTypedPlay(readPlaythrough(db,gid,b,{now}),gameTitle(gid),b,now);
   const readRelease = (gid, b, now) => {
-    if (b.release === 'this') return readPlaythrough(db, gid, { ...b, release: undefined }, { now });
+    if (b.release === 'this') return readDated(gid, { ...b, release: undefined }, now);
     if (b.release == null) {
       const ob = originalBefore(db, gid, { now });
       if (ob) {
@@ -136,14 +137,14 @@ export function register(r, app, ctx) {
         const y = b.year != null ? Number(b.year) : b.first_played_at != null ? new Date(b.first_played_at).getFullYear() : null;
         if ((dated && y != null && y < vy) || (!dated && gone)) return readRelease(gid, { ...b, release: 'original' }, now);
       }
-      return readPlaythrough(db, gid, b, { now });
+      return readDated(gid, b, now);
     }
     if (b.release !== 'original') throw new HttpError(400, 'release must be "original" or "this"');
     const o = originalOf(db, gid, { now });
     if (!o) throw new HttpError(400, 'Vestigo doesn’t know this game as a remake, remaster or re-release of one original');
     const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
     // the original is in your library (Oblivion beside Oblivion Remastered): the play goes on its page
-    if (o.game_id && o.game_id !== gid) return { ...readPlaythrough(db, o.game_id, { ...b, release: undefined }, { now }), onGame: o.game_id };
+    if (o.game_id && o.game_id !== gid) return { ...readDated(o.game_id, { ...b, release: undefined }, now), onGame: o.game_id };
     if (b.at_release && !dated && !o.year) throw new HttpError(400, 'Vestigo doesn’t know the year the original came out: give the year you played it');
     // (hours assumed from the version's achievements are the version's: they stay)
     const p = readPlaythrough(db, gid, { ...b, ...(b.at_release && !dated ? { at_release: false, year: o.year } : {}), separate: true, keep_assumed: true }, { now });
@@ -200,7 +201,12 @@ export function register(r, app, ctx) {
       const title = typeof row?.title === 'string' ? row.title.trim() : '';
       if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
       tooLong(title);
-      try { return { title, p: readPlaythrough(db, null, { ...row, at_release: false }, { now }) }; } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+      try {
+        const b = { ...row, at_release:false };
+        const p = readPlaythrough(db, null, b, {now});
+        if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
+        return { title, p };
+      } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
     });
     // Remember old games adds games, not "playthroughs": say it the way the shelf does.
     const label = c.body?.remember === true ? (read.length === 1 ? `Remembered ${cleanTitle(read[0].title)}` : `Remembered ${read.length} old games`)
@@ -211,7 +217,8 @@ export function register(r, app, ctx) {
       for (const [i, { title, p }] of read.entries()) {
         const gid = findOrCreateGame(db, { title:matches?.[i].title || title }, { autoMerge: !matches, now });
         if (matches) {
-          dateMemory(p, matches[i].game, rows[i], now);
+          try { dateMemory(p, matches[i].game, rows[i], now); }
+          catch (err) { if (err instanceof HttpError) err.details = {pickIndex:i}; throw err; }
           if (matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
         }
         if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });

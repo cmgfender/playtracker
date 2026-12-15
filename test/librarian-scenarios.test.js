@@ -247,3 +247,50 @@ for (const runtime of ['server','ios']) {
     }
   });
 }
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • a typed title and a game-page play obey the same release limits as the shelf', async t=>{
+    const s = await setup(t,runtime);
+    const typed = {...smash,title:'Super Smash Brothers Melee',platform:'GameCube'};
+    const body = row=>post({rows:[{title:'Elsewhere',platform:'ps1',year:2000,minutes:12},row]});
+    for (const attempt of [{...smash,year:2000},{...smash,year:null,first_played_at:'2001-12-02'},{...smash,minutes:700*60},{...typed,year:1999}]) {
+      for (const url of [bulk+'?dry_run=true',bulk]) {
+        const r=await s.api(url,body(attempt));
+        assert.equal(r.status,400,JSON.stringify(attempt));
+        assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
+      }
+    }
+    const g=await s.ok('/games',post({title:smash.title,merge:false}));
+    const path='/games/'+g.id+'/playthroughs';
+    for (const payload of [{year:1999},{year:2001,minutes:700*60},{first_played_at:'2001-12-02'}]) {
+      assert.equal((await s.api(path,post({platform:'GameCube',...payload}))).status,400);
+    }
+    await s.ok(path,post({platform:'GameCube',year:2001,minutes:144}));
+    assert.ok(s.db.prepare('SELECT min(day) d FROM play_days').get().d>='2001-12-03');
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • partial release knowledge survives hand entry without claiming January play',async t=>{
+    const s=await setup(t,runtime);
+    const metroid={title:'Metroid Prime',platform:'GameCube',year:2002,minutes:330,status:'beaten'};
+    await s.ok(bulk,post({rows:[metroid]}));
+    const row=s.db.prepare('SELECT beaten_on,playtime_min,first_played_at FROM games JOIN entries ON games.id=entries.game_id').get();
+    assert.equal(row.first_played_at,null);
+    assert.equal(row.beaten_on,'2002');
+    assert.equal(row.playtime_min,330);
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM play_days').get().n,0);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+  test(runtime+' • someone else added the second game after review, the first stays unsaved',async t=>{
+    const s=await setup(t,runtime);
+    const payload=save(smash,bond);
+    await s.ok(bulk+'?dry_run=true',payload);
+    await s.ok(bulk,save(bond));
+    const r=await s.api(bulk,payload);
+    assert.equal(r.status,409);
+    const data=r.data || r.body;
+    assert.match(data.error,/GoldenEye 007 is already in your library/);
+    assert.equal(data.details.pickIndex,1);
+    assert.deepEqual(s.db.prepare('SELECT title FROM games').all().map(x=>x.title),[bond.title]);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
+}

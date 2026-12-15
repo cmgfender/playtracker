@@ -1,0 +1,231 @@
+// Start from a task on Librarian home. Every journey gets its own library,
+// tab and storage. Use visible controls to save. Check the result independently.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, installFetchGuard, startApp, openPage, waitView, PHONE, skipReason, invariantViolations } from './helpers/ui-e2e-harness.js';
+
+let browser, guard;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+});
+after(async () => { await browser?.close(); guard?.restore(); });
+const post = body => ({method:'POST',body});
+const melee = 'Super Smash Bros. Melee', bond = 'GoldenEye 007';
+const xbox = s => s.ok('/games',post({title:bond,played_on:'Xbox',merge:false}));
+const old = async s => {
+  await s.ok('/playthroughs/bulk',post({rows:[{title:'Legacy win',platform:'GameCube',year:2001,minutes:600}]}));
+  for (const table of ['games','entries']) s.db.prepare('UPDATE '+table+' SET title=?').run(melee);
+};
+const small = {width:320,height:640};
+function journey(name,seed,run) {
+  for (const runtime of ['server','ios']) test('Librarian UX • '+runtime+' • '+name,{skip:skipReason||false},async t=>{
+    const s=await startApp({runtime});
+    t.after(()=>s.close());
+    if (seed) await seed(s);
+    const h=await openPage(browser,s.origin,{viewport:runtime==='ios'?PHONE:{width:1260,height:878},colorScheme:runtime==='ios'?'dark':'light',reducedMotion:'reduce'});
+    t.after(()=>h.close());
+    const {page:p,rec}=h;
+    p.setDefaultTimeout(9000);
+    await p.goto(s.origin+'/librarian');
+    await waitView(p);
+    const button=name=>p.getByRole('button',{name,exact:typeof name==='string'});
+    const link=name=>p.getByRole('link',{name,exact:typeof name==='string'});
+    const find=p.getByRole('searchbox',{name:'Find a game to fix or remember'});
+    const card=name=>p.getByRole('article',{name,exact:true});
+    const count=()=>s.db.prepare('SELECT count(*) n FROM games').get().n;
+    const fits=async()=>assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await find.waitFor();
+    await run({p,s,button,link,find,card,count,fits});
+    assert.deepEqual(invariantViolations(s.db),[]);
+    assert.deepEqual(rec.pageErrors,[]);
+    assert.deepEqual(rec.dialogs,[]);
+    assert.deepEqual(rec.external,[]);
+  });
+}
+
+journey('I only know part of the name, no year or hours',null,async({p,s,find,link,button,count})=>{
+  await find.fill('smash brothers');
+  await link(/Melee.*GameCube.*Remember/).click();
+  await button('Beat it').click();
+  await p.getByText(/Leave both fields blank/).waitFor();
+  await button('Review 1 game').click();
+  await p.getByText(/Year unknown · No hours added/).waitFor();
+  assert.equal(count(),0);
+  await button('Save 1 game').click();
+  await find.waitFor();
+  assert.equal(count(),1);
+  const g=s.db.prepare('SELECT status,beaten_on FROM games').get();
+  assert.equal(g.status,'beaten');
+  assert.equal(g.beaten_on,null);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+});
+
+journey('I played on N64 too, leave my Xbox copy alone',xbox,async({p,find,link,button,card,fits,count})=>{
+  await p.setViewportSize(small);
+  await find.fill('Golden Eye');
+  await link(/Xbox.*Edit game/).waitFor();
+  const add=link(/Nintendo 64.*Add separate copy/);
+  await add.waitFor();
+  await fits();
+  await add.click();
+  await card(bond).waitFor();
+  assert.match(await card(bond).innerText(),/Xbox hours stay the same/);
+  await button('Played').click();
+  await button('Release year · 1997').click();
+  await p.getByLabel('Hours (optional)').fill('1.5');
+  await button('Review 1 game').click();
+  await p.locator('.mem-review').getByText(/Aug 25, 1997/).waitFor();
+  await button('Save 1 game').click();
+  await find.fill('goldeneye');
+  await link(/Nintendo 64.*1h 30m.*Edit game/).waitFor();
+  await link(/Xbox.*0m.*Edit game/).waitFor();
+  assert.equal(count(),2);
+  assert.equal(await add.count(),0);
+  await fits();
+});
+
+journey('I need to change my Xbox hours, not add a game',xbox,async({p,find,link,button,count})=>{
+  await find.fill('goldeneye');
+  await link(/Xbox.*Edit game/).click();
+  await button('Correct hours').click();
+  await p.locator('#lr-hours').fill('2');
+  await p.locator('#lr-min').fill('30');
+  await p.locator('#fx-go:enabled').waitFor();
+  await p.locator('.modal').getByRole('button',{name:'Cancel'}).click();
+  await p.locator('.modal').waitFor({state:'detached'});
+  assert.equal(count(),1);
+  await p.locator('.lr-nav a[href="/librarian"]').click();
+  await find.fill('goldeneye');
+  await link(/Xbox.*0m.*Edit game/).waitFor();
+});
+
+journey('I searched on the wrong console and filtered the wrong year',null,async({p,link,card,button})=>{
+  await link('Remember old games').click();
+  await p.getByLabel('Release year',{exact:true}).selectOption('1996');
+  const q=p.getByPlaceholder('Search by title');
+  await q.fill('Melee');
+  await button(/GameCube.*Melee/).click();
+  await card(melee).waitFor();
+  assert.equal(await q.inputValue(),'Melee');
+  const years=p.getByRole('combobox',{name:'Release year',exact:true});
+  assert.equal(await years.inputValue(),'');
+  await years.selectOption('2002');
+  await button(/All years on GameCube/).click();
+  await card(melee).waitFor();
+  assert.equal(await q.inputValue(),'Melee');
+});
+
+journey('I switched systems before noticing bad hours, then left and came back',null,async({p,link,card,button,count})=>{
+  await link('Remember old games').click();
+  const game=card(bond), input=game.getByLabel('Hours (optional)');
+  await game.getByRole('button',{name:'Played',exact:true}).click();
+  await input.fill('-5');
+  await button('GameCube').click();
+  await card(melee).getByRole('button',{name:'Beat it'}).click();
+  await button('Review 2 games').click();
+  await p.getByText(/Check your hours for GoldenEye/).waitFor();
+  assert.equal(await input.evaluate(el=>el===document.activeElement && el.getAttribute('aria-invalid')==='true'),true);
+  await input.fill('2.25');
+  await p.locator('.lr-nav a[href="/librarian"]').click();
+  await link(/Continue with 2 unsaved games/).click();
+  await p.getByText('Your selections',{exact:true}).waitFor();
+  assert.equal(await input.inputValue(),'2.25');
+  await button('Review 2 games').click();
+  await p.getByText(/2h 15m added/).waitFor();
+  assert.equal(count(),0);
+});
+
+journey('My library changed between preview and save',null,async({p,s,link,button,card,count})=>{
+  await link('Remember old games').click();
+  for (const title of ['Super Mario 64',bond]) await card(title).getByRole('button',{name:'Played',exact:true}).click();
+  await button('Review 2 games').click();
+  await button('Save 2 games').waitFor();
+  await s.ok('/playthroughs/bulk',post({remember:true,rows:[{title:bond,platform:'n64',year:1997,minutes:60}]}));
+  await button('Save 2 games').click();
+  await p.getByText(/GoldenEye 007 is already in your library/).waitFor();
+  assert.equal(count(),1);
+  const remove=card(bond).getByRole('button',{name:'Remove'});
+  assert.ok(await remove.evaluate(el=>el===document.activeElement));
+  await remove.click();
+  await button('Review 1 game').click();
+  await button('Save 1 game').click();
+  await p.locator('#lr-find').waitFor();
+  assert.equal(count(),2);
+  assert.equal(s.db.prepare('SELECT sum(playtime_min) m FROM entries').get().m,60);
+});
+
+journey('My old Melee hours start in January, let me compare and undo',old,async({p,s,link,button,fits})=>{
+  const first=()=>s.db.prepare('SELECT min(day) d FROM play_days').get().d;
+  const original=first();
+  assert.ok(original<'2001-12-03');
+  await link(/Review 1 release-year estimate/).click();
+  await button('Review dates').click();
+  const diff=p.locator('.launch-diff');
+  await diff.waitFor();
+  assert.match(await diff.innerText(),/Jan 1, 2001/);
+  assert.match(await diff.innerText(),/Dec 3, 2001/);
+  await p.getByText(/Total unchanged/).first().waitFor();
+  await fits();
+  await p.locator('.modal').getByRole('button',{name:'Cancel'}).click();
+  assert.equal(first(),original);
+  await button('Review dates').click();
+  await p.locator('#fx-go:enabled').click();
+  await p.locator('.toast button',{hasText:'Undo'}).click({trial:true});
+  assert.ok(first()>='2001-12-03');
+  assert.equal(s.db.prepare('SELECT sum(minutes) m FROM play_days').get().m,600);
+  await p.locator('.toast button',{hasText:'Undo'}).click();
+  await p.locator('.toast',{hasText:'Undone'}).waitFor();
+  assert.equal(first(),original);
+});
+
+journey('No result, try hand entry and catch an incomplete second line',null,async({p,find,link,button,count})=>{
+  await find.fill('My lost cartridge');
+  await p.getByText(/No match in your library/).waitFor();
+  await link('Add a game by hand').click();
+  const rows=p.locator('.ptb-row');
+  await rows.first().waitFor();
+  assert.equal(await rows.first().getByLabel('Game',{exact:true}).inputValue(),'My lost cartridge');
+  await rows.nth(1).getByLabel(/Hours/).fill('4');
+  await button('See what changes').click();
+  assert.equal(await rows.nth(1).getByLabel('Game',{exact:true}).evaluate(el=>!el.validity.valid && el===document.activeElement),true);
+  assert.equal(count(),0);
+  await rows.nth(1).getByLabel('Game',{exact:true}).fill('Another cartridge');
+  await button('See what changes').click();
+  await button('Add 2 plays').waitFor();
+  await rows.first().getByLabel('Game',{exact:true}).fill('Changed my mind');
+  assert.ok(await button('Add 2 plays').isDisabled());
+  assert.equal(count(),0);
+});
+
+journey('Narrow a large queue to nothing and start again safely',s=>s.ok('/playthroughs/bulk',post({rows:Array.from({length:54},(_,i)=>({title:'Tape '+i,platform:i%2?'ps2':'ps3',year:2008,minutes:75}))})),async({p,link,button})=>{
+  await link('Checkup').click();
+  await p.locator('button[data-quick="start-dates"]').click();
+  await button('Select page').click();
+  const grid=p.locator('.check-desk');
+  await grid.getByRole('searchbox').fill('unlikely spelling');
+  await button('Show all games').click();
+  await grid.getByRole('checkbox',{name:/Select Tape /}).first().waitFor();
+  assert.equal(await grid.locator('input:checked').count(),0);
+  assert.equal(await grid.locator('#tidy-go').isVisible(),false);
+  assert.equal(await grid.locator('.check-row').count(),12);
+});
+
+journey('Rapid typing, keyboard navigation, zoom and clearing the search',xbox,async({p,find,link,fits})=>{
+  await p.setViewportSize(small);
+  await p.evaluate(()=>document.documentElement.style.fontSize='200%');
+  await find.fill('GoldenEye');
+  const edit=link(/Xbox.*Edit game/);
+  await edit.waitFor();
+  await fits();
+  await find.fill('melee');
+  assert.equal(await edit.count(),0);
+  await link(/Melee.*GameCube/).waitFor();
+  await find.press('ArrowDown');
+  assert.ok(await link(/Melee.*GameCube/).evaluate(el=>el===document.activeElement));
+  await find.press('Escape');
+  assert.equal(await find.inputValue(),'');
+  assert.equal(await link(/Melee.*GameCube/).count(),0);
+  await fits();
+});
