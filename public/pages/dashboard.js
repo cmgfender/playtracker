@@ -201,13 +201,14 @@ export async function dashboard(view, stale) {
     view.innerHTML = `<div class="page-h"><div><h1>${greeting}</h1><p>Let’s get your play history in.</p></div></div>
       <div class="card onboard fade-in">
         <div class="onboard-head"><div class="brand brand-stack"><span class="brand-mark">${MARK}</span><h2 class="brand-word">Welcome to Vestigo</h2></div>${tagline()}</div>
-        ${howItWorks(platNames)}
-        <div id="checklist">${checklist(ck, { first: true })}</div>
-        <p class="small muted" style="margin:18px 0 0;text-align:center">Played somewhere Vestigo can’t read, like Epic, GOG or an emulator? Bring it in from a file, or log it yourself.</p>
-        <div class="row wrap" style="margin-top:10px;justify-content:center">
+        <div class="first-actions">
+          <button class="btn primary" id="dash-log">${icon('plus')}Add play</button>
+          <a class="btn" href="/librarian/remember" data-link>${icon('book')}Remember old games</a>
           <a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>
-          <button class="btn" id="dash-log">${icon('plus')}Add play</button>
         </div>
+        <p class="small muted first-note">Start with one game, import a file or connect an account below.</p>
+        <div id="checklist">${checklist(ck, { first: true })}</div>
+        ${howItWorks(platNames)}
       </div>`;
     $('#dash-log').addEventListener('click', () => addPlaySheet());
     bindChecklist(view, false, syncing);

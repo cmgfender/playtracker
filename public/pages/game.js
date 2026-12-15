@@ -245,7 +245,7 @@ export async function game(view, id, stale) {
       <div class="in">
         ${cover(g)}
         <div class="grow">
-          <div class="row wrap" style="margin-bottom:8px">${g.platforms.map(platTag).join('')}</div>
+          <div class="row wrap" style="margin-bottom:8px">${g.manual_system ? `<span class="plat">${esc(g.manual_system)}</span>` : g.platforms.map(platTag).join('')}</div>
           <h1>${esc(g.title)}</h1>
           ${relLine ? `<div class="hero-rel small" id="g-release">${relLine}</div>` : ''}
           ${(() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}

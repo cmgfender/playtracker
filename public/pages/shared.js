@@ -496,7 +496,7 @@ function quickLog(game, onDone) {
   const describe = (g) => {
     shown.set(g.id, g.title);
     const platforms = (g.platforms || []).filter(p => p !== 'manual' || g.platforms.length === 1);
-    return { id: g.id, title: g.title, platform: platforms.map(p => plat(p).label).join(' · '),
+    return { id: g.id, title: g.title, platform: g.manual_system || platforms.map(p => plat(p).label).join(' · '),
       time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite };
   };
   let closed = false;

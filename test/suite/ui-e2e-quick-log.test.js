@@ -111,6 +111,11 @@ for (const runtime of ['ios','server']) {
     assert.equal(items.length,1);
     assert.equal(items[0].title,query);
     assert.equal(items[0].status,'backlog');
+    assert.equal(items[0].manual_system,'PlayStation 2');
+    assert.deepEqual(items[0].platforms,['manual']);
+    await page.locator('.hero').getByText('PlayStation 2',{exact:true}).first().waitFor();
+    await page.getByRole('button',{name:'Add play',exact:true}).first().click();
+    assert.equal(await page.evaluate(()=>window.sheet.game?.platform),'PlayStation 2');
     assert.equal(items[0].minutes,0);
     assert.equal((await app.ok('/sessions')).total,0);
     assert.deepEqual(rec.pageErrors,[]);
@@ -127,6 +132,7 @@ for (const runtime of ['ios','server']) {
     await mario.locator('select').selectOption('1996');
     await page.getByText(/Review 1 game/).click();
     const review = page.locator('.mem-review');
+    await page.getByText('Check your memories').waitFor();
     assert.match(await review.innerText(),/Beaten · 1996 · No hours added/);
     assert.equal((await app.ok('/games')).total,0);
     await page.getByText(/Save 1 game/).click();
@@ -155,3 +161,20 @@ for (const runtime of ['ios','server']) {
     assert.deepEqual(rec.pageErrors,[]);
   });
 }
+
+test('Welcome • setup without a provider is visible on a small phone and cancel is safe', UI, async t => {
+  const {page,app,rec} = await launch(t,'server');
+  await page.setViewportSize({width:375,height:667});
+  await page.goto(app.origin + '/');
+  await waitView(page);
+  for (const [role,name] of [['button','Add play'],['link','Remember old games'],['link','Import CSV / JSON']]) {
+    const control = page.getByRole(role,{name,exact:true}).first();
+    const rect = await control.boundingBox();
+    assert.ok(rect && rect.y > 0 && rect.y + rect.height <= 580, name + ' is visible above the tabs');
+  }
+  await page.getByRole('button',{name:'Connect an account',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+  assert.deepEqual(await app.ok('/accounts'),[]);
+  assert.equal((await app.ok('/games')).total,0);
+  assert.deepEqual(rec.pageErrors,[]);
+});
