@@ -53,3 +53,13 @@ The same run then passed in server and iOS modes. All 666 manual previews and al
 - An N64 GoldenEye file dated entirely in 1995 used to chart all 45 minutes before launch. A Mario 64 import spanning August to November 1996 started too early. Automatic estimates now respect the known system release. A contradictory range stays out of the chart with its minutes in the total. Both copies are flagged, preserving the original day or month for review. A start after a last play also cannot be approved as a start date. No automatic edit of recorded sessions or rewrite of existing libraries.
 - A separate import stress test used 5,000 titles, including Japanese, French, Arabic, punctuation and an unusually long title. In server and iOS API modes the shelf opened, all seven lookups found the game, the queue contained 715 distinct start dates, and adding 30 minutes on N64 kept the Xbox copy at 601. Undo returned exactly 5,000 games and 22,766 minutes with no invariant violations. This also passed under increased garbage collection pressure.
 - Five focused checks passed locally, covering the late match, both import scenarios in both API modes, retained minutes, precision on export, changes and Undo. Browser coverage exercises a mixed queue, filtering by file, changing a single date and leaving the other two empty. Full-suite results are tracked on the draft PR.
+
+## A change waiting below the fold
+
+At phone width a mix of two imported dates and one manually added play opened with “Add 1 start date” already active. Both visible boxes were empty. The selected game was below the screen. The old browser test actually required this default.
+
+All Checkup dates now start unchecked. “Review start dates” explains what to do. Select page still works for a whole batch. The action bar names the game when just one is selected. Both the existing platform flow and the new mixed list now assert that no action is ready at first.
+
+Manually repeated at 320 pixels with synthetic data. All three opened unchecked. Selecting the page chose three. Filtering to Imported file removed every selection. Picking just Melee named it beside Add 1 start date, the list count went from three to two, and Undo restored it to three.
+
+Local service verification passed 785 tests in 109 suites without skips. An overlapping set of 41 checks per time zone also passed in Los Angeles, New York, Kiritimati, Berlin, Kolkata and UTC. These use the server and iOS API modes on the Mac. They do not establish device behavior.

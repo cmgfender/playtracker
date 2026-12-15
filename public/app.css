@@ -2987,6 +2987,7 @@ html.read-only .start-memories { display:none }
 .check-desk .tidy-apply { position:sticky; bottom:calc(12px + var(--safe-b)); z-index:4; background:var(--panel); box-shadow:0 6px 28px #0002; padding:12px 16px }
 .check-desk .tidy-apply[hidden],.check-desk [hidden] { display:none }
 .check-desk .tidy-apply .check-summary { color:var(--text) }
+.check-desk #tidy-say { min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 .mem-window,.mem-game p.mem-copy,.mem-line p.mem-copy { padding:9px 12px; background:color-mix(in srgb,var(--accent) 10%,var(--panel)); border-radius:10px; grid-column:1/-1; font-size:.86rem; line-height:1.4; overflow-wrap:anywhere }
 .mem-game p.mem-window,.mem-line p.mem-window { color:var(--text); margin:0 }
 .mem-game p.mem-copy,.mem-line p.mem-copy { color:var(--accent-ink); font-weight:500 }

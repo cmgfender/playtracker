@@ -273,6 +273,10 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   const meleeBox=desk.getByRole('checkbox',{name:'Select '+melee,exact:true});
   await meleeBox.waitFor();
   assert.equal(await meleeBox.isChecked(),false);
+  assert.equal(await desk.locator('input:checked').count(),0);
+  assert.equal(await desk.locator('#tidy-go').isVisible(),false);
+  await button('Select page').click();
+  assert.equal(await desk.locator('input:checked').count(),3);
   await button('Filters').click();
   await desk.locator('[data-for="source"]').selectOption({label:'Imported file'});
   assert.equal(await desk.locator('.check-row').count(),2);
@@ -281,6 +285,8 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   await desk.getByText(/only the month/).waitFor();
   await fits();
   await meleeBox.check();
+  assert.equal(await desk.locator('#tidy-say').textContent(),melee);
+  await fits();
   await button('Add 1 start date').click();
   await p.getByRole('heading',{name:'Checkup',exact:true,level:1}).waitFor();
   const saved=s.db.prepare('SELECT title,started_on FROM games WHERE started_on IS NOT NULL').all();

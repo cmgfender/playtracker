@@ -12,9 +12,9 @@ import { whenDialog } from './when.js';
 
 /** Each check in words: what it does, why, its button, and the date it fills. */
 const FILLS = {
-  'start-dates': { ic: 'play', title: 'Add start dates you already have', what: 'start date', cta: (n) => `Add ${plural(n, 'start date')}`,
+  'start-dates': { ic: 'play', title: 'Review start dates', what: 'start date', cta: (n) => `Add ${plural(n, 'start date')}`,
     why: 'See when you first played each game and where the date came from.',
-    lead: 'Check the dates, then select the ones you want to keep. You can save just a year or a month.' },
+    lead: 'Select the dates you want to add. A year or month is enough.' },
   'completed-dates': { ic: 'trophy', title: 'Add 100% dates from achievements', what: '100% date', cta: (n) => `Add ${plural(n, '100% date')}`,
     why: 'Completed games with every achievement: the day the last one unlocked is the day you finished.',
     lead: 'These games are Completed and every achievement is unlocked, so the day of the last one is the day you got to 100%.' },
@@ -66,7 +66,7 @@ export async function tidyPage(view, stale) {
       <button class="btn sm primary" data-quick="${id}">${cta}</button></div>`;
   const quicks = [
     c.statuses.count && quick('statuses', 'library', 'Set statuses your platforms show', 'Review suggestions based on recent play, achievements and unplayed games.', c.statuses.count, c.statuses.sample),
-    ...c.fills.filter((f) => f.count).map((f) => quick(f.id, FILLS[f.id].ic, FILLS[f.id].title, `${FILLS[f.id].why}${f.sure < f.count ? ` ${f.sure ? `${f.sure.toLocaleString()} sure, ` : ''}${(f.count - f.sure).toLocaleString()} likely.` : ''}`, f.count, f.sample)),
+    ...c.fills.filter((f) => f.count).map((f) => quick(f.id, FILLS[f.id].ic, FILLS[f.id].title, `${FILLS[f.id].why}${f.sure < f.count ? ` ${f.sure ? `${f.sure.toLocaleString()} recorded, ` : ''}${(f.count - f.sure).toLocaleString()} likely.` : ''}`, f.count, f.sample)),
     c.still_playing.count && quick('still', 'clock', 'Playing, but not touched in 3 months', 'Put games on hold, mark them beaten or keep playing.', c.still_playing.count, c.still_playing.sample),
   ].filter(Boolean);
   const looks = c.findings.filter((f) => f.count);
@@ -83,7 +83,7 @@ export async function tidyPage(view, stale) {
         <div class="tidy-hits list" id="tidy-hits" hidden></div></div>
       <div class="kpis k4 tidy-meters">
         ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}
-        ${meter('Start dates known', m.start_dates.have, m.start_dates.of, m.start_dates.can_fill ? `${m.start_dates.can_fill.toLocaleString()} known for sure` : m.start_dates.likely ? `${m.start_dates.likely.toLocaleString()} likely` : 'Of the games you played', '/librarian/checkup/check/start-dates')}
+        ${meter('Start dates known', m.start_dates.have, m.start_dates.of, m.start_dates.can_fill ? `${m.start_dates.can_fill.toLocaleString()} ready to review` : m.start_dates.likely ? `${m.start_dates.likely.toLocaleString()} likely` : 'Of the games you played', '/librarian/checkup/check/start-dates')}
         ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'game')} to date` : 'All dated from clues or by you', '/librarian/dates', 'h')}
         ${meter('Games counted once', Math.max(0, m.statuses.of - m.duplicates.counted_twice), m.statuses.of, dupN ? `${plural(dupN, 'pair')} to look at` : 'Nothing counted twice', '/librarian/duplicates')}
       </div>
@@ -143,7 +143,7 @@ export async function checkPage(view, id, stale) {
   }
   const size = 12;
   const single = items.length === 1;
-  const label = x => fill ? (x.sure ? (x.from === 'file' ? 'From file' : 'Recorded') : 'Likely') : kind==='statuses'
+  const label = x => fill ? (x.sure ? 'Recorded' : 'Likely') : kind==='statuses'
     ? ({playing:'Playing',completed:'Completed',backlog:'Backlog'})[x.status]
     : kind==='still' ? (x.days_idle == null ? 'No play date' : x.days_idle >= 365 ? 'Over a year' : 'Under a year')
     : ({year:'Launch window',yours:'Your play',first_achievement:'Achievement',file:'Import',platform:'Platform',tracked:'Tracked'})[x.why?.from] || '';
@@ -189,7 +189,7 @@ export async function checkPage(view, id, stale) {
     const title = esc(x.title), devices = esc(systems(x).join(' · '));
     const why = finding ? findingWhy(id,x) : fill ? esc(fromWords(x)) : kind==='statuses' ? esc(x.why)
       : x.last_played_at ? 'Last played '+esc(ago(x.last_played_at)) : 'No recorded play date';
-    const badge = label(x);
+    const badge = fill && x.from==='file' && x.sure ? 'From file' : label(x);
     const controls = finding ? `<div class="check-buttons">${findingActs(id,x).map(([l,a],i)=>`<button type="button" class="btn sm${i?' ghost':' primary'}" data-act="${a}">${esc(l)}</button>`).join('')}<button type="button" class="btn sm ghost" data-act="right">This is right</button></div>` : '';
     return `<div class="item check-row ${finding?'tidy-finding':'tidy-pick'}" data-g="${x.game_id}" data-idx="${index}">
       <label class="check-select" ${single && finding?'hidden':''}><input type="checkbox" aria-label="Select ${title}" data-g="${x.game_id}" ${choices.has(x)?'checked':''}></label>
@@ -202,17 +202,18 @@ export async function checkPage(view, id, stale) {
   }
   const selected = () => shown.filter(x=>choices.has(x));
   function say() {
-    const n = selected().length;
+    const picks = selected();
+    const n = picks.length;
     const all = q('[data-page-all]');
     all.hidden = shown.length < 2;
     all.textContent = n===shown.length ? 'Clear page' : 'Select page';
     const go = q('#tidy-go');
     q('.tidy-apply').hidden = !n;
     go.disabled = !n || busy;
-    q('#tidy-say').textContent = n ? n+' selected on this page' : 'Only selected games change';
+    q('#tidy-say').textContent = n===1 ? picks[0].title : n+' selected on this page';
     go.querySelector('span').textContent = !n ? 'Select games' : fill ? F.cta(n) : (finding?'Mark reviewed':'Review')+' ('+n+')';
   }
-  function draw(initial=false) {
+  function draw() {
     const params = Object.fromEntries(fields.map(f=>[f.dataset.for,f.value]));
     const {year,system,sort,source:origin} = params;
     const active = [system,year,origin,facet,sort && q('[data-for=sort]').selectedOptions[0].text].filter(Boolean);
@@ -227,7 +228,6 @@ export async function checkPage(view, id, stale) {
     history.replaceState({...history.state,checkup:{id,offset,facet,query:search.value,...params}},'');
     shown = filtered.slice(offset,offset+size);
     choices.clear();
-    if (initial && fill && items.length<=size && !term && !system && !year && !origin && !facet) for (const x of shown) if (x.sure && x.from!=='file') choices.add(x);
     for (const b of view.querySelectorAll('[data-facet]')) b.setAttribute('aria-pressed',String(b.dataset.facet===facet));
     const range = filtered.length>size ? (offset+1)+'–'+(offset+shown.length)+' of ' : '';
     q('.check-summary [role=status]').textContent = range+(filtered.length===items.length ? plural(items.length,'game') : plural(filtered.length,'match','matches')+' · '+items.length+' total');
@@ -305,7 +305,7 @@ export async function checkPage(view, id, stale) {
       if (r.items.length>size) rerender(); else navigate('/librarian/checkup',{replace:true});
     } catch(err) {busy=false;desk.inert=false;say();fail(err);}
   };
-  draw(true);
+  draw();
 }
 
 

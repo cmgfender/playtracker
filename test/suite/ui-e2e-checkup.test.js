@@ -1,6 +1,6 @@
 // Vestigo web UI, end to end: the Checkup (Tidy up). The page counts what can be filled in and what
-// may be wrong; "Add start dates you already have" lists the sure ones ticked and the likely ones
-// unticked; applying fills only the ticked ones and one Undo takes the batch back; a game's checkup
+// may be wrong. Date suggestions start unchecked. Applying a selection changes
+// only the chosen games, and one Undo takes the batch back. A game's checkup
 // shows what Vestigo knows and its suggestion; a finding's "This is right" keeps the game out.
 // Desktop and phone, server and the iPhone's own engine, no page errors, nothing wider than the screen.
 // Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-checkup.test.js
@@ -44,21 +44,25 @@ for (const runtime of ['server', 'ios']) {
     const clean = (h) => { assert.deepEqual(h.rec.pageErrors, []); assert.deepEqual(h.unexpectedConsole(), []); };
     const started = (g) => S.db.prepare('SELECT started_on FROM games WHERE id = ?').get(g).started_on;
 
-    test('Checkup lists the fills and findings; start dates: sure ticked, applied, one Undo', async () => {
+    test('Checkup lists the fills and findings; start dates require a selection and support one Undo', async () => {
       const h = await visit('/librarian');
       await h.page.locator('#lr-checkup').click();
       await h.page.locator('h1', { hasText: 'Checkup' }).waitFor();
       const { page } = h;
       try {
         assert.equal(await page.locator('h1').textContent(), 'Checkup');
-        assert.match(await page.locator('.tidy-quick', { hasText: 'Add start dates you already have' }).textContent(), /Review 2/);
+        assert.match(await page.locator('.tidy-quick', { hasText: 'Review start dates' }).textContent(), /Review 2/);
         assert.match(await page.locator('.fix-item', { hasText: 'Finished, but no play at all' }).textContent(), /Outer Wilds/);
         await page.locator('button[data-quick="start-dates"]').click();
         await waitView(page);
-        await page.locator('h1', { hasText: 'Add start dates you already have' }).waitFor();
-        assert.equal(await page.locator('[data-group="sure"] .tidy-pick input:checked').count(), 2, 'sure ones come ticked');
+        await page.locator('h1', { hasText: 'Review start dates' }).waitFor();
+        assert.equal(await page.locator('[data-group="sure"] .tidy-pick input:checked').count(), 0, 'even dates from a platform wait for a choice');
         assert.equal(await page.locator('[data-group="likely"] .tidy-pick input:checked').count(), 0, 'likely ones never do');
+        assert.equal(await page.locator('#tidy-go').isVisible(),false);
+        await page.getByRole('button',{name:'Select page',exact:true}).click();
+        assert.equal(await page.locator('.tidy-pick input:checked').count(),2);
         await page.locator('.tidy-pick', { hasText: 'God of War' }).locator('input').uncheck();
+        assert.equal(await page.locator('#tidy-say').textContent(),'Spider-Man 2');
         assert.match(await page.locator('#tidy-go').textContent(), /Add 1 start date/);
         await page.locator('#tidy-go').click();
         await toast(page, 'Added 1 start date');
