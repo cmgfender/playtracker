@@ -1716,7 +1716,7 @@ export function palette() {
         const named = (p) => matches(`${p.label} ${p.sub}`, q);
         const pagesHit = (q ? [...PAGES().filter(named), ...PAGES().filter((p) => !named(p) && p.kw && matches(p.kw, q))] : navItems().slice(0, 6).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group }))).slice(0, 6);
         const actionsHit = q ? ACTIONS().filter((a) => matches(a.label, q)) : ACTIONS().slice(0, 4);
-        const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : 'Unplayed'}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
+        const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.manual_system ? `${esc(g.manual_system)} · ` : g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : 'Unplayed'}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });

@@ -118,6 +118,11 @@ for (const runtime of ['ios','server']) {
     assert.equal(await page.evaluate(()=>window.sheet.game?.platform),'PlayStation 2');
     assert.equal(items[0].minutes,0);
     assert.equal((await app.ok('/sessions')).total,0);
+    await page.goto(app.origin + '/library');
+    await waitView(page);
+    await page.locator('#lib-items').getByText('PlayStation 2',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Show as a list'}).click();
+    await page.locator('#lib-items .li').getByText('PlayStation 2',{exact:true}).waitFor();
     assert.deepEqual(rec.pageErrors,[]);
   });
 

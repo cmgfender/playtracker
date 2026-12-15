@@ -1108,6 +1108,8 @@ kbd svg { width: 11px; height: 11px; }
 /* first run: how Vestigo works, three steps with a worked example */
 .hiw { max-width: 760px; margin: 22px auto 0; text-align: left; }
 .hiw-h { font-size: 1.0625rem; margin: 0 0 10px; }
+.manual-system { font-size: .8125rem; color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.lib-grid .tile .m:has(.manual-system), .lib-list .row:has(.manual-system) { flex-wrap: wrap; row-gap: 2px; }
 .first-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .first-actions .btn { min-height: 44px; white-space: normal; }
 .first-note { text-align: center; margin: 12px 0; }
