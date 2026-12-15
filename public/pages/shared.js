@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
-  rerender, state, applyTheme, plural, imgSrc,
+  rerender, state, sessionGuard, applyTheme, plural, imgSrc,
 } from '../app.js';
 import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { findGame } from '../playtext.js';
@@ -485,8 +485,69 @@ function phraseAt(text, phrase) {
   return null;
 }
 
-export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) {
+// Optional iPhone sheet. The page still owns authentication, the active library,
+// its existing write contract and Undo. The app only gets display data.
+function quickLog(game, onDone) {
+  const bridge = window.vestigoApp;
+  if (typeof bridge?.quickLog !== 'function' || state.needLogin || state.offline) return false;
+  const session = sessionGuard();
+  const usable = () => session() && !state.needLogin && !document.documentElement.classList.contains('read-only');
+  const shown = new Map();
+  const describe = (g) => {
+    shown.set(g.id, g.title);
+    const platforms = (g.platforms || []).filter(p => p !== 'manual' || g.platforms.length === 1);
+    return { id: g.id, title: g.title, platform: platforms.map(p => plat(p).label).join(' · '),
+      time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite };
+  };
+  let closed = false;
+  const expired = { error: 'Your library changed. Close this sheet and reopen Add play.', blocked: true };
+  const uncertain = { error: 'Couldn’t confirm the save. Check Sessions before adding it again.', blocked: true };
+  const perform = async (input) => {
+    if (closed || !usable()) return expired;
+    if (input.action === 'more') {
+      closed = true;
+      addPlaySheet(game, { onDone, detailed: true });
+      return { ok: true };
+    }
+    if (input.action === 'games') {
+      const p = new URLSearchParams({ limit: '24', sort: 'recent', offset: String(input.offset || 0) });
+      if (input.query) p.set('q', input.query);
+      else if (input.group === 'playing') p.set('status', 'playing');
+      else if (input.group === 'favorites') p.set('favorite', 'true');
+      else if (input.group === 'recent') p.set('played', 'true');
+      try {
+        const r = await api(`/games?${p}`, { live: true });
+        if (closed || !usable()) return expired;
+        return { games: r.items.map(describe), total: r.total };
+      } catch { return usable() ? { error: 'Couldn’t load games. Try again when your library is available.' } : expired; }
+    }
+    const { id, minutes, ended, note } = input;
+    if (input.action !== 'save' || !shown.has(id) || (game && id !== game.id)) return expired;
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080 || !Number.isSafeInteger(ended) || ended <= 0 || ended > Date.now() + 60000
+        || typeof note !== 'string' || note.length > 2000) return { error: 'Check the duration, end time and note.' };
+    // Latch before the first await. Losing the response to a POST does not
+    // mean the session was not recorded. Never offer a blind retry.
+    closed = true;
+    let result;
+    try {
+      result = await api('/sessions', { method: 'POST', body: { game_id: id, minutes, ended_at: ended, note } });
+    } catch (e) {
+      if (!usable()) return expired;
+      if (e.status === 400 || e.status === 422) { closed = false; return { error: e.message }; }
+      return uncertain;
+    }
+    if (!result?.id || !usable()) return uncertain;
+    changeToast(result.change, onDone, `Logged ${fmtMin(minutes)} of ${shown.get(id)}`);
+    onDone();
+    return { ok: true };
+  };
+  try { return bridge.quickLog(game ? describe(game) : null, perform) === true; }
+  catch { return false; } // an older app can always use the existing form
+}
+
+export function addPlaySheet(game = null, { onDone = rerender, alt = [], detailed = false } = {}) {
   if (document.documentElement.classList.contains('read-only')) return null; // a read-only library: nothing to add to
+  if (!detailed && !alt.length && quickLog(game, onDone)) return null;
   const id = 'add';
   let picked = game; let hint = game ? playthroughHints(game) : {};
   let byHand = !!game; // a game you picked (or this page's) is not changed by the sentence

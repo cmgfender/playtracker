@@ -1,0 +1,93 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason } from './helpers/ui-e2e-harness.js';
+
+const UI = { skip: skipReason || false };
+let browser;
+before(async () => { if (!skipReason) browser = await chromium.launch(); });
+after(async () => browser?.close());
+
+async function launch(t, runtime) {
+  const guard = installFetchGuard();
+  t.after(() => guard.restore());
+  const app = await startApp({ runtime });
+  t.after(() => app.close());
+  const h = await openPage(browser, app.origin, { viewport:{width:390,height:800}, reducedMotion:'reduce' });
+  t.after(() => h.close());
+  const { page } = h;
+  page.setDefaultTimeout(6500);
+  await page.addInitScript(mode => {
+    window.vestigoApp = Object.freeze({ mode, haptic() {}, nav() {}, share() {}, openSettings() {},
+      quickLog(game, action) { window.sheet = { game, action }; return true; },
+    });
+  }, runtime === 'server' ? 'server' : 'device');
+  const open = async (path = '/library') => {
+    await page.goto(app.origin + path);
+    await waitView(page);
+    await page.locator(path === '/library' ? '#fab-add' : '#g-log').click();
+    await page.waitForFunction(() => !!window.sheet);
+  };
+  const run = data => page.evaluate(x => window.sheet.action(x), data);
+  return { ...h, app, open, run };
+}
+
+for (const runtime of ['ios','server']) test('iPhone Add play • choose the right edition, save once and undo • ' + runtime, UI, async t => {
+  const {app,page,open,run,rec} = await launch(t,runtime);
+  for (const played_on of ['PS2','PS4']) {
+    await app.ok('/games',{method:'POST',body:{title:'God of War',played_on,history:{minutes:120},merge:false}});
+  }
+  await open();
+  const { games } = await run({action:'games',query:'god of war'});
+  assert.equal(games.length,2);
+  const id = games.find(g => g.platform === 'PlayStation 2').id;
+  const other = games.find(g => g.platform === 'PlayStation 4').id;
+  const get = id => app.ok('/games/' + id);
+  const play = {action:'save',id,minutes:37,ended:Date.now()-90000,note:'One more level 👾'};
+  assert.ok((await run({...play,minutes:0})).error);
+  const replies = await page.evaluate(x => Promise.all([window.sheet.action(x),window.sheet.action(x)]), play);
+  assert.equal(replies.filter(r=>r.ok).length,1);
+  assert.equal((await get(id)).minutes,157);
+  assert.equal((await get(other)).minutes,120);
+  const session = (await app.ok('/sessions?game_id=' + id)).items.find(s=>s.minutes===37);
+  assert.equal(session.note,play.note);
+  assert.equal(session.ended_at,play.ended);
+  const undone = page.waitForResponse(r => r.url().endsWith('/undo'));
+  await page.getByRole('button',{name:'Undo',exact:true}).first().click();
+  assert.ok((await undone).ok());
+  assert.equal((await get(id)).minutes,120);
+  await open('/game/' + id);
+  assert.equal((await page.evaluate(()=>window.sheet.game)).id,id);
+  assert.ok((await run({...play,id:other})).blocked);
+  await run({action:'more'});
+  await page.getByText('Add play: God of War',{exact:true}).first().waitFor();
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('iPhone Add play • empty, unplayed, hidden, failed search and lost save reply', UI, async t => {
+  const {app,page,open,run} = await launch(t,'server');
+  await open();
+  assert.deepEqual((await run({action:'games',group:'recent'})).games,[]);
+  await app.ok('/import',{method:'POST',body:{games:Array.from({length:27},(_,i)=>({
+    platform:'steam',title:'Archive ' + (100+i), playtime_minutes:0,
+  }))}});
+  const id = (await app.ok('/games?q=Archive')).items[0].id;
+  await app.ok('/games/'+id,{method:'PATCH',body:{hidden:true}});
+  await page.route('**/api/v1/games?*', route=>route.abort(), {times:1});
+  assert.ok((await run({action:'games',query:'Archive'})).error);
+  const first = await run({action:'games',query:'Archive'});
+  const second = await run({action:'games',query:'Archive',offset:24});
+  assert.equal(first.total,26);
+  assert.equal(second.games.length,2);
+  assert.ok([...first.games,...second.games].every(g=>g.id!==id));
+  let requests=0;
+  await page.route('**/api/v1/sessions', async route => {
+    requests++;
+    await route.fetch();
+    await route.abort();
+  });
+  const play = {action:'save',id:first.games[0].id,minutes:23,ended:Date.now()-60000,note:''};
+  assert.ok((await run(play)).blocked);
+  assert.ok((await run(play)).blocked);
+  assert.equal(requests,1);
+  assert.equal((await app.ok('/games/'+play.id)).minutes,23);
+});

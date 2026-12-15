@@ -378,6 +378,11 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
 const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
 let offlineDb = null;
 let sessionGeneration = 0;
+// Long-lived native sheets must not carry an old game ID across sign-out.
+export function sessionGuard() {
+  const generation = sessionGeneration;
+  return () => generation === sessionGeneration;
+}
 // A local cache label, never an authentication credential. Only a live,
 // successful status response can open a new offline library.
 const offlineKey = 'vestigo-offline-library';
