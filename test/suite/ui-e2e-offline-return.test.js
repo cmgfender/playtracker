@@ -60,7 +60,9 @@ for (const phone of [false, true]) {
       down = false;
       if (!phone) await new Promise(resolve => server.inst.server.listen(Number(new URL(server.origin).port), '127.0.0.1', resolve));
     };
-    const game = page => page.locator('#lib-items').getByText(title, { exact: true }).first();
+    // The cover fallback also contains a hidden copy of the title. Check
+    // the actual library caption, including after the browser restarts.
+    const game = page => page.locator('#lib-items .tile .t').filter({ hasText: /^Lantern Lake$/ });
     let page = await open();
     await page.locator('#login-password').waitFor();
     if (!phone) {
