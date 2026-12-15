@@ -123,6 +123,32 @@ for (const phone of [false, true]) {
     await page.goto(server.origin + '/library');
     await page.locator('#lib-items .tile .t').filter({hasText:/^Morning Tide$/}).waitFor();
     assert.equal(await detail(page), 'Morning Tide');
+    // Make the writes through the page client. Restart without allowing a
+    // live GET for the new title or list to repair stale offline answers.
+    await page.evaluate(async id => {
+      const {api} = await import('/app.js');
+      await api('/games?limit=1&hidden=all');
+      await api('/games/' + id, {method:'PATCH',body:{title:'Evening Pond',notes:'Second playthrough'}});
+    }, saved.id);
+    await offline();
+    page = await open();
+    await page.locator('#lib-items .tile .t').filter({hasText:/^Evening Pond$/}).waitFor();
+    assert.equal(await detail(page), 'Evening Pond');
+    await online();
+    await page.evaluate(async id => {
+      const {api} = await import('/app.js');
+      await api('/games/' + id, {method:'DELETE'});
+    }, saved.id);
+    await offline();
+    page = await open();
+    assert.equal(await detail(page), null);
+    const savedTitles = await page.evaluate(async () => {
+      const {api} = await import('/app.js');
+      const list = await api('/games?limit=1&hidden=all');
+      return list.items.map(g => g.title);
+    });
+    assert.deepEqual(savedTitles, []);
+    await online();
     await page.goto(server.origin + '/more');
     await page.locator('#view [data-action="logout"]').click();
     await page.locator('#login-form').waitFor();

@@ -1,3 +1,4 @@
+import './offline-edits.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
@@ -328,6 +329,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   let generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
   const view = loadingView;
+  const game = OFFLINE_COPIES && gameRequest(path);
   const statusCheck = path === '/auth/status' && method === 'GET';
   if (statusCheck) opts.cache = 'no-store';
   // A stalled request must not leave the login form or the first screen
@@ -383,6 +385,11 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     if (res.ok && method === 'GET') throw new Error('The server sent an unreadable response. Try again.');
     return {};
   });
+  if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (game && (method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
+    const edit = game.confirm(method, res.status, data);
+    if (edit) await reviseSavedGames(edit);
+  }
   if (!res.ok) throw Object.assign(new Error(data.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data.error || `HTTP ${res.status}`), { status: res.status, data, offline: data.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (restore) {
@@ -401,7 +408,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   }
   // A proxy can return a successful response without a usable status.
   // Do not replace a valid offline answer or create access from such a reply.
-  if (keep && !cached && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
+  if (keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
   return data;
 }
 
@@ -409,6 +416,42 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
 // each answer (IndexedDB), for when the server is out of reach. The library on the iPhone needs none.
 const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
 let offlineDb = null;
+const gameRequest = globalThis.vestigoGameRequests();
+
+// Read only matching lists and detail variants, in a single transaction.
+// Failure to update a local copy must not turn a committed edit into an error.
+async function reviseSavedGames(edit) {
+  const library = offlineLabel('/games');
+  if (!library) return;
+  let timer;
+  try {
+    await Promise.race([new Promise(resolve => { timer = setTimeout(resolve, 2000); }), (async () => {
+      const db = await openOffline();
+      if (!db || offlineLabel('/games') !== library) return;
+      await new Promise(resolve => {
+        const tx = db.transaction('answers', 'readwrite');
+        tx.oncomplete = tx.onabort = resolve;
+        const store = tx.objectStore('answers');
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          for (const key of keys.result) {
+            if (!edit.matches(key)) continue;
+            const read = store.get(key);
+            read.onsuccess = () => {
+              const record = read.result;
+              if (record?.library !== library) return;
+              const data = edit.update(key, record.data);
+              if (!data) store.delete(key);
+              else if (data !== record.data) store.put({...record,data}, key);
+            };
+          }
+        };
+      });
+    })()]);
+  } catch { /* no available storage */ }
+  finally { clearTimeout(timer); }
+}
+
 // A background badge or sync poll says nothing about the page still on screen.
 let loadingView = null;
 let sessionGeneration = 0;

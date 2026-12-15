@@ -1,3 +1,4 @@
+import '../public/offline-edits.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -24,8 +25,12 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     queueMicrotask(() => r.onsuccess?.());
     return r;
   };
-  const answers = { get: k => stall === 'read' ? {} : request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
-  const indexedDB = { open: () => stall === 'open' ? {} : request({ transaction: () => ({ objectStore: () => answers }) }) };
+  const answers = { getAllKeys: () => request([...db.keys()]), delete: k => db.delete(k), get: k => stall === 'read' ? {} : request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
+  const indexedDB = { open: () => stall === 'open' ? {} : request({ transaction: () => {
+    const tx = { objectStore: () => answers };
+    setImmediate(() => tx.oncomplete?.());
+    return tx;
+  } }) };
   const body = [
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
@@ -357,3 +362,80 @@ test('a dropped restore receipt cannot let an earlier read repopulate phone stor
   assert.equal((await next.api('/auth/status')).authenticated, true);
   await assert.rejects(next.api('/games/1'), e => e.offline);
 });
+
+for (const operation of ['rename','delete','missing','preview','refused']) {
+  test('phone offline game after ' + operation + ' and delayed earlier replies', async () => {
+    const id = '/games/1', old = {id:1,title:'Night Sky',notes:'old',minutes:17}, other = {id:2,title:'Pines',minutes:30};
+    const detail = {...old, sessions:[{minutes:17}]};
+    const page = {items:[old,other],total:2};
+    const releases = [];
+    const stores = {db:new Map(), storage:new Map()};
+    let send = ok;
+    const c = client({...stores,send:path => send(path)});
+    await c.api('/auth/status');
+    const read = (path,data,wait) => {
+      send = () => wait ? new Promise(resolve => releases.push(() => resolve({body:data}))) : {body:data};
+      return c.api(path);
+    };
+    await read('/games', page);
+    await read(id, detail);
+    await read('/games/2', other);
+    const pending = [read('/games', page, true),read(id,detail,true)];
+    const gone = operation === 'delete' || operation === 'missing';
+    const name = operation === 'rename' ? 'Clear Sky' : old.title;
+    const method = operation === 'rename' ? 'PATCH' : operation === 'missing' ? 'GET' : 'DELETE';
+    const path = operation === 'preview' ? id + '?force=true&dry_run=true' : id;
+    const status = operation === 'refused' ? 409 : operation === 'missing' ? 404 : 200;
+    const reply = operation === 'rename' ? {...old,title:name,notes:'edited',change:{id:42}} :
+      status === 404 ? {error:'Game not found'} : status === 409 ? {error:'Conflict'} : {ok:true};
+    send = () => ({status,body:reply});
+    if (status === 200) await c.api(path,{method});
+    else await assert.rejects(c.api(path,{method}),e => e.status === status);
+    assert.equal(releases.length,2);
+    for (const release of releases) release();
+    await Promise.allSettled(pending);
+    await tick();
+    const next = client({...stores,send:offline});
+    const saved = path => next.api(path).catch(e => { assert.ok(e.offline); return null; });
+    const game = await saved(id);
+    const list = await saved('/games');
+    if (gone) assert.equal(game,null);
+    else {
+      assert.equal(game.title,name);
+      assert.equal(game.notes,operation==='rename' ? 'edited' : 'old');
+      assert.deepEqual(game.sessions,detail.sessions);
+    }
+    assert.deepEqual(list.items.map(g => g.title),gone ? ['Pines'] : [name,'Pines']);
+    assert.equal(list.total,gone ? 1 : 2);
+    assert.equal((await saved('/games/2')).title,'Pines');
+  });
+}
+
+for (const order of ['separate games', 'same game', 'reversed']) {
+  test('phone overlapping edits of ' + order, async () => {
+    const a = {id:1, title:'Lake'}, b = {id:2,title:'Mountain'};
+    const id = order === 'separate games' ? 2 : 1;
+    const stops = [];
+    const stores = {db:new Map(), storage:new Map()};
+    const c = client({...stores,send:(path,opts) => {
+      if (opts.method === 'PATCH') return new Promise(resolve => stops.push(() => resolve({body:JSON.parse(opts.body)})));
+      if (path === '/auth/status') return allowed;
+      return {body:path === '/games' ? {items:[a,b],total:2} : path === '/games/1' ? a : b};
+    }});
+    for (const path of ['/auth/status','/games','/games/1','/games/2']) await c.api(path);
+    await tick();
+    const save = (id,title) => c.api('/games/'+id,{method:'PATCH',body:{id,title}});
+    const first = save(1,'Day');
+    const second = save(id,'Night');
+    const reverse = order === 'reversed';
+    stops[reverse ? 1 : 0]();
+    await (reverse ? second : first);
+    stops[reverse ? 0 : 1]();
+    await (reverse ? first : second);
+    const next = client({...stores,send:offline});
+    const saved = path => next.api(path);
+    assert.equal((await saved('/games/1')).title, id === 2 ? 'Day' : 'Night');
+    assert.equal((await saved('/games/2')).title, id === 2 ? 'Night' : 'Mountain');
+    assert.deepEqual((await saved('/games')).items.map(g => g.title),id === 2 ? ['Day','Night'] : ['Night','Mountain']);
+  });
+}

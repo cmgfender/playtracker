@@ -1,8 +1,10 @@
 // Offline shell: static assets revalidated (cached as fallback), API network-first with a cached fallback.
 // A new VERSION makes `activate` delete every other cache (e.g. the pre-rename 'pt-v1').
 // Every SHELL file must exist: one failed request fails the whole install.
+self.importScripts('/offline-edits.js');
+const gameRequest = globalThis.vestigoGameRequests();
 const VERSION = 'vestigo-v2';
-const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
+const SHELL = ['/', '/app.css', '/app.js', '/offline-edits.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
   '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js'];
 // at most this many API answers are kept; only what the offline pages need is cached at all
 const API_MAX = 60;
@@ -113,9 +115,30 @@ async function fetchRestore(req) {
   }
 }
 
+async function reviseSavedGames(cache, edit) {
+  const session = await savedSession(cache);
+  if (!session?.label) return;
+  await Promise.all((await cache.keys()).map(async req => {
+    const url = new URL(req.url);
+    const key = url.pathname.replace(/^\/api\/v1/, '') + url.search;
+    if (!edit.matches(key)) return;
+    const hit = await cache.match(req);
+    if (!hit || hit.headers.get(LABEL) !== session.label) return;
+    const data = await hit.json().catch(() => null);
+    const updated = edit.update(key, data);
+    if (!updated) await cache.delete(req);
+    else if (updated !== data) {
+      const headers = new Headers(hit.headers);
+      for (const name of ['Content-Length','Content-Encoding','ETag']) headers.delete(name);
+      await cache.put(req, Response.json(updated,{headers}));
+    }
+  }));
+}
+
 async function apiResponse(e, url) {
   const epoch = generation, revision = libraryRevision;
   const req = e.request;
+  const game = gameRequest(url.pathname.replace(/^\/api\/v1/, '') + url.search);
   const status = url.pathname === '/api/v1/auth/status' && req.method === 'GET';
   const logout = url.pathname === '/api/v1/auth/logout' && req.method === 'POST';
   const keep = req.method === 'GET' && !restoring && cacheable(url);
@@ -136,6 +159,11 @@ async function apiResponse(e, url) {
       const label = old?.label || crypto.randomUUID();
       await cache.put(SESSION, Response.json({ label, at: Date.now(), authEnabled: auth.auth_enabled === true }));
     });
+  } else if (game && (req.method === 'PATCH' || req.method === 'DELETE' || res.status === 404)) {
+    const data = await res.clone().json().catch(() => null);
+    if (epoch !== generation || revision !== libraryRevision) return res;
+    const edit = game.confirm(req.method, res.status, data);
+    if (edit) await updateCache(cache => reviseSavedGames(cache, edit));
   } else if (keep && res.ok) {
     const copy = res.clone();
     const headers = new Headers(res.headers);
@@ -146,7 +174,7 @@ async function apiResponse(e, url) {
       JSON.parse(body);
       return updateCache(async cache => {
         const session = await savedSession(cache);
-        if (!session?.label || generation !== epoch || revision !== libraryRevision) return;
+        if (!session?.label || generation !== epoch || revision !== libraryRevision || (game && !game.current())) return;
         headers.set(LABEL, session.label);
         await cache.put(req, new Response(body, { status: res.status, headers }));
         await trim(cache);

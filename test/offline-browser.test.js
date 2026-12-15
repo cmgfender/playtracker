@@ -1,3 +1,4 @@
+import '../public/offline-edits.js';
 // Exercise the actual service worker with a disposable, persistent CacheStorage.
 // Each worker() invocation loses all memory as it would after a browser restart.
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ function worker(entries = new Map()) {
   const caches = { open: async () => cache, match: cache.match };
   const listeners = {};
   let network = () => {};
-  const self = { addEventListener(type, handler) { listeners[type] = handler; } };
+  const self = { importScripts(file) { assert.equal(file, '/offline-edits.js'); }, addEventListener(type, handler) { listeners[type] = handler; } };
   const run = new Function('self', 'location', 'caches', 'fetch', source);
   run(self, new URL(origin), caches, async req => network(req));
   return async (path, send, method = 'GET') => {
@@ -148,4 +149,101 @@ test('browser restart after restore dispatch cannot reopen old IDs before the re
     assert.equal((await next('/auth/status', disconnected)).status, 200);
     assert.equal((await next('/games/1', disconnected)).status, 503);
   } finally { release(restored()); await write; }
+});
+
+for (const operation of ['rename','delete','missing','preview','refused']) {
+  test('browser offline game after ' + operation + ' and delayed earlier replies', async () => {
+    const id = '/games/1', old = {id:1,title:'Night Sky',notes:'old',minutes:17}, other = {id:2,title:'Pines',minutes:30};
+    const detail = {...old, sessions:[{minutes:17}]};
+    const page = {items:[old,other],total:2};
+    const releases = [];
+    const cache = new Map(), run = worker(cache);
+    await run('/auth/status',ok);
+    const read = (path,data,wait) => run(path, () => wait ?
+      new Promise(resolve => releases.push(() => resolve(Response.json(data)))) : Response.json(data));
+    await read('/games', page);
+    await read(id, detail);
+    await read('/games/2', other);
+    const pending = [read('/games', page, true),read(id,detail,true)];
+    const gone = operation === 'delete' || operation === 'missing';
+    const name = operation === 'rename' ? 'Clear Sky' : old.title;
+    const method = operation === 'rename' ? 'PATCH' : operation === 'missing' ? 'GET' : 'DELETE';
+    const path = operation === 'preview' ? id + '?force=true&dry_run=true' : id;
+    const status = operation === 'refused' ? 409 : operation === 'missing' ? 404 : 200;
+    const reply = operation === 'rename' ? {...old,title:name,notes:'edited',change:{id:42}} :
+      status === 404 ? {error:'Game not found'} : status === 409 ? {error:'Conflict'} : {ok:true};
+    assert.equal((await run(path,() => Response.json(reply,{status}),method)).status,status);
+    assert.equal(releases.length,2);
+    for (const release of releases) release();
+    await Promise.allSettled(pending);
+    const next = worker(cache);
+    const saved = async path => {
+      const response = await next(path,disconnected);
+      if (!response.ok) { assert.equal(response.status,503); return null; }
+      return response.json();
+    };
+    const game = await saved(id);
+    const list = await saved('/games');
+    if (gone) assert.equal(game,null);
+    else {
+      assert.equal(game.title,name);
+      assert.equal(game.notes,operation==='rename' ? 'edited' : 'old');
+      assert.deepEqual(game.sessions,detail.sessions);
+    }
+    assert.deepEqual(list.items.map(g => g.title),gone ? ['Pines'] : [name,'Pines']);
+    assert.equal(list.total,gone ? 1 : 2);
+    assert.equal((await saved('/games/2')).title,'Pines');
+  });
+}
+
+for (const order of ['separate games', 'same game', 'reversed']) {
+  test('browser overlapping edits of ' + order, async () => {
+    const a = {id:1, title:'Lake'}, b = {id:2,title:'Mountain'};
+    const id = order === 'separate games' ? 2 : 1;
+    const stops = [];
+    const cache = new Map(), run = worker(cache);
+    await run('/auth/status',ok);
+    await run('/games',() => Response.json({items:[a,b],total:2}));
+    for (const g of [a,b]) await run('/games/'+g.id,() => Response.json(g));
+    const save = (id,title) => run('/games/'+id,() => new Promise(resolve =>
+      stops.push(() => resolve(Response.json({id,title})))), 'PATCH');
+    const first = save(1,'Day');
+    const second = save(id,'Night');
+    const reverse = order === 'reversed';
+    stops[reverse ? 1 : 0]();
+    await (reverse ? second : first);
+    stops[reverse ? 0 : 1]();
+    await (reverse ? first : second);
+    const next = worker(cache);
+    const saved = async path => (await next(path,disconnected)).json();
+    assert.equal((await saved('/games/1')).title, id === 2 ? 'Day' : 'Night');
+    assert.equal((await saved('/games/2')).title, id === 2 ? 'Night' : 'Mountain');
+    assert.deepEqual((await saved('/games')).items.map(g => g.title),id === 2 ? ['Day','Night'] : ['Night','Mountain']);
+  });
+}
+
+test('offline lists respect visibility, favorite and status after an edit', () => {
+  const game = {id:7,title:'Evergreen',hidden:false,favorite:true,status:'playing'};
+  const saved = {items:[game],total:1};
+  const request = globalThis.vestigoGameRequests();
+  const edit = request('/games/7').confirm('PATCH',200,{...game,hidden:true,favorite:false,status:'completed'});
+  for (const path of ['/games','/games?hidden=all&favorite=true','/games?hidden=all&status=playing,paused']) {
+    assert.deepEqual(edit.update(path,saved),{items:[],total:0},path);
+  }
+  const all = edit.update('/games?hidden=all',saved);
+  assert.equal(all.items[0].hidden,true);
+  assert.equal(all.items[0].favorite,false);
+  assert.equal(all.items[0].status,'completed');
+  const show = request('/games/7').confirm('PATCH',200,game);
+  assert.deepEqual(show.update('/games?hidden=only',all),{items:[],total:0});
+});
+
+test('offline edits leave other game IDs and unrelated HTTP errors alone', () => {
+  const request = globalThis.vestigoGameRequests();
+  assert.equal(request('/games/7').confirm('GET',404,{error:'Page not found'}),null);
+  const remove = request('/games/7?force=true').confirm('DELETE',200,{ok:true});
+  assert.ok(remove.matches('/games/7?sessions=10'));
+  assert.ok(remove.matches('/games/7/achievements'));
+  assert.ok(!remove.matches('/games/70'));
+  assert.ok(!remove.matches('/games/70/achievements'));
 });
