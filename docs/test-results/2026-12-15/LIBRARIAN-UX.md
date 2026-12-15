@@ -101,3 +101,9 @@ A 360px walkthrough exposed a contradictory preview saying the dates would stay 
 The local 2,000-game export terminated during streaming. A forced garbage collection between chunks reproduced a finalized SQLite statement on Node 23.9. The JSON and CSV readers now hold their query through iteration using scanRows. The same forced-collection probe returned 2,000 games for each. Tests also interrupt an export and check subsequent database access.
 
 Reimporting SSX on PS2 lost the remembered year 2000 because there was no precise release day to put in the chart window. CSV and JSON now carry the year and release precision separately from timestamps. Repeated server exports into the iOS API retain SSX’s 450 minutes off the calendar and Melee’s 60 minutes in December, without a second copy or a made-up finish date.
+
+## Release checks on the combined changes
+
+The 320px PS2 walkthrough found two SSX labels in Review. One came from the decorative fallback cover and one was the title. The test now checks the named Edit SSX action and visible title separately, followed by system, result and time. It still checks navigation and the saved library total.
+
+The local Node 23 upgrade rehearsal lost the export on the old revision before the candidate started. On Node 26.15.0 the rehearsal using the deployed base (3024ce7) passed. A 5,000-game database kept its sign-in, notes, session minutes and totals through interruptions at entries 1, 200, 600, 1,000 and 1,200, retry, restore and restart. The disposable HTTPS, server login bridge and offline cache checks passed too. No production server or tester data was modified.
