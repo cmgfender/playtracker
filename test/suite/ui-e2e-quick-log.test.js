@@ -229,6 +229,14 @@ test('The iPhone sheet cannot save to a replacement game with the same ID', UI, 
   const reply = await run({action:'save',id:original.id,minutes:45,ended:Date.now()-1000,note:'Sunrise only'});
   assert.ok(reply.blocked);
   assert.match(reply.error,/pick it again/i);
+  // Reopen and let a second result arrive after the user taps a row.
+  await open();
+  const row = (await run({action:'games',group:'all'})).games[0];
+  await app.ok('/games/'+row.id,{method:'PATCH',body:{title:'Other title'}});
+  await run({action:'games',group:'all'});
+  const stale = await run({action:'save',id:row.id,minutes:33,ended:Date.now()-1000,note:'Sunset only'});
+  assert.ok(stale.blocked);
+  assert.match(stale.error,/reopen Add play/i);
   assert.equal((await app.ok('/sessions')).total,0);
   assert.equal((await app.ok('/games/'+other.id)).status,'wishlist');
 });

@@ -502,7 +502,15 @@ function quickLog(game, onDone) {
   const usable = () => session() && !state.needLogin && !document.documentElement.classList.contains('read-only');
   const shown = new Map();
   const describe = (g) => {
-    shown.set(g.id, expectedGame(g));
+    // A search may finish after a row is tapped. Swift can drop the
+    // results, so never overwrite the identity behind an existing row.
+    // A reused ID stays invalid until a fresh sheet opens.
+    const previous = shown.get(g.id);
+    const current = expectedGame(g);
+    if (!shown.has(g.id)) shown.set(g.id, current);
+    else if (previous && (previous.title !== current.title || previous.created_at !== current.created_at)) {
+      shown.set(g.id, null);
+    }
     const platforms = (g.platforms || []).filter(p => p !== 'manual' || g.platforms.length === 1);
     return { id: g.id, title: g.title, platform: g.manual_system || platforms.map(p => plat(p).label).join(' · '),
       time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite };
@@ -544,7 +552,7 @@ function quickLog(game, onDone) {
       } catch { return usable() ? { error: 'Couldn’t load games. Try again when your library is available.' } : expired; }
     }
     const { id, minutes, ended, note } = input;
-    if (input.action !== 'save' || !shown.has(id) || (game && id !== game.id)) return expired;
+    if (input.action !== 'save' || !shown.get(id) || (game && id !== game.id)) return expired;
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080 || !Number.isSafeInteger(ended) || ended <= 0 || ended > Date.now() + 60000
         || typeof note !== 'string' || note.length > 2000) return { error: 'Check the duration, end time and note.' };
     // Latch before the first await. Losing the response to a POST does not
