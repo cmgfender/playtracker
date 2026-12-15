@@ -450,3 +450,21 @@ test('TrueAchievements: Xbox time Xbox no longer reports (Witcher 3: 173 h there
     assert.equal(recent, 90);
   } finally { a.close(); }
 });
+
+test('A played TrueAchievements wish leaves the wish list only on confirmation', async () => {
+  const title = 'Winter Orbits';
+  const body = { source:'trueachievements', version:1, games:[{
+    title, platform:'Xbox 360', achievements_won:1, gamerscore_won:10, minutes:48,
+    achievements:[ach('91101', 'First snow', true, '2020-02-01')],
+  }] };
+  const addWish = async title => (await call('/games', { body:{title, status:'wishlist'} })).json.id;
+  const played = await addWish(title), unplayed = await addWish('Summer Orbits');
+  const game = async id => (await call('/games/' + id, { method:'GET' })).json;
+  assert.equal((await call('/import/trueachievements?dry_run=true', {body})).status, 200);
+  assert.equal((await game(played)).status, 'wishlist');
+  assert.equal((await game(played)).minutes, 0);
+  assert.equal((await call('/import/trueachievements', {body})).status, 200);
+  assert.equal((await game(played)).minutes, 48);
+  assert.notEqual((await game(played)).status, 'wishlist');
+  assert.equal((await game(unplayed)).status, 'wishlist');
+});

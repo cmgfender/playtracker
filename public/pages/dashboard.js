@@ -84,6 +84,8 @@ function howItWorks(platNames) {
 /** The steps, each done or not from the data: connect, first import (per account, live), duplicates, history dating, a password. */
 function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { first = false } = {}) {
   const connected = accounts.length > 0;
+  // A person can build a full library by hand or from a file.
+  const manual = hasData && !connected;
   const status = (a) => {
     const s = syncs.find((x) => x.account_id === a.id);
     if (a.syncing || s?.status === 'running') return ['pulse', a.push ? 'Waiting for a report…' : 'Importing your library…'];
@@ -97,22 +99,23 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
   const solid = rows.filter((r) => r.confidence === 'high' || r.confidence === 'medium').reduce((t, r) => t + r.minutes, 0);
   const pctSolid = histMin ? Math.round((solid / histMin) * 100) : 100;
   const steps = [
-    { title: 'Connect an account', done: connected,
+    ...(manual ? [] : [{ title: 'Connect an account', done: connected,
       text: connected ? esc(accounts.map((a) => a.name).join(', ')) : `${esc(platList(platNames) || 'Your game platforms')}. Each takes a minute or two, and Connect shows you how.`,
       act: `<button class="btn sm primary" data-ck="connect">${icon('plus')}Connect an account</button>` },
     { title: 'First import', done: connected && hasData,
-      text: connected ? `<ul class="ck-acc">${accounts.map((a) => { const [cls, t] = status(a); return `<li class="${cls}">${platDot(a.platform)}<b>${esc(a.name)}</b><span>${esc(t)}</span></li>`; }).join('')}</ul>` : 'Your library and lifetime hours arrive with the first sync, dated as history.' },
-    { title: 'Review duplicates', done: hasData && !nd,
-      text: !hasData ? 'Editions and copies on several platforms, looked for after the import.' : nd ? `${plural(nd, 'possible duplicate')} found` : 'Nothing is counted twice',
-      act: hasData && nd ? '<a class="btn sm" href="/librarian/duplicates" data-link>Review</a>' : '' },
-    { title: 'Date old playtime', done: hasData && pctSolid >= 80,
-      text: !hasData ? 'Hours played before tracking are dated from what the platforms report.' : histMin ? `${pctSolid}% of the ${fmtHours(histMin)}h before tracking is dated solidly` : 'No history before tracking to date',
-      act: hasData && pctSolid < 80 ? '<a class="btn sm" href="/librarian/dates" data-link>Date old games</a>' : '' },
+      text: connected ? `<ul class="ck-acc">${accounts.map((a) => { const [cls, t] = status(a); return `<li class="${cls}">${platDot(a.platform)}<b>${esc(a.name)}</b><span>${esc(t)}</span></li>`; }).join('')}</ul>` : 'Your library and lifetime hours arrive with the first sync, dated as history.' }]),
+    { title: 'Review duplicates', done: hasData && !!dupes && !nd,
+      text: !hasData ? 'Editions and copies on several platforms, looked for after the import.' : !dupes ? 'Couldn’t check for duplicates.' : nd ? `${plural(nd, 'possible duplicate')} found` : 'No possible duplicates found',
+      act: hasData && !dupes ? '<a class="btn sm" href="/librarian/duplicates" data-link>Check duplicates</a>' : hasData && nd ? '<a class="btn sm" href="/librarian/duplicates" data-link>Review</a>' : '' },
+    { title: 'Date old playtime', done: hasData && !!hist && pctSolid >= 80,
+      text: !hasData ? 'Hours played before tracking are dated from what the platforms report.' : !hist ? 'Couldn’t check play dates.' : histMin ? `${pctSolid}% of the ${fmtHours(histMin)}h before tracking is dated solidly` : 'No history before tracking to date',
+      act: hasData && !hist ? '<a class="btn sm" href="/librarian/dates" data-link>Check dates</a>' : hasData && pctSolid < 80 ? '<a class="btn sm" href="/librarian/dates" data-link>Date old games</a>' : '' },
     ...(state.authEnabled || state.runtime === 'ios' ? [] : [{ title: 'Protect with a password', done: false, text: 'Until you set one, anyone who can reach this server can see and change your data.', act: `<a class="btn sm" href="/settings#security" data-link>${icon('key')}Set a password</a>` }]),
   ];
   const active = steps.findIndex((s) => !s.done);
+  if (manual && active < 0) return '';
   const done = steps.filter((s) => s.done).length;
-  return `<div class="ck-h"><h2 id="ck-title">${first ? 'Getting started' : 'Finish setting up'}</h2><span class="small muted">${done} of ${steps.length} done</span>${first ? '' : '<button class="btn ghost sm" data-ck="dismiss">Dismiss</button>'}</div>
+  return `<div class="ck-h"><h2 id="ck-title">${first ? 'Getting started' : manual ? 'Library checks' : 'Finish setting up'}</h2><span class="small muted">${done} of ${steps.length} done</span>${first ? '' : '<button class="btn ghost sm" data-ck="dismiss">Dismiss</button>'}</div>
     <ol class="checklist" aria-labelledby="ck-title">${steps.map((s, i) => `<li class="ck${s.done ? ' done' : ''}${i === active ? ' active' : ''}"${i === active ? ' aria-current="step"' : ''}><span class="ck-n" aria-hidden="true">${s.done ? icon('check') : i + 1}</span><div class="grow"><b>${s.title}</b><span class="vh">${s.done ? ', done' : i === active ? ', next' : ''}</span><div class="small muted">${s.text}</div></div>${s.act && !s.done ? s.act : ''}</li>`).join('')}</ol>`;
 }
 
@@ -201,13 +204,14 @@ export async function dashboard(view, stale) {
     view.innerHTML = `<div class="page-h"><div><h1>${greeting}</h1><p>Let’s get your play history in.</p></div></div>
       <div class="card onboard fade-in">
         <div class="onboard-head"><div class="brand brand-stack"><span class="brand-mark">${MARK}</span><h2 class="brand-word">Welcome to Vestigo</h2></div>${tagline()}</div>
-        ${howItWorks(platNames)}
-        <div id="checklist">${checklist(ck, { first: true })}</div>
-        <p class="small muted" style="margin:18px 0 0;text-align:center">Played somewhere Vestigo can’t read, like Epic, GOG or an emulator? Bring it in from a file, or log it yourself.</p>
-        <div class="row wrap" style="margin-top:10px;justify-content:center">
+        <div class="first-actions">
+          <button class="btn primary" id="dash-log">${icon('plus')}Add play</button>
+          <a class="btn first-memories" href="/librarian/remember" data-link>${icon('book')}Remember old games</a>
           <a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>
-          <button class="btn" id="dash-log">${icon('plus')}Add play</button>
         </div>
+        <p class="small muted first-note">Start with one game, import a file or connect an account below.</p>
+        <div id="checklist">${checklist(ck, { first: true })}</div>
+        ${howItWorks(platNames)}
       </div>`;
     $('#dash-log').addEventListener('click', () => addPlaySheet());
     bindChecklist(view, false, syncing);
@@ -225,7 +229,7 @@ export async function dashboard(view, stale) {
   const pending = Object.entries(asked.slow).filter(([, p]) => p).map(([k, p]) => p.then((v) => { ready[k] = { v }; }));
   await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, 150))]);
   // the first-run checklist stays on Home (on the device that saw it) until it is dismissed
-  const ck = lsGet(FIRSTRUN) === '1' ? await checklistData(d.accounts, true, { dupes, hist }) : null;
+  const ck = lsGet(FIRSTRUN) === '1' ? checklist(await checklistData(d.accounts, true, { dupes, hist })) : '';
   if (stale()) return;
   const health = trackingHealth(d.accounts);
   const sample = window.vestigoApp?.demo === true;
@@ -309,7 +313,7 @@ export async function dashboard(view, stale) {
       <div class="row wrap dash-act">${health?.level === 'good' ? `<a class="health h-${health.level}" href="/accounts" data-link><span class="hdot" aria-hidden="true"></span><span>${esc(health.text)}${health.action ? ` · <u>${health.action}</u>` : ''}</span></a>` : ''}
         <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Add play</button></div></div>
     <div class="dash">
-    ${ck ? `<div class="card checklist-card" id="checklist">${checklist(ck)}</div>` : ''}
+    ${ck ? `<div class="card checklist-card" id="checklist">${ck}</div>` : ''}
     ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary>${sample ? '' : '<span class="fx-dot" aria-hidden="true"></span>'}<b>${sample ? 'Try these features' : attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow fx-sub">${sample || attention.length === 1 ? '' : `${attention[0][2].replace(/<[^>]*>/g, '')}, and ${attention.length - 1} more`}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
       <div class="attn" role="group" aria-label="${sample ? 'Try these features' : 'Quick fixes'}">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
         ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`

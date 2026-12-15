@@ -17,7 +17,7 @@ import { weeklySummary, summaryText } from '../../services/digest.js';
 import { sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, toInt, fmtMinutes as fmtMins } from '../../util.js';
-import { STATUSES, timeField, tooLong } from './common.js';
+import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -155,6 +155,7 @@ export function register(r, app, ctx) {
     { summary: 'The platforms a playthrough can name (any other name is kept as you write it), with the other names each is known by', returns: '{ items: [{ platform, label, aliases: [normalised names: "n64", "nintendo64"] }] }' });
   r.post('/api/v1/games/:id/playthroughs', (c) => {
     const gid = toInt(c.params.id);
+    checkSelectedGame(db, gid, c.body?.expected_game);
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
     const now = Date.now();
     const b = c.body || {};
@@ -201,7 +202,9 @@ export function register(r, app, ctx) {
       tooLong(title);
       try { return { title, p: readPlaythrough(db, null, { ...row, at_release: false }, { now }) }; } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
     });
-    const label = read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
+    // Remember old games adds games, not "playthroughs": say it the way the shelf does.
+    const label = c.body?.remember === true ? (read.length === 1 ? `Remembered ${cleanTitle(read[0].title)}` : `Remembered ${read.length} old games`)
+      : read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
     return fix(c, { kind: 'playthroughs', label, scope: {}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
       const out = [];
@@ -273,6 +276,15 @@ export function register(r, app, ctx) {
     }
     if (!e.baseline_min && !(minutes > 0)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
+    const saveHistory = () => {
+      // Only a typed playthrough takes its dates from this window. A
+      // platform's own first and last played timestamps must stay intact.
+      if (isPlaythrough(e) && h.manual !== undefined) {
+        const start = h.manual?.start ?? null;
+        db.prepare('UPDATE entries SET hist = ?, first_played_at = ?, last_played_at = ? WHERE id = ?')
+          .run(JSON.stringify(h), start, h.manual?.end ?? start, id);
+      } else db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+    };
     if ('mode' in b) { if (!['auto', 'undated'].includes(b.mode)) throw new HttpError(400, 'mode must be auto or undated'); h.mode = b.mode; }
     if ('first_played_at' in b || 'last_played_at' in b) {
       // empty / null clears the window; text that is not a date is refused (and changes nothing)
@@ -314,7 +326,7 @@ export function register(r, app, ctx) {
       // "keep my dates": the evidence that disagrees with them is no longer pointed out
       if (!h.manual) throw new HttpError(400, 'There are no dates of yours to keep');
       h.manual.ack = true;
-      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+      saveHistory();
       return getGame(e.game_id);
     }
     // history ends where tracking of the game began: when it was added
@@ -328,7 +340,7 @@ export function register(r, app, ctx) {
       h.mode = 'auto';
       h.inference = { ...h.inference, confidence: 'high', reasons: ['You confirmed this estimate', ...(h.inference.reasons || []).filter((r) => r !== 'You confirmed this estimate')] };
       tx(db, () => {
-        db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+        saveHistory();
         db.prepare("UPDATE sessions SET confidence = 'high', basis = CASE WHEN basis = 'assumed' THEN 'assumed' ELSE 'confirmed' END WHERE entry_id = ? AND source = 'inferred' AND kind = 'estimate'").run(id);
         db.prepare("INSERT OR IGNORE INTO rollup_queue(session_id) SELECT id FROM sessions WHERE entry_id = ? AND source = 'inferred' AND kind = 'estimate'").run(id);
         flushRollups(db);
@@ -336,7 +348,7 @@ export function register(r, app, ctx) {
       return getGame(e.game_id);
     }
     tx(db, () => {
-      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+      saveHistory();
       if (minutes != null) db.prepare('UPDATE entries SET baseline_min = ?, playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(minutes, minutes - e.baseline_min, id);
       flushRollups(db);
       reinferMany(db, [id], { settings: settings.all() });

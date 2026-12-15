@@ -11,8 +11,9 @@ import { whichDays } from '../services/gaps.js';
 import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/playthroughs.js';
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
+import { GAME_PLAYED } from '../services/stats.js';
 import { signInStore, gameRow, recentFromDay } from './routes/common.js';
-import { register as librarianRoutes } from './routes/librarian.js';
+import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
 import { register as sessionsRoutes } from './routes/sessions.js';
@@ -23,6 +24,7 @@ import { register as settingsRoutes } from './routes/settings.js';
 import { register as transferRoutes } from './routes/transfer.js';
 import { register as historyRoutes } from './routes/history.js';
 import { register as systemRoutes } from './routes/system.js';
+import { register as librarianRoutes } from './routes/librarian.js';
 
 export { signInStore };
 
@@ -39,7 +41,13 @@ function context(app) {
   // nothing is imported (a full disk is better found now than after the import).
   const copyBeforeImport = async (c) => {
     if (c.query.dry_run === 'true' || c.query.dry_run === '1' || !app.backups) return null;
-    try { return await app.backups.beforeImport(); } catch (err) { throw new HttpError(409, `Could not save a copy of your library first, so nothing was imported: ${err.message}`); }
+    try {
+      return await app.backups.beforeImport();
+    } catch {
+      const next = app.backups.running ? 'Wait for the current backup to finish and try again.' :
+        'Check free space and write access in the backup folder, then try again.';
+      throw new HttpError(409, 'Could not save a safety copy. Your library is unchanged. ' + next);
+    }
   };
   const arr = (v, name) => {
     if (v == null) return [];
@@ -68,9 +76,9 @@ function context(app) {
   const FIX_Q = { dry_run: 'true = change nothing: answer what it would do ({ dry_run, kind, label, effect })' };
   const FIX_RET = ` The answer carries change: ${CHANGE_DOC} (POST /changes/{id}/undo takes it back).`;
   function getGame(id) {
-    const base = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
-    const ea = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, COUNT(*) entry_count,
-      MAX(COALESCE(last_played_at, 0)) last_played_entry, MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session FROM entries WHERE game_id = ?`).get(id);
+    const base = db.prepare(`SELECT g.*, ${GAME_PLAYED} AS is_played FROM games g WHERE g.id = ?`).get(id);
+    const ea = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system, COUNT(*) entry_count,
+      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry, MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session FROM entries WHERE game_id = ?`).get(id);
     const rec = db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM play_days WHERE game_id = ? AND excluded = 0 AND day >= ?').get(id, recentFromDay()).m;
     const g = base && ea.entry_count ? { ...base, ...ea, recent_minutes: rec } : null;
     if (!g) {
@@ -157,7 +165,7 @@ function context(app) {
 
 export function registerRoutes(r, app) {
   const ctx = context(app);
-  librarianRoutes(r, app, ctx);
+  checkupRoutes(r, app, ctx);
   metaRoutes(r, app, ctx);
   gamesRoutes(r, app, ctx);
   sessionsRoutes(r, app, ctx);
@@ -167,5 +175,6 @@ export function registerRoutes(r, app) {
   settingsRoutes(r, app, ctx);
   transferRoutes(r, app, ctx);
   historyRoutes(r, app, ctx);
+  librarianRoutes(r, app, ctx);
   systemRoutes(r, app, ctx);
 }

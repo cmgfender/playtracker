@@ -1,3 +1,5 @@
+import './offline-edits.js';
+import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
@@ -96,6 +98,7 @@ export function plat(p) {
   return { label, color: `hsl(${h} 70% 60%)`, short: String(p)[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
+export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
 export const platTag = (p) => `<span class="plat">${platDot(p)}${esc(plat(p).label)}</span>`;
 /** Account chip: the platform's letter on a tint of its colour, never white text on a solid fill. */
 export const platIcon = (p, size = 34) => `<span class="plat-ic" style="--pc:${plat(p).color};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px" title="${esc(plat(p).label)}" aria-hidden="true">${esc(plat(p).short)}</span>`;
@@ -185,7 +188,11 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-reload],[data-back]');
   if (!el) return;
   if ('reload' in el.dataset) { location.reload(); return; }
-  if (history.length > 1) { e.preventDefault(); e.stopPropagation(); history.back(); }
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+  // A deep link can have history on a completely different site.
+  e.preventDefault(); e.stopPropagation();
+  if (history.state?.n > 0) history.back();
+  else navigate(el.getAttribute('href') || '/library', { replace: true });
 }, true);
 
 /** Cover art, or a tinted placeholder (colours from app.css, per theme) with the title and a monogram. */
@@ -318,9 +325,20 @@ export function setTitle(page = '') {
 }
 
 // ---------- API client ----------
-export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
+// A connected device can still be talking to an older server.
+export const hasPlayed = (g) => g.is_played ?? g.played ?? !!(g.minutes || g.last_played_at || ['playing', 'beaten', 'completed', 'dropped'].includes(g.status));
+
+// Long-lived native sheets must not carry an old game ID across sign-out.
+export function sessionGuard() {
   const generation = sessionGeneration;
+  return () => generation === sessionGeneration;
+}
+
+export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
+  let generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  const view = loadingView;
+  const game = OFFLINE_COPIES && gameRequest(path);
   const statusCheck = path === '/auth/status' && method === 'GET';
   if (statusCheck) opts.cache = 'no-store';
   // A stalled request must not leave the login form or the first screen
@@ -333,18 +351,34 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
   const keep = method === 'GET' && !raw && OFFLINE_COPIES;
+  const restore = method === 'POST' && /^\/backups\/[^/?]+\/restore(?:\?|$)/.test(path)
+    && !/[?&]dry_run=(?:1|true)(?:&|$)/.test(path);
+  const finishRestore = restore && prepareOfflineRestore();
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
   } catch (err) {
+    if (restore) throw new Error('Couldn’t confirm the restore. Check your library and recovery copies before trying again.');
     // the server is out of reach (away from home): the last answer this page had, with the offline bar
     const copy = keep && !live && await offlineCopy(path);
     if (generation !== sessionGeneration) throw new Error('Session changed');
     // no copy: a plain "can't reach" (never the browser's "Failed to fetch" / "Load failed"); the
     // on-device library has no network between the page and its engine, so its errors stay as they are
     if (!copy) throw window.vestigoApp?.mode === 'device' ? err : Object.assign(new Error(window.vestigoApp ? 'Can’t reach your server' : 'Can’t reach the server'), { offline: true, cause: err });
+    if (view) view.saved = true;
     setOffline(copy.at);
     return copy.data;
+  } finally {
+    if (restore) {
+      const refused = res?.status >= 400 && res.status < 500;
+      if (finishRestore) finishRestore(refused);
+      // Even a lost receipt can follow a commit. Reject earlier reads on
+      // both success and uncertainty, without reviving a signed-out session.
+      if (!refused && generation === sessionGeneration) {
+        generation = ++sessionGeneration;
+        clearTabTrail();
+      }
+    }
   }
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
@@ -353,12 +387,29 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
-  if (cached) setOffline(Number(cached) || Date.now());
-  else if (state.offline && res.status !== 503) setOffline(null);
+  if (cached && live) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
+  if (cached) {
+    if (view) view.saved = true;
+    setOffline(Number(cached) || Date.now());
+  }
   if (raw) return res;
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => {
+    if (res.ok && method === 'GET') throw new Error('The server sent an unreadable response. Try again.');
+    return {};
+  });
+  if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (game && (method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
+    const edit = game.confirm(method, res.status, data);
+    if (edit) await reviseSavedGames(edit);
+  }
   if (!res.ok) throw Object.assign(new Error(data.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data.error || `HTTP ${res.status}`), { status: res.status, data, offline: data.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (restore) {
+    if (data?.ok !== true || typeof data.safety !== 'string' || !data.safety.trim()) {
+      throw new Error('Couldn’t confirm the restore. Check your library and recovery copies before trying again.');
+    }
+  }
+  if (view && !cached && method === 'GET') view.live = true;
   if (path === '/auth/logout' && method === 'POST') {
     if (data?.ok !== true) throw new Error('Could not confirm logout');
     showSignIn();
@@ -369,7 +420,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   }
   // A proxy can return a successful response without a usable status.
   // Do not replace a valid offline answer or create access from such a reply.
-  if (keep && !cached && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
+  if (keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
   return data;
 }
 
@@ -377,15 +428,104 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
 // each answer (IndexedDB), for when the server is out of reach. The library on the iPhone needs none.
 const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
 let offlineDb = null;
+const gameRequest = globalThis.vestigoGameRequests();
+
+// Read only matching lists and detail variants, in a single transaction.
+// Failure to update a local copy must not turn a committed edit into an error.
+async function reviseSavedGames(edit) {
+  const library = offlineLabel('/games');
+  if (!library) return;
+  let timer;
+  try {
+    await Promise.race([new Promise(resolve => { timer = setTimeout(resolve, 2000); }), (async () => {
+      const db = await openOffline();
+      if (!db || offlineLabel('/games') !== library) return;
+      await new Promise(resolve => {
+        const tx = db.transaction('answers', 'readwrite');
+        tx.oncomplete = tx.onabort = resolve;
+        const store = tx.objectStore('answers');
+        // IndexedDB processes these requests in order in one transaction.
+        const prior = store.get(edit.route);
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          const detail = prior.result?.library === library ? prior.result.data : null;
+          for (const key of keys.result) {
+            if (!edit.matches(key)) continue;
+            const read = store.get(key);
+            read.onsuccess = () => {
+              const record = read.result;
+              if (record?.library !== library) return;
+              const data = edit.update(key, record.data, detail);
+              if (!data) store.delete(key);
+              else if (data !== record.data) store.put({...record,data}, key);
+            };
+          }
+        };
+      });
+    })()]);
+  } catch { /* no available storage */ }
+  finally { clearTimeout(timer); }
+}
+
+// A background badge or sync poll says nothing about the page still on screen.
+let loadingView = null;
 let sessionGeneration = 0;
+let tabStacks = {};
+try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
+function clearTabTrail(resumeSettings = false) {
+  delete state.memoryDraft;
+  if (!window.vestigoApp) return;
+  tabStacks = {};
+  try { sessionStorage.removeItem('vestigo-tabs'); } catch { /* private mode */ }
+  if (window.history?.state?.tab) {
+    // After reauthentication return to the settings section, never a
+    // previous preview, search, game ID or pending write.
+    const section = resumeSettings && current() === '/settings' && /^#[a-z-]+$/.test(location.hash);
+    window.history.replaceState({ n:0 }, '', section ? '/settings' + location.hash : '/');
+  }
+}
 // A local cache label, never an authentication credential. Only a live,
 // successful status response can open a new offline library.
 const offlineKey = 'vestigo-offline-library';
-function storedLibrary() {
+const revisionKey = 'vestigo-offline-revision';
+function storedLibrary(key = offlineKey) {
   if (!OFFLINE_COPIES) return null;
-  try { return localStorage.getItem(offlineKey); } catch { return null; }
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 let offlineLibrary = storedLibrary();
+let offlineRevision = storedLibrary(revisionKey);
+
+// Persist the new revision before dispatch. If the app quits after the
+// server commits, the next launch cannot read games under their old IDs.
+// Keep the previous label in memory only, for an explicit refusal.
+function prepareOfflineRestore() {
+  if (!OFFLINE_COPIES || !offlineLibrary || offlineLibrary !== storedLibrary()) return null;
+  const session = offlineLibrary;
+  const previous = storedLibrary(revisionKey);
+  const next = Date.now() + '-' + Math.random();
+  try { localStorage.setItem(revisionKey, next); }
+  catch {
+    throw new Error('Couldn’t update the offline library. Check free space before restoring.');
+  }
+  return refused => {
+    if (session !== storedLibrary() || storedLibrary(revisionKey) !== next) return;
+    if (refused) {
+      try {
+        if (previous) localStorage.setItem(revisionKey, previous);
+        else localStorage.removeItem(revisionKey);
+      } catch { return; }
+    }
+    offlineRevision = refused ? previous : next;
+  };
+}
+
+function offlineLabel(path) {
+  if (!offlineLibrary || offlineLibrary !== storedLibrary()) return null;
+  if (path === '/auth/status' || path === '/settings') return offlineLibrary;
+  if (offlineRevision !== storedLibrary(revisionKey)) return null;
+  return offlineRevision ? offlineLibrary + '/' + offlineRevision : offlineLibrary;
+}
+
 function beginOfflineSession() {
   if (!OFFLINE_COPIES || offlineLibrary) return;
   const label = Date.now() + '-' + Math.random();
@@ -394,13 +534,15 @@ function beginOfflineSession() {
 // A status denial can arrive before the other requests for Settings.
 // Hide the library immediately, even if those responses are still pending.
 function showSignIn(sessionEnded = false) {
-  endSession();
+  endSession(sessionEnded);
+  setOffline(null);
   state.sessionEnded = sessionEnded;
   state.needLogin = true;
   render();
 }
-function endSession() {
+function endSession(sessionEnded) {
   sessionGeneration++;
+  clearTabTrail(sessionEnded);
   if (!OFFLINE_COPIES) return;
   offlineLibrary = null;
   try { localStorage.removeItem(offlineKey); } catch { /* private storage */ }
@@ -422,16 +564,16 @@ function openOffline() {
   return offlineDb;
 }
 async function keepOffline(path, data) {
-  const library = offlineLibrary;
+  const library = offlineLabel(path);
   if (!library) return;
   try {
     const db = await openOffline();
-    if (library !== offlineLibrary || library !== storedLibrary()) return;
+    if (library !== offlineLabel(path)) return;
     db?.transaction('answers', 'readwrite').objectStore('answers').put({ at: Date.now(), data, library }, path);
   } catch { /* a full or private store: no copy, nothing else changes */ }
 }
 async function offlineCopy(path) {
-  const library = offlineLibrary;
+  const library = offlineLabel(path);
   if (!library) return null;
   // A network timeout cannot interrupt a stalled IndexedDB open or read.
   // Let the user retry even if WebKit never completes the storage request.
@@ -449,7 +591,7 @@ async function readOfflineCopy(path, library) {
     if (!db) return null;
     return await new Promise((resolve) => {
       const r = db.transaction('answers').objectStore('answers').get(path);
-      r.onsuccess = () => resolve(library === storedLibrary() && library === r.result?.library ? r.result : null);
+      r.onsuccess = () => resolve(library === offlineLabel(path) && library === r.result?.library ? r.result : null);
       r.onerror = () => resolve(null);
     });
   } catch { return null; }
@@ -780,18 +922,25 @@ function tabOf(path) {
   if (p === '/more') return '/more';
   return NAV.find((n) => n.tab && (n.match ? n.match.test(p) : n.path === p))?.path || '/more';
 }
-let tabStacks = {};
-try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 /** Note this page, and how far down it is, as the current tab's page at its depth. */
-function keepPlace() {
+export function keepPlace() {
   if (!window.vestigoApp) return;
   const y = Math.round(window.scrollY);
-  history.replaceState({ ...history.state, y }, '');
+  // Returning to a long list needs the same number of rows before WebKit
+  // can restore the old scroll offset. Save a count, never game data.
+  const rows = current() === '/library' ? $('#lib-items')?.firstElementChild?.childElementCount : undefined;
+  history.replaceState({ ...history.state, y, rows }, '');
   const tab = history.state?.tab || tabOf(current());
   const n = history.state?.n || 0;
   const stack = (tabStacks[tab] ||= []);
   stack.length = Math.min(stack.length, n + 1);
-  stack[n] = { p: location.pathname + location.search, y, t: barTitle() };
+  // Only persist Settings anchors and the two navigation hints used by
+  // Back. Arbitrary URL fragments and transient page state can be private.
+  const hash = current() === '/settings' && /^#[a-z][a-z0-9-]*$/.test(location.hash) ? location.hash : '';
+  const entry = { p: location.pathname + location.search + hash, y, rows, t: barTitle() };
+  if (hash && history.state?.set === hash.slice(1)) entry.set = history.state.set;
+  if (current().startsWith('/librarian/') && history.state?.lrHome) entry.lrHome = true;
+  stack[n] = entry;
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
 }
 /**
@@ -808,10 +957,24 @@ async function switchTab(href) {
   keepPlace();
   const stack = (tabStacks[href] || []).filter(Boolean);
   if (!stack.length) { navigate(href, { root: true }); return; }
-  history.replaceState({ n: 0, tab: href, y: stack[0].y }, '', stack[0].p);
-  for (let i = 1; i < stack.length; i++) history.pushState({ n: i, tab: href, y: stack[i].y }, '', stack[i].p);
-  await route({ focus: true });
-  window.scrollTo({ top: stack[stack.length - 1].y });
+  stack.forEach(({ p, y, rows, set, lrHome }, n) => {
+    const page = { n, tab: href, y, rows };
+    if (set) page.set = set;
+    if (lrHome) page.lrHome = true;
+    if (n === 0) history.replaceState(page, '', p);
+    else history.pushState(page, '', p);
+  });
+  await returnToPage(stack[stack.length - 1].y);
+}
+
+async function returnToPage(y) {
+  const pending = route({ focus:true });
+  const revision = renderSeq;
+  await pending;
+  if (revision === renderSeq && window.vestigoApp && !state.needLogin && y != null) {
+    window.scrollTo({ top:y });
+    keepPlace();
+  }
 }
 
 function current() {
@@ -860,7 +1023,7 @@ function shell() {
     const on = navActive(p, n.path);
     return `<a class="${cls}${on ? ' active' : ''}" href="${n.href}" data-link data-nav="${n.path}"${on ? ' aria-current="page"' : ''}>${inner}</a>`;
   };
-  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : 'accent'} hide" id="${n.badge === 'errors' ? 'err-badge' : 'dupe-badge'}"></span>` : '');
+  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : n.badge === 'tidy' ? 'warn' : 'accent'} hide" id="${{ errors: 'err-badge', tidy: 'tidy-badge' }[n.badge] || 'dupe-badge'}"></span>` : '');
   // the skip link comes first, so the first Tab offers it; #view takes focus from script (tabindex -1)
   return `<div class="shell">
     <a class="skip" href="#view">Skip to content</a>
@@ -906,6 +1069,7 @@ function syncShell() {
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
   dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Library review', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  tidy: 'Checkup', tidycheck: 'Checkup', tidygame: 'Game checkup',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -934,6 +1098,9 @@ const ROUTES = [
   [/^\/system$/, 'system'],
   [/^\/librarian\/dates$/, 'history'],
   [/^\/librarian\/fixes$/, 'fixes'],
+  [/^\/librarian\/checkup$/, 'tidy'],
+  [/^\/librarian\/checkup\/check\/([a-z-]+)$/, 'tidycheck'],
+  [/^\/librarian\/checkup\/game\/(\d+)$/, 'tidygame'],
   [/^\/more$/, 'more'],
   [/^\/you$/, 'you'],
 ];
@@ -1021,9 +1188,11 @@ function waitForServer() {
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
+const PARENT = { tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
+  const section = current() === '/settings' && $('#set-h1')?.textContent;
+  if (section) return section;
   const t = document.title.replace(new RegExp(`( · )?${APP}$`), '');
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
@@ -1045,11 +1214,6 @@ function appChrome(name) {
   const back = bar.querySelector('.top-back');
   const title = bar.querySelector('.top-title');
   back.hidden = !pushed;
-  if (pushed) {
-    const label = backLabel();
-    back.querySelector('.bl').textContent = label;
-    back.setAttribute('aria-label', label === 'Back' ? 'Back' : `Back to ${label}`);
-  }
   // as an iOS navigation bar: no logo, the page's name once its large heading has scrolled away
   title.hidden = false;
   bar.querySelector('.brand').hidden = true;
@@ -1063,6 +1227,13 @@ function appChrome(name) {
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
 export function appCanGoBack() {
+  // A Settings pane pushes a step without rerendering the whole page.
+  const back = window.vestigoApp && $('#app .top-back');
+  if (back && !back.hidden) {
+    const label = backLabel();
+    back.querySelector('.bl').textContent = label;
+    back.setAttribute('aria-label', label === 'Back' ? 'Back' : `Back to ${label}`);
+  }
   // hasBack: the bar shows Back with nothing behind it in history (a page opened from elsewhere); the app's edge swipe then taps it
   try { window.vestigoApp?.nav?.({ canGoBack: (history.state?.n || 0) > 0, hasBack: !!document.querySelector('#app .top-back:not([hidden])') }); } catch { /* an older app */ }
 }
@@ -1096,6 +1267,10 @@ export async function route({ focus = false } = {}) {
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
   // Old bookmarks, transfer reviews and direct game corrections stay reachable.
+  // Keep bookmarks to the original Checkup pages inside Librarian.
+  if (/^\/tidy(?:\/|$)/.test(current())) {
+    history.replaceState({ ...history.state, tab:'/librarian' }, '', current().replace(/^\/tidy/, '/librarian/checkup') + location.search + location.hash);
+  }
   const oldSection = { '/duplicates':'duplicates', '/history':'dates', '/fixes':'fixes' }[current()]
     || (current() === '/librarian' && new URLSearchParams(location.search).has('game') ? 'review' : null);
   if (oldSection) {
@@ -1128,9 +1303,11 @@ export async function route({ focus = false } = {}) {
       if (!view.firstElementChild) view.innerHTML = skeleton(name);
       showView(view);
     }, 150);
+    const load = loadingView = { live: false, saved: false };
     try {
       await pages[name](view, ...m.slice(1), stale);
-      if (!stale() && p.startsWith('/librarian/')) sectionNav(view, p.slice('/librarian/'.length));
+      if (!stale() && load.live && !load.saved) setOffline(null);
+      if (!stale() && p.startsWith('/librarian/')) sectionNav(view, p.slice('/librarian/'.length).split('/')[0]);
       if (!stale() && !isPushed(name)) {
         const bar = sectionBar(p);
         // in the iOS app it's a segmented control under the page's large title, not tabs above it
@@ -1141,6 +1318,8 @@ export async function route({ focus = false } = {}) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
       view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
         : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
+    } finally {
+      if (loadingView === load) loadingView = null;
     }
     clearTimeout(timer);
     if (stale()) return;
@@ -1445,7 +1624,7 @@ async function syncAll() {
 export function applyBadges() {
   const b = state.badges || {};
   const show = (n) => (n > 999 ? '999+' : String(n || 0));
-  for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors]]) {
+  for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['#tidy-badge', b.tidy], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors], ['[data-count="tidy"]', b.tidy]]) {
     for (const el of $$(sel)) { el.textContent = show(n); el.classList.toggle('hide', !n); }
   }
   for (const a of $$('[data-nav="/librarian"]')) {
@@ -1526,9 +1705,7 @@ document.addEventListener('click', (e) => {
 // A page that moves within itself (Settings opening a section) answers Back on its own: state.onPop returns true.
 window.addEventListener('popstate', async () => {
   if (state.onPop?.()) return;
-  const y = history.state?.y;
-  await route({ focus: true });
-  if (window.vestigoApp && y != null) window.scrollTo({ top: y });
+  await returnToPage(history.state?.y);
 });
 if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
 // Pull to refresh in the iOS app: pull a tab's page down past its top (the web view's bounce) and let go to sync every account
@@ -1614,11 +1791,14 @@ if (window.vestigoApp) {
 
 // ---------- command palette and keyboard shortcuts ----------
 /** Settings sections with the words their own search knows ("dark", "csv"): the palette finds them by those too. */
-const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => id !== 'ios-app' || window.vestigoApp);
+const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => {
+  if (id === 'ios-app') return !!window.vestigoApp;
+  return state.runtime !== 'ios' || !['security','tokens'].includes(id);
+});
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -1638,13 +1818,13 @@ function download(href) {
   document.body.append(a); a.click(); a.remove();
 }
 const ACTIONS = () => [
-  { label: 'Add play', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
-  { label: 'Add a game', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
-  { label: 'What should I play?', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
+  { label: 'Add play', kw: 'log a session record time minutes hours played yesterday manually', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
+  { label: 'Add a game', kw: 'new game manually by hand without play', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
+  { label: 'What should I play?', kw: 'recommend a game next suggestion pick', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
   { label: 'Sync all', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
-  { label: 'Connect an account', icon: 'plus', run: () => navigate('/accounts?add=1') },
+  { label: 'Connect an account', kw: 'link account sign in', icon: 'plus', run: () => navigate('/accounts?add=1') },
   { label: 'Toggle theme', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
@@ -1654,16 +1834,13 @@ const PAGES = () => [
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
   // the pages inside Activity and You
-  ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
+  ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
     ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
   // a status word opens the library on those games ("backlog", "wishlist", "finished")
   ...Object.entries(STATUSES).filter(([k]) => k !== 'unset').map(([k, v]) => ({ label: `Library: ${v.label}`, icon: 'library', href: `/library?status=${k}`, sub: 'Games with this status', kw: STATUS_WORDS[k] || '' })),
   ...SETTINGS_SECTIONS().map(([id, label, , , kw]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup', kw })),
 ];
 const STATUS_WORDS = { wishlist: 'want to play wish', backlog: 'to play pile shame', beaten: 'finished done', completed: 'finished 100% platinum done', playing: 'now current', dropped: 'abandoned gave up quit', paused: 'on hold' };
-/** Does every word of the query start a word of `text` (or appear in it)? */
-const matches = (text, q) => { const t = text.toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
-
 let paletteOpen = null;
 /** The open palette, not one still sliding away. */
 const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
@@ -1706,25 +1883,28 @@ export function palette() {
       const search = () => {
         const q = input.value.trim();
         const my = ++seq;
-        // a page's name first, then pages found only by their words
-        const named = (p) => matches(`${p.label} ${p.sub}`, q);
-        const pagesHit = (q ? [...PAGES().filter(named), ...PAGES().filter((p) => !named(p) && p.kw && matches(p.kw, q))] : navItems().slice(0, 6).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group }))).slice(0, 6);
-        const actionsHit = q ? ACTIONS().filter((a) => matches(a.label, q)) : ACTIONS().slice(0, 4);
-        const gameItem = (g) => ({ game: g, label: g.title, sub: `${g.platforms.map(platDot).join('')}${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : 'Unplayed'}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
+        const {pagesHit,actionsHit} = q ? searchDestinations(q,PAGES(),ACTIONS()) : {
+          pagesHit: navItems().slice(0,6).map(n => ({ label:n.label, icon:n.icon, href:n.href, sub:n.group === 'Track' ? '' : n.group })),
+          actionsHit: ACTIONS().slice(0,4),
+        };
+        const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
+        if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
+          sub:'Passwords and TV pairing are managed on your Vestigo server. Open Help.'});
+        const gameItem = (g) => ({ game: g, label: g.title, sub: `${esc(platformNames(g))} · ${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q } : {}), limit: '6', hidden: 'all', sort: 'recent' })}`), series]).then(([r, fr]) => {
+        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all' } : { played: 'true' }), limit: '6', sort: 'recent' })}`), series]).then(([r, fr]) => {
           if (my !== seq || !el.isConnected) return;
           // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
           const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
           const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Not in your library: add it, played or not', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
-          draw([{ id: 'games', title: q ? 'Games' : 'Recently played', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
+          draw([{ id: 'games', title: q ? 'Games' : 'Played games', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
         }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
         return pending;
       };
       const run = async (o, shift = false) => {
-        if (!o) return;
+        if (!o || !el.isConnected || el.closest('.overlay.closing')) return;
         close();
         if (o.game) {
           if (shift) addPlaySheet(await api(`/games/${o.game.id}`).catch(() => o.game));
@@ -1732,7 +1912,17 @@ export function palette() {
         } else if (o.href) navigate(o.href);
         else o.run();
       };
-      input.addEventListener('input', () => { clearTimeout(timer); const t = new Promise((r) => { timer = setTimeout(() => r(search()), 120); }); pending = t; });
+      input.addEventListener('input', () => {
+        // Retire the old query immediately. Its response and tap targets
+        // must not survive while the next search is waiting to start.
+        ++seq;
+        clearTimeout(timer);
+        opts = [];
+        list.replaceChildren();
+        input.removeAttribute('aria-activedescendant');
+        el.querySelector('#pal-live').textContent = 'Searching…';
+        pending = new Promise(resolve => { timer = setTimeout(() => resolve(search()), 120); });
+      });
       input.addEventListener('keydown', async (e) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive(active + (e.key === 'ArrowDown' ? 1 : -1)); } else if (e.key === 'Enter') {
           e.preventDefault();
@@ -1900,12 +2090,10 @@ async function boot({ focus = false, afterLogin = false } = {}) {
     st = await api('/auth/status', { live: afterLogin });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
-    // The standalone browser's service worker keeps pages, not auth/status.
-    // In the native server view an offline launch needs a matching saved status.
+    // Both the worker and iPhone now supply a saved status only for a
+    // confirmed offline session. The page shell alone grants no access.
     if (error.status === 401) {
       st = { auth_enabled: true, authenticated: false };
-    } else if (!window.vestigoApp && error.offline && navigator.serviceWorker?.controller) {
-      st = { auth_enabled: false, authenticated: true };
     } else {
       setTitle('Check connection');
       $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';

@@ -3,7 +3,7 @@
 // is the game unless a test says otherwise.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readPlayText, playBody, playWords, findGame } from '../public/playtext.js';
+import { exactPlaytime, readPlayText, playBody, playWords, findGame } from '../public/playtext.js';
 import { playedOnList } from '../src/services/playedon.js';
 
 const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
@@ -537,4 +537,47 @@ describe('a console you name wins, whatever version Vestigo matched', () => {
       }
     }
   });
+});
+
+test('A shared title or subtitle never silently chooses the most recent game', () => {
+  const copies = [{id:2,title:'God of War'},{id:4,title:'God of War'}];
+  for (const order of [copies, [...copies].reverse()]) {
+    for (const suffix of ['', ' on PS2', ' on PS4']) {
+      const text = '30 minutes of God of War' + suffix + ' today';
+      const match = findGame(text, order);
+      assert.equal(match.id,undefined);
+      assert.equal(text.slice(match.start,match.end),'God of War');
+      assert.deepEqual(match.choices,order);
+    }
+  }
+  const subtitle = [{id:1,title:'First: Into the Woods'},{id:2,title:'Second: Into the Woods'}];
+  assert.equal(findGame('Into the Woods yesterday',subtitle).choices.length,2);
+  assert.equal(findGame('Second: Into the Woods yesterday',subtitle).id,2);
+  const sequel={id:3,title:'God of War III'};
+  assert.equal(findGame('God of War III today',[...copies,sequel]).id,3);
+  assert.equal(findGame('God of War yesterday',[sequel,...copies]).choices.length,2);
+});
+
+test('An exact game name takes priority over a shared short form in any order', () => {
+  const game = { id: 1, title: 'Hollow Knight' };
+  const edition = { id: 2, title: 'Hollow Knight: Voidheart Edition' };
+  const sequel = { id: 3, title: 'Hollow Knight: Silksong' };
+  for (const library of [[game, edition, sequel], [edition, game, sequel], [sequel, edition, game]]) {
+    assert.equal(findGame('45 min hollow knight this morning', library).id, game.id);
+    assert.equal(findGame('2 hours of Hollow Knight yesterday', library).id, game.id);
+    assert.equal(findGame('30 min Hollow Knight: Voidheart Edition', library).id, edition.id);
+    assert.equal(findGame('Hollow Knight: Silksong yesterday', library).id, sequel.id);
+  }
+  const twin = { id: 4, title: game.title };
+  assert.deepEqual(findGame('Hollow Knight today', [edition, game, twin, sequel]).choices, [game, twin]);
+});
+
+test('correction and restore previews keep the last minute above ten and one hundred hours', () => {
+  assert.equal(exactPlaytime(0), '0m');
+  assert.equal(exactPlaytime(59), '59m');
+  assert.equal(exactPlaytime(600), '10h');
+  assert.equal(exactPlaytime(601), '10h 1m');
+  assert.equal(exactPlaytime(6000), '100h');
+  assert.equal(exactPlaytime(6001), '100h 1m');
+  assert.equal(exactPlaytime(-61), '−1h 1m');
 });

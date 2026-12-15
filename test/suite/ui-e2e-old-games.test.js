@@ -27,7 +27,7 @@ describe('Vestigo web UI, games played long ago', UI, () => {
     const e = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, last_played_at) VALUES (?, ?, 'xbox', 'dc3', 'Dungeon Crawler III', 0, ?, ?)").run(acc, g, now, T('2013-10-28T22:00')).lastInsertRowid);
     const ach = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0)');
     for (let i = 0; i < 45; i++) ach.run(e, `a${i}`, `A${i}`, i < 7 ? 1 : 0, i < 7 ? T(`2013-10-${10 + i * 2}T21:00`) : null);
-    db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, ttb_main, ttb_extra, ttb_complete, fetched_at) VALUES (?, 77, 'title', 1920, 3600, 5700, 1)").run(g);
+    db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, ttb_main, ttb_extra, ttb_complete, fetched_at, release_date) VALUES (?, 77, 'title', 1920, 3613, 5700, 1, 1325376000000)").run(g);
     id.old = g;
     await S.ok('/settings', { method: 'PUT', body: { assumed_hours: true } });
     // played in 2011, then again two months ago
@@ -96,6 +96,12 @@ describe('Vestigo web UI, games played long ago', UI, () => {
       assert.deepEqual([await page.locator('#play-from').inputValue(), await page.locator('#play-to').inputValue()], ['2013-10', '2013-10']);
       const hours = page.locator('[data-sug="hours"]');
       assert.ok(await hours.count() >= 2, 'the assumed hours and IGDB\'s');
+      assert.match(await page.locator('#play-when option[value=release]').innerText(),/2012/);
+      const extra = hours.filter({hasText:'main + extras'});
+      assert.match(await extra.innerText(), /60h 13m/);
+      await extra.click();
+      assert.equal(Math.round(Number(await page.locator('#play-h').inputValue()) * 60),3613);
+      assert.equal(await page.locator('#play-h').evaluate(e => e.validity.valid),true);
       await page.locator('#play-h').fill('30');
       await page.locator('.fx-warn').filter({ hasText: 'counts your 30h instead' }).waitFor();
       // or both: the guess stays beside the hours typed

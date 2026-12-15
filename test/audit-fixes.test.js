@@ -135,3 +135,150 @@ describe('IOS-3: copies the iPhone sets aside for iCloud are listed and download
     assert.ok(!isBackupName('../vestigo-from-icloud-2026-12-11-101600.db'));
   });
 });
+
+describe('moving a library between a server and iPhone', () => {
+  const first = '2003-01-01T12:00:00.000Z', last = '2005-08-31T12:00:00.000Z';
+  const tracked = '2020-06-12T00:00:00.000Z';
+  const file = games => ({format:'playtracker-export',version:1,games});
+  const past = {title:'Summer',platform:'n64',kind:'playthrough',played_on:'Nintendo 64',
+    history:{start:first,end:last},tracked_from:tracked,playtime_minutes:90};
+
+  test('preview counts a single remembered game once and recognizes a later detail change', async t => {
+    const s = await start();
+    t.after(s.stop);
+    const rows = file([{...past, favorite:true}]);
+    const preview = (await s.call('POST','/import?dry_run=true',rows)).body;
+    assert.equal(preview.details_filled,1);
+    assert.equal((await s.call('POST','/import',rows)).body.entries_created,1);
+    const next = file([{...past,rating:8}]);
+    const edit = (await s.call('POST','/import',next)).body;
+    assert.deepEqual([edit.details_filled,edit.entries_updated,edit.unchanged],[1,1,0]);
+    assert.equal((await s.call('POST','/import',next)).body.unchanged,1);
+  });
+
+  test('an old transfer can recover the original tracking date, protecting a local correction', async t => {
+    const s = await start();
+    t.after(s.stop);
+    await s.call('POST','/import',file([{...past,tracked_from:null}]));
+    const date = async () => (await s.call('GET','/export')).body.games[0].tracked_from;
+    const before = await date();
+    const incoming = file([past]);
+    assert.equal((await s.call('POST','/import?dry_run=true',incoming)).body.entries_updated,1);
+    assert.equal(await date(),before);
+    assert.equal((await s.call('POST','/import',incoming)).body.entries_updated,1);
+    assert.equal(await date(),tracked);
+    assert.equal((await s.call('POST','/import',incoming)).body.unchanged,1);
+    for (const candidate of [first,'2015-01-01T12:00:00.000Z','2021-09-20T01:01:01.000Z']) {
+      await s.call('POST','/import',file([{...past,tracked_from:candidate}]));
+      assert.equal(await date(),tracked);
+    }
+  });
+
+  test('do not chart stays selected for remembered games across JSON and CSV transfers', async t => {
+    const s = await start();
+    t.after(s.stop);
+    await s.call('POST','/import',file([past]));
+    const {id} = s.inst.app.db.prepare('SELECT id FROM entries').get();
+    assert.equal((await s.call('PATCH','/entries/'+id+'/history',{mode:'undated'})).status,200);
+    for (const path of ['/export','/export?format=csv']) {
+      const other = await start();
+      t.after(other.stop);
+      const out = (await s.call('GET',path)).body;
+      const transfer = async () => typeof out === 'string'
+        ? (await fetch(other.api+'/import',{method:'POST',headers:{'Content-Type':'text/csv'},body:out})).json()
+        : (await other.call('POST','/import',out)).body;
+      const result = await transfer();
+      assert.equal(result.entries_created,1);
+      const [g] = (await other.call('GET','/export')).body.games;
+      assert.equal(g.history.mode,'undated',path);
+      assert.deepEqual([g.history.start,g.history.end,g.playtime_minutes],[first,last,90]);
+      const db = other.inst.app.db;
+      assert.equal(db.prepare("SELECT count(*) n FROM sessions WHERE kind='estimate'").get().n,0);
+      assert.equal((await transfer()).unchanged,1);
+    }
+  });
+
+  test('first import keeps dates for zero hours and fully logged play, and repeat changes nothing', async t => {
+    const s = await start();
+    t.after(s.stop);
+    const rows = file([
+      {title:'Collection',platform:'steam',playtime_minutes:0,date_added:first},
+      {title:'Unclocked',platform:'xbox',playtime_minutes:0,first_played:first},
+      {title:'Logged',platform:'manual',playtime_minutes:30,first_played:first,date_added:first,
+        sessions:[{started_at:last,minutes:30}]},
+    ]);
+    const initial = await s.call('POST','/import',rows);
+    assert.equal(initial.body.entries_created,3);
+    const after = (await s.call('GET','/export')).body.games;
+    assert.deepEqual(after.map(g=>[g.title,g.first_played,g.date_added]),[
+      ['Collection',null,first],['Logged',first,first],['Unclocked',first,null]]);
+    const repeat = await s.call('POST','/import',rows);
+    assert.equal(repeat.body.entries_updated,0);
+    assert.equal(repeat.body.unchanged,3);
+    assert.equal((await s.call('GET','/stats/lifetime')).body.total_minutes,30);
+  });
+
+  test('a remembered game keeps its original tracking boundary, visibility and merge choice', async t => {
+    const s = await start();
+    t.after(s.stop);
+    const rows = file([{...past,hidden:true,merge_locked:true}]);
+    assert.equal((await s.call('POST','/import',rows)).body.entries_created,1);
+    const [g] = (await s.call('GET','/export')).body.games;
+    assert.deepEqual([g.tracked_from,g.hidden,g.merge_locked],[tracked,true,true]);
+    assert.equal((await s.call('POST','/import',rows)).body.entries_created,0);
+  });
+
+  test('a corrected playthrough updates both dates and importing it back does not double the hours', async t => {
+    const s = await start();
+    t.after(s.stop);
+    await s.call('POST','/import',file([past]));
+    const db = s.inst.app.db;
+    const {id} = db.prepare('SELECT id FROM entries').get();
+    const a = '2000-01-01T12:00:00.000Z', b = '2009-11-11T12:00:00.000Z';
+    const patch = await s.call('PATCH','/entries/'+id+'/history',{first_played_at:a,last_played_at:b});
+    assert.equal(patch.status,200);
+    const exported = (await s.call('GET','/export')).body;
+    assert.equal(exported.games[0].last_played,b);
+    assert.equal(db.prepare('SELECT first_played_at FROM entries').get().first_played_at,Date.parse(a));
+    assert.equal((await s.call('POST','/import',exported)).body.entries_created,0);
+    assert.equal((await s.call('GET','/stats/lifetime')).body.total_minutes,90);
+  });
+
+  test('same-length playthroughs with different end dates keep both copies, exactly once', async t => {
+    const s = await start();
+    t.after(s.stop);
+    const rows = file([{...past,history:{end:last}},{...past,copy:2,history:{end:first}}]);
+    assert.equal((await s.call('POST','/import',rows)).body.entries_created,2);
+    assert.equal((await s.call('POST','/import',rows)).body.entries_created,0);
+    assert.equal((await s.call('GET','/stats/lifetime')).body.total_minutes,180);
+  });
+});
+
+test('library filters count undated time, play dates and unlocks without inventing minutes', async t => {
+  const s = await start();
+  t.after(s.stop);
+  const when = '2021-05-01T18:00:00Z';
+  await s.call('POST','/import',{format:'playtracker-export',games:[
+    {title:'Time',platform:'pc',playtime_minutes:120},
+    {title:'Date',platform:'xbox',last_played:when},
+    {title:'First',platform:'ps3',first_played:when},
+    {title:'Unlock',platform:'ps3',achievements:[{id:'1',name:'Finish',unlocked:true}]},
+    {title:'Memory',kind:'playthrough',platform:'n64',playtime_minutes:0},
+    {title:'Beaten',platform:'manual',status:'beaten'},
+    {title:'Owned',platform:'ps3',date_added:when,achievements:[{id:'2',name:'Finish',unlocked:false}]},
+    {title:'Finished',platform:'xbox',completed_on:'2020-02-01',playtime_minutes:50,excluded:true},
+    {title:'Excluded',platform:'xbox',last_played:when,playtime_minutes:70,excluded:true},
+  ]});
+  const query = async value => (await s.call('GET','/games?sort=title&played='+value)).body;
+  const yes = await query(true), no = await query(false);
+  assert.equal(yes.total,(await s.call('GET','/stats/lifetime')).body.games_played);
+  assert.deepEqual(yes.items.map(g=>g.title),['Beaten','Date','Finished','First','Memory','Time','Unlock']);
+  assert.deepEqual(no.items.map(g=>g.title),['Excluded','Owned']);
+  assert.equal(yes.total_minutes,120);
+  assert.equal(no.total_minutes,0);
+  for (const row of [...yes.items,...no.items]) {
+    assert.equal(row.played,yes.items.includes(row),row.title);
+    const game = (await s.call('GET','/games/'+row.id)).body;
+    assert.equal(game.played,row.played,row.title);
+  }
+});

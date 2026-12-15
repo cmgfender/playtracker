@@ -11,6 +11,7 @@
 // suggested; and Playing for a game in the Backlog or On hold played on MOVED_DAYS days lately. A game that fits more than one takes the first above (a 100% game you still play
 // is Completed: the status guide says Completed is "everything done").
 import { entrySummaries, combineSummaries } from './achievements.js';
+import { ENTRY_HISTORY } from './played.js';
 import { dayKey } from './stats.js';
 
 export const PLAYING_DAYS = 21;
@@ -26,16 +27,24 @@ const startOfDay = (t) => { const d = new Date(t); d.setHours(12, 0, 0, 0); retu
  * why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }, the newest play first.
  */
 export function statusSuggestions(db, { now = Date.now() } = {}) {
+  // (the last play session per game read once, grouped, and joined in JS: as a subquery per game
+  // SQLite scanned every play session for each game, 30 s on 1,500 games and 50,000 sessions)
   const rows = db.prepare(`
     SELECT g.id, g.title, g.cover_url, COALESCE(g.started_on, g.beaten_on, g.completed_on, g.dropped_on) dated,
+      MAX(${ENTRY_HISTORY}) played_entry,
       SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min ELSE 0 END) minutes,
       MAX(CASE WHEN e.excluded = 0 THEN e.last_played_at END) entry_last,
-      (SELECT MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) FROM sessions s JOIN entries e2 ON e2.id = s.entry_id
-        WHERE e2.game_id = g.id AND e2.excluded = 0 AND s.kind = 'play') session_last,
       SUM(CASE WHEN e.excluded = 0 AND e.account_id IS NOT NULL THEN 1 ELSE 0 END) owned
     FROM games g JOIN entries e ON e.game_id = g.id
     WHERE g.status = 'unset' AND g.hidden = 0
     GROUP BY g.id`).all();
+  const sessionLast = new Map(db.prepare(`
+    SELECT e.game_id, MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) t
+    FROM games g JOIN entries e ON e.game_id = g.id AND e.excluded = 0
+      JOIN sessions s ON s.entry_id = e.id AND s.kind = 'play'
+    WHERE g.status = 'unset' AND g.hidden = 0
+    GROUP BY e.game_id`).all().map((r) => [r.game_id, r.t]));
+  for (const r of rows) r.session_last = sessionLast.get(r.id) ?? null;
   const entries = db.prepare(`SELECT e.id, e.game_id, e.ach_v, e.ach_at, e.ach_total, e.meta FROM entries e JOIN games g ON g.id = e.game_id
     WHERE g.status = 'unset' AND g.hidden = 0 AND e.excluded = 0`).all();
   const sums = entrySummaries(db, entries);
@@ -60,7 +69,7 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
       // calendar days where the person is (9 PM yesterday is "yesterday", not "today")
       const days = Math.max(0, Math.round((startOfDay(now) - startOfDay(last)) / DAY));
       why = days === 0 ? 'Played today' : days === 1 ? 'Played yesterday' : `Played ${days} days ago`;
-    } else if (r.owned > 0 && minutes === 0 && !last && !r.dated) {
+    } else if (r.owned > 0 && !r.played_entry && !last && !r.dated) {
       // (a game with a start, finish or drop date was played somewhere, so it is no backlog)
       status = 'backlog';
       why = 'Owned, never played';

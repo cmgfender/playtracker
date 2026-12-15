@@ -1,9 +1,25 @@
 // Offline shell: static assets revalidated (cached as fallback), API network-first with a cached fallback.
 // A new VERSION makes `activate` delete every other cache (e.g. the pre-rename 'pt-v1').
 // Every SHELL file must exist: one failed request fails the whole install.
+self.importScripts('/offline-edits.js');
+const gameRequest = globalThis.vestigoGameRequests();
+// A page may issue a PATCH as soon as a GET resolves, even while the worker
+// is copying that GET for offline use. Track received responses only. Never
+// wait for an outstanding network read or hold up rendering the library.
+const savingGames = new Set();
+async function finishGameCopies() {
+  if (!savingGames.size) return;
+  let timer;
+  try {
+    await Promise.race([
+      Promise.allSettled([...savingGames]),
+      new Promise(resolve => { timer = setTimeout(resolve, 1000); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
 const VERSION = 'vestigo-v2';
-const SHELL = ['/', '/app.css', '/app.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
-  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js'];
+const SHELL = ['/', '/app.css', '/app.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
+  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js'];
 // at most this many API answers are kept; only what the offline pages need is cached at all
 const API_MAX = 60;
 
@@ -26,13 +42,168 @@ async function trim(cache) {
   await Promise.all(api.slice(0, Math.max(0, api.length - API_MAX)).map((r) => cache.delete(r)));
 }
 
-/** A cached answer, marked with the time it was fetched so the app can say "showing data from 14:02". */
-async function fromCache(req) {
-  const hit = await caches.match(req);
-  if (!hit) return new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
-  const headers = new Headers(hit.headers);
-  headers.set('X-Vestigo-Offline', headers.get('X-Vestigo-Cached-At') || String(Date.parse(headers.get('Date')) || Date.now()));
-  return new Response(await hit.blob(), { status: hit.status, statusText: hit.statusText, headers });
+// Only a live sign-in check can start an offline session. Keep a random
+// cache label and the two flags needed at startup, never the full auth reply.
+const SESSION = '/.vestigo-offline-session';
+const LABEL = 'X-Vestigo-Library';
+let generation = 0;
+let libraryRevision = 0;
+let restoring = 0;
+let pending = Promise.resolve();
+
+// Serialize storage mutations, not network requests. A late game or status
+// reply from before sign-out must not recreate the old offline library.
+function updateCache(work) {
+  const result = pending.then(() => caches.open(VERSION)).then(work);
+  pending = result.catch(() => {}); // disabled/full storage must not break a live request
+  return pending;
+}
+
+async function savedSession(cache) {
+  const hit = await cache.match(SESSION);
+  return hit?.json().catch(() => null);
+}
+
+async function revoke(cache) {
+  await cache.delete(SESSION);
+  const keys = await cache.keys();
+  await Promise.all(keys.filter(r => new URL(r.url).pathname.startsWith('/api/')).map(r => cache.delete(r)));
+}
+
+function unavailable() {
+  return Response.json({ error: 'offline' }, { status: 503 });
+}
+
+async function fromCache(req, status, epoch, revision) {
+  try {
+    await pending;
+    const cache = await caches.open(VERSION);
+    const session = await savedSession(cache);
+    if (!session?.label || epoch !== generation) return unavailable();
+    if (status) {
+      return Response.json({ authenticated: true, auth_enabled: session.authEnabled },
+        { headers: { 'X-Vestigo-Offline': String(session.at) } });
+    }
+    const hit = await cache.match(req);
+    if (!hit || hit.headers.get(LABEL) !== session.label || epoch !== generation || revision !== libraryRevision) return unavailable();
+    const headers = new Headers(hit.headers);
+    headers.set('X-Vestigo-Offline', headers.get('X-Vestigo-Cached-At'));
+    headers.delete(LABEL);
+    return new Response(hit.body, { status: hit.status, headers });
+  } catch { return unavailable(); }
+}
+
+function restoresLibrary(req, url) {
+  return req.method === 'POST' && /^\/api\/v1\/backups\/[^/]+\/restore$/.test(url.pathname)
+    && !['true','1'].includes(url.searchParams.get('dry_run'));
+}
+
+// Mark the old answers inaccessible before sending the request. The live
+// tab might disappear between the server commit and the confirmation.
+async function fetchRestore(req) {
+  restoring++;
+  libraryRevision++;
+  let previous;
+  const label = crypto.randomUUID();
+  try {
+    await updateCache(async cache => {
+      const session = await savedSession(cache);
+      if (!session?.label) return;
+      previous = session.label;
+      try { await cache.put(SESSION, Response.json({ ...session, label })); }
+      catch { await revoke(cache); }
+    });
+    const res = await fetch(req);
+    if (previous && res.status >= 400 && res.status < 500 && res.status !== 401) {
+      await updateCache(async cache => {
+        const session = await savedSession(cache);
+        if (session?.label === label) {
+          await cache.put(SESSION, Response.json({ ...session, label:previous }));
+        }
+      });
+    }
+    return res;
+  } finally {
+    restoring--;
+    libraryRevision++;
+  }
+}
+
+async function reviseSavedGames(cache, edit) {
+  const session = await savedSession(cache);
+  if (!session?.label) return;
+  const prior = await cache.match('/api/v1' + edit.route);
+  const detail = prior?.headers.get(LABEL) === session.label ? await prior.json().catch(() => null) : null;
+  await Promise.all((await cache.keys()).map(async req => {
+    const url = new URL(req.url);
+    const key = url.pathname.replace(/^\/api\/v1/, '') + url.search;
+    if (!edit.matches(key)) return;
+    const hit = await cache.match(req);
+    if (!hit || hit.headers.get(LABEL) !== session.label) return;
+    const data = await hit.json().catch(() => null);
+    const updated = edit.update(key, data, detail);
+    if (!updated) await cache.delete(req);
+    else if (updated !== data) {
+      const headers = new Headers(hit.headers);
+      for (const name of ['Content-Length','Content-Encoding','ETag']) headers.delete(name);
+      await cache.put(req, Response.json(updated,{headers}));
+    }
+  }));
+}
+
+async function apiResponse(e, url) {
+  const epoch = generation, revision = libraryRevision;
+  const req = e.request;
+  const game = gameRequest(url.pathname.replace(/^\/api\/v1/, '') + url.search);
+  const status = url.pathname === '/api/v1/auth/status' && req.method === 'GET';
+  const logout = url.pathname === '/api/v1/auth/logout' && req.method === 'POST';
+  const keep = req.method === 'GET' && !restoring && cacheable(url);
+  let res;
+  try { res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req); } catch (err) {
+    if (req.method !== 'GET') throw err;
+    return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
+  }
+  const auth = (status || logout) && res.ok ? await res.clone().json().catch(() => null) : null;
+  if (epoch !== generation) return res;
+  const denied = res.status === 401 && (status || !url.pathname.startsWith('/api/v1/auth/'));
+  if (denied || (logout && auth?.ok === true) || (status && auth?.authenticated === false)) {
+    generation++;
+    await updateCache(revoke);
+  } else if (status && auth?.authenticated === true) {
+    await updateCache(async cache => {
+      const old = await savedSession(cache);
+      const label = old?.label || crypto.randomUUID();
+      await cache.put(SESSION, Response.json({ label, at: Date.now(), authEnabled: auth.auth_enabled === true }));
+    });
+  } else if (game && (req.method === 'PATCH' || req.method === 'DELETE' || res.status === 404)) {
+    const data = await res.clone().json().catch(() => null);
+    await finishGameCopies();
+    if (epoch !== generation || revision !== libraryRevision) return res;
+    const edit = game.confirm(req.method, res.status, data);
+    if (edit) await updateCache(cache => reviseSavedGames(cache, edit));
+  } else if (keep && res.ok) {
+    const copy = res.clone();
+    const headers = new Headers(res.headers);
+    headers.set('X-Vestigo-Cached-At', String(Date.now()));
+    // A proxy may return a maintenance page with HTTP 200. Preserve the
+    // previous answer unless this response is readable JSON.
+    const saving = copy.text().then(body => {
+      JSON.parse(body);
+      return updateCache(async cache => {
+        const session = await savedSession(cache);
+        if (!session?.label || generation !== epoch || revision !== libraryRevision || (game && !game.current())) return;
+        headers.set(LABEL, session.label);
+        await cache.put(req, new Response(body, { status: res.status, headers }));
+        await trim(cache);
+      });
+    }).catch(() => {});
+    if (game) {
+      savingGames.add(saving);
+      saving.then(() => savingGames.delete(saving));
+    }
+    e.waitUntil(saving);
+  }
+  return res;
 }
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
@@ -40,27 +211,25 @@ self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then(
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
     .then(() => caches.open(VERSION)).then(async (c) => {
-      for (const r of await c.keys()) { const u = new URL(r.url); if (u.pathname.startsWith('/api/') && !cacheable(u)) await c.delete(r); }
+      // Remove pre-session offline answers on upgrade.
+      const session = await savedSession(c);
+      for (const r of await c.keys()) {
+        const u = new URL(r.url);
+        if (u.pathname.startsWith('/api/') && (!session?.label || !cacheable(u)
+            || (await c.match(r))?.headers.get(LABEL) !== session.label)) await c.delete(r);
+      }
       await trim(c);
     }).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) {
-    if (/\/(export|backup)/.test(url.pathname)) return;
-    const keep = cacheable(url);
-    e.respondWith(fetch(e.request).then((res) => {
-      if (keep && res.ok) {
-        const headers = new Headers(res.headers);
-        headers.set('X-Vestigo-Cached-At', String(Date.now()));
-        const copy = res.clone();
-        e.waitUntil(copy.blob().then((b) => caches.open(VERSION).then(async (c) => { await c.put(e.request, new Response(b, { status: res.status, headers })); await trim(c); })));
-      }
-      return res;
-    }).catch(() => (keep ? fromCache(e.request) : new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'Content-Type': 'application/json' } }))));
+    if (/\/(export|backup)/.test(url.pathname) && !restoresLibrary(e.request, url)) return;
+    e.respondWith(apiResponse(e, url));
     return;
   }
+  if (e.request.method !== 'GET') return;
   // revalidate with the server every time (cheap: ETag -> 304) so an update shows up at once
   e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(url.pathname.includes('.') ? e.request : '/', copy)); }

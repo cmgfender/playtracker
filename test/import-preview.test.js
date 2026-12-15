@@ -1,0 +1,178 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// Use the actual Settings listeners. Control the order of File.text(), the
+// preview and the final request independently, without timers or a network.
+const source = readFileSync(new URL('../public/pages/settings.js', import.meta.url), 'utf8');
+const code = source.slice(source.indexOf('  // Imports preview first'), source.indexOf("  $('#pw-f')?."));
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const csv = name => 'title,platform,playtime_hours\n' + name + ',Switch,4';
+const report = (games = 1) => ({ games, entries_created: games, skipped: 0 });
+const preview = (games = 1) => ({ ...report(games), dry_run: true });
+function settings(send = async path => path.includes('?') ? preview() : report()) {
+  const controls = new Map();
+  const calls = [];
+  let expired = false;
+  function $(id) {
+    if (!controls.has(id)) controls.set(id, {
+      value: '', innerHTML: '', disabled: false,
+      addEventListener(event, fn) { this[event] = fn; },
+      fire(event) { if (!this.disabled) return this[event]?.({target:this, currentTarget:this}); },
+    });
+    return controls.get(id);
+  }
+  const api = (path, options) => {
+    calls.push({path, body:options.body});
+    return send(path, options);
+  };
+  const bind = new Function('$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon',code);
+  bind($, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '');
+  const edit = text => { $('#imp-text').value = text; $('#imp-text').fire('input'); };
+  return {
+    $, calls, edit, expire() { expired = true; },
+    html: () => $('#imp-r').innerHTML,
+    paste(text) { edit(text); return $('#imp-go').fire('click'); },
+    file(name, text) { $('#imp-file').files = [{ name, text }]; return $('#imp-file').fire('change'); },
+    apply() { return $('#imp-apply').fire('click'); },
+  };
+}
+
+test('editing a paste invalidates its preview and old confirmation', async () => {
+  const ui = settings();
+  ui.paste(csv('First'));
+  await tick();
+  assert.match(ui.html(), /imp-apply/);
+  ui.edit(csv('Second'));
+  assert.doesNotMatch(ui.html(), /imp-apply/);
+  await ui.apply();
+  assert.equal(ui.calls.length, 1);
+  ui.paste(csv('Second'));
+  await tick();
+  await ui.apply();
+  assert.equal(ui.calls.length, 3);
+  assert.equal(ui.calls.at(-1).body, csv('Second'));
+});
+
+test('only the most recent import preview may offer a confirmation', async () => {
+  for (const fails of [false,true]) {
+    let finish;
+    const ui = settings((path, {body}) => {
+      if (body.includes('First')) return new Promise((resolve,reject) => {
+        finish = () => fails ? reject(new Error('Old failure')) : resolve(preview(8));
+      });
+      return Promise.resolve(path.includes('?') ? preview(2) : report(2));
+    });
+    ui.paste(csv('First'));
+    ui.paste(csv('Second'));
+    await tick();
+    finish();
+    await tick();
+    assert.match(ui.html(), /2 new game entries/);
+    await ui.apply();
+    assert.equal(ui.calls.at(-1).body, csv('Second'));
+  }
+});
+
+test('a late file read cannot displace another file or cross a session change', async () => {
+  for (const expired of [false,true]) {
+    let finish;
+    const ui = settings();
+    const reading = ui.file('Old.csv', () => new Promise(resolve => {finish=resolve;}));
+    if (expired) ui.expire();
+    else await ui.file('New.csv', async () => csv('New'));
+    finish(csv('Old'));
+    await reading;
+    await tick();
+    assert.equal(ui.calls.length, expired ? 0 : 1);
+    if (!expired) assert.match(ui.html(), /New\.csv/);
+  }
+});
+
+test('an unreadable file clears the old action and allows the same file to be chosen again', async () => {
+  const ui = settings();
+  ui.paste(csv('First'));
+  await tick();
+  ui.$('#imp-file').value = 'Library.csv';
+  await ui.file('Library.csv', async () => {throw new Error('file unavailable');});
+  assert.equal(ui.$('#imp-file').value, '');
+  assert.doesNotMatch(ui.html(), /imp-apply/);
+  assert.match(ui.html(), /couldn.t read|could not read/i);
+  await ui.file('Library.csv', async () => csv('New'));
+  await tick();
+  assert.match(ui.html(), /imp-apply/);
+});
+
+test('a missing preview, empty library or all-skipped rows never offers Import', async () => {
+  for (const reply of [{}, null, report(), preview(0), {...preview(0),skipped:4}]) {
+    const ui = settings(async () => reply);
+    ui.paste(csv('Blank'));
+    await tick();
+    assert.doesNotMatch(ui.html(), /imp-apply/);
+    assert.match(ui.html(), /preview|no games/i);
+  }
+});
+
+test('an unconfirmed write never says Imported or retries the write', async () => {
+  for (const reply of [{}, null, preview(), { games: 1 }, report(2), { games: -1 }, new Error('Connection lost')]) {
+    const ui = settings(async path => {
+      if (path.includes('?')) return preview();
+      if (reply instanceof Error) throw reply;
+      return reply;
+    });
+    ui.paste(csv('New'));
+    await tick();
+    await ui.apply();
+    assert.equal(ui.calls.length, 2);
+    assert.doesNotMatch(ui.html(), /✓ Imported|imp-apply/);
+    assert.match(ui.html(), /check your library/i);
+  }
+});
+
+test('an import has exactly one writer and restores controls when done', async () => {
+  let finish;
+  const ui = settings(path => path.includes('?') ? Promise.resolve(preview()) : new Promise(resolve => {finish=resolve;}));
+  ui.paste(csv('New'));
+  await tick();
+  const writing = ui.apply();
+  ui.apply();
+  assert.equal(ui.calls.length, 2);
+  for (const id of ['#imp-text','#imp-file','#imp-go']) assert.equal(ui.$(id).disabled,true);
+  finish(report());
+  await writing;
+  for (const id of ['#imp-text','#imp-file','#imp-go']) assert.equal(ui.$(id).disabled,false);
+  assert.match(ui.html(), /✓ Imported/);
+  assert.match(ui.html(), /href="\/library"/);
+});
+
+test('every supported source previews and confirms through the same endpoint', async () => {
+  const yam = 'media_type,media_id,title,progress\ngame,1,Meadow,0:45';
+  const ta = JSON.stringify({source:'trueachievements',games:[{title:'Meadow'}]});
+  for (const [name, text, path, result] of [
+    ['GameTrack.ZIP','', '/import/gametrack', {gametrack_games:1,imported_titles:1}],
+    ['Collection.JSON',ta,'/import/trueachievements',{games:1,matched:1}],
+    ['library.csv',yam,'/import/yamtrack',{...report(),yamtrack_games:1}],
+    ['',yam,'/import/yamtrack',{...report(),yamtrack_games:1}],
+    ['My Games.JSON','\uFEFF[{"title":"Meadow"}]','/import',report()],
+  ]) {
+    const ui = settings(async url => url.includes('?') ? {...result,dry_run:true} : result);
+    if (name) await ui.file(name,async () => text);
+    else await ui.paste(text);
+    assert.match(ui.html(),/imp-apply/);
+    await ui.apply();
+    assert.deepEqual(ui.calls.map(c => c.path),[path+'?dry_run=true',path]);
+    assert.equal(ui.calls[0].body,ui.calls[1].body);
+    assert.match(ui.html(),/✓ Imported/);
+  }
+});
+
+test('cancelling and session expiry both retire the last confirmation', async () => {
+  for (const expired of [false,true]) {
+    const ui = settings();
+    await ui.paste(csv('Before'));
+    if (expired) ui.expire();
+    else ui.$('#imp-cancel').fire('click');
+    await ui.apply();
+    assert.equal(ui.calls.length,1);
+  }
+});

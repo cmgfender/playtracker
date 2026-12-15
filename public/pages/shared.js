@@ -1,9 +1,9 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
-  rerender, state, applyTheme, plural, imgSrc,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { effectHtml, expectedGame, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -335,6 +335,7 @@ function sessionAchLine(s) {
  */
 function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
   let timer; let seq = 0; let active = -1;
+  let results = [];
   let pickedTitle = null; // WEB-3: retyping the title un-picks the game, so Save never goes to the old one
   const box = document.createElement('div');
   box.className = 'list card gp-list';
@@ -365,16 +366,25 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
     if (!q) { open(false); live.textContent = ''; return; }
     const r = await api(`/games?q=${encodeURIComponent(q)}&limit=8&sort=recent&hidden=all`);
     if (my !== seq) return;
-    box.innerHTML = r.items.map((g, i) => `<button type="button" class="item gp-opt" role="option" id="gp-o-${i}" tabindex="-1" aria-selected="false" data-pick="${g.id}">${cover(g)}<span class="grow"><span class="ttl ellipsis">${esc(g.title)}</span><span class="sub">${g.platforms.map(platDot).join('')} ${fmtMin(g.minutes)}</span></span></button>`).join('')
+    results = r.items;
+    box.innerHTML = r.items.map((g, i) => `<button type="button" class="item gp-opt" role="option" id="gp-o-${i}" tabindex="-1" aria-selected="false" data-pick="${g.id}">${cover(g)}<span class="grow"><span class="ttl ellipsis">${esc(g.title)}</span><span class="sub">${esc(g.manual_system || g.platforms.map(p => plat(p).label).join(' · '))} · ${fmtMin(g.minutes)}</span></span></button>`).join('')
       + `<button type="button" class="item gp-opt" role="option" id="gp-o-new" tabindex="-1" aria-selected="false" data-new="1"><span class="grow muted">${icon('plus', 'ic-inline')} Add “${esc(q)}” as a new game</span></button>`;
     open(true);
     active = -1;
     live.textContent = `${plural(r.items.length, 'game')} found`;
   };
   const pick = async (o) => {
+    if (!box.contains(o) || box.hidden) return;
+    clearTimeout(timer);
     const typed = input.value;
+    const my = ++seq;
+    const match = results.find(g => String(g.id) === o.dataset.pick);
+    open(false);
     const g = o.dataset.pick ? await api(`/games/${o.dataset.pick}`) : await api('/games', { method: 'POST', body: { title: input.value.trim() } });
-    if (input.value !== typed) return; // retyped while it loaded: what is typed now wins
+    if (input.value !== typed || my !== seq || !input.isConnected) return;
+    if (o.dataset.pick && (!match || match.title !== g.title || match.created_at !== g.created_at)) {
+      throw new Error('This game changed. Search for it again.');
+    }
     input.value = g.title;
     pickedTitle = g.title;
     open(false);
@@ -382,6 +392,7 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
     onPick(g);
   };
   input.addEventListener('input', () => {
+    seq++; open(false);
     if (pickedTitle != null && input.value.trim() !== pickedTitle.trim()) { pickedTitle = null; onUnpick(); }
     clearTimeout(timer); timer = setTimeout(() => search().catch(fail), 160); });
   input.addEventListener('keydown', async (e) => {
@@ -444,7 +455,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         saving = true;
         b.setAttribute('aria-busy', 'true');
         try {
-          const r = await api('/sessions', { method: 'POST', body: { game_id: picked.id, minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
+          const r = await api('/sessions', { method: 'POST', body: { game_id: picked.id, expected_game: expectedGame(picked), minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
           close(); changeToast(r.change, onDone, `Logged ${fmtMin(minutes)} of ${picked.title}`); onDone();
         } catch (e) { fail(e); } finally { saving = false; b.removeAttribute('aria-busy'); }
       });
@@ -467,7 +478,6 @@ export function sessionEnd(p, now = Date.now()) {
   const [h, mi] = p.end_at.split(':').map(Number);
   return Math.min(new Date(y, m - 1, d, h, mi).getTime(), now);
 }
-let namesP = null;
 /** The likeliest title among words a sentence didn't use: the longest run, without its filler ("of Hades" -> "Hades"). */
 const TITLE_LEAD = /^(?:(?:i|we|played|play|playing|of|some|more|a bit of|bit of)\s+)+/i;
 const TITLE_TRAIL = /(?:\s+(?:and|of|on|at|for|with|in|the))+$/i;
@@ -475,8 +485,6 @@ export function sentenceTitle(unused) {
   const runs = unused.map((x) => String(x).trim().replace(TITLE_LEAD, '').replace(TITLE_TRAIL, '').trim()).filter((x) => x.length >= 2 && /\p{L}/u.test(x));
   return runs.sort((a, b) => b.length - a.length)[0] || '';
 }
-// (null when the server could not be reached: then no game is offered as new, the library is just out of sight)
-const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return null; }));
 /** Where `phrase` stands in `text` as whole words (any case), as findGame reports a game: { start, end }, or null. */
 function phraseAt(text, phrase) {
   const t = text.toLowerCase(); const w = phrase.toLowerCase().trim();
@@ -485,12 +493,100 @@ function phraseAt(text, phrase) {
   return null;
 }
 
-export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) {
+// Optional iPhone sheet. The page still owns authentication, the active library,
+// its existing write contract and Undo. The app only gets display data.
+function quickLog(game, onDone) {
+  const bridge = window.vestigoApp;
+  if (typeof bridge?.quickLog !== 'function' || state.needLogin || state.offline) return false;
+  const session = sessionGuard();
+  const usable = () => session() && !state.needLogin && !document.documentElement.classList.contains('read-only');
+  const shown = new Map();
+  const describe = (g) => {
+    // A search may finish after a row is tapped. Swift can drop the
+    // results, so never overwrite the identity behind an existing row.
+    // A reused ID stays invalid until a fresh sheet opens.
+    const previous = shown.get(g.id);
+    const current = expectedGame(g);
+    if (!shown.has(g.id)) shown.set(g.id, current);
+    else if (previous && (previous.title !== current.title || previous.created_at !== current.created_at)) {
+      shown.set(g.id, null);
+    }
+    const platforms = (g.platforms || []).filter(p => p !== 'manual' || g.platforms.length === 1);
+    return { id: g.id, title: g.title, platform: g.manual_system || platforms.map(p => plat(p).label).join(' · '),
+      time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite };
+  };
+  let closed = false;
+  const expired = { error: 'Your library changed. Close this sheet and reopen Add play.', blocked: true };
+  const uncertain = { error: 'Couldn’t confirm the save. Check Sessions before adding it again.', blocked: true };
+  const perform = async (input) => {
+    if (closed || !usable()) return expired;
+    if (!game && input.action === 'remember') {
+      closed = true;
+      navigate('/librarian/remember');
+      return { ok: true };
+    }
+    if (!game && input.action === 'new') {
+      closed = true;
+      try {
+        const { addGameModal } = await import('./when.js');
+        if (!usable()) return expired;
+        await addGameModal({ title: String(input.query || '').trim().slice(0,300) });
+        return { ok: true };
+      } catch { closed = false; return { error: 'Couldn’t open Add a game.' }; }
+    }
+    if (input.action === 'more') {
+      closed = true;
+      addPlaySheet(game, { onDone, detailed: true });
+      return { ok: true };
+    }
+    if (input.action === 'games') {
+      const p = new URLSearchParams({ limit: '24', sort: 'recent', offset: String(input.offset || 0) });
+      if (input.query) p.set('q', input.query);
+      else if (input.group === 'playing') p.set('status', 'playing');
+      else if (input.group === 'favorites') p.set('favorite', 'true');
+      else if (input.group === 'recent') p.set('played', 'true');
+      try {
+        const r = await api(`/games?${p}`, { live: true });
+        if (closed || !usable()) return expired;
+        return { games: r.items.map(describe), total: r.total };
+      } catch { return usable() ? { error: 'Couldn’t load games. Try again when your library is available.' } : expired; }
+    }
+    const { id, minutes, ended, note } = input;
+    if (input.action !== 'save' || !shown.get(id) || (game && id !== game.id)) return expired;
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080 || !Number.isSafeInteger(ended) || ended <= 0 || ended > Date.now() + 60000
+        || typeof note !== 'string' || note.length > 2000) return { error: 'Check the duration, end time and note.' };
+    // Latch before the first await. Losing the response to a POST does not
+    // mean the session was not recorded. Never offer a blind retry.
+    closed = true;
+    let result;
+    try {
+      result = await api('/sessions', { method: 'POST', body: { game_id: id, expected_game: shown.get(id), minutes, ended_at: ended, note } });
+    } catch (e) {
+      if (!usable()) return expired;
+      if (e.status === 409) return { error: e.message, blocked: true };
+      if (e.status === 400 || e.status === 422) { closed = false; return { error: e.message }; }
+      return uncertain;
+    }
+    if (!result?.id || !usable()) return uncertain;
+    changeToast(result.change, onDone, `Logged ${fmtMin(minutes)} of ${shown.get(id).title}`);
+    onDone();
+    return { ok: true };
+  };
+  try { return bridge.quickLog(game ? describe(game) : null, perform) === true; }
+  catch { return false; } // an older app can always use the existing form
+}
+
+export function addPlaySheet(game = null, { onDone = rerender, alt = [], detailed = false } = {}) {
   if (document.documentElement.classList.contains('read-only')) return null; // a read-only library: nothing to add to
+  if (!detailed && !alt.length && quickLog(game, onDone)) return null;
   const id = 'add';
   let picked = game; let hint = game ? playthroughHints(game) : {};
   let byHand = !!game; // a game you picked (or this page's) is not changed by the sentence
-  let names = []; let found = null; let loading = 0;
+  // Share a pending request only within this sheet. A later visit can have
+  // different names after an import, a hide, a rename or a library switch.
+  let namesP = null;
+  const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return null; }));
+  let names = []; let found = null; let loading = false; let lookup = 0;
   let namesDown = false; // the library's names could not be read (the server is out of reach)
   // words the sentence names that no title matches whole ("stardew", "witcher 3"): the games the
   // search palette finds for them (the same search, /games?q=), offered before "add as a new game"
@@ -499,7 +595,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
   let say = null;
   let newTitle = ''; // a title the sentence names that is not in the library yet ("Hades", on a new library)
   const sessionBody = (p) => {
-    const b = { game_id: picked.id, minutes: Math.round(p.minutes) };
+    const b = { game_id: picked.id, expected_game: expectedGame(picked), minutes: Math.round(p.minutes) };
     const end = sessionEnd(p);
     if (end) b.ended_at = end; else b.date = p.from;
     if (p.status) b.status = p.status;
@@ -514,12 +610,13 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
     choices: [{
       id: 'add', label: '', cta: 'Add play',
       input: `${addSayField(id)}
-        ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" hidden></p></div>`}
+        ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" tabindex="-1" aria-live="polite" hidden></p></div>`}
         <p class="add-alt small">${links.map((l, i) => `<button type="button" class="link" data-alt="${i}">${esc(l.label)}</button>`).join('<span class="dim" aria-hidden="true"> · </span>')}</p>`,
       ready: () => !!picked && !!say?.ready(),
       get waiting() {
         if (!say?.active()) return 'Say what you played: the game, how long and when.';
         if (!picked) {
+          if (!byHand && found?.choices) return 'Choose the game you played above, or search for it.';
           if (namesDown && !byHand) return 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
           return loading ? 'Finding the game…' : nearHit ? `Which game? Did you mean ${esc(nearHit.title)}? Pick it above, or search for it.` : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
         }
@@ -529,16 +626,28 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         const gp = el.querySelector('#add-gp');
         const note = el.querySelector('.add-found');
         const box = el.querySelector(`#${id}-say`);
+        let copies = [];
+        let copyRequest;
+        const details = (g) => [
+          g.manual_system || g.platforms.map(p => plat(p).label).join(' · '),
+          g.meta?.release_date && new Date(g.meta.release_date).getUTCFullYear(),
+          fmtMin(g.minutes),
+        ].filter(Boolean).join(' · ');
         const take = (g, how) => {
           picked = g; hint = g ? playthroughHints(g) : {};
           if (gp) gp.value = g ? g.title : '';
-          if (note) { delete note.dataset.offer; note.hidden = how !== 'said'; note.textContent = 'Found in what you typed. Not it? Search for the game here.'; }
+          if (note) {
+            delete note.dataset.offer;
+            note.hidden = how !== 'said' && how !== 'hand';
+            note.textContent = how === 'hand' ? details(g) : 'Found in what you typed. Not it? Search for the game here.';
+          }
           say.setGame(g, hint);
           show();
         };
         // what the sentence names but the library doesn't have: offered as a new game, one tap
         const offer = () => {
           if (!note || !gp) return;
+          if (!byHand && found?.choices) { nearHit = null; newTitle = ''; return; }
           // (with the library out of reach, a game you have would be offered as new: nothing is offered)
           newTitle = picked || byHand || loading || namesDown ? '' : sentenceTitle(say?.unused() || []);
           const hits = newTitle ? near.get(newTitle.toLowerCase()) : null;
@@ -569,6 +678,16 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
           });
         };
         note?.addEventListener('click', async (e) => {
+          const copy = e.target.closest('[data-edition]');
+          if (copy) {
+            const g = copies.find(item => String(item.id) === copy.dataset.edition);
+            if (!byHand && g && found?.choices?.some(c => c.id === g.id)) {
+              byHand = true;
+              take(g, 'hand');
+              note.focus({ preventScroll: true });
+            }
+            return;
+          }
           const n = e.target.closest('[data-near]');
           if (n && nearHit && newTitle) {
             // that game, named by these words: marked in the sentence as a title found there is
@@ -597,17 +716,68 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
           pre: (text) => {
             found = findGame(text, names);
             if (!found && alias) { const at = phraseAt(text, alias.phrase); if (at) found = { id: alias.id, title: alias.title, ...at }; }
-            const use = found && (!byHand || found.id === picked?.id);
+            const use = found && (!byHand || (picked && (found.id === picked.id || found.choices?.some(c => c.id === picked.id))));
             if (!use) return null;
             return { text: text.slice(0, found.start) + ' '.repeat(found.end - found.start) + text.slice(found.end), marks: [{ start: found.start, end: found.end, kind: 'game' }] };
           },
         });
         const follow = async () => {
+          // Even an empty sentence or a manually typed title supersedes a
+          // pending game. Do not let a late match overwrite a newer choice.
+          const my = ++lookup;
+          loading = false;
           if (byHand) return;
-          if (!found) { if (picked) take(null); return; }
+          if (!box.value.trim()) found = null;
+          if (!found) {
+            if (note.dataset.offer === 'editions') { note.hidden = true; delete note.dataset.offer; }
+            if (picked) take(null); else show();
+            return;
+          }
+          if (found.choices) {
+            const matches = found.choices;
+            const key = matches.map(c => c.id).join(',');
+            if (picked) take(null);
+            // Reuse the request while the user continues typing the duration.
+            if (copyRequest?.key !== key) {
+              const rows = Promise.all(matches.slice(0, 6).map(c => api(`/games/${c.id}`)));
+              copyRequest = { key, rows };
+            }
+            copies = [];
+            note.dataset.offer = 'editions';
+            note.hidden = false;
+            note.textContent = 'Finding matching games…';
+            show();
+            try {
+              const rows = await copyRequest.rows;
+              if (my !== lookup || !el.isConnected || byHand) return;
+              if (rows.some((g, i) => g.id !== matches[i].id || g.title !== matches[i].title || g.hidden)) throw new Error();
+              copies = rows;
+              note.innerHTML = 'Which game did you play?' + rows.map(g =>
+                `<button type="button" class="btn" data-edition="${g.id}"><b>${esc(g.title)}</b><span>${esc(details(g))}</span></button>`
+              ).join('') + (matches.length > rows.length ? 'Search above for another copy.' : '');
+            } catch {
+              if (my !== lookup || !el.isConnected || byHand) return;
+              copyRequest = null;
+              note.textContent = 'Couldn’t confirm these games. Search above to pick a copy.';
+            }
+            return;
+          }
           if (found.id === picked?.id) return;
-          const my = ++loading;
-          try { const g = await api(`/games/${found.id}`); if (my === loading && el.isConnected && !byHand) take(g, 'said'); } catch (e) { fail(e); } finally { if (my === loading) loading = 0; }
+          const target = found;
+          loading = true;
+          if (picked) take(null);
+          show();
+          try {
+            const g = await api(`/games/${target.id}`);
+            if (my !== lookup || !el.isConnected || byHand) return;
+            if (g.title !== target.title) throw new Error('This game changed. Search for it again.');
+            loading = false;
+            take(g, 'said');
+          } catch (e) {
+            if (my !== lookup || !el.isConnected || byHand) return;
+            loading = false;
+            fail(e); show();
+          }
         };
         let retry = null;
         const readNames = () => gameNames().then((xs) => {
@@ -622,9 +792,18 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         box.addEventListener('input', () => { if (namesDown) readNames(); else follow(); }); // (out of reach: asked again as you type)
         readNames();
         if (gp) {
-          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => { if (byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
-          // clearing the search lets the sentence name the game again
-          gp.addEventListener('input', () => { if (!gp.value.trim() && byHand) { byHand = false; picked = null; say.setGame(null, {}); follow(); show(); } });
+          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => {});
+          // Editing a suggested title must also unpick an automatic match.
+          // Preserve the text being typed. Only clearing it hands control back.
+          gp.addEventListener('input', () => {
+            lookup++; loading = false;
+            byHand = !!gp.value.trim();
+            picked = null;
+            if (note) { note.hidden = true; delete note.dataset.offer; }
+            say.setGame(null, {});
+            if (!byHand) follow();
+            show();
+          });
         }
         el.querySelector('.add-alt').addEventListener('click', (e) => {
           const b = e.target.closest('[data-alt]');
@@ -641,7 +820,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         const sWords = (xs) => xs.map((p) => { const l = dayLabel(new Date(`${p.from}T12:00`)); return `${fmtMin(p.minutes)} ${/^(Today|Yesterday)$/.test(l) ? l.toLowerCase() : `on ${l}`}`; }).join(', ');
         if (dry) {
           if (plays.length) {
-            const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: say.body(false) })(true);
+            const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: { ...say.body(false), expected_game: expectedGame(picked) } })(true);
             const warn = [say.warn(), sessions.length ? `Also logged as ${sessions.length === 1 ? 'a session' : 'sessions'}: ${sWords(sessions)}.` : '', assumedWords(ptMins)].filter(Boolean).join(' ');
             return warn ? { ...r, warn: esc(warn) } : r;
           }
@@ -651,7 +830,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
         }
         await say.saveEras();
         const done = [];
-        if (plays.length) done.push(await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: say.body(false) }));
+        if (plays.length) done.push(await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: { ...say.body(false), expected_game: expectedGame(picked) } }));
         for (const p of sessions) done.push(await api('/sessions', { method: 'POST', body: sessionBody(p) }));
         const changes = done.map((r) => r.change).filter(Boolean);
         return { change: changes.length === 1 ? changes[0] : null, changes, title: picked.title, minutes: ptMins + sessions.reduce((a, p) => a + p.minutes, 0) };
@@ -668,7 +847,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [] } = {}) 
 
 /** Log a deleted manual session again: same game, start, end, minutes, note, and history or not. */
 export async function restoreSession(s) {
-  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, minutes: s.minutes, started_at: s.started_at, ended_at: s.ended_at, note: s.note || '' } });
+  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, expected_game: s.title ? { title: s.title } : undefined, minutes: s.minutes, started_at: s.started_at, ended_at: s.ended_at, note: s.note || '' } });
   if (s.kind === 'baseline') await api(`/sessions/${n.id}`, { method: 'PATCH', body: { kind: 'baseline' } });
   return n;
 }

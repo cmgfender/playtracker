@@ -25,7 +25,7 @@
 // The result is stored as 'estimate' sessions: charted (and flagged) in stats, excluded
 // from streaks; anything we can't date at all stays 'baseline' (lifetime totals only).
 
-import { inTx, tx } from '../db.js';
+import { tx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
 
@@ -557,7 +557,9 @@ export function relearnStyle(db, { settings = null, log = null, now = Date.now()
   } else db.prepare("DELETE FROM settings WHERE key = 'history_style'").run();
   db.prepare("UPDATE entries SET inferred_v = 0 WHERE baseline_min > 0").run();
   log?.info?.(next ? `Learned play style from ${next.games} fully known games; re-dating history` : 'Play-style learning off; re-dating history with the default shape');
-  if (!inTx(db)) { flushRollups(db); reinferPending(db, { log, settings }); flushRollups(db); }
+  flushRollups(db);
+  reinferPending(db, { log, settings });
+  flushRollups(db);
   return true;
 }
 
@@ -708,14 +710,8 @@ export function reinferPending(db, { limit = 100000, log, settings = null } = {}
   const ids = db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
   if (!ids.length) return 0;
   const t = Date.now();
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    reinferMany(db, ids, { settings });
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  // Imports already hold a write transaction. Use a savepoint inside it.
+  tx(db, () => reinferMany(db, ids, { settings }));
   log?.info?.(`Dated pre-tracking history for ${ids.length} titles in ${Date.now() - t}ms`);
   return ids.length;
 }

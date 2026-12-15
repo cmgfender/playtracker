@@ -1,3 +1,4 @@
+import '../public/offline-edits.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -5,7 +6,7 @@ import { readFileSync } from 'node:fs';
 // Run the actual client against disposable network, DOM and IndexedDB stand-ins.
 // Recreating a client keeps the persistent stores and discards page state.
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall }) {
+function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall, history, location = {pathname:'/'} }) {
   const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   const apiSource = chunk('export async function api(', '/** A tap the iPhone app').replace('export ', '');
   const bootSource = chunk('let themeWatch = false;', '// offline support needs');
@@ -14,7 +15,7 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     const path = url.replace('/api/v1', '');
     calls.push(path);
     const reply = await send(path, opts);
-    return new Response(JSON.stringify(reply.body ?? {}), { status: reply.status || 200 });
+    return new Response(reply.text ?? JSON.stringify(reply.body ?? {}), { status: reply.status || 200, headers: reply.headers });
   };
   const store = {
     getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k),
@@ -24,18 +25,22 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     queueMicrotask(() => r.onsuccess?.());
     return r;
   };
-  const answers = { get: k => stall === 'read' ? {} : request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
-  const indexedDB = { open: () => stall === 'open' ? {} : request({ transaction: () => ({ objectStore: () => answers }) }) };
+  const answers = { getAllKeys: () => request([...db.keys()]), delete: k => db.delete(k), get: k => stall === 'read' ? {} : request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
+  const indexedDB = { open: () => stall === 'open' ? {} : request({ transaction: () => {
+    const tx = { objectStore: () => answers };
+    setImmediate(() => tx.oncomplete?.());
+    return tx;
+  } }) };
   const body = [
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
-    "const sessionStorage = localStorage, current = () => '/', route = () => { main.innerHTML = 'library'; };",
+    "const sessionStorage = localStorage, location = window.location, current = () => location.pathname, route = () => { main.innerHTML = 'library'; };",
     'const watchSync = () => {}, refreshYear = () => {}, refreshDupeBadge = () => {};',
     'const document = {documentElement:{classList:{toggle() {}}}};',
     apiSource, bootSource, 'return {api, boot, state};',
   ].join('\n');
   const run = new Function('window','fetch','indexedDB','localStorage','main',body);
-  return { ...run({vestigoApp:{mode}},fetch,indexedDB,store,main), main, calls };
+  return { ...run({vestigoApp:{mode}, history, location},fetch,indexedDB,store,main), main, calls };
 }
 const allowed = { body: { auth_enabled:true, authenticated:true } };
 const offline = () => { throw new Error('offline'); };
@@ -232,4 +237,252 @@ test('a malformed status never opens the library or erases the last valid offlin
   const again = client({...stores,send:offline});
   await again.boot();
   assert.equal(again.main.innerHTML, 'library');
+});
+
+test('a malformed library response cannot overwrite the last readable iPhone copy', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const saved = { items: [{ title: 'Lantern Lake' }] };
+  let reply = {body:saved};
+  const c = client({...stores, send:path => path === '/games' ? reply : ok(path)});
+  await c.boot();
+  await c.api('/games');
+  await tick();
+  reply = {text:'<html>Maintenance</html>'};
+  await c.api('/games').catch(() => {});
+  await tick();
+  const next = client({...stores, send:offline});
+  await next.boot();
+  assert.deepEqual(await next.api('/games'), saved);
+});
+
+test('a cached status cannot confirm a new login even if the worker supplies it', async () => {
+  const c = client({send:() => ({ ...allowed, headers:{ 'X-Vestigo-Offline':'1234' } })});
+  await c.boot({afterLogin:true});
+  assert.match(c.main.innerHTML, /Try again/);
+  assert.deepEqual(c.calls, ['/auth/status']);
+});
+
+test('a background badge cannot hide an offline library that is still on screen', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const live = client({...stores,send:ok});
+  await live.boot();
+  await live.api('/games');
+  await tick();
+  const next = client({...stores,send:path => path === '/stats/years' ? ok(path) : offline()});
+  await next.boot();
+  await next.api('/games');
+  const t = next.state.offline;
+  assert.ok(t);
+  await next.api('/stats/years');
+  assert.equal(next.state.offline, t);
+});
+
+const restorePath = '/backups/vestigo-before-import-2026-12-10-120000.db/restore';
+
+test('phone restore retires the previous library and pending reads across restart', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  let release, title = 'Lantern Lake';
+  const c = client({...stores, send:path => {
+    if (path === restorePath) return {body:{ok:true,safety:'saved.db',after:{games:1}}};
+    if (path === '/games/2' && title === 'Lantern Lake') return new Promise(resolve => { release = resolve; });
+    if (path.startsWith('/games/')) return {body:{title}};
+    return ok(path);
+  }});
+  await c.boot();
+  await c.api('/games/1');
+  await c.api('/games');
+  const old = c.api('/games/2').catch(() => null);
+  await c.api(restorePath,{method:'POST',body:{token:'preview'}});
+  title = 'Morning Tide';
+  await c.api('/games/2');
+  release({body:{title:'Lantern Lake'}});
+  await old;
+  await tick();
+  const next = client({...stores,send:offline});
+  await next.boot();
+  assert.equal(next.main.innerHTML, 'library');
+  await assert.rejects(next.api('/games/1'), e => e.offline);
+  await assert.rejects(next.api('/games'), e => e.offline);
+  assert.equal((await next.api('/games/2')).title, 'Morning Tide');
+});
+
+test('phone keeps saved games after a restore preview or refusal', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const c = client({...stores,send:path => path === restorePath ? {status:409} :
+    path.startsWith(restorePath) ? {body:{token:'preview'}} : ok(path)});
+  await c.boot();
+  await c.api('/games/1');
+  await c.api(restorePath + '?dry_run=true',{method:'POST'});
+  await assert.rejects(c.api(restorePath,{method:'POST'}), e => e.status === 409);
+  await tick();
+  assert.equal((await client({...stores,send:offline}).api('/games/1')).ok,true);
+});
+
+test('a proxy page or incomplete reply cannot confirm a library restore', async () => {
+  for (const reply of [{text:'<html>Maintenance</html>'},{body:{}},{body:{ok:true}}]) {
+    const c = client({send:() => reply});
+    await assert.rejects(c.api(restorePath,{method:'POST',body:{token:'preview'}}), /confirm.*restor/i);
+  }
+});
+
+test('phone restart after restore dispatch cannot reopen old IDs before the receipt arrives', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  let release, started;
+  const sent = new Promise(resolve => { started = resolve; });
+  const c = client({...stores,send:path => path === restorePath ?
+    new Promise(resolve => { release = resolve; started(); }) : ok(path)});
+  await c.boot();
+  await c.api('/games/1');
+  await tick();
+  const write = c.api(restorePath,{method:'POST',body:{token:'preview'}});
+  await sent;
+  try {
+    const next = client({...stores,send:offline});
+    await next.boot();
+    assert.equal(next.main.innerHTML,'library');
+    await assert.rejects(next.api('/games/1'), e => e.offline);
+  } finally { release({body:{ok:true,safety:'saved.db'}}); await write; }
+});
+
+test('a dropped restore receipt cannot let an earlier read repopulate phone storage', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  let release;
+  const c = client({...stores,send:path => {
+    if (path === restorePath) return offline();
+    if (path === '/games/1') return new Promise(resolve => { release = resolve; });
+    return ok(path);
+  }});
+  await c.boot();
+  const pending = c.api('/games/1').catch(() => null);
+  await assert.rejects(c.api(restorePath,{method:'POST'}), /confirm the restore/);
+  release({body:{title:'Lantern Lake'}});
+  await pending;
+  await tick();
+  const next = client({...stores,send:offline});
+  assert.equal((await next.api('/auth/status')).authenticated, true);
+  await assert.rejects(next.api('/games/1'), e => e.offline);
+});
+
+for (const operation of ['rename','delete','missing','preview','refused']) {
+  test('phone offline game after ' + operation + ' and delayed earlier replies', async () => {
+    const id = '/games/1', old = {id:1,title:'Night Sky',notes:'old',minutes:17}, other = {id:2,title:'Pines',minutes:30};
+    const detail = {...old, sessions:[{minutes:17}]};
+    const page = {items:[old,other],total:2};
+    const releases = [];
+    const stores = {db:new Map(), storage:new Map()};
+    let send = ok;
+    const c = client({...stores,send:path => send(path)});
+    await c.api('/auth/status');
+    const read = (path,data,wait) => {
+      send = () => wait ? new Promise(resolve => releases.push(() => resolve({body:data}))) : {body:data};
+      return c.api(path);
+    };
+    await read('/games', page);
+    await read(id, detail);
+    await read('/games/2', other);
+    const pending = [read('/games', page, true),read(id,detail,true)];
+    const gone = operation === 'delete' || operation === 'missing';
+    const name = operation === 'rename' ? 'Clear Sky' : old.title;
+    const method = operation === 'rename' ? 'PATCH' : operation === 'missing' ? 'GET' : 'DELETE';
+    const path = operation === 'preview' ? id + '?force=true&dry_run=true' : id;
+    const status = operation === 'refused' ? 409 : operation === 'missing' ? 404 : 200;
+    const reply = operation === 'rename' ? {...old,title:name,notes:'edited',change:{id:42}} :
+      status === 404 ? {error:'Game not found'} : status === 409 ? {error:'Conflict'} : {ok:true};
+    send = () => ({status,body:reply});
+    if (status === 200) await c.api(path,{method});
+    else await assert.rejects(c.api(path,{method}),e => e.status === status);
+    assert.equal(releases.length,2);
+    for (const release of releases) release();
+    await Promise.allSettled(pending);
+    await tick();
+    const next = client({...stores,send:offline});
+    const saved = path => next.api(path).catch(e => { assert.ok(e.offline); return null; });
+    const game = await saved(id);
+    const list = await saved('/games');
+    if (gone) assert.equal(game,null);
+    else {
+      assert.equal(game.title,name);
+      assert.equal(game.notes,operation==='rename' ? 'edited' : 'old');
+      assert.deepEqual(game.sessions,detail.sessions);
+    }
+    assert.deepEqual(list.items.map(g => g.title),gone ? ['Pines'] : [name,'Pines']);
+    assert.equal(list.total,gone ? 1 : 2);
+    assert.equal((await saved('/games/2')).title,'Pines');
+  });
+}
+
+for (const order of ['separate games', 'same game', 'reversed']) {
+  test('phone overlapping edits of ' + order, async () => {
+    const a = {id:1, title:'Lake'}, b = {id:2,title:'Mountain'};
+    const id = order === 'separate games' ? 2 : 1;
+    const stops = [];
+    const stores = {db:new Map(), storage:new Map()};
+    const c = client({...stores,send:(path,opts) => {
+      if (opts.method === 'PATCH') return new Promise(resolve => stops.push(() => resolve({body:JSON.parse(opts.body)})));
+      if (path === '/auth/status') return allowed;
+      return {body:path === '/games' ? {items:[a,b],total:2} : path === '/games/1' ? a : b};
+    }});
+    for (const path of ['/auth/status','/games','/games/1','/games/2']) await c.api(path);
+    await tick();
+    const save = (id,title) => c.api('/games/'+id,{method:'PATCH',body:{id,title}});
+    const first = save(1,'Day');
+    const second = save(id,'Night');
+    const reverse = order === 'reversed';
+    stops[reverse ? 1 : 0]();
+    await (reverse ? second : first);
+    stops[reverse ? 0 : 1]();
+    await (reverse ? first : second);
+    const next = client({...stores,send:offline});
+    const saved = path => next.api(path);
+    assert.equal((await saved('/games/1')).title, id === 2 ? 'Day' : 'Night');
+    assert.equal((await saved('/games/2')).title, id === 2 ? 'Night' : 'Mountain');
+    assert.deepEqual((await saved('/games')).items.map(g => g.title),id === 2 ? ['Day','Night'] : ['Night','Mountain']);
+  });
+}
+
+test('the phone page uses saved detail to adjust totals for an off-page deletion only once', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const first = {id:1,title:'Highland',minutes:85};
+  const other = {id:2,title:'Meadow',minutes:30,hidden:false,entry_count:1,platforms:['manual']};
+  const initial = {total:3,limit:1,items:[first],total_minutes:135,max_minutes:85};
+  const all = '/games?limit=1&hidden=all&sort=playtime';
+  const c = client({...stores,send:(p,opt) => p === '/auth/status' ? allowed : opt.method === 'DELETE' ?
+    {body:{ok:true}} : {body:p === all ? initial : other}});
+  await c.api('/auth/status');
+  await c.api(all);
+  await c.api('/games/2');
+  await c.api('/games/2',{method:'DELETE'});
+  await c.api('/games/2',{method:'DELETE'});
+  const cold = client({...stores,send:offline});
+  assert.deepEqual(await cold.api(all),{...initial,total:2,total_minutes:105});
+});
+
+test('the iPhone drops saved tab trails across sign-out and library restore, preserving them on refusal', async () => {
+  for (const op of ['logout','denied','restore','refused']) {
+    const stores = {db:new Map(),storage:new Map([['vestigo-tabs','{"/library":[{"p":"/game/8"}]}']])};
+    const c = client({...stores,send:p => p === '/auth/status' ? allowed : op === 'denied'
+      ? {status:401} : op === 'refused' ? {status:409} : {body:{ok:true,safety:'old.db'}}});
+    await c.api('/auth/status');
+    c.state.memoryDraft = { picks: new Map([['private', 1]]) };
+    const path = op === 'logout' ? '/auth/logout' : op === 'denied' ? '/games' : '/backups/old.db/restore';
+    await c.api(path,{method:op === 'denied' ? 'GET' : 'POST'}).catch(()=>{});
+    assert.equal(stores.storage.has('vestigo-tabs'),op === 'refused',op);
+    assert.equal(!!c.state.memoryDraft,op === 'refused',op);
+  }
+});
+
+test('reauthentication returns to the clean import section without reusing a private route or draft', async () => {
+  for (const [path, action, expected] of [
+    ['/settings#import','denied','/settings#import'], ['/settings#import','logout','/'],
+    ['/settings#import','restore','/'], ['/game/52','denied','/'], ['/library?q=private','denied','/'],
+  ]) {
+    let next;
+    const history = {state:{tab:'/more',n:3,y:900},replaceState:(state,_,url)=>{ next = [state,url]; }};
+    const c = client({history,location:new URL(path,'https://example.test'),send:p => p === '/auth/status' ? allowed
+      : action === 'denied' ? {status:401} : {body:{ok:true,safety:'old.db'}}});
+    await c.api('/auth/status');
+    const write = action === 'denied' ? '/import' : action === 'restore' ? '/backups/old.db/restore' : '/auth/logout';
+    await c.api(write,{method:'POST'}).catch(e => { if (action !== 'denied') throw e; });
+    assert.deepEqual(next,[{n:0},expected]);
+  }
 });

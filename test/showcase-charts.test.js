@@ -59,6 +59,12 @@ test('demo: platforms by year, the week grid, rarity and today\'s hours agree wi
   assert.ok(g.every((row) => row.length === 24));
   for (let h = 0; h < 24; h++) assert.ok(Math.abs(sum(g.map((row) => row[h])) - s.clock.hours[h]) <= 4, `hour ${h}`); // 7 values each rounded
   for (let w = 0; w < 7; w++) assert.ok(Math.abs(sum(g[w]) - s.clock.weekday[w]) <= 12, `weekday ${w}`); // 24 values each rounded
+  // each platform by hour: together they make the clock's hours, most played first
+  const pl = s.clock.platforms;
+  assert.ok(pl.length >= 1 && pl.every((p) => p.hours.length === 24 && p.hours.every((m) => m >= 0)));
+  for (let h = 0; h < 24; h++) assert.ok(Math.abs(sum(pl.map((p) => p.hours[h])) - s.clock.hours[h]) <= 2, `platform hours at ${h}`);
+  const tot = pl.map((p) => sum(p.hours));
+  assert.deepEqual(tot, [...tot].sort((a, b) => b - a), 'most played first');
   assert.equal(s.rarity.steps.length, RARITY_STEPS.length);
   assert.equal(sum(s.rarity.steps.map((x) => x.count)), s.rarity.total);
   assert.equal(s.today.hours.length, 24);
@@ -83,4 +89,34 @@ test('rarity steps: from is in, to is out, 100% is in the last', () => {
   assert.deepEqual(out.steps.map((x) => x.count), [2, 2, 1, 1, 2, 2]);
   assert.equal(out.total, 10, 'a negative rarity is not counted');
   assert.equal(raritySpread(fake([])), null);
+});
+
+test('the year race names each month\'s own top game, even one outside the year\'s top six', async () => {
+  let outsider;
+  const s = await showcase((db) => {
+    seedDemo(db, {});
+    const year = new Date().getFullYear();
+    // a game with no play this year gets one big January day: the month's leader, not a racer
+    const g = db.prepare(`SELECT g.id, g.title FROM games g WHERE g.hidden = 0 AND g.id NOT IN
+      (SELECT game_id FROM play_days WHERE day >= ? AND game_id IS NOT NULL) ORDER BY g.id LIMIT 1`).get(`${year}-01-01`);
+    const jan = db.prepare(`SELECT game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day BETWEEN ? AND ? GROUP BY game_id ORDER BY m DESC LIMIT 1`).get(`${year}-01-01`, `${year}-01-31`);
+    const row = db.prepare('SELECT session_id, entry_id, platform FROM play_days LIMIT 1').get();
+    db.prepare('INSERT INTO play_days (session_id, entry_id, game_id, platform, day, minutes) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(row.session_id, row.entry_id, g.id, row.platform, `${year}-01-20`, (jan?.m || 0) + 30);
+    outsider = g;
+  });
+  const race = s.year_race;
+  assert.deepEqual(violations(s), []);
+  assert.ok(Array.isArray(race.leaders));
+  const jan = race.leaders.find((l) => l.month === `${race.year}-01`);
+  assert.equal(jan.game_id, outsider.id);
+  assert.equal(jan.title, outsider.title);
+  assert.ok(!race.games.some((g) => g.game_id === outsider.id), 'it is not one of the racers');
+  // every leader is a real month of the race, in order, and no racer beats it in its month
+  const at = new Map(race.months.map((k, i) => [k, i]));
+  let last = -1;
+  for (const l of race.leaders) {
+    assert.ok(at.has(l.month)); assert.ok(at.get(l.month) > last); last = at.get(l.month);
+    for (const g of race.games) assert.ok(g.minutes[at.get(l.month)] <= l.minutes + 0.1, `${g.title} in ${l.month}`);
+  }
 });

@@ -49,8 +49,12 @@ describe('Vestigo web UI: desktop scan 2 fixes', UI, () => {
     S = await startApp();
     long = (await S.ok('/games', { method: 'POST', body: { title: 'Long Haul', status: 'playing' } })).id;
     crumb = (await S.ok('/games', { method: 'POST', body: { title: 'Quick Launch' } })).id;
-    const now = Date.now();
-    // one sitting seen in two parts, back to back: live play 50 to 20 minutes ago, then the next check to 8 minutes ago
+    // Sessions groups by local start day before folding consecutive reports.
+    // Keep this same-day fixture intact even when CI runs at 00:20–00:49.
+    const evening = new Date();
+    evening.setDate(evening.getDate() - 1);
+    const now = evening.setHours(18, 0, 0, 0);
+    // one sitting seen in two parts, back to back
     await S.ok('/sessions', { method: 'POST', body: { game_id: long, minutes: 30, started_at: now - 50 * MIN, ended_at: now - 20 * MIN } });
     await S.ok('/sessions', { method: 'POST', body: { game_id: long, minutes: 12, started_at: now - 20 * MIN, ended_at: now - 8 * MIN } });
     await S.ok('/sessions', { method: 'POST', body: { game_id: long, minutes: 60, ended_at: now - 30 * HOUR } });

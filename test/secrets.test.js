@@ -56,7 +56,7 @@ test('the iCloud copy holds no sign-in, in any byte; the library keeps its own',
     assert.deepEqual(c.nintendo.state, { persona: 'Mii' });
     assert.equal(c.xbox.state.beyond_cap_token, 'continuation-not-a-secret');
     // everything taken is handed back, and the library itself is untouched
-    assert.equal(taken.v, 1);
+    assert.equal(taken.v, 2);
     assert.equal(Object.keys(taken.accounts).length, 4);
     assert.deepEqual(Object.keys(taken.settings).sort(), ['igdb_client_secret', 'webhook_url', 'yamtrack_password']);
     assert.equal(accounts(file).psn.state.refresh_token, SECRETS[3]);
@@ -80,11 +80,17 @@ test('the iCloud copy holds no sign-in, in any byte; the library keeps its own',
 
 test('putting back never replaces a newer sign-in, and only goes to the same account', () => {
   const db = new DatabaseSync(':memory:');
-  db.exec("CREATE TABLE accounts(id INTEGER PRIMARY KEY, platform TEXT, config TEXT, state TEXT); CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)");
-  db.prepare('INSERT INTO accounts VALUES (1, ?, ?, ?)').run('steam', JSON.stringify({ api_key: 'NEW' }), '{}');
-  db.prepare('INSERT INTO accounts VALUES (2, ?, ?, ?)').run('xbox', '{}', '{}');
+  db.exec("CREATE TABLE accounts(id INTEGER PRIMARY KEY, platform TEXT, config TEXT, state TEXT, created_at INTEGER); CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)");
+  db.prepare('INSERT INTO accounts VALUES (1, ?, ?, ?, 1)').run('steam', JSON.stringify({ api_key: 'OLD' }), '{}');
+  db.prepare('INSERT INTO accounts VALUES (2, ?, ?, ?, 2)').run('psn', JSON.stringify({ npsso: 'x' }), '{}');
+  db.prepare('INSERT INTO settings VALUES (?, ?)').run('yamtrack_password', JSON.stringify('old'));
+  db.prepare('INSERT INTO settings VALUES (?, ?)').run('webhook_url', JSON.stringify('https://h'));
+  const payload = takeSecrets(db);
+  payload.settings.password_hash = 'no';
+  db.prepare('UPDATE accounts SET config=? WHERE id=1').run(JSON.stringify({api_key:'NEW'}));
+  db.exec("UPDATE accounts SET platform='xbox' WHERE id=2");
   db.prepare('INSERT INTO settings VALUES (?, ?)').run('yamtrack_password', JSON.stringify('mine'));
-  const n = putSecrets(db, { v: 1, accounts: { '1:steam': { config: { api_key: 'OLD' } }, '2:psn': { config: { npsso: 'x' } } }, settings: { yamtrack_password: 'old', webhook_url: 'https://h' , password_hash: 'no' } });
+  const n = putSecrets(db, payload);
   assert.equal(n, 1, 'only the empty webhook');
   assert.equal(JSON.parse(db.prepare('SELECT config FROM accounts WHERE id = 1').get().config).api_key, 'NEW');
   assert.equal(db.prepare('SELECT config FROM accounts WHERE id = 2').get().config, '{}', 'id 2 is not a PSN account');

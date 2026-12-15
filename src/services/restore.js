@@ -1,6 +1,6 @@
 // Restore library records only. The live connection, sign-ins and device settings stay in place.
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { tx } from '../db.js';
 import { HttpError } from '../util.js';
@@ -26,12 +26,12 @@ function check(db, source) {
 
 // Merge two ordered streams in bounded pages. Only field names and counts
 // leave the server, never the old or current text of personal notes.
-function* records(db, table) {
+function* pages(db, table) {
   // Use the game's own key for one-to-one metadata. A tag group is one
   // comparison unit, sorted explicitly so insertion order never matters.
   let sql;
   if (table === 'dismissed_duplicates') sql = 'SELECT key id,created_at FROM dismissed_duplicates WHERE key>? ORDER BY key';
-  else if (table === 'entries') sql = 'SELECT * FROM entries WHERE id>? ORDER BY id';
+  else if (table === 'entries' || table === 'games') sql = 'SELECT * FROM ' + table + ' WHERE id>? ORDER BY id';
   else if (table === 'game_meta' || table === 'suggest_feedback') sql = 'SELECT game_id id,* FROM ' + table + ' WHERE game_id>? ORDER BY game_id';
   else if (table === 'game_tags') sql = 'SELECT game_id id,game_id,json_group_array(json_array(kind,name)) tags FROM (SELECT * FROM game_tags WHERE game_id>? ORDER BY game_id,kind,name) GROUP BY game_id ORDER BY game_id';
   else sql = 'SELECT r.*,e.game_id FROM ' + table + ' r JOIN entries e ON e.id=r.entry_id WHERE r.id>? ORDER BY r.id';
@@ -39,14 +39,42 @@ function* records(db, table) {
   let cursor = table === 'dismissed_duplicates' ? '' : Number.MIN_SAFE_INTEGER;
   for (;;) {
     const rows = read.all(cursor);
-    yield* rows;
+    yield rows;
     if (rows.length < 500) return;
     cursor = rows.at(-1).id;
   }
 }
 
-function compareRecords(db, source, table, fields) {
-  const a = records(db,table), b = records(source,table);
+function* records(db, table, fingerprint) {
+  for (const rows of pages(db, table)) {
+    fingerprint?.update(table, rows);
+    yield* rows;
+  }
+}
+
+// Size and mtime describe only the main file. SQLite can commit a change
+// entirely in its WAL. Hash what the read transaction actually sees, in the
+// same order on both passes. Bound each hash input for the native JS bridge.
+function savedContent() {
+  let hash = '';
+  return {
+    update(table, rows) {
+      hash = createHash('sha256').update(hash).update(JSON.stringify([table, rows])).digest('hex');
+    },
+    digest() { return hash; },
+  };
+}
+
+function checkContent(source, expected) {
+  const hash = savedContent();
+  for (const table of tables) {
+    for (const rows of pages(source, table)) hash.update(table, rows);
+  }
+  if (hash.digest() !== expected) stale();
+}
+
+function compareRecords(db, source, table, fields, fingerprint) {
+  const a = records(db,table), b = records(source,table,fingerprint);
   let left = a.next().value, right = b.next().value, count = 0;
   while (left || right) {
     const takeLeft = !right || (left && left.id <= right.id);
@@ -66,12 +94,13 @@ function compareRecords(db, source, table, fields) {
 }
 
 // Even swaps with identical grand totals should be visible before confirmation.
-function compareGames(db, source) {
+function compareGames(db, source, fingerprint) {
   const query = `SELECT g.*,COALESCE(SUM(CASE WHEN e.excluded=0 THEN e.playtime_min END),0) minutes
     FROM games g LEFT JOIN entries e ON e.game_id=g.id GROUP BY g.id ORDER BY g.id`;
   const live = new Map(db.prepare(query).all().map(g => [g.id,g]));
   const changes = new Map();
-  const recordsChanged = Object.fromEntries(tables.filter(t => t !== 'games').map(t => [t, compareRecords(db,source,t,changes)]));
+  for (const rows of pages(source, 'games')) fingerprint.update('games', rows);
+  const recordsChanged = Object.fromEntries(tables.filter(t => t !== 'games').map(t => [t, compareRecords(db,source,t,changes,fingerprint)]));
   const result = { removed:0, added:0, modified:0, examples:[], recordsChanged };
   const change = (kind, before, after) => {
     result[kind]++;
@@ -142,13 +171,18 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       const before = summary(db);
       const after = summary(source);
       if (preview) {
-        pending = { token:randomUUID(), version:version(), until:Date.now()+300000, after:JSON.stringify(after) };
-        return { before, after, games:compareGames(db,source), token:pending.token };
+        const hash = savedContent();
+        const games = compareGames(db,source,hash);
+        pending = { token:randomUUID(), version:version(), until:Date.now()+300000, content:hash.digest() };
+        return { before, after, games, token:pending.token };
       }
       const expected = pending;
       pending = null;
-      if (expected.after !== JSON.stringify(after)) stale();
-      const safety = await backups.beforeRestore();
+      checkContent(source, expected.content);
+      // Refuse before replacing anything. The client can safely keep its
+      // offline games after this response, even if the backup disk is full.
+      const safety = await backups.beforeRestore().catch(() => null);
+      if (!safety) refuse('Could not save a safety copy. Your library is unchanged. Check free space and write access in the backup folder, then preview again.');
       return tx(db, () => {
         if (expected.version !== version() || app.sync?.running?.size) stale();
         replace(db,source);

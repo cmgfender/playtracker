@@ -245,7 +245,7 @@ export async function game(view, id, stale) {
       <div class="in">
         ${cover(g)}
         <div class="grow">
-          <div class="row wrap" style="margin-bottom:8px">${g.platforms.map(platTag).join('')}</div>
+          <div class="row wrap" style="margin-bottom:8px">${g.manual_system ? `<span class="plat">${esc(g.manual_system)}</span>` : g.platforms.map(platTag).join('')}</div>
           <h1>${esc(g.title)}</h1>
           ${relLine ? `<div class="hero-rel small" id="g-release">${relLine}</div>` : ''}
           ${(() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}
@@ -485,12 +485,14 @@ export async function game(view, id, stale) {
       <button class="mitem" id="g-merge" role="menuitem">${icon('merge')}<span class="grow">Same game as another…</span></button>
       ${toggleItem('g-hidden', g.hidden, 'Hide from library', 'Its hours still count')}
       ${toggleItem('g-lock', g.merge_locked, 'Keep new copies apart', 'A new copy with this title becomes its own game')}
+      <button class="mitem" id="g-checkup" role="menuitem">${icon('check')}<span class="grow">Check this game<span class="d">Everything known about it, and what to fix</span></span></button>
       <button class="mitem" id="g-fixes" role="menuitem">${icon('undo')}<span class="grow">Recent fixes</span></button>
       <button class="mitem danger" id="g-del" role="menuitem">${icon('trash')}<span class="grow">Delete…</span></button></div>`,
     onMount(el, close) {
       const on = (sel, fn) => el.querySelector(sel).addEventListener('click', fn);
       on('#g-edit', () => { close(); editGame(); });
       on('#g-merge', () => { close(); openFix(g, 'merge'); });
+      on('#g-checkup', () => { close(); navigate(`/librarian/checkup/game/${id}`); });
       on('#g-fixes', () => { close(); navigate('/librarian/fixes'); });
       // quick toggles: made at once, and their toast takes them back
       const flip = (key, msg) => async (ev) => {
@@ -625,12 +627,12 @@ function hoursLine(e, g) {
 function datedLine(e) {
   const h = e.history;
   if (!h) return '';
-  if (h.mode === 'undated') return 'Left out of charts: the hours count, on no date';
-  if (!h.window) return `No dates yet: the hours count, on no date${h.enrich_pending ? ' · reading achievement times…' : ''}`;
+  if (h.mode === 'undated') return 'These hours count toward your lifetime total and stay off the charts.';
+  if (!h.window) return `No dates yet. These hours count toward your lifetime total.${h.enrich_pending ? ' · reading achievement times…' : ''}`;
   const mine = h.manual && !h.manual.confirmed ? h.manual : null;
   const from = mine?.start ?? h.window[0]; const to = mine?.end ?? h.window[1];
   const span = `<b>${fmtDate(from, DAYF)} – ${fmtDate(to, DAYF)}</b>`;
-  const rest = h.undated ? ` · ${fmtMin(h.undated)} on no date` : '';
+  const rest = h.undated ? ` · ${fmtMin(h.undated)} undated` : '';
   if (h.manual?.stretches?.length) return `You set ${h.manual.stretches.length} stretches: ${h.manual.stretches.map(([a, b, m]) => `<b>${fmtDate(a, MONF)}${fmtDate(a, MONF) === fmtDate(b, MONF) ? '' : ` – ${fmtDate(b, MONF)}`}</b> (${fmtMin(m, { short: m >= 600 })})`).join(', ')}`;
   if (h.manual?.confirmed) return `You confirmed ${span}${rest}`;
   if (h.manual) return `You set ${span}${rest}`;

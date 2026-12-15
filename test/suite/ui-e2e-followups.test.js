@@ -148,7 +148,7 @@ describe('Vestigo web UI: a failed split and counts of one', UI, () => {
       await page.locator('#imp-go').click();
       await out.locator('b', { hasText: 'Preview: pasted data' }).waitFor();
       const preview = await out.innerText();
-      assert.match(preview, /1 game gets a status, rating or notes it did not have/);
+      assert.match(preview, /1 game gets new details such as dates, ratings or favorites/);
       assert.doesNotMatch(preview, /1 games get/);
       clean(h);
     } finally { await h.close(); }

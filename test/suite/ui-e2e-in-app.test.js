@@ -339,3 +339,119 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await close(); }
   });
 });
+
+test('phone library • retry a failed page, return to the same cover and filter favorites', UI, async () => {
+  const lib = await startApp();
+  let h;
+  try {
+    const games = Array.from({length:302},(_,i) => ({title:'Garden '+(1000+i),platform:'PC',playtime_minutes:310-i,favorite:i===4||i===8}));
+    await lib.ok('/import',{method:'POST',body:{games}});
+    h = await openPage(browser,lib.origin,{viewport:{width:375,height:667},reducedMotion:'reduce'});
+    const {page} = h;
+    await page.addInitScript(() => { window.vestigoApp = {mode:'server',nav(){},haptic(){},openSettings(){}}; });
+    let attempts = 0;
+    await page.route('**/api/v1/games?**',route => {
+      const q = new URL(route.request().url()).searchParams;
+      if (q.get('offset') === '120' && ++attempts === 1) return route.fulfill({status:503,json:{error:'Paused'}});
+      return route.continue();
+    });
+    await page.goto(lib.origin + '/library?sort=title');
+    const items = page.locator('#lib-items .tile');
+    await items.nth(119).scrollIntoViewIfNeeded();
+    await page.locator('#lib-more button').waitFor();
+    assert.equal(await items.count(),120);
+    await page.locator('#lib-more button').click();
+    const card = items.nth(167);
+    await card.scrollIntoViewIfNeeded();
+    const title = await card.locator('.t').innerText();
+    const y = await page.evaluate(() => scrollY);
+    const returned = async () => {
+      await page.locator('#lib-items .tile').nth(167).waitFor();
+      await h.settle();
+      assert.equal(await card.locator('.t').innerText(),title);
+      assert.ok(Math.abs(await page.evaluate(() => scrollY)-y)<=2);
+    };
+    await card.click();
+    await page.locator('.topbar .top-back').click();
+    await returned();
+    await page.locator('.tabbar a[href="/stats"]').click();
+    await page.locator('#view h1').filter({hasText:'Activity'}).waitFor();
+    await page.locator('.tabbar a[href="/library"]').click();
+    await returned();
+    const star = page.getByRole('button',{name:'Favorites only'});
+    await star.click();
+    await page.waitForFunction(() => document.querySelectorAll('#lib-items .tile').length === 2);
+    assert.equal(await star.getAttribute('aria-pressed'),'true');
+    assert.equal(new URL(page.url()).searchParams.get('sort'),'title');
+    await page.locator('#lib-view-t').click();
+    await page.locator('#lib-items .li').first().waitFor();
+    assert.doesNotMatch(await page.locator('#lib-items').innerText(),/Never played/);
+    for (const width of [320,375,430]) {
+      await page.setViewportSize({width,height:667});
+      const geometry = await page.evaluate(() => ({
+        overflow:document.documentElement.scrollWidth-innerWidth,
+        controls:[...document.querySelectorAll('#lib-q,#lib-view-t,#lib-sort,#lib-favorites,.lib-row2 .fbtn')]
+          .map(b=>Math.min(b.getBoundingClientRect().height,b.getBoundingClientRect().width)),
+      }));
+      assert.ok(geometry.overflow<=1);
+      assert.ok(geometry.controls.every(n=>n>=44));
+    }
+    await star.click();
+    await page.waitForFunction(() => document.querySelectorAll('#lib-items .li').length >= 120);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  } finally { await h?.close(); lib.close(); }
+});
+
+test('320px phone retains PS2 drafts across tabs, clears saved choices and shows matching totals', UI, async () => {
+  const lib = await startApp();
+  const { page, close } = await openPage(browser, lib.origin, { viewport: { width: 320, height: 640 } });
+  try {
+    await lib.ok('/import', { method: 'POST', body: { games: [
+      { title: 'Lantern Lake', platform: 'PC', playtime_minutes: 360 },
+    ] } });
+    await page.addInitScript(() => {
+      window.vestigoApp = Object.freeze({ mode:'server', demo:false, nav() {}, haptic() {}, openSettings() {} });
+    });
+    const tab = path => page.locator('.tabbar a[href="' + path + '"]').click();
+    const openMemories = () => page.getByRole('link', { name:'Remember old games', exact:true }).click();
+    await page.goto(lib.origin + '/librarian');
+    await openMemories();
+    await page.locator('[data-system=ps2]').click();
+    await page.locator('#mem-era').selectOption('2000');
+    const ssx = page.getByRole('article', { name:'SSX', exact:true });
+    await ssx.getByRole('button', { name:'Beat it' }).click();
+    await ssx.locator('[data-when]').selectOption('2000');
+    await ssx.locator('[data-hours]').fill('7.5');
+    await tab('/stats');
+    await page.getByRole('heading', { level:1, name:'Activity', exact:true }).waitFor();
+    await tab('/librarian');
+    await ssx.waitFor();
+    assert.equal(await page.locator('#mem-system').inputValue(), 'ps2');
+    assert.equal(await page.locator('#mem-era').inputValue(), '2000');
+    assert.equal(await ssx.locator('[data-hours]').inputValue(), '7.5');
+    assert.equal(await ssx.locator('[data-when]').inputValue(), '2000');
+    await page.getByRole('button', { name:'Review 1 game' }).click();
+    await page.getByText('PlayStation 2 · Beaten · 2000 · 7h 30m').waitFor();
+    await page.getByRole('button', { name:'Save 1 game' }).click();
+    await page.getByText(/2 games checked · 13h 30m of play/).waitFor();
+    await openMemories();
+    await page.locator('#mem-system').waitFor();
+    assert.equal(await page.locator('.mem-tray').isVisible(), false);
+    await tab('/library');
+    await page.getByText('2 games · 13h 30m total').waitFor();
+    await page.locator('.top-more').click();
+    await page.locator('#view a[href="/settings"]').click();
+    await page.getByRole('searchbox', { name:'Search settings' }).fill('backups');
+    await page.getByRole('button', { name:'Export & backups Section', exact:true }).click();
+    await page.getByText(/Automatic backups are unavailable/).waitFor();
+    assert.equal(await page.getByLabel('Backup time').count(), 0);
+    await tab('/stats');
+    await page.getByRole('heading', { level:1, name:'Activity', exact:true }).waitFor();
+    await tab('/library');
+    await page.getByRole('heading', { level:1, name:'Export & backups', exact:true }).waitFor();
+    await page.getByRole('button', { name:'Back to Settings' }).click();
+    await page.getByRole('button', { name:'Back to More' }).click();
+    await page.getByRole('button', { name:'Back to Library' }).click();
+    await page.getByText('2 games · 13h 30m total').waitFor();
+  } finally { await close(); lib.close(); }
+});

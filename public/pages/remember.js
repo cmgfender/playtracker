@@ -1,26 +1,38 @@
-import { api, cover, esc, fmtMin, navigate, plural, rerender } from '../app.js';
+import { exactPlaytime } from '../playtext.js';
+import { api, cover, esc, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
-import { memoryRows, retroClues } from '../memories.js';
+import { memoryKey as fold, memoryRows, retroClues } from '../memories.js';
 
-const fold = t => t.normalize('NFKD').toLowerCase().replace(/[^\p{Letter}\p{Number}]/gu,'');
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
 const key = g => fold(g.library_title || g.title);
+// Decorative media behind the actual cover. If artwork is unavailable,
+// the built-in selection still has a distinct cartridge or disc sleeve.
+const cartridge = new Set(['nes','snes','n64','gb','gbc','gba','nds','3ds','switch','switch2','vita','genesis','sms','atari2600']);
+const sleeve = platform => cartridge.has(platform) ? 'mem-cart' :
+  ['mobile','arcade','pc'].includes(platform) ? 'mem-poster' : 'mem-disc';
 const option = (value, text, selected) => `<option value="${esc(String(value))}"${selected ? ' selected' : ''}>${esc(String(text))}</option>`;
 
 export async function rememberGames(view, stale) {
+  // A return during Save must see the result before fetching missing games.
+  if (state.memoryDraft?.saving) {
+    await state.memoryDraft.saving.catch(() => {});
+    if (stale()) return;
+  }
   const {items,systems,igdb} = await api('/librarian/classics');
   if (stale()) return;
   const labels = Object.fromEntries(systems.map(s => [s.key, s.label]));
-  const picks = new Map(), skipped = new Set();
-  let platform = 'n64', query = '', year = '', reviewing = false, busy = false, approved = null;
+  // Retain unfinished choices in memory during navigation. Neither imported
+  // RetroAchievements files nor permission to save survive a page change.
+  const draft = state.memoryDraft ??= { picks: new Map(), skipped: new Set() };
+  const { picks, skipped } = draft;
+  let platform = systems.some(s => s.key === draft.platform) ? draft.platform : 'n64', query = '', year = '', reviewing = false, busy = false, approved = null;
   let records = [], page = 0, more = false, token = 0, loading = false, failed = false, timer, browseY = 0;
   let retro = null, clues = new Map(), visible = [];
   const current = new Date().getFullYear();
   const q = s => view.querySelector(s);
   const systemOptions = [...new Set(systems.map(s => s.family))].map(family =>
     `<optgroup label="${esc(family)}">${systems.filter(s => s.family === family).map(s => option(s.key,s.label,s.key === platform)).join('')}</optgroup>`).join('');
-  view.innerHTML = `<div class="page-h"><div><h1>Remember old games</h1>
-    <p>Find games missing from your library.</p></div></div>
+  view.innerHTML = `<div class="page-h mem-title"><h1>Remember old games</h1></div>
     <div class="memories">
       <section class="mem-browse">
         <div class="card mem-controls">
@@ -32,12 +44,15 @@ export async function rememberGames(view, stale) {
           <div class="mem-quick" role="group" aria-label="Quick system picks">${[['n64','N64'],['gamecube','GameCube'],['ps1','PS1'],['ps2','PS2'],['ps3','PS3'],['x360','Xbox 360']].map(([k,l]) =>
             `<button class="btn sm" data-system="${k}">${l}</button>`).join('')}</div>
         </div>
-        <div class="mem-info">${igdb ? 'Popular picks from IGDB and Vestigo.' : 'Built-in picks · <a class="link" href="/settings#metadata" data-link>Connect IGDB</a> for more games.'}</div>
-        <details class="mem-retro"><summary>Match RetroAchievements</summary>
+        <div class="mem-sources">
+          <div class="mem-info">${igdb ? 'IGDB + Vestigo' : '<a class="link" href="/settings#metadata" data-link>Connect IGDB</a>'}</div>
+          <details class="mem-retro"><summary>RetroAchievements</summary>
           <p>Choose your User Completion Progress JSON to highlight games on this system. The file stays on this device. You choose what to add.</p>
           <input type="file" accept="application/json,.json" aria-label="RetroAchievements progress file">
           <div role="status"></div></details>
-        <div class="mem-heading"><h2></h2><span class="mem-result" role="status"></span></div>
+        </div>
+        <div class="mem-heading"><h2></h2><span class="mem-result" role="status"></span>
+          <button class="link linkbtn" data-restore hidden></button></div>
         <div class="mem-network"></div><div class="mem-list"></div>
         <div class="mem-end"></div>
       </section>
@@ -50,7 +65,7 @@ export async function rememberGames(view, stale) {
   const browse = q('.mem-browse'), list = q('.mem-list'), review = q('.mem-review');
   const go = q('[data-go]'), back = q('[data-mem-back]'), error = q('.mem-error');
   const system = q('#mem-system'), filter = q('#mem-era'), search = q('#mem-find');
-  let onlyPicked = false;
+  let onlyPicked = false, hiddenMatches = [];
   function actions() {
     q('.mem-tray').hidden = !picks.size && !onlyPicked && !error.textContent;
     go.disabled = busy || !picks.size;
@@ -66,7 +81,7 @@ export async function rememberGames(view, stale) {
     const change = pick && g.platform !== pick.game.platform;
     const meta = [labels[g.platform],g.year,g.igdb_id ? 'IGDB' : ''].filter(Boolean).join(' · ');
     return `<article class="mem-game" data-i="${i}" aria-label="${esc(g.title)}">
-      <div class="mem-card">${cover({title:g.title,cover_url:g.cover_url})}
+      <div class="mem-card"><div aria-hidden="true">${cover({title:g.title,cover_url:g.cover_url},sleeve(g.platform))}</div>
         <div><div class="mem-meta">${esc(meta)}</div>
           <h3>${esc(g.title)}</h3>
           ${g.cue ? `<p>${esc(g.cue)}</p>` : ''}
@@ -75,15 +90,16 @@ export async function rememberGames(view, stale) {
           ${change ? `<p>Selected on ${esc(labels[pick.game.platform])}.</p>` : ''}
         </div>
       </div>
-      <div class="mem-choices">${change ? '<button class="btn sm" data-unpick>Remove selection</button>' : `
+      <div class="mem-choices" role="group" aria-label="${esc(g.title + ' · ' + labels[g.platform])}">${change ? '<button class="btn sm" data-unpick>Remove selection</button>' : `
         <button class="btn sm" data-pick="played" aria-pressed="${pick?.status === null}">Played</button>
         <button class="btn sm" data-pick="beaten" aria-pressed="${pick?.status === 'beaten'}">Beat it</button>
         <button class="btn sm ghost" data-skip>${pick ? 'Remove' : 'Skip'}</button>`}</div>
       ${pick && !change ? `<div class="mem-edit">
-        <label>When did you play?<select class="input" data-when>
-          ${option('','Year unknown',!year)}${option(g.year,'Around launch · ' + g.year,year === String(g.year))}
+        <div class="mem-when"><label>Year played<select class="input" data-when>
+          ${option('','Year unknown',!year)}${option(g.year,String(g.year),year === String(g.year))}
           ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
-        <label>Your hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label></div>` : ''}
+          <button type="button" class="link linkbtn" data-launch aria-pressed="${year === String(g.year)}">Around launch · ${g.year}</button></div>
+        <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label></div>` : ''}
     </article>`;
   }
   function draw() {
@@ -104,13 +120,16 @@ export async function rememberGames(view, stale) {
     clues = retro ? retroClues(retro,visible,labels) : new Map();
     if (retro) q('.mem-retro [role=status]').textContent = plural(clues.size,'match','matches') + ' in this list.';
     if (!onlyPicked) visible.sort((a,b) => Number(clues.has(b.platform + ':' + b.title)) - Number(clues.has(a.platform + ':' + a.title)));
+    hiddenMatches = games.filter(g => skipped.has(g.platform + ':' + key(g)));
+    const restore = q('[data-restore]');
+    restore.hidden = onlyPicked || !hiddenMatches.length;
+    restore.textContent = 'Show skipped (' + hiddenMatches.length + ')';
     q('.mem-heading h2').textContent = onlyPicked ? 'Your selections' : labels[platform];
     q('.mem-result').textContent = plural(visible.length,'game') + (loading && !onlyPicked ? ' · Checking IGDB…' : '');
     q('.mem-network').innerHTML = failed && !onlyPicked ? '<p role="status">IGDB couldn’t load. Showing built-in picks. <button class="link linkbtn" data-retry>Try again</button></p>' : '';
-    list.innerHTML = visible.map(card).join('') || `<div class="card mem-empty">${onlyPicked ? 'No games selected.' : loading ? 'Looking for releases…' : 'No more matches here. Try another year or search by title.'}</div>`;
+    list.innerHTML = visible.map(card).join('') || `<div class="card mem-empty">${onlyPicked ? 'No games selected.' : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : 'No matches here. Try another year or search by title.'}</div>`;
     q('.mem-end').innerHTML = onlyPicked ? '' : `
       ${more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
-      ${skipped.size ? `<button class="btn" data-restore>Show skipped (${skipped.size})</button>` : ''}
       <a class="link" data-link href="/librarian/dates?add=1&system=${platform}">Add a game by hand</a>
       <span>Story estimates never add hours to your playtime. Release years are for this system. Built-in dates use North America. IGDB uses North America when known, then worldwide or the earliest listed region.</span>`;
     actions();
@@ -142,16 +161,20 @@ export async function rememberGames(view, stale) {
       }
     }
   }
-  function switchSystem(k) {
+  function switchSystem(k, resume = false) {
     clearTimeout(timer);
     platform = k;
     system.value = k;
-    year = query = search.value = '';
+    draft.platform = k;
+    draft.query = search.value = resume ? draft.query || '' : '';
+    query = search.value.trim();
     const def = systems.find(s => s.key === platform);
     const last = Math.min(current,def.end || current);
     const available = [...new Set(items.filter(g => g.platform === k).map(g => g.year))].sort((a,b) => a-b);
     const years = igdb ? Array.from({length:last-def.start+1},(_,n)=>def.start+n) : available;
     filter.innerHTML = option('','All years',true) + years.map(y => option(y,y)).join('');
+    if (resume && years.some(y => String(y) === draft.year)) filter.value = draft.year;
+    draft.year = year = filter.value;
     for (const b of view.querySelectorAll('[data-system]')) b.setAttribute('aria-pressed',String(b.dataset.system === k));
     load();
   }
@@ -159,10 +182,15 @@ export async function rememberGames(view, stale) {
   filter.onchange = () => { clearTimeout(timer); loadWithFilters(); };
   function loadWithFilters() {
     query = search.value.trim();
-    year = filter.value;
+    draft.year = year = filter.value;
     load();
   }
-  search.oninput = () => { ++token; clearTimeout(timer); timer = setTimeout(loadWithFilters,300); };
+  search.oninput = () => {
+    draft.query = search.value;
+    ++token;
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!stale()) loadWithFilters(); }, 300);
+  };
   q('input[type=file]').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
@@ -184,7 +212,10 @@ export async function rememberGames(view, stale) {
     const row = e.target.closest('[data-i]');
     if (!row || busy) return;
     const pick = picks.get(key(visible[row.dataset.i]));
-    if (e.target.matches('[data-when]')) pick.year = e.target.value;
+    if (e.target.matches('[data-when]')) {
+      pick.year = e.target.value;
+      row.querySelector('[data-launch]').setAttribute('aria-pressed',String(pick.year === String(pick.game.year)));
+    }
     if (e.target.matches('[data-hours]')) {
       pick.hours = e.target.value;
       pick.invalid = !e.target.validity.valid;
@@ -198,10 +229,21 @@ export async function rememberGames(view, stale) {
     if (b.hasAttribute('data-retry')) return load(more);
     if (b.hasAttribute('data-more')) return load(true);
     if (b.hasAttribute('data-refresh')) return draw();
-    if (b.hasAttribute('data-restore')) { skipped.clear(); return draw(); }
+    if (b.hasAttribute('data-restore')) {
+      for (const g of hiddenMatches) skipped.delete(g.platform + ':' + key(g));
+      draw();
+      (list.querySelector('button') || search).focus();
+      return;
+    }
     const row = b.closest('[data-i]');
     if (!row) return;
     const i = Number(row.dataset.i), game = visible[i], id = key(game), previous = picks.get(id);
+    if (b.hasAttribute('data-launch')) {
+      previous.year = previous.year === String(game.year) ? '' : String(game.year);
+      row.querySelector('[data-when]').value = previous.year;
+      b.setAttribute('aria-pressed',String(!!previous.year));
+      return;
+    }
     if (b.dataset.pick) {
       picks.set(id, {game,status:b.dataset.pick === 'beaten' ? 'beaten' : null,
         year:previous?.year || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
@@ -210,13 +252,23 @@ export async function rememberGames(view, stale) {
     error.textContent = '';
     if ((!previous && !b.dataset.pick) || (onlyPicked && !picks.has(id))) {
       draw();
-      (q(`[data-i="${Math.min(i,visible.length-1)}"] button`) || back).focus();
+      (q(`[data-i="${Math.min(i,visible.length-1)}"] button`) || (onlyPicked ? back : q('[data-restore]'))).focus();
       return;
     }
     row.outerHTML = card(game,i);
-    // Keep the tapped action in place. Do not open the native date picker automatically.
+    // Keep focus on the tapped action. Do not open the native date picker automatically.
     q(`[data-i="${i}"] ${b.dataset.pick ? '[data-pick="' + b.dataset.pick + '"]' : 'button'}`)?.focus({preventScroll:true});
     actions();
+    if (b.dataset.pick && !previous) {
+      const card = q(`[data-i="${i}"]`);
+      const top = Math.max(0,document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0) + 10;
+      const bottom = Math.min(innerHeight,q('.mem-tray').getBoundingClientRect().top) - 12;
+      // Scroll only the part that is covered. On short screens, always
+      // leave the selected action visible above the date and hours.
+      const delta = Math.min(card.getBoundingClientRect().bottom - bottom,
+        card.querySelector('.mem-choices').getBoundingClientRect().top - top);
+      if (delta > 0) window.scrollBy(0,Math.ceil(delta));
+    }
   });
   back.onclick = () => {
     if (reviewing) {
@@ -230,8 +282,7 @@ export async function rememberGames(view, stale) {
     } else {
       onlyPicked = !onlyPicked;
       q('.mem-controls').hidden = onlyPicked;
-      q('.mem-info').hidden = onlyPicked;
-      q('.mem-retro').hidden = onlyPicked;
+      q('.mem-sources').hidden = onlyPicked;
       draw();
       window.scrollTo(0,0);
     }
@@ -250,11 +301,13 @@ export async function rememberGames(view, stale) {
         const p = await api('/playthroughs/bulk?dry_run=true',{method:'POST',body});
         if (stale()) return;
         const delta = p.effect.total.after - p.effect.total.before;
-        review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map(r =>
-          `<div class="mem-line"><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? fmtMin(r.minutes) : 'No hours added'}</p></div>`
-        ).join('') + `<p><b>${delta ? fmtMin(delta) + ' added to your lifetime total' : 'Your lifetime hours stay the same'}</b></p>
-          <p>Only your own hours count. You can undo all these games together in Recent fixes.</p>
-          <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details>`;
+        const chosen = Array.from(picks.values(), p => p.game);
+        review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map((r,i) =>
+          `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
+            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${r.status ? 'Beaten' : 'Played'} · ${r.year || 'Year unknown'} · ${r.minutes ? exactPlaytime(r.minutes) : 'No hours added'}</p></div></div>`
+        ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your lifetime hours stay the same'}</b>
+          <p>Only your own hours count. You can undo this addition in Recent fixes.</p>
+          <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;
         approved = body;
         reviewing = true;
         browseY = window.scrollY;
@@ -263,7 +316,9 @@ export async function rememberGames(view, stale) {
         review.querySelector('h2').focus({preventScroll:true});
         window.scrollTo(0,0);
       } else if (approved) {
-        const result = await api('/playthroughs/bulk',{method:'POST',body:approved});
+        draft.saving = api('/playthroughs/bulk',{method:'POST',body:approved});
+        const result = await draft.saving;
+        if (state.memoryDraft === draft) delete state.memoryDraft;
         approved = null;
         if (stale()) return;
         if (history.state?.lrHome) history.back();
@@ -271,7 +326,9 @@ export async function rememberGames(view, stale) {
         changeToast(result.change, rerender);
       }
     } catch (err) { error.textContent = err.message; }
-    finally { busy = false; browse.inert = false; actions(); }
+    finally { delete draft.saving; busy = false; browse.inert = false; actions(); }
   };
-  switchSystem(platform);
+  const requested = new URLSearchParams(location.search).get('system');
+  const initial = systems.some(s => s.key === requested) ? requested : platform;
+  switchSystem(initial, initial === platform);
 }
