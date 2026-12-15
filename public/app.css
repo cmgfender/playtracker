@@ -414,7 +414,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .lib-grid .tile .m { flex-wrap: wrap; row-gap: 0; }
 #lib-jump { margin-bottom: 8px; color: var(--accent-ink); }
 #lib-earlier { margin-bottom: 12px; }
-.lib-list .lib-name { font-weight: 620; grid-area: name; }
+.lib-list .lib-name { font-weight: 600; grid-area: name; }
 .lib-list .cover { grid-area: cover; }
 .lib-list .lib-platform { grid-area: system; font-size: .8125rem; }
 .lib-list .lib-status { grid-area: status; }
