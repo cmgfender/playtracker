@@ -117,8 +117,9 @@ test('Librarian keeps the next date after answering and invalidates a preview ed
   await page.goto(s.origin + '/history');
   await waitView(page);
   assert.equal(new URL(page.url()).pathname,'/librarian/dates');
-  const first = page.locator('#hist-list .hist-row [data-undated]').first();
-  await first.click();
+  const first = page.locator('#hist-list .hist-row').first();
+  await first.locator('[data-more]').click();
+  await first.locator('[data-undated]').click();
   await page.locator('.hist-row[data-done]').waitFor();
   await page.locator('#hist-more').click();
   await page.locator('#hist-more').waitFor({state:'detached'});
