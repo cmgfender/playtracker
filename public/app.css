@@ -343,6 +343,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .search { position: relative; }
 .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--dim); pointer-events: none; }
 .search .input { padding-left: 38px; }
+.search .input::placeholder { color: var(--muted); opacity: 1; }
 .switch { position: relative; width: 44px; height: 26px; flex: none; }
 .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
 .switch span { position: absolute; inset: 0; border-radius: 99px; background: var(--line-strong); transition: background .2s; cursor: pointer; }

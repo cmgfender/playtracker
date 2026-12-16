@@ -1549,7 +1549,15 @@ function paintOffline() {
 window.addEventListener('online', () => {
   // A local library never needs a reload when Wi-Fi comes back. The
   // device-check event refreshes status after an actual account check.
-  if (state.runtime !== 'ios' && !state.needLogin && $('#app .shell') && !['remember','history'].includes(state.view)) rerender();
+  if (state.runtime === 'ios' || state.needLogin || !$('#app .shell') || ['remember','history'].includes(state.view)) return;
+  // A full render would detach the keyboard and restore the last URL, losing
+  // keystrokes (including a clear) still waiting for the search debounce.
+  const field = $('#view #lib-q');
+  if (field && (field === document.activeElement || field.value.trim() !== (new URLSearchParams(location.search).get('q') || ''))) {
+    field.dispatchEvent(new Event('input'));
+    return;
+  }
+  rerender();
 });
 
 // ---------- sync polling ----------

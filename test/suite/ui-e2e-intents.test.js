@@ -424,3 +424,44 @@ test('Desktop Library restores deep results and rebuilt shelves, without leaving
   await page.waitForURL(app.origin + '/library');
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+for (const [runtime, width, mode] of [['ios', 375, 'device'], ['server', 393, 'server'], ['server', 375, 'browser']]) {
+  test(mode + ' • reconnect during a game search keeps the text, cursor and results', UI, async t => {
+    const h = await start(t, runtime, width);
+    const { app, page, rec } = h;
+    if (mode !== 'browser') {
+      await page.addInitScript(m => { window.vestigoApp = { mode: m, haptic() {}, nav() {}, openSettings() {} }; }, mode);
+    }
+    for (const title of ['Hades', 'Celeste']) await app.ok('/games', { method: 'POST', body: { title } });
+    await openLibrary(h);
+    const field = page.getByRole('searchbox', { name: 'Search library' });
+    await page.locator('#lib-count').filter({ hasText: /^2 games/ }).waitFor();
+    await field.tap();
+    // Both events in one task, strictly before the debounced input handler can run.
+    const editing = await field.evaluate(el => {
+      el.value = 'Hades';
+      el.setSelectionRange(2, 2);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      window.dispatchEvent(new Event('online'));
+      return document.activeElement === el && el === document.querySelector('#view #lib-q');
+    });
+    assert.equal(editing, true, 'keep the existing input and keyboard session');
+    await page.locator('#lib-count').filter({ hasText: /^1 game ·/ }).waitFor();
+    assert.equal(await field.inputValue(), 'Hades');
+    assert.equal(await field.evaluate(el => el.selectionStart), 2);
+    assert.equal(new URL(page.url()).searchParams.get('q'), 'Hades');
+    assert.equal(await page.locator('#lib-items a[data-link]').count(), 1);
+    assert.match(await page.locator('#lib-items').innerText(), /Hades/);
+    // Dismiss the keyboard immediately after clearing a previous search.
+    await field.evaluate(el => {
+      el.value = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.blur();
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.locator('#lib-count').filter({ hasText: /^2 games/ }).waitFor();
+    assert.equal(await field.inputValue(), '');
+    assert.equal(new URL(page.url()).searchParams.has('q'), false);
+    assert.deepEqual(rec.pageErrors, []);
+  });
+}
