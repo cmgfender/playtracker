@@ -3,7 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { steamDaysSheet, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -932,7 +932,9 @@ async function editSessionModal(id, onDone = rerender) {
         : s.steam_days ? `Steam counted <b>${exactPlaytime(s.steam_days.minutes)}</b> between checks. ${s.steam_days.parts > 1 ? 'Vestigo split it into two estimated sessions. This one accounts for ' + exactPlaytime(s.minutes) + '.' : 'The time is an estimate.'}`
         : estimatedClock(s) ? `<b>Estimated time.</b> The hours come from the platform. ${esc(plat(s.platform).label)} counted ${exactPlaytime(s.minutes)}, possibly across several sessions. You can correct when you played without changing that total.`
         : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}
-      ${s.steam_days ? '<button type="button" class="btn" id="s-days">Choose days without times</button><p class="small muted" id="s-dirty" hidden>Save or cancel your edits before choosing days.</p>' : ''}
+      ${s.steam_days ? `<div class="steam-estimate"><b>Estimated play by day</b>${steamDistribution(s.steam_days)}
+        <button type="button" class="btn" id="s-days">Choose days without times</button>
+        <p class="small muted" id="s-dirty" hidden>Save or cancel your edits before choosing days.</p></div>` : ''}
       ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>' : ''}
       ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">

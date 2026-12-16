@@ -269,7 +269,8 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       el.querySelector('.fx-choices')?.addEventListener('keydown', (e) => {
         if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
         const opts = [...el.querySelectorAll('[data-choice]:not([aria-disabled=true])')];
-        const i = opts.indexOf(document.activeElement);
+        const i = opts.indexOf(e.target);
+        if (i < 0) return; // Nested fields own their arrow keys.
         const n = opts[(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : opts.length - 1)) % opts.length];
         if (n) { e.preventDefault(); n.focus(); n.click(); }
       });
@@ -310,51 +311,94 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
   });
 }
 
+// Calendar dates belong to the report. Parsing these as UTC moves them
+// to the previous day in some time zones.
+function steamDate(d) {
+  return esc(new Date(d.day + 'T12:00:00').toLocaleDateString(undefined,
+    { weekday:'short', month:'short', day:'numeric', year:'numeric' }));
+}
+
+export function steamDistribution(item, first = item.days[0].minutes) {
+  return `<div class="steam-distribution">${item.days.map((d,i) => {
+    const amount = i ? item.minutes - first : first;
+    return `<div class="steam-allocation"><div class="steam-line"><time datetime="${esc(d.day)}">${steamDate(d)}</time>
+      <strong>${exactPlaytime(amount)}</strong></div>
+      <div class="steam-track" aria-hidden="true"><i style="width:${100 * amount / item.minutes}%"></i></div></div>`;
+  }).join('')}</div>`;
+}
+
 /** Reconcile one Steam report without asking for an imaginary clock time. */
 export function steamDaysSheet(item, onDone) {
-  const [a,b] = item.days;
-  const label = d => esc(new Date(d.day + 'T12:00:00').toLocaleDateString(undefined,
-    { weekday:'short', month:'short', day:'numeric', year:'numeric' }));
-  const total = item.minutes;
-  const min = Math.max(1, total - b.max);
-  const max = Math.min(a.max, total - 1);
-  const input = el => el.querySelector('#steam-first');
-  const read = el => input(el).valueAsNumber;
-  const summary = first => [first && label(a) + ' · ' + exactPlaytime(first),
-    first !== total && label(b) + ' · ' + exactPlaytime(total - first)].filter(Boolean).join('<br>');
-  const save = amount => ({
-    cta:'Save days',
-    request:(dry,el) => {
-      const first = amount(el);
-      return fixCall('/which-days', { body:{ key:item.key, days:{ [a.day]:first, [b.day]:total-first } } })(dry);
+  const { days, minutes:total } = item;
+  const [a,b] = days;
+  const half = Math.floor(total / 2);
+  const even = half >= 1 && half <= a.max && total - half <= b.max;
+  const card = (d,i) => {
+    const date = steamDate(d);
+    const field = (unit,limit,value) => `<label>${unit}
+      <input class="input" type="number" inputmode="numeric" required min="0" max="${limit}" step="1"
+        aria-label="${unit} on ${date}" aria-describedby="steam-error" value="${value}"></label>`;
+    return `<div class="steam-day" data-day="${i}">
+      <div class="steam-line"><strong>${date}</strong>${d.max >= total
+        ? `<button class="btn" type="button" data-first="${i ? 0 : total}" aria-label="All here on ${date}">All here</button>`
+        : `<span class="muted">Up to ${exactPlaytime(d.max)} between checks</span>`}</div>
+      <div class="steam-fields">${field('Hours',Math.floor(Math.min(d.max,total)/60),Math.floor(d.minutes/60))}
+        ${field('Minutes',59,d.minutes%60)}</div></div>`;
+  };
+  let first = a.minutes;
+  const choice = {
+    id:'days', cta:'Save days',
+    input:`<div class="steam-edit">${days.map(card).join('')}
+      <div class="steam-line">${even ? `<button class="btn" type="button" data-first="${half}">Split evenly</button>` : ''}
+        <button class="btn" type="button" data-first="${a.minutes}">Reset estimate</button></div>
+      <div id="steam-error" role="alert"></div></div>`,
+    mount(el,refresh) {
+      const editor = el.querySelector('.steam-edit');
+      const fields = days.map((_,i) => [...editor.querySelectorAll(`[data-day="${i}"] input`)]);
+      const set = (i,n) => {
+        fields[i][0].value = Math.floor(n / 60);
+        fields[i][1].value = n % 60;
+      };
+      // Never round, clamp or save a previous value while a field is incomplete.
+      function balance(i) {
+        const [h,m] = fields[i];
+        const amount = h.valueAsNumber * 60 + m.valueAsNumber;
+        const max = Math.min(days[i].max,total);
+        const min = Math.max(0,total - days[1-i].max);
+        const error = !Number.isInteger(h.valueAsNumber) || h.valueAsNumber < 0 ? 'Enter whole hours, starting at 0.'
+          : !Number.isInteger(m.valueAsNumber) || m.valueAsNumber < 0 || m.valueAsNumber > 59 ? 'Enter minutes from 0 to 59.'
+          : amount > max ? `Up to ${exactPlaytime(max)} fits on this day.`
+          : amount < min ? `Keep at least ${exactPlaytime(min)} here. The rest won’t fit on the other day.` : '';
+        editor.querySelector('#steam-error').textContent = error;
+        fields.flat().forEach(f => f.removeAttribute('aria-invalid'));
+        if (error) {
+          first = null;
+          const invalid = fields[i].filter(f => !f.validity.valid);
+          for (const f of invalid.length ? invalid : fields[i]) f.setAttribute('aria-invalid','true');
+          return;
+        }
+        first = i ? total - amount : amount;
+        set(1-i,total - amount);
+      }
+      editor.addEventListener('input',e => {
+        balance(Number(e.target.closest('[data-day]').dataset.day));
+        el.querySelector('.fx-body').replaceChildren();
+      });
+      editor.querySelectorAll('[data-first]').forEach(btn => btn.addEventListener('click',() => {
+        set(0,Number(btn.dataset.first));
+        balance(0);
+        refresh();
+      }));
+      balance(0);
     },
-    preview:(_p,el) => `<p class="fx-note">${summary(amount(el))}</p><p class="small muted">Your total stays at ${exactPlaytime(total)}. Only the dates are saved.</p>`
-  });
-  const choices = [a,b].filter(d => d.max >= total).map(d => ({
-    id:d === a ? 'first' : 'second', label:'All on ' + label(d), ...save(() => d === a ? total : 0)
-  }));
-  if (min <= max) {
-    const initial = Math.min(max, Math.max(min, a.minutes && b.minutes ? a.minutes : Math.round(total / 2)));
-    choices.push({
-      id:'both', label:'I played on both days', desc:'Enter the first day. The rest goes on the second.',
-      input:`<div class="field"><label for="steam-first">${label(a)} · minutes</label>
-        <input class="input" type="number" inputmode="numeric" id="steam-first" step="1" min="${min}" max="${max}" value="${initial}"></div>
-        <p class="small muted" aria-live="polite">${label(b)} · <output id="steam-rest">${exactPlaytime(total - initial)}</output></p>`,
-      ready:el => Number.isInteger(read(el)) && read(el) >= min && read(el) <= max,
-      waiting:`Enter ${min} to ${max} whole minutes for the first day.`,
-      mount(el) {
-        input(el).addEventListener('input', () => {
-          const n = read(el);
-          el.querySelector('#steam-rest').textContent = Number.isInteger(n) && n >= min && n <= max ? exactPlaytime(total - n) : '—';
-        });
-      },
-      ...save(read)
-    });
-  }
-  return fixSheet({ title:'When did you play ' + esc(item.title) + '?',
-    lead:`Steam counted <b>${exactPlaytime(total)}</b> between checks. ${item.parts > 1 ? 'Both entries from that check will update together.' : ''}`,
-    intro:`<p class="small muted">Current estimate<br>${summary(a.minutes)}</p>`,
-    choices, onDone });
+    ready:() => first !== null,
+    waiting:'Check the highlighted time above.',
+    request:dry => fixCall('/which-days', { body:{ key:item.key, days:{ [a.day]:first, [b.day]:total-first } } })(dry),
+    preview:() => `${steamDistribution(item,first)}<p class="fx-note">Your total stays at ${exactPlaytime(total)}. Only the dates are saved.</p>`
+  };
+  return fixSheet({ title:'Which days did you play?',
+    lead:`Steam counted <b>${exactPlaytime(total)}</b> for <b>${esc(item.title)}</b>. Change either day and the other adjusts. ${item.parts > 1 ? 'Both entries will update together.' : ''}`,
+    choices:[choice], onDone });
 }
 
 /** Multi-day gaps. The last day takes what is left of the platform total. */

@@ -275,6 +275,46 @@ for (const runtime of ['ios', 'server']) {
 }
 
 for (const runtime of ['ios','server']) {
+  test('Steam daily • '+runtime+' • early check limits the second day and keeps odd minutes',{skip:skipReason||false},async t=>{
+    const {p,h}=await phone(t,'/sessions',runtime);
+    await p.route('**/which-days*',route=>route.fulfill({json:{}}));
+    await p.evaluate(async()=>{
+      const {steamDaysSheet}=await import('/pages/fix.js');
+      steamDaysSheet({title:'Last turn',key:'preview',minutes:301,parts:2,
+        days:[{day:'2025-12-31',minutes:241,max:1380},{day:'2026-01-01',minutes:60,max:60}]});
+    });
+    const editor=p.locator('.steam-edit');
+    assert.equal(await editor.getByRole('button',{name:/All here/}).count(),1);
+    assert.equal(await editor.getByText('Split evenly').count(),0);
+    await editor.getByRole('spinbutton',{name:/Minutes on/}).first().fill('0');
+    assert.match(await editor.getByRole('alert').textContent(),/at least 4h 1m/);
+    assert.ok(await p.locator('#fx-go').isDisabled());
+    await editor.getByRole('button',{name:/All here/}).click();
+    assert.deepEqual(await editor.locator('input').evaluateAll(els=>els.map(e=>e.valueAsNumber)),[5,1,0,0]);
+    await editor.getByRole('spinbutton',{name:/Hours on/}).last().fill('2');
+    assert.match(await editor.getByRole('alert').textContent(),/Up to 1h/);
+    await editor.getByRole('button',{name:'Reset estimate'}).click();
+    assert.deepEqual(await editor.locator('input').evaluateAll(els=>els.map(e=>e.valueAsNumber)),[4,1,1,0]);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+
+  test('Correction keyboard • '+runtime+' • number fields keep arrow keys and cards still navigate',{skip:skipReason||false},async t=>{
+    const {p,h}=await phone(t,'/sessions',runtime);
+    await p.evaluate(async()=>{
+      const {fixSheet}=await import('/pages/fix.js');
+      const choice=id=>({id,label:id,cta:'Apply',ready:()=>false,
+        input:'<input aria-label="Minutes" type="number" value="1">'});
+      fixSheet({title:'Which copy?',choices:[choice('first'),choice('second')],pick:'first'});
+    });
+    const input=p.getByRole('spinbutton',{name:'Minutes'});
+    await input.press('ArrowUp');
+    assert.equal(await p.locator('[aria-checked=true][data-choice]').getAttribute('data-choice'),'first');
+    assert.equal(await input.inputValue(),'2');
+    await p.locator('[data-choice=first]').press('ArrowRight');
+    assert.equal(await p.locator('[aria-checked=true][data-choice]').getAttribute('data-choice'),'second');
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+
   test('Steam daily • '+runtime+' • fix dates without guessing times on a small phone',{skip:skipReason||false},async t=>{
     const s=await startApp({runtime});
     t.after(()=>s.close());
@@ -294,15 +334,48 @@ for (const runtime of ['ios','server']) {
     await p.locator('#session-note').fill('Do not lose my edit');
     assert.ok(await p.locator('#s-days').isDisabled());
     await p.locator('#session-note').fill('Final lap');
+    const dates=p.locator('.steam-estimate time');
+    assert.deepEqual(await dates.evaluateAll(els=>els.map(e=>e.dateTime)),['2025-05-12','2025-05-13']);
+    assert.deepEqual(await p.locator('.steam-estimate strong').allTextContents(),['0m','3h']);
     await p.getByRole('button',{name:'Choose days without times'}).click();
-    await p.locator('[data-choice=first]').click();
+    const editor=p.locator('.steam-edit');
+    const values=()=>editor.locator('input').evaluateAll(els=>els.map(e=>e.valueAsNumber));
+    assert.deepEqual(await values(),[0,0,3,0]);
+    const all=editor.getByRole('button',{name:/All here on/});
+    await all.first().click();
+    assert.deepEqual(await values(),[3,0,0,0]);
+    await all.last().click();
+    assert.deepEqual(await values(),[0,0,3,0]);
+    await editor.getByRole('button',{name:'Split evenly'}).click();
+    assert.deepEqual(await values(),[1,30,1,30]);
+    await editor.getByRole('button',{name:'Reset estimate'}).click();
+    assert.deepEqual(await values(),[0,0,3,0]);
+    const hours=editor.getByRole('spinbutton',{name:/Hours on/});
+    const minutes=editor.getByRole('spinbutton',{name:/Minutes on/});
     await p.locator('#fx-go:enabled').waitFor();
-    await p.locator('[data-choice=both]').click();
-    await p.locator('#steam-first').fill('181');
+    await hours.first().fill('4');
     assert.ok(await p.locator('#fx-go').isDisabled());
-    await p.locator('#steam-first').fill('75');
-    assert.equal(await p.locator('#steam-rest').textContent(),'1h 45m');
+    assert.match(await editor.getByRole('alert').textContent(),/Up to 3h/);
+    await hours.first().fill('1');
+    for (const invalid of ['60','-1','0.1','']) {
+      await minutes.first().fill(invalid);
+      assert.ok(await p.locator('#fx-go').isDisabled());
+      assert.equal(await minutes.first().getAttribute('aria-invalid'),'true');
+    }
+    await minutes.first().fill('20');
+    assert.deepEqual(await values(),[1,20,1,40]);
+    await minutes.last().fill('45');
+    assert.deepEqual(await values(),[1,15,1,45]);
     await p.locator('.fx-body').getByText(/Your total stays at 3h/).waitFor();
+    assert.deepEqual(await p.locator('.fx-body strong').allTextContents(),['1h 15m','1h 45m']);
+    for (const scale of ['200%','']) {
+      await p.evaluate(v=>{document.documentElement.style.fontSize=v;},scale);
+      assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.ok(await editor.locator('input,button').evaluateAll(els=>els.every(el=>{
+        const r=el.getBoundingClientRect();
+        return r.width>=44 && r.height>=44;
+      })));
+    }
     assert.ok(await p.locator('.fx-sheet .mb').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await p.locator('#fx-go').click();
     await p.locator('.toast-msg',{hasText:'Evening race'}).waitFor();
