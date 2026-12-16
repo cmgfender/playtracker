@@ -1,0 +1,101 @@
+// Drop a real receipt after committing to the disposable phone library.
+// Check the database independently, including after trying the next action.
+import { before, after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, installFetchGuard, startApp, openPage, waitView, toLogForm, PHONE_SMALL, skipReason } from './helpers/ui-e2e-harness.js';
+
+let browser, guard;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+});
+after(async () => { await browser?.close(); guard?.restore(); });
+
+async function phone(t, path) {
+  const s = await startApp({runtime:'ios'});
+  t.after(() => s.close());
+  const game = await s.ok('/games', {method:'POST',body:{title:'Portal 2'}});
+  const h = await openPage(browser,s.origin,{viewport:PHONE_SMALL,reducedMotion:'reduce'});
+  t.after(() => h.close());
+  const p = h.page;
+  p.setDefaultTimeout(9000);
+  await p.goto(s.origin + (path || '/game/'+game.id));
+  await waitView(p);
+  await h.settle();
+  return {s,p,h,game};
+}
+
+for (const flow of ['form','sentence','memory','new game','second session']) {
+  for (const fault of ['bad JSON','lost reply']) {
+    test('Phone save • '+flow+' • '+fault,{skip:skipReason||false},async t=>{
+      const memory=flow==='memory', adding=flow==='new game', split=flow==='second session';
+      const {s,p,h,game}=await phone(t,memory?'/librarian/remember':adding?'/library':null);
+      const endpoint=memory?'playthroughs/bulk':adding?'games':'sessions';
+      let writes=0, committed=0;
+      await p.route('**/api/v1/'+endpoint, async route=>{
+        if(route.request().method()!=='POST') return route.continue();
+        writes++;
+        const response=await route.fetch();
+        if(response.ok()) committed++;
+        if(split && writes===1) return route.fulfill({response});
+        return fault==='bad JSON'?route.fulfill({status:200,contentType:'application/json',body:'{'}):route.abort('failed');
+      });
+      const button=name=>p.getByRole('button',{name,exact:true});
+      if(memory){
+        await p.locator('[data-pick="beaten"]').first().click();
+        await button('Review 1 game').click();
+        await button('Save 1 game').click();
+      } else if(adding){
+        await p.locator('#lib-add').click();
+        await p.locator('#ag-title').fill('Another local game');
+        await p.locator('#ag-save').click();
+      } else {
+        await p.locator('#g-log').click();
+        if(flow==='form'){
+          await toLogForm(p);
+          await p.locator('#log-save').click();
+        } else {
+          await p.locator('#add-say').fill(split?'1 hour 2 days ago, then 2 hours yesterday':'1 hour yesterday');
+          await p.locator('#fx-go:enabled').click();
+        }
+      }
+      const label=adding?'Check Library':flow==='form'?'Check Sessions':'Check recent fixes';
+      const review=button(label);
+      await review.waitFor();
+      if(split) await p.getByText(/Saved 1 change/).waitFor();
+      assert.equal(committed,split?2:1);
+      assert.equal(await p.locator('.toast-msg',{hasText:/Logged|Game saved/}).count(),0);
+      await review.click();
+      await p.waitForURL('**'+(adding?'/library':flow==='form'?'/sessions':'/librarian/fixes'));
+      await h.settle();
+      assert.equal(writes,split?2:1);
+      assert.equal((await s.ok('/games')).total,memory||adding?2:1);
+      assert.equal((await s.ok('/games/'+game.id)).minutes,memory||adding?0:split?180:60);
+      assert.deepEqual(h.rec.pageErrors,[]);
+      assert.deepEqual(h.rec.external,[]);
+    });
+  }
+}
+
+for(const [field,value,notice] of [['ended','','Choose when'],['h','-1','whole hours'],['m','75','whole hours'],['h','1.5','whole hours'],['h','169','whole hours']]){
+  test('Phone log • invalid '+field+' '+value+' • repair in place',{skip:skipReason||false},async t=>{
+    const {s,p,h,game}=await phone(t);
+    await p.locator('#g-log').click();
+    await toLogForm(p);
+    const input=p.locator('#log-form [name="'+field+'"]');
+    const original=await input.inputValue();
+    await p.locator('#log-form [name="note"]').fill('Only once');
+    await input.fill(value);
+    await p.locator('#log-save').click();
+    await p.locator('.toast-msg',{hasText:notice}).waitFor();
+    assert.equal((await s.ok('/games/'+game.id)).minutes,0);
+    await input.fill(original);
+    await p.locator('#log-save').click();
+    await p.locator('.toast-msg',{hasText:'Logged 1h'}).waitFor();
+    const sessions=await s.ok('/sessions?game_id='+game.id);
+    assert.equal(sessions.total,1);
+    assert.equal(sessions.items[0].note,'Only once');
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

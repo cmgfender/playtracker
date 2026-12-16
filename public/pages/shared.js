@@ -3,7 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, expectedGame, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { effectHtml, uncertainPhoneSave, reviewSave, expectedGame, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -451,13 +451,30 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         if (saving) return;
         if (!picked) return toast('Pick a game first', { bad: true });
         if (!minutes) return toast('Enter a duration', { bad: true });
+        if (!f.h.validity.valid || !f.m.validity.valid || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
+          return toast('Use whole hours and 0–59 minutes, up to 7 days.', { bad: true });
+        }
+        const ended = new Date(f.ended.value).getTime();
+        if (!Number.isFinite(ended) || ended > Date.now() + 60000) {
+          f.ended.focus();
+          return toast('Choose when the session ended, up to now.', { bad: true });
+        }
         const b = ev.currentTarget;
         saving = true;
         b.setAttribute('aria-busy', 'true');
+        f.inert = true;
+        const target = picked;
+        let r;
         try {
-          const r = await api('/sessions', { method: 'POST', body: { game_id: picked.id, expected_game: expectedGame(picked), minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
-          close(); changeToast(r.change, onDone, `Logged ${fmtMin(minutes)} of ${picked.title}`); onDone();
-        } catch (e) { fail(e); } finally { saving = false; b.removeAttribute('aria-busy'); }
+          r = await api('/sessions', { method: 'POST', body: { game_id: target.id, expected_game: expectedGame(target), minutes, ended_at: ended, note: f.note.value } });
+          if (state.runtime === 'ios' && (!r?.id || r.game_id !== target.id || r.minutes !== minutes)) throw new Error('Missing session receipt');
+        } catch (e) {
+          if (uncertainPhoneSave(e)) return reviewSave(el, close, b, 'sessions');
+          saving = false;
+          fail(e);
+          return;
+        } finally { f.inert = false; b.removeAttribute('aria-busy'); }
+        close(); changeToast(r.change, onDone, `Logged ${fmtMin(minutes)} of ${target.title}`); onDone();
       });
     },
   });
@@ -819,6 +836,13 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         const ptMins = plays.reduce((a, p) => a + (p.minutes || 0), 0);
         const sWords = (xs) => xs.map((p) => { const l = dayLabel(new Date(`${p.from}T12:00`)); return `${fmtMin(p.minutes)} ${/^(Today|Yesterday)$/.test(l) ? l.toLowerCase() : `on ${l}`}`; }).join(', ');
         if (dry) {
+          // The preview previously validated only the first part. A later
+          // invalid session could leave a partly saved sentence on the phone.
+          if (state.runtime === 'ios') {
+            for (const p of sessions.slice(plays.length ? 0 : 1)) {
+              await fixCall('/sessions', { body: sessionBody(p) })(true);
+            }
+          }
           if (plays.length) {
             const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: { ...say.body(false), expected_game: expectedGame(picked) } })(true);
             const warn = [say.warn(), sessions.length ? `Also logged as ${sessions.length === 1 ? 'a session' : 'sessions'}: ${sWords(sessions)}.` : '', assumedWords(ptMins)].filter(Boolean).join(' ');
@@ -830,8 +854,24 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         }
         await say.saveEras();
         const done = [];
-        if (plays.length) done.push(await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: { ...say.body(false), expected_game: expectedGame(picked) } }));
-        for (const p of sessions) done.push(await api('/sessions', { method: 'POST', body: sessionBody(p) }));
+        try {
+          if (plays.length) {
+            const result = await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: { ...say.body(false), expected_game: expectedGame(picked) } });
+            if (state.runtime === 'ios' && !result?.playthrough_id) throw new Error('Missing playthrough receipt');
+            done.push(result);
+          }
+          for (const p of sessions) {
+            const body = sessionBody(p);
+            const result = await api('/sessions', { method: 'POST', body });
+            if (state.runtime === 'ios' && (!result?.id || result.game_id !== body.game_id || result.minutes !== body.minutes)) throw new Error('Missing session receipt');
+            done.push(result);
+          }
+        } catch (err) {
+          if (uncertainPhoneSave(err) || (state.runtime === 'ios' && done.length)) {
+            throw Object.assign(new Error('Check recent fixes before adding again.'), { checkPlay:true, confirmed:done.length });
+          }
+          throw err;
+        }
         const changes = done.map((r) => r.change).filter(Boolean);
         return { change: changes.length === 1 ? changes[0] : null, changes, title: picked.title, minutes: ptMins + sessions.reduce((a, p) => a + p.minutes, 0) };
       },

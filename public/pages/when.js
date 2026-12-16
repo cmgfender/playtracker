@@ -5,7 +5,7 @@
 import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey } from '../memories.js';
-import { changeToast, effectHtml, playedOnList } from './fix.js';
+import { changeToast, effectHtml, playedOnList, uncertainPhoneSave, reviewSave } from './fix.js';
 
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
@@ -541,7 +541,14 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         let g;
         const selectedId=picked?.id;
         el.inert=true;
-        try { g = await api('/games', { method: 'POST', body }); } catch (err) { el.inert=false; saving = false; fail(err); return; }
+        try {
+          g = await api('/games', { method: 'POST', body });
+          if (!g?.id) throw new Error('Couldn’t confirm the new game. Check Library.');
+        } catch (err) {
+          el.inert = false;
+          if (uncertainPhoneSave(err)) return reviewSave(el, close, el.querySelector('#ag-save'), 'library');
+          saving = false; fail(err); return;
+        }
         // the IGDB game you picked is its match (kept: never matched again on its own)
         if (selectedId) await api(`/games/${g.id}/meta`, { method: 'PUT', body: { igdb_id: selectedId } })
           .catch(() => toast('Game saved. Couldn’t link this edition to IGDB. Check its game details.',{bad:true}));

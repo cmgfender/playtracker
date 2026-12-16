@@ -1,4 +1,4 @@
-import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat } from '../app.js';
+import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat, navigate, state as appState } from '../app.js';
 import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
 
 // =====================================================================
@@ -120,7 +120,41 @@ export function effectHtml(effect, kind = '') {
   return `<div class="fx-rows">${games.join('')}</div>${total}`;
 }
 
-// Capture the game that was shown, not just its reusable row ID.
+// A local write can commit before WebKit loses the reply. A rejected
+// input can be fixed, but a missing receipt is not permission to repeat it.
+export function uncertainPhoneSave(err) {
+  return appState.runtime === 'ios' && (!err?.status || err.status >= 500 || err.status === 408);
+}
+
+export function reviewSave(el, close, button, destination, saved = 0) {
+  const [where, path] = destination === 'library' ? ['Library', '/library']
+    : destination === 'sessions' ? ['Sessions', '/sessions'] : ['recent fixes', '/librarian/fixes'];
+  const message = (saved ? `Saved ${saved} ${saved === 1 ? 'change' : 'changes'}. Couldn’t confirm the rest.`
+    : 'Couldn’t confirm the save.') + ` Check ${where} before adding it again.`;
+  if (!el.isConnected || el.closest('.closing')) {
+    toast(message, { bad:true, action:{ label:'Check', run:()=>navigate(path) } });
+    return;
+  }
+  const body = el.querySelector('.mb');
+  body.inert = false;
+  for (const field of body.querySelectorAll('input, textarea, select, button')) field.disabled = true;
+  const note = document.createElement('p');
+  note.className = 'fx-warn';
+  note.setAttribute('role', 'alert');
+  note.textContent = message;
+  body.prepend(note);
+  body.scrollTop = 0;
+  // Replace the button so Enter cannot invoke the old submit handler.
+  const check = document.createElement('button');
+  check.className = 'btn primary';
+  check.type = 'button';
+  check.textContent = 'Check ' + where;
+  check.addEventListener('click', () => { close(); navigate(path); });
+  button.replaceWith(check);
+  check.focus({preventScroll:true});
+}
+
+// Verify the game that was shown even if a row ID is reused.
 export const expectedGame = (g) => ({ title: g.title, created_at: g.created_at ?? undefined });
 
 /** The toast after a fix: what was done, and Undo (an undo offers Redo). */
@@ -256,6 +290,10 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
           changeToast(res.change, onDone);
           (sel.done || onDone)(res);
         } catch (e) {
+          if (e.checkPlay) {
+            reviewSave(el, close, go, 'fixes', e.confirmed);
+            return;
+          }
           saving = false;
           el.querySelector('.mb').inert = false;
           fail(e);

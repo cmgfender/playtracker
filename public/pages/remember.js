@@ -1,6 +1,6 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
-import { changeToast, effectHtml } from './fix.js';
+import { changeToast, effectHtml, uncertainPhoneSave } from './fix.js';
 import { memoryKey as fold, memorySearch, memoryRows, retroClues, yearQuestion, yearSummary } from '../memories.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
@@ -98,6 +98,7 @@ export async function rememberGames(view, stale) {
   const browse = q('.mem-browse'), list = q('.mem-list'), review = q('.mem-review');
   const go = q('[data-go]'), back = q('[data-mem-back]'), error = q('.mem-error');
   const system = q('#mem-system'), filter = q('#mem-era'), search = q('#mem-find');
+  let inspectSave = false;
   let stalePick = null;
   let onlyPicked = false, hiddenMatches = [], resultCount = '';
   function showCount() {
@@ -111,7 +112,7 @@ export async function rememberGames(view, stale) {
     back.disabled = busy;
     back.hidden = !reviewing && !onlyPicked && picks.size===1 && browse.classList.contains('mem-target') && visible.length===1 && picks.has(key(visible[0]));
     back.textContent = reviewing ? 'Back' : onlyPicked ? 'Browse' : 'View picks';
-    go.textContent = busy ? 'Working…' : (reviewing ? 'Save ' : 'Review ') + plural(picks.size,'game');
+    go.textContent = inspectSave ? 'Check recent fixes' : busy ? 'Working…' : (reviewing ? 'Save ' : 'Review ') + plural(picks.size,'game');
   }
   function confirmation(pick) {
     const label = yearQuestion(pick.status,pick.year);
@@ -433,6 +434,7 @@ export async function rememberGames(view, stale) {
   });
   back.onclick = () => {
     if (reviewing) {
+      inspectSave = false;
       reviewing = false;
       approved = null;
       review.hidden = true;
@@ -471,6 +473,7 @@ export async function rememberGames(view, stale) {
   };
   go.onclick = async () => {
     if (busy || !picks.size) return;
+    if (inspectSave) { navigate('/librarian/fixes'); return; }
     busy = true;
     actions();
     browse.inert = true;
@@ -502,6 +505,9 @@ export async function rememberGames(view, stale) {
       } else if (approved) {
         draft.saving = api('/playthroughs/bulk',{method:'POST',body:approved});
         const result = await draft.saving;
+        if (state.runtime === 'ios' && (!Array.isArray(result?.game_ids) || !result.game_ids.length || result.items?.length !== approved.rows.length)) {
+          throw new Error('Missing memory receipt');
+        }
         if (state.memoryDraft === draft) delete state.memoryDraft;
         const rows=approved.rows;
         approved = null;
@@ -514,6 +520,12 @@ export async function rememberGames(view, stale) {
       }
     } catch (err) {
       if (stale()) return;
+      if (reviewing && approved && uncertainPhoneSave(err)) {
+        approved = null;
+        inspectSave = true;
+        error.textContent = 'Couldn’t confirm the save. Check recent fixes before adding these games again.';
+        return;
+      }
       const index = err.pickIndex ?? err.data?.details?.pickIndex;
       if (Number.isInteger(index) && index >= 0 && index < picks.size) {
         busy = false;
