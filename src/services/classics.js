@@ -9,8 +9,9 @@ import { LAUNCH, END } from './playoptions.js';
 import { dayOf } from './statusdates.js';
 import { knownLaunch, calendarDay, launchDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
-import { PLAYED_ON } from './playedon.js';
+import { PLAYED_ON, playedOn } from './playedon.js';
 import { saneTimes } from './igdb.js';
+import { findOrCreateGame } from './library.js';
 import { scanRows, HttpError } from '../util.js';
 
 const shelves = {
@@ -103,6 +104,49 @@ for (const game of classics) {
     bySystem.set(id,bySystem.has(id) && bySystem.get(id)!==game ? null : game);
   }
 }
+// A hand-entered title can describe several games. Use the copy the user
+// named, never the first normalized title. Look up the decorated names we
+// generate on Remember too, so repeat plays find the same game.
+export function manualDestination(db,title,system,igdbId) {
+  const {platform,label}=playedOn(system);
+  const scoped=platform!=='other';
+  const hardware=splitSystem(title);
+  if (hardware.system && scoped && playedOn(hardware.system).platform!==platform)
+    throw new HttpError(400,'The title says '+hardware.system+' but you chose '+label+'. Check which copy you played.');
+  const local=bySystem.get(platform+':'+key(hardware.name));
+  const names=new Set([title,local?.title,local?.library_title].filter(Boolean));
+  if (scoped) for (const name of [...names]) names.add(name+' ('+label+')');
+  const keys=[...new Set([...names].map(normalizeTitle))];
+  const games=db.prepare(`SELECT g.id,g.title,g.merge_locked,m.igdb_id FROM games g
+    LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.norm_title IN (${keys.map(()=>'?')})`).all(...keys);
+  const copies=db.prepare('SELECT title,platform,meta FROM entries WHERE game_id=? AND excluded=0');
+  const matches=games.filter(g=>{
+    if (igdbId && g.igdb_id && g.igdb_id!==igdbId) return false;
+    if (!scoped) return !g.merge_locked;
+    const entries=copies.all(g.id);
+    // A locked, explicitly named console copy may receive another play on
+    // that system. Never pick an arbitrary member of a split pair.
+    if (g.merge_locked && !splitSystem(g.title).system) return false;
+    return entries.some(e=>copyPlatform(e)===platform);
+  });
+  if (matches.length>1 || (!scoped && games.length>1))
+    throw new HttpError(409,'There are several copies of '+title+'. Open the one you played in Librarian or enter a more specific title and system.');
+  const target=matches[0];
+  const separate=!target && games.length>0 && scoped;
+  const name=local?.library_title || title;
+  return {target,separate,title:separate && !hardware.system ? name+' ('+label+')' : title};
+}
+
+export function manualGame(db,dest,coverUrl,now) {
+  if (dest.target) {
+    if (coverUrl) db.prepare("UPDATE games SET cover_url=? WHERE id=? AND COALESCE(cover_url,'')=''").run(coverUrl,dest.target.id);
+    return dest.target.id;
+  }
+  const gid=findOrCreateGame(db,{title:dest.title,coverUrl},{autoMerge:false,now});
+  if (dest.separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
+  return gid;
+}
+
 export function dateTypedPlay(p,title,b,now) {
   if (!p.start && !p.end) return p;
   const {name,system} = splitSystem(title);
@@ -130,32 +174,39 @@ function knownGames(db, owned) {
     FROM games g LEFT JOIN entries e ON e.game_id=g.id LEFT JOIN game_meta m ON m.game_id=g.id`)) {
     const platform = copyPlatform({...r,title:r.copy || r.title});
     const year = r.release_date ? new Date(r.release_date).getUTCFullYear() : null;
-    if (r.igdb_id) add('#'+r.igdb_id,{id:r.id,hidden:r.hidden,platform});
+    const copy={id:r.id,hidden:r.hidden,platform,igdb_id:r.igdb_id,title:r.title};
+    if (r.igdb_id) add('#'+r.igdb_id,copy);
     for (const title of new Set([r.title,r.copy,r.name])) {
       if (!title) continue;
       const { name, system } = splitSystem(title);
       const hardware = system || PLAYED_ON[platform] || platform;
       const release = releaseOf(name, null, hardware) || releaseOf(name,year,hardware);
-      add(key(yearless(name)),{id:r.id,hidden:r.hidden,platform,release});
+      add(key(yearless(name)),{...copy,release});
     }
   }
   return g => {
-    const related = new Set();
+    const related = new Set(), possible = new Map();
     const names = [g.title,...g.aliases].map(t=>key(yearless(t))).filter(Boolean);
     if (g.igdb_id) names.push('#'+g.igdb_id);
     for (const name of names) for (const prev of known.get(name) || []) {
-      if (g.release && prev.release && prev.release !== g.release) continue;
       const p = prev.platform;
-      if (p === g.platform || !copyLabel(p) || p === 'other' ||
-          (['psn','nintendo'].includes(p) && familyOf(g.platform) === p) ||
-          (p === 'xbox' && ['xbox_og','x360','xone','xsx'].includes(g.platform)) ||
-          (['pc','steam'].includes(p) && g.platform === 'pc')) {
-        if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,platform:g.platform,year:g.year,aliases:g.aliases});
+      if ((g.release && prev.release && prev.release !== g.release) ||
+          (g.igdb_id && prev.igdb_id && g.igdb_id !== prev.igdb_id)) {
+        if (copyLabel(p) && p!=='other') related.add(copyLabel(p));
+        continue;
+      }
+      if (p===g.platform || (p==='steam' && g.platform==='pc')) {
+        if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,library_title:prev.title,platform:g.platform,year:g.year,aliases:g.aliases});
         return null;
       }
-      related.add(copyLabel(p));
+      if (!copyLabel(p) || p==='other' || (['psn','nintendo'].includes(p) && familyOf(g.platform)===p) ||
+          (p==='xbox' && ['xbox_og','x360','xone','xsx'].includes(g.platform))) {
+        if (prev.hidden) return null;
+        possible.set(prev.id,{id:prev.id,title:prev.title,system:p!=='other' ? copyLabel(p) : null});
+      } else related.add(copyLabel(p));
     }
-    return related.size ? {...g, also_on:[...related].sort()} : g;
+    return {...g,...(related.size ? {also_on:[...related].sort()} : {}),
+      ...(possible.size ? {possible:[...possible.values()].sort((a,b)=>a.id-b.id)} : {})};
   };
 }
 export function missingClassics(db, owned) {
@@ -232,8 +283,8 @@ export async function discoverClassics(db, igdb, params) {
   for (const record of records) {
     const candidate = edition(record, platform);
     const game = candidate && missing(candidate);
-    if (!game || (year && game.year !== year) || seen.has(key(game.library_title || game.title))) continue;
-    seen.add(key(game.library_title || game.title));
+    if (!game || (year && game.year !== year) || seen.has(game.igdb_id)) continue;
+    seen.add(game.igdb_id);
     keep(choices, platform + ':' + record.id, { game:candidate, record:game.cover_url ? record : {...record,cover:null} }, 3000);
     items.push(game);
   }
@@ -242,23 +293,27 @@ export async function discoverClassics(db, igdb, params) {
 
 export function checkMemories(db, rows, igdb) {
   const missing = knownGames(db);
-  const selected = new Set(), matched = new Set();
+  const selected = new Map(), matched = new Set();
   const verified = rows.map((row,pickIndex) => {
     const choice = row.igdb_id != null && igdb?.configured() && cacheFor(igdb).choices.get(row.platform + ':' + row.igdb_id);
     const found = row.igdb_id == null ? classics.find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
     const game = found && missing(found);
     const identities = game ? [game.title,...game.aliases].map(key).filter(Boolean).map(k=>row.platform+':'+k+':'+(game.release || '')) : [];
     if (!game || game.title !== row.title || game.platform !== row.platform || (choice && game.igdb_id !== row.igdb_id) ||
-        identities.some(name=>selected.has(name)) || (choice && matched.has(row.platform + ':' + game.igdb_id))) {
+        identities.some(name=>selected.has(name) && (!choice || !selected.get(name))) || (choice && matched.has(row.platform + ':' + game.igdb_id))) {
       const reason = found && !game ? ' is already in your library.' : !game ? ' needs a fresh lookup.' : ' was selected twice.';
       throw new HttpError(409, row.title + reason + ' Remove this pick to continue with the others.',{pickIndex});
     }
-    identities.forEach(name=>selected.add(name));
+    identities.forEach(name=>selected.set(name,game.igdb_id || null));
     if (choice) matched.add(row.platform + ':' + game.igdb_id);
+    const possible=(game.possible || []).map(x=>x.id);
+    if (JSON.stringify(row.confirm_separate ?? [])!==JSON.stringify(possible))
+      throw new HttpError(409,'Check the existing copy of '+game.title+' before adding another. Remove this pick and look it up again if your library changed.',{pickIndex});
     const expected = game.also_on || [];
     if (row.also_on != null && JSON.stringify(expected) !== JSON.stringify(row.also_on))
       throw new HttpError(409, 'Your copies of ' + game.title + ' changed. Remove this pick and find it again to check the other copy.',{pickIndex});
-    if (row.release_on !== undefined && row.release_on !== game.release_on)
+    if ((row.release_on !== undefined && row.release_on !== game.release_on) ||
+        (row.release_year !== undefined && row.release_year !== game.year))
       throw new HttpError(409, 'The release date changed. Refresh and review ' + game.title + ' again.',{pickIndex});
     const dates = [row.first_played_at,row.last_played_at].filter(v=>v != null && v !== '');
     if (dates.length && row.year != null) throw new HttpError(400, 'Choose either a year or specific dates for ' + game.title + '.');
@@ -280,8 +335,9 @@ export function checkMemories(db, rows, igdb) {
     seen.add(name);
   }
   return verified.map(({game,record})=>{
-    const title = game.library_title || game.title;
-    const separate = !!game.also_on || repeated.has(key(title));
+    const base = game.library_title || game.title;
+    const separate = !!game.possible || !!game.also_on || repeated.has(key(base));
+    const title = !game.library_title && game.igdb_id && separate ? base+' ('+game.year+')' : base;
     return {title:separate ? title + ' (' + PLAYED_ON[game.platform] + ')' : title,game,separate,record};
   });
 }

@@ -76,12 +76,12 @@ export async function accountModal(platforms, existing = null) {
       body: `<form class="stack" id="acc-f" autocomplete="off">
         ${info.about ? `<p class="small" style="margin:0"><b>What Vestigo reads:</b> ${esc(info.about)}</p>` : `<p class="small muted" style="margin:0">${esc(info.notes)}</p>`}
         ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.charAt(0).toLowerCase() + info.need.slice(1))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
-        <div class="field"><label>Display name</label><input class="input" name="name" value="${esc(a.name)}"></div>
-        ${info.fields.map((f) => `<div class="field"><label>${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
+        <div class="field"><label for="acc-name">Display name</label><input class="input" id="acc-name" name="name" value="${esc(a.name)}"></div>
+        ${info.fields.map((f) => `<div class="field"><label for="acc-field-${f.key}">${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
           ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
-          ${f.type === 'select' ? `<select class="input" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-            : `<input class="input" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${esc(a.config[f.key] ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
+          ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${esc(a.config[f.key] ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? 'Checks what you are playing while Vestigo is open, so those sessions get exact start and end times.' : f.help)}</div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
@@ -159,8 +159,14 @@ export async function accountModal(platforms, existing = null) {
           } catch (e) { fail(e); b.disabled = false; b.textContent = label; }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
-          if (!(await confirmBox(`Unlink ${esc(a.name)}? Its hours, sessions and achievements will be deleted. Games you gave a status, date, rating or notes stay in your library. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
-          try { await api(`/accounts/${existing.id}`, { method: 'DELETE' }); close(); toast('Account removed'); rerender(); } catch (e) { fail(e); }
+          if (!(await confirmBox(`Unlink ${esc(a.name)}? This deletes its imported hours, sessions and achievements. Reconnecting may only restore totals. Your other accounts and manual plays stay. Games you marked with a status, date, rating, note or favorite stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          el.inert=true;
+          try {
+            const {kept_games}=await api(`/accounts/${existing.id}`, { method: 'DELETE' });
+            close();
+            toast('Account removed'+(kept_games ? ' · Kept '+plural(kept_games,'game')+' with your changes' : ''));
+            rerender();
+          } catch (e) { el.inert=false; fail(e); }
         });
       },
     });

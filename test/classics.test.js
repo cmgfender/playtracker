@@ -114,7 +114,9 @@ test('Remember uses series release identity and preserves editions after save an
     await call('/changes/' + first.change.id + '/undo',{});
   }
   await call('/games',{title:'God of War',merge:false});
-  assert.equal((await list()).filter(g=>g.title==='God of War').length,0);
+  const unsure=(await list()).filter(g=>g.title==='God of War');
+  assert.deepEqual(unsure.map(g=>g.platform).sort(),['ps2','ps4']);
+  assert.ok(unsure.every(g=>g.possible?.length===1));
 });
 
 test('RetroAchievements matches two-name consoles and titles with the article at the end', async () => {

@@ -447,9 +447,18 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
             <div class="grow"><div class="ttl">${esc(p.name)}</div><div class="sub">${p.release_date ? `Released ${day(p.release_date)}` : 'Release date unknown'}${p.platforms.length ? ` · ${esc(p.platforms.slice(0, 6).join(', '))}${p.platforms.length > 6 ? '…' : ''}` : ''}</div>
             <div class="tiny muted">From IGDB: genres, series and the typical time to beat follow once it is added.</div></div>
             <button type="button" class="btn sm ghost" id="ag-unpick">Not this one</button></div>` : '';
-        el.querySelector('#ag-unpick')?.addEventListener('click', () => { picked = null; showPicked(); setYears(null); showRelease(); tell(); });
+        el.querySelector('#ag-unpick')?.addEventListener('click', clearPick);
         el.querySelector('#ag-plats').innerHTML = (p?.platforms || []).map((x) => `<option value="${esc(x)}">`).join('');
       };
+      function clearPick() {
+        if (!picked) return;
+        if (f.cover_url.value===picked.cover_url) f.cover_url.value='';
+        picked=null;
+        showPicked();
+        setYears(null);
+        showRelease();
+        tell();
+      }
       const search = async () => {
         const q = f.title.value.trim();
         const my = ++seq;
@@ -459,7 +468,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           igdbOn && q.length >= 3 ? api(`/igdb/search?q=${encodeURIComponent(q)}`).catch(() => []) : Promise.resolve([]),
         ]);
         if (my !== seq || !el.isConnected) return;
-        const mine = lib.items.map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">Already in your library · ${g.platforms.map(platDot).join('')} ${fmtMin(g.minutes)}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
+        const mine = lib.items.map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">Already in your library · ${g.manual_system ? esc(g.manual_system) : g.platforms.map(platDot).join('')} ${g.played && !g.minutes ? 'Hours unknown' : fmtMin(g.minutes)}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
         const theirs = found.slice(0, 6).map((x, i) => `<button type="button" class="item" data-ig="${i}">${x.thumb_url ? `<img src="${esc(x.thumb_url)}" width="34" height="45" alt="" loading="lazy" style="border-radius:6px">` : '<span style="width:34px"></span>'}
             <div class="grow" style="text-align:left"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.platforms.length ? ` · ${esc(x.platforms.slice(0, 5).join(', '))}${x.platforms.length > 5 ? '…' : ''}` : ''}${x.main ? '' : ' · DLC, bundle or edition'}</div></div></button>`);
         for (const x of found) x.release_date = igdbDay(x.release_date);
@@ -467,13 +476,22 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         sugg.innerHTML = (mine.length ? `<div class="tiny muted ag-h">In your library</div>${mine.join('')}` : '') + (theirs.length ? `<div class="tiny muted ag-h">On IGDB</div>${theirs.join('')}` : '');
         sugg.hidden = !mine.length && !theirs.length;
       };
-      f.title.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => search().catch(() => {}), 350); });
+      f.title.addEventListener('input', () => {
+        ++seq;
+        sugg.hidden=true;
+        if (picked && f.title.value.trim()!==picked.name) clearPick();
+        clearTimeout(timer);
+        timer = setTimeout(() => search().catch(() => {}), 350);
+      });
       if (preset) search().catch(() => {});
       sugg.addEventListener('click', (e) => {
         const mine = e.target.closest('[data-mine]');
         if (mine) { e.preventDefault(); close(); navigate(`/game/${mine.dataset.mine}`); return; }
         const b = e.target.closest('[data-ig]');
         if (!b) return;
+        clearTimeout(timer);
+        ++seq;
+        clearPick();
         picked = sugg._found[Number(b.dataset.ig)];
         f.title.value = picked.name;
         if (picked.cover_url && !f.cover_url.value) f.cover_url.value = picked.cover_url;
@@ -493,7 +511,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         if (past.error && (past.minutes > 0 || !past.missing)) { toast(past.error, { bad: true }); past.at.focus(); return; }
         // dates you set, and no hours for them: say so instead of dropping them
         if (!past.minutes && touched && mode !== 'none') { toast('Enter the hours you played, roughly: the dates are for them', { bad: true }); f.hours.focus(); return; }
-        const body = { title, cover_url: f.cover_url.value, status: f.status.value, played_on: f.played_on.value.trim() || undefined };
+        const body = { title, ...(picked ? {igdb_id:picked.id} : {}), cover_url: f.cover_url.value, status: f.status.value, played_on: f.played_on.value.trim() || undefined };
         if (past.minutes > 0) {
           body.history = { minutes: past.minutes, ...(past.start ? { first_played_at: new Date(past.start).toISOString() } : {}), ...(past.end ? { last_played_at: new Date(past.end).toISOString() } : {}), ...(past.coarse ? { coarse: true } : {}) };
         }

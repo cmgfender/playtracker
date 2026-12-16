@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
-import { mergeCandidate, manualEntry, mergeGames, findOrCreateGame, cleanTitle } from '../../services/library.js';
+import { manualEntry, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
 import { statusSuggestions, suggestKey } from '../../services/statussuggest.js';
 import { markPlayingNow, hasPlay } from '../../services/status.js';
+import { manualDestination, manualGame, dateTypedPlay } from '../../services/classics.js';
 import { earliestLaunch } from '../../services/release-evidence.js';
 import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
@@ -104,14 +105,14 @@ export function register(r, app, ctx) {
       if (minutes > 0) past = { minutes, start, end, coarse: x.coarse === true };
     }
     const now = Date.now();
-    const target = c.body.merge === false ? null : mergeCandidate(db, title);
+    const dest = c.body.merge === false ? {title} : manualDestination(db,title,playedOn,c.body.igdb_id);
+    const target = dest.target;
     return fix(c, { kind: 'add_game', label: `Added ${cleanTitle(title)}`, scope: { games: target ? [target.id] : [] }, extraGames: (gid) => [gid] }, () => tx(db, () => {
-      const gid = c.body.merge === false
-        ? Number(db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(cleanTitle(title), normalizeTitle(title), coverUrl, now, now).lastInsertRowid)
-        : findOrCreateGame(db, { title, coverUrl }, { autoMerge: true, now });
+      const gid = manualGame(db,dest,coverUrl,now);
       if (past) {
         // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
         const p = readPlaythrough(db, gid, { platform: playedOn, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
+        dateTypedPlay(p,title,{},now);
         checkPlaythrough(db, gid, p);
         // a status that dates itself (Beaten, Completed, Dropped) is dated by the end of that play,
         // as a typed playthrough is ("beat it in 2004")

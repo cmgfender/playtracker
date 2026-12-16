@@ -1,6 +1,6 @@
 import { applyBadges, api, icon, fmtMin, fmtDate, state, plural, esc, plat } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
-import { memoryKey, memoryMatch } from '../memories.js';
+import { memoryKey, memorySearch } from '../memories.js';
 import { reviewArt, tools } from './librarian.js';
 
 export const sections = [
@@ -128,13 +128,14 @@ function finder(view, stale) {
       ]);
       if (stale() || ticket !== seq) return;
       if (!catalog) shelf = null;
+      const match=memorySearch(q,catalog?.systems);
       const owned = new Map((games?.items || []).map(g => [g.id, g]));
       // Alternate names can match the shelf even when the user's title differs.
-      for (const g of catalog?.owned || []) if (memoryMatch(g,k) && !owned.has(g.id)) owned.set(g.id,g);
-      const picks = (catalog?.items || []).filter(g => memoryMatch(g,k));
+      for (const g of catalog?.owned || []) if (match.test(g) && !owned.has(g.id)) owned.set(g.id,{...g,title:g.library_title || g.title});
+      const picks = (catalog?.items || []).filter(match.test);
       const labels = Object.fromEntries((catalog?.systems || []).map(s => [s.key,s.label]));
       const own = [...owned.values()].slice(0,6).map(g => {
-        const meta = g.platforms ? [g.manual_system || g.platforms.map(p=>plat(p).label).join(', '),g.played && !g.minutes ? 'Hours unknown' : exactPlaytime(g.minutes)].filter(Boolean).join(' · ') : 'Matching title';
+        const meta = g.platforms ? [g.manual_system || g.platforms.map(p=>plat(p).label).join(', '),g.played && !g.minutes ? 'Hours unknown' : exactPlaytime(g.minutes)].filter(Boolean).join(' · ') : [labels[g.platform],g.year].filter(Boolean).join(' · ');
         return row('/librarian/review?game='+g.id, g.title, meta, 'Edit game');
       });
       const add = picks.slice(0,6).map(g => row('/librarian/remember?'+new URLSearchParams({system:g.platform,title:g.title}),
@@ -144,10 +145,12 @@ function finder(view, stale) {
       status.textContent = [count ? plural(count,'result')+(more ? ' shown · Type more to narrow the list.' : '') :
         games && catalog ? 'No match in your library or the built-in picks.' : '',
         !games ? 'Couldn’t check your library.' : '',!catalog ? 'Couldn’t check the built-in picks.' : ''].filter(Boolean).join(' ');
+      const hand=new URLSearchParams({add:'1',title:match.title});
+      if (match.platform) hand.set('system',match.platform);
       results.innerHTML = (games && catalog ? '' : '<button type="button" class="btn sm" data-retry>Try again</button>') +
         (own.length ? '<h2>In your library</h2>'+own.join('') : '') +
         (add.length ? '<h2>Remember old games</h2>'+add.join('') : '') +
-        '<div class="lr-options"><a data-link href="/librarian/remember">Browse by system</a><a data-link href="/librarian/dates?add=1&amp;title=' + encodeURIComponent(q) + '">Add a game by hand</a></div>';
+        '<div class="lr-options"><a data-link href="/librarian/remember">Browse by system</a><a data-link href="/librarian/dates?' + esc(String(hand)) + '">Add a game by hand</a></div>';
     },180);
   }
   results.addEventListener('click',async e=>{

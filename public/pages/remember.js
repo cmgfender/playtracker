@@ -1,10 +1,10 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
-import { memoryKey as fold, memoryMatch, memoryRows, retroClues, yearQuestion, yearSummary } from '../memories.js';
+import { memoryKey as fold, memorySearch, memoryRows, retroClues, yearQuestion, yearSummary } from '../memories.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
-const key = g => g.platform + ':' + fold(g.library_title || g.title);
+const key = g => g.platform + ':' + (g.igdb_id ? '#'+g.igdb_id : fold(g.library_title || g.title));
 const releaseLabel = g => g.release_on ? new Date(g.release_on+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : String(g.year);
 // The text carries the entire meaning. The strip is an overview of months,
 // not a claim to know which specific days were played.
@@ -137,6 +137,10 @@ export async function rememberGames(view, stale) {
         </div>
       </div>
       ${otherCopy(g,labels)}
+      ${g.possible?.length ? `<div class="mem-copy"><b>Is this the copy you already have?</b>
+        <p>We don’t know its exact system. Check your saved game before adding another.</p>
+        ${g.possible.map(x=>`<a class="lr-hit" data-link href="/librarian/review?game=${x.id}"><span><b>Check ${esc(x.title)}</b><small>${esc(x.system || 'System unknown')}</small></span>${icon('chevR','ic-inline')}</a>`).join('')}
+        <label class="mem-finish"><input type="checkbox" data-separate ${pick?.separate?'checked':''}> This is a different copy on ${esc(labels[g.platform])}. Keep its hours separate.</label></div>` : ''}
       <div class="mem-choices" role="group" aria-label="${esc(g.title + ' · ' + labels[g.platform])}">
         <button class="btn sm" data-pick="played" aria-pressed="${!!pick && !finished(pick.status)}">Played</button>
         <button class="btn sm" data-pick="beaten" aria-pressed="${finished(pick?.status)}">Beat it</button>
@@ -165,16 +169,24 @@ export async function rememberGames(view, stale) {
   }
   function draw() {
     const needle = fold(query);
+    const match=memorySearch(query,systems);
+    const focused=browse.classList.contains('mem-target');
+    const accepts=g=>focused ? g.title===query : match.test(g);
     const local = items.filter(g => g.platform === platform && (!year || String(g.year) === year) &&
-      (!query || memoryMatch(g,needle)));
+      (!query || accepts(g)));
     // Keep the originally chosen release stable while a slower response arrives.
-    const seen = new Set();
+    const seen = new Set(), ids = new Set();
     const games = [];
+    const selectedLocal=[...picks.values()].filter(p=>!p.game.igdb_id);
     for (const g of [...records,...local]) {
-      const keys = titles(g).map(t => t + (g.release ? ':' + g.release : ''));
-      if (keys.some(t => seen.has(t))) continue;
+      if (focused && !accepts(g)) continue;
+      const keys = titles(g).map(t => t + ':' + g.year);
+      if (g.igdb_id ? ids.has(g.igdb_id) : keys.some(t=>seen.has(t))) continue;
+      if (g.igdb_id) ids.add(g.igdb_id);
       keys.forEach(t => seen.add(t));
-      const picked = picks.get(key(g));
+      // A local selection made before IGDB answered retains its identity.
+      const picked = picks.get(key(g)) || selectedLocal.find(x=>x.game.platform===platform &&
+        x.game.year===g.year && fold(x.game.title)===fold(g.title));
       games.push(picked?.game.platform === platform ? picked.game : g);
     }
     const selected = [...picks.values()].map(p => p.game);
@@ -188,15 +200,15 @@ export async function rememberGames(view, stale) {
     restore.textContent = 'Show skipped (' + hiddenMatches.length + ')';
     q('.mem-heading h2').textContent = onlyPicked ? 'Your selections' : labels[platform];
     q('.mem-network').innerHTML = failed && !onlyPicked ? '<p role="status">IGDB couldn’t load. Showing built-in picks. <button class="link linkbtn" data-retry>Try again</button></p>' : '';
-    const found = onlyPicked || !needle ? [] : owned.filter(g=>g.platform===platform && (!year || String(g.year)===year) && memoryMatch(g,needle));
+    const found = onlyPicked || !needle ? [] : owned.filter(g=>g.platform===platform && (!year || String(g.year)===year) && accepts(g));
     resultCount = found.length ? (visible.length ? visible.length+' to add · ' : '')+found.length+' in your library' : plural(visible.length,'game');
     showCount();
-    q('.mem-owned').innerHTML = found.length ? '<h3>Already in your library</h3>'+found.map(g=>`<a class="card mem-match" data-link href="/librarian/review?game=${g.id}"><b>${esc(g.title)}</b><span>Edit plays and dates ${icon('chevR','ic-inline')}</span></a>`).join('') : '';
+    q('.mem-owned').innerHTML = found.length ? '<h3>Already in your library</h3>'+found.map(g=>`<a class="card mem-match" data-link href="/librarian/review?game=${g.id}"><span><b>${esc(g.library_title || g.title)}</b><small>${esc(labels[g.platform])} · ${g.year}</small></span><span>Edit plays and dates ${icon('chevR','ic-inline')}</span></a>`).join('') : '';
     list.innerHTML = visible.map(card).join('') || (found.length ? '' : `<div class="card mem-empty">${onlyPicked ? 'No games selected.' : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : needle ? 'No matches on this system with these filters.' : 'Try another year or search by title.'}</div>`);
     const alternatives = new Map();
     if (needle && !onlyPicked) {
       for (const g of [...items,...owned]) {
-        if (memoryMatch(g,needle) && (g.platform!==platform || (year && String(g.year)!==year))) {
+        if (match.test(g) && (g.platform!==platform || (year && String(g.year)!==year))) {
           const names = alternatives.get(g.platform) || [];
           names.push(g.title);
           alternatives.set(g.platform,names);
@@ -207,7 +219,7 @@ export async function rememberGames(view, stale) {
       `<button type="button" class="lr-hit" data-other="${esc(k)}"><span><b>${k===platform ? 'All years on ' : ''}${esc(labels[k])}</b><small>${esc(names[0])}${names.length>1 ? ' + '+(names.length-1)+' more' : ''}</small></span>${icon('chevR','ic-inline')}</button>`).join('') : '';
     q('.mem-end').innerHTML = onlyPicked ? '' : `
       ${more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
-      ${browse.classList.contains('mem-target') || found.length ? '' : `<a class="link" data-link href="/librarian/dates?add=1&amp;system=${platform}&amp;title=${encodeURIComponent(query)}">Add a game by hand</a>`}
+      ${browse.classList.contains('mem-target') || found.length ? '' : `<a class="link" data-link href="/librarian/dates?add=1&amp;system=${platform}&amp;title=${encodeURIComponent(match.title)}">Add a game by hand</a>`}
       <details><summary>About dates and hours</summary><p>Story times are a guide. Only the hours you enter count. Release dates are for this system in North America. When that date is missing, IGDB uses the worldwide date or the earliest region it knows.</p></details>`;
     actions();
   }
@@ -216,11 +228,12 @@ export async function rememberGames(view, stale) {
     const want = next ? page + 1 : 0;
     if (!next) { records = []; page = 0; more = false; }
     failed = false;
-    loading = igdb;
+    const match=memorySearch(query,systems);
+    loading = igdb && (!match.platform || match.platform===platform) && !browse.classList.contains('mem-target');
     draw();
-    if (!igdb) return;
+    if (!loading) return;
     try {
-      const params = new URLSearchParams({platform,year,q:query,page:String(want)});
+      const params = new URLSearchParams({platform,year,q:match.title,page:String(want)});
       const r = await api('/librarian/discover?' + params);
       if (mine !== token || stale()) return;
       records = next ? records.concat(r.items) : r.items;
@@ -255,10 +268,22 @@ export async function rememberGames(view, stale) {
     for (const b of view.querySelectorAll('[data-system]')) b.setAttribute('aria-pressed',String(b.dataset.system === k));
     load();
   }
-  system.onchange = () => switchSystem(system.value);
+  function changeSystem(k) {
+    draft.query=memorySearch(search.value,systems).title;
+    draft.year='';
+    switchSystem(k,true);
+  }
+  system.onchange = () => changeSystem(system.value);
   filter.onchange = () => { clearTimeout(timer); loadWithFilters(); };
   function loadWithFilters() {
     query = search.value.trim();
+    const match=memorySearch(query,systems);
+    if (match.platform && match.platform!==platform) {
+      draft.query=search.value;
+      draft.year='';
+      switchSystem(match.platform,true);
+      return;
+    }
     draft.year = year = filter.value;
     load();
   }
@@ -296,6 +321,12 @@ export async function rememberGames(view, stale) {
     const row = e.target.closest('[data-i]');
     if (!row || busy) return;
     const pick = picks.get(key(visible[row.dataset.i]));
+    if (e.target.matches('[data-separate]')) {
+      if (pick) pick.separate=e.target.checked;
+      error.textContent='';
+      actions();
+      return;
+    }
     if (e.target.matches('[data-confirm-year]')) pick.confirmed = e.target.checked;
     if (e.target.matches('[data-after]')) {
       pick.kept = e.target.checked;
@@ -337,7 +368,7 @@ export async function rememberGames(view, stale) {
       heading.scrollIntoView({block:'center'});
       return;
     }
-    if (b.dataset.system) return switchSystem(b.dataset.system);
+    if (b.dataset.system) return changeSystem(b.dataset.system);
     if (b.hasAttribute('data-retry')) return load(more);
     if (b.hasAttribute('data-more')) return load(true);
     if (b.hasAttribute('data-refresh')) return draw();
@@ -359,9 +390,17 @@ export async function rememberGames(view, stale) {
       return;
     }
     if (b.dataset.pick) {
+      const check=row.querySelector('[data-separate]');
+      if (check && !check.checked) {
+        error.textContent='Check your saved game or confirm this is a different copy first.';
+        actions();
+        check.focus();
+        check.scrollIntoView({block:'center'});
+        return;
+      }
       const win = b.dataset.pick === 'beaten';
       const same = win === finished(previous?.status);
-      picks.set(id, {game,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,confirmed:same && !!previous?.confirmed,
+      picks.set(id, {game,separate:!!check?.checked,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,confirmed:same && !!previous?.confirmed,
         year:previous?.year || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
     } else if (previous) {
       picks.delete(id);
@@ -446,7 +485,7 @@ export async function rememberGames(view, stale) {
         const chosen = Array.from(picks.values(), p => p.game);
         review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map((r,i) =>
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
-            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])}</p></div>
+            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
             <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(r.title)}">Edit</button>
             <div class="mem-sentence"><strong>${outcome(r)}</strong><span>${esc(totals(r))}</span></div>
             ${otherCopy(chosen[i],labels)}${r.minutes && r.year ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.kept_playing)+'</p>':''}</div>`
@@ -481,7 +520,7 @@ export async function rememberGames(view, stale) {
         browse.inert = false;
         actions();
         if (err.status===409) stalePick = key([...picks.values()][index].game);
-        editPick(index,err.status === 409 ? '[data-skip]' : '[data-hours]');
+        editPick(index,err.field || (err.status === 409 ? '[data-skip]' : '[data-hours]'));
       }
       error.textContent = err.message;
     }

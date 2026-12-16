@@ -1,0 +1,161 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as engine from '../src/embedded.js';
+import { openDb } from '../src/db.js';
+
+function library(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'vestigo-memories-'));
+  const dbFile = join(dir, 'memory.db');
+  engine.start({dbFile, scheduler: false, platforms: null});
+  const db = openDb(dbFile);
+  t.after(() => { db.close(); engine.stop(); rmSync(dir, {recursive: true, force: true}); });
+  return db;
+}
+
+async function call(path, body, status = 200, method = body ? 'POST' : 'GET') {
+  const response = await engine.handle({
+    method, url: '/api/v1' + path,
+    headers: { host: 'local', 'content-type': 'application/json' },
+    body: body ? Buffer.from(JSON.stringify(body)).toString('base64') : null
+  });
+  const result = JSON.parse(Buffer.from(response.body).toString() || 'null');
+  assert.equal(response.status, status, JSON.stringify(result).slice(0, 210));
+  return result;
+}
+
+import { providers } from '../src/providers/index.js';
+const id='76561198000000001';
+const creds={
+  steam:{api_key:'a'.repeat(32),steam_id:id},xbox:{api_key:'fake-account-a'},
+  nintendo:{session_token:'fixture-nintendo'},psn:{npsso:'fake-psn'},custom:{}
+};
+const link=(platform,config=creds[platform],status=200)=>call('/accounts',{platform,config,sync:false},status);
+const remove=(a,status=200)=>call('/accounts/'+a.id,null,status,'DELETE');
+const patch=(a,body,status=200)=>call('/accounts/'+a.id,body,status,'PATCH');
+const report=(a,minutes,title='Old favourite',status=200)=>call('/accounts/'+a.id+'/report',{games:[{id:'same-id',title,playtime_minutes:minutes}]},status);
+const sync=(a,status=200)=>call('/accounts/'+a.id+'/sync?wait=true',{},status);
+const total=db=>db.prepare('SELECT COALESCE(sum(playtime_min),0) n FROM entries WHERE excluded=0').get().n;
+const connected=()=>call('/accounts');
+const provider=(t,p,fetchLibrary)=>{
+  const original=providers[p];
+  providers[p]={...original,fetchLibrary,resolveCovers:null,enrich:null,achievements:null};
+  t.after(()=>{providers[p]=original;});
+};
+const result=(minutes,title='Only mine')=>({items:[{title,extId:'42',playtimeMin:minutes}]});
+
+for (const platform of Object.keys(creds)) {
+  for (const edit of ['none','notes','favorite','rating','status']) test(platform+' • unlink and relink three times with '+edit,async t=>{
+    const db=library(t);
+    provider(t,platform,async()=>{throw new Error('no network in a push test');});
+    const changes={none:{},notes:{notes:'Played together'},favorite:{favorite:true},rating:{rating:8},status:{status:'beaten'}};
+    const body=changes[edit];
+    let a=await link(platform);
+    for(let i=1;i<=3;i++){
+      await report(a,60*i);
+      await report(a,60*i);
+      assert.equal(total(db),60*i);
+      const games=(await call('/games')).items;
+      assert.equal(games.length,1);
+      if(edit!=='none' && i===1) await call('/games/'+games[0].id,body,200,'PATCH');
+      const removed=await remove(a);
+      assert.equal(removed.kept_games,i===1 && edit!=='none'?1:0);
+      assert.equal(total(db),0);
+      assert.deepEqual(await connected(),[]);
+      for(const table of ['syncs','api_usage','sessions']) assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0,table);
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+      if(edit!=='none') {
+        const saved=await call('/games/'+games[0].id);
+        assert.equal(saved.minutes,0);
+        assert.equal(saved[edit],body[edit]);
+      } else assert.equal((await call('/games')).total,0);
+      const prev=a;
+      a=await link(platform);
+      await remove(prev,404);
+      await report(prev,600,'Late report',404);
+      assert.equal((await connected()).length,1);
+      assert.equal(total(db),0);
+    }
+  });
+  test(platform+' • a manual copy and its result survive linking, syncing and removing another copy',async t=>{
+    const db=library(t);
+    provider(t,platform,async()=>result(99));
+    const title='GoldenEye 007';
+    const {game_ids:[gid]}=await call('/playthroughs/bulk',{remember:true,rows:[{title,platform:'n64',year:1997,minutes:67,status:'beaten'}]});
+    const a=await link(platform);
+    await report(a,40,title);
+    assert.equal(total(db),107);
+    if (platform!=='custom') {
+      assert.equal((await call('/games/'+gid)).minutes,67,'An imported copy took over the N64 game');
+      assert.equal((await call('/games')).total,2);
+    }
+    await remove(a);
+    assert.equal(total(db),67);
+    const g=await call('/games/'+gid);
+    assert.equal(g.status,'beaten');
+    assert.equal(g.minutes,67);
+    const b=await link(platform);
+    await report(b,60,title);
+    assert.equal(total(db),127);
+    if (platform!=='custom') assert.equal((await call('/games/'+gid)).minutes,67);
+    await remove(b);
+    assert.equal(total(db),67);
+    assert.equal(db.prepare('SELECT min(day) d FROM play_days').get().d>='1997-08-25',true);
+  });
+}
+
+test('A Steam name, its URL and a rotated key cannot count one profile twice, even on edit',async t=>{
+  library(t);
+  const a=await link('steam');
+  for (const steam_id of [id,'https://steamcommunity.com/profiles/'+id+'/?x=1']) {
+    await link('steam',{steam_id,api_key:'b'.repeat(32)},409);
+  }
+  const b=await link('steam',{...creds.steam,steam_id:'SecondUser'});
+  await link('steam',{...creds.steam,steam_id:'https://steamcommunity.com/id/seconduser/'},409);
+  await patch(b,{config:{steam_id:id}},409);
+  await patch(a,{config:{api_key:'c'.repeat(32)}});
+  assert.equal((await connected()).length,2);
+});
+
+for (const platform of ['steam','psn','xbox','nintendo']) {
+  test(platform+' • an old sync still in flight cannot swallow a replacement account’s first import',async t=>{
+    const db=library(t);
+    const gate=Promise.withResolvers(), started=Promise.withResolvers();
+    let calls=0;
+    provider(t,platform,async()=>{
+      if (++calls===1) { started.resolve(); await gate.promise; return result(500,'Other person'); }
+      return result(70);
+    });
+    const a=await link(platform);
+    const old=sync(a,404);
+    await started.promise;
+    await remove(a);
+    const b=await link(platform);
+    const fresh=sync(b);
+    gate.resolve();
+    await Promise.all([old,fresh]);
+    assert.equal(calls,2);
+    assert.equal(total(db),70);
+    assert.equal((await call('/games')).items[0].title,'Only mine');
+  });
+  test(platform+' • failure and retry, pause and resume, second sync has no new minutes',async t=>{
+    const db=library(t);
+    let calls=0;
+    provider(t,platform,async()=>{
+      if(++calls===2) throw new Error('Synthetic provider outage');
+      return result(calls===1?30:45);
+    });
+    const a=await link(platform);
+    await sync(a);
+    await sync(a,502);
+    assert.equal(total(db),30);
+    await patch(a,{enabled:false});
+    await patch(a,{enabled:true});
+    await sync(a);
+    await sync(a);
+    assert.equal(total(db),45);
+    assert.equal((await connected())[0].last_error,null);
+  });
+}

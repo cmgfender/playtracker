@@ -4,13 +4,14 @@ import { fulfilWishes, markPlayingNow } from './status.js';
 
 // Helpers for games / entries shared by sync, import and the API.
 
-export function mergeCandidate(db, title) {
+export function mergeCandidate(db, title, accepts) {
+  if (accepts) return db.prepare('SELECT * FROM games WHERE norm_title=? AND merge_locked=0 ORDER BY id').all(normalizeTitle(title)).find(accepts);
   return db.prepare('SELECT * FROM games WHERE norm_title = ? AND merge_locked = 0 ORDER BY id LIMIT 1').get(normalizeTitle(title));
 }
 
-export function findOrCreateGame(db, { title, coverUrl }, { autoMerge = true, now = Date.now() } = {}) {
+export function findOrCreateGame(db, { title, coverUrl }, { autoMerge = true, now = Date.now(), accepts } = {}) {
   if (autoMerge) {
-    const g = mergeCandidate(db, title);
+    const g = mergeCandidate(db, title, accepts);
     if (g) {
       if (!g.cover_url && coverUrl) db.prepare('UPDATE games SET cover_url = ? WHERE id = ?').run(coverUrl, g.id);
       return g.id;

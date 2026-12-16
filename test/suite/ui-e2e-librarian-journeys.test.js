@@ -512,3 +512,111 @@ journey('I know when I finished a game I entered by hand',null,async({p,s,find,l
   await button('Undo').waitFor();
   assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2004');
 });
+
+journey('I remember fragments of the name and console, then correct the console',null,async({p,find,link,button,card,fits})=>{
+  await p.setViewportSize(small);
+  for (const [q,expected] of [['FF7 PS1',/Final Fantasy VII.*PS1/],['ssx ps2',/SSX.*PlayStation 2/],['Smash Melee',/Melee.*GameCube/]]) {
+    await find.fill(q);
+    await link(expected).first().waitFor();
+    await fits();
+  }
+  await link(/Melee.*GameCube/).click();
+  await card(melee).waitFor();
+  await button('Browse other games').click();
+  const search=p.getByPlaceholder('Search by title');
+  await search.fill('GoldenEye');
+  await button('N64').click();
+  await card(bond).waitFor();
+  assert.equal(await search.inputValue(),'GoldenEye');
+  await fits();
+});
+
+journey('The console was missing on my old copy. I inspect it or deliberately save a different one',
+  s=>s.ok('/games',post({title:'Demon’s Souls'})),async({p,find,link,card,button,count,fits})=>{
+    await p.setViewportSize(small);
+    await find.fill('Demons Souls PS3');
+    await link(/Demon.*PlayStation 3.*Remember/).click();
+    const g=card('Demon’s Souls');
+    await link(/Check Demon.*System unknown/).waitFor();
+    await button('Beat it').click();
+    await p.getByText(/confirm this is a different copy first/).waitFor();
+    assert.equal(count(),1);
+    await g.getByRole('checkbox',{name:/different copy on PlayStation 3/}).check();
+    await button('Beat it').click();
+    await button('Review 1 game').click();
+    await p.getByText(/Your saved game stays as it is/).waitFor();
+    await fits();
+    await button('Save 1 game').click();
+    await find.waitFor();
+    assert.equal(count(),2);
+    await find.fill('Demons Souls PS3');
+    await link(/PlayStation 3.*Edit game/).first().waitFor();
+    assert.equal(await link(/PlayStation 3.*Remember/).count(),0);
+  });
+
+journey('The exact game I picked stays selected even with numbered sequels on the shelf',null,async({p,find,link,card})=>{
+  await find.fill('Super Mario Bros NES');
+  await link(/Super Mario Bros\. NES .*Remember/).first().click();
+  await card('Super Mario Bros.').waitFor();
+  assert.equal(await p.locator('.mem-game').count(),1);
+});
+
+journey('The original and a later release have the same name on PC',async s=>{
+  s.app.igdb.configured=()=>true;
+  s.app.igdb.browseReleases=async()=>[1998,2018].map((y,i)=>({id:410+i,name:'Island Redux',
+    release_dates:[{platform:6,y,date:Date.UTC(y,8,4)/1000,date_format:{format:'YYYYMMMMDD'}}]}));
+},async({p,link,button,s,count})=>{
+  await link('Remember old games').click();
+  await p.locator('#mem-system').selectOption('pc');
+  await p.getByPlaceholder('Search by title').fill('Island Redux');
+  const cards=p.getByRole('article',{name:'Island Redux'});
+  for (const y of [1998,2018]) {
+    const game=cards.filter({hasText:String(y)});
+    await game.getByRole('button',{name:'Played',exact:true}).click();
+  }
+  await button('Review 2 games').click();
+  await button('Save 2 games').click();
+  await p.locator('#lr-find').waitFor();
+  assert.equal(count(),2);
+  assert.deepEqual(s.db.prepare('SELECT igdb_id i FROM game_meta ORDER BY i').all().map(x=>x.i),[410,411]);
+});
+
+import { providers } from '../../src/providers/index.js';
+journey('Connect, cancel removal, unlink and reconnect without duplicating a saved game',null,async({p,s,button,fits})=>{
+  const original=providers.steam;
+  providers.steam={...original,enrich:null,achievements:null,resolveCovers:null,
+    fetchLibrary:async()=>({items:[{title:'Keep my notes',extId:'51',playtimeMin:62}]})};
+  try {
+    await p.goto(s.origin+'/accounts');
+    await waitView(p);
+    const connect=async()=>{
+      await p.locator('#acc-add').click();
+      await p.locator('[data-p=steam]').click();
+      await p.getByLabel('Display name',{exact:true}).fill('Family library');
+      await p.locator('[name=cfg_steam_id]').fill('76561198000000001');
+      await p.locator('[name=cfg_api_key]').fill('a'.repeat(32));
+      await button('Connect & import').click();
+      await p.locator('[data-edit]').filter({hasText:'Edit'}).first().waitFor();
+      const [a]=await s.ok('/accounts');
+      assert.equal(a.minutes,62);
+      return a;
+    };
+    const account=await connect();
+    const first=(await s.ok('/games')).items[0];
+    await s.ok('/games/'+first.id,{method:'PATCH',body:{notes:'Played together'}});
+    await p.locator('[data-edit="'+account.id+'"]').filter({hasText:'Edit'}).click();
+    await button('Unlink account').click();
+    await p.getByText(/Reconnecting may only restore totals/).waitFor();
+    await p.locator('.modal').filter({has:button('Unlink & delete')}).getByRole('button',{name:'Cancel'}).click();
+    assert.equal((await s.ok('/accounts')).length,1);
+    await button('Unlink account').click();
+    await button('Unlink & delete').click();
+    await p.locator('[data-edit="'+account.id+'"]').first().waitFor({state:'detached'});
+    assert.equal((await s.ok('/games/'+first.id)).minutes,0);
+    const next=await connect();
+    assert.notEqual(next.id,account.id);
+    assert.equal((await s.ok('/games')).total,1);
+    assert.equal((await s.ok('/games/'+first.id)).notes,'Played together');
+    await fits();
+  } finally {providers.steam=original;}
+});

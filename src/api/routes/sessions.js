@@ -5,7 +5,8 @@ import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
 import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library.js';
 import { withSessionAchievements } from '../../services/achievements.js';
-import { stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
+import { earliestLaunch, knownLaunch } from '../../services/release-evidence.js';
+import { dayOf, stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
@@ -194,6 +195,17 @@ export function register(r, app, ctx) {
   r.get('/api/v1/sessions/:id', (c) => sessionOut(toInt(c.params.id)),
     { summary: 'Get one session', returns: `session: ${SESSION_DOC}; items holds every unlock of the session in unlock order.` });
 
+  function checkSessionDay(gameId,start,entryId) {
+    const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
+    const own=entries.find(e=>entryId ? e.id===entryId : e.platform==='manual');
+    // A blank manual entry is the destination for logged sessions. Creating
+    // that entry must not erase the only release evidence on the next edit.
+    const floor=(own && knownLaunch(own)) || earliestLaunch(entries.filter(e=>
+      e.platform!=='manual' || JSON.parse(e.meta || '{}')?.played_on || knownLaunch(e)));
+    if (floor && dayOf(start)<floor)
+      throw new HttpError(400,gameTitle(gameId)+' came out '+(floor.length===4?'in ':'on ')+floor+'. Choose a later session or open the earlier copy.');
+  }
+
   r.post('/api/v1/sessions', (c) => {
     const b = c.body;
     const gameId = toInt(b.game_id);
@@ -222,6 +234,7 @@ export function register(r, app, ctx) {
     if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
     if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
     if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
+    checkSessionDay(gameId,started);
     const logged = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } }, () => tx(db, () => {
       const e = manualEntry(db, gameId, now);
       const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
@@ -257,7 +270,7 @@ export function register(r, app, ctx) {
   }
 
   function changeSession(id, patch) {
-    const s = db.prepare('SELECT s.*, e.platform, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
+    const s = db.prepare('SELECT s.*, e.platform, e.game_id, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
     if (!s) throw new HttpError(404, 'Session not found');
     const local = s.source === 'manual' || s.source === 'import' || s.source === 'api';
     const sets = []; const args = [];
@@ -293,6 +306,7 @@ export function register(r, app, ctx) {
       sets.push('minutes = ?'); args.push(m);
       db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(m - s.minutes, s.entry_id);
     }
+    if (times && s.source==='manual') checkSessionDay(s.game_id,st,s.entry_id);
     if (times) {
       sets.push('started_at = ?', 'ended_at = ?'); args.push(st, en);
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }

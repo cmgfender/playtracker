@@ -31,6 +31,8 @@ export function copyLabel(platform) {
 }
 export function copyPlatform(e, m = JSON.parse(e.meta || '{}')) {
   // An explicit correction wins. A service's name alone is not hardware.
+  if (m?.played_on===networks.psn) return 'psn';
+  if (m?.played_on===networks.nintendo) return 'nintendo';
   if (m?.played_on) return playedOn(m.played_on).platform;
   if (['psn','xbox','nintendo'].includes(e.platform)) {
     // Use the same hardware rules as Legends, without guessing a generation

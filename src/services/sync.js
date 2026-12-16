@@ -3,6 +3,8 @@ import { tx } from '../db.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
 import { httpJson } from '../providers/http.js';
+import { copyPlatform, copyLabel } from './release-evidence.js';
+import { familyOf } from './platforms.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
@@ -151,6 +153,16 @@ export function closeLapsedSpans(db, account, now = Date.now()) {
 
 export function applyItems(db, account, items, { settings, now = Date.now(), syncId = null, initial, source = 'sync', complete = true }) {
   const env = startRun(db, account, items, { settings, now, syncId, initial, source, complete });
+  // An account linked after the user remembered a game must respect the
+  // same console boundary as Remember opened after an import. Keep the
+  // usual grouping of synced games and explicitly combined libraries.
+  const titles=db.prepare('SELECT account_id,title,platform,meta FROM entries WHERE game_id=? AND excluded=0');
+  const accepts=['steam','psn','xbox','nintendo'].includes(account.platform) ? game=>{
+    const entries=titles.all(game.id);
+    if (entries.some(e=>e.account_id!=null)) return true;
+    const known=entries.map(e=>copyPlatform(e)).filter(k=>copyLabel(k) && k!=='other');
+    return !known.length || known.some(k=>familyOf(k)===familyOf(account.platform));
+  } : null;
   const recordDelta = deltaRecorder(env);
   const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart } = env;
 
@@ -179,7 +191,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       stats.games_new++;
       // versions of one product (PS4 + PS5) share a game regardless of their titles
       const grouped = it.groupKey ? groupGame.get(it.groupKey) : null;
-      const gameId = grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now });
+      const gameId = grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts });
       const r = insEntry.run(account.id, gameId, account.platform, extId, String(it.title || extId), it.iconUrl || null, it.coverUrl || null,
         playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, now, metaJson, it.groupKey || null);
       entry = { id: Number(r.lastInsertRowid), game_id: gameId, title: it.title, play_count: null };

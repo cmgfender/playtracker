@@ -1,5 +1,5 @@
 // Platform accounts, syncs and what is being played now.
-import { duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
+import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
@@ -57,6 +57,15 @@ export function register(r, app, ctx) {
     };
   }, { summary: 'Test credentials without saving', body: '{ platform, config }' });
 
+  function checkSteam(config,except) {
+    const profile=steamProfile(config.steam_id);
+    if (!profile) throw new HttpError(400,'Enter your Steam profile.');
+    for (const other of db.prepare("SELECT * FROM accounts WHERE platform='steam'").all().map(parseAccount)) {
+      if (other.id!==except && (steamProfile(other.config.steam_id)===profile || other.state.steamid64===profile))
+        throw new HttpError(409,'This Steam account is already connected as “'+other.name+'”. Update its key under Accounts.');
+    }
+  }
+
   r.post('/api/v1/accounts', (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
@@ -70,20 +79,16 @@ export function register(r, app, ctx) {
       if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
       schedule = JSON.stringify(v.values);
     }
-    // WEB-2: the same Steam account twice (a double click, a retry on a slow network) is one account,
-    // never a second one that counts every hour again. (Only Steam names the account itself: the
-    // other platforms' fields are sign-in tokens, which change and say nothing about who it is; the
-    // Connect button sends one request at a time for every platform.)
-    const idKey = { steam: 'steam_id' }[platform];
-    const idOf = (cfg) => (String(cfg?.[idKey] ?? '').trim() ? `${String(cfg[idKey]).trim()}|${String(cfg.api_key ?? '').trim()}`.toLowerCase() : '');
-    if (idKey && idOf(config)) {
-      for (const other of db.prepare('SELECT id, name, config FROM accounts WHERE platform = ?').all(platform)) {
-        let cfg; try { cfg = JSON.parse(other.config || '{}'); } catch { cfg = {}; }
-        if (idOf(cfg) === idOf(config)) throw new HttpError(409, `This ${providers[platform].label} account is already connected (as "${other.name}"). Its games are counted once.`);
-      }
-    }
-    const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
+    if (platform==='steam') checkSteam(config);
+    const id=tx(db,()=>{
+      // A chatty client may retry DELETE or send another report after the
+      // replacement has connected. Never hand the old URL to a new account.
+      const next=accountWatermark(db)+1;
+      db.prepare('INSERT INTO accounts(id, platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(next,platform,name,JSON.stringify(config),enabled,schedule,Date.now());
+      reserveAccountId(db,next);
+      return next;
+    });
     if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
     return publicAccount(sync.account(id), sync);
   }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
@@ -98,6 +103,13 @@ export function register(r, app, ctx) {
     for (const [k, v] of Object.entries(objectField(b, 'config') || {})) {
       if (typeof v === 'string' && v.startsWith('••••••')) continue; // masked, unchanged
       config[k] = v;
+    }
+    if (a.platform==='steam' && config.steam_id!==a.config.steam_id) {
+      checkSteam(config,a.id);
+      const profile=steamProfile(config.steam_id);
+      if (profile!==steamProfile(a.config.steam_id) && profile!==a.state.steamid64 &&
+          db.prepare('SELECT 1 FROM entries WHERE account_id=? LIMIT 1').get(a.id))
+        throw new HttpError(409,'Connect a different Steam profile as a new account so the two libraries stay separate.');
     }
     let state = a.state;
     // credentials changed -> drop cached tokens (other settings, e.g. presence, keep what the account learned)
@@ -149,9 +161,10 @@ export function register(r, app, ctx) {
       const now = Date.now();
       for (const g of mine) {
         const e = manualEntry(db, g.id, now);
-        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run({ steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch' }[g.platform] || g.platform, e.id);
+        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run({ steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation Network', nintendo: 'Nintendo Switch family' }[g.platform] || g.platform, e.id);
         kept++;
       }
+      reserveAccountId(db,accountWatermark(db));
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
       // ids are reused: an account linked later must not inherit this one's API usage
       db.prepare('DELETE FROM api_usage WHERE account_id = ?').run(id);

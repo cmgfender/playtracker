@@ -1,7 +1,7 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
-import { checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
+import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -222,11 +222,14 @@ export function register(r, app, ctx) {
     // Remember old games adds games, not "playthroughs": say it the way the shelf does.
     const label = c.body?.remember === true ? (read.length === 1 ? `Remembered ${cleanTitle(read[0].title)}` : `Remembered ${read.length} old games`)
       : read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
-    return fix(c, { kind: 'playthroughs', label, scope: {}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
+    const remember=c.body.remember===true;
+    const touched=remember ? [] : read.map(({title,p})=>manualDestination(db,title,p.label).target?.id).filter(Boolean);
+    return fix(c, { kind: 'playthroughs', label, scope: {games:touched}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
       const out = [];
       for (const [i, { title, p }] of read.entries()) {
-        const gid = findOrCreateGame(db, { title:matches?.[i].title || title }, { autoMerge: !matches, now });
+        const gid = matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
+          : manualGame(db,manualDestination(db,title,p.label),null,now);
         if (matches) {
           try { dateMemory(p, matches[i].game, rows[i], now); }
           catch (err) { if (err instanceof HttpError) err.details = {pickIndex:i}; throw err; }
