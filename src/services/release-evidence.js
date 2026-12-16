@@ -6,19 +6,10 @@ import { canonicalPlatform } from './platforms.js';
 import { normalizeTitle } from './titles.js';
 import { BY_KEY, yearless, VERSION_KINDS } from './franchises/catalog.js';
 import { hardwareYears, splitSystem } from './franchises/parts.js';
-
-// Verified North American releases. See docs/REMEMBER.md for date sources.
-const days = [
-  ['gamecube','Super Smash Bros. Melee','2001-12-03'],
-  ['n64','GoldenEye 007','1997-08-25'],
-  ['n64','Super Mario 64','1996-09-26'],
-  ['ps2','God of War','2005-03-22'],
-  ['ps4','God of War','2018-04-20'],
-  ['x360','The Elder Scrolls IV: Oblivion','2006-03-20'],
-];
+import { launchDay, shelfGame } from './release-catalog.js';
+export { launchDay };
 const identity = title => normalizeTitle(yearless(splitSystem(title || '').name));
-const dates = new Map(days.map(([system,title,date]) => [system+':'+identity(title),date]));
-export const launchDay = (system,title) => dates.get(system+':'+identity(title)) || null;
+
 export const calendarDay = ms => new Date(ms).toISOString().slice(0,10);
 export const localDay = day => {
   const [y,m,d] = day.split('-').map(Number);
@@ -61,7 +52,8 @@ export function knownLaunch(e) {
   if (system && m.memory?.platform===system) {
     return m.memory.release_on || (Number.isInteger(m.memory.release_year) ? String(m.memory.release_year) : null);
   }
-  return launchDay(system,e.title);
+  const game=shelfGame(system,e.title);
+  return launchDay(system,e.title) || (game ? game.release_on || String(game.year) : null);
 }
 
 // A file can supply a year or a month. The boundary in hist is for arithmetic.
@@ -78,7 +70,8 @@ export function filePeriod(h) {
 // Dates for the game as a whole can only be bounded if every counted
 // copy is known. A different or unidentified copy may be older.
 export function earliestLaunch(entries) {
-  const launches = entries.filter(e=>!e.excluded).map(knownLaunch);
+  const launches = entries.filter(e=>!e.excluded && (e.platform!=='manual' ||
+    JSON.parse(e.meta || '{}')?.played_on || knownLaunch(e))).map(knownLaunch);
   return launches.length && launches.every(Boolean) ? launches.sort()[0] : null;
 }
 
@@ -95,7 +88,7 @@ export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
     if (m.memory.release_year) return null;
   }
   if (h.release_at > 0) return h.release_at;
-  const exact = launchDay(platform,title);
+  const exact = launchDay(platform,title) || shelfGame(platform,title)?.release_on;
   if (exact) return localDay(exact);
   const date = game.release_date;
   if (!(date > 0 && Number.isFinite(date))) return null;

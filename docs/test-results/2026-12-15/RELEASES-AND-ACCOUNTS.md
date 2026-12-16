@@ -27,3 +27,20 @@ The second command needs Playwright and Chromium. The browser harness exercises 
 The initial four regressions failed before the fixes. The offline matrix covers all 299 built-in games on 32 systems, all same-title system pairs in both directions via three paths, partial searches, precision, undated wins, exact minutes and Undo. Account tests include three unlink and reconnect cycles for each of five account types with and without personal data, stale actions, import retries, overlap with an in-flight sync, a manual classic and a subsequent account import.
 
 See the PR checks for the complete browser and server run. An earlier TestFlight build does not contain this work.
+
+## Additional checks after the first draft
+
+- A platform correction moved 2005 PS2 hours onto PS4 while leaving PS2 release metadata. Corrections now validate the destination and the saved dates together. An undated correction updates the release evidence. Undo restores the old copy.
+- A typed PS5 Demon’s Souls allowed a 2010 session because the session editor only checked titles with an exact day. Entries and session dates now share the full offline catalog. A known year blocks earlier years without inventing a day.
+- Add a Game now keeps a launch-year choice as a year, shows the known portion of the year and avoids guessing a play date from an IGDB result. The form freezes the selection during save and reports a failed metadata link.
+- The Pacific/Kiritimati run exposed a skipped calendar date. Month lengths now use UTC calendar arithmetic. The test looks back a real day instead of manufacturing a local date that never occurred.
+- Running duplicate detection as the first module exposed an initialization cycle during this change. The catalog now builds its lookup tables on demand. Undo tests compare actual stored data while allowing regenerated inference timestamps to change.
+- The Clock regression checks both the original API’s deliberately grouped dated history and the form’s separate system choice. Undo must put back the PC status and preserve its hours in both cases.
+
+Local Node 26 ran 225 checks successfully in America/Los_Angeles including 47 account lifecycle checks and 71 release tests. The separate Pacific/Kiritimati pass covered 113 checks after fixing the initialization order. The added scenarios include two players reporting the same external game ID, failed requests after removal, sign-in changes, the last account deleted after an upgrade and a reconnect after restart. No actual provider credentials or user data were used.
+
+## Integration pass
+
+The first full run exposed 16 failures. The correction preserves deliberate grouping for legacy dated plays and regular imports. Cross-system protection applies to remembered copies, explicitly chosen hardware and identified releases. The ordinary shelf no longer shows a copy with no known hardware as an exact system match. Direct search still offers a review. The Steam fixtures now use different profile IDs for different players. A timer that woke just before its deadline could drop a queued provider request. The queue now waits out the remaining interval.
+
+The expanded release suite passed 370 checks in UTC, including each built-in game. The local app bundle passed 54 engine checks. An additional 99 server checks ran through an in-process request adapter because this Mac blocks listening sockets. See the draft checks for the real HTTP and browser results. The long-running scenario log is separate.

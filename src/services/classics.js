@@ -1,75 +1,15 @@
-// An offline, hand-picked starting shelf, not a ranking. Years refer to the original
-// North American console releases. Optional ranges are orientation only, never play
-// entries. See docs/REMEMBER.md for sources and scope.
 import { yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
-import { moreGames } from './classic-systems.js';
+import { classics, shelfGame, distinguish, titleKey as key } from './release-catalog.js';
 import { LAUNCH, END } from './playoptions.js';
 import { dayOf } from './statusdates.js';
-import { knownLaunch, calendarDay, launchDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
+import { knownLaunch, calendarDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { PLAYED_ON, playedOn } from './playedon.js';
 import { saneTimes } from './igdb.js';
 import { findOrCreateGame } from './library.js';
 import { scanRows, HttpError } from '../util.js';
-
-const shelves = {
-  n64: [
-    [1996, 'Super Mario 64', 'Jumping through paintings in the castle', '10–15', ['Mario 64']],
-    [1996, 'Pilotwings 64', 'Hang gliders and the rocket belt'],
-    [1996, 'Wave Race 64', 'Jet skis and red and yellow buoys'],
-    [1996, 'Star Wars: Shadows of the Empire', 'The Battle of Hoth'],
-    [1997, 'Mario Kart 64', 'The train on Kalimari Desert'],
-    [1997, 'GoldenEye 007', 'Four friends on a split screen', null, ['GoldenEye', 'GoldenEye 64']],
-    [1997, 'Star Fox 64', 'Taking different paths through the planets', '1–3', ['Lylat Wars']],
-    [1997, 'Diddy Kong Racing', 'Planes, hovercraft and karts'],
-    [1997, 'Turok: Dinosaur Hunter', 'The foggy jungle'],
-    [1998, 'The Legend of Zelda: Ocarina of Time', 'The Temple of Time and the Master Sword', '25–30', ['Ocarina of Time', 'Zelda: Ocarina of Time']],
-    [1998, 'Banjo-Kazooie', 'Collecting Jiggies with a bird in your backpack'],
-    [1998, 'F-Zero X', 'Racing thirty machines at once'],
-    [1998, 'Star Wars: Rogue Squadron', 'Flying an X-wing over Tatooine'],
-    [1998, 'Yoshi’s Story', 'A pop-up book full of fruit'],
-    [1999, 'Super Smash Bros.', 'Knocking friends off the stage'],
-    [1999, 'Pokémon Snap', 'Photographing Pokémon from a rail car', '3–5'],
-    [1999, 'Donkey Kong 64', 'Five Kongs and golden bananas', '25–30'],
-    [1999, 'Mario Party', 'Mini-games and the spinning control stick'],
-    [1999, 'Star Wars Episode I: Racer', 'Podracing on Tatooine'],
-    [2000, 'The Legend of Zelda: Majora’s Mask', 'A falling moon and three days to save the town', null, ['Majora’s Mask', 'Zelda: Majora’s Mask']],
-    [2000, 'Banjo-Tooie', 'The Isle o’ Hags'],
-    [2000, 'Pokémon Stadium', 'The Transfer Pak and mini-games'],
-    [2000, 'Mario Tennis', 'Waluigi on the court'],
-    [2000, 'Mario Party 2', 'Costumes for every board'],
-    [2001, 'Paper Mario', 'Star Spirits and turn-based battles'],
-    [2001, 'Conker’s Bad Fur Day', 'A red squirrel trying to get home']
-  ],
-  gamecube: [
-    [2001, 'Luigi’s Mansion', 'Catching ghosts with a vacuum', '5–8'],
-    [2001, 'Super Smash Bros. Melee', 'Unlocking fighters and collecting trophies', null, ['Super Smash Brothers Melee', 'SSBM']],
-    [2001, 'Pikmin', 'Olimar and the missing ship parts', '7–10'],
-    [2001, 'Star Wars Rogue Squadron II: Rogue Leader', 'The Death Star trench run', null, ['Rogue Leader', 'Star Wars: Rogue Leader']],
-    [2001, 'Super Monkey Ball', 'Tilting platforms above the clouds'],
-    [2002, 'Super Mario Sunshine', 'Cleaning up Isle Delfino with FLUDD', '12–18'],
-    [2002, 'Metroid Prime', 'Exploring Tallon IV through a visor', '12–16'],
-    [2002, 'Animal Crossing', 'Paying off the house and meeting the neighbors'],
-    [2002, 'Resident Evil Zero', 'Swapping between Rebecca and Billy', '10–14', ['Resident Evil 0']],
-    [2002, 'Eternal Darkness: Sanity’s Requiem', 'The mansion and the sanity meter'],
-    [2002, 'Star Fox Adventures', 'Exploring Dinosaur Planet'],
-    [2003, 'The Legend of Zelda: The Wind Waker', 'Sailing the Great Sea in a red boat', '25–32', ['The Wind Waker', 'Zelda: The Wind Waker']],
-    [2003, 'Mario Kart: Double Dash!!', 'Two drivers on one kart'],
-    [2003, 'F-Zero GX', 'Racing through Mute City'],
-    [2003, 'Soulcalibur II', 'Link as a guest fighter'],
-    [2003, 'Viewtiful Joe', 'Slowing down an action movie'],
-    [2004, 'Paper Mario: The Thousand-Year Door', 'Rogueport and the Crystal Stars', '28–35'],
-    [2004, 'Pikmin 2', 'Underground caves full of treasure', '10–15'],
-    [2004, 'Metroid Prime 2: Echoes', 'Switching between two worlds', '15–20'],
-    [2004, 'Pokémon Colosseum', 'Rescuing Shadow Pokémon'],
-    [2005, 'Resident Evil 4', 'Leon and the village bell', '14–19'],
-    [2005, 'Super Mario Strikers', 'Five-a-side soccer and Super Strikes'],
-    [2005, 'Fire Emblem: Path of Radiance', 'Ike and the Greil Mercenaries'],
-    [2006, 'The Legend of Zelda: Twilight Princess', 'Wolf Link and Midna', '32–42', ['Twilight Princess', 'Zelda: Twilight Princess']]
-  ]
-};
 
 // IGDB platform identifiers, grouped in the order shown in the system picker.
 // Keep the same platform keys as manual playthroughs and the history charts.
@@ -86,24 +26,6 @@ export const systems = Object.entries(families).flatMap(([family, members]) =>
   Object.keys(members).map(key => ({ key, label: key === 'ps1' ? 'PlayStation (PS1)' : PLAYED_ON[key], family,
     start: LAUNCH[key] || ({ pc:1981, arcade:1971, mobile:2007 })[key], end: END[key] || null })));
 
-const key = title => normalizeTitle(title).replace(/[^\p{Letter}\p{Number}]/gu, '');
-function distinguish(game, year = game.year) {
-  const release = releaseOf(game.title,year);
-  return release ? {...game,release,library_title:yearless(game.title) + ' (' + release + ')'} : game;
-}
-const classics = Object.entries({ ...shelves, ...moreGames }).flatMap(([platform, rows]) => rows.map(([year, title, cue, hours, aliases]) =>
-  distinguish({ platform, year, title, release_on: launchDay(platform,title), cue, hours: hours || null, aliases: aliases || [] })));
-
-// Match only a unique title on the named system. Never apply a shelf date
-// from a different console or to a different numbered edition.
-const bySystem = new Map();
-for (const game of classics) {
-  for (const title of [game.title,game.library_title,...game.aliases]) {
-    if (!title) continue;
-    const id = game.platform+':'+key(title);
-    bySystem.set(id,bySystem.has(id) && bySystem.get(id)!==game ? null : game);
-  }
-}
 // A hand-entered title can describe several games. Use the copy the user
 // named, never the first normalized title. Look up the decorated names we
 // generate on Remember too, so repeat plays find the same game.
@@ -113,7 +35,7 @@ export function manualDestination(db,title,system,igdbId) {
   const hardware=splitSystem(title);
   if (hardware.system && scoped && playedOn(hardware.system).platform!==platform)
     throw new HttpError(400,'The title says '+hardware.system+' but you chose '+label+'. Check which copy you played.');
-  const local=bySystem.get(platform+':'+key(hardware.name));
+  const local=shelfGame(platform,hardware.name);
   const names=new Set([title,local?.title,local?.library_title].filter(Boolean));
   if (scoped) for (const name of [...names]) names.add(name+' ('+label+')');
   const keys=[...new Set([...names].map(normalizeTitle))];
@@ -151,7 +73,7 @@ export function dateTypedPlay(p,title,b,now) {
   if (!p.start && !p.end) return p;
   const {name,system} = splitSystem(title);
   if (system && PLAYED_ON[p.platform]!==system) return p;
-  const game = bySystem.get(p.platform+':'+key(name));
+  const game = shelfGame(p.platform,name);
   if (!game) return p;
   const floor = game.release_on || game.year+'-01-01';
   if (p.year_only && Number(b.year)===game.year && !b.at_release) {
@@ -196,7 +118,7 @@ function knownGames(db, owned) {
         continue;
       }
       if (p===g.platform || (p==='steam' && g.platform==='pc')) {
-        if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,library_title:prev.title,platform:g.platform,year:g.year,aliases:g.aliases});
+        if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,library_title:prev.title,platform:g.platform,year:g.year,release_on:g.release_on,aliases:g.aliases});
         return null;
       }
       if (!copyLabel(p) || p==='other' || (['psn','nintendo'].includes(p) && familyOf(g.platform)===p) ||
@@ -210,7 +132,7 @@ function knownGames(db, owned) {
   };
 }
 export function missingClassics(db, owned) {
-  return classics.map(knownGames(db,owned)).filter(Boolean);
+  return classics().map(knownGames(db,owned)).filter(Boolean);
 }
 
 // Track only results actually offered by this engine. A preview and save can
@@ -238,7 +160,7 @@ function edition(g, platform) {
   const time = saneTimes({ main:minutes(g.ttb?.hastily), extra:minutes(g.ttb?.normally), complete:minutes(g.ttb?.completely) }).main;
   const image = g.cover?.image_id;
   const title = g.name.trim();
-  const local = classics.find(c => c.platform === platform && key(c.title) === key(title));
+  const local = classics().find(c => c.platform === platform && key(c.title) === key(title));
   const aliases = (Array.isArray(g.alternative_names) ? g.alternative_names : []).map(n => n?.name).filter(n => typeof n === 'string' && n.length <= 200);
   // IGDB can supply a placeholder timestamp for a year, month or quarter.
   const format = release.date_format?.format;
@@ -296,7 +218,7 @@ export function checkMemories(db, rows, igdb) {
   const selected = new Map(), matched = new Set();
   const verified = rows.map((row,pickIndex) => {
     const choice = row.igdb_id != null && igdb?.configured() && cacheFor(igdb).choices.get(row.platform + ':' + row.igdb_id);
-    const found = row.igdb_id == null ? classics.find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
+    const found = row.igdb_id == null ? classics().find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
     const game = found && missing(found);
     const identities = game ? [game.title,...game.aliases].map(key).filter(Boolean).map(k=>row.platform+':'+k+':'+(game.release || '')) : [];
     if (!game || game.title !== row.title || game.platform !== row.platform || (choice && game.igdb_id !== row.igdb_id) ||
@@ -374,7 +296,7 @@ export function memoryYearOptions(e, h = JSON.parse(e.hist || '{}')) {
       (h.manual && (!h.manual.year_only || h.manual.stretches || h.manual.confirmed))) return null;
   const m=JSON.parse(e.meta || '{}');
   const platform=copyPlatform(e,m);
-  const game=bySystem.get(platform+':'+key(splitSystem(e.title).name));
+  const game=shelfGame(platform,e.title);
   const release=knownLaunch(e) || (game && (game.release_on || String(game.year))) || null;
   const year=m.memory?.year ?? (h.manual?.start ? new Date(h.manual.start).getFullYear() : null);
   const min=Number(release?.slice(0,4)) || LAUNCH[platform] || 1950;

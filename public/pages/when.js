@@ -4,7 +4,8 @@
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
 import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
-import { changeToast, effectHtml } from './fix.js';
+import { memoryKey } from '../memories.js';
+import { changeToast, effectHtml, playedOnList } from './fix.js';
 
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
@@ -370,19 +371,26 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       const f = el.querySelector('#ag');
       const sugg = el.querySelector('#ag-sugg');
       const when = el.querySelector('#ag-when');
-      // the years to offer start at the release (or 1970); the year guessed is the release year - with
-      // none known, nothing is guessed: old hours dated to this year would land in this year's stats
+      // A release year is a lower bound, never a guess about the player's dates.
       const setYears = (release) => {
         const ry = release ? new Date(release).getFullYear() : null;
         const lo = Math.min(ry ?? 1970, thisYear);
-        for (const n of ['y', 'y2']) when.querySelector(`[name=${n}]`).innerHTML = yearOptions(thisYear, Math.max(1970, ry ? lo : 1970), ry);
+        for (const n of ['y', 'y2']) when.querySelector(`[name=${n}]`).innerHTML = yearOptions(thisYear, Math.max(1970, ry ? lo : 1970), null);
       };
       // when the hours were played: a year or period (spread evenly), exact dates, or not known
       const dates = el.querySelector('#ag-dates');
       const rel = el.querySelector('#ag-rel');
       const sum = el.querySelector('#ag-sum');
       let mode = 'period';
-      let touched = false; // you set a date yourself (a year guessed from the release, or looking at the choices, is not that)
+      let touched = false, shelf=[], systems=[];
+      const selectedCopy=()=>{
+        const key=memoryKey(f.played_on.value);
+        const p=systems.find(s=>[s.platform,s.label,...s.aliases].some(a=>memoryKey(a)===key));
+        const name=memoryKey(f.title.value);
+        const hits=p && name ? shelf.filter(g=>g.platform===p.platform &&
+          [g.title,...g.aliases].some(x=>memoryKey(x)===name)) : [];
+        return hits.length===1 ? hits[0] : null;
+      };
       const dayAt = (v, end) => (v ? Math.min(Date.now(), new Date(apiTime(v, end)).getTime()) : null);
       /** What is asked for as it stands: { minutes, start, end, coarse } or { error, at } - also the line under the fields. */
       const read = () => {
@@ -399,8 +407,13 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         const per = readPeriod(when);
         if (!per) return { minutes, error: 'Pick the year you played it, roughly, or choose "Not sure"', at: when.querySelector('[name=y]'), missing: true };
         let [st, en] = per;
-        // not before it came out: "1996" for a game released in June 1996 starts in June
-        if (picked?.release_date && st < picked.release_date && en > picked.release_date) st = picked.release_date;
+        const copy=selectedCopy();
+        const chosen=Number(when.querySelector('[name=y]').value);
+        const release=copy ? new Date((copy.release_on || copy.year+'-01-01')+'T00:00:00').getTime() : picked?.release_date;
+        if (release && en<release) return {minutes,error:'That period is before this release. Check the year or the system.',at:when.querySelector('[name=y]')};
+        if (release && st<release) st=release;
+        if (copy && copy.year===chosen && when.querySelector('[name=p]').value==='year' && !when.querySelector('[name=span]').checked)
+          return {minutes,start:st,end:en,coarse:true,year:chosen,unknownDay:!copy.release_on};
         return { minutes, start: st, end: en, coarse: true };
       };
       const months = (a, b) => (new Date(b).getFullYear() - new Date(a).getFullYear()) * 12 + new Date(b).getMonth() - new Date(a).getMonth() + 1;
@@ -412,6 +425,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         else if (!h) line = mode === 'none' ? 'Nothing is added without hours.' : 'Enter the hours above: these dates say when you played them.';
         else if (r.missing) line = mode === 'dates' ? 'Enter when you started, when you last played, or both.' : 'Pick the year, roughly.';
         else if (mode === 'none') line = `${h} count in your totals, but in no year and on no chart until you date them.`;
+        else if (r.unknownDay) line = `Played in ${r.year}. ${h} count toward your total. We don’t know the release day, so they stay off the chart.`;
         else if (r.coarse) { const n = months(r.start, r.end); line = `${h} spread evenly from ${fmtDate(r.start, MONF)} to ${fmtDate(r.end, MONF)}${n > 1 ? `: about ${fmtMin(Math.round(r.minutes / n))} a month` : ''}.`; }
         else if (r.start && r.end) line = `${h} between ${day(r.start)} and ${day(r.end)}.`;
         else line = r.start ? `${h} from ${day(r.start)}. Add the last day you played to spread them to it.` : `${h} up to ${day(r.end)}. Add the day you started to spread them from it.`;
@@ -438,6 +452,14 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       el.querySelector('#ag-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
       rel.addEventListener('click', (e) => { if (e.target.closest('#ag-rel-b')) { f.s.value = dateValue(picked.release_date); touched = true; tell(); } });
       f.hours.addEventListener('input', tell);
+      f.title.addEventListener('input',tell);
+      f.played_on.addEventListener('input',tell);
+      Promise.all([playedOnList(),api('/librarian/classics')]).then(([names,catalog])=>{
+        if (!el.isConnected) return;
+        systems=names;
+        shelf=[...catalog.items,...(catalog.owned || [])];
+        tell();
+      }).catch(()=>{});
       when.addEventListener('change', (e) => { periodChange(e); touched = true; tell(); });
       dates.addEventListener('input', () => { touched = true; tell(); });
       tell();
@@ -513,13 +535,16 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         if (!past.minutes && touched && mode !== 'none') { toast('Enter the hours you played, roughly: the dates are for them', { bad: true }); f.hours.focus(); return; }
         const body = { title, separate_system:true, ...(picked ? {igdb_id:picked.id} : {}), cover_url: f.cover_url.value, status: f.status.value, played_on: f.played_on.value.trim() || undefined };
         if (past.minutes > 0) {
-          body.history = { minutes: past.minutes, ...(past.start ? { first_played_at: new Date(past.start).toISOString() } : {}), ...(past.end ? { last_played_at: new Date(past.end).toISOString() } : {}), ...(past.coarse ? { coarse: true } : {}) };
+          body.history = past.year ? {minutes:past.minutes,year:past.year} : { minutes: past.minutes, ...(past.start ? { first_played_at: new Date(past.start).toISOString() } : {}), ...(past.end ? { last_played_at: new Date(past.end).toISOString() } : {}), ...(past.coarse ? { coarse: true } : {}) };
         }
         saving = true;
         let g;
-        try { g = await api('/games', { method: 'POST', body }); } catch (err) { saving = false; fail(err); return; }
+        const selectedId=picked?.id;
+        el.inert=true;
+        try { g = await api('/games', { method: 'POST', body }); } catch (err) { el.inert=false; saving = false; fail(err); return; }
         // the IGDB game you picked is its match (kept: never matched again on its own)
-        if (picked) await api(`/games/${g.id}/meta`, { method: 'PUT', body: { igdb_id: picked.id } }).catch(() => {});
+        if (selectedId) await api(`/games/${g.id}/meta`, { method: 'PUT', body: { igdb_id: selectedId } })
+          .catch(() => toast('Game saved. Couldn’t link this edition to IGDB. Check its game details.',{bad:true}));
         close();
         navigate(`/game/${g.id}`);
       });

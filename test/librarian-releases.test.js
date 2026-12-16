@@ -144,11 +144,15 @@ for (const system of systems) test(system.label+' • every offline game rejects
     const row=rowFor(g,90);
     const early={...row,year:g.year-1};
     for (const remember of [false,true]) await call(path,{remember,rows:[early]},400);
-    const yesterday=new Date((g.release_on || g.year+'-01-01')+'T12:00:00');
-    yesterday.setDate(yesterday.getDate()-1);
+    // Some time zones skipped an entire calendar day (e.g. 1994 in Kiribati).
+    const yesterday=new Date((g.release_on || g.year+'-01-01')+'T12:00:00').getTime()-86400000;
     const first_played_at=dayOf(yesterday);
     await call('/games',{title:g.title,played_on:system.label,history:{minutes:90,first_played_at}},400);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
+    const added=await add(g.title,system.label);
+    await call('/sessions',{game_id:added.id,date:first_played_at,minutes:15},400);
+    await call('/games/'+added.id+'/dates',{started_on:first_played_at},400,'PATCH');
+    await call('/changes/'+added.change.id+'/undo',{});
   }
   const rows=games.map(g=>({...rowFor(g,null),year:null,status:'beaten',kept_playing:true}));
   const r=await call(path,{remember:true,rows});
@@ -228,4 +232,83 @@ test('Same title, same system, different releases • IDs, dates, choices, chart
   assert.deepEqual(remaining.map(g=>g.igdb_id),[402]);
   await call('/changes/'+first.change.id+'/undo',{});
   assert.equal((await call(url)).items.length,2);
+});
+
+test('Changing the console cannot give an older play to a later release, including in a preview',async t=>{
+  const db=library(t);
+  const game=await call(path,{remember:true,rows:[{title:'God of War',platform:'ps2',year:2005,minutes:200}]});
+  const e=game.items[0].playthrough_id;
+  const before=snapshot(db);
+  for (const suffix of ['?dry_run=true','']) await call('/entries/'+e+suffix,{played_on:'PS4'},400,'PATCH');
+  assert.deepEqual(snapshot(db),before);
+  const ps5=await add('Demon’s Souls','PS5');
+  await call('/sessions',{game_id:ps5.id,minutes:60,date:'2010-10-01'},400);
+  await call('/sessions',{game_id:ps5.id,minutes:60,date:'2021-10-01'});
+  await call('/games/'+ps5.id+'/dates',{started_on:'2010'},400,'PATCH');
+});
+
+test('Changing an undated memory updates its release evidence and Undo puts it back',async t=>{
+  const db=library(t);
+  const r=await call(path,{remember:true,rows:[{title:'Tetris',platform:'nes',minutes:100}]});
+  const id=r.items[0].playthrough_id;
+  const persisted=()=>{
+    const rows=snapshot(db);
+    // Undo reruns inference. Only its run timestamp and the creation time
+    // of its regenerated rows are expected to change.
+    for (const row of rows[1]) {
+      const h=JSON.parse(row.hist);
+      if (h.inference) delete h.inference.at;
+      row.hist=h;
+    }
+    for (const row of rows[2]) if (row.source==='inferred') delete row.created_at;
+    return rows;
+  };
+  const before=persisted();
+  const edited=await call('/entries/'+id,{played_on:'Game Boy'},200,'PATCH');
+  const memory=JSON.parse(db.prepare('SELECT meta FROM entries WHERE id=?').get(id).meta).memory;
+  assert.equal(memory.platform,'gb');
+  assert.equal(memory.year,null);
+  assert.equal(db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+  await call('/changes/'+edited.change.id+'/undo',{});
+  assert.deepEqual(persisted(),before);
+});
+
+test('Add a Game accepts a launch year without creating a January session',async t=>{
+  const db=library(t);
+  const a=await add(smash,'GameCube',{history:{minutes:600,year:2001}});
+  const b=await add('Demon’s Souls','PS5',{history:{minutes:900,year:2020}});
+  const days=id=>db.prepare('SELECT min(day) d FROM play_days WHERE game_id=?').get(id).d;
+  assert.ok(days(a.id)>='2001-12-03');
+  assert.equal(days(b.id),null);
+  assert.equal((await call('/games/'+b.id)).minutes,900);
+});
+
+// Separate databases catch lookups that accidentally depend on a different
+// release already being present. Exercise the ordinary form, then Remember.
+for (const g of shelf) test('Add a Game • '+g.platform+' • '+g.title+' • '+g.year,async t=>{
+  const db=library(t);
+  const played_on=systems.find(s=>s.key===g.platform).label;
+  const history={year:g.year,minutes:95};
+  const form={title:g.title,played_on,history};
+  const preview=await call('/games?dry_run=true',form);
+  assert.equal(preview.effect.total.after,95);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
+  const saved=await call('/games',form);
+  const day=db.prepare('SELECT min(day) d,max(day) last,sum(minutes) m FROM play_days WHERE game_id=?').get(saved.id);
+  if (g.release_on) {
+    assert.ok(day.d>=g.release_on && day.last<=g.year+'-12-31',JSON.stringify(day));
+    assert.equal(day.m,95);
+  } else assert.equal(day.d,null);
+  const e=db.prepare('SELECT * FROM entries WHERE game_id=?').get(saved.id);
+  assert.equal(e.platform,g.platform);
+  assert.equal(e.playtime_min,95);
+  assert.equal(JSON.parse(e.meta).memory.year,g.year);
+  const c=await call('/librarian/classics');
+  assert.ok(c.owned.some(x=>x.id===saved.id && x.platform===g.platform && x.title===g.title));
+  await call(path,{remember:true,rows:[rowFor(g,95)]},409);
+  assert.equal((await call('/games/'+saved.id)).minutes,95);
+  await call('/changes/'+saved.change.id+'/undo',{});
+  assert.equal(db.prepare('SELECT count(*) n FROM games').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });

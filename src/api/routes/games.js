@@ -102,7 +102,8 @@ export function register(r, app, ctx) {
       const start = timeField(x, 'first_played_at');
       const end = timeField(x, 'last_played_at');
       if (start && end && end < start) throw new HttpError(400, 'history.last_played_at must be after history.first_played_at');
-      if (minutes > 0) past = { minutes, start, end, coarse: x.coarse === true };
+      if (x.year!=null && (start || end)) throw new HttpError(400,'Choose a year or specific dates.');
+      if (minutes > 0) past = { minutes, start, end, year:x.year, coarse: x.coarse === true };
     }
     const now = Date.now();
     const dest = c.body.merge === false ? {title} : manualDestination(db,title,playedOn,c.body.igdb_id);
@@ -118,8 +119,8 @@ export function register(r, app, ctx) {
       const gid = manualGame(db,dest,coverUrl,now);
       if (past) {
         // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
-        const p = readPlaythrough(db, gid, { platform: playedOn, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
-        dateTypedPlay(p,title,{},now);
+        const p = readPlaythrough(db, gid, { platform: playedOn, year:past.year, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
+        dateTypedPlay(p,title,past,now);
         if (c.body.separate_system===true) p.separate_system=true;
         checkPlaythrough(db, gid, p);
         // a status that dates itself (Beaten, Completed, Dropped) is dated by the end of that play,
@@ -138,7 +139,7 @@ export function register(r, app, ctx) {
   }, {
     query: FIX_Q,
     summary: 'Add a game manually (Switch, retro, …)',
-    body: '{ title, cover_url?, status?, merge?, separate_system?, played_on? (where: "Nintendo 64"), history?: { minutes (played before adding it), first_played_at?, last_played_at?, coarse? (a period: spread evenly) } }',
+    body: '{ title, cover_url?, status?, merge?, separate_system?, played_on? (where: "Nintendo 64"), history?: { minutes (played before adding it), year? or first_played_at?, last_played_at?, coarse? (a period: spread evenly) } }',
   });
 
 

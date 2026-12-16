@@ -76,8 +76,11 @@ export function toTime(v, { span = 'mid' } = {}) {
   if (ymd) {
     // a day that exists: February 30 is no day (it would roll over to March 2)
     const [y, m, d] = [Number(ymd[1]), Number(ymd[2]), Number(ymd[3])];
-    if (m < 1 || m > 12 || d < 1 || d > new Date(y, m, 0).getDate()) return null;
-    if (s.length === 10) return new Date(`${s}T12:00:00`).getTime();
+    if (m < 1 || m > 12 || d < 1 || d > new Date(Date.UTC(y, m, 0)).getUTCDate()) return null;
+    if (s.length === 10) {
+      const local=new Date(`${s}T12:00:00`);
+      return local.getDate()===d ? local.getTime() : null;
+    }
   } else if (!/\d{4}/.test(s) && !/\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(s)) return null; // no year in it: not a date
   const t = Date.parse(s);
   return Number.isFinite(t) ? t : null;

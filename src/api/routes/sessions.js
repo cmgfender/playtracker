@@ -5,8 +5,11 @@ import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
 import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library.js';
 import { withSessionAchievements } from '../../services/achievements.js';
-import { earliestLaunch, knownLaunch } from '../../services/release-evidence.js';
-import { dayOf, stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
+import { shelfGame } from '../../services/release-catalog.js';
+import { splitSystem } from '../../services/franchises/parts.js';
+import { yearless } from '../../services/franchises/catalog.js';
+import { earliestLaunch, knownLaunch, copyPlatform } from '../../services/release-evidence.js';
+import { dayOf, compareDates, stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
@@ -53,6 +56,25 @@ export function register(r, app, ctx) {
       const meta = (() => { try { return JSON.parse(e.meta || '{}') || {}; } catch { return {}; } })();
       const pt = meta.kind === 'playthrough';
       if (!pt && e.platform !== 'manual') throw new HttpError(400, 'Only a play you added yourself can name its console');
+      const changed=copyPlatform(e,meta)!==on.platform;
+      if (changed) {
+        const {name,system}=splitSystem(e.title);
+        const dest=shelfGame(on.platform,yearless(name));
+        const floor=dest?.release_on || (dest && String(dest.year));
+        const first=db.prepare('SELECT MIN(started_at) t FROM sessions WHERE entry_id=? AND kind=?').get(id,'play').t;
+        const dates=[meta.memory?.year, e.first_played_at && dayOf(e.first_played_at),
+          e.last_played_at && dayOf(e.last_played_at), first && dayOf(first)].filter(Boolean);
+        if (floor && dates.some(date=>compareDates(String(date),floor)<0))
+          throw new HttpError(400,dest.title+' came out on '+on.label+' in '+dest.year+'. Check the play dates or choose the earlier system.');
+        if ((system && playedOn(system).platform!==on.platform) ||
+            (dest?.release && yearless(name)!==name && name!==dest.library_title))
+          throw new HttpError(409,'This game is saved as '+e.title+'. Open Remember old games to add the other release separately.');
+        if (meta.memory) {
+          if (dest && meta.memory.year===dest.year && !dest.release_on && e.first_played_at)
+            throw new HttpError(400,'The release day on '+on.label+' is unknown. Clear the play year before changing systems, then add it back.');
+          meta.memory={platform:on.platform,year:meta.memory.year ?? null,release_on:dest?.release_on ?? null,release_year:dest?.year ?? null};
+        }
+      }
       const label = `Played on ${on.label}: ${gameTitle(e.game_id)}${meta.played_on && meta.played_on !== on.label ? ` (was ${meta.played_on})` : ''}`;
       return fix(c, { kind: 'played_on', label, scope: { games: [e.game_id] } }, () => tx(db, () => {
         // (a play's platform is its console; play logged by hand stays on the game's own copy, and names the console)
@@ -62,7 +84,7 @@ export function register(r, app, ctx) {
           for (let i = 2; taken.get(on.platform, ext, id); i++) ext = `${e.ext_id}:${i}`;
           db.prepare('UPDATE entries SET platform = ?, ext_id = ? WHERE id = ?').run(on.platform, ext, id);
         }
-        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(on.label, id);
+        db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify({...meta,played_on:on.label}),id);
         return getGame(e.game_id);
       }));
     }
@@ -200,8 +222,7 @@ export function register(r, app, ctx) {
     const own=entries.find(e=>entryId ? e.id===entryId : e.platform==='manual');
     // A blank manual entry is the destination for logged sessions. Creating
     // that entry must not erase the only release evidence on the next edit.
-    const floor=(own && knownLaunch(own)) || earliestLaunch(entries.filter(e=>
-      e.platform!=='manual' || JSON.parse(e.meta || '{}')?.played_on || knownLaunch(e)));
+    const floor=(own && knownLaunch(own)) || earliestLaunch(entries);
     if (floor && dayOf(start)<floor)
       throw new HttpError(400,gameTitle(gameId)+' came out '+(floor.length===4?'in ':'on ')+floor+'. Choose a later session or open the earlier copy.');
   }

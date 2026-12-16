@@ -620,3 +620,43 @@ journey('Connect, cancel removal, unlink and reconnect without duplicating a sav
     await fits();
   } finally {providers.steam=original;}
 });
+
+journey('I use Add a game instead of Librarian for a December release',null,async({p,s,fits})=>{
+  await p.goto(s.origin+'/library');
+  await waitView(p);
+  await p.locator('#lib-add').click();
+  await p.locator('#ag-title').fill(melee);
+  await p.locator('#ag-on').fill('GameCube');
+  await p.locator('#ag-hours').fill('10');
+  await p.locator('#ag-when [name=y]').selectOption('2001');
+  await p.locator('#ag-sum').filter({hasText:/Dec.*2001/}).waitFor();
+  await fits();
+  await p.locator('#ag-save').click();
+  await p.waitForURL(/\/game\/\d+$/);
+  const d=s.db.prepare('SELECT min(day) first, sum(minutes) m FROM play_days').get();
+  assert.ok(d.first>='2001-12-03' && d.first<='2001-12-31',JSON.stringify(d));
+  assert.equal(d.m,600);
+});
+
+journey('I choose an IGDB match and then realize I meant a different game',null,async({p,s,count})=>{
+  await p.route('**/api/v1/igdb/status',r=>r.fulfill({json:{configured:true,enabled:true}}));
+  await p.route('**/api/v1/igdb/search?*',r=>r.fulfill({json:[{id:777,name:'Later Edition',year:2022,
+    release_date:Date.UTC(2022,5,4),platforms:['PlayStation 5'],main:true,cover_url:'https://example.invalid/test-cover.jpg'}]}));
+  await p.goto(s.origin+'/library');
+  await waitView(p);
+  await p.locator('#lib-add').click();
+  await p.locator('#ag-title').fill('Later');
+  await p.locator('#ag-sugg [data-ig]').click();
+  assert.equal(await p.locator('#ag-when [name=y]').inputValue(),'');
+  assert.equal(await p.locator('#ag [name=cover_url]').inputValue(),'https://example.invalid/test-cover.jpg');
+  await p.locator('#ag-title').fill('My original');
+  assert.equal(await p.locator('#ag-picked').innerText(),'');
+  assert.equal(await p.locator('#ag [name=cover_url]').inputValue(),'');
+  await p.locator('#ag-when [name=y]').selectOption('1998');
+  await p.locator('#ag-hours').fill('5');
+  await p.locator('#ag-save').click();
+  await p.waitForURL(/\/game\/\d+$/);
+  assert.equal(count(),1);
+  assert.equal(s.db.prepare('SELECT title FROM games').get().title,'My original');
+  assert.equal(s.db.prepare('SELECT count(*) n FROM game_meta WHERE igdb_id=777').get().n,0);
+});
