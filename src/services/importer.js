@@ -1,4 +1,4 @@
-import { filePeriod, launchDay, localDay } from './release-evidence.js';
+import { copyPlatform, filePeriod, launchDay, localDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
@@ -133,6 +133,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
         AND e.platform = ? AND e.playtime_min = ? ORDER BY e.id`),
+    consoles: db.prepare('SELECT title, platform, meta FROM entries WHERE game_id=? AND excluded=0'),
+    manualCopies: db.prepare(`SELECT e.*,g.notes,g.status FROM games g JOIN entries e ON g.id=e.game_id
+      WHERE g.norm_title=? AND e.account_id IS NULL AND e.platform='manual' ORDER BY e.id`),
+    setConsole: db.prepare("UPDATE entries SET meta=json_set(COALESCE(NULLIF(meta,''),'{}'),'$.played_on',?) WHERE id=?"),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
     findImported: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id'),
     raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
@@ -336,9 +340,24 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const bind = (key, id) => {
     if (key) { groups.set(key, id); owners.set(id, key); }
   };
-  const importedGame = (key, title, row, match) => {
+  // A single release exported on its own has no group number. Its title
+  // alone must not move notes, status or dates onto a different console.
+  // Preserve a multi-entry game the file already kept together.
+  const fromFile = new Set();
+  const importedGame = (key, title, row, match, system = null) => {
+    const incoming = system || canonicalPlatform(row.platform || row.source);
+    const accepts = incoming && incoming !== 'manual' && !NO_PLATFORM.has(incoming) ? game => {
+      if (fromFile.has(game.id)) return true;
+      const copies = st.consoles.all(game.id);
+      // Ordinary account/file imports keep their family matching. An
+      // explicit console choice on either side needs a hardware match.
+      if (!system && !copies.some(e => JSON.parse(e.meta || '{}')?.played_on)) return true;
+      const known = copies.map(e => copyPlatform(e)).filter(k => k !== 'manual' && !NO_PLATFORM.has(k));
+      return !known.length || known.includes(incoming);
+    } : undefined;
     const id = groups.get(key) ?? match ?? findOrCreateGame(db, { title, coverUrl: str(row.cover_url) || null },
-      { autoMerge: !key && settings?.auto_merge_titles !== false, now });
+      { autoMerge: !key && settings?.auto_merge_titles !== false, accepts, now });
+    if (ownExport || Object.hasOwn(row, 'vestigo_group')) fromFile.add(id);
     bind(key, id);
     if (!st.hasEntries.get(id)) {
       if (flag(row.hidden)) st.hide.run(id);
@@ -446,7 +465,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const details = candidates.filter(e => e.status === row.status && (e.notes || '') === (row.notes || ''));
         const numbered = matches[(copy || 1) - 1];
         const had = details.length === 1 ? details[0] : available(numbered) ? numbered : candidates[0];
-        const gid = importedGame(key, title, row, had?.game_id);
+        const gid = importedGame(key, title, row, had?.game_id, p.platform);
         const tracked = past(row.tracked_from);
         const trackingStart = tracked && tracked >= (p.end || p.start || 0) ? tracked : undefined;
         if (!had) {
@@ -477,11 +496,25 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
       // 1) one of your synced accounts already tracks this game: the platform's total stands; the
       //    file only adds evidence (dates, details) and exact past sessions in place of estimates
-      const extId = acc ? `import:${acc}:${norm}` : `import:${norm}`;
+      let extId = acc ? `import:${acc}:${norm}` : `import:${norm}`;
+      const label = platform === 'manual' ? str(row.played_on).trim().slice(0,60) : '';
+      const system = label ? playedOn(label).platform : null;
       // (the copy an earlier file made of this title on this platform family: "Xbox One" then
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (key || GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
         : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && (!usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded)))) ?? null);
+      // Two manually added games both say "manual". Resolve the actual
+      // console before considering the title index or a file's copy number.
+      if (system) {
+        const matches = st.manualCopies.all(norm).filter(e => copyPlatform(e) === system
+          && belongs(key, e.game_id) && (!usedHere.has(e.id) || (!key && !copy)));
+        const details = matches.filter(e => e.status === row.status && (e.notes || '') === (row.notes || ''));
+        entry = details.length === 1 ? details[0] : matches.find(e => e.ext_id === extId) ?? matches[0] ?? null;
+        if (!entry && st.findEntry.get(platform, extId)) {
+          const base = extId;
+          for (let i = 2; st.findEntry.get(platform, extId); i++) extId = `${base}:console:${system}:${i}`;
+        }
+      }
       // (Vestigo's own export lists each copy once: a Steam row and a PC row there are two copies the
       // library counted apart - "Same play?" answered separate, games merged - and stay two, or a
       // restore loses the smaller one; found by the random-operations test, seed 34)
@@ -491,7 +524,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (entry && usedHere.has(entry.id) && !samePlatform(entry.platform, platform) && reported > 0) {
         markSame(db, entry.id, { importedMin: reported, platformMin: entry.playtime_min, from: platform, at: now });
       }
-      const indexedEntry = entry ? null : indexed().get(`${platform}|${acc}|${norm}`);
+      const indexedEntry = entry || system ? null : indexed().get(`${platform}|${acc}|${norm}`);
       const same = indexedEntry && belongs(key, indexedEntry.game_id) ? indexedEntry : null;
       const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : key ? null : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
@@ -546,16 +579,17 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         (res.warnings ||= []).push(`${title}: this copy already belongs to a different game in your library. It was left unchanged.`);
         res.skipped++; res.games--; continue;
       }
-      const gameId = importedGame(key, title, row, entry?.game_id ?? same?.game_id);
+      const gameId = importedGame(key, title, row, entry?.game_id ?? same?.game_id, system);
       if (!entry && same) entry = st.getEntry.get(same.id);
       const details = fillGame(gameId, row);
       const existed = !!entry;
       if (entry) usedHere.add(entry.id);
       if (!entry) {
         const r = st.insEntry.run(gameId, platform, extId, title, lastPlayed, now, now);
+        if (label) st.setConsole.run(label,r.lastInsertRowid);
         entry = st.getEntry.get(r.lastInsertRowid);
         usedHere.add(entry.id);
-        index.set(`${platform}|${acc}|${norm}`, { id: entry.id, game_id: gameId, account_id: null });
+        indexed().set(`${platform}|${acc}|${norm}`, { id: entry.id, game_id: gameId, account_id: null });
         res.entries_created++;
         // your exclusions only apply to entries the file creates; existing ones keep yours
         if (flag(row.excluded)) { st.exclude.run(entry.id); res.excluded = (res.excluded || 0) + 1; }
@@ -704,6 +738,11 @@ export function* exportChunks(db, format = 'json') {
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
+  const manualConsole = r => {
+    if (r.account_id != null || r.platform !== 'manual') return {};
+    const label = JSON.parse(r.meta || '{}').played_on;
+    return label ? { played_on: label } : {};
+  };
   // a playthrough you typed: where, and its dates as you set them (an import makes it a playthrough again)
   const playthroughOf = (r) => {
     if (r.account_id != null || !String(r.ext_id || '').startsWith('playthrough:')) return {};
@@ -722,7 +761,7 @@ export function* exportChunks(db, format = 'json') {
       const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
       const copy = (seenCsv.get(key) || 0) + 1;
       seenCsv.set(key, copy);
-      const rec = { ...groupOf(r), title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
+      const rec = { ...groupOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
         last_played: iso(r.last_played_at), status: r.status, rating: r.rating, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
@@ -749,7 +788,7 @@ export function* exportChunks(db, format = 'json') {
     const copy = (seen.get(key) || 0) + 1;
     seen.set(key, copy);
     const rec = {
-      ...groupOf(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
+      ...groupOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
       excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({
