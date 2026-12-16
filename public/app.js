@@ -340,7 +340,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   const view = loadingView;
   const game = OFFLINE_COPIES && gameRequest(path);
   const statusCheck = path === '/auth/status' && method === 'GET';
-  if (statusCheck) opts.cache = 'no-store';
+  if (statusCheck || live) opts.cache = 'no-store';
   // A stalled request must not leave the login form or the first screen
   // disabled forever. Never repeat a password submission automatically.
   if ((statusCheck || opening || path === '/auth/login' || path === '/auth/logout' || path === '/auth/password')

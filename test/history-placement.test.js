@@ -111,3 +111,38 @@ test('Steam • an unchanged launch can outlast multiple checks without losing i
   sync(at(18,12),item(801,launch));
   assert.deepEqual(days(),{'2026-03-17':420,'2026-03-18':381});
 });
+
+for(const minutes of [270,420]){
+  test('Steam • exit report arrives before the closing presence poll • '+minutes+' minutes',t=>{
+    const {db,sync,plays,days}=account('steam');
+    t.after(()=>db.close());
+    const end=at(21,1), launch=end-minutes*MIN;
+    const item=(playtimeMin,lastPlayedAt)=>[{extId:'s',title:'Evening',playtimeMin,lastPlayedAt}];
+    sync(at(20,16),item(0,null));
+    db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at) VALUES (1,'s',?,?)").run(launch+MIN,end-MIN);
+    sync(end+2*MIN,item(minutes,launch));
+    db.exec('UPDATE presence SET ended_at=last_seen_at+60000');
+    sync(end+20*MIN,item(minutes,launch));
+    assert.deepEqual(plays().map(s=>[s.started_at,s.ended_at,s.minutes]),[[launch,end,minutes]]);
+    assert.deepEqual(days(),{'2026-03-20':minutes-60,'2026-03-21':60});
+  });
+}
+
+for(const next of [false,true]){
+  test('Xbox • missed closing polls • another game follows = '+next,t=>{
+    const {db,sync,plays,days}=account('xbox');
+    t.after(()=>db.close());
+    const item=(playtimeMin,lastPlayedAt)=>[{extId:'x',title:'After midnight',playtimeMin,lastPlayedAt}];
+    sync(at(22,0),item(0,null));
+    db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at) VALUES(1,'x',?,?)").run(at(22,0,7),at(22,0,55));
+    sync(at(22,1),item(40,at(22,1)));
+    db.prepare("UPDATE presence SET ended_at=?,last_seen_at=? WHERE ext_id='x'").run(at(22,1,7),at(22,1,5));
+    if(next)db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at) VALUES(1,'y',?,?)").run(at(22,1,9),at(22,1,30));
+    sync(at(22,1,35),item(69,at(22,1,18)));
+    sync(at(22,2),item(69,at(22,1,18)));
+    assert.equal(plays().length,1);
+    assert.equal(plays()[0].minutes,69);
+    if(next)assert.ok(plays()[0].ended_at<=at(22,1,9));
+    else assert.deepEqual(days(),{'2026-03-22':69});
+  });
+}

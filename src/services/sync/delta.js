@@ -25,10 +25,46 @@ export function deltaRecorder(env) {
     const within = (a, b) => a !== b && a.started_at >= b.started_at - 2 * MIN && endOf(a) <= endOf(b) + 2 * MIN;
     const twins = seen.spans.filter((a) => !a.session_id && seen.spans.some((b) => within(a, b) && (!within(b, a) || b.id < a.id || b.session_id)));
     const spans = seen.spans.filter((sp) => !twins.includes(sp));
+    // Steam can credit a just-ended game before the next poll closes it.
+    // Require both boundaries to agree. A still-running game normally
+    // cannot explain a previous increase in the platform counter.
+    const launch = it.lastPlayedAt;
+    const observed = seen.open;
+    if (observed && !offline && !spans.length && !pending.length && launch &&
+        model.update === 'on-exit' && model.lastPlayed === 'start' &&
+        delta > typical.long && delta <= model.max_session_min &&
+        Math.abs(observed.started_at - launch) <= 5 * MIN &&
+        !sessionAt.get(entry.id, launch)) {
+      const end = launch + delta * MIN;
+      if (end > ws && end <= now && now - observed.last_seen_at <= 5 * MIN &&
+          Math.abs(end - observed.last_seen_at) <= 5 * MIN) {
+        play(entry, title, {minutes:delta, windowStart:ws, windowEnd:we, started:launch,
+          ended:end, confidence:'pinned', device:observed.device || device, note:baseNote});
+        return;
+      }
+    }
+
     if (spans.length || pending.length) {
       const credit = (sp, m, wsFor, weFor) => {
         if (m <= 0) return;
-        const end = sp.ended_at ?? sp.last_seen_at;
+        let end = sp.ended_at ?? sp.last_seen_at;
+        // A delayed counter can finish a periodic session after the final
+        // successful poll. Fit only the shortfall corroborated by the end
+        // stamp. Never extend into another game or into the future.
+        if (sp.session_id && sp.ended_at && spans.length === 1 && !pending.length &&
+            model.countsInProgress() && model.lastPlayed === 'end' && !offline &&
+            it.lastPlayedAt > end && it.lastPlayedAt <= now && it.lastPlayedAt - end <= 15 * MIN) {
+          const needed = sp.started_at + (spanUsed(sp) + m) * MIN;
+          if (needed > end && Math.abs(needed - it.lastPlayedAt) <= 5 * MIN) {
+            const until = Math.min(needed, it.lastPlayedAt);
+            const occupied = env.db.prepare(`SELECT 1 FROM presence WHERE account_id = ? AND id != ?
+              AND started_at < ? AND COALESCE(ended_at,last_seen_at) > ?
+              UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
+              WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
+              LIMIT 1`);
+            if (!occupied.get(env.account.id, sp.id, until, end, env.account.id, sp.session_id, until, end)) end = until;
+          }
+        }
         if (sp.session_id) {
           extendSession.run(m, end, end, sp.session_id);
           stats.minutes_added += m;

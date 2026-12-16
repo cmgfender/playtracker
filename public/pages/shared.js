@@ -416,6 +416,21 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
   box.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) pick(o).catch(fail); });
 }
 
+// A 500 may come before or after commit. Only offer a retry if a live,
+// complete list for the submitted end time rules out this exact session.
+async function absentAfterError(error, game, ended, minutes, note) {
+  if (error?.status !== 500 || !error.data?.error) return false;
+  const query = new URLSearchParams({
+    game_id: game.id, source:'manual', kind:'all', include_excluded:'true',
+    from: new Date(ended).toISOString(), to: new Date(ended).toISOString(),
+  });
+  const result = await api('/sessions?' + query, {live:true, opening:true}).catch(() => null);
+  return Array.isArray(result?.items) && result.total === result.items.length &&
+    result.items.every(s => s?.game_id === game.id && s.source === 'manual' &&
+      Number.isFinite(s.ended_at) && Number.isFinite(s.minutes) &&
+      (s.ended_at !== ended || s.minutes !== minutes || String(s.note ?? '').trim() !== note.trim()));
+}
+
 function localInput(t) {
   const d = new Date(t - new Date(t).getTimezoneOffset() * 60000);
   return d.toISOString().slice(0, 16);
@@ -465,12 +480,16 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         b.setAttribute('aria-busy', 'true');
         f.inert = true;
         const target = picked;
+        const note = f.note.value;
+        const current = sessionGuard();
         let r;
         try {
-          r = await api('/sessions', { method: 'POST', body: { game_id: target.id, expected_game: expectedGame(target), minutes, ended_at: ended, note: f.note.value } });
+          r = await api('/sessions', { method: 'POST', body: { game_id: target.id, expected_game: expectedGame(target), minutes, ended_at: ended, note } });
           if (!r?.id || r.game_id !== target.id || r.minutes !== minutes) throw new Error('Missing session receipt');
         } catch (e) {
-          if (uncertainSave(e)) return reviewSave(el, close, b, 'sessions');
+          const absent = await absentAfterError(e, target, ended, minutes, note);
+          if (!current() || !el.isConnected) return;
+          if (uncertainSave(e) && !absent) return reviewSave(el, close, b, 'sessions');
           saving = false;
           fail(e);
           return;

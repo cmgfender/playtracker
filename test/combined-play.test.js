@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as engine from '../src/embedded.js';
@@ -161,4 +161,33 @@ test('Remembered detail • ten consecutive reversals stay in step with Recent f
     assert.equal(recent.redo,n%2===1);
     assert.equal(change.redo,recent.redo);
   }
+});
+
+test('After a server error only an absent manual play permits another save',async t=>{
+  const {call,restart,game}=await setup(t);
+  const script=readFileSync(new URL('../public/pages/shared.js',import.meta.url),'utf8');
+  const body=script.slice(script.indexOf('async function absentAfterError('),script.indexOf('function localInput('));
+  const check=new Function('api',body+'\nreturn absentAfterError;');
+  const read=check((path,options)=>{
+    assert.equal(options.live,true);
+    return call(path);
+  });
+  const end=Date.parse('2025-12-02T01:15:00Z');
+  const busy={status:500,data:{error:'Database unavailable'}};
+  const tryAgain=(fn,note='Level 4',error=busy)=>fn(error,game,end,60,note);
+  assert.equal(await tryAgain(read),true);
+  await call('/sessions',{game_id:game.id,minutes:60,ended_at:end,note:'First try'});
+  assert.equal(await tryAgain(read),true);
+  assert.equal(await tryAgain(read,'First try'),false);
+  await call('/sessions',{game_id:game.id,minutes:60,ended_at:end,note:'Level 4'});
+  restart();
+  assert.equal(await tryAgain(read),false);
+  assert.equal(await tryAgain(read,'  Level 4 '),false);
+  assert.equal(await tryAgain(read,'Another',{status:502}),false);
+  assert.equal(await tryAgain(read,'Another',{}),false);
+  for(const partial of [null,{}, {total:1,items:[]},{total:1,items:[{}]}]){
+    assert.equal(await tryAgain(check(async()=>partial)),false);
+  }
+  assert.equal(await tryAgain(check(async()=>{throw Error('Offline');})),false);
+  assert.equal((await call('/sessions')).total,2);
 });

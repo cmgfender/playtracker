@@ -46,7 +46,11 @@ for (const runtime of ['server','ios']) for (const flow of ['form','sentence','m
         await button('Review 1 game').click();
         await button('Save 1 game').click();
       } else if(adding){
-        await p.locator('#lib-add').click();
+        if (runtime==='ios') await p.locator('#lib-add').click();
+        else {
+          await p.locator('#fab-add').click();
+          await p.locator('.modal .add-alt [data-alt="1"]').click();
+        }
         await p.locator('#ag-title').fill('Another local game');
         await p.locator('#ag-save').click();
       } else {
@@ -74,6 +78,47 @@ for (const runtime of ['server','ios']) for (const flow of ['form','sentence','m
       assert.deepEqual(h.rec.external,[]);
     });
   }
+}
+
+for (const runtime of ['server','ios']) for (const outcome of ['refused','committed','unknown']) {
+  test('Save session • '+runtime+' • server error • '+outcome,{skip:skipReason||false},async t=>{
+    const {s,p,h,game}=await phone(t,null,runtime);
+    await p.locator('#g-log').click();
+    await toLogForm(p);
+    const note=p.locator('#log-form [name=note]');
+    await note.fill('Level 4');
+    let attempts=0,checks=0;
+    await p.route('**/api/v1/sessions*',async route=>{
+      const req=route.request(), url=new URL(req.url());
+      if(req.method()==='GET'&&url.searchParams.get('source')==='manual'){
+        checks++;
+        if(outcome==='unknown')return route.fulfill({status:503,json:{error:'Server unreachable'}});
+        return route.continue();
+      }
+      if(req.method()!=='POST'||url.search)return route.continue();
+      attempts++;
+      if(attempts>1)return route.continue();
+      if(outcome==='committed')assert.ok((await route.fetch()).ok());
+      return route.fulfill({status:500,json:{error:'The database is busy'}});
+    });
+    await p.locator('#log-save').click();
+    if(outcome==='refused'){
+      await p.locator('.toast-msg',{hasText:'The database is busy'}).waitFor();
+      assert.equal(await note.inputValue(),'Level 4');
+      assert.equal((await s.ok('/sessions')).total,0);
+      await p.locator('#log-save').click();
+      await p.locator('.toast-msg',{hasText:'Logged 1h'}).waitFor();
+    }else{
+      await p.getByRole('button',{name:'Check Sessions',exact:true}).waitFor();
+      assert.equal(await p.locator('#log-save').count(),0);
+    }
+    assert.equal(checks,1);
+    assert.equal(attempts,outcome==='refused'?2:1);
+    const result=await s.ok('/sessions');
+    assert.equal(result.total,outcome==='unknown'?0:1);
+    if(result.total)assert.equal(result.items[0].note,'Level 4');
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
 }
 
 for(const [field,value,notice] of [['ended','','Choose when'],['h','-1','whole hours'],['m','75','whole hours'],['h','1.5','whole hours'],['h','169','whole hours']]){
