@@ -115,3 +115,9 @@ A second device in a different zone could put Melee on December 2 or GoldenEye o
 Retested JSON and CSV between every pair of UTC, Kiritimati, Los Angeles, New York, Kolkata and Berlin. All 72 transfers passed after importing each file twice. Separate tests move the exported year by 22 hours in either direction and preserve a 37-minute session in JSON. CSV carries totals. The initial exact-session test used only an end time. The fixture now supplies the required start time and checks the exported end and duration.
 
 The [overnight server check](https://github.com/cmgfender/playtracker/actions/runs/49678124640) started before UTC midnight and reached Home after it. The test expected a play seven days ago using the previous date. Home correctly said eight. The fixture now counts back seven local calendar days when it creates the play. The exact wording check is unchanged.
+
+## I played it at launch and beat it much later
+
+The shelf and hand-entry forms treated Year played as a finish year when someone picked Beaten or Completed. They could also date a Dropped status. This was an assumption in the tests as well. Both forms now offer a separate unchecked choice, for example “I beat it in 1996”. Review says when the finish date is unknown. Changing the result or year clears the choice. A player who kept going can still explicitly confirm the year they won. Existing saved dates are untouched. Older clients omitting status_year keep their prior behavior.
+
+All 88 focused catalog, memory and scenario tests passed locally. Two additional tests in both API modes exercised 40 combinations of hand entry or shelf, result, continued play and confirmation through preview, save and Undo. They also rejected 10 mismatched confirmations. Browser cases exercise Super Mario 64 at launch, changing Melee’s year and result on a 320-pixel screen, and a title missing from the catalog.

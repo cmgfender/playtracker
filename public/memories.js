@@ -52,12 +52,26 @@ export function retroClues(input, games, labels = null) {
   return matches;
 }
 
+// The year someone played and the year they finished can be different.
+const milestone = {beaten:'beat it',completed:'got 100%',dropped:'stopped playing'};
+export function yearQuestion(status,year) {
+  return year && Object.hasOwn(milestone,status) ? 'I '+milestone[status]+' in '+Number(year) : '';
+}
+export function yearAnswer(status,year,confirmed) {
+  return yearQuestion(status,year) ? {status_year:confirmed ? Number(year) : null} : {};
+}
+export function yearSummary(row) {
+  if (row.status_year === undefined) return '';
+  if (row.status_year !== null) return 'You '+milestone[row.status]+' in '+row.status_year+'.';
+  return row.status==='dropped' ? 'Stop date unknown.' : 'Finish date unknown.';
+}
+
 export function memoryRows(picks) {
-  return Array.from(picks.values(), ({ game, status, kept, year, hours, invalid }, pickIndex) => {
+  return Array.from(picks.values(), ({ game, status, kept, year, confirmed, hours, invalid }, pickIndex) => {
     const minutes = hours === '' ? null : Math.round(Number(hours) * 60);
     if (invalid || (minutes !== null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 10000000))) {
       throw Object.assign(new Error('Check your hours for ' + game.title + ' or leave them blank.'),{pickIndex});
     }
-    return { title: game.title, ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id} : {}), platform: game.platform, status, ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, minutes };
+    return { title: game.title, ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id} : {}), platform: game.platform, status, ...yearAnswer(status,year,confirmed), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, minutes };
   });
 }

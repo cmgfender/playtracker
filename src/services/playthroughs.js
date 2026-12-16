@@ -134,7 +134,11 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   // stretch spread evenly: its month, else its day), only where the game has no date of that kind
   // Playing on after the ending makes the last play a bad proxy for
   // the finish. The player can set the actual finish separately.
-  if (!p.kept_playing && p.status && STATUS_DATE[p.status] && (p.end || p.start || p.memory?.year)) fillDates(db, gameId, { [STATUS_DATE[p.status]]: p.memory?.year ? String(p.memory.year) : playEndDate(p) }, { now });
+  const inferred = p.status_year === undefined && !p.kept_playing && (p.end || p.start || p.memory?.year);
+  if (p.status && Object.hasOwn(STATUS_DATE,p.status) && (p.status_year || inferred)) {
+    const year = p.status_year || p.memory?.year;
+    fillDates(db, gameId, { [STATUS_DATE[p.status]]: year ? String(year) : playEndDate(p) }, { now });
+  }
   // hours you give replace the hours assumed from achievements (planAssumed skips a game with
   // hours by hand from now on): removed here, so they never count twice until the next sync.
   // keep_assumed: you say they were other play, and both count (planAssumed does not skip for it)

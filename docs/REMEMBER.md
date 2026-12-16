@@ -12,6 +12,8 @@ Choose a console, browse by release year, then choose **Played** or **Beat it**.
 
 The offline day references cover [Melee](https://www.mariowiki.com/SSBM), [GoldenEye 007](https://www.nintendolife.com/games/n64/goldeneye_007), [Super Mario 64](https://www.nintendolife.com/games/n64/super_mario_64), [God of War for PS2](https://blog.playstation.com/2025/03/14/celebrate-god-of-wars-20th-anniversary-with-god-of-war-ragnarok-dark-odyssey-collection/) and [God of War for PS4](https://blog.playstation.com/2018/04/12/the-countdown-to-god-of-war-begins-today/). Other dates depend on [IGDB release information](https://api-docs.igdb.com/#release-date). Month and year precision cannot establish a launch day.
 
+**Year played** only describes when you played. If you remember finishing then too, check **I beat it in 1996** (or the year you chose). You can confirm a 100% or stop year the same way. Changing the year or the result clears that check. Leaving it unchecked still saves your progress. You can add the finish date later on the game page.
+
 Switching tabs keeps the console, filters and unsaved choices in memory while the app stays open. Return to **Selected** to see choices across systems. Review the list again before saving. Reloading, signing out or replacing the library clears the draft. If you were matching a RetroAchievements file, choose it again when you return.
 
 Duration ranges are approximate main-story guides. A blank personal duration adds no minutes. Open-ended and multiplayer games often have no useful story length. Skip lasts until you leave this page. **Review** shows all picks across systems before anything changes. Saving uses the existing playthrough journal, with one Undo for the batch.

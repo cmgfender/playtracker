@@ -460,3 +460,49 @@ journey('I remember only the release year later, and I can take it back',null,as
   assert.equal(chart().n,null);
   assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,30);
 });
+
+journey('I played at launch but cannot date the ending',null,async h=>{
+  const {p,s,button,card,fits}=h;
+  await p.setViewportSize(small);
+  await findMelee(h);
+  await card(melee).locator('.mem-details summary').click();
+  await p.getByLabel('Year played').selectOption('2001');
+  await p.getByLabel('I beat it in 2001').check();
+  await p.getByLabel('Year played').selectOption('2002');
+  assert.equal(await p.getByLabel('I beat it in 2002').isChecked(),false);
+  await p.getByLabel('I beat it in 2002').check();
+  await p.getByLabel('I got 100%',{exact:true}).check();
+  assert.equal(await p.getByLabel('I got 100% in 2002').isChecked(),false);
+  await p.getByLabel('I got 100%',{exact:true}).uncheck();
+  await card(melee).locator('[data-launch]').click();
+  assert.equal(await p.getByLabel('I beat it in 2001').isChecked(),false);
+  await p.getByLabel('Hours (optional)').fill('3');
+  await fits();
+  await button('Review 1 game').click();
+  await p.locator('.mem-review').getByText(/Finish date unknown/).waitFor();
+  await button('Save 1 game').click();
+  await p.getByText('Saved to your library').waitFor();
+  const r=s.db.prepare('SELECT status,beaten_on,completed_on,playtime_min FROM games JOIN entries ON games.id=game_id').get();
+  assert.deepEqual([r.status,r.beaten_on,r.completed_on,r.playtime_min],['beaten',null,null,180]);
+  await fits();
+});
+
+journey('I know when I finished a game I entered by hand',null,async({p,s,find,link,button,fits})=>{
+  await p.setViewportSize(small);
+  await find.fill('The Sunday Cartridge');
+  await link('Add a game by hand').click();
+  const row=p.locator('.ptb-row').first();
+  await row.getByLabel('Played on').fill('PS2');
+  await row.getByLabel('Year',{exact:true}).fill('2003');
+  await row.getByLabel('Status').selectOption('beaten');
+  await row.getByLabel('I beat it in 2003').check();
+  await row.getByLabel('Year',{exact:true}).fill('2004');
+  assert.equal(await row.getByLabel('I beat it in 2004').isChecked(),false);
+  await row.getByLabel('I beat it in 2004').check();
+  await fits();
+  await button('See what changes').click();
+  await p.locator('#ptb-out').getByText(/You beat it in 2004/).waitFor();
+  await button('Add it').click();
+  await button('Undo').waitFor();
+  assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2004');
+});

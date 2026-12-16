@@ -77,6 +77,9 @@ for (const runtime of ['server', 'ios']) {
     assert.equal(await mario.locator('select').inputValue(),'');
     await mario.locator('select').selectOption('1996');
     assert.equal(await launch.getAttribute('aria-pressed'),'true');
+    const finish = mario.getByLabel('I beat it in 1996');
+    assert.equal(await finish.isChecked(),false);
+    await finish.check();
     await sheet.getByRole('button',{name:'GameCube',exact:true}).click();
     await sheet.locator('#mem-era').selectOption('2002');
     const prime = game('Metroid Prime');

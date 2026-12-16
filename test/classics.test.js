@@ -94,7 +94,7 @@ test('RetroAchievements highlights only matching platforms and never supplies pe
   assert.equal(clues.get('Metroid Prime'), 'Beaten on RetroAchievements');
   assert.throws(() => retroClues({wrong:[]}, games));
   const picks = new Map([[mario.title, {game:games[0], status:'beaten', year:'1996', hours:''}]]);
-  assert.deepEqual(memoryRows(picks), [{...mario, minutes:null}]);
+  assert.deepEqual(memoryRows(picks), [{...mario, status_year:null, minutes:null}]);
   picks.get(mario.title).hours = '-1';
   assert.throws(() => memoryRows(picks));
 });

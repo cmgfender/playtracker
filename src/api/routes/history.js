@@ -1,6 +1,6 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
 import { knownLaunch } from '../../services/release-evidence.js';
-import { compareDates, dayOf } from '../../services/statusdates.js';
+import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
 import { checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
@@ -206,6 +206,15 @@ export function register(r, app, ctx) {
       try {
         const b = { ...row, at_release:false };
         const p = readPlaythrough(db, null, b, {now});
+        // New clients distinguish the year played from the year of a
+        // milestone. Omission preserves legacy dated playthroughs.
+        if (b.status_year !== undefined) {
+          if (!p.year_only || !Object.hasOwn(STATUS_DATE,p.status) ||
+              (b.status_year !== null && b.status_year !== Number(b.year))) {
+            throw new HttpError(400,'Confirm the result for the selected year, or leave its date unknown.');
+          }
+          p.status_year = b.status_year;
+        }
         if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
         return { title, p };
       } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
@@ -230,7 +239,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (year or null), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),

@@ -1,7 +1,7 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml } from './fix.js';
-import { memoryKey as fold, memoryMatch, memoryRows, retroClues } from '../memories.js';
+import { memoryKey as fold, memoryMatch, memoryRows, retroClues, yearQuestion, yearSummary } from '../memories.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
 const key = g => g.platform + ':' + fold(g.library_title || g.title);
@@ -11,6 +11,7 @@ const releaseLabel = g => g.release_on ? new Date(g.release_on+'T12:00:00').toLo
 const finished = status => status==='beaten' || status==='completed';
 const progress = status => ({beaten:'Beaten',completed:'100% complete',playing:'Still playing',paused:'Taking a break',dropped:'Stopped playing'})[status] || 'Played';
 function outcome(r) {
+  if (r.status_year) return yearSummary(r).slice(0,-1)+(r.kept_playing ? ' and kept playing.' : '.');
   if (r.status==='completed') return r.kept_playing ? 'You got 100% and kept playing.' : 'You got 100%.';
   if (r.status==='beaten') return r.kept_playing ? 'You beat it and kept playing.' : 'You beat it.';
   return ({playing:'You’re still playing.',paused:'You took a break.',dropped:'You stopped playing.'})[r.status] || 'You played it.';
@@ -18,10 +19,10 @@ function outcome(r) {
 function totals(r) {
   if (!r.year && !r.minutes) return 'No dates or hours added.';
   const time = r.minutes ? exactPlaytime(r.minutes) + (r.kept_playing ? ' in all, including time after the ending' : ' in all') : 'No hours added';
-  return r.year ? r.year+' · '+time : time+'. No dates added.';
+  return r.year ? r.year+' · '+time+(r.status_year===null ? '. '+yearSummary(r) : '') : time+'. No dates added.';
 }
 function timing(g,year,hours,kept=false) {
-  if (kept && !hours) return year ? 'We’ll save the year you played. Hours and finish date stay unknown.' : 'That’s enough to save. No dates or hours will be added.';
+  if (kept && !hours) return year ? 'We’ll save the year you played. Hours stay unknown.' : 'That’s enough to save. No dates or hours will be added.';
   if (kept && !year) return 'Include all your time, even after the ending. It counts once in your total, with no dates.';
   if (!hours) return year ? 'We’ll save the year. No hours will be added.' : 'Leave either field blank if you’re not sure.';
   if (!year) return 'These hours count in your total. Choose a year to put them on the chart.';
@@ -112,6 +113,14 @@ export async function rememberGames(view, stale) {
     back.textContent = reviewing ? 'Back' : onlyPicked ? 'Browse' : 'View picks';
     go.textContent = busy ? 'Working…' : (reviewing ? 'Save ' : 'Review ') + plural(picks.size,'game');
   }
+  function confirmation(pick) {
+    const label = yearQuestion(pick.status,pick.year);
+    return label ? `<label><input type="checkbox" data-confirm-year ${pick.confirmed?'checked':''}>${esc(label)}</label>` : '';
+  }
+  function resetYearConfirmation(row,pick) {
+    pick.confirmed=false;
+    row.querySelector('.mem-milestone').innerHTML=confirmation(pick);
+  }
   function card(g, i) {
     const pick = picks.get(key(g));
     const years = Array.from({length:Math.max(0,current - g.year)},(_,n) => g.year + n + 1);
@@ -148,6 +157,7 @@ export async function rememberGames(view, stale) {
               ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
               <button type="button" class="link linkbtn" data-launch aria-pressed="${year === String(g.year)}">Release year · ${g.year}</button></div>
             <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label>
+            <div class="mem-finish mem-milestone">${confirmation(pick)}</div>
             <p class="mem-window" role="status">${timing(g,year,pick.hours,pick.kept)}</p>
           </div>
         </details></div>` : ''}
@@ -286,17 +296,20 @@ export async function rememberGames(view, stale) {
     const row = e.target.closest('[data-i]');
     if (!row || busy) return;
     const pick = picks.get(key(visible[row.dataset.i]));
+    if (e.target.matches('[data-confirm-year]')) pick.confirmed = e.target.checked;
     if (e.target.matches('[data-after]')) {
       pick.kept = e.target.checked;
       row.querySelector('.mem-window').innerHTML = timing(pick.game,pick.year,pick.hours,pick.kept);
     }
     if (e.target.matches('[data-complete]')) pick.status = e.target.checked ? 'completed' : 'beaten';
     if (e.target.matches('[data-progress]')) pick.status = e.target.value || null;
+    if (e.target.matches('[data-complete],[data-progress]')) resetYearConfirmation(row,pick);
     if (e.target.matches('[data-after],[data-complete],[data-progress]')) {
       row.querySelector('.mem-result-note').textContent=outcome({status:pick.status,kept_playing:pick.kept});
     }
     if (e.target.matches('[data-when]')) {
       pick.year = e.target.value;
+      resetYearConfirmation(row,pick);
       row.querySelector('.mem-window').innerHTML = timing(pick.game,pick.year,pick.hours,pick.kept);
       row.querySelector('[data-launch]').setAttribute('aria-pressed',String(pick.year === String(pick.game.year)));
     }
@@ -339,6 +352,7 @@ export async function rememberGames(view, stale) {
     const i = Number(row.dataset.i), game = visible[i], id = key(game), previous = picks.get(id);
     if (b.hasAttribute('data-launch')) {
       previous.year = previous.year === String(game.year) ? '' : String(game.year);
+      resetYearConfirmation(row,previous);
       row.querySelector('[data-when]').value = previous.year;
       row.querySelector('.mem-window').innerHTML = timing(game,previous.year,previous.hours,previous.kept);
       b.setAttribute('aria-pressed',String(!!previous.year));
@@ -347,7 +361,7 @@ export async function rememberGames(view, stale) {
     if (b.dataset.pick) {
       const win = b.dataset.pick === 'beaten';
       const same = win === finished(previous?.status);
-      picks.set(id, {game,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,
+      picks.set(id, {game,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,confirmed:same && !!previous?.confirmed,
         year:previous?.year || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
     } else if (previous) {
       picks.delete(id);

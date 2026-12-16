@@ -18,7 +18,7 @@ const undo=(s,change)=>s.ok('/changes/'+change.id+'/undo',post({}));
 const read=(s,id)=>s.ok('/games/'+id);
 const empty=s=>assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
 const days=s=>s.db.prepare('SELECT count(*) n FROM play_days').get().n;
-const summary=s=>s.db.prepare('SELECT g.status,g.started_on,g.beaten_on,g.completed_on,e.playtime_min,e.first_played_at,e.last_played_at,e.meta FROM games g JOIN entries e ON e.game_id=g.id').get();
+const summary=s=>s.db.prepare('SELECT g.status,g.started_on,g.beaten_on,g.completed_on,g.dropped_on,e.playtime_min,e.first_played_at,e.last_played_at,e.meta FROM games g JOIN entries e ON e.game_id=g.id').get();
 
 for(const runtime of ['server','ios']) {
   for(const status of [null,'playing','paused','dropped','beaten','completed']){
@@ -38,8 +38,9 @@ for(const runtime of ['server','ios']) {
             assert.equal(row.status,status||'unset');
             assert.equal(row.playtime_min,minutes||0);
             assert.equal(!!JSON.parse(row.meta).kept_playing,more);
-            assert.equal(row.beaten_on,!more && status==='beaten' && year ? String(year):null);
-            assert.equal(row.completed_on,!more && status==='completed' && year ? String(year):null);
+            assert.equal(row.beaten_on,null);
+            assert.equal(row.completed_on,null);
+            assert.equal(row.dropped_on,null);
             if (!year) {
               for (const d of ['started_on','beaten_on','completed_on','first_played_at','last_played_at']) assert.equal(row[d],null,d);
             }
@@ -274,5 +275,39 @@ for (const format of ['json','csv']) for (const shift of [-22,22]) {
     }
     assert.equal(target.db.prepare('SELECT COUNT(*) n FROM games').get().n,2);
     assert.deepEqual(invariantViolations(target.db),[]);
+  });
+}
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • a play year dates a result only if I confirm it, even by hand',async t=>{
+    const s=await setups(t,runtime);
+    for (const remember of [true,false]) {
+      for (const status of ['beaten','completed','dropped']) {
+        const col={beaten:'beaten_on',completed:'completed_on',dropped:'dropped_on'}[status];
+        for (const kept of status==='dropped' ? [false] : [true,false]) {
+          for (const confirmed of [false,true]) {
+            const rows=memoryRows(new Map([['pick',{game:melee,year:'2001',confirmed,status,kept,hours:'1.5'}]]));
+            const body=post({remember,rows});
+            await s.ok(bulk+'?dry_run=true',body);
+            empty(s);
+            const r=await s.ok(bulk,body);
+            const g=summary(s);
+            for(const date of ['beaten_on','completed_on','dropped_on']) assert.equal(g[date],date===col && confirmed ? '2001':null);
+            assert.equal(g.playtime_min,90);
+            assert.equal(g.status,status);
+            assert.equal(!!JSON.parse(g.meta).kept_playing,kept);
+            await undo(s,r.change);
+            empty(s);
+          }
+        }
+      }
+    }
+    for(const bad of [{status_year:2000},{status_year:true},{status_year:'2001'},{status_year:2001,year:null},
+      {status_year:2001,status:'playing',kept_playing:false}]) {
+      const r=await s.api(bulk,post({remember:true,rows:[{...melee,year:2001,...bad}]}));
+      assert.equal(r.status,400);
+      empty(s);
+    }
+    assert.deepEqual(invariantViolations(s.db),[]);
   });
 }

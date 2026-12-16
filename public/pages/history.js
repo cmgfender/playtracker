@@ -1,3 +1,4 @@
+import { yearQuestion, yearAnswer, yearSummary } from '../memories.js';
 import { plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
 import { changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
@@ -219,7 +220,8 @@ function ptbRow(example = false) {
     <input class="input sm" name="year" type="number" inputmode="numeric" min="1950" max="${yr}" placeholder="${example ? '1990' : 'Year'}" aria-label="Year">
     <input class="input sm" name="hours" type="number" inputmode="decimal" min="0.01" step="any" placeholder="Hours" aria-label="Hours, roughly (optional)">
     <select class="input sm" name="status" aria-label="Status"><option value="">Just played</option><option value="beaten">Beaten</option><option value="kept">Beat it and kept playing</option><option value="playing">Still playing</option><option value="paused">Taking a break</option><option value="completed">Completed (100%)</option><option value="dropped">Dropped</option></select>
-    <button class="btn sm ghost icon-only" data-ptb-del aria-label="Remove this line">${icon('x')}</button></div>`;
+    <button class="btn sm ghost icon-only" data-ptb-del aria-label="Remove this line">${icon('x')}</button>
+    <div class="ptb-milestone"></div></div>`;
 }
 
 function bindBulk(view, system, title) {
@@ -237,11 +239,22 @@ function bindBulk(view, system, title) {
     const v = (n) => r.querySelector(`[name=${n}]`).value.trim();
     if (!v('title')) return null;
     const h = Number(v('hours'));
-    return { title: v('title'), platform: v('on') || 'other', ...(v('year') ? { year: Number(v('year')) } : {}), ...(h > 0 ? { minutes: Math.round(h * 60) } : {}), ...(v('status') === 'kept' ? {status:'beaten',kept_playing:true} : v('status') ? { status: v('status') } : {}) };
+    const status = v('status') === 'kept' ? 'beaten' : v('status');
+    const confirmed = r.querySelector('[data-confirm-year]')?.checked;
+    return { ...yearAnswer(status,v('year'),confirmed), title: v('title'), platform: v('on') || 'other', ...(v('year') ? { year: Number(v('year')) } : {}), ...(h > 0 ? { minutes: Math.round(h * 60) } : {}), ...(v('status') === 'kept' ? {status:'beaten',kept_playing:true} : v('status') ? { status: v('status') } : {}) };
   }).filter(Boolean);
   let revision = 0, approved;
   const stale = () => { ++revision; approved = null; save.disabled = true; out.hidden = true; };
-  box.addEventListener('input',e=>{ e.target.setCustomValidity?.(''); stale(); });
+  box.addEventListener('input',e=>{
+    e.target.setCustomValidity?.('');
+    stale();
+    const row=e.target.closest('.ptb-row');
+    if (!row || !e.target.matches('[name=status],[name=year],[name=title],[name=on]')) return;
+    const status=row.querySelector('[name=status]').value;
+    const year=row.querySelector('[name=year]');
+    const label=year.validity.valid && yearQuestion(status==='kept'?'beaten':status,year.value);
+    row.querySelector('.ptb-milestone').innerHTML=label ? `<label><input type="checkbox" data-confirm-year> ${esc(label)}</label>` : '';
+  });
   box.addEventListener('click', async (e) => {
     if (e.target.closest('#ptb-more')) { box.querySelector('.ptb-rows').insertAdjacentHTML('beforeend', ptbRow()); box.querySelector('.ptb-row:last-child [name=title]').focus(); return; }
     const del = e.target.closest('[data-ptb-del]');
@@ -263,7 +276,10 @@ function bindBulk(view, system, title) {
         const p = await api('/playthroughs/bulk?dry_run=true', { method: 'POST', body: { rows: list } });
         if (request !== revision) return;
         approved = list;
-        const memories = list.filter(x=>x.kept_playing).map(x=>`<p><b>${esc(x.title)}</b> · Beat it and kept playing. ${x.minutes ? 'Hours include all your play.' : 'Hours unknown.'} No finish date added.</p>`).join('');
+        const memories = list.filter(x=>x.kept_playing || yearSummary(x)).map(x=>{
+          const note=x.kept_playing ? 'Beat it and kept playing. '+(x.minutes ? 'Hours include all your play.' : 'Hours unknown.')+' ' : '';
+          return `<p><b>${esc(x.title)}</b> · ${note}${yearSummary(x) || 'No finish date added.'}</p>`;
+        }).join('');
         out.innerHTML = `<h3>What changes</h3>${memories}${effectHtml(p.effect, p.kind)}`;
         save.disabled = false; save.textContent = list.length === 1 ? 'Add it' : `Add ${list.length} plays`;
       } catch (err) { if (request !== revision) return; out.innerHTML = `<h3>What changes</h3><p class="fx-warn">${icon('info', 'ic-inline')}${esc(err.message)}</p>`; }
