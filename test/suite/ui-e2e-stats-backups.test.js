@@ -26,9 +26,11 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
     seedDemo(S.db, { now: Date.now() });
   });
   after(async () => {
-    await browser?.close();
-    guard?.restore();
-    S?.close();
+    try { await browser?.close(); } finally {
+      guard?.restore();
+      S?.close();
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   async function visit(url, viewport = DESKTOP) {

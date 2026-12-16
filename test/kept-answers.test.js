@@ -15,8 +15,9 @@ import { Answers, plainJson, trackLibraryState, libraryState } from '../src/serv
 const MIN = 60_000;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 
-function library() {
+function library(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vestigo-kept-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const dbFile = path.join(dir, 'vestigo.db');
   const answersFile = path.join(dir, 'answers.db');
   const { app, close } = createApp({ dbFile, password: '', scheduler: false, log: quiet });
@@ -62,8 +63,8 @@ function keptRows(file) {
 }
 const state = (lib) => { const d = new DatabaseSync(lib.dbFile); try { return d.prepare('SELECT token FROM answer_state').get().token; } finally { d.close(); } };
 
-test('a new app finds the slow answers kept, identical to working them out', async () => {
-  const lib = library();
+test('a new app finds the slow answers kept, identical to working them out', async (t) => {
+  const lib = library(t);
   const ref = await answers(lib, { answersFile: null });
   const first = await answers(lib);
   assert.ok(first.kept >= 5, `answers were kept (${first.kept})`);
@@ -72,8 +73,8 @@ test('a new app finds the slow answers kept, identical to working them out', asy
   assert.deepEqual(second.out, ref.out);
 });
 
-test('a kept answer is used instead of working it out again, until the library changes', () => {
-  const lib = library();
+test('a kept answer is used instead of working it out again, until the library changes', (t) => {
+  const lib = library(t);
   let runs = 0;
   const ask = () => {
     const { app, close } = createApp({ dbFile: lib.dbFile, password: '', scheduler: false, log: quiet, answersFile: lib.answersFile });
@@ -99,8 +100,8 @@ test('a kept answer is used instead of working it out again, until the library c
   d.close();
 });
 
-test('every kind of change the answers read gives the library a new state; bookkeeping does not', () => {
-  const lib = library();
+test('every kind of change the answers read gives the library a new state; bookkeeping does not', (t) => {
+  const lib = library(t);
   const { app, close } = createApp({ dbFile: lib.dbFile, password: '', scheduler: false, log: quiet, answersFile: lib.answersFile });
   const { db } = app;
   const s = () => libraryState(db);
@@ -133,8 +134,8 @@ test('every kind of change the answers read gives the library a new state; bookk
   } finally { close(); }
 });
 
-test('two copies of one library that each changed never share kept answers', async () => {
-  const lib = library();
+test('two copies of one library that each changed never share kept answers', async (t) => {
+  const lib = library(t);
   await answers(lib);
   const copy = path.join(lib.dir, 'copy.db');
   fs.copyFileSync(lib.dbFile, copy);
@@ -144,8 +145,8 @@ test('two copies of one library that each changed never share kept answers', asy
   assert.notEqual(state(lib), state({ dbFile: copy }));
 });
 
-test('triggers follow the schema: a new table or column is tracked, and changing them is a new state', () => {
-  const lib = library();
+test('triggers follow the schema: a new table or column is tracked, and changing them is a new state', (t) => {
+  const lib = library(t);
   const d = new DatabaseSync(lib.dbFile);
   trackLibraryState(d);
   const t0 = d.prepare('SELECT token FROM answer_state').get().token;
@@ -165,10 +166,10 @@ test('triggers follow the schema: a new table or column is tracked, and changing
   d.close();
 });
 
-test('only plain JSON is kept; another build, day or time zone does not read it', () => {
+test('only plain JSON is kept; another build, day or time zone does not read it', (t) => {
   assert.equal(plainJson({ a: [1, 'x', null, true, { b: 2.5 }] }), true);
   for (const v of [new Map(), new Set(), { a: undefined }, { a: NaN }, [1, , 2], { d: new Date() }, -0, Infinity, () => 1]) assert.equal(plainJson(v), false); // eslint-disable-line no-sparse-arrays
-  const lib = library();
+  const lib = library(t);
   const d = new DatabaseSync(lib.dbFile);
   trackLibraryState(d);
   const st = libraryState(d);
@@ -185,8 +186,8 @@ test('only plain JSON is kept; another build, day or time zone does not read it'
   one.close(); two.close(); d.close();
 });
 
-test('without an answers file nothing changes in the library', () => {
-  const lib = library();
+test('without an answers file nothing changes in the library', (t) => {
+  const lib = library(t);
   const { close } = createApp({ dbFile: lib.dbFile, password: '', scheduler: false, log: quiet });
   close();
   const d = new DatabaseSync(lib.dbFile);
