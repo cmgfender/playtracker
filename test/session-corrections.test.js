@@ -350,3 +350,60 @@ test('Review the streak across a year boundary within one platform',async t=>{
   const page=await call('/sessions?from=2025-12-31&to=2026-01-02&platform=steam');
   assert.deepEqual(page.items.map(r=>r.id).sort((a,b)=>a-b),ids.slice(1));
 });
+
+async function shortSteam(t,{startM=2,windowH=6,endM=0,minutes=137}={}) {
+  const api=await dailyReport(t,1);
+  const end=new Date(2025,4,13,1,endM).getTime();
+  const start=new Date(2025,4,12,22,startM).getTime();
+  api.db.prepare(`UPDATE sessions SET window_start=?,window_end=?,created_at=?,started_at=?,
+    ended_at=?,minutes=? WHERE id=?`).run(end-windowH*60*m,end,end,start,start+minutes*m,minutes,api.id);
+  api.db.prepare('UPDATE entries SET playtime_min=?').run(minutes);
+  return api;
+}
+
+for (const choice of [137,103,77]) {
+  test('Steam overnight • six-hour check • '+choice+' minutes before midnight',async t=>{
+    const {report,rows,db}=await shortSteam(t);
+    const q=await report(),original=rows();
+    assert.deepEqual(q?.days.map(d=>[d.minutes,d.max]),[[118,300],[19,60]]);
+    const answer={key:q.key,days:{'2025-05-12':choice,'2025-05-13':137-choice}};
+    await call('/which-days?dry_run=true',answer);
+    assert.deepEqual(rows(),original);
+    const saved=await call('/which-days',answer);
+    const after=rows();
+    assert.ok(after.every(s=>!s.started_at && !s.ended_at && s.basis==='steam-day'));
+    assert.deepEqual(after.map(s=>s.note).filter(Boolean),['My last race']);
+    assert.deepEqual(db.prepare('SELECT day,minutes FROM play_days ORDER BY day').all()
+      .map(s=>[s.day,s.minutes]),Object.entries(answer.days).filter(([,v])=>v));
+    assert.equal(await report(),undefined);
+    await call('/which-days',answer,409);
+    await call('/changes/'+saved.change.id+'/undo',{});
+    assert.deepEqual(rows(),original);
+  });
+}
+
+for(const reason of ['fits today','no room','protected time','old key','archived','boundaries']) {
+  test('Steam overnight • '+reason,async t=>{
+    const {db,report,rows}=await shortSteam(t);
+    if(reason==='archived') {
+      db.exec("UPDATE sessions SET sync_id=NULL");
+      assert.equal((await report())?.minutes,137);
+      return;
+    }
+    const before=await report();
+    if(reason==='old key' || reason==='boundaries') {
+      assert.ok(before);
+      if(reason==='old key') db.exec("UPDATE sessions SET note='Another edit'");
+      const original=rows();
+      await call('/which-days',{key:before.key,days:{'2025-05-12':76,'2025-05-13':61}},reason==='old key'?409:400);
+      assert.deepEqual(rows(),original);
+      return;
+    }
+    db.exec({
+      'fits today':'UPDATE sessions SET started_at=started_at-3600000,ended_at=ended_at-3600000',
+      'no room':'UPDATE sessions SET window_start=started_at,window_end=ended_at',
+      'protected time':"UPDATE sessions SET confidence='exact'"
+    }[reason]);
+    assert.equal(await report(),undefined);
+  });
+}

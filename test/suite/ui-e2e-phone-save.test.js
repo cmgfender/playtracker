@@ -315,6 +315,35 @@ for (const runtime of ['ios','server']) {
     assert.deepEqual(h.rec.pageErrors,[]);
   });
 
+  test('Steam overnight • '+runtime+' • a quick reopen can be moved off tomorrow',{skip:skipReason||false},async t=>{
+    const {s,p,h,game}=await phone(t,'/sessions',runtime);
+    const at=(d,h,m=0)=>new Date(2025,4,d,h,m).getTime();
+    const play=await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes:137,started_at:at(12,22,2),note:'Good race'}});
+    s.db.prepare("UPDATE entries SET platform='steam' WHERE game_id=?").run(game.id);
+    s.db.prepare("UPDATE sessions SET source='sync',confidence='pinned',window_start=?,window_end=?,created_at=? WHERE id=?")
+      .run(at(12,19),at(13,1),at(13,1),play.id);
+    await p.goto(s.origin+'/sessions');
+    await waitView(p);
+    await p.locator('[data-sid="'+play.id+'"] [data-edit-session]').click();
+    assert.deepEqual(await p.locator('.steam-estimate strong').allTextContents(),['1h 58m','19m']);
+    await p.getByRole('button',{name:'Choose days without times'}).click();
+    const editor=p.locator('.steam-edit');
+    await p.getByText(/Finished before midnight/).waitFor();
+    const all=editor.getByRole('button',{name:/All here on/});
+    assert.equal(await all.count(),1);
+    await all.click();
+    await p.locator('.fx-body').getByText(/Your total stays at 2h 17m/).waitFor();
+    await p.locator('#fx-go:enabled').click();
+    await p.locator('.toast-msg').waitFor();
+    const saved=await s.ok('/sessions/'+play.id);
+    assert.equal(saved.minutes,137);
+    assert.equal(saved.note,'Good race');
+    assert.equal(saved.started_at,null);
+    assert.equal(new Date(saved.window_start).getDate(),12);
+    assert.equal(new Date(saved.window_end).getDate(),12);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+
   test('Steam daily • '+runtime+' • fix dates without guessing times on a small phone',{skip:skipReason||false},async t=>{
     const s=await startApp({runtime});
     t.after(()=>s.close());

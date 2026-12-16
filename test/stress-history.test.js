@@ -11,6 +11,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, tx } from '../src/db.js';
+import { steamDays, answerWhichDays } from '../src/services/gaps.js';
+import { flushRollups } from '../src/services/rollup.js';
 import { Settings } from '../src/services/settings.js';
 import { applyItems, parseAccount, SyncService } from '../src/services/sync.js';
 import { providers } from '../src/providers/index.js';
@@ -218,3 +220,23 @@ for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (co
     } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; }
   });
 }
+
+test('Steam overnight • correct a reopen without guessing a clock time', t=>{
+  const prev = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  t.after(()=>{ if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; });
+  const {db, stats, trueTotal} = run({platform:'steam',seed:2176,presence:false,tz:process.env.TZ});
+  t.after(()=>db.close());
+  const from = new Date(2026,2,14,22).getTime();
+  const row = db.prepare("SELECT * FROM sessions WHERE started_at >= ? AND started_at < ? AND minutes=137").get(from, from+HOUR);
+  assert.ok(row);
+  const {lump}=steamDays(db,row.id);
+  assert.deepEqual(lump.days.map(d=>d.day),['2026-03-14','2026-03-15']);
+  tx(db,()=>answerWhichDays(db,lump.key,{days:{'2026-03-14':137}}));
+  flushRollups(db);
+  const result=computeStats(db,{range:'all',now:new Date(2026,3,17,1).getTime()});
+  assert.equal(result.tracked_minutes,trueTotal);
+  assert.deepEqual(result.streaks,stats.trueStreak);
+  assert.equal(result.days_played,36);
+  assert.deepEqual(rollupMismatch(db),{bad:[],orphans:0,stale:0,pending:0});
+});

@@ -340,6 +340,7 @@ function durationFields(date, minutes, max, errorId) {
 export function steamDaysSheet(item, onDone) {
   const { days, minutes:total } = item;
   const [a,b] = days;
+  const reopened = item.parts === 1 && b.minutes > 0 && a.minutes > 0 && a.max >= total;
   const half = Math.floor(total / 2);
   const even = half >= 1 && half <= a.max && total - half <= b.max;
   const card = (d,i) => {
@@ -402,7 +403,7 @@ export function steamDaysSheet(item, onDone) {
     preview:() => `${steamDistribution(item,first)}<p class="fx-note">Your total stays at ${exactPlaytime(total)}. Only the dates are saved.</p>`
   };
   return fixSheet({ title:'Which days did you play?',
-    lead:`Steam counted <b>${exactPlaytime(total)}</b> for <b>${esc(item.title)}</b>. Change either day and the other adjusts. ${item.parts > 1 ? 'Both entries will update together.' : ''}`,
+    lead:`Steam counted <b>${exactPlaytime(total)}</b> for <b>${esc(item.title)}</b>. ${reopened ? 'Finished before midnight? Choose “All here” on the first day.' : 'Change either day and the other adjusts.'} ${item.parts > 1 ? 'Both entries will update together.' : ''}`,
     choices:[choice], onDone });
 }
 

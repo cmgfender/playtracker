@@ -137,7 +137,7 @@ export function steamDays(db, id) {
   const from = Math.min(...rows.map(r => r.window_start));
   const to = Math.max(...rows.map(r => r.window_end));
   const midnight = nextDay(from);
-  if (to - from < 20 * HOUR || to - from > 28 * HOUR || midnight >= to || nextDay(midnight) < to) return null;
+  if (to - from > 28 * HOUR || midnight >= to || nextDay(midnight) < to) return null;
   const release = steamReleaseStart({ platform:s.platform, title:s.copy_title, meta:s.meta, hist:s.hist });
   if (release && from < release) return null;
   const minutes = rows.reduce((m,r) => m + r.minutes, 0);
@@ -146,6 +146,13 @@ export function steamDays(db, id) {
   const days = [[from,midnight,first],[midnight,to,minutes-first]].map(([start,end,m]) =>
     ({ day:dayKey(start), minutes:m, start, end, max:Math.floor((end-start)/MIN) }));
   if (days.some(d => d.max < 1) || days[0].max + days[1].max < minutes) return null;
+  // A quick relaunch can push an evening past midnight even between
+  // frequent checks. Offer dates only for a single estimate carrying
+  // time on both days, with room for a different whole-minute answer.
+  if (to - from < 20 * HOUR && (rows.length !== 1 ||
+      days.some(d => d.minutes < 1 || d.minutes > d.max) ||
+      days[0].max + days[1].max === minutes ||
+      (s.started_at && s.started_at < from) || (s.ended_at && s.ended_at > to))) return null;
   // A correction on the other device, a new note or even a change of
   // calendar zone invalidates the preview, including the sibling row.
   const version = createHash('sha256').update(JSON.stringify([s.account_id,s.game_id,s.title,rows,days])).digest('hex');
