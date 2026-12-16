@@ -391,3 +391,20 @@ for(const extra of [300,442]) for(const first of [0,60,213]) {
     assert.ok(added.some(s=>s.started_at===at(11,23,30)));
   });
 }
+
+for (const edition of ['Steam release','specific copy','original game']) for (const lp of [null,at(15,21)]) {
+  test('Long gap • respect '+edition+' with '+(lp?'a last launch':'no launch'),t=>{
+    const {db,sync,days}=account('steam');
+    t.after(()=>db.close());
+    sync(at(9,4),steamItem(0,null));
+    const meta=edition==='specific copy'?{memory:{platform:'steam',release_on:'2026-03-14'}}:
+      edition==='original game'?{release:'original'}:{};
+    db.prepare('UPDATE entries SET meta=?,hist=?').run(JSON.stringify(meta),JSON.stringify({release_at:Date.UTC(2026,2,13)}));
+    sync(at(16,4),steamItem(510,lp));
+    const dates=days();
+    assert.equal(Object.values(dates).reduce((n,v)=>n+v,0),510);
+    const first=Object.keys(dates).sort()[0];
+    if(edition==='original game') assert.ok(first<'2026-03-13',JSON.stringify(dates));
+    else assert.ok(first>=(edition==='specific copy'?'2026-03-14':'2026-03-13'),JSON.stringify(dates));
+  });
+}

@@ -387,3 +387,52 @@ for (const runtime of ['ios','server']) {
     assert.deepEqual(h.rec.pageErrors,[]);
   });
 }
+
+for (const runtime of ['ios','server']) for (const count of [3,15]) {
+  test('Gap editor • '+runtime+' • '+count+' days • keep other dates and conserve the total',{skip:skipReason||false},async t=>{
+    const {p,h,s,game}=await phone(t,'/sessions',runtime);
+    const at=(d,hour)=>new Date(2025,4,d,hour).getTime();
+    for(const [day,minutes] of [[1,60],[count===3?2:7,60],[count,180]]) {
+      const session=await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes,started_at:at(day,9)}});
+      s.db.prepare(`UPDATE sessions SET source='sync',basis='gap',confidence='window',started_at=NULL,ended_at=NULL,
+        window_start=?,window_end=?,created_at=? WHERE id=?`).run(at(day,0),at(day,23),at(16,0),session.id);
+    }
+    s.db.prepare("UPDATE entries SET platform='steam' WHERE game_id=?").run(game.id);
+    const [q]=(await s.ok('/which-days?all=1')).items;
+    assert.equal(q.days.length,count);
+    await p.evaluate(async item=>{
+      const {whichDaysSheet}=await import('/pages/fix.js');
+      whichDaysSheet(item);
+    },q);
+    const box=p.locator('.wd-edit');
+    const go=p.locator('#fx-go');
+    const values=()=>box.locator('input').evaluateAll(els=>els.map(e=>e.valueAsNumber));
+    await p.locator('#fx-go:enabled').waitFor();
+    await box.locator('[data-all="0"]').click();
+    assert.deepEqual(await values(),[5,0,0,0,0,0]);
+    await box.locator('[data-reset]').click();
+    await box.locator('[data-balance="0"]').click();
+    assert.ok(await box.locator('input').first().evaluate(el=>el.readOnly));
+    await box.locator('[data-reset]').click();
+    const hour=box.locator('.wd-row').nth(1).locator('input').first();
+    const minute=box.locator('.wd-row').nth(1).locator('input').last();
+    await hour.fill('1');
+    for (const bad of ['-1','1.9','60','']) {
+      await minute.fill(bad);
+      assert.ok(await go.isDisabled());
+      assert.equal(await minute.getAttribute('aria-invalid'),'true');
+    }
+    await minute.fill('10');
+    assert.deepEqual(await values(),count===3?[1,0,1,10,2,50]:[2,0,1,10,1,50]);
+    await p.locator('#fx-go:enabled').waitFor();
+    assert.ok(await box.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await go.click();
+    await p.locator('.toast-msg',{hasText:'Portal 2'}).waitFor();
+    const actual=s.db.prepare('SELECT window_start,minutes FROM sessions ORDER BY window_start').all()
+      .map(r=>[new Date(r.window_start).getDate(),r.minutes]);
+    assert.deepEqual(actual,count===3?[[1,60],[2,70],[3,170]]:
+      [[1,60],[7,60],[8,10],[9,10],[10,10],[11,10],[12,10],[13,10],[14,10],[15,110]]);
+    assert.equal((await s.ok('/games/'+game.id)).minutes,300);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

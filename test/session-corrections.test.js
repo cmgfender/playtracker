@@ -263,3 +263,73 @@ test('Steam daily • guard bad minutes, dates, metadata and impossible allocati
   assert.equal(await report(),undefined);
   await call('/which-days',{key,days:{'2025-05-12':180}},409);
 });
+
+test('Archived gaps • same game, two reports with pruned sync IDs stay separate',async t=>{
+  const {db,id}=await seed(t,{gap:true,confidence:'window'});
+  const shift=14*1440*m;
+  db.prepare(`INSERT INTO sessions(entry_id,source,kind,minutes,window_start,window_end,confidence,basis,created_at)
+    SELECT entry_id,source,kind,75,window_start+?,window_end+?,confidence,basis,created_at+?
+    FROM sessions WHERE id=?`).run(shift,shift,shift,id);
+  const questions=async()=>(await call('/which-days?all=1')).items;
+  const both=await questions();
+  assert.deepEqual(both.map(x=>x.minutes),[75,180]);
+  assert.notEqual(both[0].key,both[1].key);
+  await call('/which-days',{key:both[0].key,answer:'keep'});
+  assert.deepEqual(await questions(),[both[1]]);
+  await call('/which-days',{key:both[1].key,days:{'2025-05-11':180}});
+  assert.deepEqual(await questions(),[]);
+  assert.deepEqual(db.prepare('SELECT minutes FROM sessions ORDER BY minutes').all().map(r=>r.minutes),[75,180]);
+});
+
+test('Archived gaps • apply the release for this Steam copy before suggesting dates',async t=>{
+  const {db}=await seed(t,{gap:true,confidence:'window'});
+  db.prepare("UPDATE entries SET platform='steam',title='Last lap',meta='{}',hist=?").run(JSON.stringify({release_at:Date.UTC(2025,4,10)}));
+  const [q]=(await call('/which-days?all=1')).items;
+  assert.equal(q.days[0].day,'2025-05-10');
+  await call('/which-days',{key:q.key,days:{'2025-05-09':180}},400);
+  db.prepare('UPDATE entries SET meta=?').run(JSON.stringify({release:'original'}));
+  assert.equal((await call('/which-days?all=1')).items[0].days[0].day,'2025-05-07');
+});
+
+test('Archived gaps • a stale correction cannot replace the same minutes on a different copy',async t=>{
+  const {db}=await seed(t,{gap:true,confidence:'window'});
+  const [q]=(await call('/which-days?all=1')).items;
+  const body={key:q.key,days:{'2025-05-11':180}};
+  await call('/which-days?dry_run=true',body);
+  db.prepare("UPDATE entries SET title='Different copy'").run();
+  await call('/which-days',body,409);
+  await call('/which-days',{key:q.key,answer:'keep'},409);
+  assert.equal((await call('/which-days?all=1')).items.length,1);
+});
+
+test('Archived gaps • invalid input cannot be silently converted to zero or rounded',async t=>{
+  await seed(t,{gap:true,confidence:'window'});
+  const [q]=(await call('/which-days?all=1')).items;
+  for (const value of ['',false,null,-1,0.1,'0',[]]) {
+    const body={key:q.key,days:{'2025-05-10':value,'2025-05-11':180}};
+    for(const suffix of ['?dry_run=true','']) await call('/which-days'+suffix,body,400);
+  }
+  assert.deepEqual((await call('/which-days?all=1')).items,[q]);
+});
+
+for (const action of ['excluded','legacy','conflicting','changed due to note','changed time','exact time']) {
+  test('Archived gaps • guard both preview and save after '+action,async t=>{
+    const {db,id}=await seed(t,{gap:true,confidence:'window'});
+    db.prepare(`INSERT INTO sessions(entry_id,source,kind,minutes,window_start,window_end,confidence,basis,created_at)
+      SELECT entry_id,source,kind,20,window_start,window_end,confidence,basis,created_at FROM sessions WHERE id=?`).run(id);
+    const [q]=(await call('/which-days?all=1')).items;
+    assert.equal(q.minutes,200);
+    const body={key:q.key,days:{'2025-05-11':200}};
+    let status=409;
+    if (action==='excluded') { db.exec('UPDATE entries SET excluded=1'); status=404; }
+    if (action==='legacy') body.key=q.entry_id+':';
+    if (action==='conflicting') { body.answer='keep'; status=400; }
+    if (action==='changed due to note') db.prepare("UPDATE sessions SET note='Personal' WHERE id=?").run(id);
+    if (action==='changed time') db.prepare('UPDATE sessions SET window_start=window_start+? WHERE id=?').run(m,id);
+    if (action==='exact time') db.prepare("UPDATE sessions SET confidence='exact' WHERE id=?").run(id);
+    const rows=()=>db.prepare('SELECT * FROM sessions ORDER BY id').all();
+    const before=rows();
+    for(const suffix of ['?dry_run=true','']) await call('/which-days'+suffix,body,status);
+    assert.deepEqual(rows(),before);
+  });
+}

@@ -313,7 +313,7 @@ export function register(r, app, ctx) {
     if (b.answer != null && b.answer !== 'keep') throw new HttpError(400, 'answer must be "keep" (or send days)');
     const label = b.answer === 'keep' ? `Kept the days guessed for ${fmtMins(lump.minutes)} of ${lump.title}` : `Put ${fmtMins(lump.minutes)} of ${lump.title} on the days you played`;
     return fix(c, { kind: 'which_days', label, scope: { games: [lump.game_id] } }, () => asHttp(() => answerWhichDays(db, b.key, { days: b.days, answer: b.answer })));
-  }, { query: FIX_Q, summary: 'Answer "Which days did you play?" for one lump: the minutes of each day (they must add up to the lump), or "keep" for the guess', body: '{ key, days: { "YYYY-MM-DD": minutes } } | { key, answer: "keep" }', returns: `{ key, days | answer }.${FIX_RET}` });
+  }, { query: FIX_Q, summary: 'Answer "Which days did you play?" for one lump: the minutes of each day (they must add up to the lump), or "keep" for the guess', body: '{ key, days: { "YYYY-MM-DD": whole minutes } } | { key, answer: "keep" }. Use the opaque key returned for this report. Reopen the review if it has changed.', returns: `{ key, days | answer }.${FIX_RET}` });
 
   r.patch('/api/v1/entries/:id/history', (c) => {
     const id = toInt(c.params.id);

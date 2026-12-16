@@ -399,9 +399,15 @@ export function deltaRecorder(env) {
       const anchor = model.lastActivity(lp, remaining, ws, we);
       const total = Math.round(remaining);
       // the gap runs to the last play (the sync's own time without one)
-      const end = anchor ? (model.lastPlayed === 'start' ? Math.min(we, anchor + Math.min(total, typical.median) * MIN) : anchor) : we;
-      // ... and never from before the title was first played
-      const from = it.firstPlayedAt && it.firstPlayedAt > ws && it.firstPlayedAt < end - MIN ? it.firstPlayedAt : ws;
+      const estimatedEnd = anchor ? (model.lastPlayed === 'start' ? Math.min(we, anchor + Math.min(total, typical.median) * MIN) : anchor) : we;
+      // A missed sync can span a launch date. Bound the guess by this copy,
+      // unless a real launch or the counter contradicts the store listing.
+      // Steam reports the start, so a longer first sitting can extend past
+      // the usual length but never beyond this check.
+      const release = env.account.platform === 'steam' ? steamReleaseStart(entry) : null;
+      const floor = release && release > ws && (!anchor || anchor >= release) && release + total * MIN <= we ? release : ws;
+      const end = floor > ws ? Math.max(estimatedEnd, floor + total * MIN) : estimatedEnd;
+      const from = it.firstPlayedAt && it.firstPlayedAt > floor && it.firstPlayedAt < end - MIN ? it.firstPlayedAt : floor;
       // (run after every title of the report, the one that ended soonest first: it has the fewest
       // days to go on, and the others then keep off the days it fills)
       const ext = current.ext;

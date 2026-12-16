@@ -11,7 +11,7 @@
 // Either way the mark goes and it is not asked again. Answers run as fixes (routes.js), so they
 // can be previewed and undone.
 //
-// A lump is the 'gap' sessions of one copy from one sync: its key is "<entry_id>:<sync_id>".
+// A lump holds one copy's estimates from a single report. Keys bind a review to those rows.
 // =====================================================================
 
 import { createHash } from 'node:crypto';
@@ -33,34 +33,37 @@ const nextDay = (t) => { const d = new Date(startOfDay(t)); d.setDate(d.getDate(
 export const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function lumpRows(db, { gameId = null, entryId = null, syncId } = {}) {
+function lumpRows(db, { gameId = null, entryId = null, syncId, created } = {}) {
   // (all of them: a scan of the table, cheaper than the kind index looking up every play row)
   // Older builds could leave a corrected, exact time in the review queue.
   // Old versions also left personal notes on rows a day answer would
   // delete. Only the two notes generated for estimated days can be replaced.
   const where = [
-    "s.basis = 'gap'", "s.confidence IS NOT 'exact'",
+    "s.basis = 'gap'", "s.confidence IS NOT 'exact'", 'e.excluded = 0',
     "(s.note IS NULL OR s.note IN ('', 'Spread over the days since the last sync', 'Includes offline play reported on reconnect'))",
     gameId || entryId ? "s.kind = 'play'" : "+s.kind = 'play'"
   ];
   const args = [];
   if (gameId) { where.push('e.game_id = ?'); args.push(gameId); }
   if (entryId) { where.push('e.id = ?'); args.push(entryId); }
-  // A question with a missing sync record has a NULL key. Omitting the
+  // A question with a pruned sync record has a NULL sync_id. Omitting the
   // filter is only appropriate for the list, never for an individual answer.
   if (syncId !== undefined) { where.push('s.sync_id IS ?'); args.push(syncId); }
+  if (created !== undefined) { where.push('s.created_at = ?'); args.push(created); }
   // one game or copy: from its entries to their sessions (indexed), never through every play session
   const from = gameId || entryId ? 'entries e CROSS JOIN sessions s ON s.entry_id = e.id' : 'sessions s JOIN entries e ON e.id = s.entry_id';
-  return db.prepare(`SELECT s.*, e.game_id, e.platform, e.account_id, e.title AS copy_title, e.meta, g.title, g.cover_url FROM ${from}
+  return db.prepare(`SELECT s.*, e.game_id, e.platform, e.account_id, e.title AS copy_title, e.meta, e.hist, g.title, g.cover_url FROM ${from}
       JOIN games g ON g.id = e.game_id
-      WHERE ${where.join(' AND ')} ORDER BY s.entry_id, s.sync_id, COALESCE(s.started_at, s.window_start)`).all(...args);
+      WHERE ${where.join(' AND ')} ORDER BY s.entry_id, s.sync_id, s.created_at, COALESCE(s.started_at, s.window_start), s.id`).all(...args);
 }
 
 /** The days of a lump and what each can hold: from the sync before the gap to its last play. */
 function lumpOf(rows) {
   const s0 = rows[0];
-  const release = knownLaunch({ platform: s0.platform, title: s0.copy_title, meta: s0.meta });
-  const floor = release ? localDay(release.length === 4 ? release + '-01-01' : release) : 0;
+  const copy = { platform:s0.platform, title:s0.copy_title, meta:s0.meta, hist:s0.hist };
+  const release = knownLaunch(copy);
+  const floor = release ? localDay(release.length === 4 ? release + '-01-01' : release)
+    : copy.platform === 'steam' ? steamReleaseStart(copy) || 0 : 0;
   const from = Math.max(floor, Math.min(...rows.map((r) => r.window_start ?? r.started_at)));
   // the last sitting ends at the last-played time; without one the gap runs to the sync
   const pinned = rows.filter((r) => r.ended_at != null);
@@ -78,8 +81,15 @@ function lumpOf(rows) {
     if (hi <= lo) continue;
     days.push({ day: dayKey(d), minutes: perDay.get(dayKey(d)) || 0, max: Math.min(1440, Math.floor((hi - lo) / MIN)), start: lo, end: hi });
   }
+  // Cover art and a fresh account poll can change while a sheet is open.
+  // Bind the preview to the copy, eligible rows and actual calendar bounds.
+  const version = createHash('sha256').update(JSON.stringify([
+    s0.account_id, s0.platform, s0.game_id, s0.title, s0.copy_title, days,
+    rows.map(r=>[r.id,r.source,r.minutes,r.window_start,r.window_end,r.started_at,r.ended_at,
+      r.confidence,r.device,r.note])
+  ])).digest('hex');
   return {
-    key: `${s0.entry_id}:${s0.sync_id ?? ''}`,
+    key: `gap:${s0.entry_id}:${s0.sync_id ?? ''}:${s0.created_at}:${version}`,
     entry_id: s0.entry_id, sync_id: s0.sync_id, game_id: s0.game_id, title: s0.title, cover_url: s0.cover_url ?? null, platform: s0.platform,
     minutes: rows.reduce((a, r) => a + r.minutes, 0), from, to, last_played_at: pinned.length ? to : null, days,
   };
@@ -94,7 +104,8 @@ export const ASK_MS = 84 * HOUR;
 export function whichDays(db, { gameId = null, all = !!gameId } = {}) {
   const groups = new Map();
   for (const r of lumpRows(db, { gameId })) {
-    const k = `${r.entry_id}:${r.sync_id ?? ''}`;
+    // All rows written by one report share its timestamp even after sync pruning.
+    const k = `${r.entry_id}:${r.sync_id ?? ''}:${r.created_at}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(r);
   }
@@ -144,9 +155,10 @@ export function steamDays(db, id) {
 }
 
 function parseKey(key) {
-  const m = /^(\d+):(\d*)$/.exec(String(key ?? ''));
+  if (/^\d+:\d*$/.test(key)) throw new AnswerError(409, 'Reopen the day review to see the latest report.');
+  const m = /^gap:(\d+):(\d*):(\d+):[a-f0-9]{64}$/.exec(String(key ?? ''));
   if (!m) throw new AnswerError(404, 'Nothing to answer with that key');
-  return { entryId: Number(m[1]), syncId: m[2] === '' ? null : Number(m[2]) };
+  return { entryId: Number(m[1]), syncId: m[2] === '' ? null : Number(m[2]), created: Number(m[3]) };
 }
 
 /** The lump `key` names, or a 404. */
@@ -157,11 +169,11 @@ export function lumpFor(db, key) {
     if (!result || result.lump.key !== key) throw new AnswerError(409, 'The Steam report changed. Reopen the session to check the days again.');
     return result;
   }
-  const { entryId, syncId } = parseKey(key);
-  const rows = lumpRows(db, { entryId, syncId });
+  const rows = lumpRows(db, parseKey(key));
   if (!rows.length) throw new AnswerError(404, 'Nothing to answer with that key (already answered?)');
   const lump = lumpOf(rows);
   if (!lump.days.length) throw new AnswerError(409, 'There are no available days for this play. Check the release in your library.');
+  if (lump.key !== key) throw new AnswerError(409, 'The report changed. Reopen it to check the days before saving.');
   return { rows, lump, note:null };
 }
 
@@ -172,6 +184,7 @@ export function lumpFor(db, key) {
 export function answerWhichDays(db, key, { days = null, answer = null } = {}, { now = Date.now() } = {}) {
   const { rows, lump, note } = lumpFor(db, key);
   const daily = 'parts' in lump;
+  if (answer != null && days != null) throw new AnswerError(400, 'Choose days or keep the estimate.');
   if (daily && answer != null) throw new AnswerError(400, 'Choose the days or cancel to leave them unchanged.');
   const ids = rows.map((r) => r.id);
   const inIds = `(${ids.map(() => '?').join(',')})`;
@@ -184,8 +197,7 @@ export function answerWhichDays(db, key, { days = null, answer = null } = {}, { 
   const given = [];
   for (const [k, v] of Object.entries(days)) {
     if (!DAY_RE.test(k)) throw new AnswerError(400, `${k} is not a day (YYYY-MM-DD)`);
-    if (daily && !Number.isInteger(v)) throw new AnswerError(400, 'Enter whole minutes for each day.');
-    const m = Number(v);
+    const m = v;
     if (!Number.isInteger(m) || m < 0) throw new AnswerError(400, `${k}: minutes must be a whole number, 0 or more`);
     const d = byDay.get(k);
     if (!d) throw new AnswerError(400, `${k} is not a day of this gap (${lump.days[0].day} to ${lump.days.at(-1).day})`);

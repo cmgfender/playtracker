@@ -1893,23 +1893,27 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 .fx-pick { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 8px 4px; }
 .fx-pick .grow { display: flex; flex-direction: column; min-width: 0; }
 .fx-pick[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 9%, transparent); border-radius: 10px; }
-.steam-estimate, .steam-edit, .steam-distribution { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; font-size: .875rem; line-height: 1.45; overflow-wrap: anywhere; }
-.steam-estimate, .steam-day { padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg2); }
-.steam-line, .steam-fields { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
-.steam-distribution strong, .steam-fields input { font-variant-numeric: tabular-nums; }
+.steam-estimate, .steam-edit, .wd-edit, .steam-distribution { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; font-size: .875rem; line-height: 1.45; overflow-wrap: anywhere; }
+.steam-estimate, .steam-day, .wd-row { padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg2); }
+.steam-line, .duration-fields { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.steam-distribution strong, .duration-fields input { font-variant-numeric: tabular-nums; }
 .steam-track { height: 5px; margin-top: 5px; background: var(--line); border-radius: 99px; }
 .steam-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent-ink); }
 .steam-allocation + .steam-allocation i { background: var(--accent2-ink); }
-.steam-fields { margin-top: 6px; }
-.steam-fields label { flex: 1 1 6rem; min-width: 0; color: var(--muted); }
-.steam-fields .input { display: block; min-width: 0; height: auto; min-height: 44px; padding: 7px 10px; margin-top: 3px; background: var(--panel); color: var(--text); font-size: max(1rem, 16px); }
-.steam-fields [aria-invalid] { border-color: var(--warn-ink); }
+.duration-fields { margin-top: 6px; }
+.duration-fields label { flex: 1 1 6rem; min-width: 0; color: var(--muted); }
+.duration-fields .input { display: block; min-width: 0; height: auto; min-height: 44px; padding: 7px 10px; margin-top: 3px; background: var(--panel); color: var(--text); font-size: max(1rem, 16px); }
+.duration-fields [aria-invalid] { border-color: var(--warn-ink); }
 #steam-error { color: var(--warn-ink); }
 #steam-error:empty { margin-top: -10px; }
-.steam-edit .btn, .steam-estimate .btn, .fx-sheet:has(.steam-edit) .mf .btn { min-height: 44px; max-width: 100%; white-space: normal; }
+.wd-edit .btn, .steam-edit .btn, .steam-estimate .btn, .fx-sheet:has(.steam-edit, .wd-edit) .mf .btn { min-height: 44px; max-width: 100%; white-space: normal; }
 .steam-day .btn { color: var(--accent-ink); }
-.fx-sheet:has(.steam-edit) .mf { flex-wrap: wrap; }
-.fx-sheet:has(.steam-edit) :is(.fx-lead, .fx-note, .mf) { overflow-wrap: anywhere; }
+.fx-sheet:has(.steam-edit, .wd-edit) .mf { flex-wrap: wrap; }
+.fx-sheet:has(.steam-edit, .wd-edit) :is(.fx-lead, .fx-note, .mf) { overflow-wrap: anywhere; }
+.wd-row [readonly] { background: var(--bg2); border-style: dashed; }
+.wd-row [data-balance] { margin-top: 8px; width: 100%; }
+.wd-row [data-balance]:disabled { opacity: 1; color: var(--muted); background: transparent; border-color: transparent; }
+.wd-edit #wd-feedback { position: sticky; bottom: 0; background: var(--panel); padding-block: 6px; }
 .fx-preview { border-radius: 14px; padding: 12px 14px; background: var(--bg2); border: 1px solid var(--line); }
 .fx-preview h3 { margin: 0 0 6px; font-size: 0.75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .fx-rows { display: flex; flex-direction: column; }
