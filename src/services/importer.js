@@ -349,7 +349,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
     return plays.get(playKey(platform, id));
   };
-  const byPlay = db.prepare(`SELECT e.id,e.game_id,e.hist,e.playtime_min,e.first_seen_at,g.norm_title,g.title
+  const byPlay = db.prepare(`SELECT e.id,e.game_id,e.hist,e.meta,e.playtime_min,e.first_seen_at,g.norm_title,g.title
     FROM entries e JOIN games g ON g.id=e.game_id WHERE e.id=?`);
   // A file can describe two releases with exactly the same title. Export numbers
   // only relate rows in this file. They never identify a game in the destination.
@@ -503,8 +503,18 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           had = !candidates.length && corrected?.length === 1 && available(corrected[0]) ? corrected[0]
             : details.length === 1 ? details[0] : available(numbered) ? numbered : candidates[0];
         }
-        if (had && (had.playtime_min !== p.minutes || !sameWindow(JSON.parse(had.hist || '{}')) ||
-            (id && (had.norm_title !== norm || !belongs(key, had.game_id))))) {
+        const conflicts = entry => {
+          const h = JSON.parse(entry.hist || '{}');
+          if (entry.playtime_min !== p.minutes || !sameWindow(h)) return true;
+          if (!id) return false;
+          const meta = JSON.parse(entry.meta || '{}');
+          const savedYear = meta.memory?.year || (h.manual?.year_only && h.manual.start ? new Date(h.manual.start).getFullYear() : null);
+          // A year or a win can be meaningful even without a chart window.
+          return entry.norm_title !== norm || !belongs(key, entry.game_id) ||
+            savedYear !== year || !!meta.kept_playing !== !!p.kept_playing ||
+            (h.mode === 'undated') !== (str(row.history?.mode ?? row.history_mode).toLowerCase() === 'undated' || !!p.undated);
+        };
+        if (had && conflicts(had)) {
           // Do not let stale metadata from this row refill a cleared finish
           // date or apply to another game. Still process other rows in the file.
           usedHere.add(had.id);

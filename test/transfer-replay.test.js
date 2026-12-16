@@ -113,3 +113,24 @@ for (const format of ['json','csv']) {
     assert.deepEqual(a.totals(),[295,600]);
   });
 }
+
+for (const format of ['json','csv']) for (const field of ['memory_year','kept_playing','history mode']) {
+  test(format+' • conflicting '+field+' without a chart window is visible in preview', t=>{
+    const a=library(t), b=library(t);
+    a.remember(600,null,'GameCube','Metroid Prime');
+    const [row]=a.file(format);
+    b.load([row],format);
+    const before=b.file('json');
+    if (field==='memory_year') row.memory_year=2002;
+    if (field==='kept_playing') row.kept_playing=false;
+    if (field==='history mode') {
+      if (format==='json') row.history.mode='undated';
+      else row.history_mode='undated';
+    }
+    const result=b.load([row],format);
+    assert.equal(result.kept_plays,1);
+    assert.deepEqual(result.kept_play_titles,['Metroid Prime']);
+    assert.deepEqual(b.file('json'),before);
+    assert.equal(b.load(a.file(format),format).kept_plays,undefined);
+  });
+}

@@ -15,4 +15,8 @@ A new playthrough has a random, persistent play ID in both export formats. The I
 
 ## Local checks
 
-Node 26.15.0 passed all 98 tests in test/transfer-replay.test.js and test/transfer-consoles.test.js with no skips. The 42 added regressions cover zero, larger and smaller corrections, known and unknown play years, JSON, CSV, pre-ID imports, repeated rows, two simultaneous plays, reversal and return transfer, rename, console isolation, invalid IDs and editing a pre-ID library. Synthetic data only. Full server CI and device verification are separate.
+Node 26.15.0 passed all 104 tests in test/transfer-replay.test.js and test/transfer-consoles.test.js with no skips. The 48 added regressions cover zero, larger and smaller corrections, known and unknown play years, JSON, CSV, pre-ID imports, repeated rows, two simultaneous plays, reversal and return transfer, rename, console isolation, invalid IDs and editing a pre-ID library. Synthetic data only. Full server CI and device verification are separate.
+
+## Follow-up through both routers
+
+A Metroid Prime play with an unknown date and a later year-only correction could have the same empty chart window on both sides. Preview missed that disagreement in both directions. Compare the saved year, keep-playing answer and chart choice independently. Six additional JSON and CSV checks cover these differences. All 75 embedded switch tests passed, including 32 edit and return paths and eight stale restore paths with actual recovery from the safety copy.
