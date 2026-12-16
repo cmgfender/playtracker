@@ -52,14 +52,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # A runner may have a stale Docker Hub login. For a
-          # registry 401 only, retry the public Node image anonymously.
-          build=(docker build --network=none -t vestigo-ownership-test:local .)
-          if ! "${build[@]}" 2>&1 | tee "$RUNNER_TEMP/vestigo-build.log"; then
-            grep -Eq 'auth[.]docker[.]io/.*401 Unauthorized' "$RUNNER_TEMP/vestigo-build.log" || exit 1
-            echo "::warning::Docker Hub rejected the runner login. Retrying the public base image anonymously."
-            DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/docker.XXXXXX")" "${build[@]}"
-          fi
+          # Only public images are needed here. Do not send the host's
+          # inherited Docker credentials. A failed pull still fails the job.
+          export DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/vestigo-docker.XXXXXX")"
+          docker build --network=none -t vestigo-ownership-test:local .
           docker run --rm --network=none --read-only --security-opt=no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
             --mount "type=bind,source=$PWD/test/review-hardening.test.js,target=/app/test/review-hardening.test.js,readonly" \
@@ -127,6 +123,10 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Start with the same clean client config used in the image test.
+      # Login below adds only the job's GHCR credential.
+      - name: Use a fresh Docker client configuration
+        run: echo "DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/vestigo-docker.XXXXXX")" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
