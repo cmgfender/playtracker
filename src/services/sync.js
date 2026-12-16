@@ -464,16 +464,16 @@ export class SyncService {
     return this.onDevice && this.scheduleFor(account).schedule_mode === 'off';
   }
 
-  computeNext(account) {
+  computeNext(account, now = Date.now()) {
     if (!account.enabled || providers[account.platform]?.push || this.manualOnPhone(account)) return null;
-    let scheduled = nextRun(this.scheduleFor(account), account.last_sync_at, Date.now());
+    let scheduled = nextRun(this.scheduleFor(account), account.last_sync_at, now);
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
       // (held back only because the iOS app was in the background, not by the hour's budget: soon)
       const backfill = account.last_sync_at + (account.state.deferred_by === 'background' ? 2 * MIN : HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
-    const soon = this.soonFor(account);
+    const soon = this.soonFor(account, now);
     const next = soon && (scheduled == null || soon < scheduled) ? soon : scheduled;
     // never before an exhausted API quota resets
     const blocked = this.blockedUntil(account.id);
@@ -1306,7 +1306,9 @@ export class SyncService {
         const a = this.account(id);
         if (!a?.enabled) continue;
         const provider = providers[a.platform];
-        const next = this.computeNext(a);
+        // A first import is due "now". Compare against the same instant
+        // even when looking up this account took one or more milliseconds.
+        const next = this.computeNext(a, now);
         if (a.next_sync_at !== next) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id));
         if (next != null && next <= now && !this.running.has(a.id)) {
           // back off after failed attempts: longer with each one in a row (see retryDelay)

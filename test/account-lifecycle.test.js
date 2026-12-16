@@ -390,3 +390,22 @@ for (const shutdown of [false,true]) {
     assert.equal(service.presencePolls.size,0);
   });
 }
+
+for(const onDevice of [true,false]) for(const delay of [1,37,1300]){
+  test('First scheduled import • '+(onDevice?'iPhone':'server')+' • clock advances '+delay+' ms while loading accounts',async t=>{
+    const db=openDb(':memory:');
+    const service=new SyncService({db,settings:new Settings(db),onDevice,log:{info(){},warn(){},error(){}}});
+    t.after(()=>{service.stop();db.close();});
+    for(let i=0;i<3;i++){
+      db.prepare("INSERT INTO accounts(platform,name,created_at) VALUES ('steam',?,0)").run('Player '+i);
+    }
+    const calls=[];
+    service.sync=async (id,trigger)=>{calls.push([id,trigger]);};
+    service.start();
+    service.presencePaused=onDevice;
+    let now=Date.now();
+    const clock=t.mock.method(Date,'now',()=>{now+=delay;return now;});
+    try{await service.syncDue();}finally{clock.mock.restore();}
+    assert.deepEqual(calls,[[1,'schedule'],[2,'schedule'],[3,'schedule']]);
+  });
+}
