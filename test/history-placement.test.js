@@ -233,3 +233,42 @@ for (const occupied of ['free', 'next game', 'already credited']) {
     } else assert.ok(play.ended_at <= at(28, 23, 58));
   });
 }
+
+for (const variant of ['one minute','two minutes','five minutes','fractional stamp','previous date','another game','separate session','other launch','unrelated minutes']) {
+  test('Steam • delayed credit after stale readings • '+variant, t=>{
+    const {db,sync,plays,days}=account('steam');
+    t.after(()=>db.close());
+    const start=variant==='previous date'?at(16,23,59):at(16,19,22);
+    const end=start+53*MIN;
+    const lag=variant==='one minute'?1:variant==='five minutes'?5:2;
+    const item=(n,stamp)=>[{extId:'1',title:'Late credit',playtimeMin:n,lastPlayedAt:stamp}];
+    const stale=item(1855,at(15,17));
+    sync(at(16,18),stale);
+    const observe=db.prepare('INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES(1,?,?,?,?)');
+    observe.run('1',start+lag*MIN,end-MIN,end);
+    if (variant==='another game') observe.run('2',start-MIN,start+MIN,start+MIN);
+    if (variant==='separate session') {
+      const entry=db.prepare("SELECT id FROM entries WHERE ext_id='1'").get();
+      db.prepare("INSERT INTO sessions(entry_id,source,kind,minutes,started_at,ended_at,created_at) VALUES(?,'manual','play',2,?,?,?)")
+        .run(entry.id,start-MIN,start+MIN,start+MIN);
+    }
+    sync(at(17,2),stale);
+    sync(at(17,7),stale);
+    sync(at(17,13),stale);
+    const stamp=variant==='fractional stamp'?start+18690:start;
+    const latest=item(1908,variant==='other launch'?at(17,16):variant==='unrelated minutes'?start-2*MIN:stamp);
+    sync(at(17,19),latest);
+    sync(at(17,20),latest);
+    const rows=plays().filter(r=>r.source==='sync');
+    assert.equal(rows.reduce((n,s)=>n+s.minutes,0),53);
+    if (['another game','separate session','other launch','unrelated minutes'].includes(variant)) {
+      assert.equal(rows[0].started_at,start+lag*MIN);
+      assert.equal(rows[0].minutes,53-lag);
+    } else {
+      assert.equal(rows.length,1);
+      assert.equal(rows[0].started_at,start);
+      assert.equal(rows[0].ended_at,end);
+      assert.deepEqual(days(),variant==='previous date'?{'2026-03-16':1,'2026-03-17':52}:{'2026-03-16':53});
+    }
+  });
+}

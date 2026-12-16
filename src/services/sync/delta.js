@@ -8,6 +8,11 @@ import { MIN, HOUR, DAY, PIN_MAX, TYPICAL_SESSION, startOfDay, localDay, GAP_DAY
 /** recordDelta(entry, it, delta, ws, we, prevMeta) for one read (env: startRun's answer). */
 export function deltaRecorder(env) {
   const { current, model, watched, extendSession, stats, play, linkSpan, fitStart, spanLen, spanUsed, minSession, lastPlay, now, sessionRow, continueSession, source, pinnedAt, unpin, typical, gapJobs, gapLoad, markGap, gapSpans, sessionAt } = env;
+  const occupied = (sp, from, until) => env.db.prepare(`SELECT 1 FROM presence WHERE account_id = ? AND id != ?
+      AND started_at < ? AND COALESCE(ended_at,last_seen_at) > ?
+      UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
+      LIMIT 1`).get(env.account.id, sp.id, until, from, env.account.id, sp.session_id ?? -1, until, from);
   const recordDelta = (entry, it, delta, ws, we, prevMeta) => {
     current.ext = String(it.extId);
     const title = it.title || entry.title;
@@ -44,6 +49,28 @@ export function deltaRecorder(env) {
       }
     }
 
+    // A stale reading can leave just one completed launch waiting for
+    // credit. Account for the missed first poll only if the launch plus the
+    // entire increment agrees with the observed finish. Keep the live
+    // observations intact and never take time from an earlier game.
+    if (pending.length === 1 && !spans.length && !observed && !offline &&
+        model.update === 'on-exit' && model.lastPlayed === 'start' && launch &&
+        delta <= model.max_session_min && (!model.play_count || it.playCount == null ||
+          entry.play_count == null || it.playCount - entry.play_count <= 1)) {
+      const sp = pending[0];
+      // The counter is in whole minutes. Keep the observed end when
+      // sub-minute rounding would carry the play beyond it.
+      const finish = Math.min(launch + delta * MIN, sp.ended_at);
+      const start = finish - delta * MIN;
+      if (sp.id && !sp.session_id && launch < sp.started_at && sp.started_at - start <= 5 * MIN &&
+          launch - start < MIN && finish >= sp.last_seen_at && !occupied(sp, start, sp.started_at)) {
+        const id = play(entry, title, { minutes:delta, windowStart:start, windowEnd:sp.ended_at,
+          started:start, ended:finish, confidence:'exact', device:sp.device || device, note:baseNote });
+        if (id) linkSpan.run(id, sp.id);
+        return;
+      }
+    }
+
     if (spans.length || pending.length) {
       const credit = (sp, m, wsFor, weFor) => {
         if (m <= 0) return;
@@ -68,12 +95,7 @@ export function deltaRecorder(env) {
           const needed = sp.started_at + (spanUsed(sp) + m) * MIN;
           if (needed > end && Math.abs(needed - it.lastPlayedAt) <= 5 * MIN) {
             const until = Math.min(needed, it.lastPlayedAt);
-            const occupied = env.db.prepare(`SELECT 1 FROM presence WHERE account_id = ? AND id != ?
-              AND started_at < ? AND COALESCE(ended_at,last_seen_at) > ?
-              UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
-              WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
-              LIMIT 1`);
-            if (!occupied.get(env.account.id, sp.id, until, end, env.account.id, sp.session_id ?? -1, until, end)) end = until;
+            if (!occupied(sp, end, until)) end = until;
           }
         }
         if (sp.session_id) {
