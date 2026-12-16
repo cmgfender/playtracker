@@ -55,7 +55,7 @@ export async function sessions(view, stale) {
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
   const range = () => periodRange(f.period, f);
   const fetchPage = (reset) => {
-    const p = new URLSearchParams({ limit: '150', kind: f.kind });
+    const p = new URLSearchParams({ limit: '150', kind: f.kind, versions: '1' });
     if (!reset && cursor) p.set('before', cursor);
     const r0 = range();
     if (r0.from) p.set('from', r0.from);
@@ -312,6 +312,7 @@ export async function sessions(view, stale) {
     const action = b.dataset.bulk;
     const ids = [...sel];
     const picked = all.filter((x) => sel.has(x.id));
+    const versions = Object.fromEntries(picked.map(x => [x.id, x.version]));
     const n = plural(ids.length, 'session');
     const done = () => { toggleSelect(false); load(); };
     if (action === 'delete') {
@@ -320,13 +321,13 @@ export async function sessions(view, stale) {
       fixSheet({
         title: `Delete ${n}?`,
         lead: synced ? 'Sessions from a platform only leave the charts: the platform still reports their hours, so they stay in your lifetime total. Sessions you logged or imported leave your totals.' : 'Their minutes leave their games and your totals.',
-        choices: [{ id: 'del', danger: true, label: '', cta: `Delete ${n}`, request: fixCall('/sessions/bulk', { body: { ids, action } }) }],
+        choices: [{ id: 'del', danger: true, label: '', cta: `Delete ${n}`, request: fixCall('/sessions/bulk', { body: { ids, action, versions } }) }],
         onDone: done,
       });
       return;
     }
     try {
-      const r = await api('/sessions/bulk', { method: 'POST', body: { ids, action } });
+      const r = await api('/sessions/bulk', { method: 'POST', body: { ids, action, versions } });
       done();
       changeToast(r.change, () => load(), action === 'baseline' ? `${n}: lifetime total only` : `${n}: counted everywhere`);
     } catch (err) { fail(err); }

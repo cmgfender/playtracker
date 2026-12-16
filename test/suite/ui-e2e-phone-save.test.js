@@ -200,11 +200,48 @@ for(const runtime of ['ios','server']){
     await row.locator('[data-edit-session]').click();
     await p.getByText('Estimated time.',{exact:true}).waitFor();
     await p.locator('.modal [name=started]').fill('2025-05-12T09:00');
-    await p.locator('.modal [name=ended]').fill('2025-05-12T10:30');
+    assert.equal(await p.getByLabel('Ended', { exact: true }).inputValue(), '2025-05-12T10:30');
     await p.locator('#s-save').click();
     await p.locator('.toast-msg',{hasText:'Session updated'}).waitFor();
     assert.equal((await s.ok('/sessions/'+play.id)).confidence,'exact');
     assert.equal((await s.ok('/games/'+game.id)).minutes,90);
     assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}
+
+for (const runtime of ['ios', 'server']) for (const fault of ['other device', 'lost reply']) {
+  test('Edit session • ' + runtime + ' • ' + fault, { skip: skipReason || false }, async t => {
+    const { s, h, p, game } = await phone(t, null, runtime);
+    const play = await s.ok('/sessions', { method: 'POST', body: { game_id: game.id, minutes: 45, note: 'Original' } });
+    const path = '/sessions/' + play.id;
+    await p.goto(s.origin + '/sessions');
+    await waitView(p);
+    await p.locator('[data-edit-session="' + play.id + '"]').click();
+    const modal = p.locator('.modal').filter({ has: p.locator('#s-save') });
+    await modal.getByLabel('Note', { exact: true }).fill('First playthrough');
+    if (fault === 'other device') await s.ok(path, { method: 'PATCH', body: { note: 'Other device' } });
+    let writes = 0;
+    await p.route('**/api/v1/sessions/' + play.id + '*', async route => {
+      const req = route.request();
+      if (req.method() !== 'PATCH' || new URL(req.url()).searchParams.has('dry_run')) return route.continue();
+      writes++;
+      if (fault === 'other device') return route.continue();
+      const reply = await route.fetch();
+      assert.ok(reply.ok());
+      return route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await modal.locator('#s-save').click();
+    if (fault === 'other device') {
+      await modal.getByRole('alert').filter({ hasText: 'This session changed' }).waitFor();
+      assert.equal(await modal.getByLabel('Note', { exact: true }).inputValue(), 'First playthrough');
+      assert.ok(await modal.locator('#s-save').isDisabled());
+    } else {
+      await modal.getByRole('button', { name: 'Check Sessions' }).waitFor();
+    }
+    assert.ok(await modal.locator('#s-del').isDisabled());
+    assert.equal(writes, 1);
+    assert.equal((await s.ok(path)).note, fault === 'other device' ? 'Other device' : 'First playthrough');
+    assert.equal((await s.ok('/games/' + game.id)).minutes, 45);
+    assert.deepEqual(h.rec.pageErrors, []);
   });
 }

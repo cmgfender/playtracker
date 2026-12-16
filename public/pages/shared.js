@@ -906,6 +906,13 @@ export async function restoreSession(s) {
 async function editSessionModal(id, onDone = rerender) {
   let s;
   try { s = await api(`/sessions/${id}`); } catch (e) { return fail(e); }
+  const explain = error => ({
+    'ended_at must be after started_at': 'Choose an end time after the start time.',
+    'minutes do not fit between started_at and ended_at': 'Choose a longer time range or reduce the minutes played.',
+    'minutes must be between 1 and 10080': 'Enter between 1 and 10,080 minutes.',
+    'Session not found': 'This session was removed. Close the editor and reopen Sessions.'
+  })[error.message] || error.message;
+  const path = `/sessions/${s.id}` + (s.version ? '?if_version=' + encodeURIComponent(s.version) : '');
   // the history of a synced game is like a synced session: it can only leave the charts
   const local = s.source !== 'sync' && !(s.source === 'inferred' && s.account_id);
   // pre-tracking history keeps its minutes and is never counted as tracked play
@@ -920,12 +927,13 @@ async function editSessionModal(id, onDone = rerender) {
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
         : estimatedClock(s) ? `<b>Estimated time.</b> The hours come from the platform. ${esc(plat(s.platform).label)} counted ${exactPlaytime(s.minutes)}, possibly across several sessions. You can correct when you played without changing that total.`
         : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}
-      ${local && !inferred ? `<div class="field"><label>Minutes</label><input class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
+      ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>' : ''}
+      ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
-        <div class="field"><label>Started</label><input class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
-        <div class="field"><label>Ended</label><input class="input" type="datetime-local" name="ended" value="${s.ended_at ? localInput(s.ended_at) : ''}"></div>
+        <div class="field"><label for="session-started">Started</label><input id="session-started" class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
+        <div class="field"><label for="session-ended">Ended</label><input id="session-ended" class="input" type="datetime-local" name="ended" value="${s.ended_at ? localInput(s.ended_at) : ''}"></div>
       </div>
-      <div class="field"><label>Note</label><input class="input" name="note" maxlength="2000" value="${esc(s.note || '')}"></div>
+      <div class="field"><label for="session-note">Note</label><input id="session-note" class="input" name="note" maxlength="2000" value="${esc(s.note || '')}"></div>
       ${!inferred ? `<div class="fx-choices" role="radiogroup" aria-label="How it counts">
         ${counts('play', 'Counts everywhere', 'In this game, your lifetime total, and on its day in charts and streaks.')}
         ${counts('baseline', 'Lifetime total only', 'Keeps the hours in the game and your lifetime total, but off days, weeks and streaks. For play that didn’t happen when it says.')}</div>` : ''}
@@ -933,6 +941,17 @@ async function editSessionModal(id, onDone = rerender) {
     foot: `<button class="btn danger" id="s-del">${icon('trash')}${local ? 'Delete' : 'Take out of charts'}</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="s-save">Save</button>`,
     onMount(el, close) {
       const v = (n) => el.querySelector(`[name=${n}]`);
+      if (s.source === 'sync') {
+        let endEdited = false;
+        v('ended').addEventListener('input', () => { endEdited = true; });
+        v('started').addEventListener('input', () => {
+          if (endEdited || !v('started').value) return;
+          const start = new Date(v('started').value).getTime();
+          if (!Number.isFinite(start)) return;
+          v('ended').value = v('started').value === v('started').defaultValue
+            ? v('ended').defaultValue : localInput(start + s.minutes * 60000);
+        });
+      }
       const body = () => {
         const b = {};
         if (v('note').value !== v('note').defaultValue) b.note = v('note').value;
@@ -950,35 +969,61 @@ async function editSessionModal(id, onDone = rerender) {
       const cleared = () => ['started', 'ended'].filter((n) => v(n).defaultValue && !v(n).value);
       const clearedNote = (xs) => `<p class="fx-warn">${icon('info', 'ic-inline')}${xs.length > 1 ? 'Started and Ended' : xs[0] === 'started' ? 'Started' : 'Ended'} can’t be left empty: a session keeps its times. Pick a new time, or Cancel to leave ${xs.length > 1 ? 'them' : 'it'} as ${xs.length > 1 ? 'they were' : 'it was'}.</p>`;
       let seq = 0; let t;
+      const save = el.querySelector('#s-save');
       const preview = () => {
         clearTimeout(t);
+        ++seq;
+        if (save.disabled) return;
         t = setTimeout(async () => {
           if (cleared().length) { ++seq; out.innerHTML = clearedNote(cleared()); return; }
           const b = body(); const my = ++seq;
           if (!Object.keys(b).length) { out.innerHTML = '<p class="fx-note">Change something above to see what it does.</p>'; return; }
           if (Object.keys(b).every((k) => k === 'note')) { out.innerHTML = `<p class="fx-note">${icon('check', 'ic-inline')}Only the note changes.</p>`; return; }
           try {
-            const p = await api(`/sessions/${s.id}?dry_run=true`, { method: 'PATCH', body: b });
+            const p = await fixCall(path, { method: 'PATCH', body: b })(true);
             if (my === seq && el.isConnected) out.innerHTML = effectHtml(p.effect, p.kind);
-          } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; }
+          } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(explain(e))}</p>`; }
         }, 250);
       };
       el.addEventListener('input', preview);
       el.addEventListener('change', preview);
-      el.querySelector('#s-save').addEventListener('click', async () => {
+      const remove = el.querySelector('#s-del');
+      save.addEventListener('click', async () => {
+        if (save.disabled) return;
         const gone = cleared();
         if (gone.length) { clearTimeout(t); ++seq; out.innerHTML = clearedNote(gone); v(gone[0]).focus(); return; }
         const b = body();
         if (!Object.keys(b).length) { close(); return; }
-        try { const r = await api(`/sessions/${s.id}`, { method: 'PATCH', body: b }); close(); changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated'); onDone(); } catch (e) { fail(e); }
+        clearTimeout(t);
+        ++seq;
+        save.disabled = remove.disabled = true;
+        const fields = el.querySelector('.mb');
+        fields.inert = true;
+        let r;
+        try {
+          r = await api(path, { method: 'PATCH', body: b });
+          if (r?.id !== s.id || r.game_id !== s.game_id || r.entry_id !== s.entry_id || !r.change?.id) throw new Error('Missing session receipt');
+        } catch (e) {
+          fields.inert = false;
+          if (uncertainSave(e)) { reviewSave(el, close, save, 'sessions'); return; }
+          const stale = e.status === 409 || e.status === 404;
+          save.disabled = remove.disabled = stale;
+          out.innerHTML = `<p role="alert" class="fx-warn">${esc(explain(e))}</p>`;
+          out.scrollIntoView({ block: 'nearest' });
+          if (stale) el.querySelector('[data-close]')?.focus();
+          return;
+        }
+        close();
+        changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated');
+        onDone();
       });
-      el.querySelector('#s-del').addEventListener('click', () => {
+      remove.addEventListener('click', () => {
         close();
         fixSheet({
           title: local ? `Delete this ${fmtMin(s.minutes)} session?` : `Take this ${fmtMin(s.minutes)} out of charts?`,
           lead: local ? `${esc(s.title)}, ${esc(sessionWhen(s))}. Its minutes leave the game and your totals.`
             : `${esc(s.title)}, ${esc(sessionWhen(s))}. ${esc(plat(s.platform).label)} still reports these hours, so they stay in your lifetime total; they come off days, weeks and streaks.`,
-          choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(`/sessions/${s.id}`, { method: 'DELETE' }) }],
+          choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(path, { method: 'DELETE' }) }],
           onDone,
         });
       });

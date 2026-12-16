@@ -668,7 +668,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const ended = await modal.locator('[name=ended]').inputValue();
       await modal.locator('[name=started]').fill(localInput(new Date(ended).getTime() + HOUR));
       await modal.locator('#s-save').click();
-      assert.match(await toast(page, /after/), /ended_at must be after started_at/);
+      await modal.getByRole('alert').filter({ hasText: 'Choose an end time after the start time.' }).waitFor();
       assert.ok(await modal.isVisible(), 'dialog stays open on error');
       s = await S.ok(`/sessions/${s0.id}`);
       assert.deepEqual([s.started_at, s.ended_at, s.minutes], [beforeBad.started_at, beforeBad.ended_at, beforeBad.minutes], 'times and minutes unchanged');

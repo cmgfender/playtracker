@@ -1,4 +1,5 @@
 // Entries (a game on one account) and sessions.
+import { createHash } from 'node:crypto';
 import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
@@ -261,25 +262,41 @@ export function register(r, app, ctx) {
     if (cur) { pw.push('(s.sort_time < ? OR (s.sort_time = ? AND s.id < ?))'); pargs.push(Number(cur[1]), Number(cur[1]), Number(cur[2])); }
     // the achievements unlocked during each session of the page (two queries for the page)
     const items = withSessionAchievements(db, db.prepare(`${SESSION_SELECT} ${pw.length ? `WHERE ${pw.join(' AND ')}` : ''} ORDER BY s.sort_time DESC, s.id DESC LIMIT ? OFFSET ?`)
-      .all(...pargs, limit, cur ? 0 : offset).map(sessionRow));
+      .all(...pargs, limit, cur ? 0 : offset).map(s => q.versions === '1'
+        ? { ...sessionRow(s), version: version(s) } : sessionRow(s)));
     const last = items.at(-1);
     const sortTime = (x) => x.ended_at || x.window_end || x.created_at;
     return { total: total.n, total_minutes: total.m, limit, offset, items, next: items.length === limit && last ? `${sortTime(last)}:${last.id}` : null };
   }, {
     summary: 'List sessions (newest first). Use `before` = previous `next` for fast deep paging.',
-    query: { from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
+    query: { versions: '1 to include versions for bulk edits', from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
     returns: `{ total, total_minutes, limit, offset, next, items: [session] }. session: ${SESSION_DOC}; items holds the first 5 unlocks in unlock order.`,
   });
 
-  /** One session as the API shows it (with all its unlocks), or a 404. */
+  // SQLite can reuse a session number after a deletion or restore. A sheet
+  // opened on another device must never modify its replacement. Include
+  // personal edits, but keep notes and titles out of the request URL.
+  const readSession = id => db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(id);
+  const version = s => createHash('sha256').update(JSON.stringify([
+    s.id, s.game_id, s.entry_id, s.account_id, s.sync_id, s.created_at, s.title, s.source, s.kind,
+    s.minutes, s.window_start, s.window_end, s.started_at, s.ended_at, s.confidence, s.basis, s.note
+  ])).digest('hex');
+  const sessionQuery = { ...FIX_Q, if_version: 'Version returned when opening this session. Reject a stale edit with 409.' };
+  const checkVersion = (c, id) => {
+    if (c.query.if_version === undefined) return;
+    const s = readSession(id);
+    if (!s || version(s) !== c.query.if_version) {
+      throw new HttpError(409, 'This session changed or was removed. Close this editor and open the session again.');
+    }
+  };
   const sessionOut = (id) => {
-    const s = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(id);
+    const s = readSession(id);
     if (!s) throw new HttpError(404, 'Session not found');
-    return withSessionAchievements(db, [sessionRow(s)], { limit: null })[0];
+    return { ...withSessionAchievements(db, [sessionRow(s)], { limit: null })[0], version: version(s) };
   };
 
   r.get('/api/v1/sessions/:id', (c) => sessionOut(toInt(c.params.id)),
-    { summary: 'Get one session', returns: `session: ${SESSION_DOC}; items holds every unlock of the session in unlock order.` });
+    { summary: 'Get one session', returns: `session: ${SESSION_DOC} plus version for editing or removing it. items holds every unlock of the session in unlock order.` });
 
   r.post('/api/v1/sessions', (c) => {
     const {gameId, minutes, save} = prepareSession(ctx, c.body);
@@ -305,7 +322,8 @@ export function register(r, app, ctx) {
     if (!s) throw new HttpError(404, 'Session not found');
     const local = s.source === 'manual' || s.source === 'import' || s.source === 'api';
     const sets = []; const args = [];
-    if ('note' in patch) { sets.push('note = ?'); args.push(textField(patch, 'note', MAX_NOTE)); }
+    const note = 'note' in patch ? textField(patch, 'note', MAX_NOTE) : s.note;
+    if (note !== s.note) { sets.push('note = ?'); args.push(note); }
     if ('kind' in patch) {
       if (!['play', 'baseline'].includes(patch.kind)) throw new HttpError(400, 'kind must be play or baseline');
       // history is never recorded as play: it can only leave the stats
@@ -322,8 +340,12 @@ export function register(r, app, ctx) {
     if (times && s.source === 'manual' && (st == null || en == null)) {
       throw new HttpError(400, 'A manual session needs both started_at and ended_at');
     }
-    if (local && times && st && en && !('minutes' in patch) && s.minutes * MIN > en - st) {
-      throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
+    if (times && (!st || !en)) {
+      throw new HttpError(400, 'Choose both a start and an end time, or leave the original times unchanged.');
+    }
+    if (times && !('minutes' in patch) && s.minutes * MIN > en - st) {
+      throw new HttpError(400, local ? 'minutes do not fit between started_at and ended_at'
+        : 'This session has ' + fmtMins(s.minutes) + ' of play. Choose a longer time range.');
     }
     if ('minutes' in patch) {
       const m = toInt(patch.minutes);
@@ -337,13 +359,18 @@ export function register(r, app, ctx) {
       sets.push('minutes = ?'); args.push(m);
       db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(m - s.minutes, s.entry_id);
     }
-    if (times && s.source==='manual') checkSessionDay(ctx, s.game_id, st, s.entry_id);
+    // A play from an import or linked account is subject to the same release
+    // floor as a new manual session. Also recheck starts moved by a duration edit.
+    if (times) checkSessionDay(ctx, s.game_id, st, s.entry_id);
+    // Answering a multi-day question replaces the estimated rows. Preserve
+    // individual edits without treating a note as proof of an exact clock.
+    if (s.basis === 'gap' && (times || note !== s.note)) sets.push('basis = NULL');
     if (times) {
       sets.push('started_at = ?', 'ended_at = ?'); args.push(st, en);
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }
       // A user correction replaces the estimated clock time. Editing a
       // note alone should never make a platform estimate appear exact.
-      if (s.source === 'sync' && st && en && s.confidence === 'pinned') sets.push("confidence = 'exact'");
+      if (s.source === 'sync' && st && en) sets.push("confidence = 'exact'");
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
     if (times) updateManualLastPlayed(s);
@@ -372,24 +399,35 @@ export function register(r, app, ctx) {
   };
   r.patch('/api/v1/sessions/:id', (c) => {
     const id = toInt(c.params.id);
+    checkVersion(c, id);
     const name = sessionName(id);
     const k = c.body.kind;
     const label = k === 'baseline' ? `Counted ${name} in the lifetime total only` : k === 'play' ? `Counted ${name} in charts again` : `Edited ${name}`;
     return fix(c, { kind: 'edit_session', label, scope: { sessions: [id] } }, () => { changeSession(id, c.body); return id; }, (sid, change) => ({ ...sessionOut(sid), change }));
-  }, { summary: 'Edit a session (note, times, kind; minutes for manual sessions)', body: '{ note?, started_at?, ended_at?, kind?, minutes? }', query: FIX_Q, returns: `the session, as GET /sessions/{id} (its unlocks follow its new times).${FIX_RET}` });
+  }, { summary: 'Edit a session (note, times, kind; minutes for manual sessions)', body: '{ note?, started_at?, ended_at?, kind?, minutes? }', query: sessionQuery, returns: `the session, as GET /sessions/{id} (its unlocks follow its new times).${FIX_RET}` });
 
   r.delete('/api/v1/sessions/:id', (c) => {
     const id = toInt(c.params.id);
+    checkVersion(c, id);
     const name = sessionName(id);
     return fix(c, { kind: 'delete_session', label: (res) => (res === 'baseline' ? `Took ${name} out of charts` : `Deleted ${name}`), scope: { sessions: [id] } }, () => removeSession(id));
-  }, { summary: 'Delete a manual session, or drop a synced one from stats (becomes baseline)', query: FIX_Q, returns: `{ ok, result: deleted | baseline }.${FIX_RET}` });
+  }, { summary: 'Delete a manual session, or drop a synced one from stats (becomes baseline)', query: sessionQuery, returns: `{ ok, result: deleted | baseline }.${FIX_RET}` });
 
   r.post('/api/v1/sessions/bulk', (c) => {
     const ids = [...new Set(arr(c.body.ids, 'ids').map(Number).filter(Boolean))]; // a repeated id acts once
+    if (c.body.versions !== undefined) {
+      const read = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`);
+      for (const id of ids) {
+        const row = read.get(id);
+        if (!row || c.body.versions?.[id] !== version(row)) {
+          throw new HttpError(409, 'A selected session changed or was removed. Refresh Sessions and select the plays again.');
+        }
+      }
+    }
     const action = c.body.action;
     if (!['baseline', 'play', 'delete'].includes(action)) throw new HttpError(400, 'action must be baseline, play or delete');
     const n = `${ids.length} session${ids.length === 1 ? '' : 's'}`;
     const label = action === 'delete' ? `Deleted or took ${n} out of charts` : action === 'baseline' ? `Counted ${n} in the lifetime total only` : `Counted ${n} in charts again`;
     return fix(c, { kind: 'bulk_sessions', label, scope: { sessions: ids } }, () => { for (const id of ids) action === 'delete' ? removeSession(id) : changeSession(id, { kind: action }); return { ok: true, count: ids.length }; });
-  }, { summary: 'Bulk convert sessions to baseline/play or delete', body: '{ ids: number[], action: "baseline"|"play"|"delete" }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
+  }, { summary: 'Bulk convert sessions to baseline/play or delete', body: '{ ids: number[], versions?: { [id]: version }, action: "baseline"|"play"|"delete" }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
 }

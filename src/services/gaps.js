@@ -14,6 +14,8 @@
 // A lump is the 'gap' sessions of one copy from one sync: its key is "<entry_id>:<sync_id>".
 // =====================================================================
 
+import { knownLaunch, localDay } from './release-evidence.js';
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
@@ -29,16 +31,19 @@ const nextDay = (t) => { const d = new Date(startOfDay(t)); d.setDate(d.getDate(
 export const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function lumpRows(db, { gameId = null, entryId = null, syncId = null } = {}) {
+function lumpRows(db, { gameId = null, entryId = null, syncId } = {}) {
   // (all of them: a scan of the table, cheaper than the kind index looking up every play row)
-  const where = ["s.basis = 'gap'", gameId || entryId ? "s.kind = 'play'" : "+s.kind = 'play'"];
+  // Older builds could leave a corrected, exact time in the review queue.
+  const where = ["s.basis = 'gap'", "s.confidence IS NOT 'exact'", gameId || entryId ? "s.kind = 'play'" : "+s.kind = 'play'"];
   const args = [];
   if (gameId) { where.push('e.game_id = ?'); args.push(gameId); }
   if (entryId) { where.push('e.id = ?'); args.push(entryId); }
-  if (syncId != null) { where.push('s.sync_id IS ?'); args.push(syncId); }
+  // A question with a missing sync record has a NULL key. Omitting the
+  // filter is only appropriate for the list, never for an individual answer.
+  if (syncId !== undefined) { where.push('s.sync_id IS ?'); args.push(syncId); }
   // one game or copy: from its entries to their sessions (indexed), never through every play session
   const from = gameId || entryId ? 'entries e CROSS JOIN sessions s ON s.entry_id = e.id' : 'sessions s JOIN entries e ON e.id = s.entry_id';
-  return db.prepare(`SELECT s.*, e.game_id, e.platform, e.account_id, g.title, g.cover_url FROM ${from}
+  return db.prepare(`SELECT s.*, e.game_id, e.platform, e.account_id, e.title AS copy_title, e.meta, g.title, g.cover_url FROM ${from}
       JOIN games g ON g.id = e.game_id
       WHERE ${where.join(' AND ')} ORDER BY s.entry_id, s.sync_id, COALESCE(s.started_at, s.window_start)`).all(...args);
 }
@@ -46,7 +51,9 @@ function lumpRows(db, { gameId = null, entryId = null, syncId = null } = {}) {
 /** The days of a lump and what each can hold: from the sync before the gap to its last play. */
 function lumpOf(rows) {
   const s0 = rows[0];
-  const from = Math.min(...rows.map((r) => r.window_start ?? r.started_at));
+  const release = knownLaunch({ platform: s0.platform, title: s0.copy_title, meta: s0.meta });
+  const floor = release ? localDay(release.length === 4 ? release + '-01-01' : release) : 0;
+  const from = Math.max(floor, Math.min(...rows.map((r) => r.window_start ?? r.started_at)));
   // the last sitting ends at the last-played time; without one the gap runs to the sync
   const pinned = rows.filter((r) => r.ended_at != null);
   const to = pinned.length ? Math.max(...pinned.map((r) => r.ended_at)) : Math.max(...rows.map((r) => r.window_end ?? r.ended_at));
@@ -84,7 +91,7 @@ export function whichDays(db, { gameId = null, all = !!gameId } = {}) {
     groups.get(k).push(r);
   }
   return [...groups.values()].map(lumpOf).map(({ days, ...x }) => ({ ...x, days: days.map(({ day, minutes, max }) => ({ day, minutes, max })) }))
-    .filter((x) => all || x.to - x.from >= ASK_MS)
+    .filter((x) => x.days.length && (all || x.to - x.from >= ASK_MS))
     .sort((a, b) => b.to - a.to);
 }
 
@@ -101,7 +108,9 @@ export function lumpFor(db, key) {
   const { entryId, syncId } = parseKey(key);
   const rows = lumpRows(db, { entryId, syncId });
   if (!rows.length) throw new AnswerError(404, 'Nothing to answer with that key (already answered?)');
-  return { rows, lump: lumpOf(rows) };
+  const lump = lumpOf(rows);
+  if (!lump.days.length) throw new AnswerError(409, 'There are no available days for this play. Check the release in your library.');
+  return { rows, lump };
 }
 
 /**
