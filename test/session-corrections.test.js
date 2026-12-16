@@ -333,3 +333,20 @@ for (const action of ['excluded','legacy','conflicting','changed due to note','c
     assert.deepEqual(rows(),before);
   });
 }
+
+test('Review the streak across a year boundary within one platform',async t=>{
+  const db=library(t);
+  const g=await call('/games',{title:'Portal 2'});
+  const ids=[];
+  for(const day of [29,31,32,33]){
+    const r=await call('/sessions',{game_id:g.id,minutes:45,started_at:new Date(2025,11,day,18).getTime()});
+    ids.push(r.id);
+  }
+  db.prepare("UPDATE entries SET platform='steam' WHERE game_id=?").run(g.id);
+  db.exec("UPDATE sessions SET source='sync',minutes=minutes");
+  const s=await call('/stats?range=all&platform=steam');
+  assert.equal(s.streaks.longest,3);
+  assert.equal(s.streaks.longest_end,'2026-01-02');
+  const page=await call('/sessions?from=2025-12-31&to=2026-01-02&platform=steam');
+  assert.deepEqual(page.items.map(r=>r.id).sort((a,b)=>a-b),ids.slice(1));
+});

@@ -2139,6 +2139,11 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .sh-tbl:not(.all) tr.sh-q { display: none; }
 
 /* Stats: the three cards under the chart share one height; the platforms column's last card takes the rest */
+.streak-review { margin-top: 6px; color: var(--muted); font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; }
+.streak-review summary { cursor: pointer; min-height: 44px; padding: 12px 0; color: var(--accent-ink); font-weight: 600; }
+.streak-review p { max-width: 62ch; margin: 0 0 8px; }
+.streak-review .btn { color: var(--text); min-height: 44px; max-width: 100%; white-space: normal; padding: 10px 14px; text-align: left; }
+.streak-review .btn span { min-width: 0; }
 .st-trio { align-items: stretch; }
 .st-trio > .stack { display: flex; flex-direction: column; }
 .st-trio > .stack > .card:last-child { flex: 1; }

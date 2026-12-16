@@ -436,3 +436,33 @@ for (const runtime of ['ios','server']) for (const count of [3,15]) {
     assert.deepEqual(h.rec.pageErrors,[]);
   });
 }
+
+for (const runtime of ['ios','server']) {
+  test('Streak dates • '+runtime+' • review the right three days and platform across New Year',{skip:skipReason||false},async t=>{
+    const {s,p,h,game}=await phone(t,'/sessions',runtime);
+    const ids=[];
+    for(const day of [29,31,32,33]) {
+      const r=await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes:45,started_at:new Date(2025,11,day,18).getTime()}});
+      ids.push(r.id);
+    }
+    s.db.prepare("UPDATE entries SET platform='steam' WHERE game_id=?").run(game.id);
+    s.db.exec("UPDATE sessions SET source='sync',minutes=minutes");
+    await p.goto(s.origin+'/stats?range=all&platform=steam');
+    await waitView(p);
+    const box=p.locator('.streak-review');
+    await box.locator('summary').click();
+    assert.match(await box.textContent(),/estimated dates can affect the count/);
+    const link=box.getByRole('link',{name:/Review your longest streak/});
+    assert.ok(await link.evaluate(el=>el.getBoundingClientRect().height>=44 && el.scrollWidth<=el.clientWidth+1));
+    await link.click();
+    await p.locator('[data-sid="'+ids[3]+'"]').first().waitFor();
+    const dest=new URL(p.url());
+    assert.equal(dest.pathname,'/sessions');
+    assert.equal(dest.searchParams.get('platform'),'steam');
+    assert.equal(dest.searchParams.get('from'),'2025-12-31');
+    assert.equal(dest.searchParams.get('to'),'2026-01-02');
+    assert.equal(await p.locator('[data-sid="'+ids[0]+'"]').count(),0);
+    for(const id of ids.slice(1)) assert.ok(await p.locator('[data-sid="'+id+'"]').count()>0);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

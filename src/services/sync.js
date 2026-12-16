@@ -355,6 +355,13 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       if (!eh || (eh.same_play && !eh.same_play.answered)) continue;
       const raw = playtime - offset;
       const low = { since: eh.platform_low?.since ?? now, n: (eh.platform_low?.n || 0) + 1, raw0: eh.platform_low?.raw0 ?? raw };
+      // A temporary zero can carry a newer Steam launch. Retain the
+      // last valid report's start alongside this low reading until the
+      // counter recovers. Never replace it with a second zero's stamp.
+      if (account.platform === 'steam' && source === 'sync' && raw === 0 && low.raw0 === 0) {
+        if (low.n === 1 && entry.last_played_at) low.steam_start = entry.last_played_at;
+        else if (eh.platform_low?.steam_start) low.steam_start = eh.platform_low.steam_start;
+      }
       if (!(low.n >= LOW_SYNCS && now - low.since >= DAY)) { setHist(entry.id, { platform_low: low }); continue; }
       // counted from the first lower reading: what was played while it stayed lower is play too
       const high = entry.playtime_min - offset;

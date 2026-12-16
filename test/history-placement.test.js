@@ -510,3 +510,34 @@ for(const skew of [0,1,2,5,8]) for(const seen of [30,31]) {
     assert.deepEqual(plays(),[r]);
   });
 }
+
+for(const mode of ['zero','two zeroes','no glitch','other game','observed overlap','release','short credit','already counted']) {
+  test('Overnight launch • '+mode,t=>{
+    const {db,sync,plays,days}=account('steam');
+    t.after(()=>db.close());
+    const early=at(17,23,8),late=at(18,2,13);
+    const n=mode==='short credit'?106:254;
+    sync(at(17,13),steamItem(501,at(15,19)));
+    sync(at(18,1),steamItem(501,early));
+    if(mode!=='no glitch') sync(at(18,7),steamItem(0,late));
+    if(mode==='two zeroes') sync(at(18,8),steamItem(0,late));
+    if(mode==='release') db.prepare("UPDATE entries SET hist=json_set(COALESCE(hist,'{}'),'$.release_at',?)")
+      .run(Date.UTC(2026,2,18));
+    if(mode==='already counted') db.prepare(`INSERT INTO sessions(entry_id,source,kind,minutes,started_at,ended_at,confidence,created_at)
+      VALUES(1,'manual','play',10,?,?,'exact',?)`).run(early,early+10*MIN,at(18,9));
+    if(mode==='observed overlap') db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES(1,'other',?,?,?)")
+      .run(early,early+10*MIN,early+12*MIN);
+    const next=steamItem(501+n,late);
+    if(mode==='other game') next.push({extId:'other',title:'Second game',playtimeMin:0,lastPlayedAt:early+10*MIN});
+    sync(at(18,13),next);
+    const saved=plays().filter(r=>r.source==='sync');
+    assert.equal(saved.reduce((sum,r)=>sum+r.minutes,0),n);
+    if(['zero','two zeroes','no glitch'].includes(mode)) {
+      assert.deepEqual(saved.map(r=>r.started_at),[early,late]);
+      assert.ok(saved[0].ended_at<=late && saved[0].ended_at>=at(18,1));
+      assert.deepEqual(days(),{'2026-03-17':52,'2026-03-18':202});
+    } else assert.ok(!saved.some(r=>r.started_at===early));
+    sync(at(18,14),next);
+    assert.deepEqual(plays().filter(r=>r.source==='sync'),saved);
+  });
+}

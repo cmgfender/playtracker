@@ -51,6 +51,25 @@ function moreRanges(years) {
   ];
 }
 
+// Streaks use all tracked days for the selected platform even if the
+// visible activity chart is a single week. Link to those same dates.
+function streakReview(streak, platform) {
+  if (!streak.longest || !streak.longest_end) return '';
+  const to = streak.longest_end;
+  const from = ymdAdd(to,1 - streak.longest);
+  const params = new URLSearchParams({from,to});
+  if (platform) params.set('platform',platform);
+  const date = k => esc(new Date(k+'T12:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}));
+  return `<details class="streak-review">
+    <summary>How is my streak counted?</summary>
+    <p>Each day needs at least one minute of recorded play. Your current streak can end today or yesterday.</p>
+    <p>Your best streak uses all tracked days${platform ? ' on '+esc(plat(platform).label) : ''}, even outside the chart range. When a service sends only a total, estimated dates can affect the count.</p>
+    <a class="btn" data-link href="/sessions?${esc(params.toString())}">
+      <span>Review your longest streak<br><span class="small muted">${date(from)}${to === from ? '' : ' – '+date(to)}</span></span>
+      ${icon('arrowR')}
+    </a></details>`;
+}
+
 export async function stats(view, stale) {
   const q = new URLSearchParams(location.search);
   let range = q.get('range') || '30d';
@@ -119,6 +138,7 @@ export async function stats(view, stale) {
         ${s.streaks.current ? kpi('Streak', `${s.streaks.current}<small>d</small>`, `longest ${plural(s.streaks.longest, 'day')}`)
           : kpi('Longest streak', `${s.streaks.longest}<small>d</small>`, s.streaks.longest ? 'best run · none going now' : 'days in a row with play')}
       </div>
+      ${streakReview(s.streaks,platform)}
       <div class="card" style="margin-top:16px"><div class="card-h"><h2>Playtime per ${s.range.group}</h2></div>${barChart(stackedSeries(s).map((x, i) => { const [a, b] = bucketDays(s.series[i].key, s.range); return { ...x, href: `/sessions?from=${a}&to=${b}${platform ? `&platform=${encodeURIComponent(platform)}` : ''}` }; }), { size: 'page', title: `Playtime per ${s.range.group}, ${s.range.label.toLowerCase()}`, hrefHint: 'see sessions', keys: `Playtime per ${s.range.group}; arrow keys read each bar, Enter opens its sessions` })}${platformLegend(s.platforms, estimatedLegend(s))}${s.estimated_minutes ? '<p class="muted small">Earlier play is included in the platform totals. The daily average uses tracked time only.</p>' : ''}</div>
       ${highlightsCard(s)}
       <div class="grid grid-3 st-trio" style="margin-top:16px">

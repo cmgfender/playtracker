@@ -573,8 +573,24 @@ export function deltaRecorder(env) {
       return;
     }
 
-    const prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
+    let prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
       && entry.last_played_at >= ws - model.max_session_min * MIN && unpaidLaunch(entry.last_played_at) ? entry.last_played_at : null;
+    // Feed the normal two-launch rule the same earlier start it would
+    // have seen without a transient zero. The old start must explain play
+    // across the previous valid check, with space for both visits.
+    if (!prevLaunch && env.account.platform === 'steam' && source === 'sync' &&
+        model.lastPlayed === 'start' && !oneLaunch && !offline && !observed && !spans.length && !pending.length &&
+        remaining === delta && remaining > typical.long && remaining <= PIN_MAX &&
+        launch === entry.last_played_at && launch > ws && launch < we) {
+      const before = JSON.parse(entry.hist || '{}')?.platform_low?.steam_start;
+      const first = remaining - Math.min(typical.median,Math.floor((we-launch)/MIN)-1);
+      if (Number.isSafeInteger(before) && before >= ws - model.max_session_min * MIN && before < ws &&
+          first < remaining && before + first*MIN >= entry.last_synced_at && before + first*MIN <= launch - 5*MIN &&
+          before >= (steamReleaseStart(entry) || 0) && unpaidLaunch(before) &&
+          !otherLaunch(env,entry,before,launch) && !occupied({ id:-1 },before,launch)) {
+        prevLaunch = before;
+      }
+    }
     if (env.account.platform === 'steam' && source === 'sync' &&
         model.update === 'on-exit' && model.lastPlayed === 'start' && !oneLaunch &&
         !env.initial && !offline && !observed && !spans.length && !pending.length && remaining === delta && !prevLaunch) {
