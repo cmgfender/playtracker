@@ -123,8 +123,9 @@ export async function sessions(view, stale) {
     for (const grp of groups) dayMin.set(grp.day, grp.minutes);
     list.innerHTML = '';
     list.innerHTML = all.length ? html(groups)
-      : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.')
-        : f.period !== 'all' || f.q || f.platform || f.source ? emptyState('sessions', 'No sessions in this view', 'Nothing matches this period and these filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
+      : f.period !== 'all' || f.q || f.platform || f.source || f.game_id
+        ? emptyState('sessions', 'No sessions in this view', 'Nothing matches these filters. Try a different period or clear the filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
+        : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.', '<button class="btn" data-s-reset>Show all sessions</button>')
           : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime — or log one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Add play</button>`);
     drawFoot();
   };
@@ -259,7 +260,9 @@ export async function sessions(view, stale) {
   view.addEventListener('click', (e) => {
     if (e.target.closest('[data-s-log]')) addPlaySheet(null, { onDone: () => load() });
     if (e.target.closest('[data-s-reset]')) {
-      Object.assign(f, { q: '', platform: '', source: '' });
+      clearTimeout(t);
+      Object.assign(f, { q: '', platform: '', source: '', game_id: '', kind: 'play', from: '', to: '' });
+      $('#s-from').value = $('#s-to').value = '';
       $('#s-q').value = '';
       $$('#s-chips .chip').forEach((x) => x.classList.toggle('on', x.dataset.p === '' || (x.dataset.kind && f.kind === 'baseline')));
       setPeriod('all');

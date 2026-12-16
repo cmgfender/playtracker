@@ -209,7 +209,7 @@ for(const runtime of ['ios','server']){
   });
 }
 
-for (const runtime of ['ios', 'server']) for (const fault of ['other device', 'lost reply']) {
+for (const runtime of ['ios', 'server']) for (const fault of ['other device', 'missing receipt', 'lost reply']) {
   test('Edit session • ' + runtime + ' • ' + fault, { skip: skipReason || false }, async t => {
     const { s, h, p, game } = await phone(t, null, runtime);
     const play = await s.ok('/sessions', { method: 'POST', body: { game_id: game.id, minutes: 45, note: 'Original' } });
@@ -217,7 +217,8 @@ for (const runtime of ['ios', 'server']) for (const fault of ['other device', 'l
     await p.goto(s.origin + '/sessions');
     await waitView(p);
     await p.locator('[data-edit-session="' + play.id + '"]').click();
-    const modal = p.locator('.modal').filter({ has: p.locator('#s-save') });
+    // Recovery replaces Save, so identify the sheet by a control it keeps.
+    const modal = p.locator('.modal').filter({ has: p.locator('#s-del') });
     await modal.getByLabel('Note', { exact: true }).fill('First playthrough');
     if (fault === 'other device') await s.ok(path, { method: 'PATCH', body: { note: 'Other device' } });
     let writes = 0;
@@ -228,6 +229,7 @@ for (const runtime of ['ios', 'server']) for (const fault of ['other device', 'l
       if (fault === 'other device') return route.continue();
       const reply = await route.fetch();
       assert.ok(reply.ok());
+      if (fault === 'lost reply') return route.abort('failed');
       return route.fulfill({ status: 200, json: { ok: true } });
     });
     await modal.locator('#s-save').click();
@@ -239,9 +241,35 @@ for (const runtime of ['ios', 'server']) for (const fault of ['other device', 'l
       await modal.getByRole('button', { name: 'Check Sessions' }).waitFor();
     }
     assert.ok(await modal.locator('#s-del').isDisabled());
+    if (fault !== 'other device') {
+      assert.equal(await modal.locator('#s-save').count(), 0);
+      await modal.getByRole('button', { name: 'Check Sessions' }).click();
+      await p.waitForURL(s.origin + '/sessions?game_id=' + game.id);
+      await p.locator('.note[title="First playthrough"]').first().waitFor({ state: 'attached' });
+      await p.locator('[data-edit-session="' + play.id + '"]').click();
+      await modal.getByLabel('Note', { exact: true }).waitFor();
+      assert.equal(await modal.getByLabel('Note', { exact: true }).inputValue(), 'First playthrough');
+    }
     assert.equal(writes, 1);
     assert.equal((await s.ok(path)).note, fault === 'other device' ? 'Other device' : 'First playthrough');
     assert.equal((await s.ok('/games/' + game.id)).minutes, 45);
+    assert.deepEqual(h.rec.pageErrors, []);
+  });
+}
+
+for (const runtime of ['ios', 'server']) {
+  test('Sessions • ' + runtime + ' • no matching game never looks like an empty library', { skip: skipReason || false }, async t => {
+    const { s, p, h, game } = await phone(t, null, runtime);
+    const other = await s.ok('/games', { method: 'POST', body: { title: 'Other game' } });
+    const play = await s.ok('/sessions', { method: 'POST', body: { game_id: game.id, minutes: 45 } });
+    for (const filter of ['', '&kind=baseline', '&q=missing&period=week']) {
+      await p.goto(s.origin + '/sessions?game_id=' + other.id + filter);
+      await waitView(p);
+      await p.getByText('No sessions in this view', { exact: true }).waitFor();
+      await p.getByRole('button', { name: 'Show all sessions', exact: true }).click();
+      await p.locator('[data-edit-session="' + play.id + '"]').waitFor();
+      assert.equal(new URL(p.url()).search, '');
+    }
     assert.deepEqual(h.rec.pageErrors, []);
   });
 }

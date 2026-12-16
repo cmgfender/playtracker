@@ -1005,7 +1005,7 @@ async function editSessionModal(id, onDone = rerender) {
           if (r?.id !== s.id || r.game_id !== s.game_id || r.entry_id !== s.entry_id || !r.change?.id) throw new Error('Missing session receipt');
         } catch (e) {
           fields.inert = false;
-          if (uncertainSave(e)) { reviewSave(el, close, save, 'sessions'); return; }
+          if (uncertainSave(e)) { reviewSave(el, close, save, 'sessions', 0, { game_id: s.game_id, kind: b.kind || s.kind }); return; }
           const stale = e.status === 409 || e.status === 404;
           save.disabled = remove.disabled = stale;
           out.innerHTML = `<p role="alert" class="fx-warn">${esc(explain(e))}</p>`;

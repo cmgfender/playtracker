@@ -21,3 +21,9 @@ node --test test/suite/ui-e2e-phone-save.test.js test/suite/ui-e2e.test.js
 ```
 
 The reported lifetime total stays intact. Correcting a time does not make the original platform report more precise. The earlier Steam day-estimate limitations still apply.
+
+## Following the recovery button
+
+The first Linux run passed 3,482 checks. Two browser tests lost track of the open sheet because Save was deliberately replaced by Check Sessions. Use the persistent delete control to locate it. Exercise an incomplete receipt and a genuinely dropped connection independently. Reopen the saved note and check that the request only ran once.
+
+Tracing the next tap also uncovered two usability problems. An uncertain edit pointed to every game, hiding lifetime-only edits. Check Sessions now opens that game in the intended section. A filtered list with no matches looked like a brand new library, and Show all sessions retained the game filter. Explain that nothing matches, clear the filters together, then show the existing play. Both phone layouts exercise that reset with three starting filters.
