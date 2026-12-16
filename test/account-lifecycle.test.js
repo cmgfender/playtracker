@@ -409,3 +409,85 @@ for(const onDevice of [true,false]) for(const delay of [1,37,1300]){
     assert.deepEqual(calls,[[1,'schedule'],[2,'schedule'],[3,'schedule']]);
   });
 }
+
+for (const platform of ['steam','xbox','psn','nintendo']) {
+  const key=platform==='psn'?'npsso':platform==='nintendo'?'session_token':'api_key';
+  for (const scenario of ['blank','partial mask','unchanged','replacement','saved placeholder']) {
+    test(platform+' • repair sign-in • '+scenario, async t=>{
+      const db=library(t);
+      const a=await link(platform);
+      const saved=()=>JSON.parse(db.prepare('SELECT config FROM accounts WHERE id=?').get(a.id).config)[key];
+      const initial=saved();
+      const masked=a.config[key];
+      assert.ok(masked.startsWith('••••••'));
+      if (scenario==='saved placeholder') {
+        await remove(a);
+        await link(platform,{...creds[platform],[key]:masked},400);
+        assert.equal((await connected()).length,0);
+        return;
+      }
+      const value={ blank:'   ', 'partial mask':masked+'replacement', unchanged:masked, replacement:'new-value' }[scenario];
+      const invalid=scenario==='blank'||scenario==='partial mask';
+      const reply=await patch(a,{name:'My account',config:{[key]:value}},invalid?400:200);
+      assert.equal(saved(),scenario==='replacement'?value:initial);
+      assert.equal((await connected())[0].name,invalid?a.name:'My account');
+      assert.ok(!JSON.stringify(reply).includes('new-value'));
+    });
+  }
+}
+
+for (const direction of ['link to token','token to link','both at once','unchanged link']) {
+  test('Nintendo • change sign-in method • '+direction,async t=>{
+    const db=library(t);
+    const oldLink='npf5c38e31cd085304b://auth#session_token_code=first&state=old';
+    const newLink='npf5c38e31cd085304b://auth#session_token_code=second&state=new';
+    const original=direction==='link to token'||direction==='unchanged link'?{sign_in_link:oldLink}:creds.nintendo;
+    const a=await link('nintendo',original);
+    db.prepare('UPDATE accounts SET state=? WHERE id=?').run(JSON.stringify({session_token:'cached'}),a.id);
+    const next=direction==='both at once'?{session_token:'another',sign_in_link:newLink}
+      :direction==='link to token'?{session_token:'another'}
+        :direction==='unchanged link'?{}:{sign_in_link:newLink};
+    await patch(a,{config:{...a.config,...next}},direction==='both at once'?400:200);
+    const row=db.prepare('SELECT config,state FROM accounts WHERE id=?').get(a.id);
+    const changed=direction==='link to token'||direction==='token to link';
+    assert.deepEqual(JSON.parse(row.config),changed?next:original);
+    assert.deepEqual(JSON.parse(row.state),changed?{}:{session_token:'cached'});
+  });
+}
+
+
+// Opening Accounts is a snapshot. Another tab can finish a re-link or a report.
+for (const platform of Object.keys(creds)) for (const action of ['save','pause','delete','new hours','ordinary sync']) {
+  test(platform+' • open account sheet • '+action,async t=>{
+    const db=library(t);
+    provider(t,platform,async()=>{throw new Error('no network in a push test');});
+    const a=await link(platform);
+    await report(a,60);
+    const [seen]=await connected();
+    const path='/accounts/'+a.id;
+    if (action==='new hours'||action==='ordinary sync') await report(a,120);
+    else await patch(a,{name:'Updated elsewhere'});
+    const unlink=action==='new hours'||action==='delete';
+    const url=path+'?if_version='+seen.version+(unlink?'&if_removal='+seen.removal_version:'');
+    const accepted=action==='ordinary sync';
+    const response=await call(url,unlink?null:action==='pause'?{enabled:false}:{name:'New name'},accepted?200:409,unlink?'DELETE':'PATCH');
+    const [kept]=await connected();
+    assert.equal(kept.name,accepted?'New name':action==='new hours'?a.name:'Updated elsewhere');
+    assert.equal(kept.enabled,true);
+    assert.equal(total(db),accepted||action==='new hours'?120:60);
+    assert.match(seen.version,/^[0-9a-f]{64}$/);
+    assert.match(seen.removal_version,/^[0-9a-f]{64}$/);
+    if (accepted) assert.equal(response.version,kept.version);
+    await call(path+'?if_version='+kept.version+'&if_removal='+kept.removal_version,null,200,'DELETE');
+    assert.deepEqual(await connected(),[]);
+  });
+}
+
+test('Open account sheet • same masked ending, different saved key',async t=>{
+  library(t);
+  const a=await link('xbox',{api_key:'first-1234'});
+  const change=await patch(a,{config:{api_key:'second-1234'}});
+  assert.equal(a.config.api_key,change.config.api_key);
+  await call('/accounts/'+a.id+'?if_version='+a.version,{config:{api_key:'third-1234'}},409,'PATCH');
+  assert.notEqual(change.version,a.version);
+});

@@ -220,3 +220,81 @@ for(const [scenario,message] of [
     assert.deepEqual(h.rec.external,[]);
   });
 }
+
+for (const runtime of ['server','ios']) for (const scenario of ['rename','replace','stale edit','stale unlink','lost reply','lost creation','lost unlink']) {
+  test('Account recovery • '+runtime+' • '+scenario,{skip:skipReason||false},async t=>{
+    const s=await startApp({runtime});
+    t.after(()=>s.close());
+    const h=await openPage(browser,s.origin,{viewport:PHONE,reducedMotion:'reduce'});
+    t.after(()=>h.close());
+    const p=h.page;
+    p.setDefaultTimeout(9000);
+    const initial='a'.repeat(32), replacement='b'.repeat(32);
+    const config={steam_id:'76561198000000001',api_key:initial};
+    const create=body=>s.ok('/accounts',{method:'POST',body:{...body,sync:false}});
+    const creating=scenario==='lost creation';
+    const a=creating?null:await create({platform:'steam',name:'My library',config});
+    await p.goto(s.origin+'/accounts');
+    await waitView(p);
+    let commits=0;
+    if (creating) {
+      await p.route('**/api/v1/accounts/test',r=>r.fulfill({status:200,json:{ok:true}}));
+      await p.route('**/api/v1/accounts',async r=>{
+        if (r.request().method()!=='POST') return r.continue();
+        await create(r.request().postDataJSON());
+        commits++;
+        return r.abort('failed');
+      });
+      await p.locator('#acc-add').click();
+      await p.locator('[data-p=steam]').click();
+      await p.locator('#acc-field-steam_id').fill(config.steam_id);
+      await p.locator('#acc-field-api_key').fill(initial);
+    } else {
+      await p.locator('[data-edit="'+a.id+'"]').click();
+      const key=p.locator('#acc-field-api_key');
+      await key.waitFor();
+      assert.equal(await key.inputValue(),'');
+      assert.equal(await key.getAttribute('placeholder'),'Saved');
+      if (scenario==='replace') await key.fill(replacement);
+      if (scenario.startsWith('stale')) {
+        await s.ok('/accounts/'+a.id,{method:'PATCH',body:{name:'From another device'}});
+      }
+      if (scenario.startsWith('lost')) {
+        await p.route('**/api/v1/accounts/'+a.id+'*',async r=>{
+          if (!['PATCH','DELETE'].includes(r.request().method())) return r.continue();
+          const response=await r.fetch();
+          assert.ok(response.ok());
+          commits++;
+          return r.abort('failed');
+        });
+      }
+    }
+    await p.locator('#acc-name').fill('Updated library');
+    if (scenario.endsWith('unlink')) {
+      await p.locator('#acc-del').click();
+      await p.locator('.modal [data-ok]').click();
+    } else await p.locator('#acc-save').click();
+    if (scenario.startsWith('stale')) {
+      await p.locator('#acc-test-r [role=alert]',{hasText:'This account changed'}).waitFor();
+      assert.ok(await p.locator('#acc-del').isDisabled());
+      await p.getByRole('button',{name:'Reload accounts'}).click();
+    } else if (scenario.startsWith('lost')) {
+      await p.getByRole('button',{name:'Check Accounts'}).click();
+      assert.equal(commits,1);
+    }
+    const all=await s.ok('/accounts');
+    if (scenario==='lost unlink') {
+      await p.getByText('No accounts yet',{exact:true}).first().waitFor();
+      assert.equal(all.length,0);
+    } else {
+      const expected=scenario.startsWith('stale')?'From another device':'Updated library';
+      await p.locator('.acct',{hasText:expected}).first().waitFor();
+      const rows=await s.ok('/accounts');
+      assert.equal(rows.length,1);
+      assert.equal(rows[0].name,expected);
+      assert.equal(JSON.parse(s.db.prepare('SELECT config FROM accounts WHERE id=?').get(rows[0].id).config).api_key,
+        scenario==='replace'?replacement:initial);
+    }
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

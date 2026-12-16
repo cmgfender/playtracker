@@ -4,6 +4,15 @@ import {
 } from '../app.js';
 import { WD, emptyState, clockWords } from './shared.js';
 
+import { reviewSave, uncertainSave } from './fix.js';
+
+function accountPath(a, unlink = false) {
+  const path = '/accounts/' + a.id;
+  if (!a.version) return path;
+  return path + '?if_version=' + encodeURIComponent(a.version) +
+    (unlink && a.removal_version ? '&if_removal=' + encodeURIComponent(a.removal_version) : '');
+}
+
 const DAY_MS = 86_400_000;
 /**
  * What an account's sign-in needs from you, or null: the platform turned the saved sign-in or key
@@ -81,7 +90,8 @@ export async function accountModal(platforms, existing = null) {
           ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
           ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${esc(a.config[f.key] ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
+            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
+          ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? 'Checks what you are playing while Vestigo is open, so those sessions get exact start and end times.' : f.help)}</div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
@@ -109,11 +119,45 @@ export async function accountModal(platforms, existing = null) {
         const collect = () => {
           const f = el.querySelector('#acc-f');
           const config = {};
-          for (const fl of info.fields) config[fl.key] = f[`cfg_${fl.key}`].value.trim();
+          for (const fl of info.fields) {
+            const value = f[`cfg_${fl.key}`].value.trim();
+            if (fl.type === 'password' && !value) continue;
+            config[fl.key] = value;
+          }
           const ownBox = el.querySelector('#acc-own');
           // (on the iPhone there is no per-account schedule to show: one set on a server is kept)
           const schedule = !ownBox ? (a.schedule ?? null) : ownBox.checked ? readSchedule(el, 'a_') : null;
           return { platform: p, name: f.name.value.trim() || info.label, config, schedule };
+        };
+        const form = el.querySelector('#acc-f');
+        const save = el.querySelector('#acc-save');
+        const remove = el.querySelector('#acc-del');
+        const testButton = el.querySelector('#acc-test');
+        const lock = on => {
+          form.inert = on;
+          if (remove) remove.disabled = on;
+          if (testButton) testButton.disabled = on;
+        };
+        const review = () => {
+          lock(true);
+          form.inert = false;
+          reviewSave(el, close, save, 'accounts');
+        };
+        const explain = e => {
+          const out = el.querySelector('#acc-test-r');
+          out.innerHTML = `<p role="alert" style="color:var(--bad)">${esc(e.message)}</p>`;
+          if (existing && (e.status === 404 || (e.status === 409 && e.message.includes('This account changed')))) {
+            lock(true);
+            form.inert = false;
+            for (const field of form.querySelectorAll('input, select, button')) field.disabled = true;
+            const reopen = document.createElement('button');
+            reopen.className = 'btn primary';
+            reopen.textContent = 'Reload accounts';
+            reopen.addEventListener('click', () => { close(); rerender(); });
+            save.replaceWith(reopen);
+            reopen.focus({ preventScroll: true });
+          }
+          out.scrollIntoView({ block:'nearest' });
         };
         let revision=0;
         const visible=()=>el.isConnected && !el.closest('.closing');
@@ -129,13 +173,17 @@ export async function accountModal(platforms, existing = null) {
           const out = el.querySelector('#acc-test-r');
           try {
             const body = collect();
-            if (existing && Object.values(body.config).some((v) => String(v).startsWith('••'))) { out.innerHTML = '<span class="muted">Re-enter secrets to test, or just Save and Sync.</span>'; return; }
+            if (existing && !info.fields.some(f => f.type === 'password' && body.config[f.key])) {
+              out.innerHTML = '<span class="muted">To check the saved sign-in, close this window and use Sync now. To test a replacement, paste it above.</span>';
+              out.scrollIntoView({ block:'nearest' });
+              return;
+            }
             const r = await api('/accounts/test', { method: 'POST', body });
             if (ticket!==revision || !visible()) return;
             out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${r.games} games, ${r.played} played, ${fmtHours(r.minutes)}h total.
               <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
-          } catch (e) { if (ticket===revision && visible()) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { b.disabled = false; b.textContent = 'Test'; }
+          } catch (e) { if (ticket===revision && visible()) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { if (!form.inert && save.isConnected) b.disabled = false; b.textContent = 'Test'; }
         });
         el.querySelector('#acc-save').addEventListener('click', async (ev) => {
           // WEB-2: one request at a time (a double click or a slow network made two accounts)
@@ -152,7 +200,9 @@ export async function accountModal(platforms, existing = null) {
           const body = collect();
           try {
             if (existing) {
-              await api(`/accounts/${existing.id}`, { method: 'PATCH', body });
+              lock(true);
+              const result = await api(accountPath(existing), { method: 'PATCH', body });
+              if (result?.id !== existing.id || result.platform !== p) return review();
               toast('Account saved');
             } else {
               // WEB-7: wrong details are caught before the account is made, and the sheet keeps what you typed.
@@ -171,9 +221,10 @@ export async function accountModal(platforms, existing = null) {
                 }
               }
               if (!valid()) return;
-              el.querySelector('#acc-f').inert=true;
+              lock(true);
               const since = Date.now();
               const created = await api('/accounts', { method: 'POST', body });
+              if (!(created?.id > 0) || created.platform !== p) return review();
               toast(info.push ? 'Account created · waiting for the first report' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
               if (!info.push) {
                 syncStarted(created.id, since);
@@ -182,19 +233,29 @@ export async function accountModal(platforms, existing = null) {
             }
             close(); rerender();
           } catch (e) {
-            el.querySelector('#acc-f').inert=false;
-            fail(e); b.disabled = false; b.textContent = label;
+            if (uncertainSave(e)) return review();
+            lock(false);
+            b.disabled = false;
+            b.textContent = label;
+            explain(e);
           }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
-          if (!(await confirmBox(`Unlink ${esc(a.name)}? This removes ${esc(fmtMin(a.minutes || 0))} from this account, plus its sessions and achievements. Reconnecting may only restore totals.${!a.push && a.enabled ? ' To stop syncing without deleting anything, cancel and choose Pause.' : ''} Your other accounts and manual plays stay. Games with your status, date, rating, note, favorite, custom name or selected IGDB match stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          if (!(await confirmBox(`Unlink ${esc(a.name)}? This removes ${esc(fmtMin(a.minutes || 0))} from this account, plus its sessions, notes on those sessions and achievements. Reconnecting may only restore totals.${!a.push && a.enabled ? ' To stop syncing without deleting anything, cancel and choose Pause.' : ''} Your other accounts and manual plays stay. Games with your status, date, rating, game notes, favorite, custom name or selected IGDB match stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          ++revision;
           el.inert=true;
           try {
-            const {kept_games}=await api(`/accounts/${existing.id}`, { method: 'DELETE' });
+            const result=await api(accountPath(existing,true), { method: 'DELETE' });
+            if (!result?.ok) { el.inert=false; return review(); }
+            const {kept_games}=result;
             close();
             toast('Account removed'+(kept_games ? ' · Kept '+plural(kept_games,'game')+' with your changes' : ''));
             rerender();
-          } catch (e) { el.inert=false; fail(e); }
+          } catch (e) {
+            el.inert=false;
+            if (uncertainSave(e)) return review();
+            explain(e);
+          }
         });
       },
     });
@@ -318,9 +379,9 @@ export async function accounts(view, stale) {
       if (b.dataset.edit) accountModal(platforms, accs.find((a) => a.id === Number(b.dataset.edit)));
       if (b.dataset.toggle) {
         const a = accs.find((x) => x.id === Number(b.dataset.toggle));
-        const set = (enabled) => api(`/accounts/${a.id}`, { method: 'PATCH', body: { enabled } });
-        await set(!a.enabled);
-        undoToast(`${a.name} ${a.enabled ? 'paused' : 'resumed'}`, () => set(a.enabled), rerender);
+        const set = (account, enabled) => api(accountPath(account), { method: 'PATCH', body: { enabled } });
+        const changed = await set(a, !a.enabled);
+        undoToast(`${a.name} ${a.enabled ? 'paused' : 'resumed'}`, () => set(changed, a.enabled), rerender);
         rerender();
       }
     } catch (err) { fail(err); }

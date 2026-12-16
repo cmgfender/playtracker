@@ -126,11 +126,13 @@ export function uncertainSave(err) {
 }
 
 export function reviewSave(el, close, button, destination, saved = 0, session = null) {
-  const [where, target] = destination === 'library' ? ['Library', '/library']
+  const [where, target] = destination === 'accounts' ? ['Accounts', '/accounts']
+    : destination === 'library' ? ['Library', '/library']
     : destination === 'sessions' ? ['Sessions', '/sessions'] : ['recent fixes', '/librarian/fixes'];
   const path = session ? target + '?game_id=' + encodeURIComponent(session.game_id) +
     (session.kind === 'baseline' ? '&kind=baseline' : '') : target;
-  const message = session ? 'Couldn’t confirm your edit. Check this game’s sessions before trying again.'
+  const message = destination === 'accounts' ? 'Couldn’t confirm the change. Check Accounts before trying again.'
+    : session ? 'Couldn’t confirm your edit. Check this game’s sessions before trying again.'
     : (saved ? `Saved ${saved} ${saved === 1 ? 'change' : 'changes'}. Couldn’t confirm the rest.`
     : 'Couldn’t confirm the save.') + ` Check ${where} before adding it again.`;
   if (!el.isConnected || el.closest('.closing')) {

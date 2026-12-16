@@ -77,6 +77,15 @@ export const estimatesParam = (q, settings) => (ESTIMATES.has(q.estimates) ? q.e
 export function requireFields(platform, config) {
   const p = providers[platform];
   if (!p) throw new HttpError(400, `Unknown platform "${platform}". Use one of: ${Object.keys(providers).join(', ')}`);
+  for (const f of p.fields.filter(x => x.type === 'password')) {
+    const value = config[f.key];
+    if (value != null && (typeof value !== 'string' || value.includes('••'))) {
+      throw new HttpError(400, 'Paste a new ' + f.label + ' without the hidden characters.');
+    }
+  }
+  if (platform === 'nintendo' && config.sign_in_link?.trim() && config.session_token?.trim()) {
+    throw new HttpError(400, 'Use one Nintendo sign-in method. Clear either the link or the session token.');
+  }
   const missing = p.fields.filter((f) => f.required && !String(config[f.key] ?? '').trim()).map((f) => f.label);
   if (missing.length) throw new HttpError(400, `Missing: ${missing.join(', ')}`);
   const problem = p.checkConfig?.(config);
