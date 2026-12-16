@@ -41,14 +41,18 @@ export function missingFor(g) {
 export function datesCard(g) {
   if (!g.dates) return '';
   const plays = g.entries?.filter(e=>!e.excluded) || [];
-  const leftOpen = plays.length && plays.every(e=>e.kind==='playthrough' && (e.meta?.kept_playing || !e.last_played_at));
+  // A year the player volunteered for the chart is not a missing
+  // answer about a win. Keep the progress rows editable without a warning.
+  const leftOpen = plays.length && plays.every(e=>e.kind==='playthrough' &&
+    (e.meta?.kept_playing || !e.last_played_at || e.meta?.memory?.year || e.year_options?.year));
   const miss = leftOpen ? null : missingFor(g);
   const rows = rowsFor(g).map((r) => {
     const d = g.dates[r.kind];
     // (marked Completed with every achievement: the last one's day counts until you set one)
     const val = d.on ? `<b>${esc(dateWords(d.on))}</b>` : d.counted ? `<b>${esc(dateWords(d.clue.on))}</b>` : '<span class="muted">No date</span>';
+    const showClue = d.clue && !(leftOpen && r.kind!=='started' && d.clue.from==='last_play');
     const hint = d.counted ? '<span class="tiny muted">The day your last achievement unlocked</span>'
-      : !d.on && d.clue ? `<span class="tiny muted">${clueLabel(d.clue)}: ${esc(dateWords(d.clue.on))}</span>` : '';
+      : !d.on && showClue ? `<span class="tiny muted">${clueLabel(d.clue)}: ${esc(dateWords(d.clue.on))}</span>` : '';
     return `<button type="button" class="sd-row${miss === r ? ' warn' : ''}" data-sd="${r.kind}">
       <span class="grow sd-val"><span class="sd-top"><span class="sd-label">${r.label}</span>${val}</span>${hint}</span>${miss === r ? '<span class="badge warn">Add</span>' : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></button>`;
   }).join('');

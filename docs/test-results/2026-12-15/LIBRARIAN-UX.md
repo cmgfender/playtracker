@@ -121,3 +121,15 @@ The [overnight server check](https://github.com/cmgfender/playtracker/actions/ru
 The shelf and hand-entry forms treated Year played as a finish year when someone picked Beaten or Completed. They could also date a Dropped status. This was an assumption in the tests as well. Both forms now offer a separate unchecked choice, for example “I beat it in 1996”. Review says when the finish date is unknown. Changing the result or year clears the choice. A player who kept going can still explicitly confirm the year they won. Existing saved dates are untouched. Older clients omitting status_year keep their prior behavior.
 
 All 88 focused catalog, memory and scenario tests passed locally. Two additional tests in both API modes exercised 40 combinations of hand entry or shelf, result, continued play and confirmation through preview, save and Undo. They also rejected 10 mismatched confirmations. Browser cases exercise Super Mario 64 at launch, changing Melee’s year and result on a 320-pixel screen, and a title missing from the catalog.
+
+## Follow-up on an unknown finish and shared chart verification
+
+At 320 pixels I saved three hours of Melee with no win date. Review and the saved confirmation said Finish date unknown. The game page correctly had no finish date, but immediately asked for it and suggested 2001 for both completion dates. For a game played solely from memory, leave the progress rows editable and keep the chart year out of the finish hint. The new journey follows View game and checks both rows and the absence of a warning.
+
+[Server run](https://github.com/cmgfender/playtracker/actions/runs/49681289607) had six old walkthroughs relying on an inferred win year or the previous review text. Use the explicit confirmation when recording Mario’s 1996 finish. Check the SSX sentence with its unknown finish date. Both new journeys passed on the server and in iOS mode.
+
+The Apple TV January leader test tried to take an unplayed game from the demo. On December 16 UTC there were none. A January-only race also cannot have a January winner outside the annual top six. Freeze the test’s reporting date and give it an independent guest title.
+
+A separate local check returned HTTP 500 for /showcase on Node 23.9. Under a 1 MiB semi-space the timeline reader in insights.js reported a finalized statement during iteration. Shared scans now hold a reference to the statement through the life of its iterator, including queries with bound arguments, and release it on collection. The same problem can affect the stats, milestone, achievement, showcase and history readers. No change to the shipped Node 26 runtime or to the SQL.
+
+All 49 chart and achievements tests passed under the same UTC and 1 MiB semi-space settings after this change.

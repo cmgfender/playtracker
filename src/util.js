@@ -4,9 +4,11 @@
 // iterator is still active. Keep it alive only as long as the iterator, without
 // materializing an entire library or keeping abandoned readers alive.
 const scanStatements = new WeakMap();
-export function scanRows(db, sql) {
-  const statement = db.prepare(sql);
-  const rows = statement.iterate();
+export function scanRows(db, sql, ...args) {
+  return statementRows(db.prepare(sql), ...args);
+}
+export function statementRows(statement, ...args) {
+  const rows = statement.iterate(...args);
   scanStatements.set(rows, statement);
   return rows;
 }

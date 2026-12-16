@@ -14,6 +14,7 @@
 //   2. else the dated history estimate whose window holds it
 //   3. else none
 
+import { scanRows } from '../util.js';
 import { memo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
@@ -470,7 +471,7 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
     const grades = Object.fromEntries(GRADES.map((x) => [x, 0]));
     let unlocked = 0;
     let points = 0;
-    for (const r of db.prepare(`SELECT a.unlocked_at t, a.points, a.grade ${base} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ?`).iterate(...pa, from, to)) {
+    for (const r of scanRows(db, `SELECT a.unlocked_at t, a.points, a.grade ${base} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ?`, ...pa, from, to)) {
       const d = new Date(r.t); d.setHours(0, 0, 0, 0);
       const k = groupKey(d.getTime(), g, weekStartsOn);
       const bucket = series.get(k) || series.set(k, { key: k, unlocked: 0, points: 0 }).get(k);
@@ -483,7 +484,7 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
     // all time is every unlock, also those a platform gave no date (they are on no day of the chart)
     let undated = 0;
     if (allTime) {
-      for (const r of db.prepare(`SELECT a.points, a.grade ${base} AND a.unlocked = 1 AND a.unlocked_at IS NULL`).iterate(...pa)) {
+      for (const r of scanRows(db, `SELECT a.points, a.grade ${base} AND a.unlocked = 1 AND a.unlocked_at IS NULL`, ...pa)) {
         undated++; unlocked++; points += r.points || 0;
         if (r.grade in grades) grades[r.grade]++;
       }

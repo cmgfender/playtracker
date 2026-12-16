@@ -89,7 +89,7 @@ for (const runtime of ['server', 'ios']) {
     await prime.locator('[data-when]').selectOption('2004');
     await sheet.getByText('Review 2 games').click();
     await sheet.getByText('Check your memories').waitFor();
-    assert.match(await sheet.locator('.mem-review').innerText(), /You beat it\.\s*1996 · No hours added/);
+    assert.match(await sheet.locator('.mem-review').innerText(), /You beat it in 1996\.\s*1996 · No hours added/);
     assert.equal(count(), 1);
     await sheet.getByText('Back',{exact:true}).click();
     assert.equal(await sheet.locator('#mem-era').inputValue(), '2002');

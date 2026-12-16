@@ -16,6 +16,7 @@
 // is a milestone only at a hundred hours and up. What counts as notable is measured against the
 // career: of each kind, the three highest rungs this player has reached (and every career first).
 
+import { statementRows } from '../util.js';
 import { dayKey, parseDay, streakDays, keptMemo } from './stats.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
@@ -101,7 +102,7 @@ function dayRows(st, keep) {
     const g = (a, C) => { const b = new C(cap); b.set(a); return b; };
     day = g(day, Uint32Array); plat = g(plat, Uint16Array); base = g(base, Uint16Array); game = g(game, Float64Array); m = g(m, Float64Array);
   };
-  for (const r of st.iterate()) {
+  for (const r of statementRows(st)) {
     if (!keep(r)) continue;
     if (n === cap) grow();
     day[n] = idx(days, dayAt, r.day); plat[n] = idx(plats, platAt, r.platform); base[n] = idx(bases, baseAt, r.basis);
@@ -433,7 +434,7 @@ function career(db, now, today) {
     let rare = 0; let ultra = 0; let score = 0; let perDay = 0; let dayOf = null; let bestDay = 0;
     const achGames = new Set();
     let unlocked = 0; // (read as they go: a big library has 100k+)
-    for (const u of unlocks.iterate()) {
+    for (const u of statementRows(unlocks)) {
       if (!(realTime(u.t) && u.t <= now && titles.has(u.game_id))) continue;
       const i = unlocked++;
       const w = at(dk(u.t), 'day', 'unlock');
@@ -498,7 +499,7 @@ function career(db, now, today) {
       WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0 ORDER BY s.sort_time, s.id`);
     let longest = 0; let nights = 0; let sessionCount = 0;
     const threeOf = new Map(); // a day -> its 3 am
-    for (const s of sessions.iterate()) {
+    for (const s of statementRows(sessions)) {
       const i = sessionCount++;
       const w = () => at(dk(s.t), 'day', 'tracked');
       if (MARKS.sessions.includes(i + 1)) hit('sessions', i + 1, w());

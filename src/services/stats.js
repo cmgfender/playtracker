@@ -6,7 +6,7 @@ import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // query here is an indexed SQL aggregate, so stats stay fast with millions of sessions.
 
 import { finishedIn, undatedFinished } from './statusdates.js';
-import { HttpError } from '../util.js';
+import { scanRows, HttpError } from '../util.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -237,10 +237,10 @@ export function streakDays(db, { gameId, platform } = {}) {
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     // A platform predicate can make SQLite rescan the entire date index per sitting.
     // Probe by session on the sessions-first path, keeping the game index for single games.
-    const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.basis = 'gap' gap
+    const rows = scanRows(db, `SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.basis = 'gap' gap
       ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
         -- (+kind: a scan of the table beats the kind index, which would look up every play row)
-        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`).iterate(...f.args); // (read as it goes: a big library has 100k+)
+        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`, ...f.args); // (read as it goes: a big library has 100k+)
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
     for (const r of rows) {
       // a gap's spread stands: it goes by what the platform says about those days (sync.js step

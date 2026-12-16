@@ -484,6 +484,12 @@ journey('I played at launch but cannot date the ending',null,async h=>{
   await p.getByText('Saved to your library').waitFor();
   const r=s.db.prepare('SELECT status,beaten_on,completed_on,playtime_min FROM games JOIN entries ON games.id=game_id').get();
   assert.deepEqual([r.status,r.beaten_on,r.completed_on,r.playtime_min],['beaten',null,null,180]);
+  await h.link('View game').click();
+  const win=p.locator('#g-dates [data-sd=beaten]');
+  await win.waitFor();
+  assert.equal(await p.locator('.sd-ask').count(),0);
+  assert.match(await win.innerText(),/No date/);
+  assert.doesNotMatch(await win.innerText(),/2001/);
   await fits();
 });
 
