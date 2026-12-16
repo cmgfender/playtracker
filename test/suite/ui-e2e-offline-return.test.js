@@ -153,8 +153,34 @@ for (const phone of [false, true]) {
     assert.deepEqual(await savedList(page,'/games?favorite=true&sort=playtime'),[[],0,0,0]);
     await online();
     await page.goto(server.origin + '/more');
-    await page.locator('#view [data-action="logout"]').click();
+    const logout = page.locator('#view [data-action="logout"]');
+    await logout.waitFor();
+    await offline();
+    await logout.tap();
+    const warning = page.locator('#view [role="alert"]').filter({ hasText: 'Could not confirm logout' });
+    await warning.waitFor();
+    assert.equal(await page.locator('#login-form').count(), 0);
+    assert.equal(await logout.isEnabled(), true);
+    const checkRetry = async () => {
+      assert.equal(await warning.count(), 1);
+      assert.equal(await logout.getAttribute('aria-describedby'), await warning.getAttribute('id'));
+      assert.ok(await warning.evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.tabbar').getBoundingClientRect().top + 1));
+      assert.ok(await logout.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), 'Log out stays tappable while the warning is visible');
+    };
+    await checkRetry();
+    // A second failure should replace the message, never stack another.
+    const retry = page.waitForRequest(r => r.url().endsWith('/api/v1/auth/logout') && r.method() === 'POST');
+    await logout.tap();
+    await retry;
+    await page.waitForFunction(() => !document.querySelector('#view [data-action="logout"]').disabled);
+    await checkRetry();
+    await online();
+    await logout.tap();
     await page.locator('#login-form').waitFor();
+    assert.equal(await warning.count(), 0);
     await offline();
     page = await open();
     await page.locator('#retry-sign-in').waitFor();

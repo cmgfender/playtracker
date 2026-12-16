@@ -1075,7 +1075,10 @@ function syncShell() {
   const foot = $('#app .side-foot');
   const out = foot?.querySelector('[data-action="logout"]');
   if (state.authEnabled && !out) foot.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" data-action="logout">${icon('logout')}Log out</button>`);
-  if (!state.authEnabled) out?.remove();
+  if (!state.authEnabled) {
+    foot?.querySelector('.logout-warning')?.remove();
+    out?.remove();
+  }
 }
 
 // tab titles; game and wrapped pages set their own once they know the title / year
@@ -1829,9 +1832,33 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'retry') rerender();
   if (act.dataset.action === 'logout') {
     if (act.disabled) return;
+    const current = sessionGuard();
+    const hadFocus = document.activeElement === act;
     act.disabled = true;
-    api('/auth/logout', { method: 'POST' })
-      .catch(() => { act.disabled = false; fail(new Error('Could not confirm logout. Check the connection and try again.')); });
+    api('/auth/logout', { method: 'POST' }).catch(() => {
+      if (!current()) return;
+      act.disabled = false;
+      const message = 'Could not confirm logout. Check your connection, then choose Log out again.';
+      if (!act.isConnected || !act.getClientRects().length) {
+        fail(new Error(message));
+        return;
+      }
+      // A fixed toast sits directly over Log out on compact screens. Keep
+      // both the warning and the retry target available until sign-out.
+      let warning = act.nextElementSibling;
+      if (!warning?.classList.contains('logout-warning')) {
+        warning = document.createElement('div');
+        warning.className = 'logout-warning';
+        warning.id = act.closest('.side-foot') ? 'side-logout-warning' : 'page-logout-warning';
+        warning.setAttribute('role', 'alert');
+        act.after(warning);
+        act.setAttribute('aria-describedby', warning.id);
+      }
+      warning.textContent = message;
+      haptic('warning');
+      if (hadFocus && document.activeElement === document.body) act.focus({ preventScroll: true });
+      warning.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
   }
 });
 // Back: in the iOS app the page goes back to where it was scrolled (kept in the history entry).

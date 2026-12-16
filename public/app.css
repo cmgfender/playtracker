@@ -197,6 +197,8 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
 @media (max-height: 820px) { .nav-link { padding-top: 5px; padding-bottom: 5px; } .nav-group { padding-top: 8px; } .side-foot { padding: 6px 10px; } }
 /* "Syncing Steam, Xbox…" fits the sidebar */
 .side-foot .btn { min-width: 0; }
+.logout-warning { margin-top: 8px; color: var(--bad); font-size: 0.9375rem; line-height: 1.4; overflow-wrap: anywhere; }
+@media (max-width: 860px) { .logout-warning { scroll-margin-bottom: calc(var(--nav-h) + var(--safe-b) + 12px); } }
 .side-foot .btn .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .main { min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 60px; max-width: 1400px; width: 100%; margin-inline: auto; }
 .tabbar { display: none; }
