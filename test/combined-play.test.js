@@ -139,3 +139,26 @@ test('A play of the original and a later session on the remaster stay separate t
   const both=await h.call(path+'/playthroughs?dry_run=true',{plays:[...body.plays,{platform:'Xbox Series X',year:2026,minutes:20,release:'this'}]});
   assert.match(both.label,/across 2 games/);
 });
+
+test('Remembered detail • ten consecutive reversals stay in step with Recent fixes',async t=>{
+  const h=await setup(t);
+  const saved=await h.call('/playthroughs/bulk',{remember:true,rows:[{title:'Super Smash Bros. Melee',platform:'gamecube',status:'beaten',minutes:90}]});
+  const game=await h.call('/games/'+saved.game_ids[0]);
+  const id=game.entries[0].id;
+  const response=await engine.handle({method:'PATCH',url:'/api/v1/entries/'+id,
+    headers:{'content-type':'application/json'},body:Buffer.from(JSON.stringify({kept_playing:true})).toString('base64')});
+  assert.equal(response.status,200);
+  let {change}=JSON.parse(Buffer.from(response.body).toString());
+  for(let n=1;n<=10;n++){
+    ({change}=await h.undo(change));
+    if(n%2===0) h.restart();
+    const stored=await h.call('/games/'+game.id);
+    assert.equal(stored.minutes,90);
+    assert.equal(stored.entries.length,1);
+    assert.equal(!!stored.entries[0].meta.kept_playing,n%2===0);
+    const recent=(await h.call('/changes')).items[0];
+    assert.equal(recent.id,change.id);
+    assert.equal(recent.redo,n%2===1);
+    assert.equal(change.redo,recent.redo);
+  }
+});

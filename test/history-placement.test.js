@@ -82,3 +82,32 @@ test('PlayStation: a report later than the usual lag puts the sitting where it e
   assert.deepEqual([s[0].minutes, s[0].ended_at, s[0].started_at], [83, at(17, 0, 1), at(16, 22, 38)]);
   assert.ok(days()['2026-03-16'] >= 80, JSON.stringify(days()));
 });
+
+for (const platform of ['steam','psn']) {
+  test(platform + ' • a long sitting crosses an earlier report and keeps its first evening', t => {
+    const {db,sync,plays,days}=account(platform);
+    t.after(()=>db.close());
+    const item=(playtimeMin,lastPlayedAt,playCount)=>[{extId:'one',title:'One',playtimeMin,lastPlayedAt,playCount}];
+    const start=at(12,20);
+    const second=at(13,7);
+    sync(at(12,18),item(0,null,0));
+    sync(at(13,5),item(0,platform==='steam'?start:null,0));
+    sync(at(13,18),item(630,platform==='steam'?second:at(13,6,30),1));
+    assert.equal(plays().length,1);
+    assert.equal(plays()[0].started_at,start);
+    assert.deepEqual(days(),{'2026-03-12':240,'2026-03-13':390});
+    sync(at(14,0),item(1350,platform==='steam'?second:at(13,19),2));
+    assert.deepEqual(days(),{'2026-03-12':240,'2026-03-13':1110});
+  });
+}
+
+test('Steam • an unchanged launch can outlast multiple checks without losing its evening', t=>{
+  const {db,sync,days}=account('steam');
+  t.after(()=>db.close());
+  const item=(minutes,when)=>[{extId:'one',title:'One',playtimeMin:minutes,lastPlayedAt:when}];
+  const launch=at(17,17);
+  sync(at(17,16),item(0,null));
+  for(const hour of [18,24,30]) sync(at(17,hour),item(0,launch));
+  sync(at(18,12),item(801,launch));
+  assert.deepEqual(days(),{'2026-03-17':420,'2026-03-18':381});
+});

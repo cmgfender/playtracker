@@ -4,7 +4,7 @@ import {
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
 import { effectHtml, uncertainPhoneSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
-import { findGame } from '../playtext.js';
+import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
 export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
@@ -87,7 +87,7 @@ export function estimatedLegend(stats) {
 
 const CONF = {
   exact: ['exact', 'good', 'Exact times from live presence or a manual log'],
-  pinned: ['', '', 'End pinned to the platform\'s last-played time'],
+  pinned: ['≈', '', 'Estimated time based on platform activity'],
   window: ['≈', '', 'Exact time unknown — spread across the sync window'],
   high: ['high', 'good', 'Dated from first and last played'],
   medium: ['medium', 'warn', 'Dated from achievements / recent play'],
@@ -125,8 +125,9 @@ export function windowWords(a, b, short = false) {
 // notes Vestigo writes on sessions it had to split: how it worked them out, shown in the "≈" badge's tip, not the row
 const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;
 
+const estimatedClock = s => s.source === 'sync' && s.kind === 'play' && s.confidence === 'pinned';
 function sessionWhen(s) {
-  if (s.precise) return `${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
+  if (s.precise) return `${estimatedClock(s) ? '≈ ' : ''}${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
   if (s.window_start && s.window_end) {
     const span = s.window_end - s.window_start;
     if (span < 36 * 3600e3) return windowWords(s.window_start, s.window_end);
@@ -142,7 +143,7 @@ function sessionWhenShort(s) {
     const x = fmtTime(a); const y = fmtTime(b);
     return x.match(ampm)?.[1] && x.match(ampm)?.[1] === y.match(ampm)?.[1] ? `${x.replace(ampm, '')}–${y}` : `${x}–${y}`;
   };
-  if (s.precise) return span(s.started_at, s.ended_at);
+  if (s.precise) return (estimatedClock(s) ? '≈ ' : '') + span(s.started_at, s.ended_at);
   if (s.window_start && s.window_end) {
     if (s.window_end - s.window_start < 36 * 3600e3) return windowWords(s.window_start, s.window_end, true);
     return `${fmtDate(s.window_start)}–${fmtDate(s.window_end)}`;
@@ -898,6 +899,7 @@ async function editSessionModal(id, onDone = rerender) {
       ${s.achievements?.count ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
+        : estimatedClock(s) ? `<b>Estimated time.</b> ${esc(plat(s.platform).label)} reported ${exactPlaytime(s.minutes)} of play. Several sessions may have been counted together. Adjust the start and end below if you remember when you played.`
         : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}
       ${local && !inferred ? `<div class="field"><label>Minutes</label><input class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">

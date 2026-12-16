@@ -135,3 +135,31 @@ for(const runtime of ['server','ios']) {
     assert.deepEqual(h.rec.pageErrors,[]);
   });
 }
+
+for(const runtime of ['ios','server']){
+  test('Session clock • '+runtime+' • show an estimate until corrected',{skip:skipReason||false},async t=>{
+    const s=await startApp({runtime});
+    t.after(()=>s.close());
+    const game=await s.ok('/games',{method:'POST',body:{title:'Clock test'}});
+    const play=await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes:90,date:'2025-05-12'}});
+    s.db.prepare("UPDATE sessions SET source='sync',confidence='pinned' WHERE id=?").run(play.id);
+    const h=await openPage(browser,s.origin,{viewport:PHONE_SMALL,reducedMotion:'reduce'});
+    t.after(()=>h.close());
+    const p=h.page;
+    p.setDefaultTimeout(9000);
+    await p.goto(s.origin+'/sessions');
+    await waitView(p);
+    const row=p.locator('[data-sid="'+play.id+'"]');
+    await row.waitFor();
+    assert.match(await row.locator('.when-c').textContent(),/≈/);
+    await row.locator('[data-edit-session]').click();
+    await p.getByText('Estimated time.',{exact:true}).waitFor();
+    await p.locator('.modal [name=started]').fill('2025-05-12T09:00');
+    await p.locator('.modal [name=ended]').fill('2025-05-12T10:30');
+    await p.locator('#s-save').click();
+    await p.locator('.toast-msg',{hasText:'Session updated'}).waitFor();
+    assert.equal((await s.ok('/sessions/'+play.id)).confidence,'exact');
+    assert.equal((await s.ok('/games/'+game.id)).minutes,90);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

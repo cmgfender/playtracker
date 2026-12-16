@@ -379,14 +379,26 @@ journey('I remember a detail later and can change my mind without adding a secon
     await find.fill('melee');
     await link(/Melee.*Edit game/).click();
     await button(keepLabel).click();
+    // Hold the replacement review page until Undo is visible. Let the
+    // skeleton appear, then verify a returning grid leaves the button put.
+    let release;
+    const held=new Promise(resolve=>{release=resolve;});
+    await p.route('**/api/v1/librarian',async route=>{await held;await route.continue();},{times:1});
     await button('Save this detail').click();
     const undo=button('Undo');
     await undo.waitFor();
+    const left=(await undo.boundingBox()).x;
+    release();
+    await p.locator('#view .lr-grid').waitFor();
+    assert.ok(Math.abs((await undo.boundingBox()).x-left)<2,'Undo moved while the review page refreshed');
     const kept=()=>!!JSON.parse(s.db.prepare('SELECT meta FROM entries').get().meta).kept_playing;
     assert.equal(kept(),true);
     await undo.click();
     await button('Redo').waitFor();
     assert.equal(kept(),false);
+    await button('Redo').click();
+    await p.locator('.toast:not(.out) .toast-act',{hasText:'Undo'}).waitFor();
+    assert.equal(kept(),true);
     assert.equal(count(),1);
     assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,90);
   });

@@ -2738,7 +2738,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 
 /* Keep Undo beside the review queue, clear of its decision buttons. */
 @media (min-width:1060px) {
-  body:has(#view .lr-grid) .toasts { left:auto; right:20px; transform:none; max-width:275px; align-items:flex-end }
+  body.review-page .toasts { left:auto; right:20px; transform:none; max-width:275px; align-items:flex-end }
 }
 .mem-review summary { padding:12px 0; cursor:pointer }
 

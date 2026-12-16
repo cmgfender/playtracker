@@ -158,6 +158,29 @@ export function deltaRecorder(env) {
       return;
     }
 
+    // The six-hour guess limit applies to a bare counter increase. A
+    // completed long sitting can also span a report that saw it running.
+    // Keep its earlier day when the provider supplies both boundaries.
+    if (!spans.length && !offline && remaining === delta && remaining > PIN_MAX && remaining <= DAY / MIN) {
+      const lp = it.lastPlayedAt;
+      const launch = entry.last_played_at;
+      const end = launch + remaining * MIN;
+      if (model.update === 'on-exit' && model.lastPlayed === 'start' && launch && launch < ws &&
+          end >= ws && end <= we && (lp === launch || lp >= end) && !sessionAt.get(entry.id, launch)) {
+        play(entry, title, { minutes:remaining, windowStart:launch, windowEnd:we,
+          started:launch, ended:end, confidence:'pinned', device, note:baseNote });
+        return;
+      }
+      if (oneLaunch && model.lastPlayed === 'end' && lp > ws && lp <= we && lp - remaining * MIN < ws) {
+        const start = lp - remaining * MIN;
+        if (!launch || start >= launch) {
+          play(entry, title, { minutes:remaining, windowStart:start, windowEnd:we,
+            started:start, ended:lp, confidence:'pinned', device, note:baseNote });
+          return;
+        }
+      }
+    }
+
     // 3-) self-repair for 'start' platforms: if this launch time was already used to pin an
     //     earlier delta, that earlier delta could not have started there (the launch was a
     //     session still running at the last report) - move it to before the launch.

@@ -632,7 +632,7 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
     b.type = 'button';
     b.className = 'toast-act';
     b.textContent = action.label;
-    b.addEventListener('click', () => { dismiss(); action.run(); });
+    b.addEventListener('click', () => { dismiss(); b.disabled = true; action.run(); }, { once:true });
     el.append(b);
   }
   if (bad) {
@@ -1287,6 +1287,8 @@ export async function route({ focus = false } = {}) {
     paintOffline();
   }
   markNav(p);
+  // Keep the action under the pointer while a fresh #view is still loading.
+  document.body.classList.toggle('review-page', p === '/librarian/review');
   syncShell();
   paintSync($('#app .shell'));
   const view = beginView();

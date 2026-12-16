@@ -341,6 +341,9 @@ export function register(r, app, ctx) {
     if (times) {
       sets.push('started_at = ?', 'ended_at = ?'); args.push(st, en);
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }
+      // A user correction replaces the estimated clock time. Editing a
+      // note alone should never make a platform estimate appear exact.
+      if (s.source === 'sync' && st && en && s.confidence === 'pinned') sets.push("confidence = 'exact'");
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
     if (times) updateManualLastPlayed(s);

@@ -161,15 +161,16 @@ export const expectedGame = (g) => ({ title: g.title, created_at: g.created_at ?
 export function changeToast(change, after = rerender, msg = null) {
   if (!change) return toast(msg || 'Saved');
   const text = msg || change.label;
+  const redo = change.redo ?? (change.kind === 'undo');
   if (!change.can_undo) return toast(text);
   return toast(text, {
     action: {
-      label: change.kind === 'undo' ? 'Redo' : 'Undo',
+      label: redo ? 'Redo' : 'Undo',
       run: async () => {
         try {
           const r = await api(`/changes/${change.id}/undo`, { method: 'POST' });
           after();
-          changeToast(r.change, after, change.kind === 'undo' ? 'Done again' : `Undone${r.kept ? '. Play added since was kept' : ''}`);
+          changeToast(r.change, after, redo ? 'Done again' : `Undone${r.kept ? '. Play added since was kept' : ''}`);
         } catch (e) { fail(e); }
       },
     },
