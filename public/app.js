@@ -1516,7 +1516,11 @@ function paintOffline() {
   const when = t && new Date(t).toDateString() !== new Date().toDateString() ? `${fmtDate(t)} ${fmtTime(t)}` : fmtTime(t);
   bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Retry</button>` : '';
 }
-window.addEventListener('online', () => { if (!state.needLogin && $('#app .shell') && !['remember','history'].includes(state.view)) rerender(); });
+window.addEventListener('online', () => {
+  // A local library never needs a reload when Wi-Fi comes back. The
+  // device-check event refreshes status after an actual account check.
+  if (state.runtime !== 'ios' && !state.needLogin && $('#app .shell') && !['remember','history'].includes(state.view)) rerender();
+});
 
 // ---------- sync polling ----------
 const syncLabel = () => {
@@ -1545,71 +1549,162 @@ export function paintSync(root = document) {
 
 let pollTimer = null;
 let syncSince = 0;
-/** A sync was just started (here or by a page): the buttons say so and the summary counts from now. */
-export function syncStarted() {
+let pollVersion = 0;
+let missedPhonePolls = 0;
+// On this iPhone the UI and local engine share a clock. A previous sync,
+// a different account, or an unrelated presence check cannot confirm this one.
+let phoneChecks = new Map();
+let phoneBatch = null;
+function expectCheck(id, since) {
+  phoneChecks.set(Number(id), Math.max(phoneChecks.get(Number(id)) || 0, since));
+}
+
+export function syncStarted(id, since = Date.now(), count) {
+  ++pollVersion;
+  missedPhonePolls = 0;
   state.syncing = true;
-  syncSince ||= Date.now();
+  syncSince ||= since;
+  if (state.runtime === 'ios') {
+    if (id != null) expectCheck(id, since);
+    else phoneBatch = { count, since };
+  }
   paintSync();
 }
 
-// A local check can start and finish while WebKit is suspended. Update
-// the two status pages without resetting an open form or another tab.
+function safeToRefreshStatus() {
+  return ['dashboard', 'accounts'].includes(state.view)
+    && !$('.overlay:not(.closing), #view .phone-sync-help[open], #view .plat-reports[open], #sh-more[aria-expanded="true"]')
+    && !document.activeElement?.matches('input, textarea, select, [contenteditable]');
+}
+
+// A local check can start and finish while WebKit is suspended. Leave
+// open forms, expanded explanations and unrelated pages alone.
 document.addEventListener('vestigo-device-check', () => {
   if (state.runtime !== 'ios' || window.vestigoApp?.demo || state.needLogin) return;
   if (state.syncing) { watchSync(); return; }
-  if (!['dashboard', 'accounts'].includes(state.view) || $('.overlay:not(.closing), #view .phone-sync-help[open]') ||
-      document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
-  rerender();
+  if (safeToRefreshStatus()) rerender();
 });
+
+function paintAccountSync(running) {
+  for (const b of $$('#view .acct [data-sync]')) {
+    const active = running.some(a => a.id === Number(b.dataset.sync));
+    b.disabled = active;
+    busy(b, active);
+  }
+}
 
 export async function watchSync({ refresh = true } = {}) {
   clearTimeout(pollTimer);
-  const accounts = await api('/accounts').catch(() => null);
-  if (!accounts) {
-    if (state.syncing && !state.needLogin) pollTimer = setTimeout(() => watchSync({ refresh }), 5000);
+  const version = ++pollVersion;
+  const current = sessionGuard();
+  const accounts = await api('/accounts', { opening: state.runtime === 'ios' }).catch(() => null);
+  if (!current() || version !== pollVersion) return accounts || [];
+  if (!Array.isArray(accounts)) {
+    if (state.syncing && !state.needLogin) {
+      if (state.runtime === 'ios' && ++missedPhonePolls >= 3) {
+        phoneChecks.clear();
+        phoneBatch = null;
+        syncSince = 0;
+        endSyncProgress();
+        toast('Couldn’t check sync progress. Open Accounts to check again.', {
+          bad: true, action: { label: 'Accounts', run: () => navigate('/accounts') },
+        });
+      } else pollTimer = setTimeout(() => watchSync({ refresh }), 5000);
+    }
     return [];
   }
+  missedPhonePolls = 0;
   const running = accounts.filter((a) => a.syncing);
   if (running.length) {
     syncSince ||= Date.now();
+    if (state.runtime === 'ios') {
+      for (const a of running) if (!phoneChecks.has(a.id)) expectCheck(a.id, syncSince);
+      paintAccountSync(running);
+    }
     state.syncing = true;
     state.syncNames = running.map((a) => a.name);
     paintSync();
     pollTimer = setTimeout(() => watchSync({ refresh }), 2000);
   } else if (state.syncing) {
-    state.syncing = false;
-    state.syncNames = [];
-    $$('[data-action="sync-all"]').forEach((b) => busy(b, false));
+    endSyncProgress();
     await syncDone(accounts, refresh);
   }
   return accounts;
 }
 
-/**
- * A sync finished. Home and Accounts (pages about the sync) re-render, unless a dialog is open or a
- * field has focus; anywhere else the page stays exactly as it is (scroll, loaded items, what you
- * typed) and a toast sums the sync up.
- */
+function endSyncProgress() {
+  state.syncing = false;
+  state.syncNames = [];
+  $$('[data-action="sync-all"]').forEach((b) => busy(b, false));
+  paintAccountSync([]);
+}
+
+export function syncMessage(detail) {
+  if (state.runtime !== 'ios' || !detail) return detail;
+  if (/^(Network error talking to |Request to .+ timed out after )/i.test(detail)) {
+    return 'Couldn’t reach the service. Check your internet connection and try again.';
+  }
+  return detail.replace(/ - paused until (.+?), then continues automatically$/, '. Try Sync now after $1.');
+}
+
 async function syncDone(accounts, refresh) {
   const since = (syncSince || Date.now()) - 3000;
   syncSince = 0;
+  const local = state.runtime === 'ios';
+  const expected = phoneChecks, batch = phoneBatch;
+  let incomplete = false;
+  if (batch) {
+    const enabled = accounts.filter(a => a.enabled && !a.push);
+    incomplete = enabled.length !== batch.count;
+    for (const a of enabled) expectCheck(a.id, batch.since);
+  }
+  phoneChecks = new Map();
+  phoneBatch = null;
   refreshDupeBadge();
-  const runs = (await api(`/syncs?limit=${Math.max(1, accounts.length)}`).catch(() => [])).filter((s) => s.started_at >= since);
-  const inPlace = ['dashboard', 'accounts'].includes(state.view) && !$('.overlay:not(.closing)') && !document.activeElement?.matches('input, textarea, select');
-  const failed = runs.filter((s) => s.status === 'error');
-  if (failed.length) {
-    const a = accounts.find((x) => x.id === failed[0].account_id);
-    toast(`${a?.name || failed[0].account_name || 'Sync'} sync failed${failed[0].error ? ` — ${failed[0].error}` : ''}`, { bad: true, ms: Infinity, action: { label: 'Fix', run: () => navigate('/accounts') } });
+  const limit = Math.max(1, accounts.length);
+  const current = sessionGuard();
+  const response = await api(`/syncs?limit=${limit}`, { opening: local }).catch(() => []);
+  if (!current()) return;
+  const recent = Array.isArray(response) ? response : [];
+  let runs;
+  if (local) {
+    // Newest first. A sync already in flight when the user tapped the
+    // button can start earlier, but it must finish after that tap.
+    runs = [];
+    for (const [id, from] of expected) {
+      const row = recent.find(s => s.account_id === id);
+      if (!row || !accounts.some(a => a.id === id) || !Number.isFinite(row.finished_at)
+          || row.finished_at < from || !['ok', 'error', 'warning'].includes(row.status)) incomplete = true;
+      else runs.push(row);
+    }
+    if (!expected.size) incomplete = true;
+  } else runs = recent.filter(s => s.started_at >= since);
+  const inPlace = safeToRefreshStatus();
+  const failed = runs.find(s => s.status === 'error');
+  const warning = runs.find(s => s.status === 'warning');
+  const review = { label: 'Accounts', run: () => navigate('/accounts') };
+  if (failed) {
+    const a = accounts.find(x => x.id === failed.account_id);
+    toast(`${a?.name || failed.account_name || 'Sync'} sync failed${failed.error ? ` — ${syncMessage(failed.error)}` : ''}`, { bad: true, ms: Infinity, action: { ...review, label: 'Fix' } });
+  } else if (local && incomplete) {
+    toast('Couldn’t confirm the sync. Check the latest result in Accounts.', { bad: true, action: review });
+  } else if (local && warning) {
+    const a = accounts.find(x => x.id === warning.account_id);
+    toast(`${a.name} needs attention. ${syncMessage(warning.error) || 'Check the warning in Accounts.'}`, { bad: true, action: review });
   } else {
     const n = runs.reduce((t, s) => t + (s.sessions_created || 0), 0);
     const min = runs.reduce((t, s) => t + (s.minutes_added || 0), 0);
+    const games = runs.reduce((t, s) => t + (s.games_new || 0), 0);
     const show = { label: 'Show', run: () => (state.view === 'dashboard' ? rerender() : navigate('/sessions')) };
-    toast(n ? `Sync complete · ${plural(n, 'new session')} (${fmtMin(min)})` : 'Sync complete · no new play', n && !inPlace ? { action: show } : {});
+    const detail = n ? `${plural(n, 'new session')} (${fmtMin(min)})` : local && games ? plural(games, 'new game') : 'no new play';
+    toast(`Sync complete · ${detail}`, n && !inPlace ? { action: show } : {});
   }
   if (refresh && inPlace) rerender();
 }
 
 async function syncAll() {
+  if (state.syncing) return;
+  const since = Date.now();
   try {
     const r = await api('/sync', { method: 'POST' });
     if (!r.started) {
@@ -1621,11 +1716,12 @@ async function syncAll() {
       return;
     }
     toast(`Syncing ${plural(r.started, 'account')}…`);
-    syncStarted();
+    syncStarted(null, since, r.started);
     setTimeout(() => watchSync(), 800);
   } catch (e) {
     // out of reach: say so plainly, not as a red error
-    if (e.offline) toast(window.vestigoApp ? 'Can’t sync right now: your server is out of reach' : 'Can’t sync right now: the server is out of reach');
+    if (e.offline && state.runtime === 'ios') toast('Couldn’t start the sync. Try Sync now again in Accounts.', { bad: true });
+    else if (e.offline) toast(window.vestigoApp ? 'Can’t sync right now: your server is out of reach' : 'Can’t sync right now: the server is out of reach');
     else fail(e);
   }
 }
