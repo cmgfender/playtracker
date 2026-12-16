@@ -14,3 +14,9 @@ December 15, 2026 · isolated synthetic data, Node 26
 Three of four new placement cases failed before the change. All 11 placement checks then passed. Both original seeds passed across the three platforms with live tracking on and off. All 95 local save and client checks passed. A separate test upgraded ten server revisions with two active sessions and one retired session each, rotated the password five times, removed and recreated it and verified sign-out on restart. All ten passed.
 
 Use `STRESS_TZ=America/New_York STRESS_SEEDS=1821,1845 node --test test/stress-history.test.js` and `node --test test/history-placement.test.js test/combined-play.test.js test/server-start.test.js test/offline-browser.test.js test/phone-*.test.js`. The browser suite also checks a refusal before commit, an error after commit and an unavailable verification request. Day estimates without any live observations remain a separate limitation.
+
+## First play credited late
+
+The original 600-case run finished with 597 passes. Steam seed 1894 reduced a 13-day streak to 11 when the provider returned zero twice before crediting an observed 218-minute session. Only games with a positive earlier total were checked for delayed credit. A known zero now starts the search at the first observation of that title, excludes previously linked sessions and retains the existing seven-day bound.
+
+The zero-total case failed before and the positive-total control passed. After the change all 13 placement tests and the 18 replays of seeds 1821, 1845 and 1894 passed. The three histories run with and without live tracking on Steam, Xbox and PlayStation. The complete sweep uses seeds 1801 through 1900.

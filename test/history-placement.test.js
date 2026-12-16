@@ -146,3 +146,19 @@ for(const next of [false,true]){
     else assert.deepEqual(days(),{'2026-03-22':69});
   });
 }
+
+for (const previous of [0,90]) test('Steam • delayed report after two empty readings, prior minutes '+previous,t=>{
+  const {db,sync,plays,days}=account('steam');
+  t.after(()=>db.close());
+  const start=at(2,23,3),end=at(3,2,41);
+  const item=(playtimeMin,lastPlayedAt)=>[{extId:'s',title:'Late',playtimeMin,lastPlayedAt}];
+  sync(at(2,18),item(previous,null));
+  db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES(1,'s',?,?,?)")
+    .run(start,end-MIN,end);
+  for(const hour of [6,12])sync(at(3,hour),item(previous,start));
+  assert.equal(plays().length,0);
+  sync(at(3,18),item(previous+218,start));
+  sync(at(3,20),item(previous+218,start));
+  assert.deepEqual(plays().map(s=>[s.started_at,s.ended_at,s.minutes]),[[start,end,218]]);
+  assert.deepEqual(days(),{'2026-03-02':57,'2026-03-03':161});
+});

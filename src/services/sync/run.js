@@ -214,10 +214,14 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     const spans = observedSpans.filter((sp) => model.spanReported(sp, ws, we) && (!sp.session_id || model.countsInProgress())
         // a finished span its session already fully credited is used up
         && !(sp.session_id && sp.ended_at != null && spanLen(sp) - spanUsed(sp) <= 0));
-    const reached = entry.playtime_min > 0 ? reachedAt.get(entry.id, entry.playtime_min)?.t : null;
+    // Zero is also a known total. A first session may have ended before
+    // several unchanged readings. Never look back before this title was seen.
+    const firstCredit = entry.playtime_min === 0;
+    const reached = firstCredit ? entry.first_seen_at : reachedAt.get(entry.id, entry.playtime_min)?.t;
     const pending = reached && reached < ws
       ? endedSpans.all(account.id, extId, Math.max(reached, now - 7 * DAY), we)
-        .filter((sp) => sp.session_id !== 0 && !spans.some((x) => x.id === sp.id) && spanLen(sp) - spanUsed(sp) >= 1)
+        .filter((sp) => (!firstCredit || (sp.started_at >= reached && sp.session_id == null)) &&
+          sp.session_id !== 0 && !spans.some((x) => x.id === sp.id) && spanLen(sp) - spanUsed(sp) >= 1)
       : [];
     const open = observedSpans.find(sp => sp.ended_at == null && sp.session_id == null);
     return { spans, pending, open };
