@@ -632,6 +632,7 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
     if (!el.isConnected) return;
     // keyboard focus on the toast goes back into the page instead of to <body>
     if (el.contains(document.activeElement)) ($('.overlay:not(.closing) .modal') || $('#view h1') || $('#view'))?.focus({ preventScroll: true });
+    el.inert = true;
     el.classList.add('out');
     setTimeout(() => el.remove(), 300);
   };
@@ -642,7 +643,8 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
     b.type = 'button';
     b.className = 'toast-act';
     b.textContent = action.label;
-    b.addEventListener('click', () => { dismiss(); b.disabled = true; action.run(); }, { once:true });
+    // A fading action must not sit beside its replacement or move it mid-tap.
+    b.addEventListener('click', () => { dismiss(); el.remove(); action.run(); }, { once:true });
     el.append(b);
   }
   if (bad) {
@@ -1462,7 +1464,20 @@ function focusKey(el) {
 export function rerender() {
   const y = window.scrollY;
   const key = focusKey(document.activeElement);
-  return route().then(() => {
+  // Keep a Librarian search through a save or reversal on this same page.
+  // A different page or login must never receive the previous title.
+  const query = current() === '/librarian' && $('#lr-find')?.value;
+  const generation = sessionGeneration;
+  const pending = route();
+  const target = $('#view');
+  return pending.then(() => {
+    if (query && generation === sessionGeneration && target && target === $('#view') && current() === '/librarian') {
+      const field = target.querySelector('#lr-find');
+      if (field && !field.value) {
+        field.value = query;
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+      }
+    }
     window.scrollTo({ top: y });
     if (!key || document.activeElement?.closest('.overlay')) return;
     const view = $('#view');
