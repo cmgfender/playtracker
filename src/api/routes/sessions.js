@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
+import { steamDays } from '../../services/gaps.js';
 import { memo } from '../../services/stats.js';
 import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library.js';
 import { withSessionAchievements } from '../../services/achievements.js';
@@ -292,11 +293,12 @@ export function register(r, app, ctx) {
   const sessionOut = (id) => {
     const s = readSession(id);
     if (!s) throw new HttpError(404, 'Session not found');
-    return { ...withSessionAchievements(db, [sessionRow(s)], { limit: null })[0], version: version(s) };
+    const daily = s.platform === 'steam' && s.source === 'sync' && steamDays(db, id);
+    return { ...(daily && { steam_days:daily.lump }), ...withSessionAchievements(db, [sessionRow(s)], { limit: null })[0], version: version(s) };
   };
 
   r.get('/api/v1/sessions/:id', (c) => sessionOut(toInt(c.params.id)),
-    { summary: 'Get one session', returns: `session: ${SESSION_DOC} plus version for editing or removing it. items holds every unlock of the session in unlock order.` });
+    { summary: 'Get one session', returns: `session: ${SESSION_DOC} plus version for editing or removing it. Eligible Steam sessions include steam_days with a versioned key and two dates for POST /which-days. day_confirmed means a saved date with no clock time. items holds every unlock of the session in unlock order.` });
 
   r.post('/api/v1/sessions', (c) => {
     const {gameId, minutes, save} = prepareSession(ctx, c.body);
@@ -364,7 +366,7 @@ export function register(r, app, ctx) {
     if (times) checkSessionDay(ctx, s.game_id, st, s.entry_id);
     // Answering a multi-day question replaces the estimated rows. Preserve
     // individual edits without treating a note as proof of an exact clock.
-    if (s.basis === 'gap' && (times || note !== s.note)) sets.push('basis = NULL');
+    if ((s.basis === 'steam-day' && times) || (s.basis === 'gap' && (times || note !== s.note))) sets.push('basis = NULL');
     if (times) {
       sets.push('started_at = ?', 'ended_at = ?'); args.push(st, en);
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }

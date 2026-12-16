@@ -3,7 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { steamDaysSheet, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -127,6 +127,7 @@ const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;
 
 const estimatedClock = s => s.source === 'sync' && s.kind === 'play' && s.confidence === 'pinned';
 function sessionWhen(s) {
+  if (s.day_confirmed) return fmtDate(s.window_start);
   if (s.precise) return `${estimatedClock(s) ? '≈ ' : ''}${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
   if (s.window_start && s.window_end) {
     const span = s.window_end - s.window_start;
@@ -138,6 +139,7 @@ function sessionWhen(s) {
 
 /** sessionWhen() for one phone line: "6:26–11:49 PM", "~" in front of times spread over a sync window. */
 function sessionWhenShort(s) {
+  if (s.day_confirmed) return 'Day confirmed';
   const ampm = /\s?([AP]M)$/i;
   const span = (a, b) => {
     const x = fmtTime(a); const y = fmtTime(b);
@@ -179,6 +181,7 @@ function sourceBadge(s) {
     return `<span class="badge basis-b" title="${esc(BASIS.find(([x]) => x === k)[2])}${k === 'estimated' && CONF[s.confidence] ? ` (${esc(CONF[s.confidence][2])})` : ''}"><i class="dot basis-${k}" aria-hidden="true"></i>${esc(label)}</span>`;
   }
   if (s.source === 'manual') return '<span class="badge accent">manual</span>';
+  if (s.day_confirmed) return s.device ? deviceBadge(s.device) : '';
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
   if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}" aria-label="exact">●<span class="lg"> exact</span></span>${s.device ? deviceBadge(s.device) : ''}`;
@@ -925,8 +928,11 @@ async function editSessionModal(id, onDone = rerender) {
       ${s.achievements?.count ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
+        : s.day_confirmed ? `You put <b>${exactPlaytime(s.minutes)}</b> on ${fmtDate(s.window_start)}. You can leave the time blank.`
+        : s.steam_days ? `Steam counted <b>${exactPlaytime(s.steam_days.minutes)}</b> between checks. ${s.steam_days.parts > 1 ? 'Vestigo split it into two estimated sessions. This one accounts for ' + exactPlaytime(s.minutes) + '.' : 'The time is an estimate.'}`
         : estimatedClock(s) ? `<b>Estimated time.</b> The hours come from the platform. ${esc(plat(s.platform).label)} counted ${exactPlaytime(s.minutes)}, possibly across several sessions. You can correct when you played without changing that total.`
         : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}
+      ${s.steam_days ? '<button type="button" class="btn" id="s-days">Choose days without times</button><p class="small muted" id="s-dirty" hidden>Save or cancel your edits before choosing days.</p>' : ''}
       ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>' : ''}
       ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
@@ -987,6 +993,23 @@ async function editSessionModal(id, onDone = rerender) {
       };
       el.addEventListener('input', preview);
       el.addEventListener('change', preview);
+      const days = el.querySelector('#s-days');
+      if (days) {
+        const dirty = () => {
+          days.disabled = !!(Object.keys(body()).length || cleared().length);
+          el.querySelector('#s-dirty').hidden = !days.disabled;
+          return days.disabled;
+        };
+        el.addEventListener('input', dirty);
+        el.addEventListener('change', dirty);
+        days.addEventListener('click', () => {
+          if (dirty() || save.disabled) return;
+          clearTimeout(t);
+          ++seq;
+          close();
+          steamDaysSheet(s.steam_days, onDone);
+        });
+      }
       const remove = el.querySelector('#s-del');
       save.addEventListener('click', async () => {
         if (save.disabled) return;

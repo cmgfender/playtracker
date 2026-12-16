@@ -272,3 +272,69 @@ for (const variant of ['one minute','two minutes','five minutes','fractional sta
     }
   });
 }
+
+test('Daily Steam • a regular 5-hour session starting after midnight stays on that day', t=>{
+  const {db,sync,days}=account('steam');
+  t.after(()=>db.close());
+  sync(at(10,8),steamItem(0,null));
+  for(let i=1;i<=4;i++) sync(at(10+i,8),steamItem(i*45,at(10+i,0,15)));
+  sync(at(15,8),steamItem(480,at(15,0,15)));
+  assert.equal(days()['2026-03-15'],300);
+  assert.equal(days()['2026-03-14'],45);
+});
+
+const steamItem = (playtimeMin,lastPlayedAt) => [{extId:'1',title:'After hours',playtimeMin,lastPlayedAt}];
+
+for (const day of [8,12]) test('Daily Steam • first overnight report on March ' + day,t => {
+  const {db,sync,plays,days} = account('steam');
+  t.after(() => db.close());
+  sync(at(day-1,4),steamItem(0,null));
+  const lp = at(day,0,10);
+  sync(at(day,4),steamItem(213,lp));
+  sync(at(day,6),steamItem(213,lp));
+  assert.deepEqual(plays().map(s=>[s.minutes,s.started_at,s.confidence]),[[106,null,'window'],[107,lp,'pinned']]);
+  assert.deepEqual(days(),{[dayKey(at(day-1,20))]:106,[dayKey(lp)]:107});
+});
+
+test('Daily Steam • a launch still running at the check survives a missed day', t => {
+  const {db,sync,plays,days} = account('steam');
+  t.after(() => db.close());
+  sync(at(20,4),steamItem(0,null));
+  const lp = at(21,2,17);
+  sync(at(21,4),steamItem(171,lp));
+  sync(at(23,0),steamItem(379,lp));
+  assert.deepEqual(plays().filter(s=>s.started_at).map(s=>[s.started_at,s.minutes]),[[lp,208]]);
+  assert.equal(plays().reduce((n,s)=>n+s.minutes,0),379);
+  assert.equal(days()['2026-03-22'],undefined);
+  assert.equal(plays().some(s=>s.basis==='gap'),false);
+});
+
+for (const late of [false,true]) test('Daily Steam • same launch, usually plays ' + (late?'after midnight':'in the evening'),t=>{
+  const {db,sync,plays} = account('steam');
+  t.after(()=>db.close());
+  sync(at(10,4),steamItem(0,null));
+  for(let i=1;i<=4;i++) sync(at(10+i,4),steamItem(i*45,late?at(10+i,0,5):at(9+i,19)));
+  const lp=at(15,0,15);
+  sync(at(15,4),steamItem(375,lp));
+  assert.equal(plays().length,late?5:6);
+  assert.equal(plays().at(-1).minutes,late?195:98);
+  assert.equal(plays().at(-1).started_at,lp);
+});
+
+for (const reason of ['release','Steam store','offline','another game','short visit','presence','short read','regular morning']) {
+  test('Daily Steam • no speculative earlier visit with ' + reason,t=>{
+    const {db,sync,plays} = account('steam');
+    t.after(()=>db.close());
+    const lp=at(11,reason==='regular morning'?6:0,10);
+    const n=reason==='short visit'?48:195;
+    const input=(n,time)=>steamItem(n,time).map(row=>({...row,devices:{windows:n,offline:reason==='offline'?n:0}}));
+    sync(at(10,reason==='short read'?20:4),input(0,null));
+    if(reason==='release') db.prepare('UPDATE entries SET meta=?').run(JSON.stringify({memory:{platform:'steam',release_on:'2026-03-11'}}));
+    if(reason==='Steam store') db.prepare('UPDATE entries SET hist=?').run(JSON.stringify({release_at:Date.UTC(2026,2,11)}));
+    if(reason==='presence') db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES(1,'1',?,?,?)").run(lp,lp+(n-1)*MIN,lp+n*MIN);
+    const items=input(n,lp);
+    if(reason==='another game') items.push({extId:'two',title:'Other',playtimeMin:0,lastPlayedAt:at(10,20)});
+    sync(at(11,reason==='regular morning'?10:4),items);
+    assert.deepEqual(plays().map(s=>[s.started_at,s.minutes]),[[lp,n]]);
+  });
+}

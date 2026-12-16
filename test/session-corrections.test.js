@@ -183,3 +183,81 @@ for (const note of ['Kitchen couch', 'New game plus • 夕暮れ', 'Earlier sit
     assert.deepEqual((await call('/which-days?all=1')).items, []);
   });
 }
+
+async function dailyReport(t, parts=2) {
+  const db=library(t);
+  const g=await call('/games',{title:'After Hours'});
+  const at=(d,h,m=0)=>new Date(2025,4,d,h,m).getTime();
+  const from=at(12,4),to=at(13,4);
+  const id=(await call('/sessions',{game_id:g.id,minutes:180,started_at:at(13,0,10),note:'My last race'})).id;
+  db.prepare("UPDATE entries SET platform='steam' WHERE game_id=?").run(g.id);
+  db.prepare(`UPDATE sessions SET source='sync',confidence='pinned',window_start=?,window_end=?,
+    minutes=?,ended_at=?,created_at=? WHERE id=?`).run(from,to,180/parts,at(13,0,10+180/parts),to,id);
+  if(parts===2) db.prepare(`INSERT INTO sessions(entry_id,source,kind,confidence,window_start,window_end,minutes,created_at)
+    SELECT entry_id,'sync','play','window',?,?,90,? FROM sessions WHERE id=?`).run(at(12,19),at(12,23,55),to,id);
+  const report=async()=>(await call('/sessions/'+id)).steam_days;
+  const rows=()=>db.prepare('SELECT * FROM sessions ORDER BY id').all();
+  return {db,id,report,rows};
+}
+
+for(const parts of [1,2]) for(const amount of [0,37,180]) {
+  test('Steam daily • '+parts+' estimates • '+amount+' minutes yesterday, undo and redo',async t=>{
+    const {db,report,rows}=await dailyReport(t,parts);
+    const before=rows(), q=await report();
+    assert.equal(q.parts,parts);
+    assert.deepEqual(q.days.map(d=>[d.day,d.minutes,d.max]),[['2025-05-12',parts===1?0:90,1200],['2025-05-13',parts===1?180:90,240]]);
+    const days={'2025-05-13':180-amount,'2025-05-12':amount};
+    const body={key:q.key,days};
+    await call('/which-days?dry_run=true',body);
+    assert.deepEqual(rows(),before);
+    const saved=await call('/which-days',body);
+    const after=rows();
+    assert.ok(after.every(s=>s.basis==='steam-day' && !s.started_at && !s.ended_at && s.confidence==='window'));
+    assert.deepEqual(after.map(s=>s.note).filter(Boolean),['My last race']);
+    assert.equal(after.reduce((n,s)=>n+s.minutes,0),180);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM play_hours').get().n,0);
+    const actual=Object.fromEntries(db.prepare('SELECT day,minutes FROM play_days').all().map(r=>[r.day,r.minutes]));
+    assert.deepEqual(actual,Object.fromEntries(Object.entries(days).filter(([,v])=>v)));
+    assert.equal(db.prepare('SELECT SUM(playtime_min) n FROM entries').get().n,180);
+    await call('/which-days',body,409);
+    const undo=await call('/changes/'+saved.change.id+'/undo',{});
+    assert.deepEqual(rows(),before);
+    await call('/changes/'+undo.change.id+'/undo',{});
+    assert.deepEqual(rows(),after);
+  });
+}
+
+for (const action of ['exact','note','observed','excluded','offline','different device','gap','removed']) {
+  test('Steam daily • reject stale group after '+action,async t=>{
+    const {db,id,report,rows}=await dailyReport(t);
+    const key=(await report()).key;
+    const sql={
+      exact:"UPDATE sessions SET confidence='exact' WHERE id="+id,
+      note:"UPDATE sessions SET note='Other phone' WHERE id!="+id,
+      observed:"INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,session_id) VALUES (1,'1',1,2,"+id+")",
+      excluded:'UPDATE entries SET excluded=1',
+      offline:"UPDATE sessions SET note='Includes offline play reported on reconnect' WHERE id="+id,
+      'different device':"UPDATE sessions SET device='deck' WHERE id="+id,
+      gap:"UPDATE sessions SET basis='gap' WHERE id="+id,
+      removed:'DELETE FROM sessions WHERE id!='+id
+    };
+    if(action==='observed') db.exec("INSERT INTO accounts(platform,name,created_at) VALUES ('steam','s',0)");
+    db.exec(sql[action]);
+    const before=rows();
+    for(const suffix of ['?dry_run=true','']) await call('/which-days'+suffix,{key,days:{'2025-05-12':180}},409);
+    assert.deepEqual(rows(),before);
+  });
+}
+
+test('Steam daily • guard bad minutes, dates, metadata and impossible allocations',async t=>{
+  const {db,report,rows}=await dailyReport(t,1);
+  const key=(await report()).key,before=rows();
+  for (const days of [{'2025-05-11':180},{'2025-05-12':-1},{'2025-05-13':181},{'2025-05-12':1.5},
+    {'2025-05-12':'180'},{'2025-05-12':179},{'2025-05-12':null,'2025-05-13':180}])
+    await call('/which-days',{key,days},400);
+  await call('/which-days',{key,answer:'keep'},400);
+  assert.deepEqual(rows(),before);
+  db.prepare('UPDATE entries SET hist=?').run(JSON.stringify({release_at:Date.UTC(2025,4,13)}));
+  assert.equal(await report(),undefined);
+  await call('/which-days',{key,days:{'2025-05-12':180}},409);
+});

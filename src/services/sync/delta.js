@@ -1,9 +1,71 @@
 // The heart of a read: a title's total went up by delta minutes since the last read, over [ws, we].
 // Where that play goes: presence spans, the platform's last-played stamp, a lump over days without a sync.
+import { steamReleaseStart } from '../release-evidence.js';
 import { allocate } from '../inference.js';
 import { isGap, GAP_ASK_MIN, ASK_MS } from '../gaps.js';
 import { deviceDelta, intSplit } from '../model.js';
 import { MIN, HOUR, DAY, PIN_MAX, TYPICAL_SESSION, startOfDay, localDay, GAP_DAY_MAX, GAP_ALL_MAX, addDays } from '../sync.js';
+
+// A counter read once a day gives only the LAST launch, even if the
+// game was closed and reopened. Estimate only when the calendar day
+// would change. Keep live observations and earlier launches authoritative.
+function dailySteamParts(env, entry, launch, minutes, ws, we) {
+  const { account, db, typical } = env;
+  const midnight = startOfDay(we);
+  const room = Math.floor((we - launch) / MIN);
+  if (we - ws < 20 * HOUR || we - ws > 28 * HOUR || !(ws < launch && launch < we) ||
+      addDays(startOfDay(ws), 1) !== midnight || launch + minutes * MIN <= midnight ||
+      minutes < 75 || minutes > Math.min(2 * typical.long, 8 * 60) || room < 1 ||
+      env.items.some(x => String(x.extId) !== String(entry.ext_id) &&
+        x.lastPlayedAt >= ws && x.lastPlayedAt <= we)) return null;
+
+  const release = steamReleaseStart(entry);
+  if (release && release >= midnight) {
+    // A launch-day session can be longer than usual. Do not split it
+    // back into yesterday merely because it crossed a length threshold.
+    if (room >= minutes) return { first:0, last:minutes, start:launch, end:launch };
+    return null;
+  }
+
+  // A long increment or too little time since launch already warrants
+  // a split. Otherwise require a launch unusually late for this account.
+  // Measure the evening across midnight without wrapping at 00:00.
+  // Don't send a morning or afternoon launch back to last night. A
+  // previous game on the same morning is entirely plausible too.
+  if (launch >= midnight + 2 * HOUR) return null;
+  if (room >= minutes) {
+    const clock = time => {
+      const d = new Date(time);
+      return (d.getHours() * 60 + d.getMinutes() + 720) % 1440 - 720;
+    };
+    const hour = clock(launch);
+    if (minutes <= typical.long && Math.abs(hour) >= 120) return null;
+    const prior = db.prepare(`SELECT s.started_at FROM sessions s JOIN entries e ON e.id=s.entry_id
+      WHERE e.account_id=? AND s.kind='play' AND s.sort_time BETWEEN ? AND ?
+        AND s.started_at IS NOT NULL AND s.confidence IN ('pinned','exact')
+      ORDER BY s.sort_time DESC LIMIT 50`).all(account.id, ws - 60 * DAY, ws);
+    const times = prior.map(s => clock(s.started_at)).sort((a,b) => a-b);
+    if (times.length < 3) {
+      if (minutes <= typical.long && minutes < 1.5 * typical.median) return null;
+    } else {
+      const mid = Math.floor(times.length / 2);
+      const usual = times.length % 2 ? times[mid] : (times[mid-1] + times[mid]) / 2;
+      if (launch >= midnight && usual >= 0 && Math.abs(usual - hour) < 120) {
+        return { first:0, last:minutes, start:launch, end:launch };
+      }
+      if (minutes <= typical.long && hour < usual + 120) return null;
+    }
+  }
+
+  // Without a second clock neither sitting has a better claim to
+  // the minutes. Bound both by the report and leave the first untimed.
+  const last = Math.min(room, Math.round(minutes / 2));
+  const first = minutes - last;
+  const end = Math.min(midnight, launch - 5 * MIN);
+  const start = Math.max(ws, end - (first + 120) * MIN);
+  if (end - start <= (first + 10) * MIN) return null;
+  return { first, last, start, end };
+}
 
 /** recordDelta(entry, it, delta, ws, we, prevMeta) for one read (env: startRun's answer). */
 export function deltaRecorder(env) {
@@ -261,6 +323,20 @@ export function deltaRecorder(env) {
       }
     }
 
+    // Steam credits minutes on exit. Even after a missed daily read, a
+    // launch already seen running at ws explains this entire increase
+    // if it crosses that read and the launch has not changed since.
+    if (isGap(ws, we) && env.account.platform === 'steam' && source === 'sync' &&
+        model.lastPlayed === 'start' && model.update === 'on-exit' &&
+        !offline && !observed && !spans.length && !pending.length && remaining === delta &&
+        remaining <= PIN_MAX && launch && launch === entry.last_played_at && launch < ws &&
+        launch + remaining * MIN > ws && !sessionAt.get(entry.id, launch) &&
+        !occupied({ id:-1 }, launch, launch + remaining * MIN)) {
+      play(entry, title, { minutes:remaining, windowStart:launch, windowEnd:we,
+        started:launch, ended:launch + remaining * MIN, confidence:'pinned', device });
+      return;
+    }
+
     // G) days without a sync (the iPhone app not opened, a server that was off): one lump for
     //    several days. Never all on one day: spread over days of the gap (the last-played day
     //    always one of them, its share the sitting that ended then; not the days presence
@@ -403,6 +479,21 @@ export function deltaRecorder(env) {
         if (ids.length) { markGap.run(JSON.stringify(ids)); gapSpans.push([Math.min(ws, from), end]); }
       } });
       return;
+    }
+
+    if (env.account.platform === 'steam' && source === 'sync' &&
+        model.update === 'on-exit' && model.lastPlayed === 'start' && !oneLaunch &&
+        !env.initial && !offline && !observed && !spans.length && !pending.length && remaining === delta &&
+        !(entry.last_played_at && entry.last_played_at < ws &&
+          entry.last_played_at >= ws - model.max_session_min * MIN && !sessionAt.get(entry.id, entry.last_played_at))) {
+      const parts = dailySteamParts(env, entry, launch, remaining, ws, we);
+      if (parts && !occupied({ id:-1 }, parts.start, launch + parts.last * MIN)) {
+        play(entry, title, { minutes:parts.last, windowStart:ws, windowEnd:we,
+          started:launch, ended:launch + parts.last * MIN, confidence:'pinned', device });
+        if (parts.first) play(entry, title, { minutes:parts.first, windowStart:parts.start, windowEnd:parts.end,
+          confidence:'window', device });
+        return;
+      }
     }
 
     // 3) one continuous session, pinned by last played (start or end, per platform)

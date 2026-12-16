@@ -273,3 +273,44 @@ for (const runtime of ['ios', 'server']) {
     assert.deepEqual(h.rec.pageErrors, []);
   });
 }
+
+for (const runtime of ['ios','server']) {
+  test('Steam daily • '+runtime+' • fix dates without guessing times on a small phone',{skip:skipReason||false},async t=>{
+    const s=await startApp({runtime});
+    t.after(()=>s.close());
+    const game=await s.ok('/games',{method:'POST',body:{title:'Evening race'}});
+    const at=(d,h)=>new Date(2025,4,d,h).getTime();
+    const play=await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes:180,started_at:at(13,0),note:'Final lap'}});
+    s.db.prepare("UPDATE entries SET platform='steam' WHERE game_id=?").run(game.id);
+    s.db.prepare("UPDATE sessions SET source='sync',confidence='pinned',window_start=?,window_end=? WHERE id=?")
+      .run(at(12,4),at(13,4),play.id);
+    const h=await openPage(browser,s.origin,{viewport:PHONE_SMALL,reducedMotion:'reduce'});
+    t.after(()=>h.close());
+    const p=h.page;
+    p.setDefaultTimeout(9000);
+    await p.goto(s.origin+'/sessions');
+    await waitView(p);
+    await p.locator('[data-sid="'+play.id+'"] [data-edit-session]').click();
+    await p.locator('#session-note').fill('Do not lose my edit');
+    assert.ok(await p.locator('#s-days').isDisabled());
+    await p.locator('#session-note').fill('Final lap');
+    await p.getByRole('button',{name:'Choose days without times'}).click();
+    await p.locator('[data-choice=first]').click();
+    await p.locator('#fx-go:enabled').waitFor();
+    await p.locator('[data-choice=both]').click();
+    await p.locator('#steam-first').fill('181');
+    assert.ok(await p.locator('#fx-go').isDisabled());
+    await p.locator('#steam-first').fill('75');
+    assert.equal(await p.locator('#steam-rest').textContent(),'1h 45m');
+    await p.locator('.fx-body').getByText(/Your total stays at 3h/).waitFor();
+    assert.ok(await p.locator('.fx-sheet .mb').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await p.locator('#fx-go').click();
+    await p.locator('.toast-msg',{hasText:'Evening race'}).waitFor();
+    const saved=(await s.ok('/sessions?game_id='+game.id)).items;
+    assert.deepEqual(saved.map(r=>r.minutes).sort((a,b)=>a-b),[75,105]);
+    assert.ok(saved.every(r=>r.day_confirmed && !r.precise));
+    assert.deepEqual(saved.map(r=>r.note).filter(Boolean),['Final lap']);
+    assert.equal((await s.ok('/games/'+game.id)).minutes,180);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

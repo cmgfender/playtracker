@@ -56,6 +56,20 @@ export function knownLaunch(e) {
   return launchDay(system,e.title) || (game ? game.release_on || String(game.year) : null);
 }
 
+// Bound guesses for this Steam copy only. An explicitly distinguished
+// release wins over a store listing shared with a later edition.
+export function steamReleaseStart(entry) {
+  const known = knownLaunch(entry);
+  if (known) return localDay(known.length === 4 ? known + '-01-01' : known);
+  if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
+  const stamp = JSON.parse(entry.hist || '{}')?.release_at;
+  if (!(Number.isFinite(stamp) && stamp > 0 && stamp <= 8640000000000000)) return null;
+  // The store sends a calendar date. Date.parse may give UTC midnight.
+  if (stamp % 86400000 === 0) return localDay(calendarDay(stamp));
+  const d = new Date(stamp);
+  return d.setHours(0,0,0,0);
+}
+
 // A file can supply a year or a month. The boundary in hist is for arithmetic.
 // Older files used local noon on the first day for both partial and exact dates.
 // When that is ambiguous, keep the less precise value.

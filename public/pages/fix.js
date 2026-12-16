@@ -248,7 +248,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         try {
           const p = await sel.request(true, el);
           if (my !== seq || !el.isConnected) return;
-          out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${sel.preview ? sel.preview(p) : effectHtml(p.effect, p.kind)}`;
+          out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${sel.preview ? sel.preview(p, el) : effectHtml(p.effect, p.kind)}`;
           out.style.minHeight = '';
           go.disabled = false;
         } catch (e) {
@@ -310,11 +310,54 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
   });
 }
 
-/**
- * "Which days did you play?": a platform reported one lump of minutes for several days (the app
- * was not opened, the server was off). Vestigo spread it evenly; you can say the days. The last
- * day takes what is left, so the days always add up to what the platform reported.
- */
+/** Reconcile one Steam report without asking for an imaginary clock time. */
+export function steamDaysSheet(item, onDone) {
+  const [a,b] = item.days;
+  const label = d => esc(new Date(d.day + 'T12:00:00').toLocaleDateString(undefined,
+    { weekday:'short', month:'short', day:'numeric', year:'numeric' }));
+  const total = item.minutes;
+  const min = Math.max(1, total - b.max);
+  const max = Math.min(a.max, total - 1);
+  const input = el => el.querySelector('#steam-first');
+  const read = el => input(el).valueAsNumber;
+  const summary = first => [first && label(a) + ' · ' + exactPlaytime(first),
+    first !== total && label(b) + ' · ' + exactPlaytime(total - first)].filter(Boolean).join('<br>');
+  const save = amount => ({
+    cta:'Save days',
+    request:(dry,el) => {
+      const first = amount(el);
+      return fixCall('/which-days', { body:{ key:item.key, days:{ [a.day]:first, [b.day]:total-first } } })(dry);
+    },
+    preview:(_p,el) => `<p class="fx-note">${summary(amount(el))}</p><p class="small muted">Your total stays at ${exactPlaytime(total)}. Only the dates are saved.</p>`
+  });
+  const choices = [a,b].filter(d => d.max >= total).map(d => ({
+    id:d === a ? 'first' : 'second', label:'All on ' + label(d), ...save(() => d === a ? total : 0)
+  }));
+  if (min <= max) {
+    const initial = Math.min(max, Math.max(min, a.minutes && b.minutes ? a.minutes : Math.round(total / 2)));
+    choices.push({
+      id:'both', label:'I played on both days', desc:'Enter the first day. The rest goes on the second.',
+      input:`<div class="field"><label for="steam-first">${label(a)} · minutes</label>
+        <input class="input" type="number" inputmode="numeric" id="steam-first" step="1" min="${min}" max="${max}" value="${initial}"></div>
+        <p class="small muted" aria-live="polite">${label(b)} · <output id="steam-rest">${exactPlaytime(total - initial)}</output></p>`,
+      ready:el => Number.isInteger(read(el)) && read(el) >= min && read(el) <= max,
+      waiting:`Enter ${min} to ${max} whole minutes for the first day.`,
+      mount(el) {
+        input(el).addEventListener('input', () => {
+          const n = read(el);
+          el.querySelector('#steam-rest').textContent = Number.isInteger(n) && n >= min && n <= max ? exactPlaytime(total - n) : '—';
+        });
+      },
+      ...save(read)
+    });
+  }
+  return fixSheet({ title:'When did you play ' + esc(item.title) + '?',
+    lead:`Steam counted <b>${exactPlaytime(total)}</b> between checks. ${item.parts > 1 ? 'Both entries from that check will update together.' : ''}`,
+    intro:`<p class="small muted">Current estimate<br>${summary(a.minutes)}</p>`,
+    choices, onDone });
+}
+
+/** Multi-day gaps. The last day takes what is left of the platform total. */
 export function whichDaysSheet(item, { onDone = rerender } = {}) {
   const id = 'wd';
   const day = (k) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
