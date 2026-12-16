@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { tx } from '../db.js';
+import { tx, migrate, titleRules } from '../db.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
@@ -151,6 +151,53 @@ function replace(db, source) {
     refuse('The restored library could not be verified. No changes made.');
 }
 
+// Only the working copy may be migrated. Keep the original read-only for
+// both preview and restore. A fresh copy must reproduce the approved hash.
+function openSource(file, current) {
+  let db, work;
+  const close = () => {
+    try { db?.close(); } finally {
+      if (work) {
+        try { fs.unlinkSync(work); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+      }
+    }
+  };
+  try {
+    db = new DatabaseSync(file, { readOnly:true });
+    db.exec('PRAGMA trusted_schema=OFF');
+    const version = db.prepare('PRAGMA user_version').get().user_version;
+    if (version > current) refuse('This backup needs a newer version of Vestigo. Update Vestigo and preview it again. Your library is unchanged.');
+    if (version < 1) refuse('This file has no Vestigo database version. Choose another backup. Your library is unchanged.');
+    if (version < current) {
+      if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
+        refuse('The saved copy failed its integrity check.');
+      }
+      const temp = file + '.' + randomUUID() + '.partial';
+      // A backup can contain account settings. Create the temporary file
+      // privately on the server. The embedded engine uses its app container.
+      if (fs.openSync) {
+        const fd = fs.openSync(temp, 'wx', 0o600);
+        work = temp;
+        fs.closeSync(fd);
+      } else work = temp;
+      db.prepare('VACUUM INTO ?').run(temp);
+      db.close();
+      db = null;
+      // The native engine must not mark an iCloud edit during a preview.
+      db = new DatabaseSync(temp, /** @type {any} */ ({ uncounted: true }));
+      db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=MEMORY');
+      migrate(db);
+      titleRules(db);
+    }
+    db.exec('PRAGMA query_only=ON; BEGIN');
+    return {source:db, upgraded:version < current, close};
+  } catch (err) {
+    close();
+    if (err instanceof HttpError) throw err;
+    refuse('Couldn’t prepare this backup. Check free space and try another saved copy. Your library is unchanged.');
+  }
+}
+
 export function restoreHandler(app, backupFile, canDownload, dry) {
   const { db, backups } = app;
   let pending;
@@ -164,9 +211,8 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
     const version = () => JSON.stringify([name,stat.size,stat.mtimeMs,dataVersion(db)]);
     const preview = dry(c);
     if (!preview && (!pending || pending.token !== c.body?.token || pending.until < Date.now() || pending.version !== version())) stale();
-    const source = new DatabaseSync(file, { readOnly:true });
+    const {source, upgraded, close} = openSource(file, db.prepare('PRAGMA user_version').get().user_version);
     try {
-      source.exec('PRAGMA trusted_schema=OFF; BEGIN');
       check(db,source);
       const before = summary(db);
       const after = summary(source);
@@ -174,7 +220,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
         const hash = savedContent();
         const games = compareGames(db,source,hash);
         pending = { token:randomUUID(), version:version(), until:Date.now()+300000, content:hash.digest() };
-        return { before, after, games, token:pending.token };
+        return { before, after, games, token:pending.token, ...(upgraded ? { upgraded:true } : {}) };
       }
       const expected = pending;
       pending = null;
@@ -188,6 +234,6 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
         replace(db,source);
         return { ok:true, safety, after };
       });
-    } finally { source.close(); }
+    } finally { close(); }
   };
 }

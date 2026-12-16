@@ -309,6 +309,7 @@ function restoreComparison(file, preview) {
       ${x.fields?.length ? '<div class="muted">' + esc(fields(x.fields)) + '</div>' : ''}</div>`);
   return `<section class="lr-restore-preview">
     <p>Saved ${esc(fmtDate(file.at))} · ${esc(fmtTime(file.at))}</p>
+    ${preview.upgraded ? '<p>This backup is from an older version of Vestigo. We updated a temporary copy for comparison. The original backup stays unchanged.</p>' : ''}
     <table aria-label="Library comparison"><thead><tr><th scope="col">Library</th><th scope="col">Now</th><th scope="col">After restore</th></tr></thead>
       <tbody>${row('Games','games')}${row('Play sessions','sessions')}${row('Playtime','minutes')}</tbody></table>
     <p><b>${games.added} added · ${games.removed} removed · ${games.modified} changed</b></p>
