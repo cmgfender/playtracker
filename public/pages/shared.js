@@ -634,7 +634,9 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         if (!say?.active()) return 'Say what you played: the game, how long and when.';
         if (!picked) {
           if (!byHand && found?.choices) return 'Choose the game you played above, or search for it.';
-          if (namesDown && !byHand) return 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
+          if (namesDown && !byHand) return state.runtime === 'ios'
+            ? 'Couldn’t load your game list. Search below or try again in a moment.'
+            : 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
           return loading ? 'Finding the game…' : nearHit ? `Which game? Did you mean ${esc(nearHit.title)}? Pick it above, or search for it.` : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
         }
         return say.waiting();

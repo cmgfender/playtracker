@@ -616,9 +616,9 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
         return `<li class="say-play say-session" data-i="${i}">
         <div class="say-grid">
           ${f('from', 'Day', `<input class="input" data-f="from" type="date" value="${dayIn(p.from)}" max="${todayKey()}">`)}
-          ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0.1" max="24" step="0.25" inputmode="decimal" value="${Math.round((p.minutes / 60) * 100) / 100}">`, p.minutes_by)}
+          ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0.01" max="24" step="any" inputmode="decimal" value="${Math.round((p.minutes / 60) * 100) / 100}">`, p.minutes_by)}
         </div>
-        <div class="say-meta tiny muted"><span>A session${p.end_at ? `, ending ${p.end_at === 'now' ? 'now' : `around ${esc(timeWords(p.end_at))}`}` : ''}</span>${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}</div>
+        <div class="say-meta tiny muted"><span><b data-exact-duration>${exactPlaytime(p.minutes)}</b> · A session${p.end_at ? `, ending ${p.end_at === 'now' ? 'now' : `around ${esc(timeWords(p.end_at))}`}` : ''}</span>${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}</div>
       </li>`;
       }
       return `<li class="say-play" data-i="${i}">
@@ -633,6 +633,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     }).join('');
     const why = r.plays.flatMap((p) => p.why);
     const asks = r.asks.map((a) => {
+      if (a.kind === 'duration') return '<p class="say-ask">I found two lengths of play. Give one total, or separate sessions with “then”, like “1h yesterday, then 30m today”.</p>';
       if (a.kind === 'on') return `<div class="say-ask"><span class="small">Where did you play it?</span><div class="chips">${a.options.map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div>${a.options.length ? '' : '<span class="tiny muted">Add “on” and the console to what you typed, like “on PS2”.</span>'}</div>`;
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
@@ -689,6 +690,8 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     x.closest('.say-f')?.classList.remove('guess');
     x.closest('.say-f')?.querySelector('.say-tag')?.remove();
     const p = playOf(i);
+    const duration = x.closest('.say-play').querySelector('[data-exact-duration]');
+    if (duration) duration.textContent = p.minutes ? exactPlaytime(p.minutes) : 'Enter a duration';
     const per = x.closest('.say-play').querySelector('[data-perday]');
     if (per) per.textContent = p.from && p.to && p.minutes ? `About ${Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10} hours a day` : '';
     clearTimeout(te); te = setTimeout(() => refresh?.(), 350);
@@ -728,6 +731,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   const edited = () => state.res.plays.map((_, i) => playOf(i));
   const problem = () => {
     if (!state.res) return null;
+    if (state.res.asks.some(a => a.kind === 'duration')) return 'Give one total or separate the sessions with “then”.';
     if (state.res.asks.length) return 'Answer the question under what you typed.';
     const ps = edited();
     if (ps.some((p) => !p.on && !p.session)) return 'Say where you played it.';

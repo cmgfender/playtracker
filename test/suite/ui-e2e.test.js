@@ -2241,10 +2241,12 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(await m.innerText(), /POST \/api\/v1\/accounts\/:id\/report/);
       await m.locator('[name=name]').fill('Playnite');
       await m.locator('#acc-save').click();
-      await toast(page, 'Account created');
-      await toast(page, 'Sync complete');
+      await toast(page, 'Account created · waiting for the first report');
       await waitView(page);
       await card('Playnite').waitFor();
+      assert.equal(await page.locator('#toasts .toast', { hasText: 'Sync complete' }).count(), 0,
+        'a push account has no automatic first import');
+      assert.equal(await card('Playnite').locator('[data-sync]').count(), 0);
       let acc = (await S.ok('/accounts')).find((a) => a.name === 'Playnite');
       assert.equal(acc.platform, 'custom');
       assert.ok(acc.enabled);

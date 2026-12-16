@@ -99,3 +99,31 @@ for(const [field,value,notice] of [['ended','','Choose when'],['h','-1','whole h
     assert.deepEqual(h.rec.pageErrors,[]);
   });
 }
+
+for(const runtime of ['server','ios']) {
+  test('Typed play • '+runtime+' • unclear hours, amended to two precise sessions',{skip:skipReason||false},async t=>{
+    const s=await startApp({runtime});
+    t.after(()=>s.close());
+    const game=await s.ok('/games',{method:'POST',body:{title:'Hollow Knight'}});
+    const h=await openPage(browser,s.origin,{viewport:PHONE_SMALL,reducedMotion:'reduce'});
+    t.after(()=>h.close());
+    const p=h.page;
+    p.setDefaultTimeout(9000);
+    await p.goto(s.origin+'/game/'+game.id);
+    await waitView(p);
+    await p.locator('#g-log').click();
+    const field=p.locator('#add-say');
+    await field.fill('one hour or 2 hours yesterday');
+    await p.locator('.say-ask',{hasText:'two lengths'}).waitFor();
+    assert.equal(await p.locator('#fx-go').isDisabled(),true);
+    await field.fill('1 hour and 30 minutes 2 days ago and 45m yesterday');
+    await p.locator('#fx-go:enabled').waitFor();
+    assert.deepEqual(await p.locator('[data-exact-duration]').allTextContents(),['1h 30m','45m']);
+    await p.locator('#fx-go').click();
+    await p.locator('#fx-go').waitFor({state:'detached'});
+    const saved=await s.ok('/sessions?game_id='+game.id);
+    assert.deepEqual(saved.items.map(x=>x.minutes).sort((a,b)=>a-b),[45,90]);
+    assert.equal((await s.ok('/games/'+game.id)).minutes,135);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}
