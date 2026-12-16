@@ -439,6 +439,8 @@ export class SyncService {
     for (const a of db.prepare("SELECT id, json_extract(state, '$.rate_limited_until') u FROM accounts").all()) {
       if (a.u > Date.now()) this.quota.set(a.id, { remaining: 0, blockedUntil: a.u });
     }
+    this.presencePolls = new Map();
+    this.confirmedPresence = null; // only a phone requires a new confirmation on each return
     this.presenceState = new Map(); // accountId -> { lastPoll, failures, error }
     this.presencePaused = false; // the iOS app in the background: no live polls, scheduled syncs only
     this.timer = null;
@@ -496,7 +498,7 @@ export class SyncService {
   /** Drop what is kept in memory for a deleted account (its id may be reused by the next one). */
   forget(id) {
     this.quota.delete(id);
-    this.presenceState.delete(id);
+    this.resetPresence(id);
     this.soon.delete(id);
     this.achHour.delete(id);
     this.generation.set(id, (this.generation.get(id) || 0) + 1); // its work still in flight is stale
@@ -1024,6 +1026,7 @@ export class SyncService {
       this.refreshNext(account.id);
       this.plog.info(`${account.platform}/${account.name}: session ended, syncing in ${Math.round(delay / 60000)} min`);
     }
+    if (!this.presencePaused) this.confirmedPresence?.add(account.id);
     return { open: ids.size, closed };
   }
 
@@ -1165,16 +1168,26 @@ export class SyncService {
     return n;
   }
 
+  resetPresence(id) {
+    this.confirmedPresence?.delete(id);
+    this.presenceState.delete(id);
+    this.presencePolls.delete(id);
+  }
+
   async pollPresence(account) {
     const provider = providers[account.platform];
-    const st = this.presenceState.get(account.id) || { failures: 0 };
+    const st = { failures: 0, ...this.presenceState.get(account.id) };
+    this.presencePolls.set(account.id, st);
     const now = Date.now();
     const ctx = this.ctxFor(account);
-    const live = this.lease(account.id);
+    const live = () => this.presencePolls.get(account.id) === st && !this.stopping;
     try {
       const res = await provider.presence(account, ctx);
-      if (res === null) return; // provider declined (no budget / not configured yet)
-      if (!live()) return; // the account was deleted meanwhile
+      if (!live()) return; // paused, locked, disconnected or credentials changed during this request
+      if (res === null) {
+        this.confirmedPresence?.delete(account.id);
+        return;
+      }
       if (res.state) this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ...res.state }), account.id);
       st.error = res.unavailable || null;
       // the last non-empty raw report, for diagnostics
@@ -1189,22 +1202,30 @@ export class SyncService {
       if (st.failures >= 3) this.plog.info(`${account.platform}/${account.name}: presence recovered`);
       st.failures = 0;
     } catch (err) {
+      if (!live()) return;
+      this.confirmedPresence?.delete(account.id);
       st.failures++;
       st.error = err.message;
       // log the first failure and then only every 10th to avoid flooding
       if (st.failures === 1 || st.failures % 10 === 0) this.plog.warn(`${account.platform}/${account.name}: presence check failed (${st.failures}x): ${err.message}`, { account_id: account.id });
     } finally {
       st.lastPoll = now;
-      if (live()) this.presenceState.set(account.id, st);
+      if (live()) {
+        this.presenceState.set(account.id, st);
+        this.presencePolls.delete(account.id);
+      }
     }
   }
 
   nowPlaying() {
+    if (this.presencePaused) return [];
     const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name,
         e.game_id, g.title, g.cover_url
       FROM presence p JOIN accounts a ON a.id = p.account_id
       LEFT JOIN entries e ON e.account_id = p.account_id AND e.ext_id = p.ext_id LEFT JOIN games g ON g.id = e.game_id
-      WHERE p.ended_at IS NULL AND p.last_seen_at > ? AND (p.session_id IS NULL OR p.session_id != 0)`).all(Date.now() - 20 * MIN)
+      WHERE a.enabled=1 AND COALESCE(json_extract(a.config, '$.presence'), '') <> 'off'
+        AND p.ended_at IS NULL AND p.last_seen_at > ? AND (p.session_id IS NULL OR p.session_id != 0)`).all(Date.now() - 20 * MIN)
+      .filter(r=>!this.confirmedPresence || this.confirmedPresence.has(r.account_id))
       .map((r) => ({ ...r, title: r.title || r.presence_title || r.ext_id, minutes: Math.round((r.last_seen_at - r.started_at) / MIN) }));
     // Steam's play Xbox reported from the PC before its next poll marks it an echo
     const steam = rows.filter((r) => r.platform === 'steam');
@@ -1263,9 +1284,14 @@ export class SyncService {
     // Failures that never reached the network then don't hold the sync back: the device is very
     // likely online again, and a trip's worth of offline opens otherwise delayed it by up to 6 hours
     const tick = async ({ returning = false } = {}) => {
-      const rows = this.db.prepare('SELECT * FROM accounts WHERE enabled = 1').all().map(parseAccount);
+      const rows = this.db.prepare('SELECT id FROM accounts WHERE enabled = 1').all();
       const now = Date.now();
-      for (const a of rows) {
+      for (const {id} of rows) {
+        // A preceding account's poll may have yielded across a lock or
+        // settings edit. Never poll a snapshot of the previous credentials.
+        if (this.stopping || (this.presencePaused && !returning)) return;
+        const a = this.account(id);
+        if (!a?.enabled) continue;
         const provider = providers[a.platform];
         const next = this.computeNext(a);
         if (a.next_sync_at !== next) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id));
@@ -1287,18 +1313,26 @@ export class SyncService {
     };
     // cover art for titles imported before cover lookup existed (or added since), and achievements
     // of titles read before they were stored (the one-time back-fill after an upgrade)
-    this.coverTimer = setTimeout(() => {
+    const maintenance = () => {
+      if (this.stopping) return;
+      if (this.presencePaused) {
+        this.deferredMaintenance = maintenance;
+        return;
+      }
       for (const a of this.db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }
-    }, 20_000);
+    };
+    this.coverTimer = setTimeout(maintenance, 20_000);
     this.coverTimer.unref?.();
     // one tick at a time: a platform hanging on a presence poll must not start another poll of
     // the same account every 30 seconds (requests are bounded by their timeouts)
     this.tickOnce = tick;
     const run = () => {
-      if (this.ticking) return;
+      // A timer can fire during a short iOS save window. Only the host's
+      // explicit syncDue may start a new import while backgrounded.
+      if (this.ticking || this.presencePaused || this.stopping) return;
       this.ticking = true;
       tick().catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
     };
@@ -1315,7 +1349,8 @@ export class SyncService {
    */
   async syncDue() {
     if (!this.tickOnce || this.stopping) return { ran: 0 };
-    while (this.ticking) await new Promise((r) => setTimeout(r, 100));
+    while (this.ticking && !this.stopping) await new Promise((r) => setTimeout(r, 100));
+    if (this.stopping) return { ran: 0 };
     this.ticking = true;
     try { await this.tickOnce({ returning: true }); } finally { this.ticking = false; }
     const pending = [...this.running.values()];
@@ -1325,7 +1360,18 @@ export class SyncService {
 
   /** Live presence polls off (the app went to the background) or back on. */
   setPresencePaused(paused) {
+    // Do not erase observed play or reset the polling budget. Invalidate
+    // outstanding requests and live badges across an actual scene change.
+    if (!this.confirmedPresence || this.presencePaused !== !!paused) {
+      this.confirmedPresence = new Set();
+      this.presencePolls.clear();
+    }
     this.presencePaused = !!paused;
+    if (!paused && this.deferredMaintenance && !this.stopping) {
+      this.coverTimer = setTimeout(this.deferredMaintenance, 20_000);
+      this.coverTimer.unref?.();
+      this.deferredMaintenance = null;
+    }
   }
 
   stop() {

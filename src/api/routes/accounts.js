@@ -129,6 +129,7 @@ export function register(r, app, ctx) {
     }
     db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
       .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
+    if (!enabled || config.presence !== a.config.presence || creds(config) !== creds(a.config)) sync.resetPresence(a.id);
     sync.refreshNext(a.id);
     return publicAccount(sync.account(a.id), sync);
   }, { summary: 'Update an account (name, credentials, enabled, schedule override)', body: '{ name?, config?, enabled?, schedule?: { schedule_mode, schedule_every, schedule_time, … } | null }' });

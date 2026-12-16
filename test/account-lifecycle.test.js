@@ -318,3 +318,31 @@ for (const platform of ['steam','xbox','psn','nintendo']) {
     assert.deepEqual((await call('/games')).items.map(g=>g.minutes).sort((a,b)=>a-b),[30,120]);
   });
 }
+
+for (const action of ['pause','turn off tracking','background','disconnect','change key','ordinary update']) {
+  test('Current game • '+action+' after a live report',async t=>{
+    const db=library(t);
+    provider(t,'steam',async()=>result(90));
+    const a=await link('steam');
+    await report(a,90);
+    const push=()=>call('/accounts/'+a.id+'/presence',{playing:[{id:'same-id',title:'Old favourite'}]});
+    const current=()=>call('/now-playing');
+    engine.setForeground(true);
+    await push();
+    assert.equal((await current()).length,1);
+    switch(action) {
+      case 'pause': await patch(a,{enabled:false});break;
+      case 'turn off tracking': await patch(a,{config:{presence:'off'}});break;
+      case 'background': engine.setForeground(false);engine.setForeground(true);break;
+      case 'disconnect': await remove(a);break;
+      case 'change key': await patch(a,{config:{api_key:'b'.repeat(32)}});break;
+      case 'ordinary update': await patch(a,{name:'Personal'});engine.setForeground(true);break;
+    }
+    assert.equal((await current()).length,action==='ordinary update'?1:0);
+    assert.equal(total(db),action==='disconnect'?0:90);
+    if(action==='background'){
+      await push();
+      assert.equal((await current()).length,1);
+    }
+  });
+}
