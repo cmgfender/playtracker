@@ -9,3 +9,9 @@ The initial page left the app container empty while sign-in and preferences were
 * Node 26.15.0, server-start and offline-browser locally, 63 passed with zero skips.
 * Four Chromium cases hold a request open on purpose. They inspect the initial status and require the library, password form or retry path after release. The retry must reach the library. They exercise both themes and both motion settings.
 * The original iPhone run is evidence of the observation only. It used the earlier page. Confirm the changed page on iOS before treating visual continuity as verified there.
+
+## CI verification
+
+Two Linux runners for run 49900049192 received HTTP 401 from auth.docker.io when loading the public node:26-alpine base image. This stopped the job before npm test. Move the required unpublished container check after the browser suite and retry that build once with an empty temporary Docker configuration only for this registry authentication error. The ownership assertion remains mandatory. Publishing and its credentials are untouched.
+
+The workflow parsed as YAML. A local simulated CLI checked six paths, normal success, registry authentication error with successful and failed retries, Dockerfile failure, another host's 401 and a 429. Only the two matching errors retried, and an unsuccessful retry failed the check.
