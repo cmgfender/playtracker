@@ -298,3 +298,33 @@ for (const runtime of ['server','ios']) for (const scenario of ['rename','replac
     assert.deepEqual(h.rec.pageErrors,[]);
   });
 }
+
+for (const runtime of ['server','ios']) for (const platform of ['steam','xbox','psn','nintendo']) {
+  test('Downloaded library • '+runtime+' • rename '+platform+' before sign-in arrives',{skip:skipReason||false},async t=>{
+    const s=await startApp({runtime});
+    t.after(()=>s.close());
+    // A cloud copy has no secrets. Optional fields may have never been set.
+    const original=platform==='steam'?{steam_id:'76561198000000001'}:{};
+    const config=JSON.stringify(original);
+    const result=s.db.prepare('INSERT INTO accounts(platform,name,config,enabled,created_at) VALUES (?,?,?,0,?)')
+      .run(platform,'Old library',config,Date.now());
+    const id=Number(result.lastInsertRowid);
+    const h=await openPage(browser,s.origin,{viewport:PHONE,reducedMotion:'reduce'});
+    t.after(()=>h.close());
+    const p=h.page;
+    p.setDefaultTimeout(9000);
+    await p.goto(s.origin+'/accounts');
+    await waitView(p);
+    await p.locator('[data-edit="'+id+'"]').click();
+    await p.locator('#acc-name').fill('Family games');
+    const sent=p.waitForRequest(r=>r.method()==='PATCH' && new URL(r.url()).pathname==='/api/v1/accounts/'+id);
+    await p.locator('#acc-save').click();
+    const request=await sent;
+    assert.deepEqual(request.postDataJSON(),{name:'Family games'});
+    await p.locator('.acct',{hasText:'Family games'}).waitFor();
+    const row=s.db.prepare('SELECT config,enabled FROM accounts WHERE id=?').get(id);
+    assert.deepEqual(JSON.parse(row.config),original);
+    assert.equal(row.enabled,0);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

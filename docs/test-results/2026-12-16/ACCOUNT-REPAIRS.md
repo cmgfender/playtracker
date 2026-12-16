@@ -19,3 +19,9 @@ node --test test/suite/ui-e2e-account-lifecycle.test.js
 ```
 
 The independent interrupted-history recheck on #202 passed all 1,200 scenarios. Run test/stress-history.test.js with STRESS_TZ=America/New_York and STRESS_SEEDS set to consecutive five-seed groups from 1801 through 2000. Each seed covers three platforms with and without presence. The earlier once-daily Steam timing limitation remains separate from this suite.
+
+## Renaming a downloaded library before the sign-in arrives
+
+A name-only API request worked, but replaying the full form caused Steam, PlayStation and Xbox to lose the pending sign-in. Nintendo was unaffected. The editor filled previously unset fields with default choices. The separate Keychain copy then no longer matched the downloaded settings. Keep the existing binding check. Compare with the form as opened, and send only the fields the person changed. A connection test and a new account still use the full form.
+
+All 16 local engine checks with a synthetic delayed Keychain return passed using the corrected form logic. The four actions were rename, pause, replace the sign-in, and remove then reconnect. Eight browser cases assert the actual PATCH body and the unchanged settings for the four platforms on both layouts. The iPhone harness uses a separate generated copy and no real Keychain.

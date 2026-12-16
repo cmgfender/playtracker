@@ -129,6 +129,20 @@ export async function accountModal(platforms, existing = null) {
           const schedule = !ownBox ? (a.schedule ?? null) : ownBox.checked ? readSchedule(el, 'a_') : null;
           return { platform: p, name: f.name.value.trim() || info.label, config, schedule };
         };
+        // An older or newly downloaded library may lack optional fields.
+        // Sending their displayed defaults would change its saved configuration
+        // while a separate Keychain item is still on its way.
+        const initial = collect();
+        const changes = () => {
+          const next = collect();
+          if (!existing) return next;
+          const patch = {};
+          if (next.name !== initial.name) patch.name = next.name;
+          if (JSON.stringify(next.schedule) !== JSON.stringify(initial.schedule)) patch.schedule = next.schedule;
+          const config = Object.fromEntries(Object.entries(next.config).filter(([k, v]) => v !== initial.config[k]));
+          if (Object.keys(config).length) patch.config = config;
+          return patch;
+        };
         const form = el.querySelector('#acc-f');
         const save = el.querySelector('#acc-save');
         const remove = el.querySelector('#acc-del');
@@ -197,7 +211,7 @@ export async function accountModal(platforms, existing = null) {
             b.textContent=existing ? 'Save' : 'Connect & import';
             return false;
           };
-          const body = collect();
+          const body = changes();
           try {
             if (existing) {
               lock(true);
