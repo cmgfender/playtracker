@@ -66,3 +66,53 @@ for(const runtime of ['server','ios']) for(const scenario of ['cancel','change f
     } finally { release.resolve(); }
   });
 }
+
+for (const scenario of ['before first check','missed check','completed while away','edit still open','reading help','unsaved title']) {
+  test('On this iPhone • '+scenario,{skip:skipReason||false},async t=>{
+    const s=await startApp({runtime:'ios'});
+    t.after(()=>s.close());
+    const game=await s.ok('/games',{method:'POST',body:{title:'My local game'}});
+    await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes:30}});
+    const now=Date.now(), hour=3600_000;
+    const last=scenario==='before first check'?null:now-(scenario==='missed check'?96:2)*hour;
+    s.db.prepare("INSERT INTO accounts(platform,name,config,enabled,last_sync_at,next_sync_at,last_status,created_at) VALUES ('steam','My Steam','{}',1,?,?,'ok',?)")
+      .run(last,now+22*hour,now-120*hour);
+    const h=await openPage(browser,s.origin,{viewport:{width:360,height:740},reducedMotion:'reduce'});
+    t.after(()=>h.close());
+    const p=h.page;
+    p.setDefaultTimeout(8000);
+    const path=scenario==='unsaved title'?'/library':['edit still open','reading help'].includes(scenario)?'/accounts':'/';
+    await p.goto(s.origin+path);
+    await waitView(p);
+    await h.settle();
+    const wake=()=>p.evaluate(()=>document.dispatchEvent(new Event('vestigo-device-check')));
+    const root=p.locator('#view');
+    if (scenario==='before first check' || scenario==='missed check') {
+      assert.match(await root.innerText(),scenario==='before first check'?/My Steam hasn’t synced yet/i:/My Steam last synced/i);
+      assert.doesNotMatch(await root.innerText(),/Up to date|expected daily|next\s+\d+:\d\d/i);
+    } else if (scenario==='completed while away') {
+      assert.match(await root.locator('.health').innerText(),/Last sync 2 hours ago/i);
+      s.db.prepare("UPDATE accounts SET last_sync_at=?").run(now-5*60_000);
+      await wake();
+      await root.locator('.health').filter({hasText:/Last sync 5 minutes ago/i}).waitFor();
+    } else if (scenario==='reading help') {
+      await p.getByText('Will my play count if I close Vestigo?').click();
+      await p.getByText(/iOS decides when/).waitFor();
+      assert.doesNotMatch(await root.locator('.acct .meta').innerText(),/next /i);
+      await wake();
+      await h.settle();
+      await p.getByText(/iOS decides when/).waitFor();
+    } else {
+      const adding=scenario==='unsaved title';
+      await (adding?p.locator('#lib-add'):p.locator('.acct [data-edit]')).click();
+      const input=p.locator(adding?'#ag-title':'#acc-name');
+      await input.fill('Still typing');
+      await wake();
+      await h.settle();
+      assert.equal(await input.inputValue(),'Still typing');
+      assert.equal(await p.locator('.modal:visible').count(),1);
+    }
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    assert.deepEqual(h.rec.pageErrors,[]);
+  });
+}

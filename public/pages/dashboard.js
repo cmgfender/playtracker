@@ -45,6 +45,14 @@ function trackingHealth(accounts) {
   const late = pulled.map((a) => ({ a, every: scheduleEvery(a.schedule || state.settings || {}) }))
     .filter(({ a, every }) => every && a.last_sync_at && Date.now() - a.last_sync_at > 1.5 * every[0])
     .sort((x, y) => x.a.last_sync_at - y.a.last_sync_at);
+  if (state.runtime === 'ios' && pulled.length) {
+    const waiting = pulled.find(a => !a.last_sync_at);
+    if (waiting) return { level:'warn', text:`${waiting.name} hasn’t synced yet` };
+    if (late.length) return { level:'warn', text:`${late[0].a.name} last synced ${ago(late[0].a.last_sync_at)}` };
+    // One recently updated account cannot vouch for every other service.
+    const oldest = pulled.reduce((a,b) => a.last_sync_at < b.last_sync_at ? a : b);
+    return { level:'good', text:pulled.length === 1 ? 'Last sync ' + ago(oldest.last_sync_at) : oldest.name + ' checked ' + ago(oldest.last_sync_at) };
+  }
   if (late.length) return { level: 'warn', text: `Last sync ${ago(late[0].a.last_sync_at)} (expected ${late[0].every[1]})` };
   const last = Math.max(0, ...on.map((a) => a.last_sync_at || 0));
   const next = Math.min(...pulled.map((a) => a.next_sync_at || Infinity));
@@ -283,7 +291,7 @@ export async function dashboard(view, stale) {
         <div class="list">${d.accounts.map((a) => `<div class="item">${platIcon(a.platform)}
           <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : a.last_status === 'error' ? `<span style="color:var(--bad)">Error · ${esc(a.last_error || '')}</span>`
             : a.push ? (a.last_sync_at ? `Last report ${ago(a.last_sync_at)}` : 'No reports yet') : a.last_sync_at ? `Synced ${ago(a.last_sync_at)}` : 'Not synced yet'}</div></div>
-          ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? `next ${soon(a.next_sync_at)}` : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
+          ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? (state.runtime === 'ios' ? 'Automatic' : `next ${soon(a.next_sync_at)}`) : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
         </div>
         <div class="row" style="margin-top:12px"><button class="btn sm" data-action="sync-all">${icon('sync')}<span class="lbl">Sync now</span></button><a class="btn sm ghost" href="/accounts?add=1" data-link>${icon('plus')}Add</a></div></div>`,
     heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Activity${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),

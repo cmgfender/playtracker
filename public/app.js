@@ -1552,6 +1552,16 @@ export function syncStarted() {
   paintSync();
 }
 
+// A local check can start and finish while WebKit is suspended. Update
+// the two status pages without resetting an open form or another tab.
+document.addEventListener('vestigo-device-check', () => {
+  if (state.runtime !== 'ios' || window.vestigoApp?.demo || state.needLogin) return;
+  if (state.syncing) { watchSync(); return; }
+  if (!['dashboard', 'accounts'].includes(state.view) || $('.overlay:not(.closing), #view .phone-sync-help[open]') ||
+      document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
+  rerender();
+});
+
 export async function watchSync({ refresh = true } = {}) {
   clearTimeout(pollTimer);
   const accounts = await api('/accounts').catch(() => null);
