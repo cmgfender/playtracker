@@ -219,6 +219,14 @@ export function scheduleWords(label) {
 /** The header line when accounts are paused: a schedule that checks nothing is not stated as if it ran. */
 function pausedWords(accs) {
   const off = accs.filter((a) => !a.enabled && !a.push).length;
+  if (state.runtime === 'ios') {
+    const enabled = accs.filter(a=>a.enabled && !a.push);
+    const manual = enabled.filter(a=>/^Manual/.test(clockWords(a.schedule_label || ''))).length;
+    const paused = off ? ' · ' + off + ' paused' : '';
+    if (manual && manual===enabled.length) return 'Manual only · Tap Sync now to check an account'+paused;
+    if (manual) return 'Some accounts check automatically. Tap Sync now for manual accounts'+paused;
+    if (enabled.length) return 'Checks while the app is open, and in the background when iOS allows'+paused;
+  }
   if (!off) return '';
   if (off === accs.length) return off === 1 ? 'Paused: it is not checked until you resume it' : `All ${off} accounts are paused: nothing is checked until you resume one`;
   return `${clockWords(scheduleWords(state.settings?.schedule_label))}, except ${off} paused`;

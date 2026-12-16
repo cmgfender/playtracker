@@ -7,3 +7,9 @@ December 15, 2026. Disposable local libraries, fake Steam, no Vestigo server.
 - Return after 48 hours with the same game open shows a fresh observation and no fabricated 48-hour session.
 
 Focused local checks passed on Node 26. The account and presence group had 99 passing tests. The phone bundle had 42 passing lifecycle tests including the ten initial failures. The latter run the packaged JavaScript with the native bridge simulated in Node. That suite lives in vestigo-ios under engine/test/device-lifecycle.test.mjs. iOS still controls if and when refresh time is granted.
+
+## Manual checks and real library shapes
+
+Four phone-bundle tests failed when the only change was choosing Manual only. They detected a live poll after returning and a scheduled check after a game ended. Account and default schedules now both suppress automatic account checks on iPhone, including optional background refresh, live polling and maintenance triggered on startup. Sync now remains available. The Accounts header describes the actual combination of active schedules. The 47 lifecycle tests passed including a reproducible sequence of 12 absences, a final restart and the four manual cases.
+
+The wider suite caught the two listing regressions described in DEVICE-RELINK.md. This revision includes the corrected release evidence from the parent PR.

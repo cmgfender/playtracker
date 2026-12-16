@@ -67,7 +67,7 @@ for(const runtime of ['server','ios']) for(const scenario of ['cancel','change f
   });
 }
 
-for (const scenario of ['before first check','missed check','completed while away','edit still open','reading help','unsaved title']) {
+for (const scenario of ['before first check','missed check','completed while away','edit still open','reading help','unsaved title','manual schedule','mixed schedules']) {
   test('On this iPhone • '+scenario,{skip:skipReason||false},async t=>{
     const s=await startApp({runtime:'ios'});
     t.after(()=>s.close());
@@ -77,11 +77,17 @@ for (const scenario of ['before first check','missed check','completed while awa
     const last=scenario==='before first check'?null:now-(scenario==='missed check'?96:2)*hour;
     s.db.prepare("INSERT INTO accounts(platform,name,config,enabled,last_sync_at,next_sync_at,last_status,created_at) VALUES ('steam','My Steam','{}',1,?,?,'ok',?)")
       .run(last,now+22*hour,now-120*hour);
+    const schedules=scenario==='manual schedule'||scenario==='mixed schedules';
+    if(schedules){
+      s.db.prepare("UPDATE accounts SET schedule=?,next_sync_at=NULL").run(JSON.stringify({schedule_mode:'off'}));
+      if(scenario==='mixed schedules')s.db.prepare("INSERT INTO accounts(platform,name,config,enabled,last_sync_at,next_sync_at,last_status,created_at) VALUES ('psn','PSN','{}',1,?,?,'ok',?)")
+        .run(last,now+hour,now-120*hour);
+    }
     const h=await openPage(browser,s.origin,{viewport:{width:360,height:740},reducedMotion:'reduce'});
     t.after(()=>h.close());
     const p=h.page;
     p.setDefaultTimeout(8000);
-    const path=scenario==='unsaved title'?'/library':['edit still open','reading help'].includes(scenario)?'/accounts':'/';
+    const path=schedules?'/accounts':scenario==='unsaved title'?'/library':['edit still open','reading help'].includes(scenario)?'/accounts':'/';
     await p.goto(s.origin+path);
     await waitView(p);
     await h.settle();
@@ -95,6 +101,11 @@ for (const scenario of ['before first check','missed check','completed while awa
       s.db.prepare("UPDATE accounts SET last_sync_at=?").run(now-5*60_000);
       await wake();
       await root.locator('.health').filter({hasText:/Last sync 5 minutes ago/i}).waitFor();
+    } else if (schedules) {
+      assert.match(await root.locator('.page-h').innerText(),scenario==='manual schedule'?/Manual only · Tap Sync now/i:/Some accounts check automatically/i);
+      const card=root.locator('.acct').filter({hasText:'My Steam'});
+      assert.match(await card.innerText(),/Live presence off/i);
+      assert.equal(await card.getByRole('button',{name:'Sync now'}).isVisible(),true);
     } else if (scenario==='reading help') {
       await p.getByText('Will my play count if I close Vestigo?').click();
       await p.getByText(/iOS decides when/).waitFor();

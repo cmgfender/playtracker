@@ -156,7 +156,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   // An account linked after the user remembered a game must respect the
   // same console boundary as Remember opened after an import. Keep the
   // usual grouping of synced games and explicitly combined libraries.
-  const titles=db.prepare('SELECT account_id,title,platform,meta FROM entries WHERE game_id=? AND excluded=0');
+  const titles=db.prepare('SELECT account_id,title,platform,meta,group_key FROM entries WHERE game_id=? AND excluded=0');
   const catalogProvider = ['steam','psn','xbox','nintendo'].includes(account.platform);
   // An account may have been removed and reconnected. A title can change
   // between imports or match two different products in the same store.
@@ -178,14 +178,14 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
     return retained;
   }
-  const accepts=catalogProvider ? game=>{
+  const accepts=catalogProvider ? (game,groupKey)=>{
     const entries=titles.all(game.id);
     // Exact retained matches have already been resolved. A different
     // product ID cannot take over this copy through the title fallback.
     if (entries.some(e=>e.platform==='manual' && safeJson(e.meta,null)?.catalog_copies?.[account.platform])) return false;
-    // The current account has already supplied a different product with
-    // this title. A provider's explicit groupKey is handled before this.
-    if (entries.some(e=>e.account_id===account.id)) return false;
+    // Stores can list a single game twice, each with a separate counter.
+    // Conflicting provider concepts, unlike listing IDs, identify releases.
+    if (groupKey && entries.some(e=>e.platform===account.platform && e.group_key && e.group_key!==groupKey)) return false;
     if (entries.some(e=>e.account_id!=null)) return true;
     // Ordinary imports and deliberately grouped playthroughs must still
     // reconcile with account totals. Only an explicit copy opts out.
@@ -224,7 +224,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // versions of one product (PS4 + PS5) share a game regardless of their titles
       const grouped = it.groupKey ? groupGame.get(it.groupKey) : null;
       const restored = retainedCopies().get(extId);
-      const gameId = restored ?? grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts });
+      const gameId = restored ?? grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts: accepts ? game=>accepts(game,it.groupKey) : null });
       const r = insEntry.run(account.id, gameId, account.platform, extId, String(it.title || extId), it.iconUrl || null, it.coverUrl || null,
         playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, now, metaJson, it.groupKey || null);
       entry = { id: Number(r.lastInsertRowid), game_id: gameId, title: it.title, play_count: null };
@@ -422,7 +422,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
 }
 
 export class SyncService {
-  constructor({ db, settings, log }) {
+  constructor({ db, settings, log, onDevice = false }) {
+    this.onDevice = onDevice;
     this.db = db;
     this.settings = settings;
     this.log = asLogger(log).scoped('sync');
@@ -456,8 +457,14 @@ export class SyncService {
     return account.schedule ? { ...s, ...account.schedule } : s;
   }
 
+  // On This iPhone promises "only when you ask" for Manual only.
+  // This includes live polling, session-end imports and upgrade backfills.
+  manualOnPhone(account) {
+    return this.onDevice && this.scheduleFor(account).schedule_mode === 'off';
+  }
+
   computeNext(account) {
-    if (!account.enabled || providers[account.platform]?.push) return null;
+    if (!account.enabled || providers[account.platform]?.push || this.manualOnPhone(account)) return null;
     let scheduled = nextRun(this.scheduleFor(account), account.last_sync_at, Date.now());
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
@@ -488,6 +495,10 @@ export class SyncService {
 
   refreshNext(accountId) {
     const a = this.account(accountId);
+    if (a && this.manualOnPhone(a)) {
+      this.resetPresence(a.id);
+      this.soon.delete(a.id);
+    }
     if (a) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(this.computeNext(a), a.id));
   }
 
@@ -928,6 +939,7 @@ export class SyncService {
   kickAchievements() {
     for (const a of this.db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
       if (!providers[a.platform]?.achievements || this.blockedUntil(a.id) > Date.now()) continue;
+      if (this.onDevice && this.manualOnPhone(this.account(a.id))) continue;
       const due = this.db.prepare(`SELECT 1 FROM entries WHERE account_id = ? AND ${PLAYED_SQL} AND (ach_v < ? OR ${PLAYED_SINCE_SQL}) LIMIT 1`).get(a.id, ACH_VERSION);
       if (due) this.enrich(a.id).catch((e) => this.log.warn(`Reading achievements failed: ${e.message}`));
     }
@@ -966,7 +978,7 @@ export class SyncService {
   // ---------- presence ("currently playing") ----------
   presenceEnabled(account) {
     const p = providers[account.platform];
-    return account.enabled && (p?.presence || p?.push) && account.config.presence !== 'off';
+    return account.enabled && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnPhone(account);
   }
 
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
@@ -1320,6 +1332,7 @@ export class SyncService {
         return;
       }
       for (const a of this.db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
+        if (this.onDevice && this.manualOnPhone(this.account(a.id))) continue;
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }

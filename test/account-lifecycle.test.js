@@ -308,14 +308,34 @@ test('Correcting a disconnected Xbox game to N64 wins over a stale catalog link'
 
 for (const platform of ['steam','xbox','psn','nintendo']) {
   test(platform+' • same store title, distinct product IDs on first import, no group specified',async t=>{
-    library(t);
+    const db=library(t);
     provider(t,platform,async()=>result(90));
     const first=await link(platform);
     const games=[{id:'201',title:'The Adventure',playtime_minutes:120},{id:'406',title:'The Adventure',playtime_minutes:30}];
     await call('/accounts/'+first.id+'/report',{games});
-    assert.equal((await call('/games')).total,2);
     await call('/accounts/'+first.id+'/report',{games:[...games].reverse()});
-    assert.deepEqual((await call('/games')).items.map(g=>g.minutes).sort((a,b)=>a-b),[30,120]);
+    const list=await call('/games');
+    assert.equal(list.total,1,'Two listings alone do not prove a different release');
+    assert.equal(list.items[0].minutes,150);
+    assert.equal(list.items[0].entry_count,2,'Keep both independently tracked copies');
+    assert.deepEqual(db.prepare('SELECT playtime_min FROM entries ORDER BY ext_id').all().map(r=>r.playtime_min),[120,30]);
+  });
+}
+
+for (const distinct of [false,true]) {
+  test('PSN concept IDs • '+(distinct?'different releases sharing a name':'same edition on two generations'),async t=>{
+    library(t);
+    const items=[
+      {extId:'CUSA00201',title:'The Adventure',playtimeMin:120,groupKey:'psn-concept:1'},
+      {extId:'PPSA00406',title:'The Adventure',playtimeMin:30,groupKey:distinct?'psn-concept:2':'psn-concept:1'}
+    ];
+    provider(t,'psn',async()=>({items}));
+    const a=await link('psn');
+    await sync(a);
+    items.reverse();
+    await sync(a);
+    const games=await call('/games');
+    assert.deepEqual(games.items.map(g=>g.minutes).sort((a,b)=>a-b),distinct?[30,120]:[150]);
   });
 }
 
