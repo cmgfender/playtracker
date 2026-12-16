@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import { sweepPartials } from '../src/services/backup.js';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +20,7 @@ function fixture(t, version, scenario='') {
   open();
   const dir=join(root,'backups');
   mkdirSync(dir,{recursive:true});
-  const name='vestigo-2026-12-07-140001.db';
+  const name=scenario==='iCloud'?'vestigo-from-icloud-2026-12-07-140001_4427.db':'vestigo-2026-12-07-140001.db';
   const file=join(dir,name);
   const original=new DatabaseSync(file);
   try{
@@ -47,7 +49,7 @@ function fixture(t, version, scenario='') {
     return result;
   }
   const route='/backups/'+name+'/restore';
-  return {call,clean,restart:()=>{engine.stop();open();},preview:status=>call(route+'?dry_run=true',{},status),
+  return {call,clean,dir,restart:()=>{engine.stop();open();},preview:status=>call(route+'?dry_run=true',{},status),
     restore:(token,status)=>call(route,{token},status)};
 }
 
@@ -91,3 +93,29 @@ for(const [scenario,version] of [['newer version',SCHEMA_VERSION+1],['unversione
     assert.deepEqual((await h.call('/games')).items.map(g=>g.title),['Current']);
   });
 }
+
+test('Cleanup denial cannot hide a committed restore or leave an old iCloud working copy forever',async t=>{
+  const h=fixture(t,21,'iCloud');
+  await h.call('/games',{title:'Current'});
+  const preview=await h.preview();
+  const unlink=fs.unlinkSync;
+  let denied=0;
+  const mocked=t.mock.method(fs,'unlinkSync',function(file){
+    if(file.startsWith(h.dir) && file.endsWith('.partial')){
+      denied++;
+      throw Object.assign(new Error('Denied'),{code:'EACCES'});
+    }
+    return unlink(file);
+  });
+  try {
+    const result=await h.restore(preview.token);
+    assert.equal(result.ok,true);
+    assert.ok(result.safety);
+  } finally { mocked.mock.restore(); }
+  assert.equal(denied,1);
+  assert.deepEqual(sweepPartials(h.dir),[]);
+  assert.equal(sweepPartials(h.dir, Date.now()+7200000).length,1);
+  h.clean();
+  h.restart();
+  assert.deepEqual((await h.call('/games')).items.map(g=>g.title),['Older']);
+});

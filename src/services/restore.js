@@ -153,13 +153,15 @@ function replace(db, source) {
 
 // Only the working copy may be migrated. Keep the original read-only for
 // both preview and restore. A fresh copy must reproduce the approved hash.
-function openSource(file, current) {
+function openSource(file, current, log) {
   let db, work;
+  // The live transaction may have committed. A cleanup warning must never
+  // tell someone that a restore failed and encourage them to repeat it.
   const close = () => {
-    try { db?.close(); } finally {
-      if (work) {
-        try { fs.unlinkSync(work); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-      }
+    try { db?.close(); } catch { log?.warn('Could not close the backup reader.'); }
+    if (!work) return;
+    try { fs.unlinkSync(work); } catch (err) {
+      if (err.code !== 'ENOENT') log?.warn('Could not remove the temporary backup copy. Check backup folder permissions.');
     }
   };
   try {
@@ -211,7 +213,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
     const version = () => JSON.stringify([name,stat.size,stat.mtimeMs,dataVersion(db)]);
     const preview = dry(c);
     if (!preview && (!pending || pending.token !== c.body?.token || pending.until < Date.now() || pending.version !== version())) stale();
-    const {source, upgraded, close} = openSource(file, db.prepare('PRAGMA user_version').get().user_version);
+    const {source, upgraded, close} = openSource(file, db.prepare('PRAGMA user_version').get().user_version, app.log);
     try {
       check(db,source);
       const before = summary(db);
