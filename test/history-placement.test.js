@@ -408,3 +408,81 @@ for (const edition of ['Steam release','specific copy','original game']) for (co
     else assert.ok(first>=(edition==='specific copy'?'2026-03-14':'2026-03-13'),JSON.stringify(dates));
   });
 }
+
+for (const mode of ['remembered','no earlier reading','release later','already occupied','different launch']) {
+  test('Cached Steam credits • two readings named the same launch • '+mode,t=>{
+    const {db,sync,plays,days}=account('steam');
+    t.after(()=>db.close());
+    const early=at(10,23,29),late=at(11,4,6);
+    sync(at(10,12),steamItem(0,null));
+    if(mode!=='no earlier reading') sync(at(11,0),steamItem(0,early));
+    sync(at(11,6),steamItem(0,late));
+    sync(at(11,12),steamItem(199,late));
+    const [old]=plays();
+    db.prepare("UPDATE sessions SET note='First victory' WHERE id=?").run(old.id);
+    if(mode==='release later') db.prepare('UPDATE entries SET hist=json_set(hist,?,?)')
+      .run('$.release_at',Date.UTC(2026,2,11));
+    if(mode==='already occupied') db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES (1,'other',?,?,?)")
+      .run(early,early+20*MIN,early+21*MIN);
+    if(mode==='different launch') db.prepare("UPDATE entries SET hist=json_set(hist,'$.steam_launch_pair[1]',?)").run(late+MIN);
+    sync(at(11,18),steamItem(410,late));
+    const saved=plays();
+    assert.deepEqual(saved.map(r=>r.minutes),[199,211]);
+    assert.equal(saved[0].note,'First victory');
+    assert.equal(saved[1].started_at,late);
+    assert.equal(saved[1].ended_at,late+211*MIN);
+    assert.ok(saved.every(r=>r.window_end-r.window_start>=r.minutes*MIN));
+    if(mode==='remembered'){
+      assert.equal(saved[0].started_at,early);
+      assert.equal(saved[0].ended_at,early+199*MIN);
+      assert.deepEqual(days(),{'2026-03-10':31,'2026-03-11':379});
+    } else {
+      assert.equal(saved[0].started_at,null);
+      assert.equal(saved[0].ended_at,null);
+      assert.equal(saved[0].confidence,'window');
+      assert.ok(saved[0].window_end<=late);
+    }
+    sync(at(11,19),steamItem(410,late));
+    assert.deepEqual(plays(),saved);
+  });
+}
+
+for (const [extra,offset] of [[1,0],[2,1],[3,2],[15,0],[2,10]]) {
+  test('PSN idle launch • extra minutes '+extra+' • finish offset '+offset,t=>{
+    const {db,sync,plays,days}=account('psn');
+    t.after(()=>db.close());
+    const item=(playtimeMin,lastPlayedAt,playCount)=>[{extId:'PPSA01_00',title:'Track',playtimeMin,lastPlayedAt,playCount}];
+    sync(at(9,19),item(0,null,0));
+    const first=at(10,0,13),last=at(10,0,28);
+    db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES(1,'PPSA01_00',?,?,?)")
+      .run(first,last,last);
+    sync(at(10,1),item(15+extra,last+offset*MIN,2));
+    const rows=plays();
+    assert.equal(rows.reduce((n,r)=>n+r.minutes,0),15+extra);
+    if(extra<=3 && offset<=3) {
+      assert.equal(rows.length,1);
+      assert.equal(rows[0].confidence,'exact');
+      assert.deepEqual(days(),{'2026-03-10':15+extra});
+    } else {
+      assert.equal(rows.find(r=>r.confidence==='exact').minutes,15);
+      assert.ok(rows.length>1);
+    }
+  });
+}
+
+test('Cached Steam credits • no made-up play on the eve of a release',t=>{
+  const {db,sync,plays,days}=account('steam');
+  t.after(()=>db.close());
+  const late=at(11,0,30);
+  sync(at(10,18),steamItem(0,null));
+  db.prepare('UPDATE entries SET hist=?').run(JSON.stringify({release_at:Date.UTC(2026,2,11)}));
+  sync(at(11,1),steamItem(0,late));
+  sync(at(11,7),steamItem(199,late));
+  sync(at(11,13),steamItem(410,late));
+  assert.deepEqual(days(),{'2026-03-11':410});
+  assert.equal(plays().length,2);
+  for(const row of plays()) {
+    assert.ok(row.window_start>=at(11,0));
+    assert.ok(row.window_end-row.window_start>=row.minutes*MIN);
+  }
+});

@@ -187,7 +187,15 @@ function run({ platform, seed, presence, tz }) {
 
 const SEEDS = process.env.STRESS_SEED ? [Number(process.env.STRESS_SEED)] : (process.env.STRESS_SEEDS || '1,2').split(',').map(Number);
 const ZONES = process.env.STRESS_TZ ? [process.env.STRESS_TZ] : ['America/New_York', 'Australia/Lord_Howe', 'Asia/Kathmandu'];
-for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (const presence of [true, false]) for (const seed of SEEDS) {
+// Include the cached Steam and midnight PSN regressions in ordinary CI.
+// Explicit seed and zone selections stay exact for reproductions.
+function historySeeds(tz,platform,presence) {
+  if (process.env.STRESS_SEED || process.env.STRESS_SEEDS || process.env.STRESS_TZ || tz !== 'America/New_York') return SEEDS;
+  if (platform==='steam' && !presence) return [...SEEDS,2103,2115];
+  if (platform==='psn' && presence) return [...SEEDS,2119,2141];
+  return SEEDS;
+}
+for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (const presence of [true, false]) for (const seed of historySeeds(tz,platform,presence)) {
   test(`stress: ${platform} · ${presence ? 'presence' : 'no presence'} · ${tz} · seed ${seed}`, () => {
     const prev = process.env.TZ; process.env.TZ = tz;
     try {

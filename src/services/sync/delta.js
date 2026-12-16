@@ -188,7 +188,14 @@ export function deltaRecorder(env) {
       // more launches reported than presence saw sittings: the minutes beyond what it saw are those
       // other sittings', never slack stretched onto the ones it saw
       const launched = model.play_count && it.playCount != null && entry.play_count != null ? it.playCount - entry.play_count : 0;
-      const slackOk = launched <= spans.length;
+      // A launch count includes immediately closed games. For a single
+      // observed PSN visit, allow one 3-minute poll of rounding only when
+      // its finish matches. Never hide a larger unobserved sitting.
+      const roundedExit = env.account.platform === 'psn' && !offline && !pending.length &&
+        spans.length === 1 && spans[0].ended_at && it.lastPlayedAt &&
+        Math.abs(it.lastPlayedAt - spans[0].ended_at) <= 3 * MIN &&
+        remaining <= Math.round(total) + 3;
+      const slackOk = launched <= spans.length || roundedExit;
       let covered;
       if (!pending.length) {
         // (over days without a sync, minutes beyond what presence saw are other days' play: only
@@ -367,7 +374,31 @@ export function deltaRecorder(env) {
       const clash = pinnedAt.get(entry.id, it.lastPlayedAt);
       if (clash) {
         const end = it.lastPlayedAt - 5 * MIN;
-        unpin.run(Math.max(clash.window_start ?? end - (clash.minutes + 120) * MIN, end - (clash.minutes + 120) * MIN), end, clash.note ?? 'Re-placed: the launch time belonged to a later session', clash.id);
+        const duration = clash.minutes * MIN;
+        const steam = env.account.platform === 'steam' && source === 'sync';
+        const pair = steam && JSON.parse(entry.hist || '{}')?.steam_launch_pair;
+        const prior = Array.isArray(pair) && pair[1] === it.lastPlayedAt ? pair[0] : null;
+        const finish = prior == null ? null : prior + duration;
+        const release = steam && steamReleaseStart(entry);
+        if (Number.isSafeInteger(prior) && prior > 0 && it.lastPlayedAt - prior <= DAY &&
+            finish <= it.lastPlayedAt && (!release || prior >= release) &&
+            !offline && clash.source === 'sync' && !clash.basis && !otherLaunch(env,entry,prior,finish) &&
+            unpaidLaunch(prior) && !occupied({ id:-1 },prior,finish)) {
+          continueSession.run(clash.minutes,prior,finish,prior,finish,'pinned',clash.id);
+        } else {
+          // A cached reading can make the old window begin at the very
+          // launch we must move it before. Leave the clock unknown.
+          const earliest = end - duration - 120 * MIN;
+          const start = Math.max(earliest,Math.min(clash.window_start ?? earliest,end-duration));
+          // The old and new counters can disagree about a launch-day
+          // start. Keep the first report untimed within its available
+          // dates instead of creating play before that copy came out.
+          if (release && release > end - duration && release + duration <= clash.window_end) {
+            unpin.run(release,clash.window_end,clash.note,clash.id);
+          } else {
+            unpin.run(release && release <= end-duration ? Math.max(start,release) : start,end,clash.note,clash.id);
+          }
+        }
       }
     }
 

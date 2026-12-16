@@ -313,6 +313,19 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
     let delta = playtime - entry.playtime_min;
     if (eh && delta >= 0 && eh.platform_low) setHist(entry.id, { platform_low: null });
+    // Steam can advance its launch stamp before crediting the previous exit.
+    // Keep only the preceding launch for this copy, through the next report.
+    // A rolling pair lets a later conflicting credit recover a real start.
+    if (account.platform === 'steam' && source === 'sync' && eh && delta >= 0 && lastPlayedAt) {
+      const before = entry.last_played_at;
+      if (before && lastPlayedAt > before && lastPlayedAt - before <= DAY &&
+          (delta === 0 || lastPlayedAt <= entry.last_synced_at) &&
+          !env.sessionAt.get(entry.id,before)) {
+        setHist(entry.id,{ steam_launch_pair:[before,lastPlayedAt] });
+      } else if (eh.steam_launch_pair && eh.steam_launch_pair[1] !== lastPlayedAt) {
+        setHist(entry.id,{ steam_launch_pair:null });
+      }
+    }
     function refreshMetadata() {
       const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null];
       touchEntry.run(...fields, entry.id, ...fields);
