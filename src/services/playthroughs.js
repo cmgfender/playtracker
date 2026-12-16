@@ -4,6 +4,7 @@
 // only you (or Undo) change them. When an account here could already hold the same play (the
 // platform family reports it and has hours from before tracking), adding it is refused with an
 // offer to date those hours instead, unless you say it was another play (separate).
+import { randomUUID } from 'node:crypto';
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
 import { launchDay, localDay, copyRelease, calendarDay } from './release-evidence.js';
 import { familyOf } from './platforms.js';
@@ -115,7 +116,7 @@ export function playEndDate(p) {
   return p.coarse ? day.slice(0, 7) : day;
 }
 
-export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [], trackingStart = now, undated = false } = {}) {
+export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [], trackingStart = now, undated = false, playId = randomUUID() } = {}) {
   const title = db.prepare('SELECT title FROM games WHERE id = ?').get(gameId)?.title || 'Playthrough';
   const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ?');
   let ext = `${PLAYTHROUGH}${gameId}:${now}`;
@@ -126,7 +127,7 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   if (undated || p.undated) hist.mode = 'undated';
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.separate_system ? {separate_system:true} : {}), ...(p.memory ? { memory:p.memory } : {}), ...(p.kept_playing ? { kept_playing:true } : {}), ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}), ...(p.release ? { release: p.release } : {}) }), JSON.stringify(hist)).lastInsertRowid);
+    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', play_id: playId, played_on: p.label, ...(p.separate_system ? {separate_system:true} : {}), ...(p.memory ? { memory:p.memory } : {}), ...(p.kept_playing ? { kept_playing:true } : {}), ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}), ...(p.release ? { release: p.release } : {}) }), JSON.stringify(hist)).lastInsertRowid);
   // (a time you played it takes a game off the wish list: you had it. Its status, if you gave one, else none)
   if (p.status && statuses.includes(p.status) && p.status !== 'wishlist') db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist')").run(p.status, now, gameId);
   db.prepare("UPDATE games SET status = 'unset', updated_at = ? WHERE id = ? AND status = 'wishlist'").run(now, gameId);

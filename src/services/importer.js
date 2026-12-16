@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyPlatform, filePeriod, launchDay, localDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
@@ -12,6 +13,8 @@ import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canoni
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 
+const playUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const legacyKey = /^[0-9a-f]{64}$/;
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const STATUSES = new Set(['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist']);
@@ -130,9 +133,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     setGame: db.prepare('UPDATE games SET status = ?, rating = ?, notes = ?, favorite = ?, updated_at = ? WHERE id = ?'),
     // Older builds edited the manual window without rewriting the entry's
     // first/last columns. Compare the window the person actually saved.
-    playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
+    playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.meta, e.playtime_min, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
-        AND e.platform = ? AND e.playtime_min = ? ORDER BY e.id`),
+        AND e.platform = ? ORDER BY e.id`),
     consoles: db.prepare('SELECT title, platform, meta FROM entries WHERE game_id=? AND excluded=0'),
     manualCopies: db.prepare(`SELECT e.*,g.notes,g.status FROM games g JOIN entries e ON g.id=e.game_id
       WHERE g.norm_title=? AND e.account_id IS NULL AND e.platform='manual' ORDER BY e.id`),
@@ -331,6 +334,23 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     return true;
   };
 
+  // One index per file, independent of titles, hours, dates and file order.
+  // A renamed game can still own the original play. Never join across hardware.
+  let plays;
+  const playKey = (platform, id) => platform + ':' + id;
+  const knownPlay = (platform, id) => {
+    if (!id) return null;
+    if (!plays) {
+      plays = new Map();
+      for (const e of scanRows(db, `SELECT e.id,e.platform,json_extract(e.meta,'$.play_id') play_id
+        FROM entries e WHERE e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%' AND json_valid(e.meta)`)) {
+        if (e.play_id) plays.set(playKey(e.platform, e.play_id), e.id);
+      }
+    }
+    return plays.get(playKey(platform, id));
+  };
+  const byPlay = db.prepare(`SELECT e.id,e.game_id,e.hist,e.playtime_min,e.first_seen_at,g.norm_title,g.title
+    FROM entries e JOIN games g ON g.id=e.game_id WHERE e.id=?`);
   // A file can describe two releases with exactly the same title. Export numbers
   // only relate rows in this file. They never identify a game in the destination.
   const groups = new Map();
@@ -453,24 +473,53 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
             }
           }
         }
-        // Match the saved window, then distinguish copies or same-title releases.
-        const matches = st.playthroughs.all(norm, p.platform, p.minutes).filter(e => {
-          const window = JSON.parse(e.hist || '{}').manual;
-          return (window?.start ?? null) === p.start && (window?.end ?? null) === p.end;
-        });
-        const available = e => e && belongs(key, e.game_id) && (!usedHere.has(e.id) || (!copy && !key));
-        const candidates = matches.filter(available);
-        // A spreadsheet can reorder identical plays. Prefer matching details,
-        // then the original copy number, before falling back to export order.
-        const details = candidates.filter(e => e.status === row.status && (e.notes || '') === (row.notes || ''));
-        const numbered = matches[(copy || 1) - 1];
-        const had = details.length === 1 ? details[0] : available(numbered) ? numbered : candidates[0];
-        const gid = importedGame(key, title, row, had?.game_id, p.platform);
+        // New exports carry an opaque play ID. For an older export, remember
+        // exactly the version received, including its original copy number.
         const tracked = past(row.tracked_from);
+        const explicit = typeof row.play_id === 'string' && (playUUID.test(row.play_id) || legacyKey.test(row.play_id));
+        const playId = explicit ? row.play_id : tracked ? createHash('sha256').update(JSON.stringify([
+          norm, p.platform, row.tracked_from, p.minutes, said.first_played_at, said.last_played_at, copy
+        ])).digest('hex') : undefined;
+        const id = knownPlay(p.platform, playId);
+        const sameWindow = h => (h.manual?.start ?? null) === p.start && (h.manual?.end ?? null) === p.end;
+        let had = id && byPlay.get(id);
+        if (!had) {
+          const pool = st.playthroughs.all(norm, p.platform).filter(e => {
+            const saved = JSON.parse(e.meta || '{}').play_id;
+            return (!explicit || !playUUID.test(row.play_id) || !playUUID.test(saved)) && sameWindow(JSON.parse(e.hist || '{}'));
+          });
+          // Before IDs existed, require both the original total and the
+          // tracking instant for a correction. A matching title is insufficient.
+          const corrected = tracked && pool.filter(e => {
+            const h = JSON.parse(e.hist || '{}');
+            return h.tracking_start === tracked && h.library_adjustment &&
+              e.playtime_min - h.library_adjustment === p.minutes;
+          });
+          const available = e => e && belongs(key, e.game_id) && (!usedHere.has(e.id) || (!copy && !key));
+          const matches = pool.filter(e => e.playtime_min === p.minutes);
+          const candidates = matches.filter(available);
+          const details = candidates.filter(e => e.status === row.status && (e.notes || '') === (row.notes || ''));
+          const numbered = matches[(copy || 1) - 1];
+          had = !candidates.length && corrected?.length === 1 && available(corrected[0]) ? corrected[0]
+            : details.length === 1 ? details[0] : available(numbered) ? numbered : candidates[0];
+        }
+        if (had && (had.playtime_min !== p.minutes || !sameWindow(JSON.parse(had.hist || '{}')) ||
+            (id && (had.norm_title !== norm || !belongs(key, had.game_id))))) {
+          // Do not let stale metadata from this row refill a cleared finish
+          // date or apply to another game. Still process other rows in the file.
+          usedHere.add(had.id);
+          res.unchanged++;
+          res.kept_plays = (res.kept_plays || 0) + 1;
+          const kept = res.kept_play_titles ||= [];
+          if (kept.length < 5) kept.push(had.title || title);
+          continue;
+        }
+        const gid = importedGame(key, title, row, had?.game_id, p.platform);
         const trackingStart = tracked && tracked >= (p.end || p.start || 0) ? tracked : undefined;
         if (!had) {
           const undated = str(row.history?.mode ?? row.history_mode).toLowerCase() === 'undated';
-          const id = insertPlaythrough(db, gid, p, { now, settings, trackingStart, undated });
+          const id = insertPlaythrough(db, gid, p, { now, settings, trackingStart, undated, playId });
+          if (playId) plays.set(playKey(p.platform, playId), id);
           if (undated) res.history_choices = (res.history_choices || 0) + 1;
           usedHere.add(id);
           if (flag(row.excluded)) { st.exclude.run(id); res.excluded = (res.excluded || 0) + 1; }
@@ -686,7 +735,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id'];
 const csvEsc = (v) => {
   const s = v == null ? '' : String(v);
   return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -751,7 +800,7 @@ export function* exportChunks(db, format = 'json') {
     const meta = JSON.parse(r.meta || '{}');
     const year=meta.memory?.year || (m.year_only && m.start ? new Date(m.start).getFullYear() : null);
     const release=meta.memory?.platform===r.platform && (meta.memory.release_on || meta.memory.release_year);
-    return { kind: 'playthrough', ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
+    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
@@ -769,7 +818,7 @@ export function* exportChunks(db, format = 'json') {
       Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
-      if (pt.kind) Object.assign(rec, { kind: pt.kind, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }
