@@ -23,6 +23,20 @@ jobs:
         run: |
           node --version
           node -e "const tag = /^FROM node:(\d+)-alpine$/m.exec(require('node:fs').readFileSync('Dockerfile','utf8')); if (tag?.[1] !== process.versions.node.split('.')[0]) process.exit(1)"
+      # The normal runner skips prepareDataDir's root-only regression. Run
+      # just that case inside an unpublished image using disposable storage.
+      - name: Verify data folder ownership in the server image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --network=none -t vestigo-ownership-test:local .
+          docker run --rm --network=none --read-only --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
+            --mount "type=bind,source=$PWD/test/review-hardening.test.js,target=/app/test/review-hardening.test.js,readonly" \
+            vestigo-ownership-test:local node --test --test-reporter=tap \
+            --test-name-pattern='^the data folder walk ' test/review-hardening.test.js \
+            | tee "$RUNNER_TEMP/vestigo-ownership.tap"
+          grep -Eq '^# pass 1$' "$RUNNER_TEMP/vestigo-ownership.tap"
       # The browser UI tests (test/suite/ui-e2e*.test.js) skip without Playwright, so it is installed
       # for the run only: the app itself has no dependencies, and nothing is added to package.json.
       # the browser is kept between runs (keyed by the Playwright version below)

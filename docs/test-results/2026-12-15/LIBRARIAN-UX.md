@@ -133,3 +133,7 @@ The Apple TV January leader test tried to take an unplayed game from the demo. O
 A separate local check returned HTTP 500 for /showcase on Node 23.9. Under a 1 MiB semi-space the timeline reader in insights.js reported a finalized statement during iteration. Shared scans now hold a reference to the statement through the life of its iterator, including queries with bound arguments, and release it on collection. The same problem can affect the stats, milestone, achievement, showcase and history readers. No change to the shipped Node 26 runtime or to the SQL.
 
 All 49 chart and achievements tests passed under the same UTC and 1 MiB semi-space settings after this change.
+
+## Container ownership verification
+
+The [full Node 26 suite](https://github.com/cmgfender/playtracker/actions/runs/49683169711) passed 2,813 of 2,814 checks with no failures. The one skip requires container root to exercise data ownership and privilege drop on startup. All 42 Librarian browser journeys ran. Lint and the shared engine passed. The following CI-only change runs that skipped check separately in a local build of the Dockerfile on the Linux runner. It has no network at runtime, uses a temporary folder and a read-only test file, and does not log in to a registry or publish a build. It requires one actual passing test so a renamed or skipped case cannot silently succeed. The iPhone pin d3c386d has identical server sources, web assets and Dockerfile.
