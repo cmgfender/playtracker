@@ -184,7 +184,7 @@ export async function accountModal(platforms, existing = null) {
           }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
-          if (!(await confirmBox(`Unlink ${esc(a.name)}? This removes ${esc(fmtMin(a.minutes || 0))} from this account, plus its sessions and achievements. Reconnecting may only restore totals.${!a.push && a.enabled ? ' To stop syncing without deleting anything, cancel and choose Pause.' : ''} Your other accounts and manual plays stay. Games you marked with a status, date, rating, note or favorite stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          if (!(await confirmBox(`Unlink ${esc(a.name)}? This removes ${esc(fmtMin(a.minutes || 0))} from this account, plus its sessions and achievements. Reconnecting may only restore totals.${!a.push && a.enabled ? ' To stop syncing without deleting anything, cancel and choose Pause.' : ''} Your other accounts and manual plays stay. Games with your status, date, rating, note, favorite, custom name or selected IGDB match stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
           el.inert=true;
           try {
             const {kept_games}=await api(`/accounts/${existing.id}`, { method: 'DELETE' });

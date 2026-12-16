@@ -235,3 +235,86 @@ test('A deleted account’s settings, usage and log never leak to a fresh connec
   assert.equal(db.prepare('SELECT count(*) n FROM api_usage').get().n,0);
   assert.equal(db.prepare('SELECT count(*) n FROM syncs').get().n,0);
 });
+
+for (const platform of ['steam','xbox','psn','nintendo']) {
+  for (const edit of ['rename','rename and favorite','IGDB match','same name, different release']) {
+    test(platform+' • relink with '+edit+' on this iPhone', async t=>{
+      const db=library(t);
+      provider(t,platform,async()=>result(90));
+      const title='My game';
+      const send=(a,id,min)=>call('/accounts/'+a.id+'/report',{games:[{id,title,playtime_minutes:min}]});
+      const first=await link(platform);
+      await send(first,'101',45);
+      const {id}= (await call('/games')).items[0];
+      if (edit.startsWith('rename')) await call('/games/'+id,{title:'This one with Dad',favorite:edit.endsWith('favorite')},200,'PATCH');
+      else if (edit==='IGDB match') db.prepare("INSERT INTO game_meta(game_id,igdb_id,matched_by,locked,fetched_at) VALUES(?,731,'manual',1,?)").run(id,Date.now());
+      else await call('/games/'+id,{notes:'The original'},200,'PATCH');
+      await remove(first);
+      assert.equal((await call('/games')).total,1,'My edits must outlive the connection');
+      const second=await link(platform);
+      if(edit.startsWith('same')) {
+        await send(second,'202',20);
+        assert.equal((await call('/games/'+id)).minutes,0,'Another release took over the saved copy');
+      }
+      await send(second,'101',60);
+      await send(second,'101',60);
+      const saved=await call('/games/'+id);
+      assert.equal(saved.minutes,60);
+      assert.equal(saved.title,edit.startsWith('rename')?'This one with Dad':title);
+      assert.equal((await call('/games')).total,edit.startsWith('same')?2:1);
+      if (edit==='IGDB match') assert.equal(db.prepare('SELECT igdb_id FROM game_meta WHERE game_id=?').get(id).igdb_id,731);
+      await remove(second);
+      const third=await link(platform);
+      await send(third,'101',75);
+      assert.equal((await call('/games/'+id)).minutes,75);
+      assert.equal(total(db),75);
+    });
+  }
+}
+
+for (const platform of ['steam','xbox','psn','nintendo']) {
+  test(platform+' • offline session plus custom title survives reconnect as one game',async t=>{
+    const db=library(t);
+    provider(t,platform,async()=>result(85));
+    const first=await link(platform);
+    await report(first,45);
+    const {id}=(await call('/games')).items[0];
+    await call('/games/'+id,{title:'Played with Dad'},200,'PATCH');
+    await call('/sessions',{game_id:id,minutes:13,note:'On the train'});
+    await remove(first);
+    assert.equal(total(db),13);
+    const next=await link(platform);
+    await report(next,85);
+    assert.equal((await call('/games')).total,1);
+    assert.equal((await call('/games/'+id)).minutes,98);
+    assert.equal(db.prepare("SELECT count(*) n FROM sessions WHERE note='On the train'").get().n,1);
+  });
+}
+test('Correcting a disconnected Xbox game to N64 wins over a stale catalog link',async t=>{
+  const db=library(t);
+  provider(t,'xbox',async()=>result(90));
+  const first=await link('xbox');
+  await report(first,45,'GoldenEye 007');
+  const {id}=(await call('/games')).items[0];
+  await call('/games/'+id,{notes:'The original cartridge'},200,'PATCH');
+  await remove(first);
+  const entry=db.prepare('SELECT id FROM entries WHERE game_id=?').get(id);
+  await call('/entries/'+entry.id,{played_on:'N64'},200,'PATCH');
+  const next=await link('xbox');
+  await report(next,90,'GoldenEye 007');
+  assert.equal((await call('/games')).total,2);
+  assert.equal((await call('/games/'+id)).minutes,0);
+});
+
+for (const platform of ['steam','xbox','psn','nintendo']) {
+  test(platform+' • same store title, distinct product IDs on first import, no group specified',async t=>{
+    library(t);
+    provider(t,platform,async()=>result(90));
+    const first=await link(platform);
+    const games=[{id:'201',title:'The Adventure',playtime_minutes:120},{id:'406',title:'The Adventure',playtime_minutes:30}];
+    await call('/accounts/'+first.id+'/report',{games});
+    assert.equal((await call('/games')).total,2);
+    await call('/accounts/'+first.id+'/report',{games:[...games].reverse()});
+    assert.deepEqual((await call('/games')).items.map(g=>g.minutes).sort((a,b)=>a-b),[30,120]);
+  });
+}

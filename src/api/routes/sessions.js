@@ -84,6 +84,9 @@ export function register(r, app, ctx) {
           for (let i = 2; taken.get(on.platform, ext, id); i++) ext = `${e.ext_id}:${i}`;
           db.prepare('UPDATE entries SET platform = ?, ext_id = ? WHERE id = ?').run(on.platform, ext, id);
         }
+        // A disconnected store copy may now describe a different console.
+        // A later reconnect must respect this explicit correction.
+        if (changed) delete meta.catalog_copies;
         db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify({...meta,played_on:on.label}),id);
         return getGame(e.game_id);
       }));

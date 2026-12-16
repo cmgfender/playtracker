@@ -157,13 +157,40 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   // same console boundary as Remember opened after an import. Keep the
   // usual grouping of synced games and explicitly combined libraries.
   const titles=db.prepare('SELECT account_id,title,platform,meta FROM entries WHERE game_id=? AND excluded=0');
-  const accepts=['steam','psn','xbox','nintendo'].includes(account.platform) ? game=>{
+  const catalogProvider = ['steam','psn','xbox','nintendo'].includes(account.platform);
+  // An account may have been removed and reconnected. A title can change
+  // between imports or match two different products in the same store.
+  let retained;
+  function retainedCopies() {
+    if (retained) return retained;
+    retained = new Map();
+    if (!catalogProvider) return retained;
+    const rows = db.prepare(`SELECT e.game_id, e.meta FROM entries e
+      WHERE e.account_id IS NULL AND e.platform='manual' AND e.excluded=0
+        AND CASE WHEN json_valid(e.meta) THEN json_type(e.meta, '$.catalog_copies')='object' END`).all();
+    for (const row of rows) {
+      const ids = JSON.parse(row.meta).catalog_copies[account.platform];
+      if (!Array.isArray(ids)) continue;
+      for (const id of ids) {
+        const prior = retained.get(id);
+        retained.set(id, prior === undefined || prior === row.game_id ? row.game_id : null);
+      }
+    }
+    return retained;
+  }
+  const accepts=catalogProvider ? game=>{
     const entries=titles.all(game.id);
+    // Exact retained matches have already been resolved. A different
+    // product ID cannot take over this copy through the title fallback.
+    if (entries.some(e=>e.platform==='manual' && safeJson(e.meta,null)?.catalog_copies?.[account.platform])) return false;
+    // The current account has already supplied a different product with
+    // this title. A provider's explicit groupKey is handled before this.
+    if (entries.some(e=>e.account_id===account.id)) return false;
     if (entries.some(e=>e.account_id!=null)) return true;
     // Ordinary imports and deliberately grouped playthroughs must still
     // reconcile with account totals. Only an explicit copy opts out.
     const known=entries.filter(e=>{
-      const m=JSON.parse(e.meta || '{}');
+      const m=safeJson(e.meta,null);
       return m?.memory || m?.separate_system || (e.platform==='manual' && m?.played_on);
     }).map(e=>copyPlatform(e)).filter(k=>copyLabel(k) && k!=='other');
     return !known.length || known.some(k=>familyOf(k)===familyOf(account.platform));
@@ -196,7 +223,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       stats.games_new++;
       // versions of one product (PS4 + PS5) share a game regardless of their titles
       const grouped = it.groupKey ? groupGame.get(it.groupKey) : null;
-      const gameId = grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts });
+      const restored = retainedCopies().get(extId);
+      const gameId = restored ?? grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts });
       const r = insEntry.run(account.id, gameId, account.platform, extId, String(it.title || extId), it.iconUrl || null, it.coverUrl || null,
         playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, now, metaJson, it.groupKey || null);
       entry = { id: Number(r.lastInsertRowid), game_id: gameId, title: it.title, play_count: null };

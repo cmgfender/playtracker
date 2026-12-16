@@ -2,9 +2,11 @@
 import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
-import { parseAccount } from '../../services/sync.js';
+import { parseAccount, safeJson } from '../../services/sync.js';
+import { familyOf } from '../../services/platforms.js';
+import { copyPlatform } from '../../services/release-evidence.js';
 import { validateSettings } from '../../services/settings.js';
-import { pruneEmptyGames, manualEntry } from '../../services/library.js';
+import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
@@ -153,16 +155,33 @@ export function register(r, app, ctx) {
       // a game only this account held, that you gave a status, a date, a rating, notes or a heart,
       // stays in the library with all of that (a copy added by hand, no hours): unlinking a service
       // never deletes your own record of a game. The account's hours, sessions and achievements go.
-      const mine = db.prepare(`SELECT g.id, MIN(e.platform) platform FROM games g JOIN entries e ON e.game_id = g.id AND e.account_id = ?
-        WHERE NOT EXISTS (SELECT 1 FROM entries x WHERE x.game_id = g.id AND (x.account_id IS NULL OR x.account_id <> ?))
-          AND (g.status <> 'unset' OR g.rating IS NOT NULL OR COALESCE(g.notes, '') <> '' OR g.favorite = 1
-            OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL)
-        GROUP BY g.id`).all(id, id);
+      const mine = db.prepare(`SELECT g.id, g.title, MIN(e.platform) platform, MIN(e.title) original,
+          json_group_array(e.ext_id) ids, COUNT(*) copies,
+          EXISTS (SELECT 1 FROM entries x WHERE x.game_id=g.id AND x.account_id IS NULL AND x.platform='manual' AND x.excluded=0) manual,
+          EXISTS (SELECT 1 FROM entries x WHERE x.game_id=g.id AND (x.account_id IS NULL OR x.account_id<>e.account_id)) survives,
+          (g.status <> 'unset' OR g.rating IS NOT NULL OR COALESCE(g.notes, '') <> '' OR g.favorite = 1
+            OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL
+            OR EXISTS (SELECT 1 FROM game_meta m WHERE m.game_id=g.id AND m.locked=1)) marked
+        FROM games g JOIN entries e ON e.game_id = g.id AND e.account_id = ?
+        GROUP BY g.id`).all(id);
       const now = Date.now();
       for (const g of mine) {
+        const played = { steam:'Steam', xbox:'Xbox', psn:'PlayStation Network', nintendo:'Nintendo Switch family' }[g.platform];
+        if (g.survives && !(g.manual && played)) continue;
+        if (!g.survives && !g.marked && !(g.copies === 1 && cleanTitle(g.original) !== g.title)) continue;
         const e = manualEntry(db, g.id, now);
-        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run({ steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation Network', nintendo: 'Nintendo Switch family' }[g.platform] || g.platform, e.id);
-        kept++;
+        // Only public catalog IDs belong to the retained game. No user IDs,
+        // access keys, provider state, history or custom report identifiers.
+        const meta = g.manual ? safeJson(e.meta,null) : { played_on: played || g.platform };
+        if (!meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
+        if (meta.played_on && g.manual && familyOf(copyPlatform(e,meta)) !== familyOf(g.platform)) continue;
+        if (played) {
+          const old = meta.catalog_copies?.[g.platform];
+          const ids = [...new Set([...(Array.isArray(old) ? old : []), ...JSON.parse(g.ids)])];
+          meta.catalog_copies = { ...meta.catalog_copies, [g.platform]:ids };
+        }
+        db.prepare("UPDATE entries SET meta = ? WHERE id = ?").run(JSON.stringify(meta),e.id);
+        if (!g.survives) kept++;
       }
       reserveAccountId(db,accountWatermark(db));
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
@@ -172,7 +191,7 @@ export function register(r, app, ctx) {
     });
     sync.forget(id);
     return { ok: true, kept_games: kept };
-  }, { summary: 'Unlink an account and delete its data. Games only it held that have a status, date, rating, notes or a heart are kept (kept_games), without its hours' });
+  }, { summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
     const id = toInt(c.params.id);
