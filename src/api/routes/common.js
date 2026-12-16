@@ -157,7 +157,7 @@ export function sessionRow(s) {
     id: s.id, game_id: s.game_id, entry_id: s.entry_id, title: s.title, cover_url: s.cover_url, platform: s.platform,
     account_id: s.account_id, account_name: s.account_name, source: s.source, kind: s.kind, minutes: s.minutes,
     window_start: s.window_start, window_end: s.window_end, started_at: s.started_at, ended_at: s.ended_at,
-    ...(s.basis === 'steam-day' ? { day_confirmed: true } : {}),
+    ...(s.basis === 'steam-day' && !s.started_at ? { day_confirmed: true } : {}),
     precise: !!(s.started_at && s.ended_at), confidence: s.confidence || (s.started_at && s.ended_at ? 'pinned' : s.kind === 'play' ? 'window' : null),
     device: s.device || null, note: s.note, sync_id: s.sync_id, created_at: s.created_at,
     // what it rests on: tracked | imported (play), confirmed | anchored | estimated (estimate), null otherwise

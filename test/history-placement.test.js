@@ -6,6 +6,7 @@ import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { applyItems, parseAccount } from '../src/services/sync.js';
 import { dayKey } from '../src/services/stats.js';
+import { steamDays, answerWhichDays } from '../src/services/gaps.js';
 
 process.env.TZ = 'America/New_York';
 const MIN = 60_000;
@@ -372,3 +373,21 @@ test('Daily Steam • a repeated midnight launch already informs the second read
   const current=plays().filter(s=>s.created_at===at(12,4));
   assert.deepEqual(current.map(s=>[s.started_at,s.minutes]),[[at(12,0,10),180]]);
 });
+
+for(const extra of [300,442]) for(const first of [0,60,213]) {
+  test('Steam • confirmed days keep the old launch accounted for • '+first+' earlier, '+extra+' new',t=>{
+    const {db,sync,plays}=account('steam');
+    t.after(()=>db.close());
+    sync(at(10,4),steamItem(0,null));
+    sync(at(11,4),steamItem(213,at(11,0,10)));
+    const {lump}=steamDays(db,plays()[0].id);
+    answerWhichDays(db,lump.key,{days:{'2026-03-10':first,'2026-03-11':213-first}});
+    const corrected=plays();
+    sync(at(12,4),steamItem(213+extra,at(11,23,30)));
+    const added=plays().filter(s=>s.basis!=='steam-day');
+    assert.deepEqual(plays().filter(s=>s.basis==='steam-day'),corrected);
+    assert.equal(added.reduce((n,s)=>n+s.minutes,0),extra);
+    assert.ok(added.every(s=>(s.started_at ?? s.window_start)>=at(11,3,59)));
+    assert.ok(added.some(s=>s.started_at===at(11,23,30)));
+  });
+}

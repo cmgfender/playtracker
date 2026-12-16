@@ -302,6 +302,14 @@ export function deltaRecorder(env) {
       return;
     }
 
+    // A date correction clears the estimated clock. Absence of a row
+    // starting at that old launch no longer means it was unpaid. Match
+    // the original report time even when all play moved to the first day.
+    const unpaidLaunch = time => !sessionAt.get(entry.id, time) &&
+      !(env.account.platform === 'steam' && env.db.prepare(`SELECT 1 FROM sessions
+        WHERE entry_id=? AND source='sync' AND basis='steam-day'
+          AND created_at BETWEEN ? AND ? LIMIT 1`).get(entry.id, time, ws + model.lag_min * MIN));
+
     // The six-hour guess limit applies to a bare counter increase. A
     // completed long sitting can also span a report that saw it running.
     // Keep its earlier day when the provider supplies both boundaries.
@@ -310,7 +318,7 @@ export function deltaRecorder(env) {
       const launch = entry.last_played_at;
       const end = launch + remaining * MIN;
       if (model.update === 'on-exit' && model.lastPlayed === 'start' && launch && launch < ws &&
-          end >= ws && end <= we && (lp === launch || lp >= end) && !sessionAt.get(entry.id, launch)) {
+          end >= ws && end <= we && (lp === launch || lp >= end) && unpaidLaunch(launch)) {
         // Two real launches can straddle daily reports. Reserving all
         // the minutes for the first invents a marathon and drops the
         // later evening. Require room for a normal visit after the new
@@ -370,7 +378,7 @@ export function deltaRecorder(env) {
         model.lastPlayed === 'start' && model.update === 'on-exit' &&
         !offline && !observed && !spans.length && !pending.length && remaining === delta &&
         remaining <= PIN_MAX && launch && launch === entry.last_played_at && launch < ws &&
-        launch + remaining * MIN > ws && !sessionAt.get(entry.id, launch) &&
+        launch + remaining * MIN > ws && unpaidLaunch(launch) &&
         !occupied({ id:-1 }, launch, launch + remaining * MIN)) {
       play(entry, title, { minutes:remaining, windowStart:launch, windowEnd:we,
         started:launch, ended:launch + remaining * MIN, confidence:'pinned', device });
@@ -521,11 +529,11 @@ export function deltaRecorder(env) {
       return;
     }
 
+    const prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
+      && entry.last_played_at >= ws - model.max_session_min * MIN && unpaidLaunch(entry.last_played_at) ? entry.last_played_at : null;
     if (env.account.platform === 'steam' && source === 'sync' &&
         model.update === 'on-exit' && model.lastPlayed === 'start' && !oneLaunch &&
-        !env.initial && !offline && !observed && !spans.length && !pending.length && remaining === delta &&
-        !(entry.last_played_at && entry.last_played_at < ws &&
-          entry.last_played_at >= ws - model.max_session_min * MIN && !sessionAt.get(entry.id, entry.last_played_at))) {
+        !env.initial && !offline && !observed && !spans.length && !pending.length && remaining === delta && !prevLaunch) {
       const parts = dailySteamParts(env, entry, launch, remaining, ws, we);
       if (parts && !occupied({ id:-1 }, parts.start, launch + parts.last * MIN)) {
         play(entry, title, { minutes:parts.last, windowStart:ws, windowEnd:we,
@@ -540,10 +548,6 @@ export function deltaRecorder(env) {
     if (remaining <= PIN_MAX) {
       const pin = model.pin(remaining, ws, we, it.lastPlayedAt);
       const lp = it.lastPlayedAt;
-      // The launch the last report already showed, before this window began, with no minutes of
-      // its own yet: that session was still running then (the total is written when a game closes)
-      const prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
-        && entry.last_played_at >= ws - model.max_session_min * MIN && !sessionAt.get(entry.id, entry.last_played_at) ? entry.last_played_at : null;
       // an earlier sitting needs time of its own: in the window before the last one, or from that
       // earlier launch. Without it the whole delta is the session the last-played time pins
       const roomBefore = (lastPart) => Math.max(0, (prevLaunch != null ? lp - 5 * MIN - prevLaunch : (model.lastPlayed === 'start' ? lp : lp - lastPart * MIN) - 5 * MIN - ws) / MIN);

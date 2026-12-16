@@ -11,6 +11,8 @@ December 16, 2026 · Node 26 · synthetic data only
 - A player who remembered the day had to invent a clock time. Open the session in Sessions and use **Choose days without times**. Select one date or enter minutes for the first and see the balance on the second. The two dates use the library calendar. Preview the whole report, keep the total, store only dates and offer Undo in Recent fixes.
 - The first correction implementation could move the note to the earlier day. Keep it with its date when possible and once on the remaining date otherwise. Protect two separately annotated visits, older day answers, different devices, presence links and exact times. Reject stale previews, including changes to the other row. Keep confirmed dates separate in the list.
 
+- After a day correction the clock was intentionally blank. A later five-hour increase could reuse the old launch for three of the new hours. The sync now checks the original Steam report timestamp, including its one-minute reporting lag. The marker survives a later clock edit. Regression cases cover 300 and 442 additional minutes and three earlier allocations.
+
 ## Verification
 
 Compared with 2240e530 on the same synthetic reports. The 4,801 histories cover 13,307,991 play minutes.
@@ -23,7 +25,7 @@ Compared with 2240e530 on the same synthetic reports. The 4,801 histories cover 
 | 9001–10000 | 1,000 | 3.35% | 1.99% | 16.06% | 11.34% | 12 | 0 |
 | All | 4,801 | 3.34% | 2.00% | 22.24% | 11.84% | 63 | 0 |
 
-At the simulator’s displayed precision, 2,855 improved, 1,346 were unchanged and 600 got worse. The largest increase was 4.22 percentage points. The median fell from 2.82% to 1.57%. The three targeted test files passed 134 checks, including negative controls, release-day behavior, stale edits, previews, note retention and Undo.
+At the simulator’s displayed precision, 2,855 improved, 1,346 were unchanged and 600 got worse. The largest increase was 4.22 percentage points. The median fell from 2.82% to 1.57%. The three targeted test files passed 140 checks, including negative controls, release-day behavior, stale edits, previews, note retention and Undo.
 
 The original simulator compares the daily totals with the true local calendar days. The error is half the sum of absolute daily differences divided by all minutes. The table averages the printed rates equally across histories. The original limit is strictly below 12% per history. Lifetime minutes, pinned starts and the existing comparison rules are unchanged.
 
