@@ -365,8 +365,8 @@ The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaS
 
 ## Help & contact
 
-- Help with Vestigo: help@philappdelphia.com (attach the file from System › Diagnostics after looking it over)
-- Everything else: info@philappdelphia.com
+- Help with Vestigo: help@charleschuckcharlie.com (attach the file from System › Diagnostics after looking it over)
+- Everything else: info@charleschuckcharlie.com
 - Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
 
 ## License
