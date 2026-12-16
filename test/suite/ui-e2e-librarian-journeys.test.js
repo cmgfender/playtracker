@@ -621,10 +621,18 @@ journey('Connect, cancel removal, unlink and reconnect without duplicating a sav
   } finally {providers.steam=original;}
 });
 
+async function addFromLibrary(p) {
+  const add = p.getByRole('button',{name:'Add game',exact:true}).first();
+  await add.waitFor({state:'visible'});
+  const frame = await add.boundingBox();
+  assert.ok(frame && frame.x>=0 && frame.x+frame.width<=p.viewportSize().width && frame.y+frame.height<=p.viewportSize().height,'Add game must be visible without scrolling');
+  await add.click();
+}
+
 journey('I use Add a game instead of Librarian for a December release',null,async({p,s,fits})=>{
   await p.goto(s.origin+'/library');
   await waitView(p);
-  await p.locator('#lib-add').click();
+  await addFromLibrary(p);
   await p.locator('#ag-title').fill(melee);
   await p.locator('#ag-on').fill('GameCube');
   await p.locator('#ag-hours').fill('10');
@@ -644,7 +652,7 @@ journey('I choose an IGDB match and then realize I meant a different game',null,
     release_date:Date.UTC(2022,5,4),platforms:['PlayStation 5'],main:true,cover_url:'https://example.invalid/test-cover.jpg'}]}));
   await p.goto(s.origin+'/library');
   await waitView(p);
-  await p.locator('#lib-add').click();
+  await addFromLibrary(p);
   await p.locator('#ag-title').fill('Later');
   await p.locator('#ag-sugg [data-ig]').click();
   assert.equal(await p.locator('#ag-when [name=y]').inputValue(),'');
