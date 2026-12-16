@@ -21,3 +21,11 @@ for i in 2101 2111 2121 2131 2141; do
   STRESS_TZ=America/New_York STRESS_SEEDS="$(seq "$i" "$((i+9))" | paste -sd, -)" node --test test/stress-history.test.js
 done
 ```
+
+## Follow-up on a different set of histories
+
+Steam seed 2155 with live observations exposed a second streak problem. Play ran from 11:59 p.m. through 12:30 a.m. A late launch stamp and a padded closing poll spread 31 minutes over 32. The first day received 0.96875 minutes, which broke a 27-day streak at 23 days.
+
+Keep the last observed finish when all the credited minutes fit the observed span exactly and the Steam launch clock is at most five minutes ahead. Keep the full one-minute streak requirement. This case now records one minute and 30 minutes on the correct dates.
+
+Three of ten focused clock-offset cases failed before the change. All ten now pass along with the original 167 placement, correction and simulation tests. The five interrupted histories also pass and are part of the ordinary suite. Use seeds 2151 through 2200 to replay the additional set with the same command above.

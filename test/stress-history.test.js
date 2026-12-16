@@ -191,7 +191,7 @@ const ZONES = process.env.STRESS_TZ ? [process.env.STRESS_TZ] : ['America/New_Yo
 // Explicit seed and zone selections stay exact for reproductions.
 function historySeeds(tz,platform,presence) {
   if (process.env.STRESS_SEED || process.env.STRESS_SEEDS || process.env.STRESS_TZ || tz !== 'America/New_York') return SEEDS;
-  if (platform==='steam' && !presence) return [...SEEDS,2103,2115];
+  if (platform==='steam') return presence ? [...SEEDS,2155] : [...SEEDS,2103,2115];
   if (platform==='psn' && presence) return [...SEEDS,2119,2141];
   return SEEDS;
 }

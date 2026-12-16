@@ -156,7 +156,14 @@ export function deltaRecorder(env) {
         if (sp.ended_at && sp.last_seen_at && sp.ended_at > sp.last_seen_at &&
             !offline && it.lastPlayedAt && spans.length + pending.length === 1) {
           const length = (spanUsed(sp) + m) * MIN;
-          const reported = model.lastPlayed === 'start' ? it.lastPlayedAt + length : it.lastPlayedAt;
+          // Steam's launch clock can run ahead of a real sighting. If
+          // the entire credit fits exactly between the observed start and
+          // the final live poll, the padded close is not another minute.
+          const exactSpan = env.account.platform === 'steam' && !sp.session_id &&
+            it.lastPlayedAt >= sp.started_at && it.lastPlayedAt - sp.started_at <= 5 * MIN &&
+            sp.started_at + length === sp.last_seen_at;
+          const reported = exactSpan ? sp.last_seen_at
+            : model.lastPlayed === 'start' ? it.lastPlayedAt + length : it.lastPlayedAt;
           if (reported >= sp.last_seen_at && reported > sp.started_at && reported < end &&
               Math.abs(reported - length - sp.started_at) <= 5 * MIN) end = reported;
         }

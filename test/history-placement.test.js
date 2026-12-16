@@ -486,3 +486,27 @@ test('Cached Steam credits • no made-up play on the eve of a release',t=>{
     assert.ok(row.window_end-row.window_start>=row.minutes*MIN);
   }
 });
+
+for(const skew of [0,1,2,5,8]) for(const seen of [30,31]) {
+  test('Steam midnight • launch clock +'+skew+' • last sighting at minute '+seen,t=>{
+    const {db,sync,plays,days}=account('steam');
+    t.after(()=>db.close());
+    const first=at(21,23,59),stop=first+31*MIN;
+    sync(at(21,19),steamItem(0,null));
+    db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES(1,'1',?,?,?)")
+      .run(first,first+seen*MIN,first+(seen+1)*MIN);
+    sync(at(22,1),steamItem(31,first+skew*MIN));
+    const [r]=plays();
+    assert.equal(r.started_at,first);
+    assert.equal(r.confidence,'exact');
+    assert.equal(r.minutes,31);
+    assert.ok(r.ended_at>=first+seen*MIN);
+    if(skew<=5) {
+      assert.equal(r.ended_at,stop);
+      assert.deepEqual(days(),{'2026-03-21':1,'2026-03-22':30});
+      assert.equal(db.prepare("SELECT minutes FROM play_days WHERE day='2026-03-21'").get().minutes,1);
+    }
+    sync(at(22,7),steamItem(31,first));
+    assert.deepEqual(plays(),[r]);
+  });
+}
