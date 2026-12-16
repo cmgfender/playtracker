@@ -174,7 +174,7 @@ export async function accountModal(platforms, existing = null) {
               el.querySelector('#acc-f').inert=true;
               const since = Date.now();
               const created = await api('/accounts', { method: 'POST', body });
-              toast(info.push ? 'Account created' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
+              toast(info.push ? 'Account created · waiting for the first report' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
               if (!info.push) {
                 syncStarted(created.id, since);
                 setTimeout(() => watchSync(), 1000);
@@ -247,6 +247,7 @@ export async function accounts(view, stale) {
   view.innerHTML = `
     <div class="page-h"><div><h1>Accounts</h1><p>${esc(pausedWords(accs) || clockWords(scheduleWords(state.settings?.schedule_label)))} · <a href="/settings" data-link class="link">change</a></p></div>
       <div class="row"><button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button><button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
+    ${Array.isArray(historyRows) ? '' : '<p role="alert">Sync history is unavailable. <button id="retry-sync-history" class="btn sm">Try again</button></p>'}
     ${state.runtime === 'ios' && !window.vestigoApp?.demo && accs.some(a => a.enabled && !a.push) ? `<details class="card phone-sync-help" style="margin-bottom:14px"><summary style="cursor:pointer;font-weight:650;padding:10px 0">Will my play count if I close Vestigo?</summary>
       <p>Your saved games stay on this iPhone. If a service keeps a playtime total, Vestigo can catch up at the next sync. The exact times of separate sessions may be missing.</p>
       <p>iOS decides when to check in the background. If you swipe Vestigo away, open it again to resume checks. Tap <b>Sync now</b> below to check an account right away.</p></details>` : ''}
@@ -276,7 +277,6 @@ export async function accounts(view, stale) {
     <details class="card plat-reports" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted">— and how Vestigo uses it</span></summary>
       <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
     </details>
-    ${Array.isArray(historyRows) ? '' : '<p role="alert">Sync history is unavailable. <button id="retry-sync-history" class="btn sm">Try again</button></p>'}
     <div class="card${syncs.length ? '' : ' hide'}" style="margin-top:16px"><div class="card-h"><h2>Sync history</h2></div>
       <div class="scroll-x"><table class="tbl stack sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
       ${syncs.map((s) => `<tr${quiet(s) ? ' class="sh-q"' : ''}><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>

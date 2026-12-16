@@ -39,7 +39,7 @@ function trackingHealth(accounts) {
   const failing = on.filter((a) => a.last_status === 'error' && !a.syncing);
   if (failing.length) return { level: 'bad', text: `${failing[0].name} sync failed${failing.length > 1 ? ` (+${failing.length - 1} more)` : ''}`, action: 'Fix' };
   const warning = on.find(a => a.last_status === 'warning' && !a.syncing);
-  if (state.runtime === 'ios' && warning) return { level: 'warn', text: `${warning.name} needs attention`, action: 'Accounts' };
+  if (warning && state.runtime === 'ios') return { level: 'warn', text: `${warning.name} needs attention`, action: 'Accounts' };
   const paused = accounts.length - on.length;
   if (paused) return { level: 'warn', text: `${plural(paused, 'account')} paused`, action: 'Resume' };
   if (on.some((a) => a.syncing)) return { level: 'good', text: 'Syncing now' };
