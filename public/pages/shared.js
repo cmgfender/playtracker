@@ -3,7 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, uncertainPhoneSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -468,9 +468,9 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         let r;
         try {
           r = await api('/sessions', { method: 'POST', body: { game_id: target.id, expected_game: expectedGame(target), minutes, ended_at: ended, note: f.note.value } });
-          if (state.runtime === 'ios' && (!r?.id || r.game_id !== target.id || r.minutes !== minutes)) throw new Error('Missing session receipt');
+          if (!r?.id || r.game_id !== target.id || r.minutes !== minutes) throw new Error('Missing session receipt');
         } catch (e) {
-          if (uncertainPhoneSave(e)) return reviewSave(el, close, b, 'sessions');
+          if (uncertainSave(e)) return reviewSave(el, close, b, 'sessions');
           saving = false;
           fail(e);
           return;
@@ -859,13 +859,13 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           if (combined) {
             if (result?.game_id !== id || result?.session_ids?.length !== sessions.length ||
                 result?.playthrough_ids?.length !== plays.length || !result.change?.id) throw new Error('Missing combined receipt');
-          } else if (state.runtime === 'ios') {
+          } else {
             if (history ? !result?.playthrough_id : (!result?.id || result.game_id !== id || result.minutes !== body.minutes))
               throw new Error('Missing play receipt');
           }
           return result;
         } catch (err) {
-          if (uncertainPhoneSave(err) || (combined && (!err?.status || err.status >= 500 || err.status === 408))) {
+          if (uncertainSave(err)) {
             throw Object.assign(new Error('Check recent fixes before adding again.'), { checkPlay:true });
           }
           throw err;

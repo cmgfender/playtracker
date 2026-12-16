@@ -12,8 +12,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); });
 
-async function phone(t, path) {
-  const s = await startApp({runtime:'ios'});
+async function phone(t, path, runtime='ios') {
+  const s = await startApp({runtime});
   t.after(() => s.close());
   const game = await s.ok('/games', {method:'POST',body:{title:'Portal 2'}});
   const h = await openPage(browser,s.origin,{viewport:PHONE_SMALL,reducedMotion:'reduce'});
@@ -26,11 +26,11 @@ async function phone(t, path) {
   return {s,p,h,game};
 }
 
-for (const flow of ['form','sentence','memory','new game','combined sessions']) {
+for (const runtime of ['server','ios']) for (const flow of ['form','sentence','memory','new game','combined sessions']) {
   for (const fault of ['bad JSON','lost reply']) {
-    test('Phone save • '+flow+' • '+fault,{skip:skipReason||false},async t=>{
+    test('Phone save • '+runtime+' • '+flow+' • '+fault,{skip:skipReason||false},async t=>{
       const memory=flow==='memory', adding=flow==='new game', split=flow==='combined sessions';
-      const {s,p,h,game}=await phone(t,memory?'/librarian/remember':adding?'/library':null);
+      const {s,p,h,game}=await phone(t,memory?'/librarian/remember':adding?'/library':null,runtime);
       const endpoint=memory?'playthroughs/bulk':adding?'games':split?'games/'+game.id+'/add-play':'sessions';
       let writes=0, committed=0;
       await p.route('**/api/v1/'+endpoint, async route=>{

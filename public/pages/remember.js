@@ -1,6 +1,6 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
-import { changeToast, effectHtml, uncertainPhoneSave } from './fix.js';
+import { changeToast, effectHtml, uncertainSave } from './fix.js';
 import { memoryKey as fold, memorySearch, memoryRows, retroClues, yearQuestion, yearSummary } from '../memories.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
@@ -505,7 +505,7 @@ export async function rememberGames(view, stale) {
       } else if (approved) {
         draft.saving = api('/playthroughs/bulk',{method:'POST',body:approved});
         const result = await draft.saving;
-        if (state.runtime === 'ios' && (!Array.isArray(result?.game_ids) || !result.game_ids.length || result.items?.length !== approved.rows.length)) {
+        if (!Array.isArray(result?.game_ids) || !result.game_ids.length || result.items?.length !== approved.rows.length) {
           throw new Error('Missing memory receipt');
         }
         if (state.memoryDraft === draft) delete state.memoryDraft;
@@ -520,7 +520,7 @@ export async function rememberGames(view, stale) {
       }
     } catch (err) {
       if (stale()) return;
-      if (reviewing && approved && uncertainPhoneSave(err)) {
+      if (reviewing && approved && uncertainSave(err)) {
         approved = null;
         inspectSave = true;
         error.textContent = 'Couldn’t confirm the save. Check recent fixes before adding these games again.';

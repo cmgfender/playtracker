@@ -1,4 +1,4 @@
-import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat, navigate, state as appState } from '../app.js';
+import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat, navigate } from '../app.js';
 import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
 
 // =====================================================================
@@ -120,10 +120,9 @@ export function effectHtml(effect, kind = '') {
   return `<div class="fx-rows">${games.join('')}</div>${total}`;
 }
 
-// A local write can commit before WebKit loses the reply. A rejected
-// input can be fixed, but a missing receipt is not permission to repeat it.
-export function uncertainPhoneSave(err) {
-  return appState.runtime === 'ios' && (!err?.status || err.status >= 500 || err.status === 408);
+// Both local and server writes may commit before the reply disappears.
+export function uncertainSave(err) {
+  return !err?.status || err.status >= 500 || err.status === 408;
 }
 
 export function reviewSave(el, close, button, destination, saved = 0) {

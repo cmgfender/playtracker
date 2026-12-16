@@ -343,7 +343,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   if (statusCheck) opts.cache = 'no-store';
   // A stalled request must not leave the login form or the first screen
   // disabled forever. Never repeat a password submission automatically.
-  if ((statusCheck || opening || path === '/auth/login' || path === '/auth/logout')
+  if ((statusCheck || opening || path === '/auth/login' || path === '/auth/logout' || path === '/auth/password')
       && typeof globalThis.AbortSignal?.timeout === 'function') {
     opts.signal = AbortSignal.timeout(statusCheck ? 9000 : 15000);
   }
@@ -395,14 +395,25 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   if (raw) return res;
   const data = await res.json().catch(() => {
     if (res.ok && method === 'GET') throw new Error('The server sent an unreadable response. Try again.');
-    return {};
+    return res.ok ? null : {};
   });
   if (generation !== sessionGeneration) throw new Error('Session changed');
+  // HTTP success alone can be a proxy page or an interrupted body. A
+  // committed change may already exist, so never submit it again here.
+  if (res.ok && method !== 'GET' && !restore) {
+    const stale = res.headers.has('X-Vestigo-Offline') || res.redirected;
+    if (path === '/auth/password' && (stale || data?.ok !== true || data.auth_enabled !== Boolean(body?.password))) {
+      throw new Error('Couldn’t confirm the password change. Check Settings before trying again.');
+    }
+    if (path === '/auth/login' && (stale || data?.ok !== true)) throw new Error('Couldn’t confirm sign-in. Check your connection and try again.');
+    if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Could not confirm logout');
+    if (stale || !data || typeof data !== 'object') throw new Error('Couldn’t confirm the change. Check your library before trying again.');
+  }
   if (game && (method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
     const edit = game.confirm(method, res.status, data);
     if (edit) await reviseSavedGames(edit);
   }
-  if (!res.ok) throw Object.assign(new Error(data.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data.error || `HTTP ${res.status}`), { status: res.status, data, offline: data.error === 'offline' });
+  if (!res.ok) throw Object.assign(new Error(data?.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data?.error || `HTTP ${res.status}`), { status: res.status, data, offline: data?.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (restore) {
     if (data?.ok !== true || typeof data.safety !== 'string' || !data.safety.trim()) {
@@ -411,7 +422,6 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   }
   if (view && !cached && method === 'GET') view.live = true;
   if (path === '/auth/logout' && method === 'POST') {
-    if (data?.ok !== true) throw new Error('Could not confirm logout');
     showSignIn();
   }
   if (path === '/auth/status' && !cached) {
