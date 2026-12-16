@@ -1,6 +1,7 @@
 // Every API route. registerRoutes builds what the route files share (the context below), then has each
 // file in ./routes register its routes, in the order they have always been registered (the first match wins).
 import { tx } from '../db.js';
+import { earliestLaunch } from '../services/release-evidence.js';
 import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta } from '../services/igdb.js';
@@ -8,6 +9,7 @@ import { correction, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying } from '../services/status.js';
 import { gameDates } from '../services/statusdates.js';
 import { whichDays } from '../services/gaps.js';
+import { memoryYearOptions } from '../services/classics.js';
 import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/playthroughs.js';
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
@@ -100,6 +102,7 @@ function context(app) {
           missing_since: e.missing_since || null, group_key: e.group_key || null,
           // where the copy comes from: an account, a file, a playthrough you typed, sessions you logged, a guess
           kind: e.account_id != null ? 'synced' : isPlaythrough(e) ? 'playthrough' : e.platform === 'manual' ? 'by_hand' : String(e.ext_id).startsWith('assumed:') ? 'assumed' : 'imported',
+          ...(isPlaythrough(e) ? {year_options:memoryYearOptions(e,h)} : {}),
           platform_label: isPlaythrough(e) ? (JSON.parse(e.meta || '{}').played_on || PLAYED_ON[e.platform] || e.platform) : null,
           played_on: JSON.parse(e.meta || '{}').played_on || null,
           // a file and the account gave different hours: the most counts until you answer
@@ -124,6 +127,7 @@ function context(app) {
     return {
       ...gameRow(g),
       entries,
+      earliest_release: earliestLaunch(rows),
       meta: gameMeta(db, id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,

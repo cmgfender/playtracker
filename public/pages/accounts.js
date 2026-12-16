@@ -1,8 +1,17 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, modal, confirmBox,
-  rerender, state, watchSync, syncStarted, plural,
+  rerender, state, watchSync, syncStarted, syncMessage, busy, plural,
 } from '../app.js';
 import { WD, emptyState, clockWords } from './shared.js';
+
+import { reviewSave, uncertainSave } from './fix.js';
+
+function accountPath(a, unlink = false) {
+  const path = '/accounts/' + a.id;
+  if (!a.version) return path;
+  return path + '?if_version=' + encodeURIComponent(a.version) +
+    (unlink && a.removal_version ? '&if_removal=' + encodeURIComponent(a.removal_version) : '');
+}
 
 const DAY_MS = 86_400_000;
 /**
@@ -76,12 +85,13 @@ export async function accountModal(platforms, existing = null) {
       body: `<form class="stack" id="acc-f" autocomplete="off">
         ${info.about ? `<p class="small" style="margin:0"><b>What Vestigo reads:</b> ${esc(info.about)}</p>` : `<p class="small muted" style="margin:0">${esc(info.notes)}</p>`}
         ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.charAt(0).toLowerCase() + info.need.slice(1))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
-        <div class="field"><label>Display name</label><input class="input" name="name" value="${esc(a.name)}"></div>
-        ${info.fields.map((f) => `<div class="field"><label>${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
+        <div class="field"><label for="acc-name">Display name</label><input class="input" id="acc-name" name="name" value="${esc(a.name)}"></div>
+        ${info.fields.map((f) => `<div class="field"><label for="acc-field-${f.key}">${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
           ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
-          ${f.type === 'select' ? `<select class="input" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-            : `<input class="input" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${esc(a.config[f.key] ?? '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
+          ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
+          ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? 'Checks what you are playing while Vestigo is open, so those sessions get exact start and end times.' : f.help)}</div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
@@ -109,34 +119,104 @@ export async function accountModal(platforms, existing = null) {
         const collect = () => {
           const f = el.querySelector('#acc-f');
           const config = {};
-          for (const fl of info.fields) config[fl.key] = f[`cfg_${fl.key}`].value.trim();
+          for (const fl of info.fields) {
+            const value = f[`cfg_${fl.key}`].value.trim();
+            if (fl.type === 'password' && !value) continue;
+            config[fl.key] = value;
+          }
           const ownBox = el.querySelector('#acc-own');
           // (on the iPhone there is no per-account schedule to show: one set on a server is kept)
           const schedule = !ownBox ? (a.schedule ?? null) : ownBox.checked ? readSchedule(el, 'a_') : null;
           return { platform: p, name: f.name.value.trim() || info.label, config, schedule };
         };
-        el.querySelector('#acc-f').addEventListener('input', () => { const sv = el.querySelector('#acc-save'); if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent = 'Connect & import'; } });
+        // An older or newly downloaded library may lack optional fields.
+        // Sending their displayed defaults would change its saved configuration
+        // while a separate Keychain item is still on its way.
+        const initial = collect();
+        const changes = () => {
+          const next = collect();
+          if (!existing) return next;
+          const patch = {};
+          if (next.name !== initial.name) patch.name = next.name;
+          if (JSON.stringify(next.schedule) !== JSON.stringify(initial.schedule)) patch.schedule = next.schedule;
+          const config = Object.fromEntries(Object.entries(next.config).filter(([k, v]) => v !== initial.config[k]));
+          if (Object.keys(config).length) patch.config = config;
+          return patch;
+        };
+        const form = el.querySelector('#acc-f');
+        const save = el.querySelector('#acc-save');
+        const remove = el.querySelector('#acc-del');
+        const testButton = el.querySelector('#acc-test');
+        const lock = on => {
+          form.inert = on;
+          if (remove) remove.disabled = on;
+          if (testButton) testButton.disabled = on;
+        };
+        const review = () => {
+          lock(true);
+          form.inert = false;
+          reviewSave(el, close, save, 'accounts');
+        };
+        const explain = e => {
+          const out = el.querySelector('#acc-test-r');
+          out.innerHTML = `<p role="alert" style="color:var(--bad)">${esc(e.message)}</p>`;
+          if (existing && (e.status === 404 || (e.status === 409 && e.message.includes('This account changed')))) {
+            lock(true);
+            form.inert = false;
+            for (const field of form.querySelectorAll('input, select, button')) field.disabled = true;
+            const reopen = document.createElement('button');
+            reopen.className = 'btn primary';
+            reopen.textContent = 'Reload accounts';
+            reopen.addEventListener('click', () => { close(); rerender(); });
+            save.replaceWith(reopen);
+            reopen.focus({ preventScroll: true });
+          }
+          out.scrollIntoView({ block:'nearest' });
+        };
+        let revision=0;
+        const visible=()=>el.isConnected && !el.closest('.closing');
+        el.querySelector('#acc-f').addEventListener('input', () => {
+          ++revision;
+          el.querySelector('#acc-test-r').replaceChildren();
+          const sv=el.querySelector('#acc-save');
+          if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent='Connect & import'; }
+        });
         el.querySelector('#acc-test')?.addEventListener('click', async (ev) => {
+          const ticket=revision;
           const b = ev.currentTarget; b.disabled = true; b.textContent = 'Testing…';
           const out = el.querySelector('#acc-test-r');
           try {
             const body = collect();
-            if (existing && Object.values(body.config).some((v) => String(v).startsWith('••'))) { out.innerHTML = '<span class="muted">Re-enter secrets to test, or just Save and Sync.</span>'; return; }
+            if (existing && !info.fields.some(f => f.type === 'password' && body.config[f.key])) {
+              out.innerHTML = '<span class="muted">To check the saved sign-in, close this window and use Sync now. To test a replacement, paste it above.</span>';
+              out.scrollIntoView({ block:'nearest' });
+              return;
+            }
             const r = await api('/accounts/test', { method: 'POST', body });
+            if (ticket!==revision || !visible()) return;
             out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${r.games} games, ${r.played} played, ${fmtHours(r.minutes)}h total.
               <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
-          } catch (e) { out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(e.message)}</div>`; } finally { b.disabled = false; b.textContent = 'Test'; }
+          } catch (e) { if (ticket===revision && visible()) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { if (!form.inert && save.isConnected) b.disabled = false; b.textContent = 'Test'; }
         });
         el.querySelector('#acc-save').addEventListener('click', async (ev) => {
           // WEB-2: one request at a time (a double click or a slow network made two accounts)
           const b = ev.currentTarget;
           if (b.disabled) return;
+          const ticket=++revision;
           const label = b.textContent; b.disabled = true; b.textContent = existing ? 'Saving…' : 'Connecting…';
-          const body = collect();
+          const valid=()=>{
+            if (ticket===revision && visible()) return true;
+            b.disabled=false;
+            b.textContent=existing ? 'Save' : 'Connect & import';
+            return false;
+          };
+          const body = changes();
           try {
             if (existing) {
-              await api(`/accounts/${existing.id}`, { method: 'PATCH', body });
+              lock(true);
+              const result = await api(accountPath(existing), { method: 'PATCH', body });
+              if (result?.id !== existing.id || result.platform !== p) return review();
               toast('Account saved');
             } else {
               // WEB-7: wrong details are caught before the account is made, and the sheet keeps what you typed.
@@ -144,23 +224,52 @@ export async function accountModal(platforms, existing = null) {
               if (!info.push && !info.fields.some((f) => f.sign_in) && !b.dataset.anyway) {
                 const out = el.querySelector('#acc-test-r');
                 try { await api('/accounts/test', { method: 'POST', body }); } catch (e) {
-                  out.innerHTML = `<div class="card" role="alert" style="padding:12px;border-color:var(--bad)"><b style="color:var(--bad)">Not connected yet.</b> ${esc(e.message)}<div class="muted">Check the details and try again. If ${esc(info.label)} is only down for now, Connect anyway and Vestigo keeps trying.</div></div>`;
+                  if (!valid()) return;
+                  const outage=e.status===502 || e.status===503 || e.status===504;
+                  out.innerHTML = `<div class="card" role="alert" style="padding:12px;border-color:var(--bad)"><b style="color:var(--bad)">Not connected yet.</b> ${esc(syncMessage(e.message))}<div class="muted">${outage ? 'If '+esc(info.label)+' is down, Connect anyway saves this account and retries later.' : 'Check the details above and try again. Nothing was saved.'}</div></div>`;
                   out.scrollIntoView?.({ block: 'nearest' });
-                  b.dataset.anyway = '1'; b.disabled = false; b.textContent = 'Connect anyway';
+                  if (outage) b.dataset.anyway = '1';
+                  b.disabled = false;
+                  b.textContent = outage ? 'Connect anyway' : 'Connect & import';
                   return;
                 }
               }
-              await api('/accounts', { method: 'POST', body });
-              toast(info.push ? 'Account created' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
-              syncStarted();
-              setTimeout(() => watchSync(), 1000);
+              if (!valid()) return;
+              lock(true);
+              const since = Date.now();
+              const created = await api('/accounts', { method: 'POST', body });
+              if (!(created?.id > 0) || created.platform !== p) return review();
+              toast(info.push ? 'Account created · waiting for the first report' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
+              if (!info.push) {
+                syncStarted(created.id, since);
+                setTimeout(() => watchSync(), 1000);
+              }
             }
             close(); rerender();
-          } catch (e) { fail(e); b.disabled = false; b.textContent = label; }
+          } catch (e) {
+            if (uncertainSave(e)) return review();
+            lock(false);
+            b.disabled = false;
+            b.textContent = label;
+            explain(e);
+          }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
-          if (!(await confirmBox(`Unlink ${esc(a.name)}? Its hours, sessions and achievements will be deleted. Games you gave a status, date, rating or notes stay in your library. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
-          try { await api(`/accounts/${existing.id}`, { method: 'DELETE' }); close(); toast('Account removed'); rerender(); } catch (e) { fail(e); }
+          if (!(await confirmBox(`Unlink ${esc(a.name)}? This removes ${esc(fmtMin(a.minutes || 0))} from this account, plus its sessions, notes on those sessions and achievements. Reconnecting may only restore totals.${!a.push && a.enabled ? ' To stop syncing without deleting anything, cancel and choose Pause.' : ''} Your other accounts and manual plays stay. Games with your status, date, rating, game notes, favorite, custom name or selected IGDB match stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          ++revision;
+          el.inert=true;
+          try {
+            const result=await api(accountPath(existing,true), { method: 'DELETE' });
+            if (!result?.ok) { el.inert=false; return review(); }
+            const {kept_games}=result;
+            close();
+            toast('Account removed'+(kept_games ? ' · Kept '+plural(kept_games,'game')+' with your changes' : ''));
+            rerender();
+          } catch (e) {
+            el.inert=false;
+            if (uncertainSave(e)) return review();
+            explain(e);
+          }
         });
       },
     });
@@ -188,13 +297,24 @@ export function scheduleWords(label) {
 /** The header line when accounts are paused: a schedule that checks nothing is not stated as if it ran. */
 function pausedWords(accs) {
   const off = accs.filter((a) => !a.enabled && !a.push).length;
+  if (state.runtime === 'ios') {
+    const enabled = accs.filter(a=>a.enabled && !a.push);
+    const manual = enabled.filter(a=>/^Manual/.test(clockWords(a.schedule_label || ''))).length;
+    const paused = off ? ' · ' + off + ' paused' : '';
+    if (manual && manual===enabled.length) return 'Manual only · Tap Sync now to check an account'+paused;
+    if (manual) return 'Some accounts check automatically. Tap Sync now for manual accounts'+paused;
+    if (enabled.length) return 'Checks while the app is open, and in the background when iOS allows'+paused;
+  }
   if (!off) return '';
   if (off === accs.length) return off === 1 ? 'Paused: it is not checked until you resume it' : `All ${off} accounts are paused: nothing is checked until you resume one`;
   return `${clockWords(scheduleWords(state.settings?.schedule_label))}, except ${off} paused`;
 }
 
 export async function accounts(view, stale) {
-  const [accs, platforms, syncs] = await Promise.all([api('/accounts'), api('/platforms'), api('/syncs?limit=40')]);
+  const [accs, platforms, historyRows] = await Promise.all([
+    api('/accounts'), api('/platforms'), api('/syncs?limit=40', { opening: state.runtime === 'ios' }).catch(() => null),
+  ]);
+  const syncs = Array.isArray(historyRows) ? historyRows : [];
   // a check that found nothing (no new play, game or error) folds away: the ones with news stay in view
   const quiet = (s) => s.status === 'ok' && !s.sessions_created && !s.games_new && !s.minutes_added && !s.baseline_minutes && !s.initial && !s.error;
   const nQuiet = syncs.filter(quiet).length;
@@ -202,11 +322,15 @@ export async function accounts(view, stale) {
   view.innerHTML = `
     <div class="page-h"><div><h1>Accounts</h1><p>${esc(pausedWords(accs) || clockWords(scheduleWords(state.settings?.schedule_label)))} · <a href="/settings" data-link class="link">change</a></p></div>
       <div class="row"><button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button><button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
+    ${Array.isArray(historyRows) ? '' : '<p role="alert">Sync history is unavailable. <button id="retry-sync-history" class="btn sm">Try again</button></p>'}
+    ${state.runtime === 'ios' && !window.vestigoApp?.demo && accs.some(a => a.enabled && !a.push) ? `<details class="card phone-sync-help" style="margin-bottom:14px"><summary style="cursor:pointer;font-weight:650;padding:10px 0">Will my play count if I close Vestigo?</summary>
+      <p>Your saved games stay on this iPhone. If a service keeps a playtime total, Vestigo can catch up at the next sync. The exact times of separate sessions may be missing.</p>
+      <p>iOS decides when to check in the background. If you swipe Vestigo away, open it again to resume checks. Tap <b>Sync now</b> below to check an account right away.</p></details>` : ''}
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
         <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'not checked while paused' : esc(clockWords(a.schedule_label))}${a.schedule && a.enabled ? ' <span class="badge">custom</span>' : ''}</div></div>
-        ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
-      ${a.last_error ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(a.last_error)}</div>` : ''}
+        ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
+      ${a.last_error && (a.enabled || state.runtime !== 'ios') ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(syncMessage(a.last_error))}</div>` : ''}
       ${(() => {
         const n = signInNote(a);
         if (!n) return '';
@@ -215,11 +339,11 @@ export async function accounts(view, stale) {
         return `<div class="small row wrap acct-signin" style="gap:8px;color:var(--${n.level === 'bad' ? 'bad' : 'warn'})">${said ? '<span class="grow"></span>' : `<span class="grow">${esc(n.text)}.</span>`}<button class="btn sm primary" data-edit="${a.id}">${icon('key')}${esc(n.act)}</button></div>`;
       })()}
       ${a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
-      ${a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(a.presence.error)}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>Live presence every ${Math.round(a.presence.interval_sec / 60) || 1} min${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
+      ${a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(syncMessage(a.presence.error))}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>${state.runtime === 'ios' ? 'Live while open' : 'Live presence every ' + (Math.round(a.presence.interval_sec / 60) || 1) + ' min'}${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
-      <div class="meta"><div><b>${a.games ?? 0}</b><span>games</span></div><div><b>${fmtHours(a.minutes ?? 0)}h</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>
+      <div class="meta"><div><b>${a.games ?? 0}</b><span>games</span></div><div><b>${fmtHours(a.minutes ?? 0)}h</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>
       <div class="row wrap acct-acts">
-        ${a.push ? '' : `<button class="btn sm${a.syncing ? ' loading' : ''}" data-sync="${a.id}" ${a.syncing ? 'disabled' : ''}>${icon('sync')}${a.syncing ? 'Syncing…' : 'Sync now'}</button>`}
+        ${a.push ? '' : `<button class="btn sm${a.syncing ? ' loading' : ''}" data-sync="${a.id}" ${a.syncing ? 'disabled' : ''}>${icon('sync')}<span class="lbl" data-idle="Sync now">${a.syncing ? 'Syncing…' : 'Sync now'}</span></button>`}
         <button class="btn sm ghost" data-edit="${a.id}">${icon('edit')}Edit</button>
         <button class="btn sm ghost" data-toggle="${a.id}">${icon(a.enabled ? 'pause' : 'play')}${a.enabled ? 'Pause' : 'Resume'}</button>
         <a class="btn sm ghost" href="/library?platform=${a.platform}" data-link>${icon('library')}Games</a>
@@ -232,10 +356,11 @@ export async function accounts(view, stale) {
       <div class="scroll-x"><table class="tbl stack sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
       ${syncs.map((s) => `<tr${quiet(s) ? ' class="sh-q"' : ''}><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>
         <td class="nowrap">${platDot(s.platform || 'custom')} ${esc(s.account_name || '—')}</td>
-        <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(s.error)}</div>` : ''}</td>
+        <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(syncMessage(s.error))}</div>` : ''}</td>
         <td>${s.games_seen}${s.games_new ? ` <span class="tiny muted">(+${s.games_new})</span>` : ''}${s.details?.api ? `<div class="tiny dim">${plural(s.details.api.calls, 'call')}${s.details.api.rate_limited ? ` · ${s.details.api.rate_limited} rate-limited` : ''} · ${((s.duration_ms || 0) / 1000).toFixed(1)}s</div>` : ''}</td><td>${s.sessions_created ? `<a href="/sessions" data-link class="link">${s.sessions_created}</a>` : 0}</td><td>${fmtMin(s.minutes_added)}</td><td class="muted">${s.baseline_minutes ? fmtMin(s.baseline_minutes, { short: true }) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No syncs yet.</td></tr>'}
       </tbody></table></div>
       ${nQuiet && nQuiet < syncs.length ? `<button type="button" class="btn sm ghost" id="sh-more" aria-expanded="false" style="margin-top:8px">${plural(nQuiet, 'check')} found nothing new · Show</button>` : ''}</div>`;
+  $('#retry-sync-history')?.addEventListener('click', () => rerender());
   $('#sh-more')?.addEventListener('click', (e) => {
     const t = view.querySelector('.sh-tbl');
     const all = t.classList.toggle('all');
@@ -249,13 +374,28 @@ export async function accounts(view, stale) {
     const b = e.target.closest('[data-sync],[data-edit],[data-toggle]');
     if (!b) return;
     try {
-      if (b.dataset.sync) { await api(`/accounts/${b.dataset.sync}/sync`, { method: 'POST' }); toast('Sync started'); syncStarted(); setTimeout(() => { rerender(); watchSync(); }, 500); }
+      if (b.dataset.sync) {
+        if (b.disabled) return;
+        const since = Date.now();
+        b.disabled = true;
+        busy(b, true);
+        try {
+          await api(`/accounts/${b.dataset.sync}/sync`, { method: 'POST' });
+          toast('Sync started');
+          syncStarted(b.dataset.sync, since);
+          setTimeout(() => watchSync(), 500);
+        } catch (err) {
+          b.disabled = false;
+          busy(b, false);
+          throw err;
+        }
+      }
       if (b.dataset.edit) accountModal(platforms, accs.find((a) => a.id === Number(b.dataset.edit)));
       if (b.dataset.toggle) {
         const a = accs.find((x) => x.id === Number(b.dataset.toggle));
-        const set = (enabled) => api(`/accounts/${a.id}`, { method: 'PATCH', body: { enabled } });
-        await set(!a.enabled);
-        undoToast(`${a.name} ${a.enabled ? 'paused' : 'resumed'}`, () => set(a.enabled), rerender);
+        const set = (account, enabled) => api(accountPath(account), { method: 'PATCH', body: { enabled } });
+        const changed = await set(a, !a.enabled);
+        undoToast(`${a.name} ${a.enabled ? 'paused' : 'resumed'}`, () => set(changed, a.enabled), rerender);
         rerender();
       }
     } catch (err) { fail(err); }

@@ -55,7 +55,7 @@ export async function sessions(view, stale) {
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
   const range = () => periodRange(f.period, f);
   const fetchPage = (reset) => {
-    const p = new URLSearchParams({ limit: '150', kind: f.kind });
+    const p = new URLSearchParams({ limit: '150', kind: f.kind, versions: '1' });
     if (!reset && cursor) p.set('before', cursor);
     const r0 = range();
     if (r0.from) p.set('from', r0.from);
@@ -123,8 +123,9 @@ export async function sessions(view, stale) {
     for (const grp of groups) dayMin.set(grp.day, grp.minutes);
     list.innerHTML = '';
     list.innerHTML = all.length ? html(groups)
-      : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.')
-        : f.period !== 'all' || f.q || f.platform || f.source ? emptyState('sessions', 'No sessions in this view', 'Nothing matches this period and these filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
+      : f.period !== 'all' || f.q || f.platform || f.source || f.game_id
+        ? emptyState('sessions', 'No sessions in this view', 'Nothing matches these filters. Try a different period or clear the filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
+        : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.', '<button class="btn" data-s-reset>Show all sessions</button>')
           : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime — or log one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Add play</button>`);
     drawFoot();
   };
@@ -160,6 +161,7 @@ export async function sessions(view, stale) {
     more.firstElementChild.onclick = () => load(retry);
   };
   const load = async (reset = true, initial = null) => {
+    if (reset) clearTimeout(t);
     // only the latest request may draw (fast filter clicks / typing overlap)
     const my = ++seq;
     loading = true;
@@ -220,7 +222,22 @@ export async function sessions(view, stale) {
     history.replaceState(history.state, '', `/sessions${p.toString() ? `?${p}` : ''}`);
   };
   let t;
-  $('#s-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { if (stale()) return; f.q = e.target.value.trim(); syncUrl(); load(); }, 200); });
+  $('#s-q').addEventListener('input', (e) => {
+    const term = e.target.value.trim();
+    if (term === f.q) return;
+    clearTimeout(t);
+    f.q = term;
+    syncUrl();
+    // Invalidate the old list immediately, including any page still in flight.
+    // A repeated search for the same title must not clear a new selection.
+    ++seq;
+    loading = true;
+    list.inert = true;
+    lastPick = null;
+    sel.clear();
+    if (selecting) { draw(); dayBoxes(); }
+    t = setTimeout(() => { if (!stale()) load(); }, 200);
+  });
   // a segment on wide screens, a select on a phone; both stay in step
   const setPeriod = (k) => {
     f.period = k;
@@ -243,7 +260,9 @@ export async function sessions(view, stale) {
   view.addEventListener('click', (e) => {
     if (e.target.closest('[data-s-log]')) addPlaySheet(null, { onDone: () => load() });
     if (e.target.closest('[data-s-reset]')) {
-      Object.assign(f, { q: '', platform: '', source: '' });
+      clearTimeout(t);
+      Object.assign(f, { q: '', platform: '', source: '', game_id: '', kind: 'play', from: '', to: '' });
+      $('#s-from').value = $('#s-to').value = '';
       $('#s-q').value = '';
       $$('#s-chips .chip').forEach((x) => x.classList.toggle('on', x.dataset.p === '' || (x.dataset.kind && f.kind === 'baseline')));
       setPeriod('all');
@@ -296,6 +315,7 @@ export async function sessions(view, stale) {
     const action = b.dataset.bulk;
     const ids = [...sel];
     const picked = all.filter((x) => sel.has(x.id));
+    const versions = Object.fromEntries(picked.map(x => [x.id, x.version]));
     const n = plural(ids.length, 'session');
     const done = () => { toggleSelect(false); load(); };
     if (action === 'delete') {
@@ -304,13 +324,13 @@ export async function sessions(view, stale) {
       fixSheet({
         title: `Delete ${n}?`,
         lead: synced ? 'Sessions from a platform only leave the charts: the platform still reports their hours, so they stay in your lifetime total. Sessions you logged or imported leave your totals.' : 'Their minutes leave their games and your totals.',
-        choices: [{ id: 'del', danger: true, label: '', cta: `Delete ${n}`, request: fixCall('/sessions/bulk', { body: { ids, action } }) }],
+        choices: [{ id: 'del', danger: true, label: '', cta: `Delete ${n}`, request: fixCall('/sessions/bulk', { body: { ids, action, versions } }) }],
         onDone: done,
       });
       return;
     }
     try {
-      const r = await api('/sessions/bulk', { method: 'POST', body: { ids, action } });
+      const r = await api('/sessions/bulk', { method: 'POST', body: { ids, action, versions } });
       done();
       changeToast(r.change, () => load(), action === 'baseline' ? `${n}: lifetime total only` : `${n}: counted everywhere`);
     } catch (err) { fail(err); }

@@ -210,9 +210,10 @@ export function spacer(ms) {
     const now = Date.now();
     // ENGINE-5: a clock stepped back (NTP, a resumed VM) left `next` an hour ahead, and every call
     // slept that hour. No more than the queue ahead can ever be owed: anything beyond is the clock
-    if (next - now > ms * (waiting + 1)) next = now;
-    const wait = Math.max(0, next - now);
-    next = Math.max(now, next) + ms;
+    // A timer can fire one tick early. Dropping the entire debt then
+    // allowed the next two calls to run back to back.
+    const wait = Math.min(ms * (waiting + 1), Math.max(0, next - now));
+    next = now + wait + ms;
     if (wait) { waiting++; try { await sleep(wait); } finally { waiting--; } }
   };
 }

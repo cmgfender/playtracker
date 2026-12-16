@@ -668,7 +668,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const ended = await modal.locator('[name=ended]').inputValue();
       await modal.locator('[name=started]').fill(localInput(new Date(ended).getTime() + HOUR));
       await modal.locator('#s-save').click();
-      assert.match(await toast(page, /after/), /ended_at must be after started_at/);
+      await modal.getByRole('alert').filter({ hasText: 'Choose an end time after the start time.' }).waitFor();
       assert.ok(await modal.isVisible(), 'dialog stays open on error');
       s = await S.ok(`/sessions/${s0.id}`);
       assert.deepEqual([s.started_at, s.ended_at, s.minutes], [beforeBad.started_at, beforeBad.ended_at, beforeBad.minutes], 'times and minutes unchanged');
@@ -713,8 +713,19 @@ describe('Vestigo web UI (no password)', UI, () => {
       await page.reload();
       await waitView(page);
       await page.locator('#s-q').fill('Edit Lab');
+      await page.locator('#s-list:not([inert])').waitFor();
       await waitUntil(async () => (await page.locator('#s-list .item').count()) === 2, { message: 'two sessions' });
       await page.locator('#s-select').click();
+      await page.locator(`[data-sel="${b1.id}"]`).check();
+      await page.locator(`[data-sel="${b2.id}"]`).check();
+      // Re-entering the same filter must leave the selection alone. Changing
+      // it invalidates the old list immediately, before the request returns.
+      await page.locator('#s-q').fill('Edit Lab ');
+      assert.equal(await page.locator('#s-bulk-n').innerText(), '2 selected');
+      await page.locator('#s-q').fill('Nothing matches Edit Lab');
+      assert.equal(await page.locator('#s-bulk-n').innerText(), '0 selected');
+      await page.locator('#s-q').fill('Edit Lab');
+      await page.locator('#s-list:not([inert])').waitFor();
       await page.locator(`[data-sel="${b1.id}"]`).check();
       await page.locator(`[data-sel="${b2.id}"]`).check();
       assert.equal(await page.locator('#s-bulk-n').innerText(), '2 selected');
@@ -2230,10 +2241,12 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.match(await m.innerText(), /POST \/api\/v1\/accounts\/:id\/report/);
       await m.locator('[name=name]').fill('Playnite');
       await m.locator('#acc-save').click();
-      await toast(page, 'Account created');
-      await toast(page, 'Sync complete');
+      await toast(page, 'Account created · waiting for the first report');
       await waitView(page);
       await card('Playnite').waitFor();
+      assert.equal(await page.locator('#toasts .toast', { hasText: 'Sync complete' }).count(), 0,
+        'a push account has no automatic first import');
+      assert.equal(await card('Playnite').locator('[data-sync]').count(), 0);
       let acc = (await S.ok('/accounts')).find((a) => a.name === 'Playnite');
       assert.equal(acc.platform, 'custom');
       assert.ok(acc.enabled);
@@ -2812,17 +2825,19 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
 // Home says whether tracking works: healthy, a sync overdue, a failing account, paused accounts; and
 // what needs a look (duplicates, rough history dates, sync errors), only while there is something.
 describe('Home: tracking health', UI, () => {
-  let S; let steam;
-  const day = (k) => { const d = new Date(NOW - k * DAY); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  let S; let steam; let healthNow;
+  const day = (k) => { const d = new Date(healthNow); d.setDate(d.getDate() - k); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   before(async () => {
     S = await startApp();
     const g = await S.ok('/games', { method: 'POST', body: { title: 'Celeste' } });
+    // The full suite can cross midnight after the module-level clock is read.
+    healthNow = Date.now();
     // last week only: 30 minutes 7 days ago, 20 more on the first day of last week when weeks start on Sunday
     await S.ok('/sessions', { method: 'POST', body: { game_id: g.id, minutes: 30, date: day(7) } });
-    await S.ok('/sessions', { method: 'POST', body: { game_id: g.id, minutes: 20, date: day(7 + new Date(NOW).getDay()) } });
+    await S.ok('/sessions', { method: 'POST', body: { game_id: g.id, minutes: 20, date: day(7 + new Date(healthNow).getDay()) } });
     // a Steam account that synced two hours ago, daily (written straight to the database: no real Steam here)
     steam = S.db.prepare("INSERT INTO accounts(platform, name, config, enabled, last_sync_at, next_sync_at, last_status, created_at) VALUES ('steam', 'Steam', '{}', 1, ?, ?, 'ok', ?)")
-      .run(NOW - 2 * HOUR, NOW + 22 * HOUR, NOW - 30 * DAY).lastInsertRowid;
+      .run(healthNow - 2 * HOUR, healthNow + 22 * HOUR, healthNow - 30 * DAY).lastInsertRowid;
   });
   after(() => S?.close());
   const clean = (h) => { assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors'); assert.deepEqual(h.unexpectedConsole(), [], 'no unexpected console errors'); };
@@ -2857,13 +2872,13 @@ describe('Home: tracking health', UI, () => {
   });
 
   test('stale: "Last sync 2 days ago (expected daily)" is a quick fix when a sync is overdue by half its interval', async () => {
-    set('last_sync_at = ?, next_sync_at = ?', NOW - 2 * DAY - HOUR, NOW - DAY);
+    set('last_sync_at = ?, next_sync_at = ?', healthNow - 2 * DAY - HOUR, healthNow - DAY);
     const { h, page, pill } = await home();
     try {
       assert.equal(await pill.count(), 0, 'no green pill while something is wrong');
       assert.deepEqual(await fixes(page), ['Last sync 2 days ago (expected daily) Check your accounts']);
       clean(h);
-    } finally { await h.close(); set('last_sync_at = ?, next_sync_at = ?', NOW - 2 * HOUR, NOW + 22 * HOUR); }
+    } finally { await h.close(); set('last_sync_at = ?, next_sync_at = ?', healthNow - 2 * HOUR, healthNow + 22 * HOUR); }
   });
 
   test('failing: "Steam couldn’t be checked" in red, linking to Accounts; a sync error in the log adds a second fix', async () => {

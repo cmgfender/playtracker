@@ -286,7 +286,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // On the iPhone the library is already kept in iCloud: daily copies of it (each with its sign-ins)
   // only took room and held up the engine while they were made. Off unless turned on (IOS-11).
   const settings = new Settings(db, runtime === 'ios' ? { backup_mode: 'off' } : null);
-  const sync = new SyncService({ db, settings, log });
+  const sync = new SyncService({ db, settings, log, onDevice: runtime === 'ios' });
   // accounts linked twice before Connect sent one request at a time (audit WEB-2): folded into one,
   // once, as a fix in Recent fixes (undoable there)
   if (!settings.get('accounts_folded')) {

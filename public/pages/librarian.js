@@ -1,6 +1,6 @@
 import { exactPlaytime } from '../playtext.js';
-import { api, cover, esc, fail, fmtDate, fmtTime, icon, modal, navigate, plat, rerender, toast } from '../app.js';
-import { changeToast, effectHtml, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
+import { api, cover, esc, fail, fmtDate, fmtTime, icon, modal, navigate, rerender, toast } from '../app.js';
+import { changeToast, correction, editPlayHours, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
 
@@ -25,27 +25,10 @@ export const reviewArt = `<svg class="lr-art" viewBox="0 0 254 156" aria-hidden=
     <path d="M47 7L50 18L61 21L50 24L47 35L44 24L33 21L44 18ZM202 34L205 43L214 46L205 49L202 58L199 49L190 46L199 43Z" fill="#ffe3a2"/>
   </g></svg>`;
 
-const source = e => esc(e.account_name || e.meta?.played_on || e.platform_label || plat(e.platform).label);
 const describe = x => x.action.type === 'merge' ? `Merge ${esc(x.other)} into ${esc(x.title)}` :
   `Stop counting ${source(x.copies.find(e => e.id === x.action.entry))} · ${exactPlaytime(x.action.expected)} in ${esc(x.title)}`;
 
-// Only the response actually displayed by fixSheet may authorize a save.
-export function correction(build, cta, fields = {}) {
-  let preview;
-  return { id: 'correct', cta, ...fields,
-    preview(p) {
-      preview = p;
-      return effectHtml(p.effect, p.kind);
-    },
-    request(dry, el) {
-      const actions = build(el);
-      if (dry) return api('/librarian/apply?dry_run=true', { method: 'POST', body: { actions } })
-        .then(r => ({ ...r, actions }));
-      if (!preview?.version || JSON.stringify(actions) !== JSON.stringify(preview.actions)) throw new Error('Review the latest totals first.');
-      return api('/librarian/apply', { method: 'POST', body: { actions, version: preview.version } });
-    },
-  };
-}
+export { correction } from './fix.js';
 
 export function review(items) {
   const [first] = items;
@@ -68,26 +51,11 @@ export function review(items) {
     choices: [correction(() => items.map(x => x.action), items.length > 1 ? 'Apply together' : items[0].action.type === 'merge' ? 'Merge games' : 'Stop counting copy')] });
 }
 
-function hours(g, e, move) {
-  const pick = move ? gamePickInput('destination', { exclude: [g.id] }) : {};
-  const minutes = el => Math.round(Number(el.querySelector('#lr-hours').value) * 60) + Number(el.querySelector('#lr-min').value);
-  const value = move ? e.baseline_min : e.playtime_min;
-  const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" min="0" required value="${Math.floor(value / 60)}"></label>
-    <label>Minutes<input class="input" id="lr-min" type="number" min="0" max="59" required value="${value % 60}"></label></div>
-    ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
-  const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected: e.playtime_min, minutes: minutes(el),
-    ...(move ? { target: pick.picked(el), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
-  fixSheet({ title: move ? 'Move earlier play' : 'Correct total time',
-    lead: `<b>${esc(g.title)} · ${source(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
-      `Currently ${exactPlaytime(value)}. Your correction carries forward as new play arrives. To change recorded sessions, edit them individually.`),
-    choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
-      ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 && minutes(el) <= value : minutes(el) !== value),
-      waiting: move ? 'Choose a destination and up to ' + exactPlaytime(value) + '.' : 'Enter a new total to compare.' })] });
-}
-
-async function tools(id, issue) {
+export async function tools(id, issue, stale = () => false) {
   const [g, ledger] = await Promise.all([api('/games/' + id), api('/librarian/hours/' + id)]);
+  if (stale()) return;
   const en = g.entries.find(e => e.id === issue?.entry);
+  if (issue?.launch) return navigate('/librarian/checkup/game/'+id);
   if (issue?.idle && g.still_playing) return stillPlayingSheet([g.still_playing]);
   if (issue?.date) return navigate(`/sessions?from=${issue.date}&to=${issue.date}`);
   if (issue?.typed && g.same_play_questions?.some(q => q.playthrough_id === issue.typed && q.entry_id === issue.entry)) {
@@ -109,18 +77,45 @@ async function tools(id, issue) {
     input: '<label>Played on<input class="input" placeholder="PS2" id="lr-console"></label>',
     ready: el => !!el.querySelector('#lr-console').value.trim(),
     request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { played_on: el.querySelector('#lr-console').value } })(dry) }] });
-  modal({ title: esc(g.title), body: `<div class="lr-tools">${explainHours(ledger)}
+  const afterEnding = e => () => {
+    const kept = !!e.meta?.kept_playing;
+    const action = kept ? 'Remove this detail' : 'Save this detail';
+    return fixSheet({title:kept ? 'Remove “kept playing”?' : 'Played after the ending?',
+      lead:esc(g.title)+' · '+source(e),
+      choices:[{id:'after',cta:action,preview:()=>`<p>${kept?'Remove the note about playing after the ending.':'Remember that you beat it and kept playing.'} Your finish date, status and hours stay the same.</p>`,
+        request:fixCall('/entries/'+e.id,{method:'PATCH',body:{kept_playing:!kept}})}]});
+  };
+  const manualPlays=g.entries.filter(e=>e.kind==='playthrough' && !e.excluded);
+  const noTime = !ledger.total && manualPlays.length;
+  const progress = manualPlays.some(e=>e.meta?.kept_playing) ? 'Beat it and kept playing' : ({beaten:'Beaten',completed:'100% complete',paused:'Taking a break',dropped:'Stopped playing',playing:'Still playing'})[g.status] || 'Played';
+  modal({ title: esc(g.title), body: `<div class="lr-tools">${noTime ? `<p>${progress} · Hours unknown</p>` : explainHours(ledger)}
     ${issue ? `<p>${esc(issue.why)}</p>` : ''}
-    <div class="row wrap">${button('Add missing play', () => addPlaySteps(g))}${button('Completion dates', fix('dates'))}
-      ${button('Edit sessions', () => navigate('/sessions?game_id=' + id))}${button('Match metadata', fix('igdb'))}
-      ${button('Merge games', merge)}${button('Game details', () => navigate('/game/' + id))}</div>
-    ${g.entries.map(e => `<section><b>${source(e)} · ${exactPlaytime(e.playtime_min)}${e.excluded ? ' · Excluded' : ''}</b><p class="muted">${esc(e.title)} · ${exactPlaytime(e.playtime_min - (e.baseline_min || 0))} in sessions · ${exactPlaytime(e.baseline_min || 0)} in history${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${exactPlaytime(Math.abs(e.adjustment_min))}` : ''}</p><div class="row wrap">
-      ${button('Correct hours', () => hours(g, e, false))}
-      ${e.baseline_min && !e.excluded ? button('Move play', () => hours(g, e, true)) : ''}
-      ${e.history?.minutes ? button('Play dates', fix('hist:' + e.id)) : ''}
-      ${e.platform === 'manual' || e.kind === 'playthrough' ? button('Platform', platform(e)) : ''}
-      ${button('Counting rules', fix('copy:' + e.id))}
-      ${g.entries.length > 1 ? button('Separate release', split(e)) : ''}</div></section>`).join('')}</div>`,
+    <h3>What would you like to change?</h3>
+    <div class="lr-intent">
+      ${button('Add a time I played', () => addPlaySteps(g))}
+      ${button('When I started or finished', fix('dates'))}
+      ${button('Edit a play session', () => navigate('/sessions?game_id=' + id))}
+      ${button('View game', () => navigate('/game/' + id))}
+    </div>
+    ${g.entries.map(e => `<section><h3>${source(e)} · ${e.kind==='playthrough' && !e.playtime_min ? 'Hours unknown' : exactPlaytime(e.playtime_min)}${e.excluded ? ' · Not counted' : ''}</h3>
+      ${e.title !== g.title ? `<p class="muted">${esc(e.title)}</p>` : ''}
+      <div class="lr-intent">
+        ${button(!e.playtime_min && e.kind==='playthrough' ? 'Add hours' : 'Correct hours', () => editPlayHours(g, e, false))}
+        ${e.kind==='playthrough' && !e.excluded && (e.meta?.kept_playing || ['beaten','completed'].includes(g.status)) ?
+          button(e.meta?.kept_playing ? 'Remove “kept playing”' : 'I kept playing after I beat it',afterEnding(e)) : ''}
+        ${e.year_options ? button(e.year_options.year ? 'Change year' : 'Add year',fix('year:'+e.id)) : ''}
+        ${e.history?.minutes && (!e.year_options || e.history.manual || e.history.window) ? button('Change play dates', fix('hist:' + e.id)) : ''}
+        ${e.platform === 'manual' || e.kind === 'playthrough' ? button('Change system', platform(e)) : ''}
+        ${e.baseline_min && !e.excluded ? button('Move play to another game', () => editPlayHours(g, e, true)) : ''}
+      </div>
+      <details><summary>How these hours count</summary>
+        <p>${exactPlaytime(e.playtime_min - (e.baseline_min || 0))} in sessions · ${exactPlaytime(e.baseline_min || 0)} from earlier play${e.adjustment_min ? ` · Saved correction ${e.adjustment_min > 0 ? '+' : '−'}${exactPlaytime(Math.abs(e.adjustment_min))}` : ''}</p>
+        ${button('Change what counts', fix('copy:' + e.id))}
+      </details>
+      ${g.entries.length > 1 ? button('Make this a separate game', split(e)) : ''}</section>`).join('')}
+    <section><h3>Wrong game or two copies?</h3><div class="lr-intent">
+      ${button('Find the right game details', fix('igdb'))}
+      ${button('Combine two games', merge)}</div></section></div>`,
     onMount(el, close) {
       el.addEventListener('click', async ev => {
         const b = ev.target.closest('[data-tool]');
@@ -198,7 +193,7 @@ export async function libraryReview(view, stale) {
       (filtered.length > limit ? '<button class="btn" id="lr-more">Show more</button>' : '') +
       (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'details' ? 'No optional details to add.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : !checked ? (hidden ? 'Unhide a game in Library to get suggestions for it.' : 'Suggestions will appear here when you add games.') : count('details') ? 'Your review is complete. Open Optional to fill in missing details.' : 'Your review is complete. Use Fix a game for manual changes.'}</p>` : '');
   }
-  q('#lr-filter').oninput = () => { limit = 30; draw(); };
+  q('#lr-filter').oninput = () => { selected.clear(); limit = 30; draw(); };
   draw();
   let timer;
   q('#lr-search').oninput = ev => {
@@ -314,6 +309,7 @@ function restoreComparison(file, preview) {
       ${x.fields?.length ? '<div class="muted">' + esc(fields(x.fields)) + '</div>' : ''}</div>`);
   return `<section class="lr-restore-preview">
     <p>Saved ${esc(fmtDate(file.at))} · ${esc(fmtTime(file.at))}</p>
+    ${preview.upgraded ? '<p>This backup is from an older version of Vestigo. We updated a temporary copy for comparison. The original backup stays unchanged.</p>' : ''}
     <table aria-label="Library comparison"><thead><tr><th scope="col">Library</th><th scope="col">Now</th><th scope="col">After restore</th></tr></thead>
       <tbody>${row('Games','games')}${row('Play sessions','sessions')}${row('Playtime','minutes')}</tbody></table>
     <p><b>${games.added} added · ${games.removed} removed · ${games.modified} changed</b></p>

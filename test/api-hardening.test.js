@@ -21,7 +21,9 @@ describe('API hardening', () => {
     base = `http://127.0.0.1:${port}/api/v1`;
     await fetch(`${base}/games`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Hades' }) });
   });
-  after(() => close());
+  after(() => {
+    try { close?.(); } finally { if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
+  });
 
   test('a text/plain body to a JSON route is not a server error', async () => {
     const r = await fetch(`${base}/games/1`, { method: 'PATCH', headers: { 'Content-Type': 'text/plain' }, body: 'title=x' });

@@ -3,6 +3,8 @@ import { tx } from '../db.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
 import { httpJson } from '../providers/http.js';
+import { copyPlatform, copyLabel } from './release-evidence.js';
+import { familyOf } from './platforms.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
@@ -151,6 +153,48 @@ export function closeLapsedSpans(db, account, now = Date.now()) {
 
 export function applyItems(db, account, items, { settings, now = Date.now(), syncId = null, initial, source = 'sync', complete = true }) {
   const env = startRun(db, account, items, { settings, now, syncId, initial, source, complete });
+  // An account linked after the user remembered a game must respect the
+  // same console boundary as Remember opened after an import. Keep the
+  // usual grouping of synced games and explicitly combined libraries.
+  const titles=db.prepare('SELECT account_id,title,platform,meta,group_key FROM entries WHERE game_id=? AND excluded=0');
+  const catalogProvider = ['steam','psn','xbox','nintendo'].includes(account.platform);
+  // An account may have been removed and reconnected. A title can change
+  // between imports or match two different products in the same store.
+  let retained;
+  function retainedCopies() {
+    if (retained) return retained;
+    retained = new Map();
+    if (!catalogProvider) return retained;
+    const rows = db.prepare(`SELECT e.game_id, e.meta FROM entries e
+      WHERE e.account_id IS NULL AND e.platform='manual' AND e.excluded=0
+        AND CASE WHEN json_valid(e.meta) THEN json_type(e.meta, '$.catalog_copies')='object' END`).all();
+    for (const row of rows) {
+      const ids = JSON.parse(row.meta).catalog_copies[account.platform];
+      if (!Array.isArray(ids)) continue;
+      for (const id of ids) {
+        const prior = retained.get(id);
+        retained.set(id, prior === undefined || prior === row.game_id ? row.game_id : null);
+      }
+    }
+    return retained;
+  }
+  const accepts=catalogProvider ? (game,groupKey)=>{
+    const entries=titles.all(game.id);
+    // Exact retained matches have already been resolved. A different
+    // product ID cannot take over this copy through the title fallback.
+    if (entries.some(e=>e.platform==='manual' && safeJson(e.meta,null)?.catalog_copies?.[account.platform])) return false;
+    // Stores can list a single game twice, each with a separate counter.
+    // Conflicting provider concepts, unlike listing IDs, identify releases.
+    if (groupKey && entries.some(e=>e.platform===account.platform && e.group_key && e.group_key!==groupKey)) return false;
+    if (entries.some(e=>e.account_id!=null)) return true;
+    // Ordinary imports and deliberately grouped playthroughs must still
+    // reconcile with account totals. Only an explicit copy opts out.
+    const known=entries.filter(e=>{
+      const m=safeJson(e.meta,null);
+      return m?.memory || m?.separate_system || (e.platform==='manual' && m?.played_on);
+    }).map(e=>copyPlatform(e)).filter(k=>copyLabel(k) && k!=='other');
+    return !known.length || known.some(k=>familyOf(k)===familyOf(account.platform));
+  } : null;
   const recordDelta = deltaRecorder(env);
   const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart } = env;
 
@@ -179,7 +223,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       stats.games_new++;
       // versions of one product (PS4 + PS5) share a game regardless of their titles
       const grouped = it.groupKey ? groupGame.get(it.groupKey) : null;
-      const gameId = grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now });
+      const restored = retainedCopies().get(extId);
+      const gameId = restored ?? grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts: accepts ? game=>accepts(game,it.groupKey) : null });
       const r = insEntry.run(account.id, gameId, account.platform, extId, String(it.title || extId), it.iconUrl || null, it.coverUrl || null,
         playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, now, metaJson, it.groupKey || null);
       entry = { id: Number(r.lastInsertRowid), game_id: gameId, title: it.title, play_count: null };
@@ -268,6 +313,19 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
     let delta = playtime - entry.playtime_min;
     if (eh && delta >= 0 && eh.platform_low) setHist(entry.id, { platform_low: null });
+    // Steam can advance its launch stamp before crediting the previous exit.
+    // Keep only the preceding launch for this copy, through the next report.
+    // A rolling pair lets a later conflicting credit recover a real start.
+    if (account.platform === 'steam' && source === 'sync' && eh && delta >= 0 && lastPlayedAt) {
+      const before = entry.last_played_at;
+      if (before && lastPlayedAt > before && lastPlayedAt - before <= DAY &&
+          (delta === 0 || lastPlayedAt <= entry.last_synced_at) &&
+          !env.sessionAt.get(entry.id,before)) {
+        setHist(entry.id,{ steam_launch_pair:[before,lastPlayedAt] });
+      } else if (eh.steam_launch_pair && eh.steam_launch_pair[1] !== lastPlayedAt) {
+        setHist(entry.id,{ steam_launch_pair:null });
+      }
+    }
     function refreshMetadata() {
       const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, lastPlayedAt, it.firstPlayedAt || null];
       touchEntry.run(...fields, entry.id, ...fields);
@@ -297,6 +355,13 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       if (!eh || (eh.same_play && !eh.same_play.answered)) continue;
       const raw = playtime - offset;
       const low = { since: eh.platform_low?.since ?? now, n: (eh.platform_low?.n || 0) + 1, raw0: eh.platform_low?.raw0 ?? raw };
+      // A temporary zero can carry a newer Steam launch. Retain the
+      // last valid report's start alongside this low reading until the
+      // counter recovers. Never replace it with a second zero's stamp.
+      if (account.platform === 'steam' && source === 'sync' && raw === 0 && low.raw0 === 0) {
+        if (low.n === 1 && entry.last_played_at) low.steam_start = entry.last_played_at;
+        else if (eh.platform_low?.steam_start) low.steam_start = eh.platform_low.steam_start;
+      }
       if (!(low.n >= LOW_SYNCS && now - low.since >= DAY)) { setHist(entry.id, { platform_low: low }); continue; }
       // counted from the first lower reading: what was played while it stayed lower is play too
       const high = entry.playtime_min - offset;
@@ -377,7 +442,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
 }
 
 export class SyncService {
-  constructor({ db, settings, log }) {
+  constructor({ db, settings, log, onDevice = false }) {
+    this.onDevice = onDevice;
     this.db = db;
     this.settings = settings;
     this.log = asLogger(log).scoped('sync');
@@ -394,10 +460,13 @@ export class SyncService {
     for (const a of db.prepare("SELECT id, json_extract(state, '$.rate_limited_until') u FROM accounts").all()) {
       if (a.u > Date.now()) this.quota.set(a.id, { remaining: 0, blockedUntil: a.u });
     }
+    this.presencePolls = new Map();
+    this.confirmedPresence = null; // only a phone requires a new confirmation on each return
     this.presenceState = new Map(); // accountId -> { lastPoll, failures, error }
     this.presencePaused = false; // the iOS app in the background: no live polls, scheduled syncs only
     this.timer = null;
     this.stopping = false;
+    this.closed = false; // a shutdown invalidates active polls, a pause in enrichment does not
   }
 
   account(id) {
@@ -409,16 +478,22 @@ export class SyncService {
     return account.schedule ? { ...s, ...account.schedule } : s;
   }
 
-  computeNext(account) {
-    if (!account.enabled || providers[account.platform]?.push) return null;
-    let scheduled = nextRun(this.scheduleFor(account), account.last_sync_at, Date.now());
+  // On This iPhone promises "only when you ask" for Manual only.
+  // This includes live polling, session-end imports and upgrade backfills.
+  manualOnPhone(account) {
+    return this.onDevice && this.scheduleFor(account).schedule_mode === 'off';
+  }
+
+  computeNext(account, now = Date.now()) {
+    if (!account.enabled || providers[account.platform]?.push || this.manualOnPhone(account)) return null;
+    let scheduled = nextRun(this.scheduleFor(account), account.last_sync_at, now);
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
       // (held back only because the iOS app was in the background, not by the hour's budget: soon)
       const backfill = account.last_sync_at + (account.state.deferred_by === 'background' ? 2 * MIN : HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
-    const soon = this.soonFor(account);
+    const soon = this.soonFor(account, now);
     const next = soon && (scheduled == null || soon < scheduled) ? soon : scheduled;
     // never before an exhausted API quota resets
     const blocked = this.blockedUntil(account.id);
@@ -441,6 +516,10 @@ export class SyncService {
 
   refreshNext(accountId) {
     const a = this.account(accountId);
+    if (a && this.manualOnPhone(a)) {
+      this.resetPresence(a.id);
+      this.soon.delete(a.id);
+    }
     if (a) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(this.computeNext(a), a.id));
   }
 
@@ -451,7 +530,7 @@ export class SyncService {
   /** Drop what is kept in memory for a deleted account (its id may be reused by the next one). */
   forget(id) {
     this.quota.delete(id);
-    this.presenceState.delete(id);
+    this.resetPresence(id);
     this.soon.delete(id);
     this.achHour.delete(id);
     this.generation.set(id, (this.generation.get(id) || 0) + 1); // its work still in flight is stale
@@ -881,6 +960,7 @@ export class SyncService {
   kickAchievements() {
     for (const a of this.db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
       if (!providers[a.platform]?.achievements || this.blockedUntil(a.id) > Date.now()) continue;
+      if (this.onDevice && this.manualOnPhone(this.account(a.id))) continue;
       const due = this.db.prepare(`SELECT 1 FROM entries WHERE account_id = ? AND ${PLAYED_SQL} AND (ach_v < ? OR ${PLAYED_SINCE_SQL}) LIMIT 1`).get(a.id, ACH_VERSION);
       if (due) this.enrich(a.id).catch((e) => this.log.warn(`Reading achievements failed: ${e.message}`));
     }
@@ -919,7 +999,7 @@ export class SyncService {
   // ---------- presence ("currently playing") ----------
   presenceEnabled(account) {
     const p = providers[account.platform];
-    return account.enabled && (p?.presence || p?.push) && account.config.presence !== 'off';
+    return account.enabled && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnPhone(account);
   }
 
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
@@ -979,6 +1059,7 @@ export class SyncService {
       this.refreshNext(account.id);
       this.plog.info(`${account.platform}/${account.name}: session ended, syncing in ${Math.round(delay / 60000)} min`);
     }
+    if (!this.presencePaused) this.confirmedPresence?.add(account.id);
     return { open: ids.size, closed };
   }
 
@@ -1120,16 +1201,26 @@ export class SyncService {
     return n;
   }
 
+  resetPresence(id) {
+    this.confirmedPresence?.delete(id);
+    this.presenceState.delete(id);
+    this.presencePolls.delete(id);
+  }
+
   async pollPresence(account) {
     const provider = providers[account.platform];
-    const st = this.presenceState.get(account.id) || { failures: 0 };
+    const st = { failures: 0, ...this.presenceState.get(account.id) };
+    this.presencePolls.set(account.id, st);
     const now = Date.now();
     const ctx = this.ctxFor(account);
-    const live = this.lease(account.id);
+    const live = () => this.presencePolls.get(account.id) === st;
     try {
       const res = await provider.presence(account, ctx);
-      if (res === null) return; // provider declined (no budget / not configured yet)
-      if (!live()) return; // the account was deleted meanwhile
+      if (!live()) return; // paused, locked, disconnected or credentials changed during this request
+      if (res === null) {
+        this.confirmedPresence?.delete(account.id);
+        return;
+      }
       if (res.state) this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ...res.state }), account.id);
       st.error = res.unavailable || null;
       // the last non-empty raw report, for diagnostics
@@ -1144,22 +1235,30 @@ export class SyncService {
       if (st.failures >= 3) this.plog.info(`${account.platform}/${account.name}: presence recovered`);
       st.failures = 0;
     } catch (err) {
+      if (!live()) return;
+      this.confirmedPresence?.delete(account.id);
       st.failures++;
       st.error = err.message;
       // log the first failure and then only every 10th to avoid flooding
       if (st.failures === 1 || st.failures % 10 === 0) this.plog.warn(`${account.platform}/${account.name}: presence check failed (${st.failures}x): ${err.message}`, { account_id: account.id });
     } finally {
       st.lastPoll = now;
-      if (live()) this.presenceState.set(account.id, st);
+      if (live()) {
+        this.presenceState.set(account.id, st);
+        this.presencePolls.delete(account.id);
+      }
     }
   }
 
   nowPlaying() {
+    if (this.presencePaused) return [];
     const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name,
         e.game_id, g.title, g.cover_url
       FROM presence p JOIN accounts a ON a.id = p.account_id
       LEFT JOIN entries e ON e.account_id = p.account_id AND e.ext_id = p.ext_id LEFT JOIN games g ON g.id = e.game_id
-      WHERE p.ended_at IS NULL AND p.last_seen_at > ? AND (p.session_id IS NULL OR p.session_id != 0)`).all(Date.now() - 20 * MIN)
+      WHERE a.enabled=1 AND COALESCE(json_extract(a.config, '$.presence'), '') <> 'off'
+        AND p.ended_at IS NULL AND p.last_seen_at > ? AND (p.session_id IS NULL OR p.session_id != 0)`).all(Date.now() - 20 * MIN)
+      .filter(r=>!this.confirmedPresence || this.confirmedPresence.has(r.account_id))
       .map((r) => ({ ...r, title: r.title || r.presence_title || r.ext_id, minutes: Math.round((r.last_seen_at - r.started_at) / MIN) }));
     // Steam's play Xbox reported from the PC before its next poll marks it an echo
     const steam = rows.filter((r) => r.platform === 'steam');
@@ -1218,11 +1317,18 @@ export class SyncService {
     // Failures that never reached the network then don't hold the sync back: the device is very
     // likely online again, and a trip's worth of offline opens otherwise delayed it by up to 6 hours
     const tick = async ({ returning = false } = {}) => {
-      const rows = this.db.prepare('SELECT * FROM accounts WHERE enabled = 1').all().map(parseAccount);
+      const rows = this.db.prepare('SELECT id FROM accounts WHERE enabled = 1').all();
       const now = Date.now();
-      for (const a of rows) {
+      for (const {id} of rows) {
+        // A preceding account's poll may have yielded across a lock or
+        // settings edit. Never poll a snapshot of the previous credentials.
+        if (this.closed || (this.presencePaused && !returning)) return;
+        const a = this.account(id);
+        if (!a?.enabled) continue;
         const provider = providers[a.platform];
-        const next = this.computeNext(a);
+        // A first import is due "now". Compare against the same instant
+        // even when looking up this account took one or more milliseconds.
+        const next = this.computeNext(a, now);
         if (a.next_sync_at !== next) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id));
         if (next != null && next <= now && !this.running.has(a.id)) {
           // back off after failed attempts: longer with each one in a row (see retryDelay)
@@ -1242,18 +1348,27 @@ export class SyncService {
     };
     // cover art for titles imported before cover lookup existed (or added since), and achievements
     // of titles read before they were stored (the one-time back-fill after an upgrade)
-    this.coverTimer = setTimeout(() => {
+    const maintenance = () => {
+      if (this.stopping) return;
+      if (this.presencePaused) {
+        this.deferredMaintenance = maintenance;
+        return;
+      }
       for (const a of this.db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
+        if (this.onDevice && this.manualOnPhone(this.account(a.id))) continue;
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }
-    }, 20_000);
+    };
+    this.coverTimer = setTimeout(maintenance, 20_000);
     this.coverTimer.unref?.();
     // one tick at a time: a platform hanging on a presence poll must not start another poll of
     // the same account every 30 seconds (requests are bounded by their timeouts)
     this.tickOnce = tick;
     const run = () => {
-      if (this.ticking) return;
+      // A timer can fire during a short iOS save window. Only the host's
+      // explicit syncDue may start a new import while backgrounded.
+      if (this.ticking || this.presencePaused || this.closed) return;
       this.ticking = true;
       tick().catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
     };
@@ -1270,7 +1385,8 @@ export class SyncService {
    */
   async syncDue() {
     if (!this.tickOnce || this.stopping) return { ran: 0 };
-    while (this.ticking) await new Promise((r) => setTimeout(r, 100));
+    while (this.ticking && !this.stopping) await new Promise((r) => setTimeout(r, 100));
+    if (this.stopping) return { ran: 0 };
     this.ticking = true;
     try { await this.tickOnce({ returning: true }); } finally { this.ticking = false; }
     const pending = [...this.running.values()];
@@ -1280,11 +1396,24 @@ export class SyncService {
 
   /** Live presence polls off (the app went to the background) or back on. */
   setPresencePaused(paused) {
+    // Do not erase observed play or reset the polling budget. Invalidate
+    // outstanding requests and live badges across an actual scene change.
+    if (!this.confirmedPresence || this.presencePaused !== !!paused) {
+      this.confirmedPresence = new Set();
+      this.presencePolls.clear();
+    }
     this.presencePaused = !!paused;
+    if (!paused && this.deferredMaintenance && !this.stopping) {
+      this.coverTimer = setTimeout(this.deferredMaintenance, 20_000);
+      this.coverTimer.unref?.();
+      this.deferredMaintenance = null;
+    }
   }
 
   stop() {
     this.stopping = true;
+    this.closed = true;
+    this.presencePolls.clear();
     clearInterval(this.timer);
     clearTimeout(this.firstTick);
     clearTimeout(this.coverTimer);
@@ -1331,13 +1460,15 @@ export function joinSittings(db, account) {
   const provider = providers[account.platform];
   if (!modelFor(provider, account).countsInProgress()) return 0;
   const gap = Math.max(REJOIN_MIN, 3 * (provider?.profile?.presence?.interval_sec || 120) * 1000);
-  const rows = db.prepare(`SELECT s.id, s.entry_id, s.minutes, s.started_at, s.ended_at, s.window_end, s.source, s.confidence FROM sessions s JOIN entries e ON e.id = s.entry_id
+  const rows = db.prepare(`SELECT s.id, s.entry_id, s.minutes, s.started_at, s.ended_at, s.window_end, s.source, s.confidence, s.note FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.account_id = ? AND s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL ORDER BY s.started_at, s.id`).all(account.id);
   let n = 0;
   tx(db, () => {
     let prev = null;
     for (const r of rows) {
-      const whole = (x) => x.source === 'sync' && x.confidence === 'exact';
+      // These may be separately annotated plays from an older library.
+      // Folding would delete the later note or change what the first describes.
+      const whole = (x) => x.source === 'sync' && x.confidence === 'exact' && !x.note;
       if (prev && whole(prev) && whole(r) && r.entry_id === prev.entry_id && r.started_at >= prev.ended_at && r.started_at - prev.ended_at <= gap) {
         prev.minutes += r.minutes; prev.ended_at = r.ended_at; prev.window_end = Math.max(prev.window_end || 0, r.window_end || 0, r.ended_at);
         db.prepare('UPDATE sessions SET minutes = ?, ended_at = ?, window_end = ? WHERE id = ?').run(prev.minutes, prev.ended_at, prev.window_end, prev.id);

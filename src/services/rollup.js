@@ -1,3 +1,4 @@
+import { statementRows } from '../util.js';
 import { spreadByDay, sessionInterval, dayKey } from './stats.js';
 import { inTx } from '../db.js';
 
@@ -90,7 +91,7 @@ export function rebuildRollups(db) {
   try {
     for (const i of idx) db.exec(`DROP INDEX ${i.name}`);
     db.exec('DELETE FROM play_days; DELETE FROM play_hours; DELETE FROM rollup_queue; DELETE FROM rollup_entry_queue;');
-    for (const s of all.iterate()) {
+    for (const s of statementRows(all)) {
       const est = s.kind === 'estimate' ? 1 : 0;
       const days = spreadByDay(s);
       const b = basisOf(s);

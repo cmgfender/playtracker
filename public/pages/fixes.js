@@ -89,9 +89,10 @@ export async function fixesPage(view, stale) {
       const head = day !== lastDay ? `<div class="day-h">${day}</div>` : '';
       lastDay = day;
       const g = x.games[0];
+      const redo = x.redo ?? (x.kind === 'undo');
       const btn = x.repair?.blocked ? '<a class="btn sm" data-link href="/librarian/review?restore=1">Compare restore points</a>'
         : x.repair ? `<button class="btn sm" data-undo="${x.id}" data-repair>Review repair</button>`
-        : x.can_undo ? `<button class="btn sm" data-undo="${x.id}" data-kind="${x.kind}">${icon(x.kind === 'undo' ? 'redo' : 'undo')}${x.kind === 'undo' ? 'Redo' : 'Undo'}</button>`
+        : x.can_undo ? `<button class="btn sm" data-undo="${x.id}" data-kind="${redo ? 'undo' : 'edit'}">${icon(redo ? 'redo' : 'undo')}${redo ? 'Redo' : 'Undo'}</button>`
         : x.undone_at ? '<span class="badge">Undone</span>' : '';
       return `${head}<div class="item fx-log${x.undone_at ? ' undone' : ''}">
         ${g ? `<a href="/game/${g.id}" data-link tabindex="-1" aria-hidden="true">${cover(g)}</a>` : `<span class="fx-log-ic" aria-hidden="true">${icon(x.kind === 'undo' ? 'undo' : 'edit')}</span>`}

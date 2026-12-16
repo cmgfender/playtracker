@@ -6,6 +6,47 @@ export const memoryKey = s => s.replace(/[™®©℠]/gu,'').normalize('NFKC').t
   .replace(/\p{Script=Latin}/gu, c => c.normalize('NFD').replace(/\p{Mark}/gu,''))
   .replace(/[^\p{Letter}\p{Number}\p{Mark}]/gu,'');
 
+// Only for finding candidates. Never use loose matching for the identity of
+// a saved copy, for completion clues or for assigning release dates.
+const roman={ii:2,iii:3,iv:4,v:5,vi:6,vii:7,viii:8,ix:9,xi:11,xii:12,xiii:13,xiv:14,xv:15,xvi:16};
+const short={ff:'final fantasy',gta:'grand theft auto',mgs:'metal gear solid',thps:'tony hawk pro skater',oot:'ocarina of time'};
+function words(text) {
+  return (text.toLowerCase().replace(/['’]/g,'').match(/[\p{L}\p{N}\p{M}]+/gu) || [])
+    .map(memoryKey).map(s=>Object.hasOwn(roman,s) ? String(roman[s]) : s==='brothers' ? 'bros' : s);
+}
+export function memorySearch(raw,systems=[]) {
+  const labels=new Map([['playstation1','ps1'],['psx','ps1'],['ngc','gamecube'],['gcn','gamecube'],['nintendogamecube','gamecube']]);
+  for (const s of systems) for (const name of [s.label,s.key]) labels.set(memoryKey(name),s.key);
+  let parts=raw.trim().split(/\s+/), platform='';
+  // Only strip a complete console name at either end. "64" is part of
+  // Mario 64. A console at the start of a title can also be a filter.
+  for (let n=Math.min(4,parts.length);n>0 && !platform;n--) {
+    for (const start of [parts.length-n,0]) {
+      const name=memoryKey(parts.slice(start,start+n).join(''));
+      const k=labels.get(name);
+      if (!k) continue;
+      platform=k;
+      parts.splice(start,n);
+      break;
+    }
+  }
+  const title=parts.join(' ');
+  const needle=memoryKey(title);
+  const terms=words(title.replace(/\b(ff|gta|mgs|thps|oot)(?=\b|\d)/gi,s=>short[s.toLowerCase()]+' '));
+  const test=g=>{
+    if (platform && g.platform!==platform) return false;
+    if (memoryKey(raw)===memoryKey(g.title)) return true;
+    if (!needle) return !!platform && !title;
+    return [g.title,...(g.aliases || [])].some(s=>{
+      const name=memoryKey(s);
+      if (name===needle || (!/\d/.test(needle) && name.includes(needle))) return true;
+      const tokens=words(s);
+      return terms.length>0 && terms.every(t=>tokens.some(w=>/^\d+$/.test(t) ? w===t : w.includes(t)));
+    });
+  };
+  return {platform,title,test};
+}
+
 // RetroAchievements files a leading article at the end ("Legend of Zelda, The - Ocarina of Time")
 // and joins regional names with " | ". Read each name with the article back in front.
 // Tagged sets (~Hack~, ~Homebrew~, [Subset - ...]) are other games and never match.
@@ -49,12 +90,28 @@ export function retroClues(input, games, labels = null) {
   return matches;
 }
 
+// The year someone played and the year they finished can be different.
+const milestone = {beaten:'beat it',completed:'got 100%',dropped:'stopped playing'};
+export function yearQuestion(status,year) {
+  return year && Object.hasOwn(milestone,status) ? 'I '+milestone[status]+' in '+Number(year) : '';
+}
+export function yearAnswer(status,year,confirmed) {
+  return yearQuestion(status,year) ? {status_year:confirmed ? Number(year) : null} : {};
+}
+export function yearSummary(row) {
+  if (row.status_year === undefined) return '';
+  if (row.status_year !== null) return 'You '+milestone[row.status]+' in '+row.status_year+'.';
+  return row.status==='dropped' ? 'Stop date unknown.' : 'Finish date unknown.';
+}
+
 export function memoryRows(picks) {
-  return Array.from(picks.values(), ({ game, status, year, hours, invalid }) => {
+  return Array.from(picks.values(), ({ game, status, kept, year, confirmed, hours, invalid, separate }, pickIndex) => {
+    if (game.possible?.length && !separate)
+      throw Object.assign(new Error('Check whether '+game.title+' is a different copy.'),{pickIndex,field:'[data-separate]'});
     const minutes = hours === '' ? null : Math.round(Number(hours) * 60);
     if (invalid || (minutes !== null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 10000000))) {
-      throw new Error('Check your hours for ' + game.title + ' or leave them blank.');
+      throw Object.assign(new Error('Check your hours for ' + game.title + ' or leave them blank.'),{pickIndex});
     }
-    return { title: game.title, ...(game.igdb_id ? {igdb_id:game.igdb_id} : {}), platform: game.platform, status, year: year ? Number(year) : null, minutes };
+    return { title: game.title, ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...yearAnswer(status,year,confirmed), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, minutes };
   });
 }

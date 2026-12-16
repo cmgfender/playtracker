@@ -9,11 +9,29 @@ import { correction } from './changes.js';
 import { pruneEmptyGames } from './library.js';
 import { providers } from '../providers/index.js';
 
+// Keep the high water mark in the database, including across restarts and
+// upgrades where older accounts predate the counter.
+export function accountWatermark(db) {
+  const row=db.prepare("SELECT value FROM settings WHERE key='last_account_id'").get();
+  const prior=Number(row?.value);
+  return Math.max(Number.isSafeInteger(prior) ? prior : 0,db.prepare('SELECT COALESCE(MAX(id),0) n FROM accounts').get().n);
+}
+export function reserveAccountId(db,id) {
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('last_account_id',?)").run(String(id));
+}
+
+// A key authorizes access. The profile, supplied as a URL, name or ID,
+// identifies the account. Match the URL forms accepted by the provider.
+export function steamProfile(value) {
+  const raw=String(value ?? '').trim().toLowerCase();
+  return raw.match(/steamcommunity\.com\/(?:id|profiles)\/([^/?#]+)/)?.[1] || raw;
+}
+
 /** What makes two accounts one: Steam names the account (its SteamID); the others' sign-ins only match when typed twice. */
 function identity(a) {
   if (providers[a.platform]?.push) return ''; // a push account (Custom, Playnite) is whatever its owner sends: never folded
   let cfg; try { cfg = JSON.parse(a.config || '{}'); } catch { return ''; }
-  if (a.platform === 'steam') { const id = String(cfg.steam_id ?? '').trim().toLowerCase(); return id ? `steam|${id}` : ''; }
+  if (a.platform === 'steam') { const id = steamProfile(cfg.steam_id); return id ? `steam|${id}` : ''; }
   const vals = Object.keys(cfg).sort().map((k) => [k, String(cfg[k] ?? '').trim()]).filter(([, v]) => v);
   return vals.length ? `${a.platform}|${JSON.stringify(vals)}` : '';
 }
@@ -46,6 +64,7 @@ export function foldAccounts(db, g, { dryRun = false } = {}) {
       // the twin's sync history joins the account kept; its API budget and presence are its own
       db.prepare('UPDATE syncs SET account_id = ? WHERE account_id = ?').run(g.keep, twin);
       db.prepare('DELETE FROM api_usage WHERE account_id = ?').run(twin);
+      reserveAccountId(db,accountWatermark(db));
       db.prepare('DELETE FROM accounts WHERE id = ?').run(twin);
     }
     pruneEmptyGames(db);

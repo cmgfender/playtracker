@@ -174,7 +174,12 @@ const scenarios = [
 ];
 
 const SEEDS = (process.env.SIM_SEEDS || '1,2,3').split(',').map(Number);
-for (const sc of scenarios) for (const seed of SEEDS) {
+// Keep contrasting night routines, a delayed credit and repeated
+// launches in normal CI. An explicit SIM_SEEDS still selects only those.
+const casesFor = sc => !process.env.SIM_SEEDS && sc.platform === 'steam' &&
+    sc.schedule === DAILY && !sc.presence
+  ? [...SEEDS, 87, 497, 625, 718, 719, 1662, 1715, 3048, 3602, 6447, 6924, 9578] : SEEDS;
+for (const sc of scenarios) for (const seed of casesFor(sc)) {
   const label = `${sc.platform} · ${sc.schedule.schedule_mode}${sc.schedule.schedule_every ? sc.schedule.schedule_every : ''} · ${sc.presence ? 'presence' : 'no presence'} · seed ${seed}`;
   test(`simulation: ${label}`, () => {
     const games = 3;

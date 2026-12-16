@@ -1,15 +1,83 @@
 // Entries (a game on one account) and sessions.
+import { createHash } from 'node:crypto';
+import { rememberSessionEdit } from '../../services/session-revisions.js';
 import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
+import { steamDays } from '../../services/gaps.js';
 import { memo } from '../../services/stats.js';
 import { manualEntry, pruneEmptyGames, splitEntry } from '../../services/library.js';
 import { withSessionAchievements } from '../../services/achievements.js';
-import { stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
+import { shelfGame } from '../../services/release-catalog.js';
+import { splitSystem } from '../../services/franchises/parts.js';
+import { yearless } from '../../services/franchises/catalog.js';
+import { earliestLaunch, knownLaunch, copyPlatform } from '../../services/release-evidence.js';
+import { dayOf, compareDates, stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
+
+function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
+  const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
+  const own=entries.find(e=>entryId ? e.id===entryId : e.platform==='manual');
+  // A blank manual entry is the destination for logged sessions. Creating
+  // that entry must not erase the only release evidence on the next edit.
+  const floor=(own && knownLaunch(own)) || earliestLaunch(entries);
+  if (floor && dayOf(start)<floor)
+    throw new HttpError(400,gameTitle(gameId)+' came out '+(floor.length===4?'in ':'on ')+floor+'. Choose a later session or open the earlier copy.');
+}
+
+// Both single and combined Add play use the same release, date and identity
+// checks. The caller owns the correction, its preview and its transaction.
+export function prepareSession(ctx, b, now = Date.now()) {
+  const { db } = ctx;
+  const gameId = toInt(b.game_id);
+  const minutes = toInt(b.minutes) ?? (b.hours ? Math.round(Number(b.hours) * 60) : null);
+  checkSelectedGame(db, gameId, b.expected_game);
+  if (!gameId || !db.prepare('SELECT id FROM games WHERE id = ?').get(gameId)) throw new HttpError(400, 'Valid game_id is required');
+  if (!minutes || minutes <= 0 || minutes > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
+  const note = textField(b, 'note', MAX_NOTE);
+  let started = timeField(b, 'started_at');
+  let ended = timeField(b, 'ended_at');
+  const date = timeField(b, 'date');
+  if (!started && !ended && date) {
+    started = date;
+    // a date-only session belongs to that local day: around noon, but it never spills into
+    // the next day (or past now) while it fits
+    if (/^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
+      const dayEnd = dayBound(b.date, true) + 1;
+      started = Math.max(dayBound(b.date, false), Math.min(started, dayEnd - minutes * MIN, now - minutes * MIN));
+    }
+    ended = started + minutes * MIN;
+  }
+  if (started && !ended) ended = started + minutes * MIN;
+  if (!started && ended) started = ended - minutes * MIN;
+  if (!started) { ended = now; started = now - minutes * MIN; }
+  if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
+  if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
+  if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
+  checkSessionDay(ctx, gameId, started);
+  const save = () => {
+    const e = manualEntry(db, gameId, now);
+    const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
+      .run(e.id, minutes, started, ended, started, ended, note, now);
+    db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), last_synced_at = ? WHERE id = ?').run(minutes, ended, now, e.id);
+    if (b.status && STATUSES.includes(b.status)) {
+      const was = db.prepare('SELECT status FROM games WHERE id = ?').get(gameId).status;
+      db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
+      // ("Beat it" with the session: that session dates it)
+      if (was !== b.status) stampStatusDate(db, gameId, b.status, { now });
+      if (was !== b.status && b.status === 'playing') markPlayingNow(db, gameId, now);
+    }
+    // play logged after you set a status (it ended before you did): the date the status gave moves up to it
+    restampStatusDates(db, { now });
+    // (logged play on a wish: you have it now)
+    fulfilWishes(db, { now });
+    return Number(r2.lastInsertRowid);
+  };
+  return {gameId, minutes, save};
+}
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -20,6 +88,24 @@ export function register(r, app, ctx) {
     const id = toInt(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    if ('kept_playing' in c.body) {
+      if (typeof c.body.kept_playing !== 'boolean' || Object.keys(c.body).length!==1)
+        throw new HttpError(400,'Change this memory separately from hours or dates.');
+      if (e.account_id != null || !e.ext_id?.startsWith('playthrough:') || e.excluded)
+        throw new HttpError(400,'Choose a play you added yourself.');
+      const keep = c.body.kept_playing;
+      const meta = JSON.parse(e.meta || '{}');
+      const game = db.prepare('SELECT status FROM games WHERE id=?').get(e.game_id);
+      if (keep && !['beaten','completed'].includes(game.status))
+        throw new HttpError(409,'Mark the game Beaten first, then check this play again.');
+      const label = (keep ? 'Recorded play after the ending of ' : 'Removed the note about playing after the ending of ') + gameTitle(e.game_id);
+      return fix(c,{kind:'playthroughs',label,scope:{games:[e.game_id]}},()=>{
+        if (keep) meta.kept_playing = true;
+        else delete meta.kept_playing;
+        db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify(meta),e.id);
+        return getGame(e.game_id);
+      });
+    }
     if ('playtime_min' in c.body) {
       return fix(c, { kind: 'hours', label: 'Corrected hours for ' + gameTitle(e.game_id), scope: { games: [e.game_id] } }, () => {
         correctHours(db, e, c.body.playtime_min, ctx.settings.all());
@@ -34,6 +120,25 @@ export function register(r, app, ctx) {
       const meta = (() => { try { return JSON.parse(e.meta || '{}') || {}; } catch { return {}; } })();
       const pt = meta.kind === 'playthrough';
       if (!pt && e.platform !== 'manual') throw new HttpError(400, 'Only a play you added yourself can name its console');
+      const changed=copyPlatform(e,meta)!==on.platform;
+      if (changed) {
+        const {name,system}=splitSystem(e.title);
+        const dest=shelfGame(on.platform,yearless(name));
+        const floor=dest?.release_on || (dest && String(dest.year));
+        const first=db.prepare('SELECT MIN(started_at) t FROM sessions WHERE entry_id=? AND kind=?').get(id,'play').t;
+        const dates=[meta.memory?.year, e.first_played_at && dayOf(e.first_played_at),
+          e.last_played_at && dayOf(e.last_played_at), first && dayOf(first)].filter(Boolean);
+        if (floor && dates.some(date=>compareDates(String(date),floor)<0))
+          throw new HttpError(400,dest.title+' came out on '+on.label+' in '+dest.year+'. Check the play dates or choose the earlier system.');
+        if ((system && playedOn(system).platform!==on.platform) ||
+            (dest?.release && yearless(name)!==name && name!==dest.library_title))
+          throw new HttpError(409,'This game is saved as '+e.title+'. Open Remember old games to add the other release separately.');
+        if (meta.memory) {
+          if (dest && meta.memory.year===dest.year && !dest.release_on && e.first_played_at)
+            throw new HttpError(400,'The release day on '+on.label+' is unknown. Clear the play year before changing systems, then add it back.');
+          meta.memory={platform:on.platform,year:meta.memory.year ?? null,release_on:dest?.release_on ?? null,release_year:dest?.year ?? null};
+        }
+      }
       const label = `Played on ${on.label}: ${gameTitle(e.game_id)}${meta.played_on && meta.played_on !== on.label ? ` (was ${meta.played_on})` : ''}`;
       return fix(c, { kind: 'played_on', label, scope: { games: [e.game_id] } }, () => tx(db, () => {
         // (a play's platform is its console; play logged by hand stays on the game's own copy, and names the console)
@@ -43,7 +148,10 @@ export function register(r, app, ctx) {
           for (let i = 2; taken.get(on.platform, ext, id); i++) ext = `${e.ext_id}:${i}`;
           db.prepare('UPDATE entries SET platform = ?, ext_id = ? WHERE id = ?').run(on.platform, ext, id);
         }
-        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(on.label, id);
+        // A disconnected store copy may now describe a different console.
+        // A later reconnect must respect this explicit correction.
+        if (changed) delete meta.catalog_copies;
+        db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify({...meta,played_on:on.label}),id);
         return getGame(e.game_id);
       }));
     }
@@ -156,73 +264,47 @@ export function register(r, app, ctx) {
     if (cur) { pw.push('(s.sort_time < ? OR (s.sort_time = ? AND s.id < ?))'); pargs.push(Number(cur[1]), Number(cur[1]), Number(cur[2])); }
     // the achievements unlocked during each session of the page (two queries for the page)
     const items = withSessionAchievements(db, db.prepare(`${SESSION_SELECT} ${pw.length ? `WHERE ${pw.join(' AND ')}` : ''} ORDER BY s.sort_time DESC, s.id DESC LIMIT ? OFFSET ?`)
-      .all(...pargs, limit, cur ? 0 : offset).map(sessionRow));
+      .all(...pargs, limit, cur ? 0 : offset).map(s => q.versions === '1'
+        ? { ...sessionRow(s), version: version(s) } : sessionRow(s)));
     const last = items.at(-1);
     const sortTime = (x) => x.ended_at || x.window_end || x.created_at;
     return { total: total.n, total_minutes: total.m, limit, offset, items, next: items.length === limit && last ? `${sortTime(last)}:${last.id}` : null };
   }, {
     summary: 'List sessions (newest first). Use `before` = previous `next` for fast deep paging.',
-    query: { from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
+    query: { versions: '1 to include versions for bulk edits', from: 'date/ISO/epoch', to: '', game_id: '', platform: '', account_id: '', source: 'sync|manual|import|api', kind: 'play|baseline|estimate|all', sync_id: '', q: 'title search', limit: 'max 1000', offset: '', before: 'cursor from `next`' },
     returns: `{ total, total_minutes, limit, offset, next, items: [session] }. session: ${SESSION_DOC}; items holds the first 5 unlocks in unlock order.`,
   });
 
-  /** One session as the API shows it (with all its unlocks), or a 404. */
+  // SQLite can reuse a session number after a deletion or restore. A sheet
+  // opened on another device must never modify its replacement. Include
+  // personal edits, but keep notes and titles out of the request URL.
+  const readSession = id => db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(id);
+  const version = s => createHash('sha256').update(JSON.stringify([
+    s.id, s.game_id, s.entry_id, s.account_id, s.sync_id, s.created_at, s.title, s.source, s.kind,
+    s.minutes, s.window_start, s.window_end, s.started_at, s.ended_at, s.confidence, s.basis, s.note
+  ])).digest('hex');
+  const sessionQuery = { ...FIX_Q, if_version: 'Version returned when opening this session. Reject a stale edit with 409.' };
+  const checkVersion = (c, id) => {
+    if (c.query.if_version === undefined) return;
+    const s = readSession(id);
+    if (!s || version(s) !== c.query.if_version) {
+      throw new HttpError(409, 'This session changed or was removed. Close this editor and open the session again.');
+    }
+  };
   const sessionOut = (id) => {
-    const s = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(id);
+    const s = readSession(id);
     if (!s) throw new HttpError(404, 'Session not found');
-    return withSessionAchievements(db, [sessionRow(s)], { limit: null })[0];
+    const daily = s.platform === 'steam' && s.source === 'sync' && steamDays(db, id);
+    return { ...(daily && { steam_days:daily.lump }), ...withSessionAchievements(db, [sessionRow(s)], { limit: null })[0], version: version(s) };
   };
 
   r.get('/api/v1/sessions/:id', (c) => sessionOut(toInt(c.params.id)),
-    { summary: 'Get one session', returns: `session: ${SESSION_DOC}; items holds every unlock of the session in unlock order.` });
+    { summary: 'Get one session', returns: `session: ${SESSION_DOC} plus version for editing or removing it. Eligible Steam sessions include steam_days with a versioned key and two dates for POST /which-days. day_confirmed means a saved date with no clock time. items holds every unlock of the session in unlock order.` });
 
   r.post('/api/v1/sessions', (c) => {
-    const b = c.body;
-    const gameId = toInt(b.game_id);
-    const minutes = toInt(b.minutes) ?? (b.hours ? Math.round(Number(b.hours) * 60) : null);
-    checkSelectedGame(db, gameId, b.expected_game);
-    if (!gameId || !db.prepare('SELECT id FROM games WHERE id = ?').get(gameId)) throw new HttpError(400, 'Valid game_id is required');
-    if (!minutes || minutes <= 0 || minutes > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
-    const note = textField(b, 'note', MAX_NOTE);
-    const now = Date.now();
-    let started = timeField(b, 'started_at');
-    let ended = timeField(b, 'ended_at');
-    const date = timeField(b, 'date');
-    if (!started && !ended && date) {
-      started = date;
-      // a date-only session belongs to that local day: around noon, but it never spills into
-      // the next day (or past now) while it fits
-      if (/^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
-        const dayEnd = dayBound(b.date, true) + 1;
-        started = Math.max(dayBound(b.date, false), Math.min(started, dayEnd - minutes * MIN, now - minutes * MIN));
-      }
-      ended = started + minutes * MIN;
-    }
-    if (started && !ended) ended = started + minutes * MIN;
-    if (!started && ended) started = ended - minutes * MIN;
-    if (!started) { ended = now; started = now - minutes * MIN; }
-    if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
-    if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
-    if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
-    const logged = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } }, () => tx(db, () => {
-      const e = manualEntry(db, gameId, now);
-      const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
-        .run(e.id, minutes, started, ended, started, ended, note, now);
-      db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), last_synced_at = ? WHERE id = ?').run(minutes, ended, now, e.id);
-      if (b.status && STATUSES.includes(b.status)) {
-        const was = db.prepare('SELECT status FROM games WHERE id = ?').get(gameId).status;
-        db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
-        // ("Beat it" with the session: that session dates it)
-        if (was !== b.status) stampStatusDate(db, gameId, b.status, { now });
-        if (was !== b.status && b.status === 'playing') markPlayingNow(db, gameId, now);
-      }
-      // play logged after you set a status (it ended before you did): the date the status gave moves up to it
-      restampStatusDates(db, { now });
-      // (logged play on a wish: you have it now)
-      fulfilWishes(db, { now });
-      return Number(r2.lastInsertRowid);
-    }), (id, change) => ({ ...sessionOut(id), change }));
-    return logged;
+    const {gameId, minutes, save} = prepareSession(ctx, c.body);
+    return fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } },
+      () => tx(db, save), (id, change) => ({ ...sessionOut(id), change }));
   }, { summary: 'Log a manual session', body: '{ game_id, expected_game?: { title, created_at? }, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
 
   // Only manual play owns this timestamp. Preserve independent dates reported by an account or API.
@@ -239,11 +321,12 @@ export function register(r, app, ctx) {
   }
 
   function changeSession(id, patch) {
-    const s = db.prepare('SELECT s.*, e.platform, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
+    const s = db.prepare('SELECT s.*, e.platform, e.game_id, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
     if (!s) throw new HttpError(404, 'Session not found');
     const local = s.source === 'manual' || s.source === 'import' || s.source === 'api';
     const sets = []; const args = [];
-    if ('note' in patch) { sets.push('note = ?'); args.push(textField(patch, 'note', MAX_NOTE)); }
+    const note = 'note' in patch ? textField(patch, 'note', MAX_NOTE) : s.note;
+    if (note !== s.note) { sets.push('note = ?'); args.push(note); }
     if ('kind' in patch) {
       if (!['play', 'baseline'].includes(patch.kind)) throw new HttpError(400, 'kind must be play or baseline');
       // history is never recorded as play: it can only leave the stats
@@ -260,8 +343,12 @@ export function register(r, app, ctx) {
     if (times && s.source === 'manual' && (st == null || en == null)) {
       throw new HttpError(400, 'A manual session needs both started_at and ended_at');
     }
-    if (local && times && st && en && !('minutes' in patch) && s.minutes * MIN > en - st) {
-      throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
+    if (times && (!st || !en)) {
+      throw new HttpError(400, 'Choose both a start and an end time, or leave the original times unchanged.');
+    }
+    if (times && !('minutes' in patch) && s.minutes * MIN > en - st) {
+      throw new HttpError(400, local ? 'minutes do not fit between started_at and ended_at'
+        : 'This session has ' + fmtMins(s.minutes) + ' of play. Choose a longer time range.');
     }
     if ('minutes' in patch) {
       const m = toInt(patch.minutes);
@@ -275,11 +362,23 @@ export function register(r, app, ctx) {
       sets.push('minutes = ?'); args.push(m);
       db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(m - s.minutes, s.entry_id);
     }
+    // A play from an import or linked account is subject to the same release
+    // floor as a new manual session. Also recheck starts moved by a duration edit.
+    if (times) checkSessionDay(ctx, s.game_id, st, s.entry_id);
+    // Answering a multi-day question replaces the estimated rows. Preserve
+    // individual edits without treating a note as proof of an exact clock.
+    if (s.basis === 'gap' && (times || note !== s.note)) sets.push('basis = NULL');
     if (times) {
       sets.push('started_at = ?', 'ended_at = ?'); args.push(st, en);
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }
+      // A user correction replaces the estimated clock time. Editing a
+      // note alone should never make a platform estimate appear exact.
+      if (s.source === 'sync' && st && en) sets.push("confidence = 'exact'");
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
+    if (local && (times || 'minutes' in patch || 'kind' in patch)) {
+      rememberSessionEdit(db,s,db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    }
     if (times) updateManualLastPlayed(s);
   }
 
@@ -293,6 +392,7 @@ export function register(r, app, ctx) {
       db.prepare("UPDATE sessions SET kind = 'baseline', note = COALESCE(note, 'Removed from stats') WHERE id = ?").run(id);
       return 'baseline';
     }
+    rememberSessionEdit(db,s,null);
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
     updateManualLastPlayed(s);
@@ -306,24 +406,35 @@ export function register(r, app, ctx) {
   };
   r.patch('/api/v1/sessions/:id', (c) => {
     const id = toInt(c.params.id);
+    checkVersion(c, id);
     const name = sessionName(id);
     const k = c.body.kind;
     const label = k === 'baseline' ? `Counted ${name} in the lifetime total only` : k === 'play' ? `Counted ${name} in charts again` : `Edited ${name}`;
     return fix(c, { kind: 'edit_session', label, scope: { sessions: [id] } }, () => { changeSession(id, c.body); return id; }, (sid, change) => ({ ...sessionOut(sid), change }));
-  }, { summary: 'Edit a session (note, times, kind; minutes for manual sessions)', body: '{ note?, started_at?, ended_at?, kind?, minutes? }', query: FIX_Q, returns: `the session, as GET /sessions/{id} (its unlocks follow its new times).${FIX_RET}` });
+  }, { summary: 'Edit a session (note, times, kind; minutes for manual sessions)', body: '{ note?, started_at?, ended_at?, kind?, minutes? }', query: sessionQuery, returns: `the session, as GET /sessions/{id} (its unlocks follow its new times).${FIX_RET}` });
 
   r.delete('/api/v1/sessions/:id', (c) => {
     const id = toInt(c.params.id);
+    checkVersion(c, id);
     const name = sessionName(id);
     return fix(c, { kind: 'delete_session', label: (res) => (res === 'baseline' ? `Took ${name} out of charts` : `Deleted ${name}`), scope: { sessions: [id] } }, () => removeSession(id));
-  }, { summary: 'Delete a manual session, or drop a synced one from stats (becomes baseline)', query: FIX_Q, returns: `{ ok, result: deleted | baseline }.${FIX_RET}` });
+  }, { summary: 'Delete a manual session, or drop a synced one from stats (becomes baseline)', query: sessionQuery, returns: `{ ok, result: deleted | baseline }.${FIX_RET}` });
 
   r.post('/api/v1/sessions/bulk', (c) => {
     const ids = [...new Set(arr(c.body.ids, 'ids').map(Number).filter(Boolean))]; // a repeated id acts once
+    if (c.body.versions !== undefined) {
+      const read = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`);
+      for (const id of ids) {
+        const row = read.get(id);
+        if (!row || c.body.versions?.[id] !== version(row)) {
+          throw new HttpError(409, 'A selected session changed or was removed. Refresh Sessions and select the plays again.');
+        }
+      }
+    }
     const action = c.body.action;
     if (!['baseline', 'play', 'delete'].includes(action)) throw new HttpError(400, 'action must be baseline, play or delete');
     const n = `${ids.length} session${ids.length === 1 ? '' : 's'}`;
     const label = action === 'delete' ? `Deleted or took ${n} out of charts` : action === 'baseline' ? `Counted ${n} in the lifetime total only` : `Counted ${n} in charts again`;
     return fix(c, { kind: 'bulk_sessions', label, scope: { sessions: ids } }, () => { for (const id of ids) action === 'delete' ? removeSession(id) : changeSession(id, { kind: action }); return { ok: true, count: ids.length }; });
-  }, { summary: 'Bulk convert sessions to baseline/play or delete', body: '{ ids: number[], action: "baseline"|"play"|"delete" }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
+  }, { summary: 'Bulk convert sessions to baseline/play or delete', body: '{ ids: number[], versions?: { [id]: version }, action: "baseline"|"play"|"delete" }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
 }

@@ -117,7 +117,7 @@ describe('generations and found eras in a library', () => {
     id.halo = await add('Halo 3', 2007, ['Xbox 360']);
     id.forza = await add('Forza Horizon 5', 2021, ['Xbox One', 'Xbox Series X|S', 'PC (Microsoft Windows)']);
     // the N64 and the PlayStation half and half; then the N64 years; the Xbox 360 years
-    await play(id.mario, 'n64', '1996-01-01T12:00', '1997-12-31T12:00', 50);
+    await play(id.mario, 'n64', '1996-09-26T12:00', '1997-12-31T12:00', 50);
     await play(id.crash, 'PS1', '1996-01-01T12:00', '1997-12-31T12:00', 50);
     await play(id.banjo, 'n64', '1998-01-01T12:00', '1999-12-31T12:00', 100);
     // Shadow of the Colossus on a PS2 in 2006, after the 360 came out but before you had one: still the PS2's era

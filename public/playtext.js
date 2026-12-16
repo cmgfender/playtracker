@@ -209,6 +209,23 @@ function readPart(seg, base, ctx, idx) {
   take(/\b100\s?%|\b100 percent\b|\bplatinum(?:ed)?(?: it)?\b|\bgot (?:all|every) (?:the )?(?:achievements|trophies)\b|\bcompleted? it\b|\bcompleted\b/, 'status', () => { out.status = 'completed'; });
   take(/\b(?:beat|beaten|finished|finish|rolled credits on|saw the credits of)(?: it| the game)?\b/, 'status', () => { if (!out.status) out.status = 'beaten'; });
 
+  // Match a whole duration before its parts. Otherwise “1 hour 30 minutes”
+  // is consumed twice and the last number silently replaces the first.
+  const mixed = (hours, minutes, rate) => {
+    const total = Math.round(hours * 60 + minutes);
+    if (!Number.isSafeInteger(total) || total <= 0) return false;
+    if (rate) out.rate = total / (/^week/.test(rate) ? 7 : 1);
+    else out.minutes = total;
+    out.minutes_by = 'said';
+  };
+  const rateSuffix = '(?:\\s*(?:a|per|each|every)\\s*(day|night|week(?:end)?))?\\b';
+  take(new RegExp(`\\b${NUMRE}\\s*(?:hours?|hrs?|h)\\s*(?:,|and|\\+)?\\s*${NUMRE}\\s*(?:minutes?|mins?|m)${rateSuffix}`), 'hours',
+    m => mixed(num(m[1]),num(m[2]),m[3]));
+  take(new RegExp(`\\b${NUMRE}\\s*(?:hours?|hrs?|h)\\s+and\\s+a\\s+half${rateSuffix}`), 'hours',
+    m => mixed(num(m[1]),30,m[2]));
+  take(new RegExp(`\\b${NUMRE}(?:\\s+and\\s+a\\s+half|\\s*½)\\s*(?:hours?|hrs?|h)${rateSuffix}`), 'hours',
+    m => mixed(num(m[1]),30,m[2]));
+  take(new RegExp(`\\b(\\d+)\\s*m${rateSuffix}`), 'hours', m => mixed(0,Number(m[1]),m[2]));
   // hours: a rate first ("2 hours a day"), then an amount ("about 100 hours", "100h", "4 days of play")
   take(new RegExp(`${NUMRE}\\s*(?:\\+\\s*)?(hours?|hrs?|h|minutes?|mins?)\\s*(?:a|per|each|every)\\s*(day|night|week(?:end)?)\\b`), 'hours', (m) => {
     const n = num(m[1]); if (!n) return false;
@@ -610,6 +627,29 @@ export function readPlayText(text, ctx = {}) {
     const seg = src.slice(cuts[i], cuts[i + 1]);
     if (!seg.trim()) continue;
     const p = readPart(seg, cuts[i], c, idx);
+    // Two dated amounts describe two sessions, including after voice
+    // dictation (“an hour yesterday and 20 minutes today”). Split only
+    // between amounts. A comma inside 1,5 or 1h, 30m is part of the time.
+    const amounts = p.marks.filter(m => m.kind === 'hours' && !/^(?:for|over)\s+.+days?$/i.test(src.slice(m.start,m.end)))
+      .sort((a,b) => a.start-b.start);
+    if (amounts.length > 1) {
+      const first = amounts[0], next = amounts[1];
+      const between = src.slice(first.end,next.start);
+      const split = /\band\b|,|\n|\+/i.exec(between);
+      const point = split && first.end + split.index;
+      const dated = part => /\b(?:yesterday|today|last night|this (?:morning|afternoon|evening)|days? ago|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(part);
+      if (point && dated(src.slice(cuts[i],point)) && dated(src.slice(point, cuts[i+1]))) {
+        cuts.splice(i+1,0,point);
+        i--;
+        continue;
+      }
+      // A correction or an alternative is not necessarily extra play.
+      // Leave no unconfirmed total available to save.
+      if (!res.asks.some(a => a.kind === 'duration')) res.asks.push({kind:'duration'});
+      res.marks.push(...p.marks);
+      res.unused.push(...p.unused);
+      continue;
+    }
     res.unused.push(...p.unused);
     // a part with nothing in it ("back then" cut at "then") makes no play
     if (!p.marks.length) continue;

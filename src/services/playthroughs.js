@@ -4,7 +4,9 @@
 // only you (or Undo) change them. When an account here could already hold the same play (the
 // platform family reports it and has hours from before tracking), adding it is refused with an
 // offer to date those hours instead, unless you say it was another play (separate).
+import { randomUUID } from 'node:crypto';
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
+import { launchDay, localDay, copyRelease, calendarDay } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { HttpError } from '../util.js';
 import { reinferMany } from './inference.js';
@@ -47,6 +49,19 @@ export function checkPlaythrough(db, gameId, p) {
 export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   const t = (v, name) => {
     if (v == null || v === '') return null;
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
+      const day = localDay(v);
+      if (dayOf(day) !== v) throw new HttpError(400, name + ' must be a real calendar day');
+      if (day > now) throw new HttpError(400, 'Choose today or an earlier date.');
+      // A date without a clock time includes its last day. Use the next
+      // local midnight so a DST change cannot move minutes to another day.
+      if (name === 'last_played_at') {
+        const next = new Date(day);
+        next.setDate(next.getDate()+1);
+        return Math.min(now,next.getTime()-1);
+      }
+      return day;
+    }
     const x = typeof v === 'number' ? v : Date.parse(v);
     if (!Number.isFinite(x)) throw new HttpError(400, `${name} must be a date`);
     return x;
@@ -55,16 +70,20 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   let end = t(b.last_played_at, 'last_played_at');
   let coarse = b.coarse === true;
   let yearOnly = false;
-  if (b.year != null && !start && !end) {
+  if (b.year != null && (start != null || end != null)) throw new HttpError(400, 'Choose a year or specific dates.');
+  if (b.year != null) {
     yearOnly = true;
     const y = Number(b.year);
     if (!Number.isInteger(y) || y < 1950 || y > new Date(now).getFullYear()) throw new HttpError(400, 'year must be a year, 1950 or later');
     start = new Date(y, 0, 1, 12).getTime(); end = Math.min(now, new Date(y, 11, 31, 20).getTime()); coarse = true;
   }
   if (b.at_release) {
-    const rel = gameId ? db.prepare('SELECT release_date FROM game_meta WHERE game_id = ?').get(gameId)?.release_date : null;
+    const game = gameId && db.prepare('SELECT g.title,m.release_date,m.name FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?').get(gameId);
+    const platform = playedOn(b.platform ?? b.played_on).platform;
+    const raw = game && copyRelease({title:game.title,platform},game);
+    const rel = raw && raw===game.release_date ? localDay(calendarDay(raw)) : raw;
     if (!rel) throw new HttpError(400, 'Vestigo does not know when this game came out: give the dates instead');
-    const d = new Date(rel); d.setUTCMonth(d.getUTCMonth() + 3);
+    const d = new Date(rel); d.setMonth(d.getMonth() + 3);
     start = rel; end = Math.min(now, d.getTime());
   }
   if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');
@@ -72,9 +91,18 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   const minutes = b.minutes == null || b.minutes === '' ? 0 : Number(b.minutes);
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number, 0 or more');
   const on = playedOn(b.platform ?? b.played_on);
+  if (b.kept_playing !== undefined && typeof b.kept_playing !== 'boolean') throw new HttpError(400,'Choose whether you kept playing after the ending.');
+  if (b.kept_playing && !['beaten','completed'].includes(b.status)) throw new HttpError(400,'Choose Beat it to record play after the ending.');
+  // Protect a year-only estimate on the ordinary Add a play path too.
+  // Explicitly dated imports and plays of a different edition stay independent.
+  if (yearOnly && b.release !== 'original' && !b.at_release) {
+    const title = gameId ? db.prepare('SELECT title FROM games WHERE id=?').get(gameId)?.title : b.title;
+    const release = title && launchDay(on.platform,title);
+    if (release && release.startsWith(b.year+'-')) start = localDay(release);
+  }
   // what you typed, when the play came from your own words ("at release during the summer for 100 hours")
   const said = typeof b.said === 'string' && b.said.trim() ? b.said.trim().slice(0, 300) : null;
-  return { ...on, start, end, coarse, minutes, said, separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null, year_only: yearOnly, keep_assumed: b.keep_assumed === true };
+  return { ...on, start, end, coarse, minutes, said, ...(b.kept_playing ? { kept_playing:true } : {}), separate: b.separate === true, status: typeof b.status === 'string' ? b.status : null, year_only: yearOnly, keep_assumed: b.keep_assumed === true };
 }
 
 /** Add a checked playthrough as a copy of the game; returns its entry id. */
@@ -88,23 +116,30 @@ export function playEndDate(p) {
   return p.coarse ? day.slice(0, 7) : day;
 }
 
-export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [], trackingStart = now, undated = false } = {}) {
+export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, statuses = [], trackingStart = now, undated = false, playId = randomUUID() } = {}) {
   const title = db.prepare('SELECT title FROM games WHERE id = ?').get(gameId)?.title || 'Playthrough';
   const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ?');
   let ext = `${PLAYTHROUGH}${gameId}:${now}`;
   for (let i = 2; taken.get(p.platform, ext); i++) ext = `${PLAYTHROUGH}${gameId}:${now}:${i}`;
   const hist = { tracking_start: trackingStart, manual: { ...(p.start ? { start: p.start } : {}), ...(p.end ? { end: p.end } : {}), ...(p.coarse ? { coarse: true } : {}) } };
   if (!p.start && !p.end) delete hist.manual;
-  if (undated) hist.mode = 'undated';
+  if (p.year_only && hist.manual) hist.manual.year_only = true;
+  if (undated || p.undated) hist.mode = 'undated';
   const id = Number(db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_played_at, last_played_at, first_seen_at, meta, hist)
       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', played_on: p.label, ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}), ...(p.release ? { release: p.release } : {}) }), JSON.stringify(hist)).lastInsertRowid);
+    .run(gameId, p.platform, ext, title, p.minutes, p.minutes, p.start || null, p.end || p.start || null, now, JSON.stringify({ kind: 'playthrough', play_id: playId, played_on: p.label, ...(p.separate_system ? {separate_system:true} : {}), ...(p.memory ? { memory:p.memory } : {}), ...(p.kept_playing ? { kept_playing:true } : {}), ...(p.keep_assumed ? { keep_assumed: true } : {}), ...(p.said ? { said: p.said } : {}), ...(p.release ? { release: p.release } : {}) }), JSON.stringify(hist)).lastInsertRowid);
   // (a time you played it takes a game off the wish list: you had it. Its status, if you gave one, else none)
   if (p.status && statuses.includes(p.status) && p.status !== 'wishlist') db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist')").run(p.status, now, gameId);
   db.prepare("UPDATE games SET status = 'unset', updated_at = ? WHERE id = ? AND status = 'wishlist'").run(now, gameId);
   // "beat it in 2004": the play's end dates it, as precisely as the play was given (a year, a
   // stretch spread evenly: its month, else its day), only where the game has no date of that kind
-  if (p.status && STATUS_DATE[p.status] && (p.end || p.start)) fillDates(db, gameId, { [STATUS_DATE[p.status]]: playEndDate(p) }, { now });
+  // Playing on after the ending makes the last play a bad proxy for
+  // the finish. The player can set the actual finish separately.
+  const inferred = p.status_year === undefined && !p.kept_playing && (p.end || p.start || p.memory?.year);
+  if (p.status && Object.hasOwn(STATUS_DATE,p.status) && (p.status_year || inferred)) {
+    const year = p.status_year || p.memory?.year;
+    fillDates(db, gameId, { [STATUS_DATE[p.status]]: year ? String(year) : playEndDate(p) }, { now });
+  }
   // hours you give replace the hours assumed from achievements (planAssumed skips a game with
   // hours by hand from now on): removed here, so they never count twice until the next sync.
   // keep_assumed: you say they were other play, and both count (planAssumed does not skip for it)

@@ -107,7 +107,12 @@ export function modelFor(provider, account = null) {
       if (this.lastPlayed === 'start') {
         // the session started at lastPlayedAt and must have finished within the window
         if (lastPlayedAt < ws - maxSessionMs || lastPlayedAt + len > we + slackMs) return null;
-        return { started: lastPlayedAt, ended: Math.min(lastPlayedAt + len, we + slackMs) };
+        // Slack lets a fast platform clock explain a reading. It cannot
+        // put time on tomorrow's calendar. Keep the launch key for subsequent
+        // reports and the credited minutes independently of clock precision.
+        const reportedAt = we + lagMs;
+        if (lastPlayedAt >= reportedAt) return null;
+        return { started: lastPlayedAt, ended: Math.min(lastPlayedAt + len, reportedAt) };
       }
       // 'end': the session ended at lastPlayedAt
       if (lastPlayedAt > we + slackMs || lastPlayedAt <= ws - slackMs) return null;

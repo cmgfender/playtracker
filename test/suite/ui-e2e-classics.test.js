@@ -68,6 +68,7 @@ for (const runtime of ['server', 'ios']) {
       tray:document.querySelector('.mem-tray').getBoundingClientRect().top,
     }));
     assert.ok(bounds.edit <= bounds.tray, JSON.stringify(bounds));
+    await mario.locator('.mem-details summary').click();
     const launch = mario.locator('[data-launch]');
     await launch.click();
     assert.equal(await mario.locator('select').inputValue(),'1996');
@@ -76,15 +77,19 @@ for (const runtime of ['server', 'ios']) {
     assert.equal(await mario.locator('select').inputValue(),'');
     await mario.locator('select').selectOption('1996');
     assert.equal(await launch.getAttribute('aria-pressed'),'true');
+    const finish = mario.getByLabel('I beat it in 1996');
+    assert.equal(await finish.isChecked(),false);
+    await finish.check();
     await sheet.getByRole('button',{name:'GameCube',exact:true}).click();
     await sheet.locator('#mem-era').selectOption('2002');
     const prime = game('Metroid Prime');
     await prime.getByText('Played',{exact:true}).click();
+    await prime.locator('.mem-details summary').click();
     await prime.locator('[data-hours]').fill('13.5');
     await prime.locator('[data-when]').selectOption('2004');
     await sheet.getByText('Review 2 games').click();
     await sheet.getByText('Check your memories').waitFor();
-    assert.match(await sheet.locator('.mem-review').innerText(), /Beaten · 1996 · No hours added/);
+    assert.match(await sheet.locator('.mem-review').innerText(), /You beat it in 1996\.\s*1996 · No hours added/);
     assert.equal(count(), 1);
     await sheet.getByText('Back',{exact:true}).click();
     assert.equal(await sheet.locator('#mem-era').inputValue(), '2002');
@@ -179,6 +184,7 @@ test('A delayed PlayStation result cannot replace the current system or discard 
   await page.locator('[data-system=ps3]').click();
   const game = page.getByRole('article',{name:'Result on ps3'});
   await game.locator('[data-pick=played]').click();
+  await game.locator('.mem-details summary').click();
   await game.locator('[data-hours]').fill('2.5');
   const arrived = page.waitForResponse(r => r.url().includes('discover?platform=ps1'));
   release();

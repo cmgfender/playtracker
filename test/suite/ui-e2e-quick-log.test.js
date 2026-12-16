@@ -134,11 +134,13 @@ for (const runtime of ['ios','server']) {
     assert.ok((await run({action:'remember'})).ok);
     const mario = page.getByRole('article',{name:'Super Mario 64',exact:true});
     await mario.getByText('Beat it',{exact:true}).click();
+    await mario.locator('.mem-details summary').click();
     await mario.locator('select').selectOption('1996');
+    await mario.getByLabel('I beat it in 1996').check();
     await page.getByText(/Review 1 game/).click();
     const review = page.locator('.mem-review');
     await page.getByText('Check your memories').waitFor();
-    assert.match(await review.innerText(),/Beaten · 1996 · No hours added/);
+    assert.match(await review.innerText(),/You beat it in 1996\.\s*1996 · No hours added/);
     assert.equal((await app.ok('/games')).total,0);
     await page.getByText(/Save 1 game/).click();
     await review.waitFor({state:'detached'});

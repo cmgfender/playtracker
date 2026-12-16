@@ -123,10 +123,11 @@ test('ENGINE-12: a file with no title column, an open quote, or a newer TrueAchi
   } finally { s.stop(); }
 });
 
-test('SEC-2: files an older version left world-readable are made private; other files are left alone', async () => {
+test('SEC-2: files an older version left world-readable are made private; other files are left alone', async (t) => {
   const { tightenModes } = await import('../src/server.js');
   const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec2-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'backups'));
   // Explicitly recreate legacy modes even under a restrictive process umask.
   fs.chmodSync(path.join(dir, 'backups'), 0o755);

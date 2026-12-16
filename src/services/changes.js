@@ -293,6 +293,7 @@ function preview(db, spec, scope, fn) {
   }
 }
 
+const isReversal = row => row.kind === 'undo' && row.label.startsWith('Undid: ');
 const rowArgs = (cols, row) => cols.map((c) => row[c] ?? null);
 
 /**
@@ -313,7 +314,9 @@ export function undoChange(db, id, { settings = null } = {}) {
   const deep = !!(data.achievements || data.snapshots);
   const accounts = [...(data.accounts?.before || []), ...(data.accounts?.after || [])].map((r) => r.id);
   let kept = 0;
-  const label = c.kind === 'undo' ? c.label.replace(/^Undid: /, '') : `Undid: ${c.label}`;
+  // Reversals keep the journal kind 'undo'. A redo restores the
+  // original label. The next reversal is an Undo again.
+  const label = isReversal(c) ? c.label.slice('Undid: '.length) : `Undid: ${c.label}`;
   const out = correction(db, { kind: 'undo', label, scope: { games: gameIds, keys, deep, accounts }, extraGames: () => gameIds }, () => {
     const tables = TABLES.filter((t) => data[t.name]);
     // (fixes kept before dated history was left out of the journal still carry its rows: never put back)
@@ -519,7 +522,7 @@ export function undoChange(db, id, { settings = null } = {}) {
     return null;
   });
   db.prepare('UPDATE changes SET reverts = ? WHERE id = ?').run(id, out.change.id);
-  return { ok: true, change: out.change, kept };
+  return { ok: true, change: { ...out.change, redo:isReversal(out.change) }, kept };
 }
 
 // A legacy single transfer conserved time. Its undo must also conserve
@@ -575,7 +578,7 @@ export function listChanges(db, { limit = 50, before = null } = {}) {
   return {
     items: rows.map((r) => ({
       id: r.id, at: r.at, kind: r.kind, label: r.label, effect: JSON.parse(r.effect || 'null'),
-      undone_at: r.undone_at, reverts: r.reverts, can_undo: !!r.undoable && !r.undone_at && r.kind !== 'transfer_repair' && !repairs.has(r.id),
+      undone_at: r.undone_at, reverts: r.reverts, ...(r.kind === 'undo' ? {redo:isReversal(r)} : {}), can_undo: !!r.undoable && !r.undone_at && r.kind !== 'transfer_repair' && !repairs.has(r.id),
       ...(repairs.has(r.id) ? {repair:repairs.get(r.id)} : {}),
       games: JSON.parse(r.game_ids).map((g) => game.get(g)).filter(Boolean),
     })),

@@ -6,7 +6,7 @@ import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // query here is an indexed SQL aggregate, so stats stay fast with millions of sessions.
 
 import { finishedIn, undatedFinished } from './statusdates.js';
-import { HttpError } from '../util.js';
+import { scanRows, HttpError } from '../util.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -222,13 +222,20 @@ export function dailyTotals(db, { gameId, platform } = {}) {
   });
 }
 
-/**
- * Days that count toward streaks and "days with play": a day you are known to have played on.
- * A sitting with real times counts every day it covers; one known only by a window (a sync saw the
- * minutes, not when) counts the one day most of its window lies on, so a window across midnight is
- * not two days; minutes spread over days without a sync (sessions.basis 'gap', still asked "Which
- * days?") count on no day until they are answered. Map day -> minutes.
- */
+// An untimed visit normally counts on one day, even if the chart shows
+// a share on both. Keep both when neither side of midnight can hold
+// the play without leaving at least a full minute on the other date.
+function needsBothDates({ window_start: from, window_end: to, total }) {
+  const duration = total * MIN;
+  if (!from || !to || to - from < duration || to - from > 2 * (duration - MIN)) return false;
+  const midnight = nextDay(from);
+  return midnight < to && to <= nextDay(midnight) &&
+    duration - Math.max(midnight - from, to - midnight) >= MIN;
+}
+
+/** Timed sessions, reviewed dates and missing-sync estimates keep their
+ * daily shares. Other windows count on the day with the most minutes
+ * unless both dates are required. Map day -> minutes. */
 export function streakDays(db, { gameId, platform } = {}) {
   return memo(db, `streakdays:${gameId}:${platform}`, () => {
     // the tracked days (indexed, already spread), then only the few sittings without real times
@@ -237,16 +244,16 @@ export function streakDays(db, { gameId, platform } = {}) {
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     // A platform predicate can make SQLite rescan the entire date index per sitting.
     // Probe by session on the sessions-first path, keeping the game index for single games.
-    const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.basis = 'gap' gap
+    const rows = scanRows(db, `SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end, s.basis = 'gap' gap
       ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
         -- (+kind: a scan of the table beats the kind index, which would look up every play row)
-        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`).iterate(...f.args); // (read as it goes: a big library has 100k+)
+        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`, ...f.args); // (read as it goes: a big library has 100k+)
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
     for (const r of rows) {
       // a gap's spread stands: it goes by what the platform says about those days (sync.js step
       // G) and is asked about when long. Leaving it out broke the streak of everyone who opens the
       // iPhone app every other day
-      if (r.gap) continue;
+      if (r.gap || needsBothDates(r)) continue;
       out.set(r.day, (out.get(r.day) || 0) - r.minutes);
       const t = top.get(r.sid);
       if (!t || r.minutes > t[1]) top.set(r.sid, [r.day, r.minutes, r.total]);

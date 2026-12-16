@@ -581,3 +581,50 @@ test('correction and restore previews keep the last minute above ten and one hun
   assert.equal(exactPlaytime(6001), '100h 1m');
   assert.equal(exactPlaytime(-61), '−1h 1m');
 });
+
+describe('Phone and server • duration entry', () => {
+  const log = text => readPlayText(text,{today:'2026-12-15',nowDefault:true});
+  test('1,440 compact and spoken combinations preserve the entire duration',()=>{
+    for(let hours=0;hours<6;hours++) for(let minutes=0;minutes<60;minutes++){
+      for(const phrase of [
+        `${hours}h${minutes}m`, `${hours}h ${minutes}m`,
+        `${hours} hr ${minutes} min`, `${hours} hours and ${minutes} minutes`,
+      ]){
+        const r=log(phrase+' yesterday');
+        if(!hours && !minutes){
+          assert.ok(!r.plays.some(p=>p.minutes>0),phrase);
+          continue;
+        }
+        assert.deepEqual(r.plays.map(p=>[p.minutes,p.from,p.session]),[[hours*60+minutes,'2026-12-14',true]],phrase);
+        assert.equal(r.asks.length,0,phrase);
+        assert.equal(r.marks.filter(m=>m.kind==='hours').length,1,phrase);
+      }
+    }
+  });
+  for(const phrase of ['90m','1h 30min','an hour and thirty minutes','1 hr, 30 mins','an hour and a half','one and a half hours','1½ hours','1h+30m','1.5h']){
+    test(phrase+' means exactly 90 minutes',()=>{
+      const r=log(phrase);
+      assert.deepEqual(r.plays.map(p=>p.minutes),[90]);
+      assert.deepEqual(r.asks,[]);
+    });
+  }
+  for(const phrase of ['1 hour yesterday and 2 hours today','yesterday 1h, today 2h','1h yesterday\n120m today','1h yesterday + 2h today','1h yesterday, then two hours today']){
+    test('Split '+JSON.stringify(phrase),()=>{
+      const r=log(phrase);
+      assert.deepEqual(r.plays.map(p=>[p.from,p.minutes]),[['2026-12-14',60],['2026-12-15',120]]);
+      assert.deepEqual(r.asks,[]);
+    });
+  }
+  test('three separate sittings with an hour and a minute component',()=>{
+    const r=log('2 days ago 1h15m, yesterday 2 hours and 5 minutes and today 30m');
+    assert.deepEqual(r.plays.map(p=>p.minutes),[75,125,30]);
+    assert.ok(r.marks.every((m,i)=>!i||m.start>=r.marks[i-1].end));
+  });
+  test('a correction or alternative needs clarification',()=>{
+    for(const phrase of ['1 hour or 2 hours','yesterday 90 minutes, actually 45 minutes','30m or 1h today']) {
+      const r=log(phrase);
+      assert.ok(r.asks.some(a=>a.kind==='duration'),phrase);
+      assert.equal(r.plays.length,0);
+    }
+  });
+});

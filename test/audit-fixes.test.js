@@ -53,10 +53,12 @@ describe('ENGINE-4: one console typed several ways is one console', () => {
       assert.deepEqual(rows, ['ps4:2', 'steam:1', 'x360:3']);
     } finally { s.stop(); }
   });
-  test('migration 24 rekeys copies an older import split, and their day rollups', async () => {
+  test('migration 24 rekeys copies an older import split, and their day rollups', async (t) => {
     const { openDb, MIGRATIONS } = await import('../src/db.js');
     const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mig24-')), 'v.db');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mig24-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'v.db');
     const s = createApp({ dbFile: file, log: quiet, scheduler: false, password: '' });
     const db = s.app.db;
     await new Promise((r) => s.server.listen(0, '127.0.0.1', r));
@@ -123,10 +125,11 @@ describe('WEB-2: the same sign-in twice is one account', () => {
 });
 
 describe('IOS-3: copies the iPhone sets aside for iCloud are listed and downloadable', () => {
-  test('vestigo-before-icloud-* and vestigo-from-icloud-* show in Backups as icloud', async () => {
+  test('vestigo-before-icloud-* and vestigo-from-icloud-* show in Backups as icloud', async (t) => {
     const { listBackups, isBackupName } = await import('../src/services/backup.js');
     const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ios3-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     for (const n of ['vestigo-before-icloud-2026-12-11-101500.db', 'vestigo-from-icloud-2026-12-11-101600.db', 'vestigo-2026-12-11-101700.db', 'notes.txt']) fs.writeFileSync(path.join(dir, n), 'x');
     const list = listBackups(dir);
     assert.deepEqual(list.filter((b) => b.kind === 'icloud').map((b) => b.name).sort(), ['vestigo-before-icloud-2026-12-11-101500.db', 'vestigo-from-icloud-2026-12-11-101600.db']);

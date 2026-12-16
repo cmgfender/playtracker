@@ -46,6 +46,24 @@ jobs:
             process.exit(0);
           "
 
+      # The normal runner skips prepareDataDir's root-only regression. Run
+      # just that case inside an unpublished image using disposable storage.
+      - name: Verify data folder ownership in the server image
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only public images are needed here. Do not send the host's
+          # inherited Docker credentials. A failed pull still fails the job.
+          export DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/vestigo-docker.XXXXXX")"
+          docker build --network=none -t vestigo-ownership-test:local .
+          docker run --rm --network=none --read-only --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
+            --mount "type=bind,source=$PWD/test/review-hardening.test.js,target=/app/test/review-hardening.test.js,readonly" \
+            vestigo-ownership-test:local node --test --test-reporter=tap \
+            --test-name-pattern='^the data folder walk ' test/review-hardening.test.js \
+            | tee "$RUNNER_TEMP/vestigo-ownership.tap"
+          grep -Eq '^# pass 1$' "$RUNNER_TEMP/vestigo-ownership.tap"
+
   # ESLint's recommended rules over every script, and TypeScript over the files marked // @ts-check.
   # Installed for the check only: the app itself has no dependencies.
   lint:
@@ -105,6 +123,10 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Start with the same clean client config used in the image test.
+      # Login below adds only the job's GHCR credential.
+      - name: Use a fresh Docker client configuration
+        run: echo "DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/vestigo-docker.XXXXXX")" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

@@ -3,6 +3,7 @@
 // the library, first and last played, the first and last achievement, the first tracked session),
 // the unlocks by month, the other platforms' history of the same game - and where a window
 // (yours, or one you are about to set) disagrees with that evidence.
+import { copyRelease, originalPlay } from './release-evidence.js';
 import { realTime, looksCoarse } from './inference.js';
 
 const DAY = 86_400_000;
@@ -19,9 +20,12 @@ export const igdbDay = (t) => { if (realTime(t) == null) return null; const d = 
  * Nov 18, 5 am in New York - on a console set to New Zealand, at its midnight launch.
  */
 export function releaseOf(db, entry, h = JSON.parse(entry.hist || '{}')) {
+  if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
   const store = realTime(h.release_at);
   if (store) return { at: store, source: 'store', from: store };
-  const raw = db.prepare('SELECT release_date FROM game_meta WHERE game_id = ? AND igdb_id IS NOT NULL').get(entry.game_id)?.release_date;
+  const game = db.prepare('SELECT release_date,name FROM game_meta WHERE game_id = ? AND igdb_id IS NOT NULL').get(entry.game_id) || {};
+  const raw = copyRelease(entry,game,h);
+  if (raw && raw !== game.release_date) return { at:raw, from:raw, source:'platform' };
   const igdb = igdbDay(raw);
   if (!igdb) return null;
   const d = new Date(raw);
@@ -74,12 +78,13 @@ export function historyContext(db, entryId, { window = null } = {}) {
       return { entry_id: o.id, platform: o.platform, account_name: o.account_name, minutes: o.baseline_min, window: oh.inference?.window || null, manual: !!(oh.manual?.start || oh.manual?.end) };
     });
 
-  const release = realTime(h.release_at);
-  const igdbRelease = igdbDay(meta?.release_date);
+  const release = originalPlay(JSON.parse(e.meta || '{}')) ? null : realTime(h.release_at);
+  const applicable = copyRelease(e,meta || {},{...h,release_at:null});
+  const igdbRelease = applicable === meta?.release_date ? igdbDay(applicable) : applicable;
   const marks = [
     release && { key: 'release', label: 'Released', at: release, source: e.platform === 'steam' ? 'Steam store' : 'store', use: 'start' },
     // IGDB's date is the first release of what it matched: an early-access game's 1.0, another edition's date
-    igdbRelease && (!release || Math.abs(igdbRelease - release) > 30 * DAY) && { key: 'release_igdb', label: 'Released', at: igdbRelease, source: `IGDB${meta.name ? `: ${meta.name}` : ''}`, use: 'start' },
+    igdbRelease && (!release || Math.abs(igdbRelease - release) > 30 * DAY) && { key: 'release_igdb', label: 'Released', at: igdbRelease, source: applicable !== meta?.release_date ? 'System release' : `IGDB${meta?.name ? `: ${meta.name}` : ''}`, use: 'start' },
     realTime(acc.account_created_at) && e.platform === 'steam' && { key: 'account', label: 'Steam account created', at: acc.account_created_at, use: 'start' },
     realTime(h.date_added) && { key: 'added', label: 'Added to library', at: h.date_added, source: e.platform === 'steam' ? 'Steam licenses' : 'import', use: 'start' },
     realTime(h.first_played_at) && { key: 'first_played', label: 'First played', at: h.first_played_at, source: where || 'import', use: 'start' },
@@ -137,7 +142,7 @@ export function conflicts(ctx, h, w) {
     // IGDB's bounds nothing, so hours would be charted before the game came out.
     const igdb = realTime(h.release_at) ? null : ctx.marks.find((m) => m.key === 'release_igdb')?.at ?? null;
     if (igdb && s < igdb - 30 * DAY && (times[0] ?? Infinity) > igdb - DAY) {
-      out.push({ kind: 'before_release', at: igdb, text: `This start is before the release date IGDB has (${fmt(igdb)}): hours are charted before the game came out. An early-access game's or another edition's date can be later than yours` });
+      out.push({ kind: 'before_release', at: igdb, text: `This play starts before the matched release on ${fmt(igdb)}. Check the edition, region or early access before changing dates.` });
     }
   }
   if (en != null) {

@@ -1,0 +1,8 @@
+# On This iPhone (no server) • return to the app
+
+- In the mobile layout, two new journeys could not reach the desktop Add game button. People had to discover the alternative under Add play. The iPhone library now offers Add game directly beside Librarian. The form still offers past play. The journeys check the initial viewport and use the visible button.
+- Today could say “Up to date” before the first successful check, and show an exact future check while the app was closed. Accounts also paired a past time with the next scheduled sync. Today now uses recorded checks and calls out a missing or overdue check by name. Accounts identifies the last sync and explains how to catch up. Live tracking is described as available with the app open.
+- A scheduled check could finish while WebKit was asleep. The device app can now notify Today or Accounts to refresh the old figures on return. Other tabs, open sheets, active inputs, and the explanation someone is reading stay in place.
+- Six additional phone-layout browser scenarios exercise first sync, a missed check, a completed check, a display name edit, the background help and an unfinished Add game form. Browser checks exercise the page and its local runtime. They cannot certify iOS scheduling or the simulated provider's actual availability.
+
+The companion iPhone draft tests the embedded bundle without a server. Its first 24 new checks passed locally with temporary databases. The suite simulates optional refresh and no refresh, offline edits, repeated activation, time away from one minute to six months, a fresh process context, and read-only access. Native and physical observations are tracked separately.

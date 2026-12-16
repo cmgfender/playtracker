@@ -3,8 +3,8 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, expectedGame, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
-import { findGame } from '../playtext.js';
+import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
 export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
@@ -87,7 +87,7 @@ export function estimatedLegend(stats) {
 
 const CONF = {
   exact: ['exact', 'good', 'Exact times from live presence or a manual log'],
-  pinned: ['', '', 'End pinned to the platform\'s last-played time'],
+  pinned: ['≈', '', 'Estimated time based on platform activity'],
   window: ['≈', '', 'Exact time unknown — spread across the sync window'],
   high: ['high', 'good', 'Dated from first and last played'],
   medium: ['medium', 'warn', 'Dated from achievements / recent play'],
@@ -125,8 +125,10 @@ export function windowWords(a, b, short = false) {
 // notes Vestigo writes on sessions it had to split: how it worked them out, shown in the "≈" badge's tip, not the row
 const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;
 
+const estimatedClock = s => s.source === 'sync' && s.kind === 'play' && s.confidence === 'pinned';
 function sessionWhen(s) {
-  if (s.precise) return `${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
+  if (s.day_confirmed) return fmtDate(s.window_start);
+  if (s.precise) return `${estimatedClock(s) ? '≈ ' : ''}${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
   if (s.window_start && s.window_end) {
     const span = s.window_end - s.window_start;
     if (span < 36 * 3600e3) return windowWords(s.window_start, s.window_end);
@@ -137,12 +139,13 @@ function sessionWhen(s) {
 
 /** sessionWhen() for one phone line: "6:26–11:49 PM", "~" in front of times spread over a sync window. */
 function sessionWhenShort(s) {
+  if (s.day_confirmed) return 'Day confirmed';
   const ampm = /\s?([AP]M)$/i;
   const span = (a, b) => {
     const x = fmtTime(a); const y = fmtTime(b);
     return x.match(ampm)?.[1] && x.match(ampm)?.[1] === y.match(ampm)?.[1] ? `${x.replace(ampm, '')}–${y}` : `${x}–${y}`;
   };
-  if (s.precise) return span(s.started_at, s.ended_at);
+  if (s.precise) return (estimatedClock(s) ? '≈ ' : '') + span(s.started_at, s.ended_at);
   if (s.window_start && s.window_end) {
     if (s.window_end - s.window_start < 36 * 3600e3) return windowWords(s.window_start, s.window_end, true);
     return `${fmtDate(s.window_start)}–${fmtDate(s.window_end)}`;
@@ -178,6 +181,7 @@ function sourceBadge(s) {
     return `<span class="badge basis-b" title="${esc(BASIS.find(([x]) => x === k)[2])}${k === 'estimated' && CONF[s.confidence] ? ` (${esc(CONF[s.confidence][2])})` : ''}"><i class="dot basis-${k}" aria-hidden="true"></i>${esc(label)}</span>`;
   }
   if (s.source === 'manual') return '<span class="badge accent">manual</span>';
+  if (s.day_confirmed) return s.device ? deviceBadge(s.device) : '';
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
   if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}" aria-label="exact">●<span class="lg"> exact</span></span>${s.device ? deviceBadge(s.device) : ''}`;
@@ -225,7 +229,7 @@ const startOf = (s) => s.started_at || s.window_start;
 const endOf = (s) => s.ended_at || s.window_end;
 /** Back to back (newest first: b ends within 2 minutes of a's start), same game and platform, tracked play: one sitting. */
 export const oneSitting = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.kind === 'play' && b.kind === 'play'
-  && !!startOf(a) && !!endOf(b) && Math.abs(startOf(a) - endOf(b)) <= 120e3 && a.source !== 'manual' && b.source !== 'manual';
+  && !a.day_confirmed && !b.day_confirmed && !!startOf(a) && !!endOf(b) && Math.abs(startOf(a) - endOf(b)) <= 120e3 && a.source !== 'manual' && b.source !== 'manual';
 /**
  * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read
  * like a count three times over) folded into one row that opens to show them. Selecting lists every row.
@@ -415,6 +419,21 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
   box.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) pick(o).catch(fail); });
 }
 
+// A 500 may come before or after commit. Only offer a retry if a live,
+// complete list for the submitted end time rules out this exact session.
+async function absentAfterError(error, game, ended, minutes, note) {
+  if (error?.status !== 500 || !error.data?.error) return false;
+  const query = new URLSearchParams({
+    game_id: game.id, source:'manual', kind:'all', include_excluded:'true',
+    from: new Date(ended).toISOString(), to: new Date(ended).toISOString(),
+  });
+  const result = await api('/sessions?' + query, {live:true, opening:true}).catch(() => null);
+  return Array.isArray(result?.items) && result.total === result.items.length &&
+    result.items.every(s => s?.game_id === game.id && s.source === 'manual' &&
+      Number.isFinite(s.ended_at) && Number.isFinite(s.minutes) &&
+      (s.ended_at !== ended || s.minutes !== minutes || String(s.note ?? '').trim() !== note.trim()));
+}
+
 function localInput(t) {
   const d = new Date(t - new Date(t).getTimezoneOffset() * 60000);
   return d.toISOString().slice(0, 16);
@@ -451,13 +470,34 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         if (saving) return;
         if (!picked) return toast('Pick a game first', { bad: true });
         if (!minutes) return toast('Enter a duration', { bad: true });
+        if (!f.h.validity.valid || !f.m.validity.valid || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
+          return toast('Use whole hours and 0–59 minutes, up to 7 days.', { bad: true });
+        }
+        const ended = new Date(f.ended.value).getTime();
+        if (!Number.isFinite(ended) || ended > Date.now() + 60000) {
+          f.ended.focus();
+          return toast('Choose when the session ended, up to now.', { bad: true });
+        }
         const b = ev.currentTarget;
         saving = true;
         b.setAttribute('aria-busy', 'true');
+        f.inert = true;
+        const target = picked;
+        const note = f.note.value;
+        const current = sessionGuard();
+        let r;
         try {
-          const r = await api('/sessions', { method: 'POST', body: { game_id: picked.id, expected_game: expectedGame(picked), minutes, ended_at: new Date(f.ended.value).getTime(), note: f.note.value } });
-          close(); changeToast(r.change, onDone, `Logged ${fmtMin(minutes)} of ${picked.title}`); onDone();
-        } catch (e) { fail(e); } finally { saving = false; b.removeAttribute('aria-busy'); }
+          r = await api('/sessions', { method: 'POST', body: { game_id: target.id, expected_game: expectedGame(target), minutes, ended_at: ended, note } });
+          if (!r?.id || r.game_id !== target.id || r.minutes !== minutes) throw new Error('Missing session receipt');
+        } catch (e) {
+          const absent = await absentAfterError(e, target, ended, minutes, note);
+          if (!current() || !el.isConnected) return;
+          if (uncertainSave(e) && !absent) return reviewSave(el, close, b, 'sessions');
+          saving = false;
+          fail(e);
+          return;
+        } finally { f.inert = false; b.removeAttribute('aria-busy'); }
+        close(); changeToast(r.change, onDone, `Logged ${fmtMin(minutes)} of ${target.title}`); onDone();
       });
     },
   });
@@ -617,7 +657,9 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         if (!say?.active()) return 'Say what you played: the game, how long and when.';
         if (!picked) {
           if (!byHand && found?.choices) return 'Choose the game you played above, or search for it.';
-          if (namesDown && !byHand) return 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
+          if (namesDown && !byHand) return state.runtime === 'ios'
+            ? 'Couldn’t load your game list. Search below or try again in a moment.'
+            : 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
           return loading ? 'Finding the game…' : nearHit ? `Which game? Did you mean ${esc(nearHit.title)}? Pick it above, or search for it.` : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
         }
         return say.waiting();
@@ -817,27 +859,39 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
       request: async (dry) => {
         const { sessions, plays } = say.split();
         const ptMins = plays.reduce((a, p) => a + (p.minutes || 0), 0);
-        const sWords = (xs) => xs.map((p) => { const l = dayLabel(new Date(`${p.from}T12:00`)); return `${fmtMin(p.minutes)} ${/^(Today|Yesterday)$/.test(l) ? l.toLowerCase() : `on ${l}`}`; }).join(', ');
+        const combined = sessions.length > 1 || (sessions.length && plays.length);
+        const history = plays.length ? say.body(false) : null;
+        // Freeze the selected game and every row before awaiting a write.
+        const id = picked.id;
+        const expected_game = expectedGame(picked);
+        const path = combined ? `/games/${id}/add-play` : history ? `/games/${id}/playthroughs` : '/sessions';
+        const body = combined ? {
+          expected_game, sessions:sessions.map(sessionBody),
+          plays:history ? (history.plays || [history]) : [],
+        } : history ? {...history, expected_game} : sessionBody(sessions[0]);
+        const request = fixCall(path, {body});
         if (dry) {
-          if (plays.length) {
-            const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: { ...say.body(false), expected_game: expectedGame(picked) } })(true);
-            const warn = [say.warn(), sessions.length ? `Also logged as ${sessions.length === 1 ? 'a session' : 'sessions'}: ${sWords(sessions)}.` : '', assumedWords(ptMins)].filter(Boolean).join(' ');
-            return warn ? { ...r, warn: esc(warn) } : r;
-          }
-          const r = await fixCall('/sessions', { body: sessionBody(sessions[0]) })(true);
-          const warn = [say.warn(), sessions.length > 1 ? `And ${sessions.length - 1} more: ${sWords(sessions.slice(1))}.` : ''].filter(Boolean).join(' ');
+          const r = await request(true);
+          const warn = [say.warn(), combined ? 'These plays will save together. You can undo them in one step.' : '', assumedWords(ptMins)].filter(Boolean).join(' ');
           return warn ? { ...r, warn: esc(warn) } : r;
         }
         await say.saveEras();
-        const done = [];
-        if (plays.length) done.push(await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: { ...say.body(false), expected_game: expectedGame(picked) } }));
-        for (const p of sessions) done.push(await api('/sessions', { method: 'POST', body: sessionBody(p) }));
-        const changes = done.map((r) => r.change).filter(Boolean);
-        return { change: changes.length === 1 ? changes[0] : null, changes, title: picked.title, minutes: ptMins + sessions.reduce((a, p) => a + p.minutes, 0) };
-      },
-      done: (res) => {
-        if (res.changes.length > 1) changesToast(res.changes, `Added ${fmtMin(res.minutes)} of ${res.title}`, onDone);
-        onDone(res);
+        try {
+          const result = await request(false);
+          if (combined) {
+            if (result?.game_id !== id || result?.session_ids?.length !== sessions.length ||
+                result?.playthrough_ids?.length !== plays.length || !result.change?.id) throw new Error('Missing combined receipt');
+          } else {
+            if (history ? !result?.playthrough_id : (!result?.id || result.game_id !== id || result.minutes !== body.minutes))
+              throw new Error('Missing play receipt');
+          }
+          return result;
+        } catch (err) {
+          if (uncertainSave(err)) {
+            throw Object.assign(new Error('Check recent fixes before adding again.'), { checkPlay:true });
+          }
+          throw err;
+        }
       },
     }],
     onDone,
@@ -855,6 +909,13 @@ export async function restoreSession(s) {
 async function editSessionModal(id, onDone = rerender) {
   let s;
   try { s = await api(`/sessions/${id}`); } catch (e) { return fail(e); }
+  const explain = error => ({
+    'ended_at must be after started_at': 'Choose an end time after the start time.',
+    'minutes do not fit between started_at and ended_at': 'Choose a longer time range or reduce the minutes played.',
+    'minutes must be between 1 and 10080': 'Enter between 1 and 10,080 minutes.',
+    'Session not found': 'This session was removed. Close the editor and reopen Sessions.'
+  })[error.message] || error.message;
+  const path = `/sessions/${s.id}` + (s.version ? '?if_version=' + encodeURIComponent(s.version) : '');
   // the history of a synced game is like a synced session: it can only leave the charts
   const local = s.source !== 'sync' && !(s.source === 'inferred' && s.account_id);
   // pre-tracking history keeps its minutes and is never counted as tracked play
@@ -867,13 +928,20 @@ async function editSessionModal(id, onDone = rerender) {
       ${s.achievements?.count ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
+        : s.day_confirmed ? `You put <b>${exactPlaytime(s.minutes)}</b> on ${fmtDate(s.window_start)}. You can leave the time blank. To choose days again, undo this change in <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.`
+        : s.steam_days ? `Steam counted <b>${exactPlaytime(s.steam_days.minutes)}</b> between checks. ${s.steam_days.parts > 1 ? 'Vestigo split it into two estimated sessions. This one accounts for ' + exactPlaytime(s.minutes) + '.' : 'The time is an estimate.'}`
+        : estimatedClock(s) ? `<b>Estimated time.</b> The hours come from the platform. ${esc(plat(s.platform).label)} counted ${exactPlaytime(s.minutes)}, possibly across several sessions. You can correct when you played without changing that total.`
         : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}
-      ${local && !inferred ? `<div class="field"><label>Minutes</label><input class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
+      ${s.steam_days ? `<div class="steam-estimate"><b>Estimated play by day</b>${steamDistribution(s.steam_days)}
+        <button type="button" class="btn" id="s-days">Choose days without times</button>
+        <p class="small muted" id="s-dirty" hidden>Save or cancel your edits before choosing days.</p></div>` : ''}
+      ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>' : ''}
+      ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
-        <div class="field"><label>Started</label><input class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
-        <div class="field"><label>Ended</label><input class="input" type="datetime-local" name="ended" value="${s.ended_at ? localInput(s.ended_at) : ''}"></div>
+        <div class="field"><label for="session-started">Started</label><input id="session-started" class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
+        <div class="field"><label for="session-ended">Ended</label><input id="session-ended" class="input" type="datetime-local" name="ended" value="${s.ended_at ? localInput(s.ended_at) : ''}"></div>
       </div>
-      <div class="field"><label>Note</label><input class="input" name="note" maxlength="2000" value="${esc(s.note || '')}"></div>
+      <div class="field"><label for="session-note">Note</label><input id="session-note" class="input" name="note" maxlength="2000" value="${esc(s.note || '')}"></div>
       ${!inferred ? `<div class="fx-choices" role="radiogroup" aria-label="How it counts">
         ${counts('play', 'Counts everywhere', 'In this game, your lifetime total, and on its day in charts and streaks.')}
         ${counts('baseline', 'Lifetime total only', 'Keeps the hours in the game and your lifetime total, but off days, weeks and streaks. For play that didn’t happen when it says.')}</div>` : ''}
@@ -881,6 +949,17 @@ async function editSessionModal(id, onDone = rerender) {
     foot: `<button class="btn danger" id="s-del">${icon('trash')}${local ? 'Delete' : 'Take out of charts'}</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="s-save">Save</button>`,
     onMount(el, close) {
       const v = (n) => el.querySelector(`[name=${n}]`);
+      if (s.source === 'sync') {
+        let endEdited = false;
+        v('ended').addEventListener('input', () => { endEdited = true; });
+        v('started').addEventListener('input', () => {
+          if (endEdited || !v('started').value) return;
+          const start = new Date(v('started').value).getTime();
+          if (!Number.isFinite(start)) return;
+          v('ended').value = v('started').value === v('started').defaultValue
+            ? v('ended').defaultValue : localInput(start + s.minutes * 60000);
+        });
+      }
       const body = () => {
         const b = {};
         if (v('note').value !== v('note').defaultValue) b.note = v('note').value;
@@ -898,35 +977,78 @@ async function editSessionModal(id, onDone = rerender) {
       const cleared = () => ['started', 'ended'].filter((n) => v(n).defaultValue && !v(n).value);
       const clearedNote = (xs) => `<p class="fx-warn">${icon('info', 'ic-inline')}${xs.length > 1 ? 'Started and Ended' : xs[0] === 'started' ? 'Started' : 'Ended'} can’t be left empty: a session keeps its times. Pick a new time, or Cancel to leave ${xs.length > 1 ? 'them' : 'it'} as ${xs.length > 1 ? 'they were' : 'it was'}.</p>`;
       let seq = 0; let t;
+      const save = el.querySelector('#s-save');
       const preview = () => {
         clearTimeout(t);
+        ++seq;
+        if (save.disabled) return;
         t = setTimeout(async () => {
           if (cleared().length) { ++seq; out.innerHTML = clearedNote(cleared()); return; }
           const b = body(); const my = ++seq;
           if (!Object.keys(b).length) { out.innerHTML = '<p class="fx-note">Change something above to see what it does.</p>'; return; }
           if (Object.keys(b).every((k) => k === 'note')) { out.innerHTML = `<p class="fx-note">${icon('check', 'ic-inline')}Only the note changes.</p>`; return; }
           try {
-            const p = await api(`/sessions/${s.id}?dry_run=true`, { method: 'PATCH', body: b });
+            const p = await fixCall(path, { method: 'PATCH', body: b })(true);
             if (my === seq && el.isConnected) out.innerHTML = effectHtml(p.effect, p.kind);
-          } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>`; }
+          } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(explain(e))}</p>`; }
         }, 250);
       };
       el.addEventListener('input', preview);
       el.addEventListener('change', preview);
-      el.querySelector('#s-save').addEventListener('click', async () => {
+      const days = el.querySelector('#s-days');
+      if (days) {
+        const dirty = () => {
+          days.disabled = !!(Object.keys(body()).length || cleared().length);
+          el.querySelector('#s-dirty').hidden = !days.disabled;
+          return days.disabled;
+        };
+        el.addEventListener('input', dirty);
+        el.addEventListener('change', dirty);
+        days.addEventListener('click', () => {
+          if (dirty() || save.disabled) return;
+          clearTimeout(t);
+          ++seq;
+          close();
+          steamDaysSheet(s.steam_days, onDone);
+        });
+      }
+      const remove = el.querySelector('#s-del');
+      save.addEventListener('click', async () => {
+        if (save.disabled) return;
         const gone = cleared();
         if (gone.length) { clearTimeout(t); ++seq; out.innerHTML = clearedNote(gone); v(gone[0]).focus(); return; }
         const b = body();
         if (!Object.keys(b).length) { close(); return; }
-        try { const r = await api(`/sessions/${s.id}`, { method: 'PATCH', body: b }); close(); changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated'); onDone(); } catch (e) { fail(e); }
+        clearTimeout(t);
+        ++seq;
+        save.disabled = remove.disabled = true;
+        const fields = el.querySelector('.mb');
+        fields.inert = true;
+        let r;
+        try {
+          r = await api(path, { method: 'PATCH', body: b });
+          if (r?.id !== s.id || r.game_id !== s.game_id || r.entry_id !== s.entry_id || !r.change?.id) throw new Error('Missing session receipt');
+        } catch (e) {
+          fields.inert = false;
+          if (uncertainSave(e)) { reviewSave(el, close, save, 'sessions', 0, { game_id: s.game_id, kind: b.kind || s.kind }); return; }
+          const stale = e.status === 409 || e.status === 404;
+          save.disabled = remove.disabled = stale;
+          out.innerHTML = `<p role="alert" class="fx-warn">${esc(explain(e))}</p>`;
+          out.scrollIntoView({ block: 'nearest' });
+          if (stale) el.querySelector('[data-close]')?.focus();
+          return;
+        }
+        close();
+        changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated');
+        onDone();
       });
-      el.querySelector('#s-del').addEventListener('click', () => {
+      remove.addEventListener('click', () => {
         close();
         fixSheet({
           title: local ? `Delete this ${fmtMin(s.minutes)} session?` : `Take this ${fmtMin(s.minutes)} out of charts?`,
           lead: local ? `${esc(s.title)}, ${esc(sessionWhen(s))}. Its minutes leave the game and your totals.`
             : `${esc(s.title)}, ${esc(sessionWhen(s))}. ${esc(plat(s.platform).label)} still reports these hours, so they stay in your lifetime total; they come off days, weeks and streaks.`,
-          choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(`/sessions/${s.id}`, { method: 'DELETE' }) }],
+          choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(path, { method: 'DELETE' }) }],
           onDone,
         });
       });

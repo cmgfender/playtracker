@@ -209,17 +209,22 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const spanLen = (sp) => Math.max(1, ((sp.ended_at ?? sp.last_seen_at) - sp.started_at) / MIN);
   const spanUsed = (sp) => (sp.session_id ? (sessionMinutes.get(sp.session_id)?.minutes || 0) : 0);
   const watched = (entry, extId, ws, we) => {
-    const spans = spansFor.all(account.id, extId, we + 15 * MIN, ws - model.max_session_min * MIN)
-      .map((sp) => (sp.session_id === 0 ? steamPart(entry, sp) : sp)).filter(Boolean)
-      .filter((sp) => model.spanReported(sp, ws, we) && (!sp.session_id || model.countsInProgress())
+    const observedSpans = spansFor.all(account.id, extId, we + 15 * MIN, ws - model.max_session_min * MIN)
+      .map((sp) => (sp.session_id === 0 ? steamPart(entry, sp) : sp)).filter(Boolean);
+    const spans = observedSpans.filter((sp) => model.spanReported(sp, ws, we) && (!sp.session_id || model.countsInProgress())
         // a finished span its session already fully credited is used up
         && !(sp.session_id && sp.ended_at != null && spanLen(sp) - spanUsed(sp) <= 0));
-    const reached = entry.playtime_min > 0 ? reachedAt.get(entry.id, entry.playtime_min)?.t : null;
+    // Zero is also a known total. A first session may have ended before
+    // several unchanged readings. Never look back before this title was seen.
+    const firstCredit = entry.playtime_min === 0;
+    const reached = firstCredit ? entry.first_seen_at : reachedAt.get(entry.id, entry.playtime_min)?.t;
     const pending = reached && reached < ws
       ? endedSpans.all(account.id, extId, Math.max(reached, now - 7 * DAY), we)
-        .filter((sp) => sp.session_id !== 0 && !spans.some((x) => x.id === sp.id) && spanLen(sp) - spanUsed(sp) >= 1)
+        .filter((sp) => (!firstCredit || (sp.started_at >= reached && sp.session_id == null)) &&
+          sp.session_id !== 0 && !spans.some((x) => x.id === sp.id) && spanLen(sp) - spanUsed(sp) >= 1)
       : [];
-    return { spans, pending };
+    const open = observedSpans.find(sp => sp.ended_at == null && sp.session_id == null);
+    return { spans, pending, open };
   };
 
   // A session credited more minutes than presence saw it run (the platform's counter is the
@@ -285,6 +290,28 @@ export function finishRun(env) {
       else db.prepare('DELETE FROM sessions WHERE id = ?').run(cur.id);
       insSession.run(cur.entry_id, syncId, source, 'play', overflow, Math.max(cur.window_start, end - (overflow + 120) * MIN), Math.max(cur.window_start + MIN, end), null, null, 'window', cur.device, 'Earlier sitting (another game was launched)', now);
       cur.ended_at = cur.started_at + fits * MIN;
+    }
+  }
+
+  // A last-played end is evidence of activity, not proof that the whole
+  // counter increase happened in one sitting. Another game's end inside
+  // that interval rules out the inferred start on single-title platforms.
+  if (model.single_title && model.lastPlayed === 'end' && stats.new_sessions.length > 1) {
+    const byId = new Map(stats.new_sessions.map(s => [s.id, s]));
+    const rows = db.prepare(`SELECT id, entry_id, started_at, ended_at, window_start, confidence, note
+      FROM sessions WHERE id IN (SELECT value FROM json_each(?))
+      AND started_at IS NOT NULL AND ended_at IS NOT NULL AND confidence IN ('pinned', 'exact')
+      ORDER BY ended_at, id`).all(JSON.stringify([...byId.keys()]));
+    let latest = null;
+    let other = null;
+    for (const row of rows) {
+      const preceding = latest?.entry_id === row.entry_id ? other : latest;
+      if (row.confidence === 'pinned' && preceding?.ended_at > row.started_at) {
+        env.unpin.run(row.window_start, row.ended_at, row.note ?? 'Time may include more than one session', row.id);
+        byId.get(row.id).confidence = 'window';
+      }
+      if (latest?.entry_id !== row.entry_id) other = latest;
+      latest = row;
     }
   }
 

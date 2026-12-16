@@ -28,6 +28,8 @@ export function start({ dbFile, scheduler = true, platforms = null, readOnly: ro
   readOnly = !!ro;
   const log = { info: (m) => console.info(m), warn: (m) => console.warn(m), error: (m, e) => console.error(m, e || '') };
   instance = createApp({ dbFile, password: '', log, scheduler: readOnly ? false : scheduler, runtime: 'ios', platforms: Array.isArray(platforms) ? platforms.map(String) : null, answersFile: answersFile ? String(answersFile) : null });
+  // A stored observation from a previous process isn't live confirmation.
+  instance.app.sync.setPresencePaused(readOnly);
   return info();
 }
 

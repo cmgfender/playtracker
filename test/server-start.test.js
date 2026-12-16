@@ -486,3 +486,38 @@ test('reauthentication returns to the clean import section without reusing a pri
     assert.deepEqual(next,[{n:0},expected]);
   }
 });
+
+// A connection can return an HTML portal or half of a JSON reply with HTTP 200.
+// One tap must never yield a success message or an automatic second submission.
+for (const [path,method,body,valid] of [
+  ['/auth/login','POST',{}, {ok:true}],
+  ['/auth/logout','POST',{}, {ok:true}],
+  ['/auth/password','PUT',{password:'example'}, {ok:true,auth_enabled:true}],
+  ['/auth/password','PUT',{password:''}, {ok:true,auth_enabled:false}],
+]) {
+  test('confirm '+path+' '+String(valid.auth_enabled ?? '')+' from a complete reply, once',async()=>{
+    const invalid = [{text:'<html>Offline</html>'},{text:'{'},{text:'null'},{body:{}},{body:{ok:false}},{body:{ok:1}},
+      {body:valid, headers:{'X-Vestigo-Offline':'1'}}];
+    if(path==='/auth/password') invalid.push({body:{ok:true}},{body:{ok:true,auth_enabled:!valid.auth_enabled}});
+    for(const answer of invalid){
+      const c=client({send:()=>answer});
+      await assert.rejects(c.api(path,{method,body}),/confirm/i,JSON.stringify(answer));
+      assert.deepEqual(c.calls,[path]);
+    }
+    const c=client({send:(_p,opts)=>{assert.ok(opts.signal); return {body:valid};}});
+    assert.deepEqual(await c.api(path,{method,body}),valid);
+    assert.deepEqual(c.calls,[path]);
+  });
+}
+
+test('a truncated reply cannot confirm a write or hide an ordinary rejection',async()=>{
+  for(const method of ['POST','PATCH','PUT','DELETE']){
+    for(const text of ['{','<html>Unavailable</html>','','null','false','"ok"']){
+      const c=client({send:()=>({text})});
+      await assert.rejects(c.api('/sessions',{method}),/confirm/i);
+      assert.deepEqual(c.calls,['/sessions']);
+    }
+    const refused=client({send:()=>({status:409,body:{error:'Library changed'}})});
+    await assert.rejects(refused.api('/sessions',{method}),e=>e.status===409&&e.message==='Library changed');
+  }
+});

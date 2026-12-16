@@ -1,6 +1,6 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, STATUSES, cover, icon, api, toast, fail, modal,
-  rerender, state, plural, MARK, tagline, dayLabel,
+  rerender, state, syncMessage, plural, MARK, tagline, dayLabel,
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
@@ -38,6 +38,8 @@ function trackingHealth(accounts) {
   if (!on.length && window.vestigoApp?.demo) return null;
   const failing = on.filter((a) => a.last_status === 'error' && !a.syncing);
   if (failing.length) return { level: 'bad', text: `${failing[0].name} sync failed${failing.length > 1 ? ` (+${failing.length - 1} more)` : ''}`, action: 'Fix' };
+  const warning = on.find(a => a.last_status === 'warning' && !a.syncing);
+  if (warning && state.runtime === 'ios') return { level: 'warn', text: `${warning.name} needs attention`, action: 'Accounts' };
   const paused = accounts.length - on.length;
   if (paused) return { level: 'warn', text: `${plural(paused, 'account')} paused`, action: 'Resume' };
   if (on.some((a) => a.syncing)) return { level: 'good', text: 'Syncing now' };
@@ -45,6 +47,14 @@ function trackingHealth(accounts) {
   const late = pulled.map((a) => ({ a, every: scheduleEvery(a.schedule || state.settings || {}) }))
     .filter(({ a, every }) => every && a.last_sync_at && Date.now() - a.last_sync_at > 1.5 * every[0])
     .sort((x, y) => x.a.last_sync_at - y.a.last_sync_at);
+  if (state.runtime === 'ios' && pulled.length) {
+    const waiting = pulled.find(a => !a.last_sync_at);
+    if (waiting) return { level:'warn', text:`${waiting.name} hasn’t synced yet` };
+    if (late.length) return { level:'warn', text:`${late[0].a.name} last synced ${ago(late[0].a.last_sync_at)}` };
+    // One recently updated account cannot vouch for every other service.
+    const oldest = pulled.reduce((a,b) => a.last_sync_at < b.last_sync_at ? a : b);
+    return { level:'good', text:pulled.length === 1 ? 'Last sync ' + ago(oldest.last_sync_at) : oldest.name + ' checked ' + ago(oldest.last_sync_at) };
+  }
   if (late.length) return { level: 'warn', text: `Last sync ${ago(late[0].a.last_sync_at)} (expected ${late[0].every[1]})` };
   const last = Math.max(0, ...on.map((a) => a.last_sync_at || 0));
   const next = Math.min(...pulled.map((a) => a.next_sync_at || Infinity));
@@ -89,7 +99,9 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
   const status = (a) => {
     const s = syncs.find((x) => x.account_id === a.id);
     if (a.syncing || s?.status === 'running') return ['pulse', a.push ? 'Waiting for a report…' : 'Importing your library…'];
-    if (a.last_status === 'error') return ['bad', `Failed: ${a.last_error || 'see Accounts'}`];
+    if (state.runtime === 'ios' && !a.enabled) return ['', 'Paused'];
+    if (a.last_status === 'error') return ['bad', `Failed: ${syncMessage(a.last_error) || 'see Accounts'}`];
+    if (state.runtime === 'ios' && a.last_status === 'warning') return ['warn', syncMessage(a.last_error) || 'Check Accounts'];
     if (s) return ['good', `${plural(s.games_seen || 0, 'game')} ${a.push ? 'reported' : 'imported'}`];
     return ['', a.push ? 'Waiting for the first report' : 'Waiting for the first sync'];
   };
@@ -281,9 +293,11 @@ export async function dashboard(view, stale) {
         <div class="list dated" id="dash-recent">${d.recent_sessions.length ? groupByDay(d.recent_sessions.slice(0, 6)).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { dated: true })}`).join('') : '<p class="muted">No sessions yet — they appear after the next sync detects new playtime.</p>'}</div></div>`,
     accounts: () => `<div class="card"><div class="card-h"><h2>Accounts</h2><a href="/accounts" data-link>Manage${arrow()}</a></div>
         <div class="list">${d.accounts.map((a) => `<div class="item">${platIcon(a.platform)}
-          <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : a.last_status === 'error' ? `<span style="color:var(--bad)">Error · ${esc(a.last_error || '')}</span>`
+          <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : state.runtime === 'ios' && !a.enabled ? 'Automatic checks off'
+            : a.last_status === 'error' ? `<span style="color:var(--bad)">Error · ${esc(syncMessage(a.last_error) || '')}</span>`
+            : state.runtime === 'ios' && a.last_status === 'warning' ? `<span style="color:var(--warn)">${esc(syncMessage(a.last_error) || 'Check Accounts')}</span>`
             : a.push ? (a.last_sync_at ? `Last report ${ago(a.last_sync_at)}` : 'No reports yet') : a.last_sync_at ? `Synced ${ago(a.last_sync_at)}` : 'Not synced yet'}</div></div>
-          ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? `next ${soon(a.next_sync_at)}` : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
+          ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? (state.runtime === 'ios' ? 'Automatic' : `next ${soon(a.next_sync_at)}`) : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
         </div>
         <div class="row" style="margin-top:12px"><button class="btn sm" data-action="sync-all">${icon('sync')}<span class="lbl">Sync now</span></button><a class="btn sm ghost" href="/accounts?add=1" data-link>${icon('plus')}Add</a></div></div>`,
     heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Activity${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),
@@ -521,6 +535,7 @@ function briefHead(b, greeting, d, wk) {
 /** A tracking problem as a quick fix, in plain words: [what, what to do]. */
 function healthFix(h, accounts) {
   if (h.level === 'bad') return [esc(h.text.replace(/ sync failed/, ' couldn’t be checked')), 'See what went wrong'];
+  if (h.action === 'Accounts') return [esc(h.text), 'Review the sync warning'];
   const paused = accounts.filter((a) => !a.enabled).length;
   if (paused) return [paused === accounts.length ? 'Vestigo isn’t checking your accounts right now' : `${plural(paused, 'account')} ${paused === 1 ? 'isn’t' : 'aren’t'} being checked`, 'Turn it back on'];
   return [esc(h.text), 'Check your accounts'];

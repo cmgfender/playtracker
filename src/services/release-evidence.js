@@ -1,0 +1,125 @@
+// A title can have one IGDB match but several generations of play. This module
+// deals in calendar days (not instants) until the user's local chart is built.
+import { PLAYED_ON, playedOn } from './playedon.js';
+import { copyConsoles } from './legends/consoles.js';
+import { canonicalPlatform } from './platforms.js';
+import { normalizeTitle } from './titles.js';
+import { BY_KEY, yearless, VERSION_KINDS } from './franchises/catalog.js';
+import { hardwareYears, splitSystem } from './franchises/parts.js';
+import { launchDay, shelfGame } from './release-catalog.js';
+export { launchDay };
+const identity = title => normalizeTitle(yearless(splitSystem(title || '').name));
+
+export const calendarDay = ms => new Date(ms).toISOString().slice(0,10);
+export const localDay = day => {
+  const [y,m,d] = day.split('-').map(Number);
+  return new Date(y,m-1,d).getTime();
+};
+export const originalPlay = m => m?.release === 'original' || typeof m?.release?.title === 'string';
+const networks = {psn:'PlayStation Network',nintendo:'Nintendo Switch family'};
+export function copyLabel(platform) {
+  return PLAYED_ON[platform] || networks[platform];
+}
+export function copyPlatform(e, m = JSON.parse(e.meta || '{}')) {
+  // An explicit correction wins. A service's name alone is not hardware.
+  if (m?.played_on===networks.psn) return 'psn';
+  if (m?.played_on===networks.nintendo) return 'nintendo';
+  if (m?.played_on) return playedOn(m.played_on).platform;
+  if (['psn','xbox','nintendo'].includes(e.platform)) {
+    // Use the same hardware rules as Legends, without guessing a generation
+    // from today's date when an account reports several devices.
+    const {keys,place} = copyConsoles(e.platform,m);
+    if (place==='pc') return place;
+    if (e.platform==='nintendo' && !m?.device) return 'nintendo';
+    if (keys.length===1) return keys[0];
+    const suffix = splitSystem(e.title || '').system;
+    return suffix ? playedOn(suffix).platform : e.platform;
+  }
+  const device = m?.device || splitSystem(e.title || '').system;
+  if (device) {
+    const p = playedOn(device).platform;
+    if (Object.hasOwn(PLAYED_ON,p)) return p;
+  }
+  return canonicalPlatform(e.platform);
+}
+
+// User-entered dates may be partial. Only a release identified for the
+// actual copy is a hard limit. A store's remaster match is never one.
+export function knownLaunch(e) {
+  const m=JSON.parse(e.meta || '{}');
+  if (originalPlay(m)) return Number.isInteger(m.release?.year) ? String(m.release.year) : null;
+  const system=copyPlatform(e,m);
+  if (system && m.memory?.platform===system) {
+    return m.memory.release_on || (Number.isInteger(m.memory.release_year) ? String(m.memory.release_year) : null);
+  }
+  const game=shelfGame(system,e.title);
+  return launchDay(system,e.title) || (game ? game.release_on || String(game.year) : null);
+}
+
+// Bound guesses for this Steam copy only. An explicitly distinguished
+// release wins over a store listing shared with a later edition.
+export function steamReleaseStart(entry) {
+  const known = knownLaunch(entry);
+  if (known) return localDay(known.length === 4 ? known + '-01-01' : known);
+  if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
+  const stamp = JSON.parse(entry.hist || '{}')?.release_at;
+  if (!(Number.isFinite(stamp) && stamp > 0 && stamp <= 8640000000000000)) return null;
+  // The store sends a calendar date. Date.parse may give UTC midnight.
+  if (stamp % 86400000 === 0) return localDay(calendarDay(stamp));
+  const d = new Date(stamp);
+  return d.setHours(0,0,0,0);
+}
+
+// A file can supply a year or a month. The boundary in hist is for arithmetic.
+// Older files used local noon on the first day for both partial and exact dates.
+// When that is ambiguous, keep the less precise value.
+export function filePeriod(h) {
+  if (!h.first_played_at) return null;
+  if (h.first_played_precision) return /^\d{4}(-\d{2})?$/.test(h.first_played_precision) ? h.first_played_precision : null;
+  const d = new Date(h.first_played_at);
+  if (d.getDate() !== 1 || d.getHours() !== 12 || d.getMinutes() || d.getSeconds() || d.getMilliseconds()) return null;
+  return String(d.getFullYear()) + (d.getMonth() ? '-' + String(d.getMonth()+1).padStart(2,'0') : '');
+}
+
+// Dates for the game as a whole can only be bounded if every counted
+// copy is known. A different or unidentified copy may be older.
+export function earliestLaunch(entries) {
+  const launches = entries.filter(e=>!e.excluded && (e.platform!=='manual' ||
+    JSON.parse(e.meta || '{}')?.played_on || knownLaunch(e))).map(knownLaunch);
+  return launches.length && launches.every(Boolean) ? launches.sort()[0] : null;
+}
+
+// A newer edition's release cannot date a play on an older system. Don't
+// infer an exact original day from a year, a remaster, or the play itself.
+export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
+  const m = JSON.parse(e.meta || '{}');
+  const title = e.title || game.title || '';
+  const platform = copyPlatform(e,m);
+  if (originalPlay(m)) return null;
+  if (m.memory?.platform === platform) {
+    if (m.memory.release_on) return localDay(m.memory.release_on);
+    // The earliest IGDB date can refer to a different port or region.
+    if (m.memory.release_year) return null;
+  }
+  if (h.release_at > 0) return h.release_at;
+  const exact = launchDay(platform,title) || shelfGame(platform,title)?.release_on;
+  if (exact) return localDay(exact);
+  const date = game.release_date;
+  if (!(date > 0 && Number.isFinite(date))) return null;
+  const y = new Date(date).getUTCFullYear();
+  // A provider named Xbox covers every generation. A bare PlayStation account
+  // similarly doesn't identify a PS1.
+  const span = platform === 'xbox' || platform === 'psn' ? null : hardwareYears(m.device || m.played_on || platform);
+  if (span?.[1] && y > span[1]) return null;
+  const name = game.igdb_name || game.name || '';
+  const version = /\b(remaster(?:ed)?|remake|re[- ]?release|definitive edition|hd collection|master collection)\b/i;
+  if (version.test(name) && !version.test(title)) return null;
+  if ((version.test(name) || version.test(title)) && e.account_id == null &&
+      (e.first_played_at || h.first_played_at) && new Date(e.first_played_at || h.first_played_at).getFullYear() < y) return null;
+  const explicitly = /\(((?:19|20)\d\d)\)$/.exec(splitSystem(title).name);
+  if (explicitly && Number(explicitly[1]) + 1 < y) return null;
+  const catalog = BY_KEY.get(identity(title)) || [];
+  if (catalog.some(({e:g}) => VERSION_KINDS.has(g.kind) && g.year && g.year + 1 < y)) return null;
+  if (catalog.some(({e:g}) => g.year && g.year + 1 < y) && !catalog.some(({e:g}) => Math.abs(g.year - y) <= 1)) return null;
+  return date;
+}

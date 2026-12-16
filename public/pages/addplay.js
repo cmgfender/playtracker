@@ -74,18 +74,20 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
   // (asked only when the game isn't marked finished already)
   const askFin = () => opt.ask_finished;
   const fin = () => `${head(4, 'Did you finish it?')}
-      ${option('data-fin="yes"', 'Yes', 'It’s marked Beaten, dated then')}${option('data-fin="no"', 'No')}${option('data-fin="unsure"', 'Not sure')}`;
+      ${option('data-fin="yes"', 'Yes', st.when==='none' ? 'No finish date needed' : 'Use the end of this play')}
+      ${option('data-fin="more"', 'I beat it and kept playing', 'Keep the finish date separate. Count my time once.')}${option('data-fin="no"', 'No')}${option('data-fin="unsure"', 'Not sure')}`;
   function body() {
     const b = { platform: st.platform, separate: st.separate };
     if (st.rel === 'original') b.release = 'original';
     if (st.when === 'release') { if (st.rel === 'original' || !opt.has_release_date) b.year = relYear(); else b.at_release = true; }
-    if (st.when === 'later') { const y = relYear(); b.first_played_at = `${y + 1}-01-01`; b.last_played_at = `${Math.min(y + 2, thisYear())}-12-31`; b.coarse = true; }
+    if (st.when === 'later') { const y = relYear(); b.first_played_at = `${y + 1}-01-01`; b.last_played_at = y+2>=thisYear() ? Date.now() : `${y+2}-12-31`; b.coarse = true; }
     if (st.when === 'year') b.year = st.year;
     if (st.minutes) b.minutes = st.minutes;
-    if (st.finished === 'yes') b.status = 'beaten';
+    if (st.finished === 'yes' || st.finished === 'more') b.status = 'beaten';
+    if (st.finished === 'more') b.kept_playing = true;
     return b;
   }
-  const playLine = () => [st.label, st.when === 'release' ? relYear() : st.when === 'later' ? `${relYear() + 1}${relYear() + 2 <= thisYear() ? ` – ${relYear() + 2}` : ''}` : st.when === 'year' ? st.year : 'no date', st.finished === 'yes' ? 'finished' : ''].filter(Boolean).join(' · ');
+  const playLine = () => [st.label, st.when === 'release' ? relYear() : st.when === 'later' ? `${relYear() + 1}${relYear() + 2 <= thisYear() ? ` – ${relYear() + 2}` : ''}` : st.when === 'year' ? st.year : 'no date', st.finished === 'more' ? 'beat it and kept playing' : st.finished === 'yes' ? 'finished' : ''].filter(Boolean).join(' · ');
   function check(p) {
     // the original is in your library: the play goes on its page, not this one
     if (st.rel === 'original' && o.game_id) {
@@ -100,7 +102,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
       <div class="ap-prev"><div class="ap-line new"><span>${esc(playLine())}${st.rel === 'original' ? `<br><small>the ${o.year} release · new</small>` : '<br><small>new</small>'}</span><b>${st.minutes ? `~${fmtMin(st.minutes)}` : 'no hours'}</b></div>
         ${others.join('')}
         <div class="ap-line ap-total"><span>Total</span><b>${fmtMin(after)}</b></div></div>
-      <p class="small muted">${esc(['Counts in', st.when !== 'none' ? `your ${st.when === 'year' ? st.year : st.when === 'later' ? `${relYear() + 1}` : relYear()} year,` : '', `your ${st.label} time`, g.franchise?.name ? `and the ${g.franchise.name} series` : ''].filter(Boolean).join(' '))}. You can undo it.</p>`;
+      <p class="small muted">${st.when==='none' ? (st.minutes ? 'Hours count toward your total. No dates will be added.' : 'No dates or hours will be added.') : st.finished==='more' ? 'Your time includes play after the ending. No finish date will be added.' : 'Only this play will be added.'} You can undo it.</p>`;
   }
   function problem(err) {
     if (err.data?.code === 'same_play_possible') {

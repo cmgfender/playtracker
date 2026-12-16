@@ -25,6 +25,7 @@
 // The result is stored as 'estimate' sessions: charted (and flagged) in stats, excluded
 // from streaks; anything we can't date at all stays 'baseline' (lifetime totals only).
 
+import { knownLaunch, localDay } from './release-evidence.js';
 import { tx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
@@ -44,6 +45,12 @@ export const realTime = (t) => (Number.isFinite(t) && t >= REAL_FROM ? t : null)
 
 function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function addDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); }
+// Start from the previous real day. Some clocks jump over midnight,
+// or even an entire calendar date. Derive the next boundary afresh.
+function nextLocalDay(t) {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+}
 function daysBetween(a, b) { return Math.round((startOfDay(b) - startOfDay(a)) / DAY); }
 
 /**
@@ -120,11 +127,12 @@ function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd
   // and only while the even share stays within every merged day's cap.
   const chunks = [];
   let cur = null;
+  let next = dayStart;
   for (let i = 0; i < alloc.length; i++) {
+    const start = next;
+    next = nextLocalDay(start);
     const m = alloc[i];
     if (m <= 0) { cur = null; continue; }
-    const start = addDays(dayStart, i);
-    const next = addDays(start, 1);
     const whole = next - start === DAY && start >= hardStart && next - 1 <= hardEnd;
     const cap = caps ? caps[i] : Infinity;
     if (cur && whole && cur.days < maxRun && Math.abs(m - cur.minutes / cur.days) <= Math.max(10, 0.35 * (cur.minutes / cur.days))
@@ -173,7 +181,7 @@ function roundChunks(chunks, total) {
  * @param {number} [e.releaseAt]
  * @param {number} [e.accountCreatedAt]
  * @param {{start?:number,end?:number}} [e.manual]
- * @param {'auto'|'undated'} [e.mode]
+ * @param {'auto'|'undated'|'conflicting'} [e.mode]
  */
 // Tuned against simulated burst, steady and binge players (month-level placement error).
 export const SHAPE = { tail: 0.05, tauMult: 1, endBump: 0.6, countTau: 1.2, unknownStartPace: 30 };
@@ -219,14 +227,23 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
   // limited by what other games already use that day and by the time the day has after the
   // hard start and before `hardEnd` (a first day that begins at first played, a last day that
   // ends at last played / start of tracking)
-  const capsFor = (d0, n, hardEnd) => Array.from({ length: n }, (_, i) => {
-    const day = addDays(d0, i);
-    const time = (Math.min(addDays(day, 1), hardEnd) - Math.max(day, startIn(hardEnd))) / 60_000;
-    return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
-  });
+  const capsFor = (d0, n, hardEnd) => {
+    let next = d0;
+    return Array.from({ length: n }, () => {
+      const day = next;
+      next = nextLocalDay(day);
+      const time = (Math.min(next, hardEnd) - Math.max(day, startIn(hardEnd))) / 60_000;
+      return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
+    });
+  };
   const total = Math.max(0, Math.round(e.minutes || 0));
   const result = { chunks: [], undated: 0, confidence: null, window: null, reasons: [] };
   if (!total) return result;
+  if (e.mode === 'conflicting') {
+    result.undated = total;
+    result.reasons.push('Check the dates in your import. These hours count toward your total but have no chart dates.');
+    return result;
+  }
   if (e.mode === 'undated') { result.undated = total; result.reasons.push('Charting disabled for this game'); return result; }
   const T = e.trackingStart || Date.now();
   // a last played time after tracking began (the platform's clock ahead of ours, a game running
@@ -604,6 +621,19 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   const acc = account || (entry.account_id ? db.prepare('SELECT state FROM accounts WHERE id = ?').get(entry.account_id) : null);
   const accountObj = acc ? { state: typeof acc.state === 'string' ? JSON.parse(acc.state || '{}') : acc.state } : null;
   const ev = evidenceFor(entry, accountObj, entry.first_seen_at);
+  // Keep the original file intact for review. Only bound automatic estimates
+  // for this copy, never measured sessions, user edits or synced account play.
+  if (!entry.account_id && entry.ext_id?.startsWith('import:') && !manual && ev.mode !== 'undated') {
+    const launch = knownLaunch(entry);
+    const floor = launch?.length === 10 ? localDay(launch) : null;
+    const end = Math.min(ev.trackingStart, ev.lastPlayedAt || Infinity);
+    if ((floor && end < floor) || (ev.firstPlayedAt && startOfDay(ev.firstPlayedAt) > end)) {
+      ev.mode = 'conflicting';
+    } else if (floor) {
+      if (ev.firstPlayedAt) ev.firstPlayedAt = Math.max(floor,ev.firstPlayedAt);
+      else if (ev.lastPlayedAt) ev.releaseAt = Math.max(floor,ev.releaseAt || 0);
+    }
+  }
   if (style === undefined) style = settings?.history_learn === false ? null : styleOf(db);
   // an excluded entry (a double count) is in no chart and no total: the days' shared budget is
   // neither its limit nor used up by it

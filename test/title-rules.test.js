@@ -4,6 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { normalizeTitle, TITLE_RULES } from '../src/services/titles.js';
 import { openDb, titleRules } from '../src/db.js';
@@ -40,8 +42,10 @@ test('normalizeTitle gives the same keys as when TITLE_RULES was last set (else 
   }
 });
 
-test('a library keyed under other rules is keyed again on open, once', () => {
-  const file = `${fs.mkdtempSync('/tmp/vg-tr-')}/v.db`;
+test('a library keyed under other rules is keyed again on open, once', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-tr-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v.db');
   let db = openDb(file);
   db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Halo 3', 'stale key', 0, 0)").run();
   db.prepare("UPDATE settings SET value = '0' WHERE key = 'title_rules'").run();

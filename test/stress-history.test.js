@@ -11,6 +11,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, tx } from '../src/db.js';
+import { steamDays, answerWhichDays } from '../src/services/gaps.js';
+import { flushRollups } from '../src/services/rollup.js';
 import { Settings } from '../src/services/settings.js';
 import { applyItems, parseAccount, SyncService } from '../src/services/sync.js';
 import { providers } from '../src/providers/index.js';
@@ -31,7 +33,10 @@ function makeTruth(r, start, days, games) {
   for (let d = 0; d < days; d++) {
     if (r() < 0.2) continue;
     const midnight = new Date(start); midnight.setDate(midnight.getDate() + d);
-    let t = midnight.getTime() + (16 + r() * 7.5) * HOUR;
+    // A pair of 14-hour sessions can run into the next evening. This
+    // fixture models one player with one active title at a time.
+    const first = midnight.getTime() + (16 + r() * 7.5) * HOUR;
+    let t = Math.max(first, (out.at(-1)?.end ?? 0) + 20 * MIN);
     for (let i = 0, n = 1 + (r() < 0.4 ? 1 : 0); i < n; i++) {
       const roll = r();
       const dur = roll < 0.08 ? 0 : roll < 0.16 ? Math.round(600 + r() * 240) : Math.round(10 + r() * 240);
@@ -84,6 +89,9 @@ function run({ platform, seed, presence, tz }) {
   const start = new Date(2026, 2, 1).getTime(); // March: US/EU DST starts; Lord Howe / NZ end in April
   const days = 45; const games = 3;
   const truth = makeTruth(r, start, days, games);
+  for (let i = 1; i < truth.length; i++) {
+    assert.ok(truth[i].start >= truth[i - 1].end, 'the simulated player cannot be in two games at once');
+  }
   const db = openDb(':memory:');
   const settings = new Settings(db);
   settings.set({ min_session_minutes: 1 });
@@ -181,7 +189,15 @@ function run({ platform, seed, presence, tz }) {
 
 const SEEDS = process.env.STRESS_SEED ? [Number(process.env.STRESS_SEED)] : (process.env.STRESS_SEEDS || '1,2').split(',').map(Number);
 const ZONES = process.env.STRESS_TZ ? [process.env.STRESS_TZ] : ['America/New_York', 'Australia/Lord_Howe', 'Asia/Kathmandu'];
-for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (const presence of [true, false]) for (const seed of SEEDS) {
+// Include the cached Steam and midnight PSN regressions in ordinary CI.
+// Explicit seed and zone selections stay exact for reproductions.
+function historySeeds(tz,platform,presence) {
+  if (process.env.STRESS_SEED || process.env.STRESS_SEEDS || process.env.STRESS_TZ || tz !== 'America/New_York') return SEEDS;
+  if (platform==='steam') return presence ? [...SEEDS,2155] : [...SEEDS,2103,2115];
+  if (platform==='psn') return presence ? [...SEEDS,2119,2141] : [...SEEDS,2138];
+  return SEEDS;
+}
+for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (const presence of [true, false]) for (const seed of historySeeds(tz,platform,presence)) {
   test(`stress: ${platform} · ${presence ? 'presence' : 'no presence'} · ${tz} · seed ${seed}`, () => {
     const prev = process.env.TZ; process.env.TZ = tz;
     try {
@@ -190,8 +206,9 @@ for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (co
       assert.equal(stats.all.tracked_minutes, Math.round(play), 'all-time stats = tracked play');
       assert.equal(stats.life.tracked_minutes, play, 'lifetime = tracked play');
       assert.equal(stats.all.series.reduce((a, x) => a + x.minutes, 0) >= play - stats.all.series.length, true, 'series adds up');
-      if (presence) {
-        // live presence saw every sitting: streaks and days played are the true ones
+      // The two overnight visits in PSN 2138 have enough timing evidence
+      // to recover both dates even with no presence checks.
+      if (presence || (platform === 'psn' && seed === 2138 && tz === 'America/New_York' && !process.env.STRESS_OFF)) {
         assert.deepEqual(stats.all.streaks, stats.trueStreak, 'streaks match the truth');
         assert.equal(stats.all.days_played, [...stats.trueDays.values()].filter((m) => m >= 1).length, 'days played match the truth');
       }
@@ -203,3 +220,23 @@ for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (co
     } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; }
   });
 }
+
+test('Steam overnight • correct a reopen without guessing a clock time', t=>{
+  const prev = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  t.after(()=>{ if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; });
+  const {db, stats, trueTotal} = run({platform:'steam',seed:2176,presence:false,tz:process.env.TZ});
+  t.after(()=>db.close());
+  const from = new Date(2026,2,14,22).getTime();
+  const row = db.prepare("SELECT * FROM sessions WHERE started_at >= ? AND started_at < ? AND minutes=137").get(from, from+HOUR);
+  assert.ok(row);
+  const {lump}=steamDays(db,row.id);
+  assert.deepEqual(lump.days.map(d=>d.day),['2026-03-14','2026-03-15']);
+  tx(db,()=>answerWhichDays(db,lump.key,{days:{'2026-03-14':137}}));
+  flushRollups(db);
+  const result=computeStats(db,{range:'all',now:new Date(2026,3,17,1).getTime()});
+  assert.equal(result.tracked_minutes,trueTotal);
+  assert.deepEqual(result.streaks,stats.trueStreak);
+  assert.equal(result.days_played,36);
+  assert.deepEqual(rollupMismatch(db),{bad:[],orphans:0,stale:0,pending:0});
+});

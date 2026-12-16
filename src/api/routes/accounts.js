@@ -1,24 +1,42 @@
 // Platform accounts, syncs and what is being played now.
-import { duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
+import { createHash, randomBytes } from 'node:crypto';
+import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
-import { parseAccount } from '../../services/sync.js';
+import { parseAccount, safeJson } from '../../services/sync.js';
+import { familyOf } from '../../services/platforms.js';
+import { copyPlatform } from '../../services/release-evidence.js';
 import { validateSettings } from '../../services/settings.js';
-import { pruneEmptyGames, manualEntry } from '../../services/library.js';
+import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
 import { HttpError, toInt, toTime, background } from '../../util.js';
-import { publicAccount, requireFields, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
+import { publicAccount, requireFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry } = ctx;
 
   // ---------- accounts & syncs ----------
-  r.get('/api/v1/accounts', () => db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
-      (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a ORDER BY a.id`).all()
-    .map(parseAccount).map((a) => publicAccount(a, sync)), { summary: 'List linked accounts' });
+  // Private per-library salt. A newer key with the same visible ending must
+  // invalidate the sheet. Never send the key or a stable fingerprint of it.
+  const salt = randomBytes(32);
+  const stamp = fields => createHash('sha256').update(salt).update(JSON.stringify(fields)).digest('hex');
+  const version = a => stamp([a.id, a.platform, a.created_at, a.name, a.enabled, a.schedule, a.config]);
+  const removal = a => stamp([version(a), a.minutes, a.games]);
+  const read = a => ({ ...publicAccount(a, sync), version: version(a) });
+  const accountRows = `SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
+      (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a`;
+  const guard = (c, a, deleting = false) => {
+    if ((c.query.if_version !== undefined && c.query.if_version !== version(a)) ||
+        (deleting && c.query.if_removal !== undefined && c.query.if_removal !== removal(a))) {
+      throw new HttpError(409, 'This account changed. Open Accounts again and check the latest details before continuing.');
+    }
+  };
+  const versionQuery = { if_version: 'Account version from the open sheet. Reject an outdated edit with 409.' };
+  r.get('/api/v1/accounts', () => db.prepare(accountRows + ' ORDER BY a.id').all()
+    .map(parseAccount).map(a => ({ ...read(a), removal_version: removal(a) })), { summary: 'List linked accounts' });
 
   r.post('/api/v1/accounts/test', async (c) => {
     const platform = String(c.body.platform || '');
@@ -57,6 +75,15 @@ export function register(r, app, ctx) {
     };
   }, { summary: 'Test credentials without saving', body: '{ platform, config }' });
 
+  function checkSteam(config,except) {
+    const profile=steamProfile(config.steam_id);
+    if (!profile) throw new HttpError(400,'Enter your Steam profile.');
+    for (const other of db.prepare("SELECT * FROM accounts WHERE platform='steam'").all().map(parseAccount)) {
+      if (other.id!==except && (steamProfile(other.config.steam_id)===profile || other.state.steamid64===profile))
+        throw new HttpError(409,'This Steam account is already connected as “'+other.name+'”. Update its key under Accounts.');
+    }
+  }
+
   r.post('/api/v1/accounts', (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
@@ -70,34 +97,50 @@ export function register(r, app, ctx) {
       if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
       schedule = JSON.stringify(v.values);
     }
-    // WEB-2: the same Steam account twice (a double click, a retry on a slow network) is one account,
-    // never a second one that counts every hour again. (Only Steam names the account itself: the
-    // other platforms' fields are sign-in tokens, which change and say nothing about who it is; the
-    // Connect button sends one request at a time for every platform.)
-    const idKey = { steam: 'steam_id' }[platform];
-    const idOf = (cfg) => (String(cfg?.[idKey] ?? '').trim() ? `${String(cfg[idKey]).trim()}|${String(cfg.api_key ?? '').trim()}`.toLowerCase() : '');
-    if (idKey && idOf(config)) {
-      for (const other of db.prepare('SELECT id, name, config FROM accounts WHERE platform = ?').all(platform)) {
-        let cfg; try { cfg = JSON.parse(other.config || '{}'); } catch { cfg = {}; }
-        if (idOf(cfg) === idOf(config)) throw new HttpError(409, `This ${providers[platform].label} account is already connected (as "${other.name}"). Its games are counted once.`);
-      }
-    }
-    const id = Number(db.prepare('INSERT INTO accounts(platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(platform, name, JSON.stringify(config), enabled, schedule, Date.now()).lastInsertRowid);
+    if (platform==='steam') checkSteam(config);
+    const id=tx(db,()=>{
+      // A chatty client may retry DELETE or send another report after the
+      // replacement has connected. Never hand the old URL to a new account.
+      const next=accountWatermark(db)+1;
+      db.prepare('INSERT INTO accounts(id, platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(next,platform,name,JSON.stringify(config),enabled,schedule,Date.now());
+      reserveAccountId(db,next);
+      return next;
+    });
     if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
-    return publicAccount(sync.account(id), sync);
+    return read(sync.account(id));
   }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
 
   r.patch('/api/v1/accounts/:id', (c) => {
     const a = sync.account(toInt(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
+    guard(c, a);
     const b = c.body;
     const config = { ...a.config };
     const enabled = 'enabled' in b ? boolField(b, 'enabled') : (a.enabled ? 1 : 0);
     objectField(b, 'schedule');
+    const changed = new Set();
     for (const [k, v] of Object.entries(objectField(b, 'config') || {})) {
-      if (typeof v === 'string' && v.startsWith('••••••')) continue; // masked, unchanged
+      if (typeof v === 'string' && v.startsWith('••••••') && v === mask(a.config[k])) continue;
+      if (v !== a.config[k]) changed.add(k);
       config[k] = v;
+    }
+    // A newly supplied sign-in replaces the inactive alternative. The
+    // provider prefers a stored token, even if the user just pasted a link.
+    if (a.platform === 'nintendo') {
+      for (const [key, other] of [['sign_in_link', 'session_token'], ['session_token', 'sign_in_link']]) {
+        if (changed.has(key) && config[key] && !changed.has(other)) delete config[other];
+      }
+    }
+    if (providers[a.platform]?.fields.some(f => changed.has(f.key) && (f.required || f.type === 'password'))) {
+      requireFields(a.platform, config);
+    }
+    if (a.platform==='steam' && config.steam_id!==a.config.steam_id) {
+      checkSteam(config,a.id);
+      const profile=steamProfile(config.steam_id);
+      if (profile!==steamProfile(a.config.steam_id) && profile!==a.state.steamid64 &&
+          db.prepare('SELECT 1 FROM entries WHERE account_id=? LIMIT 1').get(a.id))
+        throw new HttpError(409,'Connect a different Steam profile as a new account so the two libraries stay separate.');
     }
     let state = a.state;
     // credentials changed -> drop cached tokens (other settings, e.g. presence, keep what the account learned)
@@ -115,9 +158,10 @@ export function register(r, app, ctx) {
     }
     db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
       .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
+    if (!enabled || config.presence !== a.config.presence || creds(config) !== creds(a.config)) sync.resetPresence(a.id);
     sync.refreshNext(a.id);
-    return publicAccount(sync.account(a.id), sync);
-  }, { summary: 'Update an account (name, credentials, enabled, schedule override)', body: '{ name?, config?, enabled?, schedule?: { schedule_mode, schedule_every, schedule_time, … } | null }' });
+    return read(sync.account(a.id));
+  }, { query: versionQuery, summary: 'Update an account (name, credentials, enabled, schedule override)', body: '{ name?, config?, enabled?, schedule?: { schedule_mode, schedule_every, schedule_time, … } | null }' });
 
   // accounts linked twice (audit WEB-2): the server folds them once at start; this does it again, or previews it
   r.get('/api/v1/accounts/duplicates', () => ({ groups: duplicateAccounts(db) }), {
@@ -135,23 +179,43 @@ export function register(r, app, ctx) {
 
   r.delete('/api/v1/accounts/:id', (c) => {
     const id = toInt(c.params.id);
-    if (!sync.account(id)) throw new HttpError(404, 'Account not found');
+    const account = parseAccount(db.prepare(accountRows + ' WHERE a.id = ?').get(id));
+    if (!account) throw new HttpError(404, 'Account not found');
+    guard(c, account, true);
     let kept = 0;
     tx(db, () => {
       // a game only this account held, that you gave a status, a date, a rating, notes or a heart,
       // stays in the library with all of that (a copy added by hand, no hours): unlinking a service
       // never deletes your own record of a game. The account's hours, sessions and achievements go.
-      const mine = db.prepare(`SELECT g.id, MIN(e.platform) platform FROM games g JOIN entries e ON e.game_id = g.id AND e.account_id = ?
-        WHERE NOT EXISTS (SELECT 1 FROM entries x WHERE x.game_id = g.id AND (x.account_id IS NULL OR x.account_id <> ?))
-          AND (g.status <> 'unset' OR g.rating IS NOT NULL OR COALESCE(g.notes, '') <> '' OR g.favorite = 1
-            OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL)
-        GROUP BY g.id`).all(id, id);
+      const mine = db.prepare(`SELECT g.id, g.title, MIN(e.platform) platform, MIN(e.title) original,
+          json_group_array(e.ext_id) ids, COUNT(*) copies,
+          EXISTS (SELECT 1 FROM entries x WHERE x.game_id=g.id AND x.account_id IS NULL AND x.platform='manual' AND x.excluded=0) manual,
+          EXISTS (SELECT 1 FROM entries x WHERE x.game_id=g.id AND (x.account_id IS NULL OR x.account_id<>e.account_id)) survives,
+          (g.status <> 'unset' OR g.rating IS NOT NULL OR COALESCE(g.notes, '') <> '' OR g.favorite = 1
+            OR g.started_on IS NOT NULL OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL OR g.dropped_on IS NOT NULL
+            OR EXISTS (SELECT 1 FROM game_meta m WHERE m.game_id=g.id AND m.locked=1)) marked
+        FROM games g JOIN entries e ON e.game_id = g.id AND e.account_id = ?
+        GROUP BY g.id`).all(id);
       const now = Date.now();
       for (const g of mine) {
+        const played = { steam:'Steam', xbox:'Xbox', psn:'PlayStation Network', nintendo:'Nintendo Switch family' }[g.platform];
+        if (g.survives && !(g.manual && played)) continue;
+        if (!g.survives && !g.marked && !(g.copies === 1 && cleanTitle(g.original) !== g.title)) continue;
         const e = manualEntry(db, g.id, now);
-        db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run({ steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch' }[g.platform] || g.platform, e.id);
-        kept++;
+        // Only public catalog IDs belong to the retained game. No user IDs,
+        // access keys, provider state, history or custom report identifiers.
+        const meta = g.manual ? safeJson(e.meta,null) : { played_on: played || g.platform };
+        if (!meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
+        if (meta.played_on && g.manual && familyOf(copyPlatform(e,meta)) !== familyOf(g.platform)) continue;
+        if (played) {
+          const old = meta.catalog_copies?.[g.platform];
+          const ids = [...new Set([...(Array.isArray(old) ? old : []), ...JSON.parse(g.ids)])];
+          meta.catalog_copies = { ...meta.catalog_copies, [g.platform]:ids };
+        }
+        db.prepare("UPDATE entries SET meta = ? WHERE id = ?").run(JSON.stringify(meta),e.id);
+        if (!g.survives) kept++;
       }
+      reserveAccountId(db,accountWatermark(db));
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
       // ids are reused: an account linked later must not inherit this one's API usage
       db.prepare('DELETE FROM api_usage WHERE account_id = ?').run(id);
@@ -159,7 +223,7 @@ export function register(r, app, ctx) {
     });
     sync.forget(id);
     return { ok: true, kept_games: kept };
-  }, { summary: 'Unlink an account and delete its data. Games only it held that have a status, date, rating, notes or a heart are kept (kept_games), without its hours' });
+  }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Check the displayed game count and playtime.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
     const id = toInt(c.params.id);

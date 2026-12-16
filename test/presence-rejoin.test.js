@@ -211,3 +211,16 @@ test('repair: runs once, with the next sync of the account, and says what it joi
     assert.equal(plays().length, 3);
   } finally { close(); }
 });
+
+for (const noted of [0, 1]) {
+  test('A legacy Xbox repair leaves individually annotated sessions alone • note ' + (noted + 1), () => {
+    const w = recorded('xbox', [[7, 0, 24, 24], [7, 28, 56, 28]]);
+    try {
+      w.db.prepare('UPDATE sessions SET note=? WHERE id=?').run('First victory with my son', w.plays()[noted].id);
+      const before = w.plays();
+      joinSittings(w.db, w.account());
+      assert.deepEqual(w.plays(), before);
+      assert.equal(w.dayMinutes(), 52);
+    } finally { w.db.close(); }
+  });
+}

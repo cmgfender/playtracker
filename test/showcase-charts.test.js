@@ -91,14 +91,17 @@ test('rarity steps: from is in, to is out, 100% is in the last', () => {
   assert.equal(raritySpread(fake([])), null);
 });
 
-test('the year race names each month\'s own top game, even one outside the year\'s top six', async () => {
+test('the year race names each month\'s own top game, even one outside the year\'s top six', async t => {
+  // A year with only January cannot have a January winner outside the
+  // annual top six. Fix the reporting day and create our own seventh game.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 16, 12).getTime() });
   let outsider;
   const s = await showcase((db) => {
     seedDemo(db, {});
     const year = new Date().getFullYear();
-    // a game with no play this year gets one big January day: the month's leader, not a racer
-    const g = db.prepare(`SELECT g.id, g.title FROM games g WHERE g.hidden = 0 AND g.id NOT IN
-      (SELECT game_id FROM play_days WHERE day >= ? AND game_id IS NOT NULL) ORDER BY g.id LIMIT 1`).get(`${year}-01-01`);
+    const title = 'January guest';
+    const id = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)').run(title, title.toLowerCase(), Date.now(), Date.now()).lastInsertRowid);
+    const g = {id, title};
     const jan = db.prepare(`SELECT game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day BETWEEN ? AND ? GROUP BY game_id ORDER BY m DESC LIMIT 1`).get(`${year}-01-01`, `${year}-01-31`);
     const row = db.prepare('SELECT session_id, entry_id, platform FROM play_days LIMIT 1').get();
     db.prepare('INSERT INTO play_days (session_id, entry_id, game_id, platform, day, minutes) VALUES (?, ?, ?, ?, ?, ?)')

@@ -12,7 +12,7 @@
 // use tracked play only: history is spread evenly over a window, so it has no real time of day,
 // session lengths or day totals. Excluded entries never count.
 
-import { HttpError, fmtMinutes } from '../util.js';
+import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
 import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo } from './stats.js';
 
@@ -62,7 +62,7 @@ const gamePeriods = (db, f, p, chars = 7) => cachedRows(db, `SELECT p.game_id, s
 function dayGameMinutes(db, f) {
   return memo(db, `day-game:${f.sql}:${JSON.stringify(f.args)}`, () => {
     const days = []; const at = new Map(); const day = []; const game = []; const minutes = [];
-    for (const row of db.prepare(`SELECT p.day, p.game_id, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.game_id`).iterate(...f.args)) {
+    for (const row of scanRows(db, `SELECT p.day, p.game_id, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.game_id`, ...f.args)) {
       let i = at.get(row.day);
       if (i === undefined) { at.set(row.day, i = days.length); days.push(row.day); }
       day.push(i); game.push(row.game_id); minutes.push(row.m);
@@ -216,14 +216,14 @@ export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = n
   return memo(db, `weekday-min:${fromDay}:${toDay}:${gameId}:${platform}`, () => {
     const minutes = zeros(7);
     const fp = filter('p', { fromDay, toDay, gameId, platform, estimates: 'exclude' });
-    for (const row of db.prepare(`SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m ${fp.sql} GROUP BY w`).iterate(...fp.args)) minutes[row.w] += row.m;
+    for (const row of scanRows(db, `SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m ${fp.sql} GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
     const after = toDay ? dayKey(parseDay(toDay) + DAY + DAY / 2) : null;
     const fh = filter('h', { fromDay, toDay: after, gameId, platform, estimates: 'exclude' });
     let night = 0;
-    for (const row of db.prepare(`SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${fh.sql} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`).iterate(...fh.args)) {
+    for (const row of scanRows(db, `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${fh.sql} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`, ...fh.args)) {
       if (!toDay || row.day <= toDay) { minutes[row.w] -= row.m; night += row.m; }
       if (!fromDay || row.day > fromDay) minutes[(row.w + 6) % 7] += row.m;
     }
@@ -241,7 +241,7 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
     const fh = filter('h', q);
     const grid = Array.from({ length: 7 }, () => zeros(24));
     // day is a local calendar date, so SQLite's weekday of it is the local weekday (0 = Sunday)
-    for (const row of db.prepare(`SELECT CAST(strftime('%w', h.day) AS INTEGER) w, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY w, h.hour`).iterate(...fh.args)) grid[row.w][row.hour] += row.m;
+    for (const row of scanRows(db, `SELECT CAST(strftime('%w', h.day) AS INTEGER) w, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY w, h.hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
     const fp = filter('p', q);
     const tracked = db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${fp.sql}`).get(...fp.args).m;
     const weekday = grid.map((row) => row.reduce((a, b) => a + b, 0));
@@ -336,7 +336,7 @@ export function platformSeries(db, { range = '30d', group, by = 'platform', game
       : `SELECT p.day, p.platform k, p.estimated, SUM(p.minutes) m ${f.sql} GROUP BY p.day, k, p.estimated`;
     const per = new Map();
     const totals = { tracked: zeros(keys.length), estimated: zeros(keys.length) };
-    for (const row of db.prepare(sql).iterate(...f.args)) {
+    for (const row of scanRows(db, sql, ...f.args)) {
       const i = idx.get(key(row.day));
       if (i === undefined) continue;
       const name = row.k ?? null;
@@ -379,14 +379,14 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     if (ids.length) {
       // a few games: seek each one in the game index, its rows already in (estimated, day) order
       const lane = `SELECT p.day, p.game_id, p.estimated, SUM(p.minutes) m ${f.sql.replace('FROM play_days p ', 'FROM play_days p INDEXED BY play_days_game ')} AND p.game_id IN (SELECT value FROM json_each(?)) GROUP BY p.game_id, p.estimated, p.day`;
-      for (const row of db.prepare(lane).iterate(...f.args, JSON.stringify(ids))) {
+      for (const row of scanRows(db, lane, ...f.args, JSON.stringify(ids))) {
         const i = idx.get(key(row.day));
         if (i !== undefined) lanes.get(row.game_id)[row.estimated ? 'estimated' : 'tracked'][i] += row.m;
       }
     }
     // everything else, per bucket (totals minus the lanes)
     const others = { tracked: zeros(keys.length), estimated: zeros(keys.length) };
-    for (const row of db.prepare(`SELECT p.day, p.estimated, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.estimated`).iterate(...f.args)) {
+    for (const row of scanRows(db, `SELECT p.day, p.estimated, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.estimated`, ...f.args)) {
       const i = idx.get(key(row.day));
       if (i !== undefined) others[row.estimated ? 'estimated' : 'tracked'][i] += row.m;
     }
@@ -1147,7 +1147,7 @@ export function tagStats(db, { kind = 'genre', range = '365d', group, platform =
     const f = filter('p', { fromDay: p.fromDay, toDay: p.toDay, platform, estimates });
     const perG = cachedRows(db, `SELECT p.game_id, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e, SUM(p.ends) n ${perGameSql(f, p)} GROUP BY p.game_id`, f.args);
     const tagsOf = new Map();
-    for (const t of db.prepare('SELECT game_id, name FROM game_tags WHERE kind = ?').iterate(kind)) {
+    for (const t of scanRows(db, 'SELECT game_id, name FROM game_tags WHERE kind = ?', kind)) {
       let l = tagsOf.get(t.game_id);
       if (!l) tagsOf.set(t.game_id, l = []);
       l.push(t.name);

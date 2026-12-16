@@ -3,7 +3,9 @@
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
 import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
-import { changeToast, effectHtml } from './fix.js';
+import { exactPlaytime } from '../playtext.js';
+import { memoryKey } from '../memories.js';
+import { changeToast, effectHtml, playedOnList, uncertainSave, reviewSave } from './fix.js';
 
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
@@ -175,7 +177,8 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       <span class="hm-v"><b>${day(m.at)}</b>${m.detail ? ` · “${esc(m.detail)}”` : ''}${m.source ? ` <span class="muted">· ${esc(m.source)}</span>` : ''}</span><span class="hm-b">${btn}</span></div>`;
   };
   const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} ${fmtDate(o.window[0], MONF)} – ${fmtDate(o.window[1], MONF)}` : ''}</div>`).join('');
-  const hrsShort = (x) => fmtMin(x, { short: x >= 600 });
+  const memory = entry?.kind === 'playthrough';
+  const hrsShort = (x) => memory ? exactPlaytime(x) : fmtMin(x, { short: x >= 600 });
   // played in stretches ("100 hours in 2024, then 1 in 2026"): a row each, oldest first
   const stretches0 = manual?.stretches?.length ? manual.stretches.map(([a, b, mins], i, all) => [a, b, i === all.length - 1 ? null : mins]) : null;
   const strRow = ([a, b, mins], i) => `<div class="hx-str" data-str>
@@ -188,6 +191,8 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
     title: byHand ? 'When did you play it before adding it?' : `When did you play these ${hrsShort(ctx.minutes)}?`,
     wide: true,
     body: `${byHand ? `<p class="fx-lead">Hours you played before adding it on ${day(ctx.tracking_start)}. Say when, and they land in those months and years.</p>`
+      : memory ? `<div class="hx-explain"><p>You added <b>${exactPlaytime(ctx.minutes)}</b> on ${where}. Dates decide where those hours appear in charts. Your total stays the same.</p>
+        <p class="hx-now">${manual ? nowLine : 'If you don’t remember when, close this without saving'}.</p></div>`
       : `<div class="hx-explain"><p><b>${fmtMin(ctx.minutes)}</b> on ${where} were played before Vestigo started watching on ${day(ctx.tracking_start)}. The platform reports the hours, not when you played them.</p>
         <p class="hx-now">${nowLine}.</p>
         <p class="tiny muted">The hours are real and always count. Only their dates are a guess, and the dates decide which days, months and years they show up in.</p></div>`}
@@ -366,19 +371,26 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       const f = el.querySelector('#ag');
       const sugg = el.querySelector('#ag-sugg');
       const when = el.querySelector('#ag-when');
-      // the years to offer start at the release (or 1970); the year guessed is the release year - with
-      // none known, nothing is guessed: old hours dated to this year would land in this year's stats
+      // A release year is a lower bound, never a guess about the player's dates.
       const setYears = (release) => {
         const ry = release ? new Date(release).getFullYear() : null;
         const lo = Math.min(ry ?? 1970, thisYear);
-        for (const n of ['y', 'y2']) when.querySelector(`[name=${n}]`).innerHTML = yearOptions(thisYear, Math.max(1970, ry ? lo : 1970), ry);
+        for (const n of ['y', 'y2']) when.querySelector(`[name=${n}]`).innerHTML = yearOptions(thisYear, Math.max(1970, ry ? lo : 1970), null);
       };
       // when the hours were played: a year or period (spread evenly), exact dates, or not known
       const dates = el.querySelector('#ag-dates');
       const rel = el.querySelector('#ag-rel');
       const sum = el.querySelector('#ag-sum');
       let mode = 'period';
-      let touched = false; // you set a date yourself (a year guessed from the release, or looking at the choices, is not that)
+      let touched = false, shelf=[], systems=[];
+      const selectedCopy=()=>{
+        const key=memoryKey(f.played_on.value);
+        const p=systems.find(s=>[s.platform,s.label,...s.aliases].some(a=>memoryKey(a)===key));
+        const name=memoryKey(f.title.value);
+        const hits=p && name ? shelf.filter(g=>g.platform===p.platform &&
+          [g.title,...g.aliases].some(x=>memoryKey(x)===name)) : [];
+        return hits.length===1 ? hits[0] : null;
+      };
       const dayAt = (v, end) => (v ? Math.min(Date.now(), new Date(apiTime(v, end)).getTime()) : null);
       /** What is asked for as it stands: { minutes, start, end, coarse } or { error, at } - also the line under the fields. */
       const read = () => {
@@ -395,8 +407,13 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         const per = readPeriod(when);
         if (!per) return { minutes, error: 'Pick the year you played it, roughly, or choose "Not sure"', at: when.querySelector('[name=y]'), missing: true };
         let [st, en] = per;
-        // not before it came out: "1996" for a game released in June 1996 starts in June
-        if (picked?.release_date && st < picked.release_date && en > picked.release_date) st = picked.release_date;
+        const copy=selectedCopy();
+        const chosen=Number(when.querySelector('[name=y]').value);
+        const release=copy ? new Date((copy.release_on || copy.year+'-01-01')+'T00:00:00').getTime() : picked?.release_date;
+        if (release && en<release) return {minutes,error:'That period is before this release. Check the year or the system.',at:when.querySelector('[name=y]')};
+        if (release && st<release) st=release;
+        if (copy && copy.year===chosen && when.querySelector('[name=p]').value==='year' && !when.querySelector('[name=span]').checked)
+          return {minutes,start:st,end:en,coarse:true,year:chosen,unknownDay:!copy.release_on};
         return { minutes, start: st, end: en, coarse: true };
       };
       const months = (a, b) => (new Date(b).getFullYear() - new Date(a).getFullYear()) * 12 + new Date(b).getMonth() - new Date(a).getMonth() + 1;
@@ -408,6 +425,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         else if (!h) line = mode === 'none' ? 'Nothing is added without hours.' : 'Enter the hours above: these dates say when you played them.';
         else if (r.missing) line = mode === 'dates' ? 'Enter when you started, when you last played, or both.' : 'Pick the year, roughly.';
         else if (mode === 'none') line = `${h} count in your totals, but in no year and on no chart until you date them.`;
+        else if (r.unknownDay) line = `Played in ${r.year}. ${h} count toward your total. We don’t know the release day, so they stay off the chart.`;
         else if (r.coarse) { const n = months(r.start, r.end); line = `${h} spread evenly from ${fmtDate(r.start, MONF)} to ${fmtDate(r.end, MONF)}${n > 1 ? `: about ${fmtMin(Math.round(r.minutes / n))} a month` : ''}.`; }
         else if (r.start && r.end) line = `${h} between ${day(r.start)} and ${day(r.end)}.`;
         else line = r.start ? `${h} from ${day(r.start)}. Add the last day you played to spread them to it.` : `${h} up to ${day(r.end)}. Add the day you started to spread them from it.`;
@@ -434,6 +452,14 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       el.querySelector('#ag-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
       rel.addEventListener('click', (e) => { if (e.target.closest('#ag-rel-b')) { f.s.value = dateValue(picked.release_date); touched = true; tell(); } });
       f.hours.addEventListener('input', tell);
+      f.title.addEventListener('input',tell);
+      f.played_on.addEventListener('input',tell);
+      Promise.all([playedOnList(),api('/librarian/classics')]).then(([names,catalog])=>{
+        if (!el.isConnected) return;
+        systems=names;
+        shelf=[...catalog.items,...(catalog.owned || [])];
+        tell();
+      }).catch(()=>{});
       when.addEventListener('change', (e) => { periodChange(e); touched = true; tell(); });
       dates.addEventListener('input', () => { touched = true; tell(); });
       tell();
@@ -443,9 +469,18 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
             <div class="grow"><div class="ttl">${esc(p.name)}</div><div class="sub">${p.release_date ? `Released ${day(p.release_date)}` : 'Release date unknown'}${p.platforms.length ? ` · ${esc(p.platforms.slice(0, 6).join(', '))}${p.platforms.length > 6 ? '…' : ''}` : ''}</div>
             <div class="tiny muted">From IGDB: genres, series and the typical time to beat follow once it is added.</div></div>
             <button type="button" class="btn sm ghost" id="ag-unpick">Not this one</button></div>` : '';
-        el.querySelector('#ag-unpick')?.addEventListener('click', () => { picked = null; showPicked(); setYears(null); showRelease(); tell(); });
+        el.querySelector('#ag-unpick')?.addEventListener('click', clearPick);
         el.querySelector('#ag-plats').innerHTML = (p?.platforms || []).map((x) => `<option value="${esc(x)}">`).join('');
       };
+      function clearPick() {
+        if (!picked) return;
+        if (f.cover_url.value===picked.cover_url) f.cover_url.value='';
+        picked=null;
+        showPicked();
+        setYears(null);
+        showRelease();
+        tell();
+      }
       const search = async () => {
         const q = f.title.value.trim();
         const my = ++seq;
@@ -455,7 +490,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           igdbOn && q.length >= 3 ? api(`/igdb/search?q=${encodeURIComponent(q)}`).catch(() => []) : Promise.resolve([]),
         ]);
         if (my !== seq || !el.isConnected) return;
-        const mine = lib.items.map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">Already in your library · ${g.platforms.map(platDot).join('')} ${fmtMin(g.minutes)}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
+        const mine = lib.items.map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">Already in your library · ${g.manual_system ? esc(g.manual_system) : g.platforms.map(platDot).join('')} ${g.played && !g.minutes ? 'Hours unknown' : fmtMin(g.minutes)}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
         const theirs = found.slice(0, 6).map((x, i) => `<button type="button" class="item" data-ig="${i}">${x.thumb_url ? `<img src="${esc(x.thumb_url)}" width="34" height="45" alt="" loading="lazy" style="border-radius:6px">` : '<span style="width:34px"></span>'}
             <div class="grow" style="text-align:left"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.platforms.length ? ` · ${esc(x.platforms.slice(0, 5).join(', '))}${x.platforms.length > 5 ? '…' : ''}` : ''}${x.main ? '' : ' · DLC, bundle or edition'}</div></div></button>`);
         for (const x of found) x.release_date = igdbDay(x.release_date);
@@ -463,13 +498,22 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         sugg.innerHTML = (mine.length ? `<div class="tiny muted ag-h">In your library</div>${mine.join('')}` : '') + (theirs.length ? `<div class="tiny muted ag-h">On IGDB</div>${theirs.join('')}` : '');
         sugg.hidden = !mine.length && !theirs.length;
       };
-      f.title.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => search().catch(() => {}), 350); });
+      f.title.addEventListener('input', () => {
+        ++seq;
+        sugg.hidden=true;
+        if (picked && f.title.value.trim()!==picked.name) clearPick();
+        clearTimeout(timer);
+        timer = setTimeout(() => search().catch(() => {}), 350);
+      });
       if (preset) search().catch(() => {});
       sugg.addEventListener('click', (e) => {
         const mine = e.target.closest('[data-mine]');
         if (mine) { e.preventDefault(); close(); navigate(`/game/${mine.dataset.mine}`); return; }
         const b = e.target.closest('[data-ig]');
         if (!b) return;
+        clearTimeout(timer);
+        ++seq;
+        clearPick();
         picked = sugg._found[Number(b.dataset.ig)];
         f.title.value = picked.name;
         if (picked.cover_url && !f.cover_url.value) f.cover_url.value = picked.cover_url;
@@ -489,15 +533,25 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         if (past.error && (past.minutes > 0 || !past.missing)) { toast(past.error, { bad: true }); past.at.focus(); return; }
         // dates you set, and no hours for them: say so instead of dropping them
         if (!past.minutes && touched && mode !== 'none') { toast('Enter the hours you played, roughly: the dates are for them', { bad: true }); f.hours.focus(); return; }
-        const body = { title, cover_url: f.cover_url.value, status: f.status.value, played_on: f.played_on.value.trim() || undefined };
+        const body = { title, separate_system:true, ...(picked ? {igdb_id:picked.id} : {}), cover_url: f.cover_url.value, status: f.status.value, played_on: f.played_on.value.trim() || undefined };
         if (past.minutes > 0) {
-          body.history = { minutes: past.minutes, ...(past.start ? { first_played_at: new Date(past.start).toISOString() } : {}), ...(past.end ? { last_played_at: new Date(past.end).toISOString() } : {}), ...(past.coarse ? { coarse: true } : {}) };
+          body.history = past.year ? {minutes:past.minutes,year:past.year} : { minutes: past.minutes, ...(past.start ? { first_played_at: new Date(past.start).toISOString() } : {}), ...(past.end ? { last_played_at: new Date(past.end).toISOString() } : {}), ...(past.coarse ? { coarse: true } : {}) };
         }
         saving = true;
         let g;
-        try { g = await api('/games', { method: 'POST', body }); } catch (err) { saving = false; fail(err); return; }
+        const selectedId=picked?.id;
+        el.inert=true;
+        try {
+          g = await api('/games', { method: 'POST', body });
+          if (!g?.id) throw new Error('Couldn’t confirm the new game. Check Library.');
+        } catch (err) {
+          el.inert = false;
+          if (uncertainSave(err)) return reviewSave(el, close, el.querySelector('#ag-save'), 'library');
+          saving = false; fail(err); return;
+        }
         // the IGDB game you picked is its match (kept: never matched again on its own)
-        if (picked) await api(`/games/${g.id}/meta`, { method: 'PUT', body: { igdb_id: picked.id } }).catch(() => {});
+        if (selectedId) await api(`/games/${g.id}/meta`, { method: 'PUT', body: { igdb_id: selectedId } })
+          .catch(() => toast('Game saved. Couldn’t link this edition to IGDB. Check its game details.',{bad:true}));
         close();
         navigate(`/game/${g.id}`);
       });

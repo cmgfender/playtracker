@@ -9,6 +9,7 @@
 //   cover the cover at a size for a TV (Steam's 2x, IGDB's 1080p, Xbox and PlayStation scaled to 1200)
 // Every URL may still fail to load (Steam has no hero for some apps): the TV falls back in order.
 
+import { scanRows } from '../util.js';
 import { recordBasics, punchcard, timeline } from './insights.js';
 import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
@@ -87,7 +88,7 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
     if (pc.hours.some((m) => m > 0)) {
       const fh = filter('h', { fromDay: dayKey(pc.range.from), toDay: dayKey(pc.range.to), estimates: 'exclude' });
       const by = new Map();
-      for (const r of db.prepare(`SELECT h.platform pl, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.platform, h.hour`).iterate(...fh.args)) {
+      for (const r of scanRows(db, `SELECT h.platform pl, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.platform, h.hour`, ...fh.args)) {
         if (!(r.hour >= 0 && r.hour < 24) || !(r.m > 0)) continue;
         if (!by.has(r.pl)) by.set(r.pl, Array.from({ length: 24 }, () => 0));
         by.get(r.pl)[r.hour] += r.m;
@@ -121,8 +122,8 @@ export const RARITY_STEPS = [[0, 1], [1, 5], [5, 10], [10, 25], [25, 50], [50, 1
 export function raritySpread(db, { now = Date.now() } = {}) {
   const counts = RARITY_STEPS.map(() => 0);
   let total = 0;
-  for (const { r } of db.prepare(`SELECT a.rarity r FROM achievements a JOIN entries e ON e.id = a.entry_id
-    WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?)`).iterate(now)) {
+  for (const { r } of scanRows(db, `SELECT a.rarity r FROM achievements a JOIN entries e ON e.id = a.entry_id
+    WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?)`, now)) {
     if (!(r >= 0)) continue;
     // a step holds from (inclusive) to (exclusive); 100% belongs to the last
     const i = RARITY_STEPS.findIndex(([, to], k) => r < to || k === RARITY_STEPS.length - 1);
@@ -203,7 +204,7 @@ export function todayHours(db, { now = Date.now() } = {}) {
   return memo(db, `showcase-today-hours:${today}`, () => {
     const f = filter('h', { fromDay: today, toDay: today, estimates: 'exclude' });
     const hours = Array.from({ length: 24 }, () => 0);
-    for (const r of db.prepare(`SELECT h.hour, SUM(h.minutes) m ${f.sql} GROUP BY h.hour`).iterate(...f.args)) if (r.hour >= 0 && r.hour < 24) hours[r.hour] = round1(r.m);
+    for (const r of scanRows(db, `SELECT h.hour, SUM(h.minutes) m ${f.sql} GROUP BY h.hour`, ...f.args)) if (r.hour >= 0 && r.hour < 24) hours[r.hour] = round1(r.m);
     return hours;
   });
 }

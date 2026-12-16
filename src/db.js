@@ -648,7 +648,7 @@ export class NewerDatabaseError extends Error {
   }
 }
 
-function migrate(db) {
+export function migrate(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
   const allow = /^(1|true|yes)$/i.test(process.env.VESTIGO_ALLOW_NEWER_DB || process.env.PLAYTRACKER_ALLOW_NEWER_DB || '');
   if (version > MIGRATIONS.length && !allow) {

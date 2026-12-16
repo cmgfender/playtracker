@@ -80,8 +80,9 @@ describe('through the API', () => {
   });
 });
 
-test('migration 10 sorts the history of an existing database', () => {
+test('migration 10 sorts the history of an existing database', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-basis-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'old.db');
   // a database at schema 9: one imported session, one confirmed estimate, one plain estimate
   const db0 = openDb(file);
@@ -107,11 +108,12 @@ test('migration 10 sorts the history of an existing database', () => {
   db.close();
 });
 
-test('migration 10 marks history exactly as re-dating by v6 would, so v6 history is not re-dated by it', async () => {
+test('migration 10 marks history exactly as re-dating by v6 would, so v6 history is not re-dated by it', async (t) => {
   const { importRows } = await import('../src/services/importer.js');
   const { reinferPending, mergeEvidence, reinferMany, INFER_VERSION } = await import('../src/services/inference.js');
   const { Settings } = await import('../src/services/settings.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-basis-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'lib.db');
   const db0 = openDb(file);
   const settings = new Settings(db0);

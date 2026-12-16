@@ -1,13 +1,93 @@
 // The heart of a read: a title's total went up by delta minutes since the last read, over [ws, we].
 // Where that play goes: presence spans, the platform's last-played stamp, a lump over days without a sync.
+import { steamReleaseStart } from '../release-evidence.js';
 import { allocate } from '../inference.js';
 import { isGap, GAP_ASK_MIN, ASK_MS } from '../gaps.js';
 import { deviceDelta, intSplit } from '../model.js';
 import { MIN, HOUR, DAY, PIN_MAX, TYPICAL_SESSION, startOfDay, localDay, GAP_DAY_MAX, GAP_ALL_MAX, addDays } from '../sync.js';
 
+function otherLaunch(env, entry, ws, we) {
+  return env.items.some(x => String(x.extId) !== String(entry.ext_id) &&
+    x.lastPlayedAt >= ws && x.lastPlayedAt <= we);
+}
+
+// A counter read once a day gives only the LAST launch, even if the
+// game was closed and reopened. Estimate only when the calendar day
+// would change. Keep live observations and earlier launches authoritative.
+function dailySteamParts(env, entry, launch, minutes, ws, we) {
+  const { account, db, typical } = env;
+  const midnight = startOfDay(we);
+  const room = Math.floor((we - launch) / MIN);
+  if (we - ws < 20 * HOUR || we - ws > 28 * HOUR || !(ws < launch && launch < we) ||
+      addDays(startOfDay(ws), 1) !== midnight || launch + minutes * MIN <= midnight ||
+      minutes < 75 || minutes > Math.min(2 * typical.long, 8 * 60) || room < 1 ||
+      otherLaunch(env, entry, ws, we)) return null;
+
+  const release = steamReleaseStart(entry);
+  if (release && release >= midnight) {
+    // A launch-day session can be longer than usual. Do not split it
+    // back into yesterday merely because it crossed a length threshold.
+    if (room >= minutes) return { first:0, last:minutes, start:launch, end:launch };
+    return null;
+  }
+
+  // A long increment or too little time since launch already warrants
+  // a split. Otherwise require a launch unusually late for this account.
+  // Measure the evening across midnight without wrapping at 00:00.
+  // A morning launch need not imply play yesterday if even the full
+  // increase could have happened after midnight before that launch.
+  // Otherwise the earlier play may cross midnight even on a late read.
+  if (launch - midnight >= minutes * MIN) return null;
+  if (room >= minutes) {
+    const clock = time => {
+      const d = new Date(time);
+      return (d.getHours() * 60 + d.getMinutes() + 720) % 1440 - 720;
+    };
+    const hour = clock(launch);
+    if (minutes <= typical.long && Math.abs(hour) >= 120) return null;
+    const prior = db.prepare(`SELECT s.started_at FROM sessions s JOIN entries e ON e.id=s.entry_id
+      WHERE e.account_id=? AND s.kind='play' AND s.sort_time BETWEEN ? AND ?
+        AND s.started_at IS NOT NULL AND s.confidence IN ('pinned','exact')
+      ORDER BY s.sort_time DESC LIMIT 50`).all(account.id, ws - 60 * DAY, ws);
+    const times = prior.map(s => clock(s.started_at)).sort((a,b) => a-b);
+    if (times.length < 3) {
+      // On consecutive days a similar start for this same game is
+      // useful even before there is a reliable account-wide median.
+      // A late evening relaunch may itself be habitual. Do not extend
+      // an unusually long evening into tomorrow on that basis alone.
+      if ((minutes <= typical.long || launch >= midnight) && entry.last_played_at &&
+          Math.abs(addDays(entry.last_played_at, 1) - launch) <= 30 * MIN) {
+        return { first:0, last:minutes, start:launch, end:launch };
+      }
+      if (minutes <= typical.long && minutes < 1.5 * typical.median) return null;
+    } else {
+      const mid = Math.floor(times.length / 2);
+      const usual = times.length % 2 ? times[mid] : (times[mid-1] + times[mid]) / 2;
+      if (launch >= midnight && usual >= 0 && Math.abs(usual - hour) < 120) {
+        return { first:0, last:minutes, start:launch, end:launch };
+      }
+      if (minutes <= typical.long && hour < usual + 120) return null;
+    }
+  }
+
+  // Without a second clock neither sitting has a better claim to
+  // the minutes. Bound both by the report and leave the first untimed.
+  const last = Math.min(room, Math.round(minutes / 2));
+  const first = minutes - last;
+  const end = Math.min(midnight, launch - 5 * MIN);
+  const start = Math.max(ws, end - (first + 120) * MIN);
+  if (end - start <= (first + 10) * MIN) return null;
+  return { first, last, start, end };
+}
+
 /** recordDelta(entry, it, delta, ws, we, prevMeta) for one read (env: startRun's answer). */
 export function deltaRecorder(env) {
   const { current, model, watched, extendSession, stats, play, linkSpan, fitStart, spanLen, spanUsed, minSession, lastPlay, now, sessionRow, continueSession, source, pinnedAt, unpin, typical, gapJobs, gapLoad, markGap, gapSpans, sessionAt } = env;
+  const occupied = (sp, from, until) => env.db.prepare(`SELECT 1 FROM presence WHERE account_id = ? AND id != ?
+      AND started_at < ? AND COALESCE(ended_at,last_seen_at) > ?
+      UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
+      LIMIT 1`).get(env.account.id, sp.id, until, from, env.account.id, sp.session_id ?? -1, until, from);
   const recordDelta = (entry, it, delta, ws, we, prevMeta) => {
     current.ext = String(it.extId);
     const title = it.title || entry.title;
@@ -25,10 +105,81 @@ export function deltaRecorder(env) {
     const within = (a, b) => a !== b && a.started_at >= b.started_at - 2 * MIN && endOf(a) <= endOf(b) + 2 * MIN;
     const twins = seen.spans.filter((a) => !a.session_id && seen.spans.some((b) => within(a, b) && (!within(b, a) || b.id < a.id || b.session_id)));
     const spans = seen.spans.filter((sp) => !twins.includes(sp));
+    // Steam can credit a just-ended game before the next poll closes it.
+    // Require both boundaries to agree. A still-running game normally
+    // cannot explain a previous increase in the platform counter.
+    const launch = it.lastPlayedAt;
+    const observed = seen.open;
+    if (observed && !offline && !spans.length && !pending.length && launch &&
+        model.update === 'on-exit' && model.lastPlayed === 'start' &&
+        delta > typical.long && delta <= model.max_session_min &&
+        Math.abs(observed.started_at - launch) <= 5 * MIN &&
+        !sessionAt.get(entry.id, launch)) {
+      const end = launch + delta * MIN;
+      if (end > ws && end <= now && now - observed.last_seen_at <= 5 * MIN &&
+          Math.abs(end - observed.last_seen_at) <= 5 * MIN) {
+        play(entry, title, {minutes:delta, windowStart:ws, windowEnd:we, started:launch,
+          ended:end, confidence:'pinned', device:observed.device || device, note:baseNote});
+        return;
+      }
+    }
+
+    // A stale reading can leave just one completed launch waiting for
+    // credit. Account for the missed first poll only if the launch plus the
+    // entire increment agrees with the observed finish. Keep the live
+    // observations intact and never take time from an earlier game.
+    if (pending.length === 1 && !spans.length && !observed && !offline &&
+        model.update === 'on-exit' && model.lastPlayed === 'start' && launch &&
+        delta <= model.max_session_min && (!model.play_count || it.playCount == null ||
+          entry.play_count == null || it.playCount - entry.play_count <= 1)) {
+      const sp = pending[0];
+      // The counter is in whole minutes. Keep the observed end when
+      // sub-minute rounding would carry the play beyond it.
+      const finish = Math.min(launch + delta * MIN, sp.ended_at);
+      const start = finish - delta * MIN;
+      if (sp.id && !sp.session_id && launch < sp.started_at && sp.started_at - start <= 5 * MIN &&
+          launch - start < MIN && finish >= sp.last_seen_at && !occupied(sp, start, sp.started_at)) {
+        const id = play(entry, title, { minutes:delta, windowStart:start, windowEnd:sp.ended_at,
+          started:start, ended:finish, confidence:'exact', device:sp.device || device, note:baseNote });
+        if (id) linkSpan.run(id, sp.id);
+        return;
+      }
+    }
+
     if (spans.length || pending.length) {
       const credit = (sp, m, wsFor, weFor) => {
         if (m <= 0) return;
-        const end = sp.ended_at ?? sp.last_seen_at;
+        let end = sp.ended_at ?? sp.last_seen_at;
+        // Closing a poll adds half an interval to the last live sighting.
+        // A matching counter and timestamp can end that interval earlier.
+        // Do not trim a real observation, a different launch or an offline lump.
+        if (sp.ended_at && sp.last_seen_at && sp.ended_at > sp.last_seen_at &&
+            !offline && it.lastPlayedAt && spans.length + pending.length === 1) {
+          const length = (spanUsed(sp) + m) * MIN;
+          // Steam's launch clock can run ahead of a real sighting. If
+          // the entire credit fits exactly between the observed start and
+          // the final live poll, the padded close is not another minute.
+          const exactSpan = env.account.platform === 'steam' && !sp.session_id &&
+            it.lastPlayedAt >= sp.started_at && it.lastPlayedAt - sp.started_at <= 5 * MIN &&
+            sp.started_at + length === sp.last_seen_at;
+          const reported = exactSpan ? sp.last_seen_at
+            : model.lastPlayed === 'start' ? it.lastPlayedAt + length : it.lastPlayedAt;
+          if (reported >= sp.last_seen_at && reported > sp.started_at && reported < end &&
+              Math.abs(reported - length - sp.started_at) <= 5 * MIN) end = reported;
+        }
+        // A delayed counter can finish a periodic session after the final
+        // successful poll. Fit only the shortfall corroborated by the end
+        // stamp. Never extend into another game or into the future.
+        // A skipped sync can make this the first credit for a closed span.
+        if (sp.id && sp.ended_at && spans.length === 1 && !pending.length &&
+            model.countsInProgress() && model.lastPlayed === 'end' && !offline &&
+            it.lastPlayedAt > end && it.lastPlayedAt <= now && it.lastPlayedAt - end <= 15 * MIN) {
+          const needed = sp.started_at + (spanUsed(sp) + m) * MIN;
+          if (needed > end && Math.abs(needed - it.lastPlayedAt) <= 5 * MIN) {
+            const until = Math.min(needed, it.lastPlayedAt);
+            if (!occupied(sp, end, until)) end = until;
+          }
+        }
         if (sp.session_id) {
           extendSession.run(m, end, end, sp.session_id);
           stats.minutes_added += m;
@@ -44,7 +195,14 @@ export function deltaRecorder(env) {
       // more launches reported than presence saw sittings: the minutes beyond what it saw are those
       // other sittings', never slack stretched onto the ones it saw
       const launched = model.play_count && it.playCount != null && entry.play_count != null ? it.playCount - entry.play_count : 0;
-      const slackOk = launched <= spans.length;
+      // A launch count includes immediately closed games. For a single
+      // observed PSN visit, allow one 3-minute poll of rounding only when
+      // its finish matches. Never hide a larger unobserved sitting.
+      const roundedExit = env.account.platform === 'psn' && !offline && !pending.length &&
+        spans.length === 1 && spans[0].ended_at && it.lastPlayedAt &&
+        Math.abs(it.lastPlayedAt - spans[0].ended_at) <= 3 * MIN &&
+        remaining <= Math.round(total) + 3;
+      const slackOk = launched <= spans.length || roundedExit;
       let covered;
       if (!pending.length) {
         // (over days without a sync, minutes beyond what presence saw are other days' play: only
@@ -158,6 +316,79 @@ export function deltaRecorder(env) {
       return;
     }
 
+    // A date correction clears the estimated clock. Absence of a row
+    // starting at that old launch no longer means it was unpaid. Match
+    // the original report time even when all play moved to the first day.
+    const unpaidLaunch = time => !sessionAt.get(entry.id, time) &&
+      !(env.account.platform === 'steam' && env.db.prepare(`SELECT 1 FROM sessions
+        WHERE entry_id=? AND source='sync' AND basis='steam-day'
+          AND created_at BETWEEN ? AND ? LIMIT 1`).get(entry.id, time, ws + model.lag_min * MIN));
+
+    // The six-hour guess limit applies to a bare counter increase. A
+    // completed long sitting can also span a report that saw it running.
+    // Keep its earlier day when the provider supplies both boundaries.
+    if (!spans.length && !offline && remaining === delta && remaining > PIN_MAX && remaining <= DAY / MIN) {
+      const lp = it.lastPlayedAt;
+      const launch = entry.last_played_at;
+      const end = launch + remaining * MIN;
+      if (model.update === 'on-exit' && model.lastPlayed === 'start' && launch && launch < ws &&
+          end >= ws && end <= we && (lp === launch || lp >= end) && unpaidLaunch(launch)) {
+        // Two real launches can straddle daily reports. Reserving all
+        // the minutes for the first invents a marathon and drops the
+        // later evening. Require room for a normal visit after the new
+        // launch and keep enough of the first to cross the previous read.
+        if (env.account.platform === 'steam' && source === 'sync' && !observed &&
+            !pending.length && !oneLaunch && we - ws >= 20 * HOUR && we - ws <= 28 * HOUR &&
+            lp - end >= typical.median * MIN && remaining <= 2 * typical.long) {
+          const minimum = Math.ceil((ws - launch) / MIN);
+          const available = remaining - minimum;
+          // If even the unaccounted time exceeds a long session, other
+          // visits may be hidden. Give the last launch a usual duration
+          // to avoid assigning half a day's play to it.
+          const share = available > typical.long ? typical.median : Math.round(remaining / 2);
+          const last = Math.min(share, available, Math.floor((we - lp) / MIN));
+          const first = remaining - last;
+          if (last >= typical.median && first <= PIN_MAX &&
+              !otherLaunch(env, entry, launch, launch + first * MIN) &&
+              !otherLaunch(env, entry, lp, lp + last * MIN) &&
+              !occupied({ id:-1 }, launch, launch + first * MIN) &&
+              !occupied({ id:-1 }, lp, lp + last * MIN)) {
+            play(entry, title, { minutes:first, windowStart:launch, windowEnd:launch + first * MIN,
+              started:launch, ended:launch + first * MIN, confidence:'pinned', device });
+            play(entry, title, { minutes:last, windowStart:ws, windowEnd:we,
+              started:lp, ended:lp + last * MIN, confidence:'pinned', device });
+            return;
+          }
+        }
+        play(entry, title, { minutes:remaining, windowStart:launch, windowEnd:we,
+          started:launch, ended:end, confidence:'pinned', device, note:baseNote });
+        return;
+      }
+      // A completed PlayStation launch can fit inside a daily check, or
+      // end before a cached check. Its duration and finish still place
+      // it across midnight. A long gap or another game makes that unsafe.
+      if (env.account.platform === 'psn' && oneLaunch && model.lastPlayed === 'end' &&
+          !isGap(ws, we) && !observed && !pending.length && !env.initial &&
+          remaining <= model.max_session_min && lp > 0 && lp <= we &&
+          we - lp <= model.max_session_min * MIN) {
+        const start = lp - remaining * MIN;
+        if (start >= Math.max(launch || 0, entry.first_played_at || 0, it.firstPlayedAt || 0) &&
+            !otherLaunch(env, entry, start, lp) && !occupied({ id:-1 }, start, lp)) {
+          play(entry, title, { minutes:remaining, windowStart:Math.min(ws,start), windowEnd:we,
+            started:start, ended:lp, confidence:'pinned', device, note:baseNote });
+          return;
+        }
+      }
+      if (oneLaunch && model.lastPlayed === 'end' && lp > ws && lp <= we && lp - remaining * MIN < ws) {
+        const start = lp - remaining * MIN;
+        if (!launch || start >= launch) {
+          play(entry, title, { minutes:remaining, windowStart:start, windowEnd:we,
+            started:start, ended:lp, confidence:'pinned', device, note:baseNote });
+          return;
+        }
+      }
+    }
+
     // 3-) self-repair for 'start' platforms: if this launch time was already used to pin an
     //     earlier delta, that earlier delta could not have started there (the launch was a
     //     session still running at the last report) - move it to before the launch.
@@ -165,8 +396,46 @@ export function deltaRecorder(env) {
       const clash = pinnedAt.get(entry.id, it.lastPlayedAt);
       if (clash) {
         const end = it.lastPlayedAt - 5 * MIN;
-        unpin.run(Math.max(clash.window_start ?? end - (clash.minutes + 120) * MIN, end - (clash.minutes + 120) * MIN), end, 'Re-placed: the launch time belonged to a later session', clash.id);
+        const duration = clash.minutes * MIN;
+        const steam = env.account.platform === 'steam' && source === 'sync';
+        const pair = steam && JSON.parse(entry.hist || '{}')?.steam_launch_pair;
+        const prior = Array.isArray(pair) && pair[1] === it.lastPlayedAt ? pair[0] : null;
+        const finish = prior == null ? null : prior + duration;
+        const release = steam && steamReleaseStart(entry);
+        if (Number.isSafeInteger(prior) && prior > 0 && it.lastPlayedAt - prior <= DAY &&
+            finish <= it.lastPlayedAt && (!release || prior >= release) &&
+            !offline && clash.source === 'sync' && !clash.basis && !otherLaunch(env,entry,prior,finish) &&
+            unpaidLaunch(prior) && !occupied({ id:-1 },prior,finish)) {
+          continueSession.run(clash.minutes,prior,finish,prior,finish,'pinned',clash.id);
+        } else {
+          // A cached reading can make the old window begin at the very
+          // launch we must move it before. Leave the clock unknown.
+          const earliest = end - duration - 120 * MIN;
+          const start = Math.max(earliest,Math.min(clash.window_start ?? earliest,end-duration));
+          // The old and new counters can disagree about a launch-day
+          // start. Keep the first report untimed within its available
+          // dates instead of creating play before that copy came out.
+          if (release && release > end - duration && release + duration <= clash.window_end) {
+            unpin.run(release,clash.window_end,clash.note,clash.id);
+          } else {
+            unpin.run(release && release <= end-duration ? Math.max(start,release) : start,end,clash.note,clash.id);
+          }
+        }
       }
+    }
+
+    // Steam credits minutes on exit. Even after a missed daily read, a
+    // launch already seen running at ws explains this entire increase
+    // if it crosses that read and the launch has not changed since.
+    if (isGap(ws, we) && env.account.platform === 'steam' && source === 'sync' &&
+        model.lastPlayed === 'start' && model.update === 'on-exit' &&
+        !offline && !observed && !spans.length && !pending.length && remaining === delta &&
+        remaining <= PIN_MAX && launch && launch === entry.last_played_at && launch < ws &&
+        launch + remaining * MIN > ws && unpaidLaunch(launch) &&
+        !occupied({ id:-1 }, launch, launch + remaining * MIN)) {
+      play(entry, title, { minutes:remaining, windowStart:launch, windowEnd:we,
+        started:launch, ended:launch + remaining * MIN, confidence:'pinned', device });
+      return;
     }
 
     // G) days without a sync (the iPhone app not opened, a server that was off): one lump for
@@ -183,9 +452,15 @@ export function deltaRecorder(env) {
       const anchor = model.lastActivity(lp, remaining, ws, we);
       const total = Math.round(remaining);
       // the gap runs to the last play (the sync's own time without one)
-      const end = anchor ? (model.lastPlayed === 'start' ? Math.min(we, anchor + Math.min(total, typical.median) * MIN) : anchor) : we;
-      // ... and never from before the title was first played
-      const from = it.firstPlayedAt && it.firstPlayedAt > ws && it.firstPlayedAt < end - MIN ? it.firstPlayedAt : ws;
+      const estimatedEnd = anchor ? (model.lastPlayed === 'start' ? Math.min(we, anchor + Math.min(total, typical.median) * MIN) : anchor) : we;
+      // A missed sync can span a launch date. Bound the guess by this copy,
+      // unless a real launch or the counter contradicts the store listing.
+      // Steam reports the start, so a longer first sitting can extend past
+      // the usual length but never beyond this check.
+      const release = env.account.platform === 'steam' ? steamReleaseStart(entry) : null;
+      const floor = release && release > ws && (!anchor || anchor >= release) && release + total * MIN <= we ? release : ws;
+      const end = floor > ws ? Math.max(estimatedEnd, floor + total * MIN) : estimatedEnd;
+      const from = it.firstPlayedAt && it.firstPlayedAt > floor && it.firstPlayedAt < end - MIN ? it.firstPlayedAt : floor;
       // (run after every title of the report, the one that ended soonest first: it has the fewest
       // days to go on, and the others then keep off the days it fills)
       const ext = current.ext;
@@ -194,13 +469,17 @@ export function deltaRecorder(env) {
         const watchedDays = new Set(spans.map((sp) => startOfDay(sp.started_at)));
         const learned = typical !== TYPICAL_SESSION;
         const pinOn = (m, ds) => (anchor ? model.pin(m, ds, we, lp) : null);
-        const place = (m, ds, de, last, note) => {
+        const place = (m, ds, de, last, note, dated = false) => {
           if (m <= 0 || de <= ds) return;
           const day = startOfDay(ds);
           gapLoad.set(day, (gapLoad.get(day) || 0) + m);
           const pin = last ? pinOn(m, ds) : null;
-          if (pin) keep(play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }));
-          else keep(play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? note }));
+          const id = pin
+            ? play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote })
+            : play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? note });
+          // A provider can know the day without knowing the clock. The
+          // day picker replaces its rows, so only send it uncertain days.
+          if (!dated) keep(id);
         };
         // `minutes` over the days of [a, b): `days` of them had play when the platform says how many
         const spread = (minutes, a, b, { last = false, days = null } = {}) => {
@@ -284,7 +563,7 @@ export function deltaRecorder(env) {
         const exact = byDay.reduce((x, d) => x + d.minutes, 0);
         if (byDay.length && exact <= rest) {
           const lastDay = startOfDay(end - 1);
-          for (const d of byDay) place(d.minutes, Math.max(ws, d.start), Math.min(we, addDays(d.start, 1)), d.start === lastDay, 'The day Nintendo says it was played');
+          for (const d of byDay) place(d.minutes, Math.max(ws, d.start), Math.min(we, addDays(d.start, 1)), d.start === lastDay, 'The day Nintendo says it was played', true);
           rest -= exact;
           if (playedDays) playedDays = Math.max(0, playedDays - byDay.length);
           // the recent days Nintendo lists, played or not: earlier play is before them
@@ -309,14 +588,41 @@ export function deltaRecorder(env) {
       return;
     }
 
+    let prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
+      && entry.last_played_at >= ws - model.max_session_min * MIN && unpaidLaunch(entry.last_played_at) ? entry.last_played_at : null;
+    // Feed the normal two-launch rule the same earlier start it would
+    // have seen without a transient zero. The old start must explain play
+    // across the previous valid check, with space for both visits.
+    if (!prevLaunch && env.account.platform === 'steam' && source === 'sync' &&
+        model.lastPlayed === 'start' && !oneLaunch && !offline && !observed && !spans.length && !pending.length &&
+        remaining === delta && remaining > typical.long && remaining <= PIN_MAX &&
+        launch === entry.last_played_at && launch > ws && launch < we) {
+      const before = JSON.parse(entry.hist || '{}')?.platform_low?.steam_start;
+      const first = remaining - Math.min(typical.median,Math.floor((we-launch)/MIN)-1);
+      if (Number.isSafeInteger(before) && before >= ws - model.max_session_min * MIN && before < ws &&
+          first < remaining && before + first*MIN >= entry.last_synced_at && before + first*MIN <= launch - 5*MIN &&
+          before >= (steamReleaseStart(entry) || 0) && unpaidLaunch(before) &&
+          !otherLaunch(env,entry,before,launch) && !occupied({ id:-1 },before,launch)) {
+        prevLaunch = before;
+      }
+    }
+    if (env.account.platform === 'steam' && source === 'sync' &&
+        model.update === 'on-exit' && model.lastPlayed === 'start' && !oneLaunch &&
+        !env.initial && !offline && !observed && !spans.length && !pending.length && remaining === delta && !prevLaunch) {
+      const parts = dailySteamParts(env, entry, launch, remaining, ws, we);
+      if (parts && !occupied({ id:-1 }, parts.start, launch + parts.last * MIN)) {
+        play(entry, title, { minutes:parts.last, windowStart:ws, windowEnd:we,
+          started:launch, ended:launch + parts.last * MIN, confidence:'pinned', device });
+        if (parts.first) play(entry, title, { minutes:parts.first, windowStart:parts.start, windowEnd:parts.end,
+          confidence:'window', device });
+        return;
+      }
+    }
+
     // 3) one continuous session, pinned by last played (start or end, per platform)
     if (remaining <= PIN_MAX) {
       const pin = model.pin(remaining, ws, we, it.lastPlayedAt);
       const lp = it.lastPlayedAt;
-      // The launch the last report already showed, before this window began, with no minutes of
-      // its own yet: that session was still running then (the total is written when a game closes)
-      const prevLaunch = model.lastPlayed === 'start' && entry.last_played_at && entry.last_played_at < ws
-        && entry.last_played_at >= ws - model.max_session_min * MIN && !sessionAt.get(entry.id, entry.last_played_at) ? entry.last_played_at : null;
       // an earlier sitting needs time of its own: in the window before the last one, or from that
       // earlier launch. Without it the whole delta is the session the last-played time pins
       const roomBefore = (lastPart) => Math.max(0, (prevLaunch != null ? lp - 5 * MIN - prevLaunch : (model.lastPlayed === 'start' ? lp : lp - lastPart * MIN) - 5 * MIN - ws) / MIN);

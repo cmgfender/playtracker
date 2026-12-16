@@ -58,14 +58,15 @@ test('new manual play counts even if an older copy is excluded', async t => {
   assert.deepEqual([included.total, included.total_minutes, lifetime.total_minutes], [1, 90, 90]);
 });
 
-test('undoing Add Game restores an existing title after an automatic merge', async t => {
+for (const separate of [false,true]) test('undoing Add Game restores an existing title after '+(separate?'a separate copy':'an automatic merge'),async t=>{
   start(t);
   const game = await call('POST','/games',{title:'Clock',status:'completed',played_on:'PC'});
   const add = await call('POST','/games',{
-    title:'Clock',status:'playing',played_on:'Xbox',
+    title:'Clock',status:'playing',played_on:'Xbox',...(separate?{separate_system:true}:{}),
     history:{minutes:180,first_played_at:'2023-07-01',last_played_at:'2023-07-08'}
   });
-  assert.equal(add.id, game.id);
+  assert.equal(add.id===game.id,!separate);
+  if (separate) assert.equal((await call('GET','/games/'+game.id)).status,'completed');
   assert.equal(add.change.can_undo, true);
   await call('POST','/changes/' + add.change.id + '/undo');
   const after = await call('GET','/games/' + game.id);

@@ -1,4 +1,4 @@
-import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat } from '../app.js';
+import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat, navigate } from '../app.js';
 import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
 
 // =====================================================================
@@ -8,6 +8,46 @@ import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js
 // server's preview (dry_run) of exactly that fix. The button names the fix. Once made, a toast can
 // take it back, and so can Recent fixes, later; an undo can be undone too.
 // =====================================================================
+
+export const playSource = e => esc(e.account_name || e.meta?.played_on || e.platform_label || plat(e.platform).label);
+
+// Only the response actually displayed by fixSheet may authorize a save.
+export function correction(build, cta, fields = {}) {
+  let preview;
+  return { id: 'correct', cta, ...fields,
+    preview(p) {
+      preview = p;
+      return effectHtml(p.effect, p.kind);
+    },
+    request(dry, el) {
+      const actions = build(el);
+      if (dry) return api('/librarian/apply?dry_run=true', { method: 'POST', body: { actions } })
+        .then(r => ({ ...r, actions }));
+      if (!preview?.version || JSON.stringify(actions) !== JSON.stringify(preview.actions)) throw new Error('Review the latest totals first.');
+      return api('/librarian/apply', { method: 'POST', body: { actions, version: preview.version } });
+    },
+  };
+}
+
+export function editPlayHours(g, e, move = false) {
+  const pick = move ? gamePickInput('destination', { exclude: [g.id] }) : {};
+  const minutes = el => Math.round(Number(el.querySelector('#lr-hours').value) * 60) + Number(el.querySelector('#lr-min').value);
+  const value = move ? e.baseline_min : e.playtime_min;
+  const unknown = !move && !value && e.kind==='playthrough';
+  const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" inputmode="numeric" min="0" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : Math.floor(value / 60)}"></label>
+    <label>Minutes<input class="input" id="lr-min" type="number" inputmode="numeric" min="0" max="59" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : value % 60}"></label></div>
+    ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
+  const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected: e.playtime_min, minutes: minutes(el),
+    ...(move ? { target: pick.picked(el), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
+  fixSheet({ title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
+    lead: `<b>${esc(g.title)} · ${playSource(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
+      unknown ? (e.meta?.kept_playing ? 'Include time after the ending.' : 'An estimate is fine.') + ' This updates the play you saved. No new session or date.' :
+      e.kind==='playthrough' ? 'Enter the total for this play, including any time after the ending. Other plays stay the same.' :
+      `Currently ${exactPlaytime(value)}. Enter the total you want. New play adds to it. Your recorded sessions stay as they are.`),
+    choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
+      ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 && minutes(el) <= value : minutes(el) !== value),
+      waiting: move ? 'Choose a destination and up to ' + exactPlaytime(value) + '.' : unknown ? 'Enter hours, minutes or both.' : 'Enter a new total to compare.' })] });
+}
 
 const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '');
 const hrs = (m) => exactPlaytime(Math.abs(m));
@@ -41,7 +81,7 @@ function gameSub(g, kind) {
 }
 
 /** For a change of dates: the years the hours move between (2019 loses 30h, 2018 gains them). */
-function yearsHtml(effect) {
+export function yearsHtml(effect) {
   const rows = [];
   for (const g of effect.games) {
     const a = g.before?.years; const b = g.after?.years;
@@ -67,7 +107,7 @@ export function effectHtml(effect, kind = '') {
       && (g.after.charted < g.before.charted ? `<p class="fx-note">${icon('info', 'ic-inline')}${hrs(g.before.charted - g.after.charted)} leave the charts. They still count in the game and your lifetime total.</p>`
         : `<p class="fx-note">${icon('info', 'ic-inline')}${hrs(g.after.charted - g.before.charted)} come back to the charts, on their dates.</p>`)).filter(Boolean).join('');
     if (same && (years || charts)) return `${years}${charts}<p class="fx-note">${icon('check', 'ic-inline')}Same hours, new dates: the game and your lifetime total don’t change.</p>`;
-    if (same) return `<p class="fx-note">${icon('check', 'ic-inline')}Nothing moves. The dates stay as they are, and Vestigo stops re-guessing them.</p>`;
+    if (same) return `<p class="fx-note">${icon('check', 'ic-inline')}Your total playtime stays the same.</p>`;
   }
   // the game that stays first (a merge's target above the one that joins it)
   const list = [...effect.games].sort((x, y) => (!x.after) - (!y.after));
@@ -80,22 +120,61 @@ export function effectHtml(effect, kind = '') {
   return `<div class="fx-rows">${games.join('')}</div>${total}`;
 }
 
-// Capture the game that was shown, not just its reusable row ID.
+// Both local and server writes may commit before the reply disappears.
+export function uncertainSave(err) {
+  return !err?.status || err.status >= 500 || err.status === 408;
+}
+
+export function reviewSave(el, close, button, destination, saved = 0, session = null) {
+  const [where, target] = destination === 'accounts' ? ['Accounts', '/accounts']
+    : destination === 'library' ? ['Library', '/library']
+    : destination === 'sessions' ? ['Sessions', '/sessions'] : ['recent fixes', '/librarian/fixes'];
+  const path = session ? target + '?game_id=' + encodeURIComponent(session.game_id) +
+    (session.kind === 'baseline' ? '&kind=baseline' : '') : target;
+  const message = destination === 'accounts' ? 'Couldn’t confirm the change. Check Accounts before trying again.'
+    : session ? 'Couldn’t confirm your edit. Check this game’s sessions before trying again.'
+    : (saved ? `Saved ${saved} ${saved === 1 ? 'change' : 'changes'}. Couldn’t confirm the rest.`
+    : 'Couldn’t confirm the save.') + ` Check ${where} before adding it again.`;
+  if (!el.isConnected || el.closest('.closing')) {
+    toast(message, { bad:true, action:{ label:'Check', run:()=>navigate(path) } });
+    return;
+  }
+  const body = el.querySelector('.mb');
+  body.inert = false;
+  for (const field of body.querySelectorAll('input, textarea, select, button')) field.disabled = true;
+  const note = document.createElement('p');
+  note.className = 'fx-warn';
+  note.setAttribute('role', 'alert');
+  note.textContent = message;
+  body.prepend(note);
+  body.scrollTop = 0;
+  // Replace the button so Enter cannot invoke the old submit handler.
+  const check = document.createElement('button');
+  check.className = 'btn primary';
+  check.type = 'button';
+  check.textContent = 'Check ' + where;
+  check.addEventListener('click', () => { close(); navigate(path); });
+  button.replaceWith(check);
+  check.focus({preventScroll:true});
+}
+
+// Verify the game that was shown even if a row ID is reused.
 export const expectedGame = (g) => ({ title: g.title, created_at: g.created_at ?? undefined });
 
 /** The toast after a fix: what was done, and Undo (an undo offers Redo). */
 export function changeToast(change, after = rerender, msg = null) {
   if (!change) return toast(msg || 'Saved');
   const text = msg || change.label;
+  const redo = change.redo ?? (change.kind === 'undo');
   if (!change.can_undo) return toast(text);
   return toast(text, {
     action: {
-      label: change.kind === 'undo' ? 'Redo' : 'Undo',
+      label: redo ? 'Redo' : 'Undo',
       run: async () => {
         try {
           const r = await api(`/changes/${change.id}/undo`, { method: 'POST' });
           after();
-          changeToast(r.change, after, change.kind === 'undo' ? 'Done again' : `Undone${r.kept ? '. Play added since was kept' : ''}`);
+          changeToast(r.change, after, redo ? 'Done again' : `Undone${r.kept ? '. Play added since was kept' : ''}`);
         } catch (e) { fail(e); }
       },
     },
@@ -169,7 +248,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         try {
           const p = await sel.request(true, el);
           if (my !== seq || !el.isConnected) return;
-          out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${sel.preview ? sel.preview(p) : effectHtml(p.effect, p.kind)}`;
+          out.innerHTML = `${p.warn ? `<p class="fx-warn">${icon('info', 'ic-inline')}${p.warn}</p>` : ''}${sel.preview ? sel.preview(p, el) : effectHtml(p.effect, p.kind)}`;
           out.style.minHeight = '';
           go.disabled = false;
         } catch (e) {
@@ -190,7 +269,8 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       el.querySelector('.fx-choices')?.addEventListener('keydown', (e) => {
         if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
         const opts = [...el.querySelectorAll('[data-choice]:not([aria-disabled=true])')];
-        const i = opts.indexOf(document.activeElement);
+        const i = opts.indexOf(e.target);
+        if (i < 0) return; // Nested fields own their arrow keys.
         const n = opts[(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : opts.length - 1)) % opts.length];
         if (n) { e.preventDefault(); n.focus(); n.click(); }
       });
@@ -216,6 +296,10 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
           changeToast(res.change, onDone);
           (sel.done || onDone)(res);
         } catch (e) {
+          if (e.checkPlay) {
+            reviewSave(el, close, go, 'fixes', e.confirmed);
+            return;
+          }
           saving = false;
           el.querySelector('.mb').inert = false;
           fail(e);
@@ -227,30 +311,125 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
   });
 }
 
-/**
- * "Which days did you play?": a platform reported one lump of minutes for several days (the app
- * was not opened, the server was off). Vestigo spread it evenly; you can say the days. The last
- * day takes what is left, so the days always add up to what the platform reported.
- */
+// Calendar dates belong to the report. Parsing these as UTC moves them
+// to the previous day in some time zones.
+function steamDate(d) {
+  return esc(new Date(d.day + 'T12:00:00').toLocaleDateString(undefined,
+    { weekday:'short', month:'short', day:'numeric', year:'numeric' }));
+}
+
+export function steamDistribution(item, first = item.days[0].minutes) {
+  return `<div class="steam-distribution">${item.days.map((d,i) => {
+    const amount = i ? item.minutes - first : first;
+    return `<div class="steam-allocation"><div class="steam-line"><time datetime="${esc(d.day)}">${steamDate(d)}</time>
+      <strong>${exactPlaytime(amount)}</strong></div>
+      <div class="steam-track" aria-hidden="true"><i style="width:${100 * amount / item.minutes}%"></i></div></div>`;
+  }).join('')}</div>`;
+}
+
+// Use the same units, day labels and input constraints for daily and longer reports.
+function durationFields(date, minutes, max, errorId) {
+  const field = (unit,limit,value) => `<label>${unit}
+    <input class="input" type="number" inputmode="numeric" required min="0" max="${limit}" step="1"
+      aria-label="${unit} on ${date}" aria-describedby="${errorId}" value="${value}"></label>`;
+  return `<div class="duration-fields">${field('Hours',Math.floor(max/60),Math.floor(minutes/60))}
+    ${field('Minutes',59,minutes%60)}</div>`;
+}
+
+/** Reconcile one Steam report without asking for an imaginary clock time. */
+export function steamDaysSheet(item, onDone) {
+  const { days, minutes:total } = item;
+  const [a,b] = days;
+  const reopened = item.parts === 1 && b.minutes > 0 && a.minutes > 0 && a.max >= total;
+  const half = Math.floor(total / 2);
+  const even = half >= 1 && half <= a.max && total - half <= b.max;
+  const card = (d,i) => {
+    const date = steamDate(d);
+    return `<div class="steam-day" data-day="${i}">
+      <div class="steam-line"><strong>${date}</strong>${d.max >= total
+        ? `<button class="btn" type="button" data-first="${i ? 0 : total}" aria-label="All here on ${date}">All here</button>`
+        : `<span class="muted">Up to ${exactPlaytime(d.max)} between checks</span>`}</div>
+      ${durationFields(date,d.minutes,Math.min(d.max,total),'steam-error')}</div>`;
+  };
+  let first = a.minutes;
+  const choice = {
+    id:'days', cta:'Save days',
+    input:`<div class="steam-edit">${days.map(card).join('')}
+      <div class="steam-line">${even ? `<button class="btn" type="button" data-first="${half}">Split evenly</button>` : ''}
+        <button class="btn" type="button" data-first="${a.minutes}">Reset estimate</button></div>
+      <div id="steam-error" role="alert"></div></div>`,
+    mount(el,refresh) {
+      const editor = el.querySelector('.steam-edit');
+      const fields = days.map((_,i) => [...editor.querySelectorAll(`[data-day="${i}"] input`)]);
+      const set = (i,n) => {
+        fields[i][0].value = Math.floor(n / 60);
+        fields[i][1].value = n % 60;
+      };
+      // Never round, clamp or save a previous value while a field is incomplete.
+      function balance(i) {
+        const [h,m] = fields[i];
+        const amount = h.valueAsNumber * 60 + m.valueAsNumber;
+        const max = Math.min(days[i].max,total);
+        const min = Math.max(0,total - days[1-i].max);
+        const error = !Number.isInteger(h.valueAsNumber) || h.valueAsNumber < 0 ? 'Enter whole hours, starting at 0.'
+          : !Number.isInteger(m.valueAsNumber) || m.valueAsNumber < 0 || m.valueAsNumber > 59 ? 'Enter minutes from 0 to 59.'
+          : amount > max ? `Up to ${exactPlaytime(max)} fits on this day.`
+          : amount < min ? `Keep at least ${exactPlaytime(min)} here. The rest won’t fit on the other day.` : '';
+        editor.querySelector('#steam-error').textContent = error;
+        fields.flat().forEach(f => f.removeAttribute('aria-invalid'));
+        if (error) {
+          first = null;
+          const invalid = fields[i].filter(f => !f.validity.valid);
+          for (const f of invalid.length ? invalid : fields[i]) f.setAttribute('aria-invalid','true');
+          return;
+        }
+        first = i ? total - amount : amount;
+        set(1-i,total - amount);
+      }
+      editor.addEventListener('input',e => {
+        balance(Number(e.target.closest('[data-day]').dataset.day));
+        el.querySelector('.fx-body').replaceChildren();
+      });
+      editor.querySelectorAll('[data-first]').forEach(btn => btn.addEventListener('click',() => {
+        set(0,Number(btn.dataset.first));
+        balance(0);
+        refresh();
+      }));
+      balance(0);
+    },
+    ready:() => first !== null,
+    waiting:'Check the highlighted time above.',
+    request:dry => fixCall('/which-days', { body:{ key:item.key, days:{ [a.day]:first, [b.day]:total-first } } })(dry),
+    preview:() => `${steamDistribution(item,first)}<p class="fx-note">Your total stays at ${exactPlaytime(total)}. Only the dates are saved.</p>`
+  };
+  return fixSheet({ title:'Which days did you play?',
+    lead:`Steam counted <b>${exactPlaytime(total)}</b> for <b>${esc(item.title)}</b>. ${reopened ? 'Finished before midnight? Choose “All here” on the first day.' : 'Change either day and the other adjusts.'} ${item.parts > 1 ? 'Both entries will update together.' : ''}`,
+    choices:[choice], onDone });
+}
+
+/** Multi-day gaps. The final date takes the remainder unless another is chosen. */
 export function whichDaysSheet(item, { onDone = rerender } = {}) {
-  const id = 'wd';
-  const day = (k) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  const days = item.days;
-  // More than two weeks back nobody remembers single days: then a row for each week, its minutes
-  // spread evenly over that week's days. The last row takes what is left either way.
+  const { days, minutes:total } = item;
   const byWeek = days.length > 14;
-  const groups = byWeek ? Array.from({ length: Math.ceil(days.length / 7) }, (_, w) => days.slice(w * 7, w * 7 + 7)) : days.map((d) => [d]);
-  const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
-  const last = groups.length - 1;
-  const label = (g, i) => (byWeek ? (g.length > 1 ? `${day(g[0].day)} – ${day(g.at(-1).day)}` : day(g[0].day)) : day(g[0].day))
-    + (i === last && item.last_played_at ? ' <span class="small muted">· last played</span>' : '');
-  const rows = groups.map((g, i) => `<div class="row wd-row" style="gap:10px;align-items:center;margin:6px 0">
-      <label class="grow" for="${id}-${i}">${label(g, i)}</label>
-      ${i === last ? `<output class="wd-rest" id="${id}-${i}" aria-live="polite">${exactPlaytime(sum(g, (d) => d.minutes))}</output><span class="small muted" style="min-width:5.5em">the rest</span>`
-        : `<input class="input" style="width:6.5em" id="${id}-${i}" data-group="${i}" type="number" min="0" max="${sum(g, (d) => d.max)}" step="15" inputmode="numeric" value="${sum(g, (d) => d.minutes)}" aria-describedby="${id}-unit"><span class="small muted" style="min-width:5.5em">min</span>`}
+  const groups = byWeek ? Array.from({ length: Math.ceil(days.length / 7) }, (_, w) => days.slice(w * 7, w * 7 + 7)) : days.map(d=>[d]);
+  const unit = byWeek ? 'week' : 'day';
+  const sum = (g,key) => g.reduce((n,d)=>n+d[key],0);
+  const caps = groups.map(g=>Math.min(total,sum(g,'max')));
+  const dates = groups.map(g=>steamDate(g[0]) + (g.length > 1 ? ' – ' + steamDate(g.at(-1)) : ''));
+  const rows = groups.map((g,i)=>`<div class="wd-row">
+    <div class="steam-line"><strong>${dates[i]}</strong>
+      ${caps[i] >= total ? `<button class="btn" type="button" data-all="${i}" aria-label="All here on ${dates[i]}">All here</button>`
+        : `<span class="muted">Up to ${exactPlaytime(caps[i])}</span>`}</div>
+    ${durationFields(dates[i],sum(g,'minutes'),caps[i],'wd-feedback')}
+    <button class="btn" type="button" data-balance="${i}" aria-label="Put the rest on ${dates[i]}">Put the rest here</button>
     </div>`).join('');
   // a row's minutes over its days: evenly, as each day has room (the last day of the gap takes the odd ones)
   const share = (g, m, out) => {
+    // Editing one week must not erase a known pattern in an untouched week.
+    if (m === sum(g,'minutes') && g.every(d=>d.minutes<=d.max)) {
+      for (const d of g) out[d.day] = d.minutes;
+      return 0;
+    }
     let left = m;
     const open = g.map((d) => d.max);
     for (let pass = 0; left > 0 && pass < 8; pass++) {
@@ -266,45 +445,83 @@ export function whichDaysSheet(item, { onDone = rerender } = {}) {
     for (const d of g) out[d.day] ??= 0;
     return left;
   };
-  const read = (el) => {
-    const out = {}; let used = 0; let over = false;
-    el.querySelectorAll('[data-input="days"] input[data-group]').forEach((x) => {
-      const g = groups[Number(x.dataset.group)];
-      const m = Math.max(0, Math.round(Number(x.value) || 0));
-      if (share(g, m, out) > 0) over = true;
-      used += m;
-    });
-    const rest = item.minutes - used;
-    if (rest >= 0 && share(groups[last], rest, out) > 0) over = true;
-    return { out, rest, over };
+
+  let answer;
+  const choice = {
+    id:'days', label: byWeek ? 'Choose weeks' : 'Choose days',
+    desc:`Enter hours and minutes. The last ${unit} updates automatically. ${byWeek ? 'A changed week is split evenly over its available days.' : ''}`,
+    cta:byWeek ? 'Save weeks' : 'Save days',
+    input:`<div class="wd-edit"><div class="steam-line"><b>${exactPlaytime(total)} to place</b>
+        <button type="button" class="btn" data-reset>Reset estimate</button></div>
+      ${rows}<div id="wd-feedback" role="status"></div></div>`,
+    mount(el,refresh) {
+      const box=el.querySelector('.wd-edit');
+      const fields=[...box.querySelectorAll('.wd-row')].map(r=>[...r.querySelectorAll('input')]);
+      const buttons=[...box.querySelectorAll('[data-balance]')];
+      const feedback=box.querySelector('#wd-feedback');
+      let auto=groups.length-1;
+      const set=(i,n)=>{fields[i][0].value=Math.floor(n/60);fields[i][1].value=n%60;};
+      const balance=()=>{
+        let rest=total;
+        let error='';
+        const out={};
+        fields.forEach(([h,m],i)=>{
+          const fixed=i===auto;
+          buttons[i].disabled=fixed;
+          buttons[i].textContent=fixed?'Gets the rest':'Put the rest here';
+          buttons[i].setAttribute('aria-label',fixed ? 'Gets the rest on '+dates[i] : 'Put the rest here on '+dates[i]);
+          for(const f of [h,m]) { f.readOnly=fixed; f.removeAttribute('aria-invalid'); }
+          if(fixed) return;
+          const n=h.valueAsNumber*60 + m.valueAsNumber;
+          if(!h.validity.valid || !m.validity.valid || n>caps[i]) {
+            for (const f of [h,m]) if (!f.validity.valid || n>caps[i]) f.setAttribute('aria-invalid','true');
+            error ||= dates[i] + ' needs whole hours and minutes from 0 to 59, up to ' + exactPlaytime(caps[i]) + ' in total.';
+            return;
+          }
+          rest-=n;
+          share(groups[i],n,out);
+        });
+        if(!error && rest<0) error='Take off '+exactPlaytime(-rest)+' to match the reported total.';
+        if(!error && rest>caps[auto]) error='Place '+exactPlaytime(rest-caps[auto])+' on another '+unit+' to fit the report.';
+        if(error) {
+          fields[auto].forEach(f=>{f.value='';});
+          answer=null;
+        } else {
+          set(auto,rest);
+          share(groups[auto],rest,out);
+          answer=out;
+        }
+        feedback.classList.toggle('fx-warn',!!error);
+        feedback.textContent=error || dates[auto]+' gets '+exactPlaytime(rest)+'.';
+        el.querySelector('.fx-body').replaceChildren();
+      };
+      box.addEventListener('input',balance);
+      box.addEventListener('click',e=>{
+        const btn=e.target.closest('button');
+        if(!btn) return;
+        if(btn.hasAttribute('data-reset')) {
+          auto=groups.length-1;
+          groups.forEach((g,i)=>set(i,sum(g,'minutes')));
+        } else if(btn.hasAttribute('data-all')) {
+          fields.forEach((_,i)=>set(i,i===Number(btn.dataset.all)?total:0));
+        } else if(btn.hasAttribute('data-balance')) {
+          if(!answer) set(auto,0);
+          auto=Number(btn.dataset.balance);
+        } else return;
+        balance();
+        refresh();
+      });
+      balance();
+    },
+    ready:()=>!!answer, waiting:'Check the time above before saving.',
+    request:dry=>fixCall('/which-days',{body:{key:item.key,days:answer}})(dry)
   };
-  const fits = (el) => { const { rest, over } = read(el); return rest >= 0 && !over; };
-  const spreadText = days.filter((d) => d.minutes > 0).length === 1
-    ? `Vestigo put it all on ${esc(day(days.find((d) => d.minutes > 0).day))}, as one sitting.`
-    : 'Vestigo spread it over those days.';
   return fixSheet({
-    title: `Which days did you play ${esc(item.title)}?`,
-    lead: `Your ${esc(plat(item.platform).label)} account reported <b>${exactPlaytime(item.minutes)}</b> at once, for ${days.length} days without a sync. ${spreadText} ${byWeek ? 'Say about how much was each week if you remember.' : 'Say how much was each day if you remember.'}`,
-    choices: [
-      { id: 'days', label: byWeek ? 'I’ll say which weeks' : 'I’ll say which days', desc: `Minutes for each ${byWeek ? 'week' : 'day'}. The last ${byWeek ? 'week' : 'day'} gets what is left.`, cta: byWeek ? 'Save these weeks' : 'Save these days',
-        input: `<p class="small muted" id="${id}-unit" style="margin:0 0 4px">Minutes played each ${byWeek ? 'week' : 'day'}</p>${rows}`,
-        ready: fits, waiting: 'That is more than the platform reported, or more than those days can hold.',
-        mount(el, refresh) {
-          const box = el.querySelector('[data-input="days"]');
-          let t;
-          box.addEventListener('input', () => {
-            const { rest } = read(el);
-            const o = box.querySelector('.wd-rest');
-            o.textContent = rest < 0 ? `${exactPlaytime(-rest)} too many` : exactPlaytime(rest);
-            o.classList.toggle('bad', rest < 0);
-            clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
-          });
-        },
-        request: (dry, el) => fixCall('/which-days', { body: { key: item.key, days: read(el).out } })(dry) },
-      { id: 'keep', label: 'Leave it as it is', desc: 'Keep Vestigo’s guess and stop asking.', cta: 'Keep it', request: fixCall('/which-days', { body: { key: item.key, answer: 'keep' } }) },
-    ],
-    pick: 'days',
-    onDone,
+    title:'Which days did you play?',
+    lead:`${esc(plat(item.platform).label)} reported <b>${exactPlaytime(total)}</b> for <b>${esc(item.title)}</b> between checks. Review ${steamDate(days[0])}${days.length>1?' – '+steamDate(days.at(-1)):''}.`,
+    choices:[choice, { id:'keep',label:'Keep the estimate',desc:'Leave the dates as they are and stop asking.',cta:'Keep estimate',
+      request:fixCall('/which-days',{body:{key:item.key,answer:'keep'}}) }],
+    pick:'days',onDone
   });
 }
 
@@ -538,9 +755,9 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
         return `<li class="say-play say-session" data-i="${i}">
         <div class="say-grid">
           ${f('from', 'Day', `<input class="input" data-f="from" type="date" value="${dayIn(p.from)}" max="${todayKey()}">`)}
-          ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0.1" max="24" step="0.25" inputmode="decimal" value="${Math.round((p.minutes / 60) * 100) / 100}">`, p.minutes_by)}
+          ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0.01" max="24" step="any" inputmode="decimal" value="${Math.round((p.minutes / 60) * 100) / 100}">`, p.minutes_by)}
         </div>
-        <div class="say-meta tiny muted"><span>A session${p.end_at ? `, ending ${p.end_at === 'now' ? 'now' : `around ${esc(timeWords(p.end_at))}`}` : ''}</span>${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}</div>
+        <div class="say-meta tiny muted"><span><b data-exact-duration>${exactPlaytime(p.minutes)}</b> · A session${p.end_at ? `, ending ${p.end_at === 'now' ? 'now' : `around ${esc(timeWords(p.end_at))}`}` : ''}</span>${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}</div>
       </li>`;
       }
       return `<li class="say-play" data-i="${i}">
@@ -555,6 +772,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     }).join('');
     const why = r.plays.flatMap((p) => p.why);
     const asks = r.asks.map((a) => {
+      if (a.kind === 'duration') return '<p class="say-ask">I found two lengths of play. Give one total, or separate sessions with “then”, like “1h yesterday, then 30m today”.</p>';
       if (a.kind === 'on') return `<div class="say-ask"><span class="small">Where did you play it?</span><div class="chips">${a.options.map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div>${a.options.length ? '' : '<span class="tiny muted">Add “on” and the console to what you typed, like “on PS2”.</span>'}</div>`;
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
@@ -611,6 +829,8 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     x.closest('.say-f')?.classList.remove('guess');
     x.closest('.say-f')?.querySelector('.say-tag')?.remove();
     const p = playOf(i);
+    const duration = x.closest('.say-play').querySelector('[data-exact-duration]');
+    if (duration) duration.textContent = p.minutes ? exactPlaytime(p.minutes) : 'Enter a duration';
     const per = x.closest('.say-play').querySelector('[data-perday]');
     if (per) per.textContent = p.from && p.to && p.minutes ? `About ${Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10} hours a day` : '';
     clearTimeout(te); te = setTimeout(() => refresh?.(), 350);
@@ -650,6 +870,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   const edited = () => state.res.plays.map((_, i) => playOf(i));
   const problem = () => {
     if (!state.res) return null;
+    if (state.res.asks.some(a => a.kind === 'duration')) return 'Give one total or separate the sessions with “then”.';
     if (state.res.asks.length) return 'Answer the question under what you typed.';
     const ps = edited();
     if (ps.some((p) => !p.on && !p.session)) return 'Say where you played it.';
@@ -780,26 +1001,26 @@ const SUGGEST_GROUPS = [
   ['playing', 'Playing', 'Played in the last 3 weeks (or, from your Backlog or On hold, on several days of them).'],
   ['backlog', 'Backlog', 'Owned and never played. Not ticked, since bundles and free games land here too: tick the ones you mean to play.'],
 ];
-export function statusSuggestSheet(data, { onDone = rerender } = {}) {
+export function statusSuggestSheet(data, { onDone = rerender, selected = false } = {}) {
   const id = 'ss';
   const items = data.items || [];
   const group = ([k, label, about]) => {
     const xs = items.filter((x) => x.status === k);
     if (!xs.length) return '';
     // the backlog starts unticked: "owned, never played" is also every bundle and free game
-    const on = k !== 'backlog' ? ' checked data-def="1"' : '';
+    const on = selected || k !== 'backlog' ? ' checked data-def="1"' : '';
     return `<fieldset class="ss-group" data-group="${k}"><legend class="row" style="gap:8px;width:100%"><label class="row grow" style="gap:8px"><input type="checkbox" data-all="${k}"${on ? ' checked' : ''}> <b>${label}</b> <span class="small muted">${xs.length}</span></label></legend>
-      <p class="tiny muted" style="margin:0 0 6px">${about}</p>
+      <p class="tiny muted" style="margin:0 0 6px">${selected && k==='backlog' ? 'These games have no recorded play.' : about}</p>
       <ul class="fx-list ss-list">${xs.map((x) => `<li class="fx-li"><label class="row grow" style="gap:10px;align-items:center"><input type="checkbox" data-game="${x.game_id}" data-status="${k}"${on}>${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${esc(x.why)}</span></span></label></li>`).join('')}</ul></fieldset>`;
   };
   // turned down (not suggested again): one you unticked, or ticked and then unticked; a backlog
   // game you never touched is only left as it is
   const pairs = (el, on) => [...el.querySelectorAll(`input[data-game]${on ? ':checked' : ':not(:checked)'}`)]
-    .filter((x) => on || x.dataset.def || x.dataset.touched).map((x) => ({ game_id: Number(x.dataset.game), status: x.dataset.status }));
+    .filter((x) => on || (!selected && (x.dataset.def || x.dataset.touched))).map((x) => ({ game_id: Number(x.dataset.game), status: x.dataset.status }));
   const picked = (el) => pairs(el, true);
   return fixSheet({
     title: items.length === 1 ? `Give ${esc(items[0].title)} a status` : `Give ${items.length} games a status`,
-    lead: 'Your platforms already say this much. Untick anything that is wrong and it is not suggested again. Nothing changes until you save, and it can be undone from Recent fixes.',
+    lead: selected ? 'Only checked games will change. Uncheck a game to keep it for later.' : 'Your platforms already say this much. Untick anything that is wrong and it is not suggested again. Nothing changes until you save, and it can be undone from Recent fixes.',
     choices: [{
       id, label: '', cta: 'Set statuses',
       input: SUGGEST_GROUPS.map(group).join(''),

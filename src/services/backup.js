@@ -143,7 +143,12 @@ export function sweepPartials(dir, now = Date.now()) {
   let names;
   try { names = fs.readdirSync(dir); } catch { return removed; }
   for (const name of names) {
-    if (!PARTIAL.test(name)) continue;
+    if (!PARTIAL.test(name)) {
+      // An interrupted older iCloud restore can leave a private working
+      // copy. Ignore all names except our own UUID-suffixed copies.
+      const restore = /^(.*\.db)\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.partial$/.exec(name);
+      if (!restore || !ICLOUD.test(restore[1])) continue;
+    }
     const file = path.join(dir, name);
     try {
       const st = fs.statSync(file);

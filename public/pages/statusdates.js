@@ -24,6 +24,7 @@ export function dateWords(on) {
   if (!d) return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
+const clueLabel = clue => clue.on?.length === 4 ? 'Year you played' : CLUE[clue.from] || 'A clue';
 const precisionOf = (on) => (!on ? 'day' : on.length === 4 ? 'year' : on.length === 7 ? 'month' : 'day');
 
 /** The rows a game shows: Started, Beaten and Completed always; Dropped when it is dropped or has the date. */
@@ -39,13 +40,19 @@ export function missingFor(g) {
 /** The game page's card: each date, or what hints at it, and a way to set them. */
 export function datesCard(g) {
   if (!g.dates) return '';
-  const miss = missingFor(g);
+  const plays = g.entries?.filter(e=>!e.excluded) || [];
+  // A year the player volunteered for the chart is not a missing
+  // answer about a win. Keep the progress rows editable without a warning.
+  const leftOpen = plays.length && plays.every(e=>e.kind==='playthrough' &&
+    (e.meta?.kept_playing || !e.last_played_at || e.meta?.memory?.year || e.year_options?.year));
+  const miss = leftOpen ? null : missingFor(g);
   const rows = rowsFor(g).map((r) => {
     const d = g.dates[r.kind];
     // (marked Completed with every achievement: the last one's day counts until you set one)
     const val = d.on ? `<b>${esc(dateWords(d.on))}</b>` : d.counted ? `<b>${esc(dateWords(d.clue.on))}</b>` : '<span class="muted">No date</span>';
+    const showClue = d.clue && !(leftOpen && r.kind!=='started' && d.clue.from==='last_play');
     const hint = d.counted ? '<span class="tiny muted">The day your last achievement unlocked</span>'
-      : !d.on && d.clue ? `<span class="tiny muted">${CLUE[d.clue.from] || 'A clue'}: ${esc(dateWords(d.clue.on))}</span>` : '';
+      : !d.on && showClue ? `<span class="tiny muted">${clueLabel(d.clue)}: ${esc(dateWords(d.clue.on))}</span>` : '';
     return `<button type="button" class="sd-row${miss === r ? ' warn' : ''}" data-sd="${r.kind}">
       <span class="grow sd-val"><span class="sd-top"><span class="sd-label">${r.label}</span>${val}</span>${hint}</span>${miss === r ? '<span class="badge warn">Add</span>' : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></button>`;
   }).join('');
@@ -61,7 +68,8 @@ function dateInput(r, on, clue) {
   return `<div class="sd-edit" data-col="${r.col}" data-was="${esc(on || '')}">
     <div class="sd-edit-h"><label class="sd-label" for="sd-${r.kind}">${r.label}</label><div class="seg sd-prec" aria-label="${r.label}: how exact">${seg}</div></div>
     <div class="row sd-edit-in">${boxFor(r, p, on)}<button type="button" class="btn ghost sm" data-clear ${on ? '' : 'hidden'}>Clear</button></div>
-    ${clue ? `<button type="button" class="link linkbtn tiny sd-clue" data-clue="${esc(clue.on)}">${CLUE[clue.from] || 'A clue'}: ${esc(dateWords(clue.on))}. Use it</button>` : ''}
+    <div class="sd-message" role="status" id="sd-note-${r.kind}"></div>
+    ${clue ? `<button type="button" class="link linkbtn tiny sd-clue" data-clue="${esc(clue.on)}">${clueLabel(clue)}: ${esc(dateWords(clue.on))}. Use it</button>` : ''}
   </div>`;
 }
 function boxFor(r, p, on) {
@@ -87,14 +95,14 @@ export function datesSheet(g, focus = null) {
     const body = {}; let bad = false;
     for (const box of el.querySelectorAll('.sd-edit')) {
       const v = valueOf(box.querySelector('input'));
-      if (v === null) { bad = true; continue; }
+      if (v === null || (v!==box.dataset.was && !box.querySelector('input').validity.valid)) { bad = true; continue; }
       if (v !== box.dataset.was) body[box.dataset.col] = v || null;
     }
     return bad ? null : body;
   };
   return fixSheet({
     title: `When did it happen?`,
-    lead: `${esc(g.title)}: when you started, beat, completed or dropped it. A day, a month or just the year: whatever you remember. These dates say when you got there; your hours stay where they are.`,
+    lead: `${esc(g.title)}: a year is enough. Leave dates you don’t remember blank. This won’t move any hours on your charts.`,
     choices: [{
       id: 'dates', label: 'Set the dates', cta: 'Save dates',
       input: `<div class="sd-edits">${edits}</div><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}Beaten, Completed, 100%: what’s the difference?</button>`,
@@ -107,7 +115,27 @@ export function datesSheet(g, focus = null) {
         for (const box of el.querySelectorAll('.sd-edit')) {
           const r = DATE_ROWS.find((x) => x.col === box.dataset.col);
           const clear = box.querySelector('[data-clear]');
-          const sync = () => { clear.hidden = !box.querySelector('input').value; refresh(); };
+          function validate() {
+            const field=box.querySelector('input'), message=box.querySelector('.sd-message');
+            const floor=g.earliest_release;
+            const min = floor ? (floor+'-01-01').slice(0,field.type==='number'?4:field.type==='month'?7:10) : null;
+            if (min) field.min=min;
+            const earlier=field.value && min && field.value.length===min.length && field.value<min;
+            const warn = earlier ? 'This game came out '+(floor.length===4 ? 'in ' : 'on ')+dateWords(floor)+'. Check the date or leave it blank.' :
+              field.validity.rangeOverflow ? 'Choose today or an earlier date.' :
+              field.validity.badInput || !field.validity.valid || (field.value && valueOf(field)===null) ? 'Enter a valid date or clear the field.' : '';
+            message.textContent=warn;
+            if (warn) {
+              field.setAttribute('aria-invalid','true');
+              field.setAttribute('aria-describedby',message.id);
+            } else {
+              field.removeAttribute('aria-invalid');
+              field.removeAttribute('aria-describedby');
+            }
+            clear.hidden=!field.value && !field.validity.badInput;
+          }
+          validate();
+          const sync = () => { validate(); refresh(); };
           box.addEventListener('input', sync);
           box.querySelector('.sd-prec').addEventListener('click', (e) => {
             const b = e.target.closest('[data-prec]'); if (!b) return;
@@ -119,7 +147,7 @@ export function datesSheet(g, focus = null) {
           });
           clear.addEventListener('click', () => { box.querySelector('input').value = ''; sync(); });
           box.querySelector('[data-clue]')?.addEventListener('click', (e) => {
-            box.querySelector('[data-prec="day"]').click();
+            box.querySelector(`[data-prec="${precisionOf(e.currentTarget.dataset.clue)}"]`).click();
             box.querySelector('input').value = e.currentTarget.dataset.clue;
             sync();
           });

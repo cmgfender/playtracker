@@ -1,5 +1,8 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
-import { checkMemories } from '../../services/classics.js';
+import { prepareSession } from './sessions.js';
+import { knownLaunch } from '../../services/release-evidence.js';
+import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
+import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
@@ -51,7 +54,7 @@ export function register(r, app, ctx) {
   // ---------- history inference ----------
   const HISTORY_DOC = {
     summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
-    body: '{ first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
+    body: '{ memory_year?: number|null (on a remembered play, send separately with expected_year, expected_game, expected_entry, expected_minutes and expected_platform), first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
       + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
       + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
   };
@@ -124,8 +127,9 @@ export function register(r, app, ctx) {
   // A play of a version dated before the version came out, or on a console that was gone by then
   // (typed "at release on PS3" on the 2026 Master Collection, an import, the iPhone), is a play of
   // the original: the same rule wherever it comes from. release: "this" says it was this version.
+  const readDated = (gid,b,now) => dateTypedPlay(readPlaythrough(db,gid,b,{now}),gameTitle(gid),b,now);
   const readRelease = (gid, b, now) => {
-    if (b.release === 'this') return readPlaythrough(db, gid, { ...b, release: undefined }, { now });
+    if (b.release === 'this') return readDated(gid, { ...b, release: undefined }, now);
     if (b.release == null) {
       const ob = originalBefore(db, gid, { now });
       if (ob) {
@@ -136,14 +140,14 @@ export function register(r, app, ctx) {
         const y = b.year != null ? Number(b.year) : b.first_played_at != null ? new Date(b.first_played_at).getFullYear() : null;
         if ((dated && y != null && y < vy) || (!dated && gone)) return readRelease(gid, { ...b, release: 'original' }, now);
       }
-      return readPlaythrough(db, gid, b, { now });
+      return readDated(gid, b, now);
     }
     if (b.release !== 'original') throw new HttpError(400, 'release must be "original" or "this"');
     const o = originalOf(db, gid, { now });
     if (!o) throw new HttpError(400, 'Vestigo doesn’t know this game as a remake, remaster or re-release of one original');
     const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
     // the original is in your library (Oblivion beside Oblivion Remastered): the play goes on its page
-    if (o.game_id && o.game_id !== gid) return { ...readPlaythrough(db, o.game_id, { ...b, release: undefined }, { now }), onGame: o.game_id };
+    if (o.game_id && o.game_id !== gid) return { ...readDated(o.game_id, { ...b, release: undefined }, now), onGame: o.game_id };
     if (b.at_release && !dated && !o.year) throw new HttpError(400, 'Vestigo doesn’t know the year the original came out: give the year you played it');
     // (hours assumed from the version's achievements are the version's: they stay)
     const p = readPlaythrough(db, gid, { ...b, ...(b.at_release && !dated ? { at_release: false, year: o.year } : {}), separate: true, keep_assumed: true }, { now });
@@ -153,6 +157,50 @@ export function register(r, app, ctx) {
   };
   r.get('/api/v1/playthroughs/platforms', () => ({ items: playedOnList() }),
     { summary: 'The platforms a playthrough can name (any other name is kept as you write it), with the other names each is known by', returns: '{ items: [{ platform, label, aliases: [normalised names: "n64", "nintendo64"] }] }' });
+  function readPlays(gid, b, now) {
+    return b.plays.map((x, i) => {
+      try {
+        const p = readRelease(gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, now);
+        checkPlaythrough(db, p.onGame ?? gid, p);
+        return p;
+      } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
+    });
+  }
+
+  // One sentence may describe both a playthrough and individual sessions.
+  // Use a distinct route so an older server cannot silently save only part.
+  r.post('/api/v1/games/:id/add-play', (c) => {
+    const gid = toInt(c.params.id);
+    const { sessions, plays = [], expected_game } = c.body || {};
+    if (!Array.isArray(sessions) || !sessions.length || !Array.isArray(plays) || sessions.length + plays.length > 40)
+      throw new HttpError(400, 'Add at least one session and up to 40 plays in total.');
+    checkSelectedGame(db, gid, expected_game);
+    if (!gid || !db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
+    const now = Date.now();
+    const ps = readPlays(gid, {...c.body, plays}, now);
+    const rows = sessions.map((s, i) => {
+      if (!s || typeof s !== 'object' || Array.isArray(s) || (s.game_id != null && s.game_id !== gid))
+        throw new HttpError(400, `Session ${i+1} needs to be for the selected game.`);
+      try { return prepareSession(ctx, {...s, game_id:gid}, now); }
+      catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        throw new HttpError(err.status, `Session ${i+1}: ${err.message}`);
+      }
+    });
+    const count = ps.length + rows.length;
+    const minutes = [...ps, ...rows].reduce((sum, p) => sum + p.minutes, 0);
+    const games = [...new Set([gid, ...ps.map(p => p.onGame ?? gid)])];
+    const label = games.length > 1 ? `Added ${fmtMins(minutes)} across ${games.length} games`
+      : `Added ${fmtMins(minutes)} of ${gameTitle(gid)} in ${count} ${ps.length ? 'plays' : count === 1 ? 'session' : 'sessions'}`;
+    return fix(c, {kind:ps.length ? 'playthrough' : 'log_session', label, scope:{games}}, () => {
+      const playthrough_ids = ps.map((p,i) => insertPlaythrough(db, p.onGame ?? gid, p, {now:now+i, settings:settings.all(), statuses:STATUSES}));
+      const session_ids = rows.map(row => row.save());
+      return {game_id:gid, session_ids, playthrough_ids};
+    });
+  }, {query:FIX_Q, summary:'Save one Add play sentence and undo it in one step',
+    body:'{ expected_game?, sessions: [manual sessions for this game], plays?: [playthroughs] } (up to 40 combined)',
+    returns:`{ game_id, session_ids, playthrough_ids }.${FIX_RET}`});
+
   r.post('/api/v1/games/:id/playthroughs', (c) => {
     const gid = toInt(c.params.id);
     checkSelectedGame(db, gid, c.body?.expected_game);
@@ -163,15 +211,12 @@ export function register(r, app, ctx) {
     if (b.plays != null) {
       if (!Array.isArray(b.plays) || !b.plays.length) throw new HttpError(400, 'plays must be a list of plays');
       if (b.plays.length > 40) throw new HttpError(400, 'At most 40 plays at a time');
-      const ps = b.plays.map((x, i) => {
-        try {
-          const p = readRelease(gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, now);
-          checkPlaythrough(db, p.onGame ?? gid, p);
-          return p;
-        } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
-      });
+      const ps = readPlays(gid, b, now);
       const mins = ps.reduce((a, p) => a + p.minutes, 0);
-      const label = ps.length === 1 ? `Added a playthrough of ${gameTitle(gid)} on ${ps[0].label}${mins ? ` (${fmtMins(mins)})` : ''}` : `Added ${ps.length} plays of ${gameTitle(gid)}${mins ? ` (${fmtMins(mins)})` : ''}`;
+      const targets = [...new Set(ps.map(p => p.onGame ?? gid))];
+      const what = targets.length > 1 ? `across ${targets.length} games` : `of ${gameTitle(targets[0])}`;
+      const label = (ps.length === 1 ? `Added a playthrough ${what} on ${ps[0].label}` : `Added ${ps.length} plays ${what}`)
+        + (mins ? ` (${fmtMins(mins)})` : '');
       return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, ...ps.map((p) => p.onGame ?? gid)])] } }, () => tx(db, () => {
         const ids = ps.map((p, i) => insertPlaythrough(db, p.onGame ?? gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
         return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid, ...(ps.some((p) => p.onGame) ? { game_ids: [...new Set(ps.map((p) => p.onGame ?? gid))] } : {}) };
@@ -183,7 +228,7 @@ export function register(r, app, ctx) {
     const label = `Added a playthrough of ${gameTitle(tg)} on ${p.label}${p.minutes ? ` (${fmtMins(p.minutes)})` : ''}`;
     return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, tg])] } }, () => tx(db, () => ({ playthrough_id: insertPlaythrough(db, tg, p, { now, settings: settings.all(), statuses: STATUSES }), game_id: tg, ...(tg !== gid ? { added_to: { game_id: tg, title: gameTitle(tg) } } : {}) })));
   }, { query: FIX_Q, summary: 'Add a time you played a game: where, when, roughly how long. A copy of its own: its dates are yours, its hours count. 409 same_play_possible (with offer: the account copy whose hours from before tracking may be this play) unless separate: true; 400 when it falls after an account here began tracking',
-    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date; with release: "original", the original’s year), release? ("original": a play of the original this remake, remaster or re-release is of, e.g. MGS4 on PS3 in 2008 on the Master Collection’s page; never counted as the same play as an account’s hours), coarse? (spread evenly), minutes? (none: played, no hours), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
+    body: '{ platform ("PS2", "Nintendo 64", a key from /playthroughs/platforms), first_played_at?, last_played_at?, year?, at_release? (the first 3 months from the release date; with release: "original", the original’s year), release? ("original": a play of the original this remake, remaster or re-release is of, e.g. MGS4 on PS3 in 2008 on the Master Collection’s page; never counted as the same play as an account’s hours), coarse? (spread evenly), minutes? (total including any play after the ending), kept_playing? (boolean, with beaten or completed), status?, separate?, keep_assumed? (hours given replace the hours assumed from achievements unless true: both count), said? (the words you typed, kept with it) } or { plays: [the same, up to 40], said? }: several plays in one fix',
     returns: `{ playthrough_id, playthrough_ids? (plays), game_id }.${FIX_RET}` });
   // ---------- the original of a remake, remaster or re-release: the release a play can be of ----------
   r.get('/api/v1/games/:id/original', (c) => {
@@ -200,16 +245,38 @@ export function register(r, app, ctx) {
       const title = typeof row?.title === 'string' ? row.title.trim() : '';
       if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
       tooLong(title);
-      try { return { title, p: readPlaythrough(db, null, { ...row, at_release: false }, { now }) }; } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
+      try {
+        const b = { ...row, at_release:false };
+        const p = readPlaythrough(db, null, b, {now});
+        // New clients distinguish the year played from the year of a
+        // milestone. Omission preserves legacy dated playthroughs.
+        if (b.status_year !== undefined) {
+          if (!p.year_only || !Object.hasOwn(STATUS_DATE,p.status) ||
+              (b.status_year !== null && b.status_year !== Number(b.year))) {
+            throw new HttpError(400,'Confirm the result for the selected year, or leave its date unknown.');
+          }
+          p.status_year = b.status_year;
+        }
+        if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
+        return { title, p };
+      } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
     });
     // Remember old games adds games, not "playthroughs": say it the way the shelf does.
     const label = c.body?.remember === true ? (read.length === 1 ? `Remembered ${cleanTitle(read[0].title)}` : `Remembered ${read.length} old games`)
       : read.length === 1 ? `Added a playthrough of ${cleanTitle(read[0].title)}` : `Added ${read.length} playthroughs`;
-    return fix(c, { kind: 'playthroughs', label, scope: {}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
+    const remember=c.body.remember===true;
+    const touched=remember ? [] : read.map(({title,p})=>manualDestination(db,title,p.label).target?.id).filter(Boolean);
+    return fix(c, { kind: 'playthroughs', label, scope: {games:touched}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
       const out = [];
       for (const [i, { title, p }] of read.entries()) {
-        const gid = findOrCreateGame(db, { title:matches?.[i].title || title }, { autoMerge: !matches, now });
+        const gid = matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
+          : manualGame(db,manualDestination(db,title,p.label),null,now);
+        if (matches) {
+          try { dateMemory(p, matches[i].game, rows[i], now); }
+          catch (err) { if (err instanceof HttpError) err.details = {pickIndex:i}; throw err; }
+          if (matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
+        }
         if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
         try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
         out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });
@@ -217,7 +284,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, status?, separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (year or null), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
@@ -246,7 +313,7 @@ export function register(r, app, ctx) {
     if (b.answer != null && b.answer !== 'keep') throw new HttpError(400, 'answer must be "keep" (or send days)');
     const label = b.answer === 'keep' ? `Kept the days guessed for ${fmtMins(lump.minutes)} of ${lump.title}` : `Put ${fmtMins(lump.minutes)} of ${lump.title} on the days you played`;
     return fix(c, { kind: 'which_days', label, scope: { games: [lump.game_id] } }, () => asHttp(() => answerWhichDays(db, b.key, { days: b.days, answer: b.answer })));
-  }, { query: FIX_Q, summary: 'Answer "Which days did you play?" for one lump: the minutes of each day (they must add up to the lump), or "keep" for the guess', body: '{ key, days: { "YYYY-MM-DD": minutes } } | { key, answer: "keep" }', returns: `{ key, days | answer }.${FIX_RET}` });
+  }, { query: FIX_Q, summary: 'Answer "Which days did you play?" for one lump: the minutes of each day (they must add up to the lump), or "keep" for the guess', body: '{ key, days: { "YYYY-MM-DD": whole minutes } } | { key, answer: "keep" }. Use the opaque key returned for this report. Reopen the review if it has changed.', returns: `{ key, days | answer }.${FIX_RET}` });
 
   r.patch('/api/v1/entries/:id/history', (c) => {
     const id = toInt(c.params.id);
@@ -254,7 +321,7 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     const b = c.body || {};
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
-    const label = b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
+    const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
         : Array.isArray(b.stretches) ? `Split ${of} into ${b.stretches.length} stretches`
         : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;
@@ -274,9 +341,26 @@ export function register(r, app, ctx) {
       minutes = Number(b.minutes);
       if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number of minutes, 0 or more');
     }
-    if (!e.baseline_min && !(minutes > 0)) throw new HttpError(400, 'This entry has no pre-tracking history');
+    if (!e.baseline_min && !(minutes > 0) && !('memory_year' in b)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
+    const editedYear = 'memory_year' in b ? setMemoryYear(e,h,b) : null;
+    const floor = byHand && knownLaunch(e);
+    const checkStart = t => {
+      if (floor && t && compareDates(dayOf(t),floor)<0) {
+        throw new HttpError(400,e.title+' came out '+floor+'. Choose a date on or after release, or check the system.');
+      }
+    };
     const saveHistory = () => {
+      if (editedYear) db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify(editedYear),id);
+      else if (isPlaythrough(e) && ('first_played_at' in b || 'last_played_at' in b || 'stretches' in b || b.reset)) {
+        // A later exact date supersedes a remembered year, including a year
+        // whose release day was unavailable when the play was first saved.
+        const meta=JSON.parse(e.meta || '{}');
+        if (meta.memory?.year) {
+          meta.memory.year=null;
+          db.prepare('UPDATE entries SET meta=? WHERE id=?').run(JSON.stringify(meta),id);
+        }
+      }
       // Only a typed playthrough takes its dates from this window. A
       // platform's own first and last played timestamps must stay intact.
       if (isPlaythrough(e) && h.manual !== undefined) {
@@ -294,6 +378,8 @@ export function register(r, app, ctx) {
       // coarse: answered as a period ("mostly 2018"), spread evenly over it - from the release
       // on, when the period began before the game came out
       const from = b.coarse === true ? periodStart(db, e, h, start, end) : start;
+      checkStart(from);
+      checkStart(end);
       h.manual = from || end ? { start: from || undefined, end: end || undefined, ...(b.coarse === true ? { coarse: true } : {}) } : null;
     }
     if ('stretches' in b) {
@@ -307,6 +393,7 @@ export function register(r, app, ctx) {
         const s0 = timeField(x || {}, 'first_played_at'); const e0 = timeField(x || {}, 'last_played_at');
         if (!s0 || !e0) throw new HttpError(400, `stretch ${i + 1} needs first_played_at and last_played_at`);
         if (e0 < s0) throw new HttpError(400, `stretch ${i + 1} ends before it starts`);
+        checkStart(s0);
         if (ts && s0 >= ts) throw new HttpError(400, `stretch ${i + 1} starts after tracking began`);
         const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
         if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `stretch ${i + 1}: minutes must be a whole number, 0 or more`);
@@ -321,7 +408,7 @@ export function register(r, app, ctx) {
       h.manual = { start: rows[0][0], end: rows.at(-1)[1], stretches: rows };
       h.mode = 'auto';
     }
-    if (b.reset) { delete h.manual; h.mode = 'auto'; }
+    if (b.reset) { if (isPlaythrough(e)) h.manual=null; else delete h.manual; h.mode = 'auto'; }
     if (b.acknowledge) {
       // "keep my dates": the evidence that disagrees with them is no longer pointed out
       if (!h.manual) throw new HttpError(400, 'There are no dates of yours to keep');

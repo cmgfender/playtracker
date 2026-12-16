@@ -94,7 +94,7 @@ test('RetroAchievements highlights only matching platforms and never supplies pe
   assert.equal(clues.get('Metroid Prime'), 'Beaten on RetroAchievements');
   assert.throws(() => retroClues({wrong:[]}, games));
   const picks = new Map([[mario.title, {game:games[0], status:'beaten', year:'1996', hours:''}]]);
-  assert.deepEqual(memoryRows(picks), [{...mario, minutes:null}]);
+  assert.deepEqual(memoryRows(picks), [{...mario, status_year:null, minutes:null}]);
   picks.get(mario.title).hours = '-1';
   assert.throws(() => memoryRows(picks));
 });
@@ -114,7 +114,9 @@ test('Remember uses series release identity and preserves editions after save an
     await call('/changes/' + first.change.id + '/undo',{});
   }
   await call('/games',{title:'God of War',merge:false});
-  assert.equal((await list()).filter(g=>g.title==='God of War').length,0);
+  const unsure=(await list()).filter(g=>g.title==='God of War');
+  assert.deepEqual(unsure.map(g=>g.platform).sort(),['ps2','ps4']);
+  assert.ok(unsure.every(g=>g.possible?.length===1));
 });
 
 test('RetroAchievements matches two-name consoles and titles with the article at the end', async () => {

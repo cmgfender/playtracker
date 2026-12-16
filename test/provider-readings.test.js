@@ -39,3 +39,56 @@ for (const platform of ['steam', 'xbox', 'psn', 'custom']) {
     assert.equal(db.prepare("SELECT playtime_min FROM entries WHERE ext_id = 'known'").get().playtime_min, 660);
   });
 }
+
+for (const ahead of [0, 30_000, 118_158, 120_000]) {
+  test(`Steam clock ahead by ${ahead}ms cannot move a session into tomorrow`, () => {
+    const db = openDb(':memory:');
+    try {
+      const settings = new Settings(db);
+      const id = Number(db.prepare("INSERT INTO accounts(platform, name, created_at) VALUES ('steam', 'me', 0)").run().lastInsertRowid);
+      const now = new Date(2026, 2, 13).getTime();
+      const item = { extId: 'one', title: 'One launch', playtimeMin: 0 };
+      run(db, settings, id, [item], now - 6 * H);
+      const report = { ...item, playtimeMin: 109, lastPlayedAt: now - 109 * 60_000 + ahead };
+      run(db, settings, id, [report], now);
+      for (let i = 0; i < 2; i++) {
+        const rows = db.prepare("SELECT * FROM sessions WHERE kind = 'play'").all();
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].minutes, 109);
+        assert.equal(rows[0].started_at, report.lastPlayedAt);
+        assert.equal(rows[0].ended_at, now);
+        assert.equal(rows[0].window_end, now);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM play_days WHERE day >= '2026-03-13' AND minutes > 0").get().n, 0);
+        run(db, settings, id, [report], now + H);
+      }
+    } finally { db.close(); }
+  });
+}
+
+for (const platform of ['xbox', 'psn']) for (const reverse of [false, true]) {
+  test(`${platform}: a daily total cannot be one sitting across another game (reverse=${reverse})`, () => {
+    const db = openDb(':memory:');
+    try {
+      const settings = new Settings(db);
+      const id = Number(db.prepare("INSERT INTO accounts(platform, name, created_at) VALUES (?, 'me', 0)").run(platform).lastInsertRowid);
+      const day = new Date(2026, 0, 24).getTime();
+      const items = [
+        { extId: 'a', title: 'First', playtimeMin: 52, lastPlayedAt: day + 21 * H },
+        { extId: 'b', title: 'Second', playtimeMin: 224, lastPlayedAt: day + 23.5 * H },
+        { extId: 'c', title: 'Earlier', playtimeMin: 45, lastPlayedAt: day + 9 * H },
+      ];
+      if (reverse) items.reverse();
+      run(db, settings, id, items.map(({ extId, title }) => ({ extId, title, playtimeMin: 0 })), day);
+      const stats = run(db, settings, id, items, day + 25 * H);
+      run(db, settings, id, items, day + 26 * H);
+      const rows = db.prepare("SELECT * FROM sessions WHERE kind = 'play' ORDER BY minutes DESC").all();
+      assert.equal(rows.length, 3);
+      assert.deepEqual(rows.map(r => r.minutes), [224, 52, 45]);
+      assert.deepEqual(rows.map(r => r.confidence), ['window', 'pinned', 'pinned']);
+      assert.equal(rows[0].started_at, null);
+      assert.equal(rows[0].window_end, day + 23.5 * H);
+      assert.equal(stats.new_sessions.find(s => s.minutes === 224).confidence, 'window');
+      assert.equal(lifetime(db).total_minutes, 321);
+    } finally { db.close(); }
+  });
+}
