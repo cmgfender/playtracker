@@ -156,7 +156,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   // An account linked after the user remembered a game must respect the
   // same console boundary as Remember opened after an import. Keep the
   // usual grouping of synced games and explicitly combined libraries.
-  const titles=db.prepare('SELECT account_id,title,platform,meta FROM entries WHERE game_id=? AND excluded=0');
+  const titles=db.prepare('SELECT account_id,title,platform,meta,group_key FROM entries WHERE game_id=? AND excluded=0');
   const catalogProvider = ['steam','psn','xbox','nintendo'].includes(account.platform);
   // An account may have been removed and reconnected. A title can change
   // between imports or match two different products in the same store.
@@ -178,14 +178,14 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
     return retained;
   }
-  const accepts=catalogProvider ? game=>{
+  const accepts=catalogProvider ? (game,groupKey)=>{
     const entries=titles.all(game.id);
     // Exact retained matches have already been resolved. A different
     // product ID cannot take over this copy through the title fallback.
     if (entries.some(e=>e.platform==='manual' && safeJson(e.meta,null)?.catalog_copies?.[account.platform])) return false;
-    // The current account has already supplied a different product with
-    // this title. A provider's explicit groupKey is handled before this.
-    if (entries.some(e=>e.account_id===account.id)) return false;
+    // Stores can list a single game twice, each with a separate counter.
+    // Conflicting provider concepts, unlike listing IDs, identify releases.
+    if (groupKey && entries.some(e=>e.platform===account.platform && e.group_key && e.group_key!==groupKey)) return false;
     if (entries.some(e=>e.account_id!=null)) return true;
     // Ordinary imports and deliberately grouped playthroughs must still
     // reconcile with account totals. Only an explicit copy opts out.
@@ -224,7 +224,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // versions of one product (PS4 + PS5) share a game regardless of their titles
       const grouped = it.groupKey ? groupGame.get(it.groupKey) : null;
       const restored = retainedCopies().get(extId);
-      const gameId = restored ?? grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts });
+      const gameId = restored ?? grouped?.game_id ?? findOrCreateGame(db, { title: it.title, coverUrl: it.coverUrl }, { autoMerge, now, accepts: accepts ? game=>accepts(game,it.groupKey) : null });
       const r = insEntry.run(account.id, gameId, account.platform, extId, String(it.title || extId), it.iconUrl || null, it.coverUrl || null,
         playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, now, metaJson, it.groupKey || null);
       entry = { id: Number(r.lastInsertRowid), game_id: gameId, title: it.title, play_count: null };
