@@ -12,6 +12,10 @@ This case stood out in the comparison of #209 and #210. Among 300 interrupted hi
 
 The player can open the estimated visit in Sessions, choose **Choose days without times**, and select **All here** on the first date. A short report qualifies when there is one unconfirmed estimate carrying time on both dates and more than one whole-minute split can fit. Exact and presence-linked play, confirmed days and separately edited data stay protected. No new automatic assumption is made about a launch with no duration.
 
+## Browser timing
+
+The first Chromium run passed the iOS layout. The server test read an empty list after the click because it sampled before the asynchronous editor was ready. It now waits for the second amount to be visible, checks both initial amounts, waits for the updated preview and checks both new amounts. It also verifies the confirmed date and the full game total after Save. The production code is unchanged by this test correction.
+
 ## Checks
 
 - Six new examples failed before the change. The server run passed all 259 checks across placement, corrections, streaks and simulations. The replay for 2176 confirmed that the corrected library keeps all 6,998 minutes, restores 36 played days and matches the real 11-day streak.

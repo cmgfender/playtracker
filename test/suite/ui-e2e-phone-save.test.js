@@ -325,19 +325,28 @@ for (const runtime of ['ios','server']) {
     await p.goto(s.origin+'/sessions');
     await waitView(p);
     await p.locator('[data-sid="'+play.id+'"] [data-edit-session]').click();
-    assert.deepEqual(await p.locator('.steam-estimate strong').allTextContents(),['1h 58m','19m']);
+    // The editor fetches the session after the click. allTextContents()
+    // samples immediately and may see the previous page on a slower API.
+    const amounts=p.locator('.steam-estimate strong');
+    await amounts.nth(1).waitFor({state:'visible'});
+    assert.deepEqual(await amounts.allTextContents(),['1h 58m','19m']);
     await p.getByRole('button',{name:'Choose days without times'}).click();
     const editor=p.locator('.steam-edit');
     await p.getByText(/Finished before midnight/).waitFor();
     const all=editor.getByRole('button',{name:/All here on/});
     assert.equal(await all.count(),1);
     await all.click();
+    const preview=p.locator('.fx-body .steam-distribution strong');
+    await preview.first().filter({hasText:/^2h 17m$/}).waitFor();
+    assert.deepEqual(await preview.allTextContents(),['2h 17m','0m']);
     await p.locator('.fx-body').getByText(/Your total stays at 2h 17m/).waitFor();
     await p.locator('#fx-go:enabled').click();
     await p.locator('.toast-msg').waitFor();
     const saved=await s.ok('/sessions/'+play.id);
     assert.equal(saved.minutes,137);
     assert.equal(saved.note,'Good race');
+    assert.equal(saved.day_confirmed,true);
+    assert.equal((await s.ok('/games/'+game.id)).minutes,137);
     assert.equal(saved.started_at,null);
     assert.equal(new Date(saved.window_start).getDate(),12);
     assert.equal(new Date(saved.window_end).getDate(),12);
