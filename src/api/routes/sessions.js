@@ -15,6 +15,67 @@ import { playedOn } from '../../services/playedon.js';
 import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
+function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
+  const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
+  const own=entries.find(e=>entryId ? e.id===entryId : e.platform==='manual');
+  // A blank manual entry is the destination for logged sessions. Creating
+  // that entry must not erase the only release evidence on the next edit.
+  const floor=(own && knownLaunch(own)) || earliestLaunch(entries);
+  if (floor && dayOf(start)<floor)
+    throw new HttpError(400,gameTitle(gameId)+' came out '+(floor.length===4?'in ':'on ')+floor+'. Choose a later session or open the earlier copy.');
+}
+
+// Both single and combined Add play use the same release, date and identity
+// checks. The caller owns the correction, its preview and its transaction.
+export function prepareSession(ctx, b, now = Date.now()) {
+  const { db } = ctx;
+  const gameId = toInt(b.game_id);
+  const minutes = toInt(b.minutes) ?? (b.hours ? Math.round(Number(b.hours) * 60) : null);
+  checkSelectedGame(db, gameId, b.expected_game);
+  if (!gameId || !db.prepare('SELECT id FROM games WHERE id = ?').get(gameId)) throw new HttpError(400, 'Valid game_id is required');
+  if (!minutes || minutes <= 0 || minutes > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
+  const note = textField(b, 'note', MAX_NOTE);
+  let started = timeField(b, 'started_at');
+  let ended = timeField(b, 'ended_at');
+  const date = timeField(b, 'date');
+  if (!started && !ended && date) {
+    started = date;
+    // a date-only session belongs to that local day: around noon, but it never spills into
+    // the next day (or past now) while it fits
+    if (/^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
+      const dayEnd = dayBound(b.date, true) + 1;
+      started = Math.max(dayBound(b.date, false), Math.min(started, dayEnd - minutes * MIN, now - minutes * MIN));
+    }
+    ended = started + minutes * MIN;
+  }
+  if (started && !ended) ended = started + minutes * MIN;
+  if (!started && ended) started = ended - minutes * MIN;
+  if (!started) { ended = now; started = now - minutes * MIN; }
+  if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
+  if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
+  if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
+  checkSessionDay(ctx, gameId, started);
+  const save = () => {
+    const e = manualEntry(db, gameId, now);
+    const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
+      .run(e.id, minutes, started, ended, started, ended, note, now);
+    db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), last_synced_at = ? WHERE id = ?').run(minutes, ended, now, e.id);
+    if (b.status && STATUSES.includes(b.status)) {
+      const was = db.prepare('SELECT status FROM games WHERE id = ?').get(gameId).status;
+      db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
+      // ("Beat it" with the session: that session dates it)
+      if (was !== b.status) stampStatusDate(db, gameId, b.status, { now });
+      if (was !== b.status && b.status === 'playing') markPlayingNow(db, gameId, now);
+    }
+    // play logged after you set a status (it ended before you did): the date the status gave moves up to it
+    restampStatusDates(db, { now });
+    // (logged play on a wish: you have it now)
+    fulfilWishes(db, { now });
+    return Number(r2.lastInsertRowid);
+  };
+  return {gameId, minutes, save};
+}
+
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
   const { clamp, arr, db, sync, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
@@ -220,64 +281,10 @@ export function register(r, app, ctx) {
   r.get('/api/v1/sessions/:id', (c) => sessionOut(toInt(c.params.id)),
     { summary: 'Get one session', returns: `session: ${SESSION_DOC}; items holds every unlock of the session in unlock order.` });
 
-  function checkSessionDay(gameId,start,entryId) {
-    const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
-    const own=entries.find(e=>entryId ? e.id===entryId : e.platform==='manual');
-    // A blank manual entry is the destination for logged sessions. Creating
-    // that entry must not erase the only release evidence on the next edit.
-    const floor=(own && knownLaunch(own)) || earliestLaunch(entries);
-    if (floor && dayOf(start)<floor)
-      throw new HttpError(400,gameTitle(gameId)+' came out '+(floor.length===4?'in ':'on ')+floor+'. Choose a later session or open the earlier copy.');
-  }
-
   r.post('/api/v1/sessions', (c) => {
-    const b = c.body;
-    const gameId = toInt(b.game_id);
-    const minutes = toInt(b.minutes) ?? (b.hours ? Math.round(Number(b.hours) * 60) : null);
-    checkSelectedGame(db, gameId, b.expected_game);
-    if (!gameId || !db.prepare('SELECT id FROM games WHERE id = ?').get(gameId)) throw new HttpError(400, 'Valid game_id is required');
-    if (!minutes || minutes <= 0 || minutes > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
-    const note = textField(b, 'note', MAX_NOTE);
-    const now = Date.now();
-    let started = timeField(b, 'started_at');
-    let ended = timeField(b, 'ended_at');
-    const date = timeField(b, 'date');
-    if (!started && !ended && date) {
-      started = date;
-      // a date-only session belongs to that local day: around noon, but it never spills into
-      // the next day (or past now) while it fits
-      if (/^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
-        const dayEnd = dayBound(b.date, true) + 1;
-        started = Math.max(dayBound(b.date, false), Math.min(started, dayEnd - minutes * MIN, now - minutes * MIN));
-      }
-      ended = started + minutes * MIN;
-    }
-    if (started && !ended) ended = started + minutes * MIN;
-    if (!started && ended) started = ended - minutes * MIN;
-    if (!started) { ended = now; started = now - minutes * MIN; }
-    if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
-    if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
-    if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
-    checkSessionDay(gameId,started);
-    const logged = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } }, () => tx(db, () => {
-      const e = manualEntry(db, gameId, now);
-      const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
-        .run(e.id, minutes, started, ended, started, ended, note, now);
-      db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), last_synced_at = ? WHERE id = ?').run(minutes, ended, now, e.id);
-      if (b.status && STATUSES.includes(b.status)) {
-        const was = db.prepare('SELECT status FROM games WHERE id = ?').get(gameId).status;
-        db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(b.status, now, gameId);
-        // ("Beat it" with the session: that session dates it)
-        if (was !== b.status) stampStatusDate(db, gameId, b.status, { now });
-        if (was !== b.status && b.status === 'playing') markPlayingNow(db, gameId, now);
-      }
-      // play logged after you set a status (it ended before you did): the date the status gave moves up to it
-      restampStatusDates(db, { now });
-      // (logged play on a wish: you have it now)
-      fulfilWishes(db, { now });
-      return Number(r2.lastInsertRowid);
-    }), (id, change) => ({ ...sessionOut(id), change }));
-    return logged;
+    const {gameId, minutes, save} = prepareSession(ctx, c.body);
+    return fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } },
+      () => tx(db, save), (id, change) => ({ ...sessionOut(id), change }));
   }, { summary: 'Log a manual session', body: '{ game_id, expected_game?: { title, created_at? }, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
 
   // Only manual play owns this timestamp. Preserve independent dates reported by an account or API.
@@ -330,7 +337,7 @@ export function register(r, app, ctx) {
       sets.push('minutes = ?'); args.push(m);
       db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(m - s.minutes, s.entry_id);
     }
-    if (times && s.source==='manual') checkSessionDay(s.game_id,st,s.entry_id);
+    if (times && s.source==='manual') checkSessionDay(ctx, s.game_id, st, s.entry_id);
     if (times) {
       sets.push('started_at = ?', 'ended_at = ?'); args.push(st, en);
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }

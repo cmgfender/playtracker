@@ -26,19 +26,18 @@ async function phone(t, path) {
   return {s,p,h,game};
 }
 
-for (const flow of ['form','sentence','memory','new game','second session']) {
+for (const flow of ['form','sentence','memory','new game','combined sessions']) {
   for (const fault of ['bad JSON','lost reply']) {
     test('Phone save • '+flow+' • '+fault,{skip:skipReason||false},async t=>{
-      const memory=flow==='memory', adding=flow==='new game', split=flow==='second session';
+      const memory=flow==='memory', adding=flow==='new game', split=flow==='combined sessions';
       const {s,p,h,game}=await phone(t,memory?'/librarian/remember':adding?'/library':null);
-      const endpoint=memory?'playthroughs/bulk':adding?'games':'sessions';
+      const endpoint=memory?'playthroughs/bulk':adding?'games':split?'games/'+game.id+'/add-play':'sessions';
       let writes=0, committed=0;
       await p.route('**/api/v1/'+endpoint, async route=>{
         if(route.request().method()!=='POST') return route.continue();
         writes++;
         const response=await route.fetch();
         if(response.ok()) committed++;
-        if(split && writes===1) return route.fulfill({response});
         return fault==='bad JSON'?route.fulfill({status:200,contentType:'application/json',body:'{'}):route.abort('failed');
       });
       const button=name=>p.getByRole('button',{name,exact:true});
@@ -63,13 +62,12 @@ for (const flow of ['form','sentence','memory','new game','second session']) {
       const label=adding?'Check Library':flow==='form'?'Check Sessions':'Check recent fixes';
       const review=button(label);
       await review.waitFor();
-      if(split) await p.getByText(/Saved 1 change/).waitFor();
-      assert.equal(committed,split?2:1);
+      assert.equal(committed,1);
       assert.equal(await p.locator('.toast-msg',{hasText:/Logged|Game saved/}).count(),0);
       await review.click();
       await p.waitForURL('**'+(adding?'/library':flow==='form'?'/sessions':'/librarian/fixes'));
       await h.settle();
-      assert.equal(writes,split?2:1);
+      assert.equal(writes,1);
       assert.equal((await s.ok('/games')).total,memory||adding?2:1);
       assert.equal((await s.ok('/games/'+game.id)).minutes,memory||adding?0:split?180:60);
       assert.deepEqual(h.rec.pageErrors,[]);
@@ -119,10 +117,20 @@ for(const runtime of ['server','ios']) {
     await field.fill('1 hour and 30 minutes 2 days ago and 45m yesterday');
     await p.locator('#fx-go:enabled').waitFor();
     assert.deepEqual(await p.locator('[data-exact-duration]').allTextContents(),['1h 30m','45m']);
+    const preview=p.locator('.fx-body');
+    assert.match(await preview.innerText(),/2h 15m/);
+    assert.match(await preview.innerText(),/undo them in one step/i);
+    assert.equal((await s.ok('/games/'+game.id)).minutes,0);
     await p.locator('#fx-go').click();
     await p.locator('#fx-go').waitFor({state:'detached'});
     const saved=await s.ok('/sessions?game_id='+game.id);
     assert.deepEqual(saved.items.map(x=>x.minutes).sort((a,b)=>a-b),[45,90]);
+    assert.equal((await s.ok('/games/'+game.id)).minutes,135);
+    await p.getByRole('button',{name:'Undo',exact:true}).click();
+    await p.locator('.toast-msg',{hasText:'Undone'}).waitFor();
+    assert.equal((await s.ok('/games/'+game.id)).minutes,0);
+    await p.getByRole('button',{name:'Redo',exact:true}).click();
+    await p.locator('.toast-msg',{hasText:'Done again'}).waitFor();
     assert.equal((await s.ok('/games/'+game.id)).minutes,135);
     assert.deepEqual(h.rec.pageErrors,[]);
   });

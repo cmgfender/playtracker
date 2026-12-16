@@ -3,7 +3,7 @@ import {
   esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
-import { effectHtml, uncertainPhoneSave, reviewSave, expectedGame, changeToast, changesToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
+import { effectHtml, uncertainPhoneSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 
@@ -836,50 +836,39 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
       request: async (dry) => {
         const { sessions, plays } = say.split();
         const ptMins = plays.reduce((a, p) => a + (p.minutes || 0), 0);
-        const sWords = (xs) => xs.map((p) => { const l = dayLabel(new Date(`${p.from}T12:00`)); return `${fmtMin(p.minutes)} ${/^(Today|Yesterday)$/.test(l) ? l.toLowerCase() : `on ${l}`}`; }).join(', ');
+        const combined = sessions.length > 1 || (sessions.length && plays.length);
+        const history = plays.length ? say.body(false) : null;
+        // Freeze the selected game and every row before awaiting a write.
+        const id = picked.id;
+        const expected_game = expectedGame(picked);
+        const path = combined ? `/games/${id}/add-play` : history ? `/games/${id}/playthroughs` : '/sessions';
+        const body = combined ? {
+          expected_game, sessions:sessions.map(sessionBody),
+          plays:history ? (history.plays || [history]) : [],
+        } : history ? {...history, expected_game} : sessionBody(sessions[0]);
+        const request = fixCall(path, {body});
         if (dry) {
-          // The preview previously validated only the first part. A later
-          // invalid session could leave a partly saved sentence on the phone.
-          if (state.runtime === 'ios') {
-            for (const p of sessions.slice(plays.length ? 0 : 1)) {
-              await fixCall('/sessions', { body: sessionBody(p) })(true);
-            }
-          }
-          if (plays.length) {
-            const r = await fixCall(`/games/${picked.id}/playthroughs`, { body: { ...say.body(false), expected_game: expectedGame(picked) } })(true);
-            const warn = [say.warn(), sessions.length ? `Also logged as ${sessions.length === 1 ? 'a session' : 'sessions'}: ${sWords(sessions)}.` : '', assumedWords(ptMins)].filter(Boolean).join(' ');
-            return warn ? { ...r, warn: esc(warn) } : r;
-          }
-          const r = await fixCall('/sessions', { body: sessionBody(sessions[0]) })(true);
-          const warn = [say.warn(), sessions.length > 1 ? `And ${sessions.length - 1} more: ${sWords(sessions.slice(1))}.` : ''].filter(Boolean).join(' ');
+          const r = await request(true);
+          const warn = [say.warn(), combined ? 'These plays will save together. You can undo them in one step.' : '', assumedWords(ptMins)].filter(Boolean).join(' ');
           return warn ? { ...r, warn: esc(warn) } : r;
         }
         await say.saveEras();
-        const done = [];
         try {
-          if (plays.length) {
-            const result = await api(`/games/${picked.id}/playthroughs`, { method: 'POST', body: { ...say.body(false), expected_game: expectedGame(picked) } });
-            if (state.runtime === 'ios' && !result?.playthrough_id) throw new Error('Missing playthrough receipt');
-            done.push(result);
+          const result = await request(false);
+          if (combined) {
+            if (result?.game_id !== id || result?.session_ids?.length !== sessions.length ||
+                result?.playthrough_ids?.length !== plays.length || !result.change?.id) throw new Error('Missing combined receipt');
+          } else if (state.runtime === 'ios') {
+            if (history ? !result?.playthrough_id : (!result?.id || result.game_id !== id || result.minutes !== body.minutes))
+              throw new Error('Missing play receipt');
           }
-          for (const p of sessions) {
-            const body = sessionBody(p);
-            const result = await api('/sessions', { method: 'POST', body });
-            if (state.runtime === 'ios' && (!result?.id || result.game_id !== body.game_id || result.minutes !== body.minutes)) throw new Error('Missing session receipt');
-            done.push(result);
-          }
+          return result;
         } catch (err) {
-          if (uncertainPhoneSave(err) || (state.runtime === 'ios' && done.length)) {
-            throw Object.assign(new Error('Check recent fixes before adding again.'), { checkPlay:true, confirmed:done.length });
+          if (uncertainPhoneSave(err) || (combined && (!err?.status || err.status >= 500 || err.status === 408))) {
+            throw Object.assign(new Error('Check recent fixes before adding again.'), { checkPlay:true });
           }
           throw err;
         }
-        const changes = done.map((r) => r.change).filter(Boolean);
-        return { change: changes.length === 1 ? changes[0] : null, changes, title: picked.title, minutes: ptMins + sessions.reduce((a, p) => a + p.minutes, 0) };
-      },
-      done: (res) => {
-        if (res.changes.length > 1) changesToast(res.changes, `Added ${fmtMin(res.minutes)} of ${res.title}`, onDone);
-        onDone(res);
       },
     }],
     onDone,

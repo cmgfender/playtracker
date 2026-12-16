@@ -1,4 +1,5 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
+import { prepareSession } from './sessions.js';
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
 import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
@@ -156,6 +157,50 @@ export function register(r, app, ctx) {
   };
   r.get('/api/v1/playthroughs/platforms', () => ({ items: playedOnList() }),
     { summary: 'The platforms a playthrough can name (any other name is kept as you write it), with the other names each is known by', returns: '{ items: [{ platform, label, aliases: [normalised names: "n64", "nintendo64"] }] }' });
+  function readPlays(gid, b, now) {
+    return b.plays.map((x, i) => {
+      try {
+        const p = readRelease(gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, now);
+        checkPlaythrough(db, p.onGame ?? gid, p);
+        return p;
+      } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
+    });
+  }
+
+  // One sentence may describe both a playthrough and individual sessions.
+  // Use a distinct route so an older server cannot silently save only part.
+  r.post('/api/v1/games/:id/add-play', (c) => {
+    const gid = toInt(c.params.id);
+    const { sessions, plays = [], expected_game } = c.body || {};
+    if (!Array.isArray(sessions) || !sessions.length || !Array.isArray(plays) || sessions.length + plays.length > 40)
+      throw new HttpError(400, 'Add at least one session and up to 40 plays in total.');
+    checkSelectedGame(db, gid, expected_game);
+    if (!gid || !db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
+    const now = Date.now();
+    const ps = readPlays(gid, {...c.body, plays}, now);
+    const rows = sessions.map((s, i) => {
+      if (!s || typeof s !== 'object' || Array.isArray(s) || (s.game_id != null && s.game_id !== gid))
+        throw new HttpError(400, `Session ${i+1} needs to be for the selected game.`);
+      try { return prepareSession(ctx, {...s, game_id:gid}, now); }
+      catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        throw new HttpError(err.status, `Session ${i+1}: ${err.message}`);
+      }
+    });
+    const count = ps.length + rows.length;
+    const minutes = [...ps, ...rows].reduce((sum, p) => sum + p.minutes, 0);
+    const games = [...new Set([gid, ...ps.map(p => p.onGame ?? gid)])];
+    const label = games.length > 1 ? `Added ${fmtMins(minutes)} across ${games.length} games`
+      : `Added ${fmtMins(minutes)} of ${gameTitle(gid)} in ${count} ${ps.length ? 'plays' : count === 1 ? 'session' : 'sessions'}`;
+    return fix(c, {kind:ps.length ? 'playthrough' : 'log_session', label, scope:{games}}, () => {
+      const playthrough_ids = ps.map((p,i) => insertPlaythrough(db, p.onGame ?? gid, p, {now:now+i, settings:settings.all(), statuses:STATUSES}));
+      const session_ids = rows.map(row => row.save());
+      return {game_id:gid, session_ids, playthrough_ids};
+    });
+  }, {query:FIX_Q, summary:'Save one Add play sentence and undo it in one step',
+    body:'{ expected_game?, sessions: [manual sessions for this game], plays?: [playthroughs] } (up to 40 combined)',
+    returns:`{ game_id, session_ids, playthrough_ids }.${FIX_RET}`});
+
   r.post('/api/v1/games/:id/playthroughs', (c) => {
     const gid = toInt(c.params.id);
     checkSelectedGame(db, gid, c.body?.expected_game);
@@ -166,15 +211,12 @@ export function register(r, app, ctx) {
     if (b.plays != null) {
       if (!Array.isArray(b.plays) || !b.plays.length) throw new HttpError(400, 'plays must be a list of plays');
       if (b.plays.length > 40) throw new HttpError(400, 'At most 40 plays at a time');
-      const ps = b.plays.map((x, i) => {
-        try {
-          const p = readRelease(gid, { ...(x && typeof x === 'object' ? x : {}), said: x?.said ?? b.said, keep_assumed: x?.keep_assumed ?? b.keep_assumed }, now);
-          checkPlaythrough(db, p.onGame ?? gid, p);
-          return p;
-        } catch (e) { throw Object.assign(new HttpError(e.status || 400, b.plays.length > 1 ? `Play ${i + 1}: ${e.message}` : e.message), e.body ? { body: e.body } : {}); }
-      });
+      const ps = readPlays(gid, b, now);
       const mins = ps.reduce((a, p) => a + p.minutes, 0);
-      const label = ps.length === 1 ? `Added a playthrough of ${gameTitle(gid)} on ${ps[0].label}${mins ? ` (${fmtMins(mins)})` : ''}` : `Added ${ps.length} plays of ${gameTitle(gid)}${mins ? ` (${fmtMins(mins)})` : ''}`;
+      const targets = [...new Set(ps.map(p => p.onGame ?? gid))];
+      const what = targets.length > 1 ? `across ${targets.length} games` : `of ${gameTitle(targets[0])}`;
+      const label = (ps.length === 1 ? `Added a playthrough ${what} on ${ps[0].label}` : `Added ${ps.length} plays ${what}`)
+        + (mins ? ` (${fmtMins(mins)})` : '');
       return fix(c, { kind: 'playthrough', label, scope: { games: [...new Set([gid, ...ps.map((p) => p.onGame ?? gid)])] } }, () => tx(db, () => {
         const ids = ps.map((p, i) => insertPlaythrough(db, p.onGame ?? gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }));
         return { playthrough_id: ids[0], playthrough_ids: ids, game_id: gid, ...(ps.some((p) => p.onGame) ? { game_ids: [...new Set(ps.map((p) => p.onGame ?? gid))] } : {}) };
