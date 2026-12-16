@@ -63,6 +63,7 @@ function streakReview(streak, platform) {
   return `<details class="streak-review">
     <summary>How is my streak counted?</summary>
     <p>Each day needs at least one minute of recorded play. Your current streak can end today or yesterday.</p>
+    <p>If a visit could fall on either side of midnight, we count the day with more play. Both dates count when at least a minute had to fall on each.</p>
     <p>Your best streak uses all tracked days${platform ? ' on '+esc(plat(platform).label) : ''}, even outside the chart range. When a service sends only a total, estimated dates can affect the count.</p>
     <a class="btn" data-link href="/sessions?${esc(params.toString())}">
       <span>Review your longest streak<br><span class="small muted">${date(from)}${to === from ? '' : ' – '+date(to)}</span></span>

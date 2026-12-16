@@ -192,7 +192,7 @@ const ZONES = process.env.STRESS_TZ ? [process.env.STRESS_TZ] : ['America/New_Yo
 function historySeeds(tz,platform,presence) {
   if (process.env.STRESS_SEED || process.env.STRESS_SEEDS || process.env.STRESS_TZ || tz !== 'America/New_York') return SEEDS;
   if (platform==='steam') return presence ? [...SEEDS,2155] : [...SEEDS,2103,2115];
-  if (platform==='psn' && presence) return [...SEEDS,2119,2141];
+  if (platform==='psn') return presence ? [...SEEDS,2119,2141] : [...SEEDS,2138];
   return SEEDS;
 }
 for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (const presence of [true, false]) for (const seed of historySeeds(tz,platform,presence)) {
@@ -204,8 +204,9 @@ for (const tz of ZONES) for (const platform of ['steam', 'psn', 'xbox']) for (co
       assert.equal(stats.all.tracked_minutes, Math.round(play), 'all-time stats = tracked play');
       assert.equal(stats.life.tracked_minutes, play, 'lifetime = tracked play');
       assert.equal(stats.all.series.reduce((a, x) => a + x.minutes, 0) >= play - stats.all.series.length, true, 'series adds up');
-      if (presence) {
-        // live presence saw every sitting: streaks and days played are the true ones
+      // The two overnight visits in PSN 2138 have enough timing evidence
+      // to recover both dates even with no presence checks.
+      if (presence || (platform === 'psn' && seed === 2138 && tz === 'America/New_York' && !process.env.STRESS_OFF)) {
         assert.deepEqual(stats.all.streaks, stats.trueStreak, 'streaks match the truth');
         assert.equal(stats.all.days_played, [...stats.trueDays.values()].filter((m) => m >= 1).length, 'days played match the truth');
       }

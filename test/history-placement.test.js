@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { applyItems, parseAccount } from '../src/services/sync.js';
-import { dayKey } from '../src/services/stats.js';
+import { computeStats, dayKey } from '../src/services/stats.js';
 import { steamDays, answerWhichDays } from '../src/services/gaps.js';
 
 process.env.TZ = 'America/New_York';
@@ -83,6 +83,55 @@ test('PlayStation: a report later than the usual lag puts the sitting where it e
   assert.deepEqual([s[0].minutes, s[0].ended_at, s[0].started_at], [83, at(17, 0, 1), at(16, 22, 38)]);
   assert.ok(days()['2026-03-16'] >= 80, JSON.stringify(days()));
 });
+
+// A cached report can arrive after the only launch ended. A second
+// clean read must give the same dates as an on-time counter.
+for (const [kind, count, minutes, pin] of [
+  ['cached', 11, 680, true],
+  ['on time', 11, 680, true],
+  ['daily', 11, 680, true],
+  ['twelve hours', 11, 720, true],
+  ['longer than the model allows', 11, 721, false],
+  ['no count', null, 680, false],
+  ['two launches', 12, 680, false],
+  ['old finish', 11, 680, false],
+  ['conflicting launch', 11, 680, false],
+  ['previous finish', 11, 680, false],
+  ['inconsistent first play', 11, 680, false],
+  ['after a week', 11, 680, false],
+]) {
+  test('PlayStation overnight • '+kind, t => {
+    const {db, sync, plays, days} = account('psn');
+    t.after(() => db.close());
+    const end = at(26,4,25);
+    const start = end - minutes * MIN;
+    const game = (total, finish, launches) => ({
+      extId:'one', title:'One', playtimeMin:total, lastPlayedAt:finish, playCount:launches,
+      firstPlayedAt:kind === 'inconsistent first play' ? at(25,18) : at(10,18)
+    });
+    const prior = game(700,kind === 'previous finish' ? at(25,20) : at(24,21),10);
+    sync(at(25,13), [prior]);
+    if (kind !== 'daily') {
+      sync(at(26,1), [prior]);
+      if (kind !== 'on time') sync(at(26,7), [prior]);
+    }
+    const now = kind === 'old finish' ? at(26,19) : kind === 'after a week' ? at(33,13) :
+      kind === 'on time' ? at(26,7) : at(26,13);
+    const report = [game(700 + minutes, end, count)];
+    if (kind === 'conflicting launch') report.push({extId:'two', title:'Two', playtimeMin:0, lastPlayedAt:at(25,23)});
+    sync(now, report);
+    sync(now + 60 * MIN, report);
+    const saved = plays();
+    assert.equal(saved.reduce((n,s) => n+s.minutes,0), minutes);
+    if (!pin) {
+      assert.equal(saved.some(s => s.started_at === start && s.ended_at === end),false);
+      return;
+    }
+    assert.deepEqual(saved.map(s=>[s.started_at,s.ended_at,s.confidence]), [[start,end,'pinned']]);
+    assert.deepEqual(days(), {'2026-03-25':minutes-265,'2026-03-26':265});
+    assert.equal(computeStats(db, {range:'all',now}).streaks.longest,2);
+  });
+}
 
 for (const platform of ['steam','psn']) {
   test(platform + ' • a long sitting crosses an earlier report and keeps its first evening', t => {

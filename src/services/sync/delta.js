@@ -364,6 +364,21 @@ export function deltaRecorder(env) {
           started:launch, ended:end, confidence:'pinned', device, note:baseNote });
         return;
       }
+      // A completed PlayStation launch can fit inside a daily check, or
+      // end before a cached check. Its duration and finish still place
+      // it across midnight. A long gap or another game makes that unsafe.
+      if (env.account.platform === 'psn' && oneLaunch && model.lastPlayed === 'end' &&
+          !isGap(ws, we) && !observed && !pending.length && !env.initial &&
+          remaining <= model.max_session_min && lp > 0 && lp <= we &&
+          we - lp <= model.max_session_min * MIN) {
+        const start = lp - remaining * MIN;
+        if (start >= Math.max(launch || 0, entry.first_played_at || 0, it.firstPlayedAt || 0) &&
+            !otherLaunch(env, entry, start, lp) && !occupied({ id:-1 }, start, lp)) {
+          play(entry, title, { minutes:remaining, windowStart:Math.min(ws,start), windowEnd:we,
+            started:start, ended:lp, confidence:'pinned', device, note:baseNote });
+          return;
+        }
+      }
       if (oneLaunch && model.lastPlayed === 'end' && lp > ws && lp <= we && lp - remaining * MIN < ws) {
         const start = lp - remaining * MIN;
         if (!launch || start >= launch) {

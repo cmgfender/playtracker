@@ -1,6 +1,6 @@
 // "Days in a row" and "days with tracked play": minutes spread over days without a sync count on
 // the days they were spread over (step G uses what the platform says), and a sync window across
-// midnight is one day, not two. When every day with play is in the streak, the coming milestone is
+// midnight normally counts once. When every day with play is in the streak, the coming milestone is
 // said once. Imported Xbox history (TrueAchievements) never lands in this year's hours.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,6 +66,25 @@ test('a sync window across midnight is one day of play, the one most of it lies 
     assert.equal(s.current, 1, 'the window counts once, yesterday; today has no play yet');
   } finally { w.a.close(); }
 });
+
+// A 125-minute visit from 23:08 to 01:23 needs time on both
+// dates. 83 minutes could all fit after midnight. Allow for seconds.
+for (const [minutes, drift, expected] of [[125,0,2],[83,0,1],[84,0,2],[84,1000,1],[136,0,1]]) {
+  test('streak • '+minutes+' minutes in an overnight window, '+drift+' ms drift', () => {
+    const w = world();
+    try {
+      const midnight = new Date(2026,2,13).getTime();
+      w.window(midnight-52*60000,midnight+83*60000+drift,minutes);
+      w.done();
+      for (const scope of [{},{platform:'xbox'},{gameId:1}]) {
+        const result = computeStats(w.d, {...scope,range:'all',now:midnight+3*H});
+        assert.equal(result.streaks.longest,expected);
+        assert.equal(result.streaks.current,expected);
+        assert.equal(result.tracked_minutes,minutes);
+      }
+    } finally { w.a.close(); }
+  });
+}
 
 test('when every day with play is in the streak, "days in a row" is listed and "days with tracked play" is not', () => {
   const w = world();
