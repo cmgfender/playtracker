@@ -162,3 +162,74 @@ for (const previous of [0,90]) test('Steam • delayed report after two empty re
   assert.deepEqual(plays().map(s=>[s.started_at,s.ended_at,s.minutes]),[[start,end,218]]);
   assert.deepEqual(days(),{'2026-03-02':57,'2026-03-03':161});
 });
+
+test('Steam can correct the launch time without rewriting a personal note', () => {
+  const { db, sync, plays } = account('steam');
+  try {
+    const report = (playtimeMin, lastPlayedAt) => [{ extId: '7', title: 'Hades', playtimeMin, lastPlayedAt }];
+    sync(at(24, 4), report(300, at(22, 20)));
+    const launch = at(25, 1);
+    sync(at(25, 4), report(360, launch));
+    const [first] = plays();
+    assert.equal(first.started_at, launch);
+    db.prepare('UPDATE sessions SET note=? WHERE id=?').run('Cleared the third room', first.id);
+    sync(at(26, 4), report(600, launch));
+    const after = plays();
+    assert.equal(after.reduce((n, s) => n + s.minutes, 0), 300);
+    assert.equal(after.find(s => s.started_at === launch).minutes, 240);
+    assert.equal(after.find(s => s.id === first.id).note, 'Cleared the third room');
+  } finally { db.close(); }
+});
+
+// The closing poll interpolates an end between observations. A platform
+// reading can narrow that interval even if the last minutes arrive late.
+for (const platform of ['steam', 'psn', 'xbox']) {
+  for (const extra of [0, 1, 8]) {
+    test(platform + ' • last seen at midnight • continued for ' + extra + ' minutes', t => {
+      const { db, sync, days, plays } = account(platform);
+      t.after(() => db.close());
+      const midnight = at(30, 0), start = midnight - 88 * MIN, end = midnight + extra * MIN;
+      const title = 'One evening';
+      const item = (n, stamp) => [{ extId: '1', title, playtimeMin: n, lastPlayedAt: stamp }];
+      sync(at(29, 18), item(1000, at(25, 20)));
+      const observed = start + (platform === 'steam' ? MIN : -MIN);
+      db.prepare("INSERT INTO presence(account_id,ext_id,started_at,last_seen_at) VALUES(1,'1',?,?)")
+        .run(observed, midnight - 5 * MIN);
+      if (platform === 'xbox') sync(midnight, item(1075, midnight));
+      const seen = extra >= 8 ? midnight + 7 * MIN : midnight;
+      db.prepare('UPDATE presence SET last_seen_at=?, ended_at=?').run(seen, seen + 2 * MIN);
+      const latest = item(1088 + extra, platform === 'steam' ? start : end);
+      sync(at(30, 1), latest);
+      sync(at(30, 2), latest);
+      const [session] = plays();
+      assert.equal(plays().length, 1);
+      assert.equal(session.minutes, 88 + extra);
+      assert.equal(session.ended_at, end);
+      assert.deepEqual(days(), { '2026-03-29': 88, ...(extra ? { '2026-03-30': extra } : {}) });
+    });
+  }
+}
+
+for (const occupied of ['free', 'next game', 'already credited']) {
+  test('Xbox • the first report after a missed poll ends after midnight • ' + occupied, t => {
+    const { db, sync, plays, days } = account('xbox');
+    t.after(() => db.close());
+    const item = (playtimeMin, lastPlayedAt) => [{ extId: '1', title: 'Quick round', playtimeMin, lastPlayedAt }];
+    sync(at(28, 23), item(924, at(26, 20)));
+    const observe = db.prepare('INSERT INTO presence(account_id,ext_id,started_at,last_seen_at,ended_at) VALUES(1,?,?,?,?)');
+    observe.run('1', at(28, 23, 47), at(28, 23, 55), at(28, 23, 57));
+    if (occupied === 'next game') observe.run('2', at(28, 23, 58), at(29, 0, 10), at(29, 0, 11));
+    if (occupied === 'already credited') {
+      const entry = db.prepare('SELECT id FROM entries WHERE ext_id=?').get('1');
+      db.prepare("INSERT INTO sessions(entry_id,source,kind,minutes,started_at,ended_at,created_at) VALUES(?,'manual','play',2,?,?,?)")
+        .run(entry.id, at(28, 23, 58), at(29, 0), at(29, 0));
+    }
+    sync(at(29, 0, 15), item(940, at(29, 0, 1)));
+    const play = plays().find(s => s.source === 'sync');
+    assert.equal(play.minutes, 16);
+    if (occupied === 'free') {
+      assert.equal(play.ended_at, at(29, 0, 1));
+      assert.deepEqual(days(), { '2026-03-28': 15, '2026-03-29': 1 });
+    } else assert.ok(play.ended_at <= at(28, 23, 58));
+  });
+}

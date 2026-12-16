@@ -34,7 +34,13 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 function lumpRows(db, { gameId = null, entryId = null, syncId } = {}) {
   // (all of them: a scan of the table, cheaper than the kind index looking up every play row)
   // Older builds could leave a corrected, exact time in the review queue.
-  const where = ["s.basis = 'gap'", "s.confidence IS NOT 'exact'", gameId || entryId ? "s.kind = 'play'" : "+s.kind = 'play'"];
+  // Old versions also left personal notes on rows a day answer would
+  // delete. Only the two notes generated for estimated days can be replaced.
+  const where = [
+    "s.basis = 'gap'", "s.confidence IS NOT 'exact'",
+    "(s.note IS NULL OR s.note IN ('', 'Spread over the days since the last sync', 'Includes offline play reported on reconnect'))",
+    gameId || entryId ? "s.kind = 'play'" : "+s.kind = 'play'"
+  ];
   const args = [];
   if (gameId) { where.push('e.game_id = ?'); args.push(gameId); }
   if (entryId) { where.push('e.id = ?'); args.push(entryId); }

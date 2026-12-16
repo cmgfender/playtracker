@@ -172,3 +172,14 @@ for (const action of ['baseline', 'play', 'delete']) {
     assert.deepEqual(rows().map(x => x.kind), action === 'delete' ? [] : [action, action]);
   });
 }
+
+for (const note of ['Kitchen couch', 'New game plus • 夕暮れ', 'Earlier sitting with Dad']) {
+  test('Review protects a note saved before upgrading • ' + note, async t => {
+    const { db, id } = await seed(t, { gap: true });
+    const [q] = (await call('/which-days?all=1')).items;
+    db.prepare('UPDATE sessions SET note=? WHERE id=?').run(note, id);
+    await call('/which-days', { key: q.key, days: { '2025-05-11': 180 } }, 404);
+    assert.equal((await call('/sessions/' + id)).note, note);
+    assert.deepEqual((await call('/which-days?all=1')).items, []);
+  });
+}

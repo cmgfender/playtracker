@@ -1440,13 +1440,15 @@ export function joinSittings(db, account) {
   const provider = providers[account.platform];
   if (!modelFor(provider, account).countsInProgress()) return 0;
   const gap = Math.max(REJOIN_MIN, 3 * (provider?.profile?.presence?.interval_sec || 120) * 1000);
-  const rows = db.prepare(`SELECT s.id, s.entry_id, s.minutes, s.started_at, s.ended_at, s.window_end, s.source, s.confidence FROM sessions s JOIN entries e ON e.id = s.entry_id
+  const rows = db.prepare(`SELECT s.id, s.entry_id, s.minutes, s.started_at, s.ended_at, s.window_end, s.source, s.confidence, s.note FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.account_id = ? AND s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL ORDER BY s.started_at, s.id`).all(account.id);
   let n = 0;
   tx(db, () => {
     let prev = null;
     for (const r of rows) {
-      const whole = (x) => x.source === 'sync' && x.confidence === 'exact';
+      // These may be separately annotated plays from an older library.
+      // Folding would delete the later note or change what the first describes.
+      const whole = (x) => x.source === 'sync' && x.confidence === 'exact' && !x.note;
       if (prev && whole(prev) && whole(r) && r.entry_id === prev.entry_id && r.started_at >= prev.ended_at && r.started_at - prev.ended_at <= gap) {
         prev.minutes += r.minutes; prev.ended_at = r.ended_at; prev.window_end = Math.max(prev.window_end || 0, r.window_end || 0, r.ended_at);
         db.prepare('UPDATE sessions SET minutes = ?, ended_at = ?, window_end = ? WHERE id = ?').run(prev.minutes, prev.ended_at, prev.window_end, prev.id);

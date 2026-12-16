@@ -48,10 +48,21 @@ export function deltaRecorder(env) {
       const credit = (sp, m, wsFor, weFor) => {
         if (m <= 0) return;
         let end = sp.ended_at ?? sp.last_seen_at;
+        // Closing a poll adds half an interval to the last live sighting.
+        // A matching counter and timestamp can end that interval earlier.
+        // Do not trim a real observation, a different launch or an offline lump.
+        if (sp.ended_at && sp.last_seen_at && sp.ended_at > sp.last_seen_at &&
+            !offline && it.lastPlayedAt && spans.length + pending.length === 1) {
+          const length = (spanUsed(sp) + m) * MIN;
+          const reported = model.lastPlayed === 'start' ? it.lastPlayedAt + length : it.lastPlayedAt;
+          if (reported >= sp.last_seen_at && reported > sp.started_at && reported < end &&
+              Math.abs(reported - length - sp.started_at) <= 5 * MIN) end = reported;
+        }
         // A delayed counter can finish a periodic session after the final
         // successful poll. Fit only the shortfall corroborated by the end
         // stamp. Never extend into another game or into the future.
-        if (sp.session_id && sp.ended_at && spans.length === 1 && !pending.length &&
+        // A skipped sync can make this the first credit for a closed span.
+        if (sp.id && sp.ended_at && spans.length === 1 && !pending.length &&
             model.countsInProgress() && model.lastPlayed === 'end' && !offline &&
             it.lastPlayedAt > end && it.lastPlayedAt <= now && it.lastPlayedAt - end <= 15 * MIN) {
           const needed = sp.started_at + (spanUsed(sp) + m) * MIN;
@@ -62,7 +73,7 @@ export function deltaRecorder(env) {
               UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
               WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
               LIMIT 1`);
-            if (!occupied.get(env.account.id, sp.id, until, end, env.account.id, sp.session_id, until, end)) end = until;
+            if (!occupied.get(env.account.id, sp.id, until, end, env.account.id, sp.session_id ?? -1, until, end)) end = until;
           }
         }
         if (sp.session_id) {
@@ -224,7 +235,7 @@ export function deltaRecorder(env) {
       const clash = pinnedAt.get(entry.id, it.lastPlayedAt);
       if (clash) {
         const end = it.lastPlayedAt - 5 * MIN;
-        unpin.run(Math.max(clash.window_start ?? end - (clash.minutes + 120) * MIN, end - (clash.minutes + 120) * MIN), end, 'Re-placed: the launch time belonged to a later session', clash.id);
+        unpin.run(Math.max(clash.window_start ?? end - (clash.minutes + 120) * MIN, end - (clash.minutes + 120) * MIN), end, clash.note ?? 'Re-placed: the launch time belonged to a later session', clash.id);
       }
     }
 
@@ -253,13 +264,17 @@ export function deltaRecorder(env) {
         const watchedDays = new Set(spans.map((sp) => startOfDay(sp.started_at)));
         const learned = typical !== TYPICAL_SESSION;
         const pinOn = (m, ds) => (anchor ? model.pin(m, ds, we, lp) : null);
-        const place = (m, ds, de, last, note) => {
+        const place = (m, ds, de, last, note, dated = false) => {
           if (m <= 0 || de <= ds) return;
           const day = startOfDay(ds);
           gapLoad.set(day, (gapLoad.get(day) || 0) + m);
           const pin = last ? pinOn(m, ds) : null;
-          if (pin) keep(play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote }));
-          else keep(play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? note }));
+          const id = pin
+            ? play(entry, title, { minutes: m, windowStart: ws, windowEnd: we, ...pin, confidence: 'pinned', device, note: baseNote })
+            : play(entry, title, { minutes: m, windowStart: ds, windowEnd: de - 1, confidence: 'window', device, note: baseNote ?? note });
+          // A provider can know the day without knowing the clock. The
+          // day picker replaces its rows, so only send it uncertain days.
+          if (!dated) keep(id);
         };
         // `minutes` over the days of [a, b): `days` of them had play when the platform says how many
         const spread = (minutes, a, b, { last = false, days = null } = {}) => {
@@ -343,7 +358,7 @@ export function deltaRecorder(env) {
         const exact = byDay.reduce((x, d) => x + d.minutes, 0);
         if (byDay.length && exact <= rest) {
           const lastDay = startOfDay(end - 1);
-          for (const d of byDay) place(d.minutes, Math.max(ws, d.start), Math.min(we, addDays(d.start, 1)), d.start === lastDay, 'The day Nintendo says it was played');
+          for (const d of byDay) place(d.minutes, Math.max(ws, d.start), Math.min(we, addDays(d.start, 1)), d.start === lastDay, 'The day Nintendo says it was played', true);
           rest -= exact;
           if (playedDays) playedDays = Math.max(0, playedDays - byDay.length);
           // the recent days Nintendo lists, played or not: earlier play is before them
