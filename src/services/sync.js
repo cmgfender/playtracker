@@ -446,6 +446,7 @@ export class SyncService {
     this.presencePaused = false; // the iOS app in the background: no live polls, scheduled syncs only
     this.timer = null;
     this.stopping = false;
+    this.closed = false; // a shutdown invalidates active polls, a pause in enrichment does not
   }
 
   account(id) {
@@ -1192,7 +1193,7 @@ export class SyncService {
     this.presencePolls.set(account.id, st);
     const now = Date.now();
     const ctx = this.ctxFor(account);
-    const live = () => this.presencePolls.get(account.id) === st && !this.stopping;
+    const live = () => this.presencePolls.get(account.id) === st;
     try {
       const res = await provider.presence(account, ctx);
       if (!live()) return; // paused, locked, disconnected or credentials changed during this request
@@ -1301,7 +1302,7 @@ export class SyncService {
       for (const {id} of rows) {
         // A preceding account's poll may have yielded across a lock or
         // settings edit. Never poll a snapshot of the previous credentials.
-        if (this.stopping || (this.presencePaused && !returning)) return;
+        if (this.closed || (this.presencePaused && !returning)) return;
         const a = this.account(id);
         if (!a?.enabled) continue;
         const provider = providers[a.platform];
@@ -1345,7 +1346,7 @@ export class SyncService {
     const run = () => {
       // A timer can fire during a short iOS save window. Only the host's
       // explicit syncDue may start a new import while backgrounded.
-      if (this.ticking || this.presencePaused || this.stopping) return;
+      if (this.ticking || this.presencePaused || this.closed) return;
       this.ticking = true;
       tick().catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
     };
@@ -1389,6 +1390,8 @@ export class SyncService {
 
   stop() {
     this.stopping = true;
+    this.closed = true;
+    this.presencePolls.clear();
     clearInterval(this.timer);
     clearTimeout(this.firstTick);
     clearTimeout(this.coverTimer);

@@ -366,3 +366,27 @@ for (const action of ['pause','turn off tracking','background','disconnect','cha
     }
   });
 }
+
+import { Settings } from '../src/services/settings.js';
+import { SyncService } from '../src/services/sync.js';
+
+for (const shutdown of [false,true]) {
+  test('Poll already in flight • '+(shutdown?'discard on shutdown':'keep when only enrichment pauses'),async t=>{
+    const db=openDb(':memory:');
+    const service=new SyncService({db,settings:new Settings(db),log:{info(){},warn(){},error(){}}});
+    t.after(()=>{service.stop();db.close();});
+    const id=Number(db.prepare("INSERT INTO accounts(platform,name,created_at) VALUES ('steam','Me',0)").run().lastInsertRowid);
+    let release;
+    const pending=new Promise(resolve=>{release=resolve;});
+    provider(t,'steam',async()=>result(0));
+    providers.steam.presence=()=>pending;
+    const poll=service.pollPresence(service.account(id));
+    if (shutdown) service.stop();
+    else service.stopping=true; // disable optional enrichment as the Steam suite does
+    release({playing:[{extId:'620',title:'Portal 2'}]});
+    await poll;
+    assert.equal(service.nowPlaying().length,shutdown?0:1);
+    assert.equal(db.prepare('SELECT count(*) n FROM presence').get().n,shutdown?0:1);
+    assert.equal(service.presencePolls.size,0);
+  });
+}

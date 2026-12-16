@@ -13,3 +13,7 @@ Focused local checks passed on Node 26. The account and presence group had 99 pa
 Four phone-bundle tests failed when the only change was choosing Manual only. They detected a live poll after returning and a scheduled check after a game ended. Account and default schedules now both suppress automatic account checks on iPhone, including optional background refresh, live polling and maintenance triggered on startup. Sync now remains available. The Accounts header describes the actual combination of active schedules. The 47 lifecycle tests passed including a reproducible sequence of 12 absences, a final restart and the four manual cases.
 
 The wider suite caught the two listing regressions described in DEVICE-RELINK.md. This revision includes the corrected release evidence from the parent PR.
+
+## Shutdown versus optional downloads
+
+The [first combined run](https://github.com/cmgfender/playtracker/actions/runs/49698866164) reported the two inherited listing failures and 11 Steam failures. A new guard mistook the test harness's suppression of optional enrichment for a service shutdown. The live request is now invalidated by an actual stop, lock or account change. A suppression of optional downloads leaves live checks running. Added both in-flight outcomes. All 103 targeted tests passed after the change.
