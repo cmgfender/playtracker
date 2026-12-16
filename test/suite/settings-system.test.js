@@ -777,9 +777,9 @@ describe('observability: provider failures, presence and secrets', () => {
       return (await steam(u, call)) || (await xbox(u, call));
     };
     S = await startApp({ log: quietLogger() });
-    ids.revoked = await steamAccount('Revoked', KEYS.revoked);
-    ids.gone = await steamAccount('Gone', KEYS.gone);
-    ids.flaky = await steamAccount('Flaky', KEYS.flaky);
+    ids.revoked = await steamAccount('Revoked', KEYS.revoked, '76561198000000101');
+    ids.gone = await steamAccount('Gone', KEYS.gone, '76561198000000102');
+    ids.flaky = await steamAccount('Flaky', KEYS.flaky, '76561198000000103');
   });
   after(() => { S?.close(); fetchMock.state.handler = null; });
 

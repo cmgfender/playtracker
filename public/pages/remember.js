@@ -173,7 +173,7 @@ export async function rememberGames(view, stale) {
     const focused=browse.classList.contains('mem-target');
     const accepts=g=>focused ? g.title===query : match.test(g);
     const local = items.filter(g => g.platform === platform && (!year || String(g.year) === year) &&
-      (!query || accepts(g)));
+      (query ? accepts(g) : !g.possible?.length));
     // Keep the originally chosen release stable while a slower response arrives.
     const seen = new Set(), ids = new Set();
     const games = [];
@@ -485,7 +485,7 @@ export async function rememberGames(view, stale) {
         const chosen = Array.from(picks.values(), p => p.game);
         review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map((r,i) =>
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
-            <div><b>${esc(r.title)}</b><p>${esc(labels[r.platform])} · ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
+            <div><b>${esc(r.title)}</b><p><span>${esc(labels[r.platform])}</span> · ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
             <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(r.title)}">Edit</button>
             <div class="mem-sentence"><strong>${outcome(r)}</strong><span>${esc(totals(r))}</span></div>
             ${otherCopy(chosen[i],labels)}${r.minutes && r.year ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.kept_playing)+'</p>':''}</div>`

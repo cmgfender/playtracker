@@ -571,7 +571,7 @@ journey('The original and a later release have the same name on PC',async s=>{
   await p.getByPlaceholder('Search by title').fill('Island Redux');
   const cards=p.getByRole('article',{name:'Island Redux'});
   for (const y of [1998,2018]) {
-    const game=cards.filter({hasText:String(y)});
+    const game=cards.filter({has:p.locator('.mem-meta',{hasText:String(y)})});
     await game.getByRole('button',{name:'Played',exact:true}).click();
   }
   await button('Review 2 games').click();

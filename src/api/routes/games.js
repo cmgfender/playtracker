@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
-import { manualEntry, mergeGames, cleanTitle } from '../../services/library.js';
+import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
@@ -106,6 +106,13 @@ export function register(r, app, ctx) {
     }
     const now = Date.now();
     const dest = c.body.merge === false ? {title} : manualDestination(db,title,playedOn,c.body.igdb_id);
+    // Existing API clients use dated history for an additional playthrough
+    // under one game. It inserts a new entry and never relabels a session.
+    // The Add a Game form explicitly asks for a distinct system copy.
+    if (dest.separate && (past?.start || past?.end) && !c.body.separate_system && !c.body.igdb_id) {
+      const grouped=mergeCandidate(db,title);
+      if (grouped) dest.target=grouped;
+    }
     const target = dest.target;
     return fix(c, { kind: 'add_game', label: `Added ${cleanTitle(title)}`, scope: { games: target ? [target.id] : [] }, extraGames: (gid) => [gid] }, () => tx(db, () => {
       const gid = manualGame(db,dest,coverUrl,now);
@@ -113,6 +120,7 @@ export function register(r, app, ctx) {
         // the hours played before: a playthrough of their own, never folded into another one's dates (B1)
         const p = readPlaythrough(db, gid, { platform: playedOn, first_played_at: past.start, last_played_at: past.end, coarse: past.coarse, minutes: past.minutes, separate: true }, { now });
         dateTypedPlay(p,title,{},now);
+        if (c.body.separate_system===true) p.separate_system=true;
         checkPlaythrough(db, gid, p);
         // a status that dates itself (Beaten, Completed, Dropped) is dated by the end of that play,
         // as a typed playthrough is ("beat it in 2004")
@@ -130,7 +138,7 @@ export function register(r, app, ctx) {
   }, {
     query: FIX_Q,
     summary: 'Add a game manually (Switch, retro, …)',
-    body: '{ title, cover_url?, status?, merge?, played_on? (where: "Nintendo 64"), history?: { minutes (played before adding it), first_played_at?, last_played_at?, coarse? (a period: spread evenly) } }',
+    body: '{ title, cover_url?, status?, merge?, separate_system?, played_on? (where: "Nintendo 64"), history?: { minutes (played before adding it), first_played_at?, last_played_at?, coarse? (a period: spread evenly) } }',
   });
 
 

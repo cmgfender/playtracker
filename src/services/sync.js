@@ -160,7 +160,12 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   const accepts=['steam','psn','xbox','nintendo'].includes(account.platform) ? game=>{
     const entries=titles.all(game.id);
     if (entries.some(e=>e.account_id!=null)) return true;
-    const known=entries.map(e=>copyPlatform(e)).filter(k=>copyLabel(k) && k!=='other');
+    // Ordinary imports and deliberately grouped playthroughs must still
+    // reconcile with account totals. Only an explicit copy opts out.
+    const known=entries.filter(e=>{
+      const m=JSON.parse(e.meta || '{}');
+      return m?.memory || m?.separate_system || (e.platform==='manual' && m?.played_on);
+    }).map(e=>copyPlatform(e)).filter(k=>copyLabel(k) && k!=='other');
     return !known.length || known.some(k=>familyOf(k)===familyOf(account.platform));
   } : null;
   const recordDelta = deltaRecorder(env);
