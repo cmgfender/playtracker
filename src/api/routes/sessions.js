@@ -1,5 +1,6 @@
 // Entries (a game on one account) and sessions.
 import { createHash } from 'node:crypto';
+import { rememberSessionEdit } from '../../services/session-revisions.js';
 import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
@@ -375,6 +376,9 @@ export function register(r, app, ctx) {
       if (s.source === 'sync' && st && en) sets.push("confidence = 'exact'");
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
+    if (local && (times || 'minutes' in patch || 'kind' in patch)) {
+      rememberSessionEdit(db,s,db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
+    }
     if (times) updateManualLastPlayed(s);
   }
 
@@ -388,6 +392,7 @@ export function register(r, app, ctx) {
       db.prepare("UPDATE sessions SET kind = 'baseline', note = COALESCE(note, 'Removed from stats') WHERE id = ?").run(id);
       return 'baseline';
     }
+    rememberSessionEdit(db,s,null);
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
     updateManualLastPlayed(s);

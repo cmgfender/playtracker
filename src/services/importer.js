@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sessionReplay, sessionOrigin } from './session-revisions.js';
 import { copyPlatform, filePeriod, launchDay, localDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
@@ -418,7 +419,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       }
       // never in the future (a date-only "today" is noon; a later date is no evidence)
       const lp = toTime(row.last_played || row.last_played_at, { span: 'end' });
-      const lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;
+      let lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;
       const sessions = Array.isArray(row.sessions) ? row.sessions.filter((x) => x && typeof x === 'object') : [];
       res.games++;
 
@@ -657,7 +658,11 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       let sessionMinutes = 0;
       let earliestSession = Infinity;
       // re-imports are idempotent: skip sessions already present (same start + length)
-      const have = sessions.length && existed ? new Set(st.existing.all(entry.id).map((x) => `${x.started_at}:${x.minutes}`)) : new Set();
+      const existing = sessions.length && existed ? st.existing.all(entry.id) : [];
+      const have = new Set(existing.map(x => `${x.started_at}:${x.minutes}`));
+      const history = JSON.parse(entry.hist || '{}');
+      const replay = sessions.length ? sessionReplay(history,existing,sessions) : null;
+      let latestNew = 0;
       for (const s of sessions) {
         const minutes = Math.round(Number(s.minutes) || 0);
         const start = toTime(s.started_at || s.date || s.start);
@@ -667,8 +672,19 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (end > now + 5 * MIN) { res.skipped_sessions = (res.skipped_sessions || 0) + 1; continue; }
         const k = `${start}:${minutes}`;
         // joined to hand-logged play: a session mostly covering one you logged is that one
-        if (have.has(k) || (hand && sameAsLogged(entry.id, start, end))) continue;
+        if (have.has(k)) { replay?.exact(start,minutes); continue; }
+        if (hand && sameAsLogged(entry.id, start, end)) continue;
         have.add(k);
+        if (replay?.conflict(s,start,minutes)) {
+          // A superseded or deleted session must not sneak back as baseline
+          // minutes, or reset the date on a game the person corrected.
+          if (lastPlayed === end) lastPlayed = null;
+          res.kept_sessions = (res.kept_sessions || 0) + 1;
+          const titles = res.kept_session_titles ||= [];
+          if (titles.length < 5 && !titles.includes(title)) titles.push(title);
+          continue;
+        }
+        latestNew = Math.max(latestNew,end);
         st.insPlay.run(entry.id, minutes, start, end, start, end, str(s.note) || null, now);
         sessionMinutes += minutes;
         earliestSession = Math.min(earliestSession, start);
@@ -679,8 +695,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // the file's own total covers (an updated file listing one more session) take their
       // minutes from the history; without such a total they add to what is here.
       const tracked = entry.playtime_min - entry.baseline_min + sessionMinutes;
-      const adjustment = JSON.parse(entry.hist || '{}').library_adjustment || 0;
-      const adjusted = reported > 0 ? Math.max(0, reported + adjustment) : reported;
+      if (replay?.changed) st.setHist.run(JSON.stringify(history),entry.id);
+      if (latestNew && !lastPlayed && lp) lastPlayed = latestNew;
+      const adjustment = history.library_adjustment || 0;
+      const adjusted = reported > 0 ? Math.max(0, reported - (replay?.adjustment || 0) + adjustment) : reported;
       const newTotal = adjusted >= tracked ? Math.max(adjusted, entry.playtime_min) : entry.playtime_min + sessionMinutes;
       if (adjustment && reported > 0 && reported !== entry.playtime_min) {
         (res.protected_hours ||= []).push({ entry_id: entry.id, title, reported, counted: newTotal });
@@ -844,6 +862,7 @@ export function* exportChunks(db, format = 'json') {
   const seen = new Map();
   for (const r of scanRows(db, rowQuery)) {
     const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
+    const revisions = JSON.parse(r.hist || '{}').session_revisions;
     const copy = (seen.get(key) || 0) + 1;
     seen.set(key, copy);
     const rec = {
@@ -852,7 +871,7 @@ export function* exportChunks(db, format = 'json') {
       excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({
         started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end),
-        minutes: s.minutes, source: s.source, note: s.note,
+        minutes: s.minutes, source: s.source, note: s.note, ...sessionOrigin(revisions,s),
       })),
     };
     const ach = achievementsOf(r.id);
