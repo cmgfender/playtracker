@@ -31,7 +31,10 @@ function makeTruth(r, start, days, games) {
   for (let d = 0; d < days; d++) {
     if (r() < 0.2) continue;
     const midnight = new Date(start); midnight.setDate(midnight.getDate() + d);
-    let t = midnight.getTime() + (16 + r() * 7.5) * HOUR;
+    // A pair of 14-hour sessions can run into the next evening. This
+    // fixture models one player with one active title at a time.
+    const first = midnight.getTime() + (16 + r() * 7.5) * HOUR;
+    let t = Math.max(first, (out.at(-1)?.end ?? 0) + 20 * MIN);
     for (let i = 0, n = 1 + (r() < 0.4 ? 1 : 0); i < n; i++) {
       const roll = r();
       const dur = roll < 0.08 ? 0 : roll < 0.16 ? Math.round(600 + r() * 240) : Math.round(10 + r() * 240);
@@ -84,6 +87,9 @@ function run({ platform, seed, presence, tz }) {
   const start = new Date(2026, 2, 1).getTime(); // March: US/EU DST starts; Lord Howe / NZ end in April
   const days = 45; const games = 3;
   const truth = makeTruth(r, start, days, games);
+  for (let i = 1; i < truth.length; i++) {
+    assert.ok(truth[i].start >= truth[i - 1].end, 'the simulated player cannot be in two games at once');
+  }
   const db = openDb(':memory:');
   const settings = new Settings(db);
   settings.set({ min_session_minutes: 1 });

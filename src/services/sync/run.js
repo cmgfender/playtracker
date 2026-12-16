@@ -288,6 +288,28 @@ export function finishRun(env) {
     }
   }
 
+  // A last-played end is evidence of activity, not proof that the whole
+  // counter increase happened in one sitting. Another game's end inside
+  // that interval rules out the inferred start on single-title platforms.
+  if (model.single_title && model.lastPlayed === 'end' && stats.new_sessions.length > 1) {
+    const byId = new Map(stats.new_sessions.map(s => [s.id, s]));
+    const rows = db.prepare(`SELECT id, entry_id, started_at, ended_at, window_start, confidence, note
+      FROM sessions WHERE id IN (SELECT value FROM json_each(?))
+      AND started_at IS NOT NULL AND ended_at IS NOT NULL AND confidence IN ('pinned', 'exact')
+      ORDER BY ended_at, id`).all(JSON.stringify([...byId.keys()]));
+    let latest = null;
+    let other = null;
+    for (const row of rows) {
+      const preceding = latest?.entry_id === row.entry_id ? other : latest;
+      if (row.confidence === 'pinned' && preceding?.ended_at > row.started_at) {
+        env.unpin.run(row.window_start, row.ended_at, row.note ?? 'Time may include more than one session', row.id);
+        byId.get(row.id).confidence = 'window';
+      }
+      if (latest?.entry_id !== row.entry_id) other = latest;
+      latest = row;
+    }
+  }
+
   // titles that vanished from a complete library report (refunds, hidden titles)
   if (complete && model.complete_library && items.length && seen.length) {
     const r = db.prepare('UPDATE entries SET missing_since = ? WHERE account_id = ? AND missing_since IS NULL AND id NOT IN (SELECT value FROM json_each(?))')

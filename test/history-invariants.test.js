@@ -573,3 +573,27 @@ describe('cost', () => {
     assert.ok(large < small * 10 + 2000, `250 games ${Math.round(small)} ms, 1,000 games ${Math.round(large)} ms`);
   });
 });
+
+test('local midnight jumps and a missing calendar date never take room from another day', () => {
+  const prior = process.env.TZ;
+  try {
+    process.env.TZ = 'Pacific/Apia';
+    for (const [from, through, allowed] of [
+      ['2010-09-25', '2010-09-27', ['2010-09-25', '2010-09-26']],
+      ['2011-12-29', '2012-01-01', ['2011-12-29', '2011-12-31', '2012-01-01']],
+    ]) {
+      const start = new Date(from + 'T00:00:00').getTime();
+      const end = new Date(through + 'T23:59:59').getTime();
+      const evidence = { minutes: 60 * allowed.length, trackingStart: end + 86_400_000,
+        firstPlayedAt: start, lastPlayedAt: end };
+      const key = t => new Date(t).toLocaleDateString('sv-SE');
+      const result = inferHistory(evidence, { maxPerDay: 60, dayRoom: t => allowed.includes(key(t)) ? 60 : 0 });
+      const days = [...byDay(result.chunks)].map(([t, m]) => [key(t), Math.round(m * 100) / 100]);
+      assert.deepEqual(days, allowed.map(k => [k, 60]));
+      assert.equal(result.undated, 0);
+    }
+  } finally {
+    if (prior == null) delete process.env.TZ;
+    else process.env.TZ = prior;
+  }
+});

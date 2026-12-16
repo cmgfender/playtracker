@@ -45,6 +45,12 @@ export const realTime = (t) => (Number.isFinite(t) && t >= REAL_FROM ? t : null)
 
 function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function addDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); }
+// Start from the previous real day. Some clocks jump over midnight,
+// or even an entire calendar date. Derive the next boundary afresh.
+function nextLocalDay(t) {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+}
 function daysBetween(a, b) { return Math.round((startOfDay(b) - startOfDay(a)) / DAY); }
 
 /**
@@ -121,11 +127,12 @@ function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd
   // and only while the even share stays within every merged day's cap.
   const chunks = [];
   let cur = null;
+  let next = dayStart;
   for (let i = 0; i < alloc.length; i++) {
+    const start = next;
+    next = nextLocalDay(start);
     const m = alloc[i];
     if (m <= 0) { cur = null; continue; }
-    const start = addDays(dayStart, i);
-    const next = addDays(start, 1);
     const whole = next - start === DAY && start >= hardStart && next - 1 <= hardEnd;
     const cap = caps ? caps[i] : Infinity;
     if (cur && whole && cur.days < maxRun && Math.abs(m - cur.minutes / cur.days) <= Math.max(10, 0.35 * (cur.minutes / cur.days))
@@ -220,11 +227,15 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
   // limited by what other games already use that day and by the time the day has after the
   // hard start and before `hardEnd` (a first day that begins at first played, a last day that
   // ends at last played / start of tracking)
-  const capsFor = (d0, n, hardEnd) => Array.from({ length: n }, (_, i) => {
-    const day = addDays(d0, i);
-    const time = (Math.min(addDays(day, 1), hardEnd) - Math.max(day, startIn(hardEnd))) / 60_000;
-    return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
-  });
+  const capsFor = (d0, n, hardEnd) => {
+    let next = d0;
+    return Array.from({ length: n }, () => {
+      const day = next;
+      next = nextLocalDay(day);
+      const time = (Math.min(next, hardEnd) - Math.max(day, startIn(hardEnd))) / 60_000;
+      return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
+    });
+  };
   const total = Math.max(0, Math.round(e.minutes || 0));
   const result = { chunks: [], undated: 0, confidence: null, window: null, reasons: [] };
   if (!total) return result;
