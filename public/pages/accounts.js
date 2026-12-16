@@ -115,24 +115,40 @@ export async function accountModal(platforms, existing = null) {
           const schedule = !ownBox ? (a.schedule ?? null) : ownBox.checked ? readSchedule(el, 'a_') : null;
           return { platform: p, name: f.name.value.trim() || info.label, config, schedule };
         };
-        el.querySelector('#acc-f').addEventListener('input', () => { const sv = el.querySelector('#acc-save'); if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent = 'Connect & import'; } });
+        let revision=0;
+        const visible=()=>el.isConnected && !el.closest('.closing');
+        el.querySelector('#acc-f').addEventListener('input', () => {
+          ++revision;
+          el.querySelector('#acc-test-r').replaceChildren();
+          const sv=el.querySelector('#acc-save');
+          if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent='Connect & import'; }
+        });
         el.querySelector('#acc-test')?.addEventListener('click', async (ev) => {
+          const ticket=revision;
           const b = ev.currentTarget; b.disabled = true; b.textContent = 'Testing…';
           const out = el.querySelector('#acc-test-r');
           try {
             const body = collect();
             if (existing && Object.values(body.config).some((v) => String(v).startsWith('••'))) { out.innerHTML = '<span class="muted">Re-enter secrets to test, or just Save and Sync.</span>'; return; }
             const r = await api('/accounts/test', { method: 'POST', body });
+            if (ticket!==revision || !visible()) return;
             out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${r.games} games, ${r.played} played, ${fmtHours(r.minutes)}h total.
               <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
-          } catch (e) { out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(e.message)}</div>`; } finally { b.disabled = false; b.textContent = 'Test'; }
+          } catch (e) { if (ticket===revision && visible()) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(e.message)}</div>`; } finally { b.disabled = false; b.textContent = 'Test'; }
         });
         el.querySelector('#acc-save').addEventListener('click', async (ev) => {
           // WEB-2: one request at a time (a double click or a slow network made two accounts)
           const b = ev.currentTarget;
           if (b.disabled) return;
+          const ticket=++revision;
           const label = b.textContent; b.disabled = true; b.textContent = existing ? 'Saving…' : 'Connecting…';
+          const valid=()=>{
+            if (ticket===revision && visible()) return true;
+            b.disabled=false;
+            b.textContent=existing ? 'Save' : 'Connect & import';
+            return false;
+          };
           const body = collect();
           try {
             if (existing) {
@@ -144,22 +160,31 @@ export async function accountModal(platforms, existing = null) {
               if (!info.push && !info.fields.some((f) => f.sign_in) && !b.dataset.anyway) {
                 const out = el.querySelector('#acc-test-r');
                 try { await api('/accounts/test', { method: 'POST', body }); } catch (e) {
-                  out.innerHTML = `<div class="card" role="alert" style="padding:12px;border-color:var(--bad)"><b style="color:var(--bad)">Not connected yet.</b> ${esc(e.message)}<div class="muted">Check the details and try again. If ${esc(info.label)} is only down for now, Connect anyway and Vestigo keeps trying.</div></div>`;
+                  if (!valid()) return;
+                  const outage=e.status===502 || e.status===503 || e.status===504;
+                  out.innerHTML = `<div class="card" role="alert" style="padding:12px;border-color:var(--bad)"><b style="color:var(--bad)">Not connected yet.</b> ${esc(e.message)}<div class="muted">${outage ? 'If '+esc(info.label)+' is down, Connect anyway saves this account and retries later.' : 'Check the details above and try again. Nothing was saved.'}</div></div>`;
                   out.scrollIntoView?.({ block: 'nearest' });
-                  b.dataset.anyway = '1'; b.disabled = false; b.textContent = 'Connect anyway';
+                  if (outage) b.dataset.anyway = '1';
+                  b.disabled = false;
+                  b.textContent = outage ? 'Connect anyway' : 'Connect & import';
                   return;
                 }
               }
+              if (!valid()) return;
+              el.querySelector('#acc-f').inert=true;
               await api('/accounts', { method: 'POST', body });
               toast(info.push ? 'Account created' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
               syncStarted();
               setTimeout(() => watchSync(), 1000);
             }
             close(); rerender();
-          } catch (e) { fail(e); b.disabled = false; b.textContent = label; }
+          } catch (e) {
+            el.querySelector('#acc-f').inert=false;
+            fail(e); b.disabled = false; b.textContent = label;
+          }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
-          if (!(await confirmBox(`Unlink ${esc(a.name)}? This deletes its imported hours, sessions and achievements. Reconnecting may only restore totals. Your other accounts and manual plays stay. Games you marked with a status, date, rating, note or favorite stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          if (!(await confirmBox(`Unlink ${esc(a.name)}? This removes ${esc(fmtMin(a.minutes || 0))} from this account, plus its sessions and achievements. Reconnecting may only restore totals.${!a.push && a.enabled ? ' To stop syncing without deleting anything, cancel and choose Pause.' : ''} Your other accounts and manual plays stay. Games you marked with a status, date, rating, note or favorite stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
           el.inert=true;
           try {
             const {kept_games}=await api(`/accounts/${existing.id}`, { method: 'DELETE' });

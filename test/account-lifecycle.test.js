@@ -159,3 +159,79 @@ for (const platform of ['steam','psn','xbox','nintendo']) {
     assert.equal((await connected())[0].last_error,null);
   });
 }
+
+test('Upgrading a library, unlinking its last account, restarting and reconnecting never reuses the retired ID',async t=>{
+  const db=library(t);
+  const dbFile=db.prepare('PRAGMA database_list').get().file;
+  const a=await link('custom');
+  await report(a,47);
+  db.prepare("DELETE FROM settings WHERE key='last_account_id'").run();
+  engine.stop();
+  engine.start({dbFile,scheduler:false});
+  await remove(a);
+  engine.stop();
+  engine.start({dbFile,scheduler:false});
+  const b=await link('custom');
+  assert.ok(b.id>a.id);
+  await report(b,91);
+  await patch(a,{name:'old form'},404);
+  await remove(a,404);
+  await report(a,200,'Wrong player',404);
+  assert.equal((await connected())[0].minutes,91);
+  assert.equal(total(db),91);
+  assert.equal(Object.hasOwn(await call('/settings'),'last_account_id'),false);
+});
+
+for (const platform of Object.keys(creds)) test(platform+' • separate users, same catalog ID, different totals and retries',async t=>{
+  const db=library(t);
+  provider(t,platform,async()=>result(31));
+  const a=await link(platform);
+  const config=Object.fromEntries(Object.entries(creds[platform]).map(([k,v])=>[k,k==='steam_id'?'76561198000000002':v+'2']));
+  const b=await link(platform,config);
+  await report(a,30);
+  await report(b,100);
+  await report(a,30);
+  assert.equal(total(db),130);
+  assert.deepEqual((await connected()).map(x=>x.minutes),[30,100]);
+  await remove(a);
+  const c=await link(platform);
+  await report(c,31);
+  assert.equal(total(db),131);
+  await report(a,15,'Stale',404);
+  await patch(a,{enabled:false},404);
+  await sync(a,404);
+  assert.deepEqual((await connected()).map(x=>x.minutes),[100,31]);
+  await remove(c);
+  assert.equal(total(db),100);
+  await remove(b);
+  assert.equal(total(db),0);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+test('Changing Steam sign-in details cannot turn a populated library into a different person’s account',async t=>{
+  const db=library(t);
+  provider(t,'steam',async()=>result(157));
+  const a=await link('steam');
+  await sync(a);
+  await patch(a,{config:{steam_id:'76561198000000003'}},409);
+  await patch(a,{config:{steam_id:'https://steamcommunity.com/profiles/'+id+'/'}});
+  await patch(a,{config:{api_key:'b'.repeat(32)}});
+  await sync(a);
+  assert.equal(total(db),157);
+  assert.equal((await connected()).length,1);
+});
+
+test('A deleted account’s settings, usage and log never leak to a fresh connection',async t=>{
+  const db=library(t);
+  const a=await link('custom');
+  await patch(a,{name:'Old device',enabled:false});
+  await report(a,50);
+  db.prepare('INSERT INTO api_usage(account_id,hour,calls,errors,rate_limited) VALUES (?,0,14,1,1)').run(a.id);
+  await remove(a);
+  const b=await link('custom');
+  assert.notEqual(b.name,'Old device');
+  assert.equal(b.enabled,true);
+  assert.equal((await connected()).find(x=>x.id===b.id).minutes,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM api_usage').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM syncs').get().n,0);
+});
