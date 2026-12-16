@@ -214,6 +214,7 @@ for(const parts of [1,2]) for(const amount of [0,37,180]) {
     const after=rows();
     assert.ok(after.every(s=>s.basis==='steam-day' && !s.started_at && !s.ended_at && s.confidence==='window'));
     assert.deepEqual(after.map(s=>s.note).filter(Boolean),['My last race']);
+    assert.equal(new Date(after.find(s=>s.note).window_start).getDate(),amount===180?12:13);
     assert.equal(after.reduce((n,s)=>n+s.minutes,0),180);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM play_hours').get().n,0);
     const actual=Object.fromEntries(db.prepare('SELECT day,minutes FROM play_days').all().map(r=>[r.day,r.minutes]));
@@ -227,7 +228,7 @@ for(const parts of [1,2]) for(const amount of [0,37,180]) {
   });
 }
 
-for (const action of ['exact','note','observed','excluded','offline','different device','gap','removed']) {
+for (const action of ['exact','note','observed','excluded','offline','different device','confirmed','gap','removed']) {
   test('Steam daily • reject stale group after '+action,async t=>{
     const {db,id,report,rows}=await dailyReport(t);
     const key=(await report()).key;
@@ -238,6 +239,7 @@ for (const action of ['exact','note','observed','excluded','offline','different 
       excluded:'UPDATE entries SET excluded=1',
       offline:"UPDATE sessions SET note='Includes offline play reported on reconnect' WHERE id="+id,
       'different device':"UPDATE sessions SET device='deck' WHERE id="+id,
+      confirmed:"UPDATE sessions SET note='The days you said' WHERE id="+id,
       gap:"UPDATE sessions SET basis='gap' WHERE id="+id,
       removed:'DELETE FROM sessions WHERE id!='+id
     };

@@ -229,7 +229,7 @@ const startOf = (s) => s.started_at || s.window_start;
 const endOf = (s) => s.ended_at || s.window_end;
 /** Back to back (newest first: b ends within 2 minutes of a's start), same game and platform, tracked play: one sitting. */
 export const oneSitting = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.kind === 'play' && b.kind === 'play'
-  && !!startOf(a) && !!endOf(b) && Math.abs(startOf(a) - endOf(b)) <= 120e3 && a.source !== 'manual' && b.source !== 'manual';
+  && !a.day_confirmed && !b.day_confirmed && !!startOf(a) && !!endOf(b) && Math.abs(startOf(a) - endOf(b)) <= 120e3 && a.source !== 'manual' && b.source !== 'manual';
 /**
  * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read
  * like a count three times over) folded into one row that opens to show them. Selecting lists every row.
@@ -928,7 +928,7 @@ async function editSessionModal(id, onDone = rerender) {
       ${s.achievements?.count ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
-        : s.day_confirmed ? `You put <b>${exactPlaytime(s.minutes)}</b> on ${fmtDate(s.window_start)}. You can leave the time blank.`
+        : s.day_confirmed ? `You put <b>${exactPlaytime(s.minutes)}</b> on ${fmtDate(s.window_start)}. You can leave the time blank. To choose days again, undo this change in <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.`
         : s.steam_days ? `Steam counted <b>${exactPlaytime(s.steam_days.minutes)}</b> between checks. ${s.steam_days.parts > 1 ? 'Vestigo split it into two estimated sessions. This one accounts for ' + exactPlaytime(s.minutes) + '.' : 'The time is an estimate.'}`
         : estimatedClock(s) ? `<b>Estimated time.</b> The hours come from the platform. ${esc(plat(s.platform).label)} counted ${exactPlaytime(s.minutes)}, possibly across several sessions. You can correct when you played without changing that total.`
         : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}

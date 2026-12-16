@@ -6,6 +6,11 @@ import { isGap, GAP_ASK_MIN, ASK_MS } from '../gaps.js';
 import { deviceDelta, intSplit } from '../model.js';
 import { MIN, HOUR, DAY, PIN_MAX, TYPICAL_SESSION, startOfDay, localDay, GAP_DAY_MAX, GAP_ALL_MAX, addDays } from '../sync.js';
 
+function otherLaunch(env, entry, ws, we) {
+  return env.items.some(x => String(x.extId) !== String(entry.ext_id) &&
+    x.lastPlayedAt >= ws && x.lastPlayedAt <= we);
+}
+
 // A counter read once a day gives only the LAST launch, even if the
 // game was closed and reopened. Estimate only when the calendar day
 // would change. Keep live observations and earlier launches authoritative.
@@ -16,8 +21,7 @@ function dailySteamParts(env, entry, launch, minutes, ws, we) {
   if (we - ws < 20 * HOUR || we - ws > 28 * HOUR || !(ws < launch && launch < we) ||
       addDays(startOfDay(ws), 1) !== midnight || launch + minutes * MIN <= midnight ||
       minutes < 75 || minutes > Math.min(2 * typical.long, 8 * 60) || room < 1 ||
-      env.items.some(x => String(x.extId) !== String(entry.ext_id) &&
-        x.lastPlayedAt >= ws && x.lastPlayedAt <= we)) return null;
+      otherLaunch(env, entry, ws, we)) return null;
 
   const release = steamReleaseStart(entry);
   if (release && release >= midnight) {
@@ -30,9 +34,10 @@ function dailySteamParts(env, entry, launch, minutes, ws, we) {
   // A long increment or too little time since launch already warrants
   // a split. Otherwise require a launch unusually late for this account.
   // Measure the evening across midnight without wrapping at 00:00.
-  // Don't send a morning or afternoon launch back to last night. A
-  // previous game on the same morning is entirely plausible too.
-  if (launch >= midnight + 2 * HOUR) return null;
+  // A morning launch need not imply play yesterday if even the full
+  // increase could have happened after midnight before that launch.
+  // Otherwise the earlier play may cross midnight even on a late read.
+  if (launch - midnight >= minutes * MIN) return null;
   if (room >= minutes) {
     const clock = time => {
       const d = new Date(time);
@@ -46,6 +51,14 @@ function dailySteamParts(env, entry, launch, minutes, ws, we) {
       ORDER BY s.sort_time DESC LIMIT 50`).all(account.id, ws - 60 * DAY, ws);
     const times = prior.map(s => clock(s.started_at)).sort((a,b) => a-b);
     if (times.length < 3) {
+      // On consecutive days a similar start for this same game is
+      // useful even before there is a reliable account-wide median.
+      // A late evening relaunch may itself be habitual. Do not extend
+      // an unusually long evening into tomorrow on that basis alone.
+      if ((minutes <= typical.long || launch >= midnight) && entry.last_played_at &&
+          Math.abs(addDays(entry.last_played_at, 1) - launch) <= 30 * MIN) {
+        return { first:0, last:minutes, start:launch, end:launch };
+      }
       if (minutes <= typical.long && minutes < 1.5 * typical.median) return null;
     } else {
       const mid = Math.floor(times.length / 2);
@@ -298,6 +311,33 @@ export function deltaRecorder(env) {
       const end = launch + remaining * MIN;
       if (model.update === 'on-exit' && model.lastPlayed === 'start' && launch && launch < ws &&
           end >= ws && end <= we && (lp === launch || lp >= end) && !sessionAt.get(entry.id, launch)) {
+        // Two real launches can straddle daily reports. Reserving all
+        // the minutes for the first invents a marathon and drops the
+        // later evening. Require room for a normal visit after the new
+        // launch and keep enough of the first to cross the previous read.
+        if (env.account.platform === 'steam' && source === 'sync' && !observed &&
+            !pending.length && !oneLaunch && we - ws >= 20 * HOUR && we - ws <= 28 * HOUR &&
+            lp - end >= typical.median * MIN && remaining <= 2 * typical.long) {
+          const minimum = Math.ceil((ws - launch) / MIN);
+          const available = remaining - minimum;
+          // If even the unaccounted time exceeds a long session, other
+          // visits may be hidden. Give the last launch a usual duration
+          // to avoid assigning half a day's play to it.
+          const share = available > typical.long ? typical.median : Math.round(remaining / 2);
+          const last = Math.min(share, available, Math.floor((we - lp) / MIN));
+          const first = remaining - last;
+          if (last >= typical.median && first <= PIN_MAX &&
+              !otherLaunch(env, entry, launch, launch + first * MIN) &&
+              !otherLaunch(env, entry, lp, lp + last * MIN) &&
+              !occupied({ id:-1 }, launch, launch + first * MIN) &&
+              !occupied({ id:-1 }, lp, lp + last * MIN)) {
+            play(entry, title, { minutes:first, windowStart:launch, windowEnd:launch + first * MIN,
+              started:launch, ended:launch + first * MIN, confidence:'pinned', device });
+            play(entry, title, { minutes:last, windowStart:ws, windowEnd:we,
+              started:lp, ended:lp + last * MIN, confidence:'pinned', device });
+            return;
+          }
+        }
         play(entry, title, { minutes:remaining, windowStart:launch, windowEnd:we,
           started:launch, ended:end, confidence:'pinned', device, note:baseNote });
         return;

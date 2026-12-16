@@ -119,9 +119,9 @@ export function steamDays(db, id) {
   if (rows.length > 2 || rows.some(r => r.kind !== 'play' || r.source !== 'sync' || r.basis != null ||
       !['pinned','window'].includes(r.confidence) || !r.window_start || !r.window_end ||
       r.window_start >= r.window_end || r.window_end > s.created_at || r.minutes <= 0 ||
-      r.device !== s.device || r.note === 'Includes offline play reported on reconnect' ||
+      r.device !== s.device || r.note === 'Includes offline play reported on reconnect' || r.note === 'The days you said' ||
       db.prepare('SELECT 1 FROM presence WHERE session_id=? LIMIT 1').get(r.id))) return null;
-  const notes = rows.map(r => r.note).filter(n => n && n !== 'Earlier session before the last launch');
+  const notes = rows.filter(r => r.note && r.note !== 'Earlier session before the last launch');
   if (notes.length > 1) return null;
   const from = Math.min(...rows.map(r => r.window_start));
   const to = Math.max(...rows.map(r => r.window_end));
@@ -200,15 +200,17 @@ export function answerWhichDays(db, key, { days = null, answer = null } = {}, { 
     // A remembered date gives no evidence of the hour. Preserve the
     // report identity and a personal note once, even across two days.
     given.sort((a,b) => a.start - b.start);
+    const target = note && given.find(d => d.day === dayKey(note.started_at ?? note.window_start));
     for (const [i,d] of given.entries()) {
+      const text = d === (target || given[0]) ? note?.note ?? null : null;
       if (rows[i]) {
         db.prepare(`UPDATE sessions SET minutes=?,window_start=?,window_end=?,started_at=NULL,
           ended_at=NULL,confidence='window',basis='steam-day',note=? WHERE id=?`)
-          .run(d.m,d.start,d.end-1,i ? null : note,rows[i].id);
+          .run(d.m,d.start,d.end-1,text,rows[i].id);
       } else {
         db.prepare(`INSERT INTO sessions(entry_id,sync_id,source,kind,minutes,window_start,window_end,
-          confidence,basis,device,created_at) VALUES (?,?,'sync','play',?,?,?,'window','steam-day',?,?)`)
-          .run(s0.entry_id,s0.sync_id,d.m,d.start,d.end-1,s0.device,s0.created_at);
+          confidence,basis,device,created_at,note) VALUES (?,?,'sync','play',?,?,?,'window','steam-day',?,?,?)`)
+          .run(s0.entry_id,s0.sync_id,d.m,d.start,d.end-1,s0.device,s0.created_at,text);
       }
     }
     for (const extra of rows.slice(given.length)) db.prepare('DELETE FROM sessions WHERE id=?').run(extra.id);

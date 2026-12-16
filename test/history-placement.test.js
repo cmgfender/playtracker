@@ -338,3 +338,37 @@ for (const reason of ['release','Steam store','offline','another game','short vi
     assert.deepEqual(plays().map(s=>[s.started_at,s.minutes]),[[lp,n]]);
   });
 }
+
+test('Steam daily • a 442-minute report across two launches keeps both starts and respects the previous read',t=>{
+  const {db,sync,plays,days}=account('steam');
+  t.after(()=>db.close());
+  const first=at(11,0,34), last=at(11,23,53);
+  sync(at(10,4),steamItem(0,null));
+  sync(at(11,4),steamItem(0,first));
+  sync(at(12,4),steamItem(442,last));
+  const rows=plays();
+  assert.deepEqual(rows.map(s=>s.started_at),[first,last]);
+  assert.ok(rows[0].ended_at>=at(11,4));
+  assert.ok(rows[1].ended_at<=at(12,4));
+  assert.ok(rows.every(s=>s.confidence==='pinned'));
+  assert.equal(rows[0].minutes+rows[1].minutes,442);
+  assert.ok(days()['2026-03-12']>=180);
+});
+
+test('Daily Steam • a morning launch does not move hours to yesterday', t=>{
+  const {db,sync,days}=account('steam');
+  t.after(()=>db.close());
+  sync(at(12,12),steamItem(0,null));
+  sync(at(13,12),steamItem(300,at(13,6,30)));
+  assert.deepEqual(days(),{'2026-03-13':300});
+});
+
+test('Daily Steam • a repeated midnight launch already informs the second read',t=>{
+  const {db,sync,plays}=account('steam');
+  t.after(()=>db.close());
+  sync(at(10,4),steamItem(0,null));
+  sync(at(11,4),steamItem(180,at(11,0,5)));
+  sync(at(12,4),steamItem(360,at(12,0,10)));
+  const current=plays().filter(s=>s.created_at===at(12,4));
+  assert.deepEqual(current.map(s=>[s.started_at,s.minutes]),[[at(12,0,10),180]]);
+});
