@@ -663,11 +663,12 @@ function evidenceChips(h) {
 
 // A remembered year is not an exact launch or a session timestamp.
 function playYears(e) {
+  if (e.year_options?.year) return String(e.year_options.year);
   const manual = e.history?.manual;
   const a = manual?.start ? new Date(manual.start).getFullYear() : null;
   const b = manual?.end ? new Date(manual.end).getFullYear() : a;
   if (a || b) return a && b && b!==a ? a+' – '+b : String(a || b);
-  const year = e.year_options?.year ?? e.meta?.memory?.year;
+  const year = e.meta?.memory?.year;
   return Number.isInteger(year) ? String(year) : '';
 }
 

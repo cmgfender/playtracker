@@ -107,3 +107,11 @@ Reimporting SSX on PS2 lost the remembered year 2000 because there was no precis
 The 320px PS2 walkthrough found two SSX labels in Review. One came from the decorative fallback cover and one was the title. The test now checks the named Edit SSX action and visible title separately, followed by system, result and time. It still checks navigation and the saved library total.
 
 The local Node 23 upgrade rehearsal lost the export on the old revision before the candidate started. On Node 26.15.0 the rehearsal using the deployed base (3024ce7) passed. A 5,000-game database kept its sign-in, notes, session minutes and totals through interruptions at entries 1, 200, 600, 1,000 and 1,200, retry, restore and restart. The disposable HTTPS, server login bridge and offline cache checks passed too. No production server or tester data was modified.
+
+## Changing time zones and crossing midnight
+
+A second device in a different zone could put Melee on December 2 or GoldenEye on August 24, or move the end into the next year. Sixty of 72 transfers failed the release-window check. Restoring a remembered year now respects the local release and year boundaries, including the display on Game. A year without a known launch day stays off the chart in the release year. Exact sessions keep their timestamps.
+
+Retested JSON and CSV between every pair of UTC, Kiritimati, Los Angeles, New York, Kolkata and Berlin. All 72 transfers passed after importing each file twice. Separate tests move the exported year by 22 hours in either direction and preserve a 37-minute session in JSON. CSV carries totals. The initial exact-session test used only an end time. The fixture now supplies the required start time and checks the exported end and duration.
+
+The [overnight server check](https://github.com/cmgfender/playtracker/actions/runs/49678124640) started before UTC midnight and reached Home after it. The test expected a play seven days ago using the previous date. Home correctly said eight. The fixture now counts back seven local calendar days when it creates the play. The exact wording check is unchanged.

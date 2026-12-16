@@ -1,4 +1,4 @@
-import { filePeriod, launchDay } from './release-evidence.js';
+import { filePeriod, launchDay, localDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
@@ -410,7 +410,29 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const year=Number.isInteger(yr) && yr>=1950 && yr<=new Date(now).getFullYear() && (!released || yr>=released) ? yr : null;
         if (year || (release && released>=1950 && released<=new Date(now).getFullYear())) {
           p.memory={platform:p.platform,year,release_year:released || null,release_on:release?.length===10 ? release : null};
-          if (year && p.coarse && p.start && p.end) p.year_only=true;
+          if (year && p.coarse && p.start && p.end) {
+            // A remembered year is a local calendar period. UTC midnight in
+            // the exporting zone can be yesterday or tomorrow on this device.
+            // Leave timestamped sessions and explicitly dated plays untouched.
+            p.year_only=true;
+            const launch=year===released;
+            const lower=localDay((launch && p.memory.release_on) || year+'-01-01');
+            const upper=Math.min(now,localDay((year+1)+'-01-01')-1);
+            if ((launch && !p.memory.release_on) || p.end<lower || p.start>upper) {
+              p.start=p.end=null;
+              p.undated=true;
+            } else {
+              // Rebuild an annual boundary only when a zone shift pushed it
+              // outside the local window. Keep partial years cut by tracking.
+              if (p.start<lower || p.end>upper) {
+                const drift=26*3600000; // UTC-12 to UTC+14
+                const closed=year<new Date(now).getFullYear();
+                p.start=p.start<=lower+drift ? lower : p.start;
+                p.end=p.end>upper || (closed && p.end>=upper-drift) ? upper : p.end;
+              }
+              if (p.minutes>Math.floor((p.end-p.start+1)/60000)) p.undated=true;
+            }
+          }
         }
         // Match the saved window, then distinguish copies or same-title releases.
         const matches = st.playthroughs.all(norm, p.platform, p.minutes).filter(e => {

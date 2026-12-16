@@ -238,3 +238,41 @@ for (const format of ['csv','json']) test(format+' • restoring a year with no 
     if(!ssx)assert.ok(chart.first>='2001-12-03');
   }
 });
+
+// The importer receives UTC instants. Model a file from each side of the
+// date line without changing the time zone of other tests in this process.
+for (const format of ['json','csv']) for (const shift of [-22,22]) {
+  test(format+' • remembered calendar years survive a '+shift+' hour zone shift'+(format==='json'?' and an exact session stays put':''),async t=>{
+    const s=await setups(t,'server');
+    const target=await setups(t,'ios');
+    const start=new Date(2001,11,3).getTime();
+    const end=new Date(2002,0,1).getTime()-1;
+    const moved=ms=>new Date(ms+shift*3600000).toISOString();
+    const stamp=Date.UTC(2020,5,20,10,42);
+    await s.ok(bulk,post({remember:true,rows:[{...melee,minutes:1530,year:2001}]}));
+    await s.ok('/import',post({games:[{title:'Afternoon',platform:'steam',playtime_minutes:37,sessions:[{started_at:stamp-37*60000,ended_at:stamp,minutes:37}]}]}));
+    const file=[...exportChunks(s.db,format)].join('')
+      .replaceAll(new Date(start).toISOString(),moved(start))
+      .replaceAll(new Date(end).toISOString(),moved(end));
+    assert.ok(file.includes(moved(start)));
+    const request=post(format==='json'?JSON.parse(file):{csv:file});
+    await target.ok('/import',request);
+    await target.ok('/import',request);
+    const [row]=target.db.prepare("SELECT game_id,first_played_at,last_played_at,playtime_min FROM entries WHERE ext_id LIKE 'playthrough:%'").all();
+    const g=await read(target,row.game_id);
+    assert.equal(g.entries.length,1);
+    assert.equal(g.entries[0].year_options.year,2001);
+    assert.equal(row.first_played_at,start);
+    assert.equal(row.last_played_at,end);
+    assert.equal(row.playtime_min,1530);
+    const chart=target.db.prepare('SELECT min(day) first,max(day) last,sum(minutes) n FROM play_days WHERE game_id=?').get(row.game_id);
+    assert.equal(chart.n,1530);
+    assert.ok(chart.first>='2001-12-03' && chart.last<='2001-12-31');
+    if (format==='json') {
+      const sessions=target.db.prepare("SELECT ended_at,minutes FROM sessions WHERE kind='play'").all();
+      assert.deepEqual(sessions.map(x=>[x.ended_at,x.minutes]),[[stamp,37]]);
+    }
+    assert.equal(target.db.prepare('SELECT COUNT(*) n FROM games').get().n,2);
+    assert.deepEqual(invariantViolations(target.db),[]);
+  });
+}

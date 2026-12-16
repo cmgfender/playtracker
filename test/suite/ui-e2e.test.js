@@ -2823,17 +2823,19 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
 // Home says whether tracking works: healthy, a sync overdue, a failing account, paused accounts; and
 // what needs a look (duplicates, rough history dates, sync errors), only while there is something.
 describe('Home: tracking health', UI, () => {
-  let S; let steam;
-  const day = (k) => { const d = new Date(NOW - k * DAY); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  let S; let steam; let healthNow;
+  const day = (k) => { const d = new Date(healthNow); d.setDate(d.getDate() - k); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   before(async () => {
     S = await startApp();
     const g = await S.ok('/games', { method: 'POST', body: { title: 'Celeste' } });
+    // The full suite can cross midnight after the module-level clock is read.
+    healthNow = Date.now();
     // last week only: 30 minutes 7 days ago, 20 more on the first day of last week when weeks start on Sunday
     await S.ok('/sessions', { method: 'POST', body: { game_id: g.id, minutes: 30, date: day(7) } });
-    await S.ok('/sessions', { method: 'POST', body: { game_id: g.id, minutes: 20, date: day(7 + new Date(NOW).getDay()) } });
+    await S.ok('/sessions', { method: 'POST', body: { game_id: g.id, minutes: 20, date: day(7 + new Date(healthNow).getDay()) } });
     // a Steam account that synced two hours ago, daily (written straight to the database: no real Steam here)
     steam = S.db.prepare("INSERT INTO accounts(platform, name, config, enabled, last_sync_at, next_sync_at, last_status, created_at) VALUES ('steam', 'Steam', '{}', 1, ?, ?, 'ok', ?)")
-      .run(NOW - 2 * HOUR, NOW + 22 * HOUR, NOW - 30 * DAY).lastInsertRowid;
+      .run(healthNow - 2 * HOUR, healthNow + 22 * HOUR, healthNow - 30 * DAY).lastInsertRowid;
   });
   after(() => S?.close());
   const clean = (h) => { assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors'); assert.deepEqual(h.unexpectedConsole(), [], 'no unexpected console errors'); };
@@ -2868,13 +2870,13 @@ describe('Home: tracking health', UI, () => {
   });
 
   test('stale: "Last sync 2 days ago (expected daily)" is a quick fix when a sync is overdue by half its interval', async () => {
-    set('last_sync_at = ?, next_sync_at = ?', NOW - 2 * DAY - HOUR, NOW - DAY);
+    set('last_sync_at = ?, next_sync_at = ?', healthNow - 2 * DAY - HOUR, healthNow - DAY);
     const { h, page, pill } = await home();
     try {
       assert.equal(await pill.count(), 0, 'no green pill while something is wrong');
       assert.deepEqual(await fixes(page), ['Last sync 2 days ago (expected daily) Check your accounts']);
       clean(h);
-    } finally { await h.close(); set('last_sync_at = ?, next_sync_at = ?', NOW - 2 * HOUR, NOW + 22 * HOUR); }
+    } finally { await h.close(); set('last_sync_at = ?, next_sync_at = ?', healthNow - 2 * HOUR, healthNow + 22 * HOUR); }
   });
 
   test('failing: "Steam couldn’t be checked" in red, linking to Accounts; a sync error in the log adds a second fix', async () => {
