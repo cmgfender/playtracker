@@ -5,7 +5,7 @@ import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
-export const CONTACT = { help: 'help@philappdelphia.com', info: 'info@philappdelphia.com' };
+export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
 
 // ---------- tiny helpers ----------
 

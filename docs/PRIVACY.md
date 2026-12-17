@@ -1,6 +1,6 @@
 # Privacy policy: Vestigo Play Tracker
 
-_Last updated: December 11, 2026_
+_Last updated: December 16, 2026_
 
 This policy covers Vestigo Play Tracker (the iPhone and iPad app, and the Apple TV app) and the Vestigo server.
 
@@ -48,7 +48,7 @@ The app asks for Local Network access so it can find a Vestigo server on your ho
 
 ## Sending diagnostics (only when you choose to)
 
-If something goes wrong you can send diagnostics from the iPhone app (App settings › Help › Send diagnostics). Nothing is sent automatically. The app first shows you the whole report, and it is sent as an ordinary email from your own Mail app to help@philappdelphia.com, so you can read, change or cancel it before it goes. The report holds:
+If something goes wrong you can send diagnostics from the iPhone app (App settings › Help › Send diagnostics). Nothing is sent automatically. The app first shows you the whole report, and it is sent as an ordinary email from your own Mail app to help@charleschuckcharlie.com, so you can read, change or cancel it before it goes. The report holds:
 
 - the app's version and build, the iOS version and device model, your time zone, and whether your library is on a server or on the iPhone;
 - iCloud and subscription status (active or not, never payment details);
@@ -68,6 +68,6 @@ The app is not directed at children under 13 and collects no personal data from 
 
 ## Contact
 
-- Help with the app: help@philappdelphia.com
-- Everything else: info@philappdelphia.com
+- Help with the app: help@charleschuckcharlie.com
+- Everything else: info@charleschuckcharlie.com
 - Or open an issue at https://github.com/cmgfender/playtracker/issues.
