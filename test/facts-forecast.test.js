@@ -64,6 +64,10 @@ describe('facts for today', () => {
     assert.ok(standing.text.length > 20 && standing.score < comeback.score);
     for (const f of r.facts) assert.ok(f.text.includes(f.bold), `${f.kind}: the bold part is part of the text`);
     assert.deepEqual(r.on_this_day.map((f) => f.game_id), [g.Anniversary, g.Played, g.Peak]);
+    // the TV's On this day frame prints the game's art: the showcase sends art for every one of them
+    const show = await h.get('/showcase');
+    assert.deepEqual(show.facts.on_this_day.map((f) => f.game_id), [g.Anniversary, g.Played, g.Peak]);
+    for (const f of show.facts.on_this_day) assert.ok(String(f.game_id) in show.art, `art for ${f.title}`);
     assert.ok(r.facts.every((f, i) => !i || r.facts[i - 1].score >= f.score), 'by score');
   });
 
