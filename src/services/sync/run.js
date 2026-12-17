@@ -217,7 +217,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     // Zero is also a known total. A first session may have ended before
     // several unchanged readings. Never look back before this title was seen.
     const firstCredit = entry.playtime_min === 0;
-    const reached = firstCredit ? entry.first_seen_at : reachedAt.get(entry.id, entry.playtime_min)?.t;
+    const reached = firstCredit ? entry.first_seen_at : reachedAt.get(entry.id, entry.playtime_min ?? null)?.t;
     const pending = reached && reached < ws
       ? endedSpans.all(account.id, extId, Math.max(reached, now - 7 * DAY), we)
         .filter((sp) => (!firstCredit || (sp.started_at >= reached && sp.session_id == null)) &&
