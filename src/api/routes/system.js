@@ -104,8 +104,12 @@ export function register(r, app, ctx) {
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
+    const todaysFacts = facts(db, { weekStartsOn, limit: 6 });
+    // On this day names games from earlier years, often in none of the lists above: the TV's
+    // On this day frame is a print of the game's art and has nothing to show without it.
     const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
-      tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id];
+      tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id,
+      ...todaysFacts.on_this_day.map((f) => f.game_id), ...todaysFacts.facts.map((f) => f.game_id)];
     return {
       generated_at: now.getTime(), year,
       reporting_day: dayKey(now.getTime()), reporting_hour: now.getHours(),
@@ -119,7 +123,7 @@ export function register(r, app, ctx) {
       playing_now: playing,
       recent_games: recent,
       achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
-      facts: facts(db, { weekStartsOn, limit: 6 }),
+      facts: todaysFacts,
       milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
       ...extras,
       lookback: lookback(db),
