@@ -4,6 +4,8 @@
 
 A self-hosted game playtime and session tracker for Docker and Unraid. It's fast, mobile-friendly and has a full API.
 
+**On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. It is free with your own server, or runs the same engine on the phone with no server. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
+
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
 
 - **Platforms:** Steam (Web API), Xbox (OpenXBL), PlayStation (NPSSO), Nintendo Switch (Nintendo Account sign-in, the play history the Nintendo Store app shows), plus **custom accounts** you push totals to over the API (Epic, GOG, emulators, Playnite…). You can also add games by hand and log sessions manually: **Add a game** looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
