@@ -64,6 +64,24 @@ jobs:
             | tee "$RUNNER_TEMP/vestigo-ownership.tap"
           grep -Eq '^# pass 1$' "$RUNNER_TEMP/vestigo-ownership.tap"
 
+  # The image runs Node 26, but the README promises Node 22.13+ for running from source, and the
+  # node:sqlite binding rules differ by version (Node 22 rejects undefined and booleans). Run the
+  # engine tests on the older majors too; the browser UI tests skip here (no Playwright).
+  node-compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node --version
+      - run: npm test
+
   # ESLint's recommended rules over every script, and TypeScript over the files marked // @ts-check.
   # Installed for the check only: the app itself has no dependencies.
   lint:
@@ -115,7 +133,7 @@ jobs:
           npm test
 
   docker:
-    needs: [test, lint]
+    needs: [test, lint, node-compat]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
