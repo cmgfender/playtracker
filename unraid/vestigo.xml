@@ -21,6 +21,11 @@ Already running PlayTracker? Keep its container: it updates to Vestigo by itself
   <WebUI>http://[IP]:[PORT:7720]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/cmgfender/playtracker/main/public/icon-512.png?v=vestigo</Icon>
+  <ExtraSearchTerms>playtracker playtime steam xbox playstation psn nintendo games tracker stats</ExtraSearchTerms>
+  <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/home.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/activity.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/insights.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/legends.png</Screenshot>
   <ExtraParams>--restart=unless-stopped</ExtraParams>
   <PostArgs/>
   <Requires/>

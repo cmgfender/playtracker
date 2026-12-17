@@ -56,6 +56,15 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - A weekly summary through the webhook: last week's hours, top games, new games and achievements.
   - Installable as a mobile web app (PWA).
 
+<p>
+  <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for tonight" width="49%">
+  <img src="docs/screenshots/activity.png" alt="Vestigo Activity page: playtime per day by platform" width="49%">
+  <img src="docs/screenshots/insights.png" alt="Vestigo Insights page: findings from your play" width="49%">
+  <img src="docs/screenshots/legends.png" alt="Vestigo Legends page: your eras and series" width="49%">
+</p>
+
+<sub>Screenshots from the demo library (<code>npm run demo</code>).</sub>
+
 ## Quick start
 
 ### Unraid (zero configuration)
