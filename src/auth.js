@@ -94,15 +94,19 @@ export class Auth {
   /** Returns { ok, via } for a request. */
   identify(req, cookies, url) {
     const header = req.headers.authorization || '';
-    const bearer = /^Bearer\s+(.+)$/i.exec(header)?.[1] || req.headers['x-api-key'] || url.searchParams.get('api_key');
+    const inHeader = /^Bearer\s+(.+)$/i.exec(header)?.[1] || req.headers['x-api-key'];
+    const bearer = inHeader || url.searchParams.get('api_key');
     if (bearer) {
       const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash = ?').get(sha(String(bearer).trim()));
-      if (row) {
+      // a token in the URL (a widget's address) lands in browser histories and proxy logs, so only
+      // a read-only token works there; a full token must come in a header (SEC-C1)
+      const urlOnly = row && !inHeader && (row.scope || 'full') !== 'read';
+      if (row && !urlOnly) {
         // (a dashboard widget polling with a token must not void the cached stats on every call)
         unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
         return { ok: true, via: 'token', scope: row.scope || 'full' };
       }
-      if (this.enabled()) return { ok: false, via: 'token' };
+      if (this.enabled()) return { ok: false, via: 'token', reason: urlOnly ? 'A full-access token in the URL is refused: send it in the Authorization header, or use a read-only token' : undefined };
     }
     if (!this.enabled()) return { ok: true, via: 'open' };
     const c = cookies.pt_session;

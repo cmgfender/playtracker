@@ -16,7 +16,7 @@
 // notes changed since the last send are sent.
 import { dayOf } from './statusdates.js';
 import crypto from 'node:crypto';
-import { parseCsv, importRows, noteInvalidPlaytime } from './importer.js';
+import { parseCsv, importRows, noteInvalidPlaytime, formulaSafe } from './importer.js';
 import { normalizeTitle } from './titles.js';
 import { HttpError } from '../util.js';
 
@@ -220,7 +220,7 @@ export function yamtrackRows(db, { gameIds = null, salt = '' } = {}) {
   return out;
 }
 
-const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const esc = (v) => `"${formulaSafe(String(v ?? '')).replace(/"/g, '""')}"`;
 /** Rows as Yamtrack's CSV: every value quoted, as its own export writes them. */
 export function yamtrackCsv(rows) {
   return [YAMTRACK_COLS.map(esc).join(','), ...rows.map((r) => YAMTRACK_COLS.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';

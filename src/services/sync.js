@@ -490,7 +490,7 @@ export class SyncService {
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
       // (held back only because the iOS app was in the background, not by the hour's budget: soon)
-      const backfill = account.last_sync_at + (account.state.deferred_by === 'background' ? 2 * MIN : HOUR + 2 * MIN);
+      const backfill = account.last_sync_at + (['background', 'device'].includes(account.state.deferred_by) ? 2 * MIN : HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
     const soon = this.soonFor(account, now);
@@ -611,6 +611,8 @@ export class SyncService {
       stopped: () => this.stopping || !live(),
       // the iOS app in the background: a refresh has seconds, so a sync reads only a little and saves it
       background: () => this.presencePaused,
+      // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
+      onDevice: () => this.onDevice,
       // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
       keepState: (fields) => {
         if (!live() || !fields || typeof fields !== 'object') return;

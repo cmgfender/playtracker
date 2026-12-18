@@ -207,6 +207,12 @@ function xuidOf(d) {
 const DEFAULT_HOURLY = 150; // OpenXBL free tier
 // playtime reads in one sync while the iOS app is in the background (a refresh has ~20 s)
 export const BACKGROUND_READS = 12;
+// the iOS app in the foreground: a library is saved only when the whole read is done, and iOS
+// suspends the app the moment the phone locks or the person switches away. A first import of
+// 1,000 titles at the hourly budget (about 130 reads, several minutes) was lost whole each time,
+// its requests spent for nothing (launch check DIAG-4). So on the phone each sync reads a minute's
+// worth and saves it; the rest wait as deferred titles, read by a back-fill sync two minutes later.
+export const DEVICE_READS = 24;
 
 export const xbox = {
   id: 'xbox',
@@ -284,6 +290,7 @@ export const xbox = {
     // never a long read iOS stops before anything is saved - its requests spent for nothing
     const hourly = budget;
     if (ctx.background?.()) budget = Math.min(budget, BACKGROUND_READS);
+    else if (ctx.onDevice?.()) budget = Math.min(budget, DEVICE_READS);
     const backgroundCap = budget < hourly;
     const items = [];
     const deferredIds = [];
@@ -508,8 +515,8 @@ export const xbox = {
     const state = { ...account.state, xuid: xuidOf(hist) || account.state.xuid };
     // only titles actually waiting for budget (not skipped apps) - they are fetched by hourly back-fill syncs
     state.deferred_titles = deferredIds.slice(0, 5000);
-    // deferred only because the app was in the background (the hour's budget had room): due again soon
-    state.deferred_by = deferredIds.length && backgroundCap && budget <= 0 ? 'background' : null;
+    // deferred only because the app read a little at a time (the hour's budget had room): due again soon
+    state.deferred_by = deferredIds.length && backgroundCap && budget <= 0 ? (ctx.background?.() ? 'background' : 'device') : null;
     state.deferred_since = Object.fromEntries(state.deferred_titles.map((id) => [id, id in deferredSince ? deferredSince[id] : (account.last_sync_at ?? null)]));
     state.zero_checked = zeroChecked;
     state.read_soon = readSoon;

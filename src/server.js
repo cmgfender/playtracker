@@ -151,13 +151,17 @@ function staticServer(dir, { dev }) {
     return cache.get(file);
   };
   const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(f.raw, { level: 9 })));
+  const STATIC_EXT = new Set(['.html', '.js', '.mjs', '.css', '.map', '.json', '.webmanifest', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.ico', '.woff', '.woff2', '.ttf', '.txt', '.xml']);
   return async (req, res, pathname) => {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { return false; } // malformed %-escapes
     if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
-    const file = path.normalize(path.join(dir, rel));
+    let file = path.normalize(path.join(dir, rel));
     if (file !== dir && !file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)) return false;
-    const f = await load(file);
+    let f = await load(file);
+    // a page address whose last part holds a dot (/legend/series/some.thing) is the app too, unless
+    // it asks for a kind of file the app ships (those stay 404 when missing)
+    if (!f && !STATIC_EXT.has(path.extname(rel).toLowerCase())) { rel = '/index.html'; file = path.normalize(path.join(dir, rel)); f = await load(file); }
     if (!f) return false;
     const headers = {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
@@ -367,7 +371,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const who = auth.identify(req, cookies, url);
     if (!who.ok && !m.route.doc.public) {
       await discardRejectedUpload(req, res);
-      return sendJson(req, res, 401, { error: 'Unauthorized' });
+      return sendJson(req, res, 401, { error: who.reason || 'Unauthorized' });
     }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
