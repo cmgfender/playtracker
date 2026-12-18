@@ -256,6 +256,28 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
+  test('the batch asks the way OpenXBL documents it: arranged by xuid, the player, a Hero group and a MinutesPlayed stat per title', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      const ids = library(x, 12, { base: 30 });
+      const acc = await h.link(x);
+      const r = await h.sync(acc.id);
+      assert.equal(r.status, 200, r.text);
+      const [call] = x.calls.filter((c) => c.ep === 'batch');
+      assert.ok(call, 'one batch request');
+      assert.equal(call.body.arrangebyfield, 'xuid');
+      assert.deepEqual(call.body.xuids, [x.xuid]);
+      assert.deepEqual(call.body.groups.map((g) => g.name), ids.map(() => 'Hero'));
+      assert.deepEqual(call.body.groups.map((g) => String(g.titleId)), call.body.stats.map((s) => String(s.titleId)), 'a group for every stat asked');
+      assert.deepEqual(call.body.stats.map((s) => s.name), ids.map(() => 'MinutesPlayed'));
+      assert.deepEqual([...call.body.stats.map((s) => String(s.titleId))].sort(), [...ids].sort(), 'every title asked once');
+      assert.equal(h.entry(acc.id, ids[3]).playtime_min, 33, 'answered: the batch is trusted');
+      assert.equal(x.count('stats'), 0, 'no per-title reads');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('on the iPhone (24 requests a sync) the same 1,005 titles finish in one foreground sync', async () => {
     const h = await setup({ runtime: 'ios' });
     try {
