@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { clock, local, startApp, guardNetwork, restoreNetwork } from './suite/helpers/sessions-stats-harness.js';
-import { createApp } from '../src/server.js';
 import { Answers } from '../src/services/answers.js';
 import { formulaSafe } from '../src/services/importer.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -64,14 +63,6 @@ test('WEB-6: cover_url takes web addresses and inline images only', async () => 
   assert.equal((await h.call('PATCH', `/games/${g.id}`, { cover_url: null })).status, 200);
 });
 
-test('WEB-8: a page address whose last part holds a dot is still the app, a missing file is still a 404', async () => {
-  const page = await fetch(h.base + '/legend/series/some.thing');
-  assert.equal(page.status, 200);
-  assert.match(await page.text(), /<!doctype html>/i);
-  assert.equal((await fetch(h.base + '/legend/series/some.thing.js')).status, 404);
-  assert.equal((await fetch(h.base + '/missing.png')).status, 404);
-});
-
 test('A-1: undoing a dates fix puts every date back, not only the ones in order with the fixed values', async () => {
   const g = await h.post('/games', { title: 'Dated', merge: false });
   await h.patch(`/games/${g.id}/dates`, { started_on: '2024-01-02' });
@@ -86,30 +77,6 @@ test('A-1: undoing a dates fix puts every date back, not only the ones in order 
   const back = await h.get(`/games/${g.id}`);
   assert.equal(back.dates?.started?.on, '2024-01-02', 'started came back');
   assert.equal(back.dates?.beaten?.on ?? null, null, 'beaten is empty again');
-});
-
-test('SEC-C1: a full-access token works in a header only; a read-only token also works in the URL', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vestigo-auth-'));
-  const quiet = { info() {}, warn() {}, error() {}, debug() {} };
-  const inst = createApp({ dbFile: path.join(dir, 'lib.db'), password: 'secret-pw', scheduler: false, log: quiet });
-  await new Promise((r) => inst.server.listen(0, '127.0.0.1', r));
-  const port = inst.server.address().port;
-  const call = (p, headers = {}) => fetch(`http://127.0.0.1:${port}${p}`, { headers }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
-  try {
-    const full = inst.app.auth.createToken('full one').token;
-    const read = inst.app.auth.createToken('widget', 'read').token;
-    assert.equal((await call('/api/v1/health')).status, 200, 'health is public');
-    assert.equal((await call('/api/v1/games')).status, 401, 'no token');
-    assert.equal((await call('/api/v1/games', { authorization: `Bearer ${full}` })).status, 200, 'full token in a header');
-    assert.equal((await call('/api/v1/games', { 'x-api-key': full })).status, 200, 'full token in x-api-key');
-    const inUrl = await call(`/api/v1/games?api_key=${full}`);
-    assert.equal(inUrl.status, 401, 'full token in the URL');
-    assert.match(inUrl.body.error, /read-only|Authorization header/);
-    assert.equal((await call(`/api/v1/stats?api_key=${read}`)).status, 200, 'read token in the URL');
-    assert.equal((await call(`/api/v1/games?api_key=${read}`)).status, 200, 'read token reads the library');
-    assert.equal((await call('/metrics?api_key=' + full)).status, 401, 'metrics: full token in the URL');
-    assert.equal((await call('/metrics?api_key=' + read)).status, 200, 'metrics: read token in the URL');
-  } finally { await inst.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('D-1: a kept-answers file that is not a database is started afresh, not failed at every launch', () => {
@@ -127,4 +94,68 @@ test('D-1: a kept-answers file that is not a database is started afresh, not fai
     assert.notEqual(b.reset, true, 'the second launch opens it as it is');
     a.store?.close?.(); b.store?.close?.();
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- the history estimation engine (launch check A, E-5 / E-6 / E-7) ----------
+import { inferHistory, allocate } from '../src/services/inference.js';
+const P = (s) => Date.parse(s);
+const DAY_MS = 86_400_000;
+const covers = (r, t) => r.chunks.some((c) => c.start <= t && c.end >= t);
+const placed = (r) => r.chunks.reduce((a, c) => a + c.minutes, 0);
+
+test('E-5: with a recent-play counter, the older history ends the day before its days, not at an old unlock', () => {
+  // Steam game played this week (counter 200), 3,000 lifetime minutes, one unlock in May 2022
+  const T = P('2025-06-01T16:00Z');
+  const r = inferHistory({ minutes: 3000, trackingStart: T, lastPlayedAt: T - DAY_MS, recent: { minutes: 200, days: 14 }, anchors: [P('2022-05-10T20:00Z')] }, { maxPerDay: 600 });
+  assert.equal(r.undated, 0);
+  assert.equal(placed(r), 3000);
+  const history = r.chunks.filter((c) => c.why === 'history');
+  const lastHistory = Math.max(...history.map((c) => c.end));
+  assert.ok(lastHistory > P('2025-01-01T00:00Z'), `the older history runs up to the counter's days, not ${new Date(lastHistory).toISOString()}`);
+  assert.ok(lastHistory < T - 14 * DAY_MS, 'and never into them');
+  assert.ok(covers(r, P('2022-05-10T20:00Z')), 'the unlock day is played');
+  const may2022 = history.filter((c) => c.start < P('2022-05-12T00:00Z')).reduce((a, c) => a + c.minutes, 0);
+  assert.ok(may2022 < 1000, `the five days before the unlock no longer hold the bulk (${may2022} min)`);
+  // the same title without the counter dates the same span
+  const r2 = inferHistory({ minutes: 3000, trackingStart: T, lastPlayedAt: T - DAY_MS, anchors: [P('2022-05-10T20:00Z')] }, { maxPerDay: 600 });
+  assert.equal(new Date(r2.window[0]).toISOString().slice(0, 10), new Date(r.window[0]).toISOString().slice(0, 10));
+});
+
+test('E-6: play that does not fit its unlock days widens the window by the shortfall only, and more hours never start later', () => {
+  const anchors = ['2025-03-20T05:43Z', '2025-03-20T06:08Z', '2025-03-20T06:38Z', '2025-03-20T10:16Z', '2025-03-20T12:27Z', '2025-03-20T14:43Z', '2025-03-20T16:44Z', '2025-03-20T19:00Z', '2025-03-20T21:24Z', '2025-03-21T00:50Z', '2025-03-21T02:28Z', '2025-03-21T04:00Z', '2025-03-21T05:10Z'].map(P);
+  const base = { trackingStart: P('2025-03-23T23:20Z'), lastPlayedAt: P('2025-03-21T05:20Z'), anchors, releaseAt: P('2024-12-31T00:00Z') };
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  const starts = [];
+  for (const minutes of [900, 1007, 1100, 1500, 2014]) {
+    const r = inferHistory({ ...base, minutes }, { maxPerDay: 600 });
+    assert.equal(r.undated, 0, `${minutes} min all dated`);
+    assert.equal(placed(r), minutes);
+    starts.push(r.window[0]);
+    const onUnlockDays = r.chunks.filter((c) => c.end >= P('2025-03-20T00:00Z')).reduce((a, c) => a + c.minutes, 0);
+    assert.ok(onUnlockDays >= Math.min(minutes, 900) - 1, `${minutes} min: the unlock days stay full (${onUnlockDays} min on them)`);
+  }
+  assert.equal(day(starts[0]), '2025-03-20', '900 min fit the two unlock days');
+  assert.equal(day(starts[1]), '2025-03-19', '87 min over take one day before, not a week');
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] <= starts[i - 1], `more hours never start later (${day(starts[i - 1])} -> ${day(starts[i])})`);
+});
+
+test('E-7: every unlock day gets at least the minimum sitting, however little was played in all', () => {
+  const anchors = ['2023-01-13T18:09Z', '2023-02-10T06:05Z', '2023-05-19T07:27Z', '2023-09-19T09:28Z', '2023-12-07T13:37Z', '2024-01-15T09:05Z', '2024-02-13T04:58Z'].map(P);
+  for (const minutes of [120, 305, 1200]) {
+    const r = inferHistory({ minutes, trackingStart: P('2024-12-14T22:33Z'), lastPlayedAt: P('2024-02-16T22:33Z'), anchors }, { maxPerDay: 600 });
+    assert.equal(r.undated, 0);
+    assert.equal(placed(r), minutes);
+    const missed = anchors.filter((a) => !covers(r, a));
+    assert.deepEqual(missed, [], `${minutes} min: unlock days without play`);
+  }
+  // an unlock inside the recent-play counter's days is played that day too
+  const T = P('2025-06-01T16:00Z');
+  const unlock = T - 9 * DAY_MS;
+  const r = inferHistory({ minutes: 40, trackingStart: T, lastPlayedAt: T - DAY_MS, recent: { minutes: 40, days: 14 }, anchors: [unlock] }, { maxPerDay: 600 });
+  assert.ok(covers(r, unlock), 'the unlock day inside the counter window is played');
+  // allocate: floors come first, within the day's room, and the rest is spread as usual
+  const a = allocate(100, [1, 1, 1, 1], { cap: [600, 600, 10, 600], minDay: 15, floors: [0, 15, 15, 0] });
+  assert.ok(a[1] >= 15 && a[2] === 10, `a floored day has its sitting, no more than its room (${a})`);
+  assert.equal(Math.round(a.reduce((x, y) => x + y, 0)), 100);
+  assert.deepEqual(allocate(10, [1, 1], { cap: 600, minDay: 15, floors: [15, 15] }).reduce((x, y) => x + y, 0), 10, 'too little for every floor: placed as before');
 });

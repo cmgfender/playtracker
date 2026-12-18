@@ -10,6 +10,19 @@ const SHELL_NAMES = /^(home|online|away|busy|offline|xbox( app)?)$/i;
 // a presence device that is a Windows PC (Xbox app, Game Bar, Game Pass titles)
 export const PC_DEVICE = /windows|win32|pc/i;
 
+/**
+ * A program on a PC that the Xbox app or Game Bar saw launched, not an Xbox title: listed for Win32
+ * alone, with no Store package and no achievements (a Steam, Epic or GOG game, an emulator, a demo).
+ * Xbox has no playtime stat for it, and when the library tracks the same game on Steam the Xbox
+ * record is an echo of Steam's play (see steamEcho in sync.js), not a game of this account.
+ */
+export function pcProgram(t) {
+  const devices = Array.isArray(t?.devices) ? t.devices.map(String) : [];
+  if (t?.pfn || !devices.length || !devices.every((d) => /^win32$/i.test(d))) return false;
+  const a = t.achievement || {};
+  return !(Number(a.totalAchievements) > 0 || Number(a.totalGamerscore) > 0 || Number(a.currentAchievements) > 0);
+}
+
 /** Walk an arbitrary stats payload and return the MinutesPlayed value, if any. */
 export function findMinutesPlayed(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -295,6 +308,8 @@ export const xbox = {
     const items = [];
     const deferredIds = [];
     let missing = 0;
+    let programs = 0; // PC programs the Xbox app saw (no stat to ask for)
+    const echoes = []; // ... that the library already tracks on Steam: not this account's games
     const zeroChecked = { ...(account.state.zero_checked || {}) };
     const statFailures = { ...(account.state.stat_failures || {}) };
     // titles whose MinutesPlayed was read within an hour of their last play: the stat can still
@@ -326,6 +341,17 @@ export const xbox = {
         meta: { devices: t.devices, achievement: t.achievement, pfn: t.pfn, ...xboxArt(t.images) },
       };
       const changed = !(existing && existing.last_played_at && lastPlayedAt && lastPlayedAt <= existing.last_played_at);
+      // a PC program, not an Xbox title: no stat to spend a request on (a real library had 88 of
+      // its 114 most recent titles answer without one, each a request out of the hour's 150).
+      // One the library tracks on Steam is Steam's play seen by the Xbox app: nothing of this
+      // account's; otherwise it is tracked from live presence, as before
+      if (pcProgram(t)) {
+        if (ctx.onSteam?.(t.name)) { echoes.push(extId); continue; }
+        programs++;
+        unmetered[extId] = 1;
+        items.push({ ...base, playtimeMin: existing?.playtime_min ?? 0, ...(existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {}) });
+        continue;
+      }
       // titles without a playtime stat are asked again once a week (the stat may appear, and a
       // failed or odd response must not stick forever)
       const recheckDue = !(zeroChecked[extId] > Date.now() - 7 * 86_400_000);
@@ -529,7 +555,7 @@ export const xbox = {
     delete state.beyond_cap_token;
     const deferred = deferredIds.length;
     const warning = deferred ? `${deferred} titles deferred to stay within the OpenXBL hourly limit - fetched by hourly back-fill syncs` : null;
-    return { items, state, warning, complete: deferred === 0 && !capped, capped, info: { titles: titles.length, missing_minutes: missing, deferred, ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
+    return { items, state, warning, complete: deferred === 0 && !capped, capped, retire: echoes, info: { titles: titles.length, missing_minutes: missing, deferred, ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },
 
   async presence(account, ctx) {

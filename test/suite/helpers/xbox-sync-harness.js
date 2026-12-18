@@ -184,7 +184,7 @@ export class FakeXbl {
     switch (ep) {
       case 'titleHistory': {
         const titles = [...this.titles.values()].map((t) => ({
-          titleId: t.id, pfn: `${t.name.replace(/\W/g, '')}_8wekyb3d8bbwe`, bingId: null, serviceConfigId: `00000000-0000-0000-0000-0000${t.id.padStart(8, '0')}`, windowsPhoneProductId: null,
+          titleId: t.id, pfn: t.pfn === undefined ? `${t.name.replace(/\W/g, '')}_8wekyb3d8bbwe` : t.pfn, bingId: null, serviceConfigId: `00000000-0000-0000-0000-0000${t.id.padStart(8, '0')}`, windowsPhoneProductId: null,
           name: t.name, type: t.type, devices: t.devices, displayImage: `https://store-images.s-microsoft.com/image/apps.${t.id}.png`, mediaItemType: t.type === 'App' ? 'Application' : 'Game',
           modernTitleId: t.id, isBundle: false,
           achievement: { currentAchievements: t.achievements.filter(Boolean).length, totalAchievements: t.achievements.length, currentGamerscore: 0, totalGamerscore: 0, progressPercentage: 0, sourceVersion: 2 },
