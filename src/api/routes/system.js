@@ -3,10 +3,10 @@ import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
-import { facts } from '../../services/facts.js';
+import { facts, playedOnThisDay } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
 import { glance } from '../../services/glance.js';
-import { showcaseExtras, gameArt, lookback, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
+import { showcaseExtras, gameArt, lookback, weekDays, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
 import { publicAccount, estimatesParam, gameRow, recentFromDay, GAME_LIST, SESSION_SELECT } from './common.js';
@@ -105,18 +105,20 @@ export function register(r, app, ctx) {
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
     const todaysFacts = facts(db, { weekStartsOn, limit: 6 });
+    // an ordinary day on this date in earlier years, for the TV's On this day frame on a day with no anniversary
+    const playedToday = playedOnThisDay(db);
     // On this day names games from earlier years, often in none of the lists above: the TV's
     // On this day frame is a print of the game's art and has nothing to show without it.
     const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
       tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id,
-      ...todaysFacts.on_this_day.map((f) => f.game_id), ...todaysFacts.facts.map((f) => f.game_id)];
+      ...todaysFacts.on_this_day.map((f) => f.game_id), ...todaysFacts.facts.map((f) => f.game_id), ...playedToday.map((f) => f.game_id)];
     return {
       generated_at: now.getTime(), year,
       reporting_day: dayKey(now.getTime()), reporting_hour: now.getHours(),
       reporting_zone: zone, reporting_offset: -now.getTimezoneOffset(),
       lifetime: lifetime(db),
       today: { total_minutes: today.total_minutes, sessions: today.sessions, games_played: today.games_played, hours: todayHours(db) },
-      week, year_stats: thisYear,
+      week, week_days: weekDays(db, week.series), year_stats: thisYear,
       year_race: race,
       platform_years: platformYears(db, { estimates }),
       heatmap: heatmap(db, { year, estimates }),
@@ -124,6 +126,7 @@ export function register(r, app, ctx) {
       recent_games: recent,
       achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
       facts: todaysFacts,
+      played_on_this_day: playedToday,
       milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
       ...extras,
       lookback: lookback(db),
@@ -136,7 +139,7 @@ export function register(r, app, ctx) {
     tag: 'stats',
     returns: '{ generated_at, year, reporting_day, reporting_hour, reporting_zone, reporting_offset (minutes east of UTC), lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
-      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), milestones: { reached (5 newest), coming (3 nearest) }, '
+      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), week_days: [{ day, minutes, platform }] (each day of this week with play, and its most played platform), played_on_this_day: [on_this_day facts with event played] (each earlier year\'s most played game on this date, newest first: the TV\'s fallback when there is no anniversary), milestones: { reached (5 newest), coming (3 nearest) }, '
       + 'trophy_case (as /stats/trophy-case), records: { longest_session, biggest_day, best_week, highlights } (all time, tracked play), '
       + 'series: [{ id, name, games, played, finished, minutes, first_year, last_year, covers }] (3 most played), comparisons: [{ id, text, value }] (lifetime hours as things you can picture), '
       + 'year_race: { year, months: [YYYY-MM] (January to now), games: [{ game_id, title, cover, minutes: [per month] }] (the year\'s 6 most played), leaders: [{ month, game_id, title, minutes }] (each month\'s own most played game; months with no play left out) } | null, '
