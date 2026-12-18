@@ -258,6 +258,37 @@ export function weekDays(db, series = []) {
   });
 }
 
+/**
+ * The TV's Time machine frame: every game with real play and a known release date, with the day it
+ * was first played. The frame winds them onto a spiral of years and draws a thread from each game
+ * that waited back to the year it came out. { games: [{ game_id, title, released, first_day,
+ * minutes, platform }] (most played first, 600 at most), late (games first played two or more
+ * years after release) }, or null with under 12 such games.
+ */
+export function timeMachine(db, { minMinutes = 120, limit = 600 } = {}) {
+  return memo(db, `showcase-time-machine:${minMinutes}:${limit}`, () => {
+    const rows = db.prepare(`SELECT p.game_id, g.title, m.release_date, MIN(p.day) first_day, SUM(p.minutes) minutes
+      FROM play_days p JOIN games g ON g.id = p.game_id JOIN game_meta m ON m.game_id = p.game_id
+      WHERE p.excluded = 0 AND g.hidden = 0 AND m.release_date > 0
+      GROUP BY p.game_id HAVING SUM(p.minutes) >= ? ORDER BY minutes DESC, p.game_id LIMIT ?`).all(minMinutes, limit);
+    if (rows.length < 12) return null;
+    const top = new Map();
+    for (const x of db.prepare('SELECT game_id, platform, SUM(minutes) m FROM play_days WHERE excluded = 0 GROUP BY game_id, platform').all()) {
+      const t = top.get(x.game_id);
+      if (!t || x.m > t.m || (x.m === t.m && x.platform < t.platform)) top.set(x.game_id, x);
+    }
+    let late = 0;
+    const games = rows.map((r) => {
+      const released = new Date(r.release_date).toISOString().slice(0, 10);
+      // a re-release can be dated after the first day it was played: never later than that day
+      const from = released < r.first_day ? released : r.first_day;
+      if ((Date.parse(r.first_day) - Date.parse(from)) / 864e5 >= 730) late += 1;
+      return { game_id: r.game_id, title: r.title, released: from, first_day: r.first_day, minutes: Math.round(r.minutes), platform: top.get(r.game_id).platform };
+    });
+    return { games, late };
+  });
+}
+
 export function lookback(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
   return keptMemo(db, `showcase-lookback:${today}`, () => {
