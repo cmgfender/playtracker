@@ -14,7 +14,7 @@ import path from 'node:path';
 import {
   MIN, HOUR, DAY, T0, clock, FakeXbl, device, setup, unbalanced, badRollups, futureSessions, unexpectedHosts, restoreFetch, HOME_IDS,
 } from './helpers/xbox-sync-harness.js';
-import { batchMinutes } from '../../src/providers/xbox.js';
+import { batchMinutes, DEVICE_BATCH_READS } from '../../src/providers/xbox.js';
 
 /** Invariants that must hold after anything the app does. */
 async function invariants(h, label = '') {
@@ -383,7 +383,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
-  test('on the iPhone (24 requests a sync) a first import of 1,005 titles reads 240 a sync and the back-fills two minutes apart finish it, all in batches', async () => {
+  test('on the iPhone a first import of 1,005 titles settles 800 in one sync (80 batch requests, no one-by-one reads) and the back-fill two minutes later finishes it', async () => {
     const h = await setup({ runtime: 'ios' });
     try {
       const x = new FakeXbl({ limit: 150, batch: true });
@@ -391,23 +391,89 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const acc = await h.link(x);
       await h.sync(acc.id);
       const first = batchCalls(x);
-      assert.ok(first <= 24, `one sync's worth of requests (${first})`);
+      assert.equal(first, DEVICE_BATCH_READS, `the phone's batch allowance (${first})`);
       assert.equal(h.entries(acc.id).length, 10 * first, 'every batched title imported, the rest deferred');
-      assert.equal(statsCalls(x), 0);
+      assert.equal(statsCalls(x), 0, 'the rest wait for the next batch, not one-by-one reads at ten times the cost');
       assert.match(h.lastSync(acc.id).error || '', /deferred/);
+      assert.equal(h.svc.account(acc.id).state.deferred_by, 'device');
+      assert.equal(x.count('screenshots') + x.count('gameclips') + x.count('achievements'), 0, 'achievements wait until the import is in: the hour\'s requests go to the titles');
       let a = await h.account(acc.id);
       assert.ok(a.next_sync_at - a.last_sync_at <= 5 * MIN, `back-fill soon (${(a.next_sync_at - a.last_sync_at) / MIN} min)`);
-      for (let i = 0; i < 8 && /deferred/.test(h.lastSync(acc.id).error || ''); i++) {
-        clock.set(a.next_sync_at);
-        await h.sync(acc.id);
-        a = await h.account(acc.id);
-      }
+      clock.set(a.next_sync_at);
+      const before = x.calls.length;
+      await h.sync(acc.id);
       assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred any more');
+      assert.ok(x.calls.slice(before).some((c) => c.ep === 'achievements' || c.path.includes('/dvr/')), 'the import done, the enrichment starts');
       assert.equal(h.entries(acc.id).length, 1005);
-      assert.equal(statsCalls(x), 0, 'the back-fills batch too');
+      assert.equal(statsCalls(x), 0, 'the back-fill batches too');
       assert.equal(batchCalls(x), Math.ceil(1005 / 10));
       assert.equal(h.entry(acc.id, ids[1000]).playtime_min, 1030);
       assert.equal(h.playSessions(acc.id).length, 0, 'a first import is history, never new play');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('on the iPhone the hour\'s budget still bounds the batch: with 40 requests left, 40 go out and the rest wait for the hour', async () => {
+    const h = await setup({ runtime: 'ios' });
+    try {
+      const x = new FakeXbl({ limit: 150, batch: true });
+      library(x, 600, { base: 30 });
+      // the hour already spent down to 40 + the 15% reserve (23)
+      x.spent.set(x.hour(), 150 - 40 - 23 - 1); // -1: the titleHistory request
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 40);
+      assert.equal(statsCalls(x), 0);
+      assert.equal(h.entries(acc.id).length, 400);
+      assert.match(h.lastSync(acc.id).error || '', /deferred/);
+      assert.equal(h.svc.account(acc.id).state.deferred_by, null, 'held by the hour, not by the phone: due when the hour turns');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a network error on one batch request: those ten titles are read one by one, the batch goes on, and the error is in the samples', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      const ids = library(x, 50);
+      // the second request fails twice (the one retry included)
+      let n = 0;
+      x.on.batch = async () => { if (++n === 2 || n === 3) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); return null; };
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 6, 'five slices, one of them asked twice');
+      assert.equal(statsCalls(x), 10, 'the failed slice read one by one');
+      assert.equal(h.entries(acc.id).length, 50);
+      assert.equal(h.entry(acc.id, ids[15]).playtime_min, 115);
+      assert.equal(h.lastSync(acc.id).status, 'ok');
+      const st = h.svc.account(acc.id).state;
+      assert.ok(st.stats_batch?.ok_at && !st.stats_batch.refused_at, 'the batch stays on');
+      const sample = (st.missing_minutes_samples || []).find((m) => m.batch);
+      assert.ok(sample && /fetch failed|ECONNRESET/.test(sample.error || ''), `the error noted: ${JSON.stringify(sample)}`);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('three network errors end the batch for this sync only: the rest one by one, the next sync batches again', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      library(x, 60);
+      let fail = true;
+      x.on.batch = async () => { if (fail) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); return null; };
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 6, 'three slices, each asked twice');
+      assert.equal(statsCalls(x), 60, 'then every title one by one');
+      assert.equal(h.entries(acc.id).length, 60);
+      assert.ok(!h.svc.account(acc.id).state.stats_batch?.refused_at, 'not given up for the week');
+      fail = false;
+      x.play('5003', { end: T0 + HOUR, minutes: 500 });
+      for (let i = 0; i < 8; i++) x.play(String(5010 + i), { end: T0 + HOUR, minutes: 5 });
+      clock.set(T0 + HOUR + MIN);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 7, 'the next sync batches again');
+      assert.equal(statsCalls(x), 60);
       await invariants(h);
     } finally { await h.close(); }
   });
@@ -619,7 +685,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
-  test('a server error on the batch: per-title reads this sync, the batch again next sync', async () => {
+  test('a server error on one batch request: those titles are read one by one, the next request goes on, the batch again next sync', async () => {
     const h = await setup();
     try {
       const x = new FakeXbl({ batch: true, limit: 1000 });
@@ -627,7 +693,9 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       x.queued.batch = [{ status: 503 }, { status: 503 }]; // (and its one retry)
       const acc = await h.link(x, { hourly_limit: '1000' });
       await h.sync(acc.id);
-      assert.equal(statsCalls(x), 12);
+      assert.equal(statsCalls(x), 10, 'the failed slice one by one');
+      assert.equal(batchCalls(x), 3, 'the second slice still in a batch');
+      assert.equal(h.entries(acc.id).length, 12);
       clock.advance(DAY);
       for (let i = 0; i < 6; i++) x.play(String(5000 + i), { end: Date.now() - (i + 1) * 10 * MIN, minutes: 20 });
       const before = statsCalls(x);
