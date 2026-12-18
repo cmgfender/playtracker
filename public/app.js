@@ -1717,6 +1717,16 @@ function endSyncProgress() {
   paintAccountSync([]);
 }
 
+/**
+ * A first import bigger than the platform's hourly allowance (Xbox through OpenXBL: 150 requests an
+ * hour) waits for the next hours on purpose. Its note is progress, not a problem: never
+ * "needs attention" in red. The number of titles still to come, or null.
+ */
+export function importing(detail) {
+  const m = /^(\d+) titles deferred to stay within the OpenXBL hourly limit/.exec(detail || '');
+  return m && !detail.includes(';') ? Number(m[1]) : null;
+}
+
 export function syncMessage(detail) {
   if (state.runtime !== 'ios' || !detail) return detail;
   if (/^(Network error talking to |Request to .+ timed out after )/i.test(detail)) {
@@ -1766,6 +1776,10 @@ async function syncDone(accounts, refresh) {
     toast(`${a?.name || failed.account_name || 'Sync'} sync failed${failed.error ? ` — ${syncMessage(failed.error)}` : ''}`, { bad: true, ms: Infinity, action: { ...review, label: 'Fix' } });
   } else if (local && incomplete) {
     toast('Couldn’t confirm the sync. Check the latest result in Accounts.', { bad: true, action: review });
+  } else if (local && warning && importing(warning.error) != null) {
+    const a = accounts.find(x => x.id === warning.account_id);
+    const left = importing(warning.error);
+    toast(`${a?.name || 'Xbox'} is still importing · ${plural(left, 'title')} ${left === 1 ? 'comes' : 'come'} in over the next hours, within OpenXBL’s hourly limit`);
   } else if (local && warning) {
     const a = accounts.find(x => x.id === warning.account_id);
     toast(`${a.name} needs attention. ${syncMessage(warning.error) || 'Check the warning in Accounts.'}`, { bad: true, action: review });
