@@ -1,6 +1,6 @@
 # Vestigo
 
-**Vestigo Media Tracker** — formerly PlayTracker. Every session leaves a trace.
+**Vestigo Play Tracker** — formerly PlayTracker. Every session leaves a trace.
 
 A self-hosted game playtime and session tracker for Docker and Unraid. It's fast, mobile-friendly and has a full API.
 

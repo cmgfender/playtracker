@@ -161,7 +161,7 @@ jobs:
           images: ghcr.io/cmgfender/playtracker
           labels: |
             org.opencontainers.image.title=Vestigo
-            org.opencontainers.image.description=Vestigo Media Tracker (formerly PlayTracker) - self-hosted playtime and session tracker for Steam, Xbox and PlayStation
+            org.opencontainers.image.description=Vestigo Play Tracker (formerly PlayTracker) - self-hosted playtime and session tracker for Steam, Xbox and PlayStation
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}

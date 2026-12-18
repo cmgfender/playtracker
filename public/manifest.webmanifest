@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "Vestigo Media Tracker",
+  "name": "Vestigo Play Tracker",
   "short_name": "Vestigo",
   "description": "Vestigo — the trail your play leaves behind. Self-hosted playtime and session tracking for Steam, Xbox and PlayStation.",
   "start_url": "/",
