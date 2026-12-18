@@ -372,7 +372,7 @@ The app is plain Node 22 with no dependencies and no build step:
 - `src/providers/*` contains the Steam, Xbox, PSN and Nintendo clients.
 - `public/` holds the vanilla-JS single-page app.
 
-The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first. See `CLAUDE.md` for the working rules.
+The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
 
 ## How Vestigo is made (AI disclosure)
 
