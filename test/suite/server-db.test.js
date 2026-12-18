@@ -750,6 +750,17 @@ describe('packaging: existing containers keep updating with no change', () => {
       ['PLAYTRACKER_CORS_ORIGIN', 'PLAYTRACKER_LOG_FILE', 'PLAYTRACKER_PASSWORD', 'PLAYTRACKER_SECURE_COOKIE']);
   });
 
+  test('Community Apps: a ca_profile.xml at the root and a Vestigo template CA accepts', () => {
+    const profile = read('ca_profile.xml');
+    assert.match(profile, /<CommunityApplications>[\s\S]*<\/CommunityApplications>/);
+    assert.ok((tag(profile, 'Profile') || '').trim().length > 100, 'CA blocks a submission whose <Profile> is missing or empty');
+    const neu = read('unraid/vestigo.xml');
+    for (const t of ['Icon', 'Overview', 'Project', 'Support', 'TemplateURL', 'Category', 'License']) assert.ok(tag(neu, t), `vestigo.xml has <${t}>`);
+    assert.doesNotMatch(neu, /--restart/, 'Unraid autostart owns restarts; CA rejects run arguments it considers unsafe');
+    assert.doesNotMatch(tag(neu, 'Category'), /Status:/, 'Status: is a retired category');
+    assert.match(tag(neu, 'Overview'), /AI disclosure/);
+  });
+
   test('the image keeps its defaults and CI publishes every build under both names, the old one first', () => {
     const docker = read('Dockerfile');
     assert.match(docker, /^\s+PLAYTRACKER_DATA=\/data \\$/m, 'the baked data default keeps the old name (a baked VESTIGO_DATA would beat a user\'s PLAYTRACKER_DATA)');
