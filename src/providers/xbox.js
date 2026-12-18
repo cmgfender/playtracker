@@ -388,7 +388,8 @@ export const xbox = {
             reply = await ctx.http(`${API}/player/stats`, {
               method: 'POST',
               headers: { ...headers, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ arrayName: 'StatListsCollection', xuids: [String(xuidNow)], groups: [], stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })) }),
+              // (the body other OpenXBL clients send and get answered: the player and the stats wanted)
+              body: JSON.stringify({ xuids: [String(xuidNow)], stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })) }),
             }, { retries: 1 });
           } catch (err) {
             if (err.auth) throw err;
