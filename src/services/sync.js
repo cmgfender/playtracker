@@ -795,6 +795,14 @@ export class SyncService {
     const account = this.account(accountId);
     const provider = providers[account?.platform];
     if (!account || !provider?.enrich) return null;
+    // Hours first: while the import still has titles waiting for budget (deferred by the hour,
+    // or by the phone's short reads), reading achievements would spend the requests the next
+    // sync needs (a live phone spent 40 of its hour on achievements between two imports, Dec 18
+    // 2026). The sync that finishes the import starts the enrichment again.
+    if (account.state?.deferred_titles?.length) {
+      const left = this.db.prepare('SELECT COUNT(*) n FROM entries WHERE account_id = ? AND baseline_min > 0 AND enriched_at IS NULL').get(accountId).n;
+      return { updated: 0, anchored: 0, remaining: left, held: 'import' };
+    }
     // A run's replies are saved together at its end. Steam paces a title at ~2 s (the store's limit),
     // so 300 titles took 10 minutes: on a phone the app was suspended first, nothing was kept, and
     // the next run asked the same titles again (1,482 calls, no achievements). On the phone, small
