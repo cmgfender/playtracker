@@ -26,7 +26,10 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.1 (2026-12-18)&#xD;
+  <Changes>### 1.0.2 (2026-12-18)&#xD;
+- Xbox: a sync asks only for the titles it would read (new, played since, or due a weekly recheck), not every title without a playtime stat.&#xD;
+&#xD;
+### 1.0.1 (2026-12-18)&#xD;
 - Xbox: playtime is read ten titles a request; titles without a playtime stat no longer end the batch.&#xD;
 &#xD;
 ### 1.0.0 (2026-12-18)&#xD;

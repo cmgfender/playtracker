@@ -401,15 +401,30 @@ export const xbox = {
     let batchState = account.state.stats_batch ?? null;
     const batchOff = batchState?.refused_at > Date.now() - BATCH_RETRY;
     if (xuidNow && !batchOff && budget > 0) {
+      // Exactly the titles the loop below will read, by its own rules (same order, same weekly
+      // recheck cap): a stored total stands unless the title was played since, a stat read right
+      // after play may lag, or a title without the stat is due its weekly recheck. Asking for
+      // every title without the stat each sync cost a live library ~20 requests and two minutes
+      // a sync for nothing (Dec 18 2026).
       const want = [];
+      let planned = 0; // rechecks the loop below will spend
       for (const t of titles) {
         const id = String(t.titleId);
         if (HOME_TITLE_IDS.has(id) || pcProgram(t)) continue;
         if (account.config.include_apps !== 'on' && String(t.type || '').toLowerCase() === 'app') continue;
         const e = ctx.getEntry(id);
+        if (!e || id in deferredSince || statFailures[id]) { want.push(id); continue; }
         const lp = t.titleHistory?.lastTimePlayed ? Date.parse(t.titleHistory.lastTimePlayed) : null;
-        const ch = !(e && e.last_played_at && lp && lp <= e.last_played_at);
-        if (!e || ch || !e.playtime_min || readSoon[id] || id in deferredSince || statFailures[id]) want.push(id);
+        const ch = !(e.last_played_at && lp && lp <= e.last_played_at);
+        const due = !(zeroChecked[id] > Date.now() - 7 * 86_400_000);
+        const zl = zeroChecked[id] && lp && zeroChecked[id] - lp < 3_600_000;
+        const lag = readSoon[id] && lp && readSoon[id] - lp < 3_600_000;
+        const recheck = !ch && !lag && !zl && (unmetered[id] || !e.playtime_min);
+        if (recheck && due && planned >= recheckCap) continue;
+        if (unmetered[id] && !due) continue;
+        if (!ch && !lag && !(!e.playtime_min && (due || zl))) continue;
+        if (recheck) planned++;
+        want.push(id);
       }
       if (want.length >= BATCH_MIN) {
         // The request names each title twice, the shape OpenXBL documents: a Hero group and a

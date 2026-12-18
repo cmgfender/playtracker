@@ -2018,4 +2018,44 @@ describe('weekly rechecks of titles without playtime', () => {
       await invariants(h);
     } finally { await h.close(); }
   });
+
+  test('with the batch, a recheck sync asks only the titles due this sync (a few), not every title without the stat; each is rechecked once', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      const ids = [];
+      for (let i = 0; i < 60; i++) {
+        const id = String(9000 + i);
+        x.title(id, { name: `PC Title ${i}`, minutes: 'absent', lastPlayed: T0 - 30 * DAY - i * HOUR, devices: ['PC'] });
+        ids.push(id);
+      }
+      x.title('8000', { name: 'Console Game', minutes: 500, lastPlayed: T0 - 2 * DAY });
+      const askedIn = (calls) => calls.filter((c) => c.ep === 'batch').flatMap((c) => c.asked);
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(askedIn(x.calls).length, 61, 'the first import asks every title, in batches');
+      assert.equal(statsCalls(x), 1, 'one spot check of the first stat-less reply');
+      // the next day nothing is due: no playtime request at all
+      clock.advance(DAY);
+      let before = x.calls.length;
+      await h.sync(acc.id);
+      assert.deepEqual(x.callsSince(before).filter((c) => c.ep === 'batch' || c.ep === 'stats'), [], 'stored totals stand: nothing asked');
+      // a week later all 60 are due at once: a few per sync, in one or two requests
+      clock.advance(7 * DAY);
+      before = x.calls.length;
+      const r = await h.sync(acc.id);
+      const asked = askedIn(x.callsSince(before));
+      assert.ok(asked.length > 0 && asked.length <= 15, `a few rechecks per sync, not all 60 (asked ${asked.length})`);
+      assert.ok(x.callsSince(before).filter((c) => c.ep === 'batch').length <= 2, 'in at most two requests');
+      assert.equal(r.body.games_seen, 61);
+      assert.equal(JSON.parse(h.lastSync(acc.id).details).info.deferred, 0, 'a recheck that waits is not a deferred title');
+      // the rest follow on later syncs, each title asked once
+      for (let i = 0; i < 6; i++) { clock.advance(HOUR); await h.sync(acc.id); }
+      const counts = new Map();
+      for (const id of askedIn(x.calls)) counts.set(id, (counts.get(id) || 0) + 1);
+      for (const id of ids) assert.equal(counts.get(id), 2, `title ${id} asked at import and rechecked exactly once`);
+      assert.equal(counts.get('8000'), 1, 'a title with minutes is not asked again');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
 });
