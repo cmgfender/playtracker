@@ -43,7 +43,9 @@ export const BATCH_TITLES = 100;
 /** Fewer titles to read than this: one request each, as always (a batch saves nothing). */
 export const BATCH_MIN = 5;
 /** The smallest batch worth asking: a 400 at this size means the request itself is wrong. */
-export const BATCH_FLOOR = 10;
+export const BATCH_FLOOR = 5;
+/** Titles a request may name a Hero group for: the stats service refused 12 and took 10 (live, Dec 18 2026). */
+export const BATCH_GROUPS = 10;
 /** After OpenXBL refused the batch endpoint, per-title reads only, asking again after this. */
 export const BATCH_RETRY = 7 * 24 * 3_600_000;
 
@@ -64,14 +66,19 @@ export function errorText(reply) {
 /**
  * MinutesPlayed per title from a player/stats (batch) reply: Map titleId -> minutes, or null for a
  * title the reply answered without the stat. Null when the reply can't be trusted to speak for
- * every title asked (no stat in it carries a title id we asked for): those are read one by one.
+ * every title asked (not arranged by our player, and no stat in it carries a title id we asked
+ * for): those are read one by one.
  */
-export function batchMinutes(reply, ids) {
+export function batchMinutes(reply, ids, xuid = null) {
   const asked = new Set(ids.map(String));
   const found = new Map();
+  let arranged = false;
   const walk = (o, d = 0) => {
     if (!o || typeof o !== 'object' || d > 10) return;
     if (Array.isArray(o)) { for (const v of o) walk(v, d + 1); return; }
+    // the stats service arranged its answer by our player: it understood the request, and a
+    // title absent from the stats has no playtime stat (many Xbox 360 and PC titles)
+    if (xuid != null && String(o.arrangebyfield ?? '').toLowerCase() === 'xuid' && String(o.arrangebyfieldid ?? '') === String(xuid)) arranged = true;
     const id = o.titleid ?? o.titleId ?? o.TitleId;
     if (id != null && asked.has(String(id)) && String(o.name ?? o.Name ?? '').toLowerCase() === 'minutesplayed') {
       const raw = o.value ?? o.Value;
@@ -82,7 +89,7 @@ export function batchMinutes(reply, ids) {
     for (const v of Object.values(o)) walk(v, d + 1);
   };
   walk(reply);
-  if (!found.size) return null;
+  if (!found.size && !arranged) return null;
   const out = new Map();
   for (const id of asked) out.set(id, found.get(id) ?? null);
   return out;
@@ -322,7 +329,7 @@ export const xbox = {
     limitations: [
       'Requires the third-party OpenXBL service (Microsoft offers no public consumer API).',
       'Minutes need one request per title; only titles whose last-played time changed are re-queried, the rest reuse the stored value.',
-      'Playtime is read 100 titles a request (player/stats), so even a 1,000-title first import takes about a dozen requests. If OpenXBL refuses that, titles are read one by one and a large first import is spread over several hourly budgets; deferred titles are imported as history once fetched.',
+      'Playtime is read many titles a request (player/stats): a 1,000-title first import takes about a dozen requests, or about a hundred when the stats service only takes ten titles at once. If it refuses the batch, titles are read one by one and a large first import is spread over several hourly budgets; deferred titles are imported as history once fetched.',
       'Some titles (apps, some backward-compatible 360 games) have no MinutesPlayed stat - tracked from last played only.',
       'The MinutesPlayed stat can lag a session by several minutes.',
       'Exact endpoint shapes are not officially documented; responses are parsed defensively.',
@@ -396,15 +403,25 @@ export const xbox = {
         if (!e || ch || !e.playtime_min || readSoon[id] || id in deferredSince || statFailures[id]) want.push(id);
       }
       if (want.length >= BATCH_MIN) {
-        // titles a request asks for: what the stats service accepted last time. It refuses a
-        // request too big for it as malformed (a 400, live Dec 18 2026 at 100 titles), so a 400
-        // halves the request and asks again, down to BATCH_FLOOR; the size that works is kept
-        let size = Math.min(BATCH_TITLES, Math.max(BATCH_FLOOR, Math.floor(Number(batchState?.size)) || BATCH_TITLES));
-        const refusal = (reply, status, ids) => {
-          if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), status, ...errorText(reply), ...outline(reply) });
+        // Two request shapes. The stat list alone names every title (the service took 100 at
+        // once); with a Hero group per title beside it, the shape OpenXBL documents, the service
+        // refused 12 titles as malformed and took 10 (live, Dec 18 2026). The stat list is asked
+        // first; a reply it does not arrange by our player means it wants the groups: then the
+        // request carries them and names BATCH_GROUPS titles at most. A 400 halves the request
+        // (from the size actually asked) down to BATCH_FLOOR; the shape and size that work are
+        // kept in state.stats_batch, so the next sync starts there.
+        let groups = batchState?.groups === true;
+        const cap = () => (groups ? BATCH_GROUPS : BATCH_TITLES);
+        let size = Math.min(cap(), Math.max(BATCH_FLOOR, Math.floor(Number(batchState?.size)) || cap()));
+        const sample = (reply, ids, status) => {
+          if (samples.length < 6) samples.push({ batch: true, titles: ids.length, groups, at: new Date().toISOString(), ...(status ? { status } : {}), ...errorText(reply), ...outline(reply) });
+        };
+        // a refusal: a smaller request, then the other shape, then give the batch up for a week
+        const refused = (reply, status, ids) => {
+          sample(reply, ids, status);
           if (ids.length > BATCH_FLOOR) { size = Math.max(BATCH_FLOOR, Math.floor(ids.length / 2)); return true; }
-          // even the smallest request is malformed to it: titles one by one, for a week
-          batchState = { refused_at: Date.now(), status, size };
+          if (!groups) { groups = true; size = BATCH_GROUPS; return true; }
+          batchState = { refused_at: Date.now(), status, size, groups };
           return false;
         };
         let i = 0;
@@ -416,20 +433,17 @@ export const xbox = {
             reply = await ctx.http(`${API}/player/stats`, {
               method: 'POST',
               headers: { ...headers, 'Content-Type': 'application/json' },
-              // the body OpenXBL documents and every working client sends: arranged by player, the
-              // player, a Hero group and a MinutesPlayed stat per title. The stat list alone is
-              // answered with empty groups and an empty stat list (live, Dec 18 2026).
               body: JSON.stringify({
                 arrangebyfield: 'xuid',
                 xuids: [String(xuidNow)],
-                groups: ids.map((titleId) => ({ name: 'Hero', titleId })),
+                ...(groups ? { groups: ids.map((titleId) => ({ name: 'Hero', titleId })) } : {}),
                 stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })),
               }),
             }, { retries: 1 });
           } catch (err) {
             if (err.auth) throw err;
             if (err.rateLimited) { budget = 0; break; }
-            if (err.status === 400 || err.status === 413) { if (refusal(null, err.status, ids)) continue; break; }
+            if (err.status === 400 || err.status === 413) { if (refused(null, err.status, ids)) continue; break; }
             // refused outright (no such endpoint on this plan): per-title reads for a week; a
             // server or network error: per-title reads this sync only
             if (err.status >= 400 && err.status < 500) batchState = { refused_at: Date.now(), status: err.status };
@@ -437,15 +451,18 @@ export const xbox = {
           }
           // the stats service's own refusal comes through OpenXBL as a 200 with its code inside
           const code = envelopeCode(reply);
-          if (code === 400 || code === 413) { if (refusal(reply, code, ids)) continue; break; }
+          if (code === 400 || code === 413) { if (refused(reply, code, ids)) continue; break; }
           if (code === 429) { budget = 0; break; }
-          const got = code >= 400 ? null : batchMinutes(reply, ids);
+          const got = code >= 400 ? null : batchMinutes(reply, ids, xuidNow);
           if (!got) {
-            if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), ...(code ? { status: code } : {}), ...errorText(reply), ...outline(reply) });
+            sample(reply, ids, code || 200);
+            // not arranged by our player: the service wants the groups (the list alone was
+            // answered with empty collections, live) - once; a second such reply ends the batch
+            if (!groups) { groups = true; size = Math.min(size, BATCH_GROUPS); continue; }
             break;
           }
           for (const [id, m] of got) batched.set(id, m);
-          batchState = { ok_at: Date.now(), size };
+          batchState = { ok_at: Date.now(), size, groups };
           i += ids.length;
         }
       }
@@ -542,7 +559,7 @@ export const xbox = {
         // keep a few response outlines (shape and stat names, no values) for diagnostics
         // (with what the title is: a Store package on consoles, or a PC program the Xbox app saw -
         // the class with no stat to give; launch check DIAG-5)
-        if (samples.length < 6) samples.push({ title_id: extId, title: t.name, at: new Date().toISOString(), devices: Array.isArray(t.devices) ? t.devices.map(String).slice(0, 6) : [], pfn: !!t.pfn, achievements: Number(t.achievement?.totalAchievements) || 0, ...(failure ? { error: failure.slice(0, 200) } : outline(stats)) });
+        if (samples.length < 6) samples.push({ title_id: extId, title: t.name, at: new Date().toISOString(), devices: Array.isArray(t.devices) ? t.devices.map(String).slice(0, 6) : [], pfn: !!t.pfn, achievements: Number(t.achievement?.totalAchievements) || 0, ...(failure ? { error: failure.slice(0, 200) } : inBatch ? { from: 'batch' } : outline(stats)) });
       } else {
         if (minutes === 0) zeroChecked[extId] = Date.now(); else delete zeroChecked[extId];
         delete unmetered[extId];
