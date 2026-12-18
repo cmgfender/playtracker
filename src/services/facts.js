@@ -28,7 +28,8 @@ const TOP_RANKS = 10;
 const RARE_GAMES = 10;          // a round number is news while at most this many games have reached it
 const STARTED_MIN = 120;        // minutes of a game before its first day is an anniversary
 const ENDED_MIN = 300;          // ... before its last day is
-const PEAK_MIN = 180;           // minutes of a day before it is a game's "biggest day"
+const PEAK_MIN = 180;
+const PLAYED_MIN = 30;           // minutes of a game on this date, in an earlier year, before the TV recalls it           // minutes of a day before it is a game's "biggest day"
 const STREAK_MARKS = [7, 14, 30, 50, 100, 200, 365, 500, 730, 1000];
 const GAME_HOURS = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
 const LIFE_HOURS = [100, 250, 500, 1000, 2500, 5000, 10000, 25000];
@@ -55,6 +56,36 @@ export function facts(db, { now = Date.now(), weekStartsOn = 1, limit = 6 } = {}
   return memo(db, `facts:${today}:${weekStartsOn}:${limit}`, () => {
     const ranked = ranking(db, { now, today, weekStartsOn });
     return { day: today, facts: ranked.slice(0, limit), on_this_day: ranked.filter((f) => f.kind === 'on_this_day') };
+  });
+}
+
+/**
+ * An ordinary day of play on this date in earlier years, newest first: each year's most played
+ * game that day, shaped like an on_this_day fact (event 'played'). Not a fact for Home, which
+ * keeps to anniversaries (a first, last or biggest day): the Apple TV's On this day frame shows
+ * these when today has no anniversary, so most dates still have a memory.
+ */
+export function playedOnThisDay(db, { now = Date.now() } = {}) {
+  const today = dayKey(now);
+  return memo(db, `played-this-day:${today}`, () => {
+    const thisYear = Number(today.slice(0, 4));
+    const tracked = filter('p', { estimates: 'exclude' });
+    const rows = db.prepare(`SELECT p.day, p.game_id, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.day, p.game_id HAVING m >= ?`)
+      .all(...tracked.args, today.slice(5), `${thisYear}-01-01`, PLAYED_MIN);
+    const games = new Map(db.prepare('SELECT id, title, hidden FROM games').all().map((g) => [g.id, g]));
+    const best = new Map();
+    for (const x of rows) {
+      const g = games.get(x.game_id);
+      if (!g || g.hidden) continue;
+      const top = best.get(x.day);
+      if (!top || x.m > top.m || (x.m === top.m && x.game_id < top.game_id)) best.set(x.day, x);
+    }
+    return [...best.values()].sort((a, b) => b.day.localeCompare(a.day)).map((x) => {
+      const n = thisYear - Number(x.day.slice(0, 4));
+      const t = games.get(x.game_id).title;
+      return { id: `on_this_day:played:${x.game_id}:${x.day.slice(0, 4)}`, kind: 'on_this_day', text: `${years(n)} ago today you played ${t} for ${fmtMinutes(x.m)}.`, bold: `${years(n)} ago today`,
+        game_id: x.game_id, title: t, day: x.day, year: Number(x.day.slice(0, 4)), years_ago: n, minutes: Math.round(x.m), event: 'played', title_at: `${years(n)} ago today you played `.length };
+    });
   });
 }
 

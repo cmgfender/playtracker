@@ -238,6 +238,26 @@ const SEASONS = [{ name: 'Winter', months: [12, 1, 2] }, { name: 'Spring', month
  *   season: { name, years: [{ year (the year it started), label, years_ago, minutes, games, top }] } }
  * Newest first; only years with play in them; at most 6 of each.
  */
+/**
+ * The days of this week with play, for the TV's lava lamp (a drop per day): { day, minutes,
+ * platform (the one played most that day) } for each day of `series` (the week's days, as
+ * /stats?range=week&group=day) with tracked play, in order.
+ */
+export function weekDays(db, series = []) {
+  const days = series.filter((x) => x.minutes > 0).map((x) => x.key);
+  if (!days.length) return [];
+  return memo(db, `week-days:${days.join(',')}`, () => {
+    const tracked = filter('p', { estimates: 'exclude', fromDay: days[0], toDay: days[days.length - 1] });
+    const top = new Map();
+    for (const x of db.prepare(`SELECT p.day, p.platform, SUM(p.minutes) m ${tracked.sql} GROUP BY p.day, p.platform`).all(...tracked.args)) {
+      const t = top.get(x.day);
+      if (!t || x.m > t.m || (x.m === t.m && x.platform < t.platform)) top.set(x.day, x);
+    }
+    const minutes = new Map(series.map((x) => [x.key, x.minutes]));
+    return days.filter((d) => top.has(d)).map((d) => ({ day: d, minutes: Math.round(minutes.get(d)), platform: top.get(d).platform }));
+  });
+}
+
 export function lookback(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
   return keptMemo(db, `showcase-lookback:${today}`, () => {

@@ -33,6 +33,8 @@ export const SHOWCASE = {
   recent_games: [{ id: 'int', title: 'str', 'cover_url?': 'str', 'minutes?': 'num', 'recent_minutes?': 'num', 'platforms?': ['str'], 'last_played_at?': 'num' }],
   'achievements?': { 'unlocked?': 'int', 'totals?': { unlocked: 'int', total: 'int', 'percent?': 'num', 'completed?': 'int' } },
   'facts?': { facts: [fact], 'on_this_day?': [fact] },
+  'played_on_this_day?': [fact],
+  'week_days?': [{ day: 'str', minutes: 'num', platform: 'str' }],
   'milestones?': {
     reached: [{ text: 'str', 'day?': 'str', 'category?': 'str', 'game_id?': 'int' }],
     coming: [{ text: 'str', 'percent?': 'num' }],

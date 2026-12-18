@@ -68,6 +68,17 @@ describe('facts for today', () => {
     const show = await h.get('/showcase');
     assert.deepEqual(show.facts.on_this_day.map((f) => f.game_id), [g.Anniversary, g.Played, g.Peak]);
     for (const f of show.facts.on_this_day) assert.ok(String(f.game_id) in show.art, `art for ${f.title}`);
+    // any ordinary day on this date in an earlier year, for the TV on a day with no anniversary:
+    // each year's most played game that day, newest first, never one of Home's facts
+    assert.deepEqual(show.played_on_this_day.map((f) => [f.year, f.game_id, f.minutes, f.event, f.years_ago]), [[2025, g.Peak, 300, 'played', 1], [2024, g.Anniversary, 90, 'played', 2]]);
+    assert.equal(show.played_on_this_day[0].text, 'A year ago today you played Peak for 5h.');
+    assert.equal(show.played_on_this_day[0].text.slice(show.played_on_this_day[0].title_at), 'Peak for 5h.');
+    for (const f of show.played_on_this_day) assert.ok(String(f.game_id) in show.art, `art for ${f.title}`);
+    assert.ok(!r.facts.some((f) => f.event === 'played'), 'Home keeps to anniversaries');
+    // the TV's lava lamp: a drop for each day of this week with play, its size and platform
+    assert.deepEqual(show.week_days.map((d) => [d.day, d.minutes]), [['2026-03-16', 120], ['2026-03-17', 60], ['2026-03-18', 30]]);
+    const platforms = new Set(h.db.prepare('SELECT DISTINCT platform FROM play_days').all().map((x) => x.platform));
+    for (const d of show.week_days) assert.ok(platforms.has(d.platform), d.platform);
     assert.ok(r.facts.every((f, i) => !i || r.facts[i - 1].score >= f.score), 'by score');
   });
 
