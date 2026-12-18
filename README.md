@@ -4,6 +4,8 @@
 
 A self-hosted game playtime and session tracker for Docker and Unraid. It's fast, mobile-friendly and has a full API.
 
+**Install:** [Unraid Community Apps](https://ca.unraid.net/apps/vestigo-07t8p2q1u7vhq6) · [Docker](#docker) · [Docker Compose](docker-compose.yml)
+
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. It is free with your own server, or runs the same engine on the phone with no server. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
@@ -69,7 +71,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 ### Unraid (zero configuration)
 
-1. **Install it.** In the Unraid web UI, open **Apps** (Community Applications), search for **Vestigo** and click **Install**. Before it is listed there, or to install by hand: go to **Docker → Add Container** and paste the template URL `https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml`. Or save [`unraid/vestigo.xml`](unraid/vestigo.xml) to `/boot/config/plugins/dockerMan/templates-user/my-vestigo.xml` and pick it. (Already running PlayTracker? You don't need this: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).)
+1. **Install it.** In the Unraid web UI, open **Apps** (Community Applications), search for **Vestigo** and click **Install** ([Vestigo in Community Apps](https://ca.unraid.net/apps/vestigo-07t8p2q1u7vhq6)). To install by hand instead: go to **Docker → Add Container** and paste the template URL `https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml`. Or save [`unraid/vestigo.xml`](unraid/vestigo.xml) to `/boot/config/plugins/dockerMan/templates-user/my-vestigo.xml` and pick it. (Already running PlayTracker? You don't need this: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).)
 2. **Click Apply.** No fields need changing:
    - **Port:** `7720`. It's uncommon, so it won't collide with the usual 8080 apps.
    - **Data:** `/mnt/user/appdata/vestigo`.
@@ -392,7 +394,7 @@ The code is open source under the MIT license, so all of it can be read and chec
 - Help with Vestigo: help@charleschuckcharlie.com (attach the file from System › Diagnostics after looking it over)
 - Everything else: info@charleschuckcharlie.com
 - Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
-- Unraid: the Community Apps listing links here; the template is [`unraid/vestigo.xml`](unraid/vestigo.xml) and the repository profile is [`ca_profile.xml`](ca_profile.xml).
+- Unraid: the [Community Apps listing](https://ca.unraid.net/apps/vestigo-07t8p2q1u7vhq6) links here; the template is [`unraid/vestigo.xml`](unraid/vestigo.xml) and the repository profile is [`ca_profile.xml`](ca_profile.xml).
 
 ## License
 
