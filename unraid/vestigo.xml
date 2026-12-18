@@ -33,6 +33,8 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - First Community Apps release.</Changes>
   <Date>2026-12-18</Date>
   <MinVer>6.9.0</MinVer>
+  <DonateText>Support Vestigo on Patreon</DonateText>
+  <DonateLink>https://www.patreon.com/cw/charleschuckcharlie</DonateLink>
   <ExtraSearchTerms>vestigo playtracker playtime steam xbox playstation psn nintendo switch games gaming tracker stats achievements trophies hltb yamtrack</ExtraSearchTerms>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/home.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/activity.png</Screenshot>

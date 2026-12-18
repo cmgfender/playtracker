@@ -8,5 +8,7 @@ Help: open a GitHub issue at https://github.com/cmgfender/playtracker/issues or 
 
 AI disclosure: Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer. Every change passes about 2,100 automated tests before an image is published, and the code is open source under the MIT license.</Profile>
   <Icon>https://raw.githubusercontent.com/cmgfender/playtracker/main/public/icon-512.png</Icon>
+  <DonateText>Support Vestigo on Patreon</DonateText>
+  <DonateLink>https://www.patreon.com/cw/charleschuckcharlie</DonateLink>
   <WebPage>https://github.com/cmgfender/playtracker</WebPage>
 </CommunityApplications>

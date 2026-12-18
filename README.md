@@ -374,6 +374,18 @@ The app is plain Node 22 with no dependencies and no build step:
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
 
+## Support the project
+
+Vestigo is free and open source. There are no ads, no sign-up and no tracking, and your data stays on your own server. If it's useful to you, you can support it on **[Patreon](https://www.patreon.com/cw/charleschuckcharlie)**.
+
+Why it helps:
+
+- **Platforms change without warning.** Only Steam has an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
+- **Testing takes real time.** Each release has to pass about 2,100 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
+- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
+
+Not able to give? A GitHub star, a bug report or telling a friend helps too.
+
 ## How Vestigo is made (AI disclosure)
 
 Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer, who decides what ships. Commits made with an assistant say so in their `Co-Authored-By` line.
