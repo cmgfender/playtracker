@@ -20,7 +20,7 @@
 //   label, aliases }] (GET /playthroughs/platforms), eras: [{ name, from, to }] (your own),
 //   south: true below the equator (seasons flip), anchors: { beat, first, last, sequel } (days you
 //   played it, beat it, the sequel came out: "a little after beating it"), answers: { on, year, days,
-//   eras: { name: { from, to } }, anchors: { beat: 'YYYY-MM' } } }
+//   eras: { name: { from, to } }, anchors: { beat: 'YYYY-MM' } }, app: the app's name (brand.js) }
 
 const DAYMS = 86400000;
 const pad = (n) => String(n).padStart(2, '0');
@@ -470,7 +470,7 @@ function windowsOf(p, ctx, why, asks, warn, onSaid = null, idx = null) {
       const ys = []; for (let i = LAUNCH[k]; i <= Math.min(END[k] || yearOf(today), yearOf(today)) && ys.length < 16; i++) ys.push(i);
       asks.push({ kind: 'release_year', on: onSaid.label, options: ys });
     }
-    if (p.release && y) why.push(`Came out on ${onSaid.label} in ${y}, as you said (Vestigo’s date is another version’s)`);
+    if (p.release && y) why.push(`Came out on ${onSaid.label} in ${y}, as you said (${ctx.app || 'Vestigo'}’s date is another version’s)`);
   }
   const ranges = [...p.ranges, ...p.eras];
   for (const e of p.eras) why.push(`${e.name}: ${dayWords(e.from)} – ${e.to === today ? 'today' : dayWords(e.to)}${e.made ? ', saved as an era of yours when you add this' : ', an era of yours'}`);

@@ -13,6 +13,7 @@ import { mergeEvidence, reinferMany } from './inference.js';
 import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
+import { BRAND } from '../brand.js';
 
 const playUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const legacyKey = /^[0-9a-f]{64}$/;
@@ -860,7 +861,7 @@ export function* exportChunks(db, format = 'json') {
     return;
   }
   // "playtracker-export" is the data format's id: kept, so older versions and scripts still read the file
-  yield `{"format":"playtracker-export","version":1,"app":"Vestigo","exported_at":"${new Date().toISOString()}","games":[`;
+  yield `{"format":"playtracker-export","version":1,"app":"${BRAND.name}","exported_at":"${new Date().toISOString()}","games":[`;
   let first = true;
   let buf = '';
   // entries that share a title, platform and account (two copies kept apart): the second is copy 2, and

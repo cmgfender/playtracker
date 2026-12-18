@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { ProviderError } from './http.js';
+import { BRAND } from '../brand.js';
 
 // Play history is what Nintendo's store app shows under "Play Activity" (the Nintendo Store app,
 // called My Nintendo in Japan before 2025). You sign in to your Nintendo Account once as that app's
@@ -19,7 +20,7 @@ const ACCOUNTS = 'https://accounts.nintendo.com/connect/1.0.0';
 const PLAY_HISTORY = 'https://app-api.znej.nintendo.com/api/v2.0/users/me/play_histories';
 const ME = 'https://api.accounts.nintendo.com/2.0.0/users/me';
 const LOCALE = 'en-US';
-const UA = 'Vestigo (self-hosted play tracker)';
+const UA = `${BRAND.name} (self-hosted play tracker)`;
 
 // sign-in links handed out and not used yet: the code verifier stays here, never in the link
 const pending = new Map();
@@ -114,8 +115,8 @@ const time = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) &
 // bare "403 Forbidden" page, which reads like a network block that passes with time: it is not one.
 // 590 is its maintenance page (and what a retired address answers for good).
 const refused = (err) => {
-  if (err?.status === 403) return new ProviderError('Nintendo\'s play history service refused this sign-in (403). Sign in again from the account\'s settings. If it is refused again, Nintendo has changed what its store app sends and Vestigo needs an update: export diagnostics from System', { auth: true, status: 403 });
-  if (err?.status === 590) return new ProviderError('Nintendo\'s play history service is down for maintenance (590). It is tried again on the next sync. If it stays this way for days, Nintendo has moved the service and Vestigo needs an update: export diagnostics from System', { status: 590 });
+  if (err?.status === 403) return new ProviderError(`Nintendo's play history service refused this sign-in (403). Sign in again from the account's settings. If it is refused again, Nintendo has changed what its store app sends and ${BRAND.name} needs an update: export diagnostics from System`, { auth: true, status: 403 });
+  if (err?.status === 590) return new ProviderError(`Nintendo's play history service is down for maintenance (590). It is tried again on the next sync. If it stays this way for days, Nintendo has moved the service and ${BRAND.name} needs an update: export diagnostics from System`, { status: 590 });
   return err;
 };
 

@@ -1,6 +1,7 @@
 import { state, applyBadges, esc, fmtMin, plat, platDot, cover, icon, api, fail, rerender, plural } from '../app.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
 import { correction, review } from './librarian.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // Duplicates
@@ -82,7 +83,7 @@ export async function duplicates(view, stale) {
         <div class="list">${d.double_counted.map(doubleRow).join('') || `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}No likely overlaps found.</p>`}</div>
       </div>
       ${d.counts.different_games ? `<div data-dup="split" class="card"><div class="card-h"><h2>Different games? <span class="badge warn">${d.counts.different_games.toLocaleString()}</span></h2></div>
-        <p class="small muted" style="margin-top:-6px">A remaster or remake (a Definitive or Anniversary Edition) is a game of its own, but older versions of Vestigo grouped some with the original. Make it its own game, or keep them together. You see what changes first, and you can undo it.</p>
+        <p class="small muted" style="margin-top:-6px">A remaster or remake (a Definitive or Anniversary Edition) is a game of its own, but older versions of ${BRAND.name} grouped some with the original. Make it its own game, or keep them together. You see what changes first, and you can undo it.</p>
         <div class="list">${d.different_games.map((x) => `<div class="item dc-item" style="align-items:flex-start">
           <a href="/game/${x.game.id}" data-link tabindex="-1" aria-hidden="true">${cover(x.game)}</a>
           <div class="grow" style="min-width:0">

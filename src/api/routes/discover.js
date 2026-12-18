@@ -7,6 +7,7 @@ import { suggest, feedbackList, setFeedback, MODES } from '../../services/sugges
 import { HttpError, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
 import { playOptions, playLookupTitles } from '../../services/playoptions.js';
+import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -59,7 +60,7 @@ export function register(r, app, ctx) {
   }, { summary: 'Match a game to an IGDB game by hand (kept: never matched again on its own), or null: it has none', body: '{ igdb_id: number | null }' });
   r.delete('/api/v1/games/:id/meta', (c) => {
     const id = toInt(c.params.id);
-    const out = fix(c, { kind: 'unmatch', label: `Let Vestigo find ${gameTitle(id)} on IGDB again`, scope: { games: [id] } }, () => {
+    const out = fix(c, { kind: 'unmatch', label: `Let ${BRAND.name} find ${gameTitle(id)} on IGDB again`, scope: { games: [id] } }, () => {
       db.prepare('DELETE FROM game_meta WHERE game_id = ?').run(id);
       db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(id);
       return { ok: true };

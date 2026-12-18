@@ -11,6 +11,7 @@ import { franchiseCard } from './franchises.js';
 import { addPlaySteps } from './addplay.js';
 import { editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // Game detail
@@ -243,7 +244,7 @@ export async function game(view, id, stale) {
   if (typical && !s.total_minutes && tiles.length < 4) tiles.push(kpi('Typical length', fmtMin(typical, { short: true }), ttb.main ? 'main story' : 'with extras'));
   if (s.sessions > 0 && tiles.length < 4) tiles.push(kpi('First tracked', s.first_tracked_at ? fmtDate(s.first_tracked_at) : '—', s.tracking_since ? `owned since ${fmtDate(s.tracking_since)}` : ''));
   if (tiles.length < 4 && g.meta?.release_date) tiles.push(kpi('Released', String(new Date(g.meta.release_date).getUTCFullYear()), g.meta.rating ? `IGDB ${Math.round(g.meta.rating)} / 100` : ''));
-  if (!addedOnly && tiles.length < 4 && s.tracking_since) tiles.push(kpi('Tracked since', fmtDate(s.tracking_since, { month: 'short', year: 'numeric' }), 'when Vestigo first saw it'));
+  if (!addedOnly && tiles.length < 4 && s.tracking_since) tiles.push(kpi('Tracked since', fmtDate(s.tracking_since, { month: 'short', year: 'numeric' }), `when ${BRAND.name} first saw it`));
   const strip = tiles.length >= 4 ? `<div class="kpis k4 strip" id="g-kpis">${tiles.slice(0, 4).join('')}</div>` : tiles.length >= 2 ? `<div class="kpis k2 strip" id="g-kpis">${tiles.slice(0, 2).join('')}</div>` : '';
   view.innerHTML = `
     <a href="/library" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px" data-back>${icon('back')}Back</a>
@@ -339,7 +340,7 @@ export async function game(view, id, stale) {
     // a game added by hand with no hours from before it was added (an N64 game played in 1998)
     const handNoPast = g.entries.find((e) => e.account_id == null && e.platform === 'manual' && !e.history);
     const sessCard = `<div class="card" data-either><div class="card-h"><h2>Recent sessions</h2>${nSessions > recent.length ? `<a href="/sessions?game_id=${g.id}" data-link>All ${nSessions.toLocaleString()} sessions${arrow()}</a>` : ''}</div>
-          <div class="list dated" id="g-sessions">${!recent.length && s.total_minutes > 0 && !baselines.length ? `<p class="muted" id="g-no-sessions">None tracked: all ${fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })} of it ${isAssumed(g.entries.find((e) => !e.excluded) || {}) ? 'is assumed from its achievements' : 'was played before Vestigo was watching'}. A session appears here the next time a sync sees new playtime, or when you log one.</p>` : recent.length ? groupByDay(recent).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { showGame: false, platLabel: g.entries.length > 1, dated: true })}`).join('') : `<p class="muted">No sessions yet — they appear after a sync spots new playtime, or log one yourself.${handNoPast ? ` <button class="link linkbtn" data-hist-past="${handNoPast.id}">Played it before? Add those hours</button>` : ''}</p>`}
+          <div class="list dated" id="g-sessions">${!recent.length && s.total_minutes > 0 && !baselines.length ? `<p class="muted" id="g-no-sessions">None tracked: all ${fmtMin(s.total_minutes, { short: s.total_minutes >= 600 })} of it ${isAssumed(g.entries.find((e) => !e.excluded) || {}) ? 'is assumed from its achievements' : `was played before ${BRAND.name} was watching`}. A session appears here the next time a sync sees new playtime, or when you log one.</p>` : recent.length ? groupByDay(recent).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { showGame: false, platLabel: g.entries.length > 1, dated: true })}`).join('') : `<p class="muted">No sessions yet — they appear after a sync spots new playtime, or log one yourself.${handNoPast ? ` <button class="link linkbtn" data-hist-past="${handNoPast.id}">Played it before? Add those hours</button>` : ''}</p>`}
           ${baselines.map((x) => `<div class="item"><span class="dot" style="background:var(--line);width:10px;height:10px"></span><div class="grow"><div class="sub"><b style="color:var(--text)">${esc(plat(x.platform).label)}</b> ${esc(x.note || 'History')} · ${fmtDate(x.window_end)}</div></div><div class="amt muted">${fmtMin(x.minutes)}</div><button class="btn ghost sm icon" data-edit-session="${x.id}" aria-label="Edit history">${icon('edit')}</button></div>`).join('')}
           </div>
         </div>`;
@@ -646,7 +647,7 @@ function datedLine(e) {
   if (h.manual?.confirmed) return `You confirmed ${span}${rest}`;
   if (h.manual) return `You set ${span}${rest}`;
   if (isAssumed(e)) return `Dated by your unlocks to ${span}${rest}`;
-  return `Vestigo’s guess: ${span}, <span class="conf-${h.confidence}">${sureWord(h.confidence)}</span>${rest}`;
+  return `${BRAND.name}’s guess: ${span}, <span class="conf-${h.confidence}">${sureWord(h.confidence)}</span>${rest}`;
 }
 
 /** Every date a copy's history can be told from, as chips. */
@@ -772,7 +773,7 @@ function fixPanel(g) {
   }
   // marked Playing, not played in 3 months
   if (g.which_days?.length) {
-    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, Vestigo guessed the days. Say which days you played`, { warn: true }))]);
+    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, ${BRAND.name} guessed the days. Say which days you played`, { warn: true }))]);
   }
   if (g.still_playing) {
     const sp = g.still_playing;
@@ -859,7 +860,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     const acct = esc(q.account_name);
     return fixSheet({
       title: 'Same play, or two?',
-      lead: `You added <b>${fmtMin(q.typed_minutes)}</b> on ${esc(q.played_on)}. <b>${acct}</b> counts <b>${fmtMin(q.reported_minutes)}</b> from before Vestigo was tracking it, and that may be the same play. Both count until you say.`,
+      lead: `You added <b>${fmtMin(q.typed_minutes)}</b> on ${esc(q.played_on)}. <b>${acct}</b> counts <b>${fmtMin(q.reported_minutes)}</b> from before ${BRAND.name} was tracking it, and that may be the same play. Both count until you say.`,
       choices: [
         { id: 'same', label: `Same play: ${acct} already counts it`, desc: `Count ${acct}’s ${fmtMin(q.reported_minutes)}. Your dates hold ${fmtMin(Math.min(q.typed_minutes, q.reported_minutes))} of them.`, cta: 'Count it once', request: call(true) },
         { id: 'two', label: 'Two different plays', desc: `Keep counting both: ${fmtMin(q.typed_minutes)} on ${esc(q.played_on)} and ${acct}’s own hours.`, cta: 'Count both', request: call(false) },
@@ -905,7 +906,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     const acct = esc(entryName(en));
     return fixSheet({
       title: 'Same play, or two?',
-      lead: `${platDot(en.platform)}<b>${acct}</b> says <b>${fmtMin(sp.platform_min)}</b>. A file you imported${sp.from ? ` (${esc(plat(sp.from).label)})` : ''} says <b>${fmtMin(sp.imported_min)}</b>. Vestigo counts the most, ${fmtMin(Math.max(sp.platform_min, sp.imported_min))}, until you say which is true.`,
+      lead: `${platDot(en.platform)}<b>${acct}</b> says <b>${fmtMin(sp.platform_min)}</b>. A file you imported${sp.from ? ` (${esc(plat(sp.from).label)})` : ''} says <b>${fmtMin(sp.imported_min)}</b>. ${BRAND.name} counts the most, ${fmtMin(Math.max(sp.platform_min, sp.imported_min))}, until you say which is true.`,
       choices: [
         { id: 'account', label: `Same play: ${acct} is right`, desc: `Count ${fmtMin(sp.platform_min)}. The file’s extra hours were a mistake or rounding.`, cta: `Count ${fmtMin(sp.platform_min)}`, request: call('account') },
         { id: 'most', label: 'Same play: the file is right', desc: `Keep counting ${fmtMin(Math.max(sp.platform_min, sp.imported_min))}. The account missed some of it.`, cta: 'Keep the most', request: call('most') },
@@ -922,17 +923,17 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     const warn = h.conflicts?.length && !h.acknowledged && h.mode !== 'undated';
     const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body });
     const choices = [];
-    if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The guess is right', desc: 'Keep these dates. Vestigo stops re-guessing them.', cta: 'Keep these dates', request: call({ confirm: true }) });
+    if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The guess is right', desc: `Keep these dates. ${BRAND.name} stops re-guessing them.`, cta: 'Keep these dates', request: call({ confirm: true }) });
     choices.push({ id: 'set', label: 'I know when I played it', desc: 'Say when you started and stopped, or split it into stretches (100 hours in 2024, then 1 in 2026). The clues are right beside you.', cta: 'Set the dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
     if (warn) choices.push({ id: 'ack', label: 'My dates are right', desc: 'The evidence disagrees, but you know better. It won’t be pointed out again.', cta: 'Keep my dates', request: call({ acknowledge: true }) });
     choices.push(h.mode === 'undated'
       ? { id: 'chart', label: 'Show it in charts', desc: 'Spread the hours across their dates again.', cta: 'Show in charts', request: call({ mode: 'auto' }) }
       : { id: 'undated', label: 'Leave it out of charts', desc: 'The hours still count toward the game and your lifetime total, just not on any day or month.', cta: 'Leave out of charts', request: call({ mode: 'undated' }) });
-    if (!memory && ((h.manual && !byHandEntry(en)) || h.mode === 'undated')) choices.push({ id: 'reset', label: 'Go back to Vestigo’s guess', desc: 'Forget your dates. Vestigo dates the hours from the clues again.', cta: 'Use Vestigo’s guess', request: call({ reset: true }) });
+    if (!memory && ((h.manual && !byHandEntry(en)) || h.mode === 'undated')) choices.push({ id: 'reset', label: `Go back to ${BRAND.name}’s guess`, desc: `Forget your dates. ${BRAND.name} dates the hours from the clues again.`, cta: `Use ${BRAND.name}’s guess`, request: call({ reset: true }) });
     return fixSheet({
       title: `When did you play these ${memory ? exactPlaytime(h.minutes) : hrs(h.minutes)}?`,
-      lead: memory ? `<span class="hx-why">${esc(entryName(en))}. These dates tell Vestigo where to show your hours in charts. Your total stays the same.</span><span class="hx-now">${datedLine(en)}</span>${warn ? conflictList(h.conflicts) : ''}` :
-        `<span class="hx-why">${platDot(en.platform)}${esc(entryName(en))} reports ${hrs(h.minutes)} played before Vestigo started watching, but not when. The hours are real and always count; the dates only decide which days, months and years they show up in.</span>
+      lead: memory ? `<span class="hx-why">${esc(entryName(en))}. These dates tell ${BRAND.name} where to show your hours in charts. Your total stays the same.</span><span class="hx-now">${datedLine(en)}</span>${warn ? conflictList(h.conflicts) : ''}` :
+        `<span class="hx-why">${platDot(en.platform)}${esc(entryName(en))} reports ${hrs(h.minutes)} played before ${BRAND.name} started watching, but not when. The hours are real and always count; the dates only decide which days, months and years they show up in.</span>
         <span class="hx-now">${datedLine(en)}</span>${warn ? conflictList(h.conflicts) : ''}`,
       choices,
     });

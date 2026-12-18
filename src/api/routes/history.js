@@ -21,6 +21,7 @@ import { sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, toInt, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
+import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -144,11 +145,11 @@ export function register(r, app, ctx) {
     }
     if (b.release !== 'original') throw new HttpError(400, 'release must be "original" or "this"');
     const o = originalOf(db, gid, { now });
-    if (!o) throw new HttpError(400, 'Vestigo doesn’t know this game as a remake, remaster or re-release of one original');
+    if (!o) throw new HttpError(400, `${BRAND.name} doesn’t know this game as a remake, remaster or re-release of one original`);
     const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
     // the original is in your library (Oblivion beside Oblivion Remastered): the play goes on its page
     if (o.game_id && o.game_id !== gid) return { ...readDated(o.game_id, { ...b, release: undefined }, now), onGame: o.game_id };
-    if (b.at_release && !dated && !o.year) throw new HttpError(400, 'Vestigo doesn’t know the year the original came out: give the year you played it');
+    if (b.at_release && !dated && !o.year) throw new HttpError(400, `${BRAND.name} doesn’t know the year the original came out: give the year you played it`);
     // (hours assumed from the version's achievements are the version's: they stay)
     const p = readPlaythrough(db, gid, { ...b, ...(b.at_release && !dated ? { at_release: false, year: o.year } : {}), separate: true, keep_assumed: true }, { now });
     const from = p.start ? new Date(p.start).getFullYear() : null;
@@ -321,7 +322,7 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     const b = c.body || {};
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
-    const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let Vestigo date ${of} again`
+    const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let ${BRAND.name} date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
         : Array.isArray(b.stretches) ? `Split ${of} into ${b.stretches.length} stretches`
         : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;

@@ -1,5 +1,6 @@
 import { esc, icon, api, modal, fail } from '../app.js';
 import { fixSheet, fixCall } from './fix.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // When you started, beat, completed (100%) and dropped a game, and what each status means.
@@ -14,7 +15,7 @@ export const DATE_ROWS = [
   { kind: 'completed', col: 'completed_on', label: 'Completed (100%)', verb: 'complete', ask: 'When did you 100% it?' },
   { kind: 'dropped', col: 'dropped_on', label: 'Dropped', verb: 'drop', ask: 'When did you drop it?' },
 ];
-const CLUE = { first_play: 'You first played it', first_play_estimated: 'Vestigo’s guess at your first play', last_play: 'You last played it', achievements: 'Your last achievement unlocked' };
+const CLUE = { first_play: 'You first played it', first_play_estimated: `${BRAND.name}’s guess at your first play`, last_play: 'You last played it', achievements: 'Your last achievement unlocked' };
 
 /** A stored date in words: 2004, March 2004, 7 Mar 2004. */
 export function dateWords(on) {

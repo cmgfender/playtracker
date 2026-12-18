@@ -2,6 +2,7 @@ import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, 
 import { fixSheet, fixCall, changeToast, statusSuggestSheet, stillPlayingSheet, playthroughSheet } from './fix.js';
 import { dateWords } from './statusdates.js';
 import { whenDialog } from './when.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // Checkup (Tidy up): the whole library at a glance. Fix in one go (dates and statuses Vestigo can
@@ -32,10 +33,10 @@ const FINDINGS = {
 };
 /** Where a fill's value comes from, in words. */
 const fromWords = (x) => ({
-  platform: x.sure === false ? `${plat(x.platform).label} says ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, but another copy was played before Vestigo was watching` : `${plat(x.platform).label} says you first played it then`,
+  platform: x.sure === false ? `${plat(x.platform).label} says ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, but another copy was played before ${BRAND.name} was watching` : `${plat(x.platform).label} says you first played it then`,
   yours: 'From a play you added',
   file: x.value?.length === 4 ? 'Your file gives only the year. No day will be added' : x.value?.length === 7 && x.sure ? 'Your file gives only the month. No day will be added' : 'From the file you imported',
-  tracked: 'Vestigo saw your very first session',
+  tracked: `${BRAND.name} saw your very first session`,
   first_achievement: `Your first achievement came ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}`,
   achievements: 'The day your last achievement unlocked',
   last_play: 'The last day you played it',
@@ -76,10 +77,10 @@ export async function tidyPage(view, stale) {
       <span class="grow"><span class="t">${FINDINGS[id].title}</span><span class="d">${n === 1 && sample?.[0] ? esc(sample[0].title) : FINDINGS[id].why}</span></span>
       ${pill(n, FINDINGS[id].quiet ? '' : 'warn')}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></a>`;
   const tool = (href, ic, t, d, n = 0) => `<a class="fix-item" href="${href}" data-link><span class="fix-ic" aria-hidden="true">${icon(ic)}</span><span class="grow"><span class="t">${t}</span><span class="d">${d}</span></span>${n ? pill(n, 'warn') : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></a>`;
-  view.innerHTML = `<div class="page-h"><div><h1>Checkup</h1><p>Vestigo looks over your whole library for what is missing or looks wrong. You see every change before it is made, and one Undo takes a whole batch back.</p></div></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Checkup</h1><p>${BRAND.name} looks over your whole library for what is missing or looks wrong. You see every change before it is made, and one Undo takes a whole batch back.</p></div></div>
     <div class="stack">
       <div class="tidy-find" role="search"><label class="tidy-search">${icon('search')}<span class="sr-only">Check one game</span>
-        <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game: everything Vestigo knows, and what to fix" aria-controls="tidy-hits"></label>
+        <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game: everything ${BRAND.name} knows, and what to fix" aria-controls="tidy-hits"></label>
         <div class="tidy-hits list" id="tidy-hits" hidden></div></div>
       <div class="kpis k4 tidy-meters">
         ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}
@@ -93,7 +94,7 @@ export async function tidyPage(view, stale) {
         ${looks.length ? `<div class="fix-list">${looks.map((f) => look(f.id, f.count, f.sample)).join('')}</div>` : `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing looks wrong.</p>`}</section>
       <section class="card fix-card" aria-labelledby="tidy-tools-h"><div class="card-h"><h2 id="tidy-tools-h">Tools</h2></div><div class="fix-list">
         ${tool('/librarian/duplicates', 'dupes', 'Duplicates', 'Games counted twice and names to merge', dupN)}
-        ${tool('/librarian/dates', 'history', 'Dates of old play', rev?.total ? `${plural(rev.total, 'game')} played before Vestigo: say roughly when` : 'Say roughly when you played games from before Vestigo')}
+        ${tool('/librarian/dates', 'history', 'Dates of old play', rev?.total ? `${plural(rev.total, 'game')} played before ${BRAND.name}: say roughly when` : `Say roughly when you played games from before ${BRAND.name}`)}
         ${tool('/librarian/fixes', 'undo', 'Recent fixes', 'Everything you changed, with Undo')}
       </div></section>
     </div>`;
@@ -364,7 +365,7 @@ async function findingAct(id, act, x, gid) {
 // ---------------------------------------------------------------------
 // One game's checkup
 // ---------------------------------------------------------------------
-const MARK = { released: 'Matched edition', first_platform: 'First played (platform)', first_yours: 'Your play', first_file: 'First played (file)', first_tracked: 'First session', first_achievement: 'First achievement', tracking_start: 'Vestigo started', last_played: 'Last played' };
+const MARK = { released: 'Matched edition', first_platform: 'First played (platform)', first_yours: 'Your play', first_file: 'First played (file)', first_tracked: 'First session', first_achievement: 'First achievement', tracking_start: `${BRAND.name} started`, last_played: 'Last played' };
 
 export async function gameCheckupPage(view, idStr, stale) {
   const id = Number(idStr);
@@ -385,7 +386,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   if (s.status) sug('accent', `Set it to ${esc({ completed: 'Completed', playing: 'Playing', backlog: 'Backlog' }[s.status.status] || s.status.status)}?`, `${esc(s.status.why)}. It has no status yet.`, [['Set it', 'status'], ['Not this', 'skip-status']]);
   if (s.still_playing) sug('accent', 'Still playing?', `Marked Playing, ${s.still_playing.last_played_at ? `last played ${ago(s.still_playing.last_played_at)}` : 'with no play in 3 months'}.`, [['Answer', 'still']]);
   const rough = g.entries.filter((e) => e.history && !e.excluded && e.history.confidence === 'low' && !e.history.manual && e.history.mode === 'auto');
-  for (const e of rough) sug('warn', `${fmtMin(e.history.minutes, { short: e.history.minutes >= 600 })} on rough dates`, `Played before Vestigo was watching${e.account_name ? ` on ${esc(e.account_name)}` : ''}. ${e.history.window ? `Spread over ${esc(fmtDate(e.history.window[0], { month: 'short', year: 'numeric' }))} – ${esc(fmtDate(e.history.window[1], { month: 'short', year: 'numeric' }))} by a rough guess.` : 'On no date yet.'} The hours are real and always count; only the dates are a guess.`, [['Say when you played', 'when', `data-entry="${e.id}"`], ['The guess is fine', 'confirm', `data-entry="${e.id}"`]]);
+  for (const e of rough) sug('warn', `${fmtMin(e.history.minutes, { short: e.history.minutes >= 600 })} on rough dates`, `Played before ${BRAND.name} was watching${e.account_name ? ` on ${esc(e.account_name)}` : ''}. ${e.history.window ? `Spread over ${esc(fmtDate(e.history.window[0], { month: 'short', year: 'numeric' }))} – ${esc(fmtDate(e.history.window[1], { month: 'short', year: 'numeric' }))} by a rough guess.` : 'On no date yet.'} The hours are real and always count; only the dates are a guess.`, [['Say when you played', 'when', `data-entry="${e.id}"`], ['The guess is fine', 'confirm', `data-entry="${e.id}"`]]);
   if (s.duplicates.counted_twice) sug('warn', 'Maybe counted twice', 'Two copies may report the same play.', [['Open Duplicates', 'dupes']]);
   for (const p of s.duplicates.merge) sug('warn', 'Maybe the same game twice', `${esc(g.title)} and ${esc(p.other.title)} look like one game.`, [['Open Duplicates', 'dupes']]);
   // what Vestigo knows, each with where it comes from
@@ -396,8 +397,8 @@ export async function gameCheckupPage(view, idStr, stale) {
   const dateCell = (r) => (D[r]?.on ? esc(dateWords(D[r].on)) : '—');
   const facts = [
     ['Hours', fmtMin(g.minutes), g.entries.length > 1 ? `${g.entries.filter((e) => !e.excluded).length} copies together` : esc(g.entries[0]?.account_name || plat(g.entries[0]?.platform).label || '')],
-    ['Tracked by Vestigo', g.summary?.tracked_minutes ? `${fmtMin(g.summary.tracked_minutes)} in ${plural(g.summary.sessions, 'session')}` : 'None yet', g.summary?.tracking_since ? `since ${day(g.summary.tracking_since)}` : ''],
-    ['Before Vestigo', g.summary?.baseline_minutes || g.summary?.estimated_minutes ? fmtMin((g.summary.baseline_minutes || 0) + (g.summary.estimated_minutes || 0)) : 'None', 'What the platforms reported when Vestigo started'],
+    [`Tracked by ${BRAND.name}`, g.summary?.tracked_minutes ? `${fmtMin(g.summary.tracked_minutes)} in ${plural(g.summary.sessions, 'session')}` : 'None yet', g.summary?.tracking_since ? `since ${day(g.summary.tracking_since)}` : ''],
+    [`Before ${BRAND.name}`, g.summary?.baseline_minutes || g.summary?.estimated_minutes ? fmtMin((g.summary.baseline_minutes || 0) + (g.summary.estimated_minutes || 0)) : 'None', `What the platforms reported when ${BRAND.name} started`],
     ['First played', firstText[0], firstText[1]],
     ['Last played', k.last_played_on || (k.last_played_at ? day(k.last_played_at) : 'Not known'), ''],
     ['Achievements', ach?.total ? `${ach.unlocked} of ${ach.total}${fp?.first_unlock ? ` · first ${day(fp.first_unlock)}` : ''}` : 'None read', ach?.total ? 'From your platforms' : ''],
@@ -410,7 +411,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   const lo = marks[0]?.at; const hi = Math.max(Date.now(), marks.at(-1)?.at || 0);
   const pos = (t) => (hi > lo ? ((t - lo) / (hi - lo)) * 100 : 50);
   view.innerHTML = `<div class="page-h"><div><a class="small link tidy-back" href="/librarian/checkup" data-link>${icon('back', 'ic-inline')}Checkup</a></div></div>
-    <div class="tidy-gh">${cover(g)}<div class="grow"><h1>${esc(g.title)}</h1><p class="muted">Everything Vestigo knows about this game, where it comes from, and what to fix.</p>
+    <div class="tidy-gh">${cover(g)}<div class="grow"><h1>${esc(g.title)}</h1><p class="muted">Everything ${BRAND.name} knows about this game, where it comes from, and what to fix.</p>
       <div class="row wrap" style="gap:6px">${[...new Set(g.entries.filter((e) => !e.excluded).map((e) => e.platform))].map((p) => `<span class="badge">${platDot(p)} ${esc(plat(p).label)}</span>`).join('')}<span class="badge">${fmtMin(g.minutes)}</span>${todo.length ? `<span class="badge warn">${plural(todo.length, 'thing')} to look at</span>` : '<span class="badge good">All good</span>'}</div></div>
       <a class="btn sm" href="/game/${g.id}" data-link>Open game page</a></div>
     <div class="tidy-gcols">
@@ -420,7 +421,7 @@ export async function gameCheckupPage(view, idStr, stale) {
         ${marks.length > 1 ? `<section class="card"><div class="card-h"><h2>When it was played</h2><span class="tiny muted">Every clue, oldest first</span></div>
           <ol class="tidy-marks">${marks.map((x) => `<li style="--x:${pos(x.at).toFixed(1)}%"><b>${MARK[x.key]}</b><span>${x.on ? esc(dateWords(x.on)) : x.key==='released' ? editionDay(x.at) : day(x.at)}</span></li>`).join('')}</ol></section>` : ''}
       </div>
-      <section class="card"><div class="card-h"><h2>What Vestigo knows</h2></div>
+      <section class="card"><div class="card-h"><h2>What ${BRAND.name} knows</h2></div>
         <dl class="tidy-facts">${facts.map(([a, b, c]) => `<div><dt>${a}</dt><dd><b>${b}</b>${c ? `<span>${c}</span>` : ''}</dd></div>`).join('')}</dl></section>
     </div>`;
   view.addEventListener('click', async (e) => {
@@ -443,7 +444,7 @@ export async function gameCheckupPage(view, idStr, stale) {
       }
       if (act === 'still') return stillPlayingSheet([s.still_playing]);
       if (act === 'when') return whenDialog(Number(b.dataset.entry), { onDone: rerender });
-      if (act === 'confirm') { const res = await api(`/entries/${b.dataset.entry}/history`, { method: 'PATCH', body: { confirm: true } }); changeToast(res.change, rerender, 'Kept Vestigo’s guess'); return rerender(); }
+      if (act === 'confirm') { const res = await api(`/entries/${b.dataset.entry}/history`, { method: 'PATCH', body: { confirm: true } }); changeToast(res.change, rerender, `Kept ${BRAND.name}’s guess`); return rerender(); }
       if (act === 'dupes') return navigate('/librarian/duplicates');
     } catch (err) { fail(err); }
     return undefined;

@@ -7,6 +7,7 @@
 import { esc, fmtMin, fmtDate, platDot, icon, api, plural, coverHue, monogram, imgSrc } from '../app.js';
 import { emptyState, mainGamesWords } from './shared.js';
 import { addGameModal } from './when.js';
+import { BRAND } from '../brand.js';
 
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
 const KIND = { spinoff: 'Spin-off', remake: 'Remake', remaster: 'Remaster', rerelease: 'Re-release', collection: 'Collection', hub: 'App', other: 'Also in the series' };
@@ -271,7 +272,7 @@ export function franchiseBody(view, f) {
   };
   view.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add-game]');
-    if (add) { addGameModal({ title: add.dataset.addGame, note: 'Played it before, or somewhere Vestigo does not see? Add it with roughly how long and when.' }).catch(() => {}); return; }
+    if (add) { addGameModal({ title: add.dataset.addGame, note: `Played it before, or somewhere ${BRAND.name} does not see? Add it with roughly how long and when.` }).catch(() => {}); return; }
     const line = e.target.closest('[data-line]'); const off = e.target.closest('[data-line-off]');
     if (line || off) {
       st.line = off || Number(line.dataset.line) === st.line ? null : Number(line.dataset.line);

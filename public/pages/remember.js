@@ -2,6 +2,7 @@ import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml, uncertainSave } from './fix.js';
 import { memoryKey as fold, memorySearch, memoryRows, retroClues, yearQuestion, yearSummary } from '../memories.js';
+import { BRAND } from '../brand.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
 const key = g => g.platform + ':' + (g.igdb_id ? '#'+g.igdb_id : fold(g.library_title || g.title));
@@ -77,7 +78,7 @@ export async function rememberGames(view, stale) {
             `<button class="btn sm" data-system="${k}">${l}</button>`).join('')}</div>
         </div>
         <div class="mem-sources">
-          <div class="mem-info">${igdb ? 'IGDB + Vestigo' : '<a class="link" href="/settings#metadata" data-link>Find more games with IGDB</a>'}</div>
+          <div class="mem-info">${igdb ? `IGDB + ${BRAND.name}` : '<a class="link" href="/settings#metadata" data-link>Find more games with IGDB</a>'}</div>
           <details class="mem-retro"><summary>RetroAchievements</summary>
           <p>Choose your User Completion Progress JSON to highlight games on this system. The file stays on this device. You choose what to add.</p>
           <input type="file" accept="application/json,.json" aria-label="RetroAchievements progress file">

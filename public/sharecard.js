@@ -3,6 +3,7 @@
 // Vestigo server they cannot. 1080 x 1350 (4:5), the shape feeds and chats show whole.
 //
 // card: { kicker, big, bigLabel, titleLabel?, title?, rows: [[label, value]] (4 at most), list?: { title, items: [[name, value]] } (3), foot? }
+import { BRAND } from './brand.js';
 
 const W = 1080;
 const H = 1350;
@@ -17,7 +18,7 @@ function fit(ctx, text, max) {
 }
 
 /** Draw the card; resolves to a PNG Blob. `accent`: the theme's accent colour. */
-export function drawShareCard(card, { accent = '#7656ff' } = {}) {
+export function drawShareCard(card, { accent = BRAND.accent } = {}) {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
@@ -94,7 +95,7 @@ export function drawShareCard(card, { accent = '#7656ff' } = {}) {
   // the mark: the name, small, at the foot
   ctx.font = `700 36px ${FONT}`;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('Vestigo', X, H - 92);
+  ctx.fillText(BRAND.name, X, H - 92);
   ctx.font = `500 30px ${FONT}`;
   ctx.fillStyle = 'rgba(255,255,255,0.6)';
   if (card.foot) {

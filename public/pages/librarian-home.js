@@ -2,6 +2,7 @@ import { applyBadges, api, icon, fmtMin, fmtDate, state, plural, esc, plat } fro
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memorySearch } from '../memories.js';
 import { reviewArt, tools } from './librarian.js';
+import { BRAND } from '../brand.js';
 
 export const sections = [
   ['review','Library review','book','scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
@@ -45,7 +46,7 @@ const copy = {
   checkup:'Check dates and playtime. Fix several games at once.',
   review:'Fix wrong hours or see how they add up.',
   duplicates:'Compare copies and spot hours counted twice.',
-  dates:'Tell Vestigo when you played so your hours appear in charts.',
+  dates:`Tell ${BRAND.name} when you played so your hours appear in charts.`,
   remember:'Pick a console and add games you remember. Dates and hours are optional.',
   fixes:'See what changed. Undo a mistake or put it back.',
 };
@@ -93,7 +94,7 @@ export async function librarianHome(view, stale) {
       <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
       <p class="lr-found" role="status"></p><div class="lr-matches"></div>
     </div>
-    ${picks && !state.memoryDraft.saving ? `<a data-link class="card lr-alert lr-launch" href="/librarian/remember?draft=1"><span><b>Continue with ${plural(picks,'unsaved game')}</b><small>Your picks stay here until you close or reload Vestigo.</small></span>${icon('chevR')}</a>` : ''}
+    ${picks && !state.memoryDraft.saving ? `<a data-link class="card lr-alert lr-launch" href="/librarian/remember?draft=1"><span><b>Continue with ${plural(picks,'unsaved game')}</b><small>Your picks stay here until you close or reload ${BRAND.name}.</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.launches ? `<a data-link class="card lr-alert lr-launch" href="/librarian/checkup/check/before-release"><span><b>Review ${plural(summary.launches,'release-year estimate')}</b><small>Some play shows up before the game came out. Check the dates without changing your hours.</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
     <nav class="lr-home" aria-label="Librarian sections">

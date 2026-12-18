@@ -32,4 +32,6 @@ export const BRAND = Object.freeze({
   mdnsService: '_vestigo._tcp.local',
   /** Prometheus series prefixes; every series is published under each. */
   metricsPrefixes: Object.freeze(['vestigo', 'playtracker']),
+  /** The default interface accent (public/brand.js has the same). */
+  accent: '#7656ff',
 });

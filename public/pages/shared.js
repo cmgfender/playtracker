@@ -6,6 +6,7 @@ import {
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
+import { BRAND } from '../brand.js';
 
 export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
 
@@ -45,7 +46,7 @@ export const BASIS = [
   ['imported', 'Imported sessions', 'Exact past sessions from an import (JSON/CSV, GameTrack)'],
   ['confirmed', 'Dates you set', 'Estimated history whose dates you confirmed or set yourself'],
   ['anchored', 'Dated by unlocks', 'Estimated history on days with an achievement or trophy unlock'],
-  ['estimated', 'Before tracking', 'Play from before Vestigo started tracking, dated from first and last played and release dates'],
+  ['estimated', 'Before tracking', `Play from before ${BRAND.name} started tracking, dated from first and last played and release dates`],
   ['assumed', 'Assumed hours', 'Hours the platform never reported (Xbox 360, PS3): the game\'s typical time x the share of its achievements you unlocked, dated by the unlocks'],
 ];
 
@@ -185,10 +186,10 @@ function sourceBadge(s) {
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
   if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}" aria-label="exact">●<span class="lg"> exact</span></span>${s.device ? deviceBadge(s.device) : ''}`;
-  if (s.device) return `${deviceBadge(s.device)}${s.precise ? '' : `<span class="badge" title="${approx('The exact time isn’t known: Vestigo only saw the hours change between two checks')}">≈</span>`}`;
+  if (s.device) return `${deviceBadge(s.device)}${s.precise ? '' : `<span class="badge" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`}`;
   if (s.source === 'import') return `<span class="badge basis-b" title="${BASIS[0][2]}"><i class="dot basis-imported" aria-hidden="true"></i>imported</span>`;
   if (s.source === 'api') return '<span class="badge">api</span>';
-  return s.precise ? '' : `<span class="badge" title="${approx('The exact time isn’t known: Vestigo only saw the hours change between two checks')}">≈</span>`;
+  return s.precise ? '' : `<span class="badge" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`;
 }
 
 /**
@@ -659,7 +660,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           if (!byHand && found?.choices) return 'Choose the game you played above, or search for it.';
           if (namesDown && !byHand) return state.runtime === 'ios'
             ? 'Couldn’t load your game list. Search below or try again in a moment.'
-            : 'Can’t reach your Vestigo server to find the game. Search for it below, or try again when the server answers.';
+            : `Can’t reach your ${BRAND.name} server to find the game. Search for it below, or try again when the server answers.`;
           return loading ? 'Finding the game…' : nearHit ? `Which game? Did you mean ${esc(nearHit.title)}? Pick it above, or search for it.` : newTitle ? `Which game? Add “${esc(newTitle)}” as a new game above, or search for it.` : 'Which game? Name it in what you typed, or search for it below.';
         }
         return say.waiting();
@@ -929,7 +930,7 @@ async function editSessionModal(id, onDone = rerender) {
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
         : s.day_confirmed ? `You put <b>${exactPlaytime(s.minutes)}</b> on ${fmtDate(s.window_start)}. You can leave the time blank. To choose days again, undo this change in <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.`
-        : s.steam_days ? `Steam counted <b>${exactPlaytime(s.steam_days.minutes)}</b> between checks. ${s.steam_days.parts > 1 ? 'Vestigo split it into two estimated sessions. This one accounts for ' + exactPlaytime(s.minutes) + '.' : 'The time is an estimate.'}`
+        : s.steam_days ? `Steam counted <b>${exactPlaytime(s.steam_days.minutes)}</b> between checks. ${s.steam_days.parts > 1 ? `${BRAND.name} split it into two estimated sessions. This one accounts for ` + exactPlaytime(s.minutes) + '.' : 'The time is an estimate.'}`
         : estimatedClock(s) ? `<b>Estimated time.</b> The hours come from the platform. ${esc(plat(s.platform).label)} counted ${exactPlaytime(s.minutes)}, possibly across several sessions. You can correct when you played without changing that total.`
         : `${esc(plat(s.platform).label)} reported <b>${fmtMin(s.minutes)}</b> played between ${fmtDate(s.window_start)} ${fmtTime(s.window_start)} and ${fmtDate(s.window_end)} ${fmtTime(s.window_end)}. The hours come from the platform; you can pin the exact time.`}</p>` : ''}
       ${s.steam_days ? `<div class="steam-estimate"><b>Estimated play by day</b>${steamDistribution(s.steam_days)}
@@ -1116,8 +1117,8 @@ export function bindShare(view) {
     b.disabled = true;
     try {
       const { drawShareCard } = await import('../sharecard.js');
-      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7656ff';
-      const blob = await drawShareCard(JSON.parse(shareCard), { accent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#7656ff' });
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || BRAND.accent;
+      const blob = await drawShareCard(JSON.parse(shareCard), { accent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : BRAND.accent });
       const name = `${title.replace(/[^\w\s-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'vestigo'}.png`;
       const file = new File([blob], name, { type: 'image/png' });
       if (navigator.canShare?.({ files: [file] })) {

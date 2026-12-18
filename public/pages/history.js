@@ -2,6 +2,7 @@ import { yearQuestion, yearAnswer, yearSummary } from '../memories.js';
 import { plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
 import { changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // Improve history: answer "when did you play this?" for the least certain games, with what is
@@ -39,7 +40,7 @@ export async function historyPage(view, stale) {
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
         <div class="tiny muted">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.window
-          ? `Vestigo’s guess: <b>${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} – ${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
+          ? `${BRAND.name}’s guess: <b>${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} – ${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
           : 'Included in your total. Choose a date to include this play in charts.'}${it.window && it.undated ? ` · ${fmtMin(it.undated)} undated` : ''}</div>
         ${ev ? `<div class="tiny">${esc(ev)}</div>` : ''}
         ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>' : ''}
@@ -62,7 +63,7 @@ export async function historyPage(view, stale) {
         ${evidenceLine(it) ? `<div class="tiny">${esc(evidenceLine(it))}</div>` : ''}
         ${conflictList(it.conflicts)}
         <div class="row wrap" style="gap:6px"><button class="btn sm primary" data-exact>${icon('edit')}Check dates</button>
-          <button class="btn sm ghost" data-auto>Use Vestigo’s guess</button>
+          <button class="btn sm ghost" data-auto>Use ${BRAND.name}’s guess</button>
           <button class="btn sm ghost" data-keep>Keep mine</button></div>
       </div></div>`;
   const good = rev.items.filter((it) => it.window && it.confidence !== 'low' && !it.enrich_pending);
@@ -91,7 +92,7 @@ export async function historyPage(view, stale) {
       <div class="row wrap" style="margin-top:10px">${steam.length > 1 ? `<select class="input sm" id="lic-acc" style="width:auto" aria-label="Steam account">${steam.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select>` : `<input type="hidden" id="lic-acc" value="${steam[0].id}">`}
         <button class="btn primary sm" id="lic-go">Import purchase dates</button><span class="tiny muted" id="lic-res"></span></div></div>` : ''}
     ${rev.check?.length ? `<div class="card" style="margin-top:16px" data-panel="dates" id="hist-check"><div class="card-h"><h2>Check your dates</h2><span class="tiny muted">${rev.check.length} game${rev.check.length === 1 ? '' : 's'}</span></div>
-      <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let Vestigo date them from the evidence, or keep yours.</p>
+      <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let ${BRAND.name} date them from the evidence, or keep yours.</p>
       ${rev.check.map(checkRow).join('')}</div>` : ''}
     ${good.length > 1 ? `<div class="card hist-good" data-panel="dates" style="margin-top:16px"><div class="row wrap" style="gap:10px"><span class="grow small">${good.length} of these guesses have good clues behind them (achievements, the platform's own dates).</span><button class="btn sm primary" id="hist-keep-good">${icon('check')}Keep those ${good.length} guesses</button></div><p class="tiny muted" style="margin:6px 0 0">One Undo takes them all back.</p></div>` : ''}
     <div class="card" data-panel="dates" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${plural(rev.total,'entry','entries')}${rev.uncertain_minutes ? ' · ' + fmtMin(rev.uncertain_minutes) + ' uncertain' : ''}</span></div>
@@ -119,7 +120,7 @@ export async function historyPage(view, stale) {
     const ck = e.target.closest('.hist-check');
     if (ck && e.target.closest('[data-exact]')) return whenDialog(Number(ck.dataset.entry), { onDone: rerender });
     if (ck && e.target.closest('[data-auto]')) {
-      try { done(ck, 'Back to Vestigo’s guess', await patch(ck.dataset.entry, { reset: true })); } catch (err) { fail(err); }
+      try { done(ck, `Back to ${BRAND.name}’s guess`, await patch(ck.dataset.entry, { reset: true })); } catch (err) { fail(err); }
       return undefined;
     }
     if (ck && e.target.closest('[data-keep]')) {
@@ -142,7 +143,7 @@ export async function historyPage(view, stale) {
     if (el && e.target.closest('[data-skip]')) { el.remove(); return undefined; }
     if (el && e.target.closest('[data-exact]')) return whenDialog(Number(el.dataset.entry), { onDone: () => done(el) });
     if (el && e.target.closest('[data-confirm]')) {
-      try { done(el, 'Kept Vestigo’s guess', await patch(el.dataset.entry, { confirm: true })); } catch (err) { fail(err); }
+      try { done(el, `Kept ${BRAND.name}’s guess`, await patch(el.dataset.entry, { confirm: true })); } catch (err) { fail(err); }
       return;
     }
     if (el && e.target.closest('[data-undated]')) {

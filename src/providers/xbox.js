@@ -1,5 +1,6 @@
 import { ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
+import { BRAND } from '../brand.js';
 
 const API = 'https://xbl.io/api/v2';
 // Xbox Home / dashboard / app shells; 704208617 is the Xbox app on Windows (reported as "Online")
@@ -310,8 +311,8 @@ export const xbox = {
         'On your OpenXBL profile page, create an API key (the free plan is enough).',
         'Copy the key and paste it here.',
       ],
-      help: 'OpenXBL is a free service that reads Xbox Live for apps like Vestigo. Microsoft has no public API for your playtime.' },
-    { key: 'hourly_limit', label: 'OpenXBL requests per hour', type: 'number', required: false, placeholder: '150', help: 'Your plan\'s hourly limit (free = 150). Vestigo budgets syncs, presence and enrichment to stay under it.' },
+      help: `OpenXBL is a free service that reads Xbox Live for apps like ${BRAND.name}. Microsoft has no public API for your playtime.` },
+    { key: 'hourly_limit', label: 'OpenXBL requests per hour', type: 'number', required: false, placeholder: '150', help: `Your plan's hourly limit (free = 150). ${BRAND.name} budgets syncs, presence and enrichment to stay under it.` },
     { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every 5 minutes, so sessions get exact start and end times (12 requests an hour).' },
     { key: 'include_apps', label: 'Track apps', type: 'select', options: ['off', 'on'], required: false, help: 'Title history also lists apps (Netflix, YouTube, …). Off = games only.' },
   ],

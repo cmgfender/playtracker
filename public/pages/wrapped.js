@@ -3,6 +3,7 @@ import { topList, mountCharts, dayName } from '../charts.js';
 import { eraStrip } from '../insights.js';
 import { dateWords, statusGuide } from './statusdates.js';
 import { hourLabel, emptyState, fmtRarity, achIcon, shareButton, bindShare } from './shared.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // Year in review
@@ -45,8 +46,8 @@ export async function wrapped(view, year, stale) {
         ${w.story?.parts ? `<p class="wr-story">${storyText(w.story.parts)}</p>` : ''}</div>
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Year">${step(prev, 'prev')}<span class="wr-y" aria-current="page">${y}</span>${step(next, 'next')}</nav>
-        ${w.total_minutes ? shareButton('.wrapped', `My ${y} in games`, `${fmtHours(w.total_minutes)} hours${top ? `, most of all ${top.title}` : ''}. My ${y} in games, tracked with Vestigo.`, shareCardOf(w, y, top)) : ''}
-        <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before Vestigo started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Hours before Vestigo</label>
+        ${w.total_minutes ? shareButton('.wrapped', `My ${y} in games`, `${fmtHours(w.total_minutes)} hours${top ? `, most of all ${top.title}` : ''}. My ${y} in games, tracked with ${BRAND.name}.`, shareCardOf(w, y, top)) : ''}
+        <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before ${BRAND.name} started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Hours before ${BRAND.name}</label>
       </div>
     </div>`;
   if (!w.total_minutes) {
@@ -58,7 +59,7 @@ export async function wrapped(view, year, stale) {
       bindWrapped();
       return;
     }
-    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Hours before Vestigo" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/librarian/dates" data-link>${icon('history')}Date old games</a>`)}</div></div>`;
+    view.innerHTML = `<div class="wr">${head}<div class="card">${emptyState('trail', `No play in ${y}`, est === 'exclude' ? `No tracked play in ${y}. Turn on "Hours before ${BRAND.name}" to see play dated from before tracking began.` : `Nothing is dated in ${y} — neither tracked sessions nor history from before tracking. Dating old playtime can fill the trail in.`, `<a class="btn primary" href="/librarian/dates" data-link>${icon('history')}Date old games</a>`)}</div></div>`;
     bindWrapped();
     return;
   }

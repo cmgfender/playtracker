@@ -10,6 +10,7 @@
 import { esc, fmtMin, icon, api, modal, rerender } from '../app.js';
 import { consoleIndex, consoleOf, LAUNCH } from '../playtext.js';
 import { changeToast } from './fix.js';
+import { BRAND } from '../brand.js';
 
 const thisYear = () => new Date().getFullYear();
 
@@ -108,7 +109,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
     if (err.data?.code === 'same_play_possible') {
       const of = err.data.offer;
       st.sameEntry = of.entry_id;
-      return `<h3 class="ap-q">Is this the same play?</h3><p>${esc(of.account_name)} already counts ${fmtMin(of.minutes)} of ${esc(g.title)} from before Vestigo was watching. Were those hours this play?</p>
+      return `<h3 class="ap-q">Is this the same play?</h3><p>${esc(of.account_name)} already counts ${fmtMin(of.minutes)} of ${esc(g.title)} from before ${BRAND.name} was watching. Were those hours this play?</p>
         ${option('data-same="yes"', 'Yes, it’s those hours', 'Set when they were played instead')}${option('data-same="no"', 'No, it was another time', 'Add this play as well')}`;
     }
     return `<h3 class="ap-q">That can’t be added as it is</h3><p class="fx-warn">${icon('info', 'ic-inline')}${esc(err.message)}</p>`;

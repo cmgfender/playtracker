@@ -6,6 +6,7 @@ import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, mod
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey } from '../memories.js';
 import { changeToast, effectHtml, playedOnList, uncertainSave, reviewSave } from './fix.js';
+import { BRAND } from '../brand.js';
 
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
@@ -143,7 +144,7 @@ export function nowDated(h, { fmt = MONF } = {}) {
   if (h.manual?.stretches?.length) return `You set ${h.manual.stretches.length} stretches, from ${span}`;
   if (h.manual?.confirmed) return `You confirmed ${span}`;
   if (mine) return `You set ${span}`;
-  return `Vestigo’s guess: ${span}, ${sureWord(h.confidence)}`;
+  return `${BRAND.name}’s guess: ${span}, ${sureWord(h.confidence)}`;
 }
 
 export const conflictList = (list) => (list?.length ? `<ul class="hconf">${list.map((c) => `<li>${icon('info', 'ic-inline')}${esc(c.text)}</li>`).join('')}</ul>` : '');
@@ -164,7 +165,7 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
     if (!byHand) return fail(e);
     // no hours before it yet: only the release IGDB has
     const rel = igdbDay(game?.meta?.release_date);
-    ctx = { entry_id: entryId, platform: 'manual', minutes: 0, tracking_start: entry.first_seen_at, mode: 'auto', window: null, manual: null, marks: [...(rel ? [{ key: 'release_igdb', label: 'Released', at: rel, source: 'IGDB', use: 'start' }] : []), { key: 'tracking', label: 'Added to Vestigo', at: entry.first_seen_at }], unlocks: { times: [], by_month: [], before_tracking: 0 }, others: [], conflicts: [] };
+    ctx = { entry_id: entryId, platform: 'manual', minutes: 0, tracking_start: entry.first_seen_at, mode: 'auto', window: null, manual: null, marks: [...(rel ? [{ key: 'release_igdb', label: 'Released', at: rel, source: 'IGDB', use: 'start' }] : []), { key: 'tracking', label: `Added to ${BRAND.name}`, at: entry.first_seen_at }], unlocks: { times: [], by_month: [], before_tracking: 0 }, others: [], conflicts: [] };
   }
   const manual = ctx.manual;
   const cur = manual ? [manual.start, manual.end] : ctx.window || [null, null];
@@ -193,7 +194,7 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
     body: `${byHand ? `<p class="fx-lead">Hours you played before adding it on ${day(ctx.tracking_start)}. Say when, and they land in those months and years.</p>`
       : memory ? `<div class="hx-explain"><p>You added <b>${exactPlaytime(ctx.minutes)}</b> on ${where}. Dates decide where those hours appear in charts. Your total stays the same.</p>
         <p class="hx-now">${manual ? nowLine : 'If you don’t remember when, close this without saving'}.</p></div>`
-      : `<div class="hx-explain"><p><b>${fmtMin(ctx.minutes)}</b> on ${where} were played before Vestigo started watching on ${day(ctx.tracking_start)}. The platform reports the hours, not when you played them.</p>
+      : `<div class="hx-explain"><p><b>${fmtMin(ctx.minutes)}</b> on ${where} were played before ${BRAND.name} started watching on ${day(ctx.tracking_start)}. The platform reports the hours, not when you played them.</p>
         <p class="hx-now">${nowLine}.</p>
         <p class="tiny muted">The hours are real and always count. Only their dates are a guess, and the dates decide which days, months and years they show up in.</p></div>`}
       ${ctx.enrich_pending ? '<p class="small" style="color:var(--warn-ink)">Achievement times for this game are still being read: they may tell more in a few minutes.</p>' : ''}
@@ -220,7 +221,7 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
         ${others}</details>
       <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
     // (a game added by hand has no evidence to date it from: automatic would leave it undated)
-    foot: `${manual && !byHand ? '<button class="btn ghost" id="h-reset">Go back to Vestigo’s guess</button>' : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
+    foot: `${manual && !byHand ? `<button class="btn ghost" id="h-reset">Go back to ${BRAND.name}’s guess</button>` : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
     onMount(el, close) {
       const s = el.querySelector('[name=s]'); const e = el.querySelector('[name=e]');
       const t = (inp, end) => (inp.value ? new Date(apiTime(inp.value, end)).getTime() : null);
@@ -302,7 +303,7 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       el.querySelector('#h-reset')?.addEventListener('click', async () => {
         let r;
         try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body: { reset: true } }); } catch (err) { return fail(err); }
-        close(); changeToast(r.change, onDone, 'Back to Vestigo’s guess'); onDone();
+        close(); changeToast(r.change, onDone, `Back to ${BRAND.name}’s guess`); onDone();
       });
       let saving = false;
       el.querySelector('#h-save').addEventListener('click', async () => {

@@ -1,3 +1,5 @@
+import { BRAND } from '../brand.js';
+
 export const DEFAULT_SETTINGS = {
   // Sync schedule: 'hourly' | 'daily' | 'weekly' | 'monthly' | 'days' | 'hours' | 'off'
   schedule_mode: 'daily',
@@ -44,7 +46,7 @@ export const DEFAULT_SETTINGS = {
 
   // UI (stored server-side so every device gets the same look)
   theme: 'auto',              // 'auto' (follows the device's light or dark mode) | 'dark' | 'black' (OLED) | 'light'
-  accent: '#7656ff',          // Vestigo Violet; the UI reads a stored #7c5cff (the old default) as this
+  accent: BRAND.accent,       // the brand's default; the UI reads a stored #7c5cff (Vestigo's old default) as this
   default_library_sort: 'recent',
   ui_density: 'comfortable',  // 'comfortable' | 'compact'
   cover_size: 'm',            // library grid: 's' | 'm' | 'l'

@@ -12,6 +12,7 @@ import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LE
 import { findings } from '../../services/findings.js';
 import { HttpError, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
+import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -139,7 +140,7 @@ export function register(r, app, ctx) {
       + 'by_year_added: [{ year, games, minutes }] (date added / purchased, where a platform, import or licenses page gave it), added_unknown, '
       + 'hours: [{ label, min, max (lifetime minutes; max exclusive, null = open), games, minutes }] (Never, <1h, 1-5h, 5-10h, 10-25h, 25-50h, 50-100h, 100h+), '
       + 'dusty: { count, minutes, items: [{ game_id, title, cover_url, status, minutes, last_played_at, days_since }] } (played, not in over a year, not completed / beaten / dropped / wishlist; most hours first), '
-      + 'backlog: { count, minutes, median_days, buckets: [{ label, min_days, max_days, games }], oldest: [{ game_id, title, cover_url, since, days, minutes }] } (status backlog; age from the date added, else from when it entered Vestigo), '
+      + `backlog: { count, minutes, median_days, buckets: [{ label, min_days, max_days, games }], oldest: [{ game_id, title, cover_url, since, days, minutes }] } (status backlog; age from the date added, else from when it entered ${BRAND.name}), `
       + 'completion: { games (with achievements), points: [{ game_id, title, minutes, percent, unlocked, total, status }] (at most `points`, most played first), truncated } }. Excluded entries never count.',
   });
   r.get('/api/v1/stats/year-over-year', (c) => {
