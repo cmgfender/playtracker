@@ -42,8 +42,24 @@ export function findMinutesPlayed(obj) {
 export const BATCH_TITLES = 100;
 /** Fewer titles to read than this: one request each, as always (a batch saves nothing). */
 export const BATCH_MIN = 5;
+/** The smallest batch worth asking: a 400 at this size means the request itself is wrong. */
+export const BATCH_FLOOR = 10;
 /** After OpenXBL refused the batch endpoint, per-title reads only, asking again after this. */
 export const BATCH_RETRY = 7 * 24 * 3_600_000;
+
+/** The HTTP-like code OpenXBL puts beside `content` when the service behind it answered with one; 0 without. */
+export function envelopeCode(reply) {
+  const c = reply && typeof reply === 'object' && !Array.isArray(reply) && 'content' in reply ? Number(reply.code) : 0;
+  return Number.isFinite(c) ? c : 0;
+}
+
+/** The service's own words for a refusal (Xbox: Description/ErrorType), for diagnostics; never a value of the player's. */
+export function errorText(reply) {
+  const inner = unwrap(reply);
+  if (!inner || typeof inner !== 'object' || Array.isArray(inner)) return {};
+  const text = [inner.ErrorType, inner.Description, inner.error, inner.message].filter((v) => typeof v === 'string' && v).join(': ');
+  return text ? { error: text.slice(0, 160) } : {};
+}
 
 /**
  * MinutesPlayed per title from a player/stats (batch) reply: Map titleId -> minutes, or null for a
@@ -380,8 +396,20 @@ export const xbox = {
         if (!e || ch || !e.playtime_min || readSoon[id] || id in deferredSince || statFailures[id]) want.push(id);
       }
       if (want.length >= BATCH_MIN) {
-        for (let i = 0; i < want.length && budget > 0; i += BATCH_TITLES) {
-          const ids = want.slice(i, i + BATCH_TITLES);
+        // titles a request asks for: what the stats service accepted last time. It refuses a
+        // request too big for it as malformed (a 400, live Dec 18 2026 at 100 titles), so a 400
+        // halves the request and asks again, down to BATCH_FLOOR; the size that works is kept
+        let size = Math.min(BATCH_TITLES, Math.max(BATCH_FLOOR, Math.floor(Number(batchState?.size)) || BATCH_TITLES));
+        const refusal = (reply, status, ids) => {
+          if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), status, ...errorText(reply), ...outline(reply) });
+          if (ids.length > BATCH_FLOOR) { size = Math.max(BATCH_FLOOR, Math.floor(ids.length / 2)); return true; }
+          // even the smallest request is malformed to it: titles one by one, for a week
+          batchState = { refused_at: Date.now(), status, size };
+          return false;
+        };
+        let i = 0;
+        while (i < want.length && budget > 0) {
+          const ids = want.slice(i, i + size);
           budget--;
           let reply;
           try {
@@ -401,18 +429,24 @@ export const xbox = {
           } catch (err) {
             if (err.auth) throw err;
             if (err.rateLimited) { budget = 0; break; }
-            // refused outright (no such endpoint on this plan, a body it won't take): per-title
-            // reads for a week; a server or network error: per-title reads this sync only
+            if (err.status === 400 || err.status === 413) { if (refusal(null, err.status, ids)) continue; break; }
+            // refused outright (no such endpoint on this plan): per-title reads for a week; a
+            // server or network error: per-title reads this sync only
             if (err.status >= 400 && err.status < 500) batchState = { refused_at: Date.now(), status: err.status };
             break;
           }
-          const got = batchMinutes(reply, ids);
+          // the stats service's own refusal comes through OpenXBL as a 200 with its code inside
+          const code = envelopeCode(reply);
+          if (code === 400 || code === 413) { if (refusal(reply, code, ids)) continue; break; }
+          if (code === 429) { budget = 0; break; }
+          const got = code >= 400 ? null : batchMinutes(reply, ids);
           if (!got) {
-            if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), ...outline(reply) });
+            if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), ...(code ? { status: code } : {}), ...errorText(reply), ...outline(reply) });
             break;
           }
           for (const [id, m] of got) batched.set(id, m);
-          batchState = { ok_at: Date.now() };
+          batchState = { ok_at: Date.now(), size };
+          i += ids.length;
         }
       }
     }
