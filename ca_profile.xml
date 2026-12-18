@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>Vestigo Media Tracker (formerly PlayTracker) is a self-hosted game playtime and session tracker. It reads your lifetime playtime from Steam, Xbox, PlayStation and Nintendo Switch on a schedule and turns it into dated play sessions, stats, achievements and a year in review. It runs as a single container with no database server, as user 99:100, and stores everything in one appdata folder.
+
+This repository holds one Unraid app: **Vestigo** (`unraid/vestigo.xml`, image `ghcr.io/cmgfender/vestigo`). The older `unraid/playtracker.xml` is kept only so containers installed before the rename keep updating; it is the same app and is not listed separately.
+
+Help: open a GitHub issue at https://github.com/cmgfender/playtracker/issues or write to help@charleschuckcharlie.com. Attach the file from System > Diagnostics after looking it over.
+
+AI disclosure: Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer. Every change passes about 2,100 automated tests before an image is published, and the code is open source under the MIT license.</Profile>
+  <Icon>https://raw.githubusercontent.com/cmgfender/playtracker/main/public/icon-512.png</Icon>
+  <WebPage>https://github.com/cmgfender/playtracker</WebPage>
+</CommunityApplications>

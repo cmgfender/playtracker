@@ -69,7 +69,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 ### Unraid (zero configuration)
 
-1. **Add the template.** In the Unraid web UI, go to **Docker → Add Container** and paste the template URL `https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml`. Or save [`unraid/vestigo.xml`](unraid/vestigo.xml) to `/boot/config/plugins/dockerMan/templates-user/my-vestigo.xml` and pick it. (Already running PlayTracker? You don't need this: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).)
+1. **Install it.** In the Unraid web UI, open **Apps** (Community Applications), search for **Vestigo** and click **Install**. Before it is listed there, or to install by hand: go to **Docker → Add Container** and paste the template URL `https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml`. Or save [`unraid/vestigo.xml`](unraid/vestigo.xml) to `/boot/config/plugins/dockerMan/templates-user/my-vestigo.xml` and pick it. (Already running PlayTracker? You don't need this: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).)
 2. **Click Apply.** No fields need changing:
    - **Port:** `7720`. It's uncommon, so it won't collide with the usual 8080 apps.
    - **Data:** `/mnt/user/appdata/vestigo`.
@@ -374,11 +374,25 @@ The app is plain Node 22 with no dependencies and no build step:
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first. See `CLAUDE.md` for the working rules.
 
+## How Vestigo is made (AI disclosure)
+
+Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer, who decides what ships. Commits made with an assistant say so in their `Co-Authored-By` line.
+
+Nothing reaches the published image without passing the checks:
+
+- **About 2,100 automated tests** run on every change in CI (`npm test`): the session engine, imports, migrations, backups and restores, sign-in and API security, and every page in a real Chromium browser at phone and desktop sizes. CI fails if the browser tests were skipped.
+- **The same engine on the iPhone:** the iPhone app runs this server's code on the phone, and CI runs its engine tests against every change here, so the numbers match everywhere.
+- **Data checks against the platforms:** Vestigo's totals and dates are compared with what Steam, Xbox, PlayStation and Nintendo report themselves, using real libraries and seeded test worlds that simulate years of play across time zones and clock changes.
+- **Adversarial release checks** before each release try to break sync, imports, undo and the upgrade path from PlayTracker.
+
+The code is open source under the MIT license, so all of it can be read and checked.
+
 ## Help & contact
 
 - Help with Vestigo: help@charleschuckcharlie.com (attach the file from System › Diagnostics after looking it over)
 - Everything else: info@charleschuckcharlie.com
 - Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
+- Unraid: the Community Apps listing links here; the template is [`unraid/vestigo.xml`](unraid/vestigo.xml) and the repository profile is [`ca_profile.xml`](ca_profile.xml).
 
 ## License
 

@@ -10,7 +10,7 @@
   <Project>https://github.com/cmgfender/playtracker</Project>
   <Overview>Vestigo (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox and PlayStation (plus anything you push via the API).&#xD;
 &#xD;
-This template keeps existing PlayTracker installs updating with nothing to change: same container, image, data and variables. New installs can use the Vestigo template (vestigo.xml).&#xD;
+This template keeps existing PlayTracker installs updating with nothing to change: same container, image, data and variables. New installs: use the Vestigo app in Community Apps (same image, new name). This template is deprecated in Community Apps only so the app is not listed twice.&#xD;
 &#xD;
 Platforms only report lifetime playtime, so Vestigo snapshots it on a schedule (hourly, daily, weekly, monthly or every X days/hours) and turns the difference into play sessions. Live presence (what you're playing right now) pins sessions to exact start/end times and triggers a sync as soon as you stop playing.&#xD;
 &#xD;
@@ -24,6 +24,7 @@ Works out of the box: add the container, open the WebUI, connect an account. Sta
   <ExtraParams>--restart=unless-stopped</ExtraParams>
   <PostArgs/>
   <Requires/>
+  <Deprecated>true</Deprecated>
   <Config Name="WebUI Port" Target="7720" Default="7720" Mode="tcp" Description="Web interface and API. Change the host side if 7720 is taken." Type="Port" Display="always" Required="true" Mask="false">7720</Config>
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/playtracker" Mode="rw" Description="Database (playtracker.db) and optional log file" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/playtracker</Config>
   <Config Name="Password" Target="PLAYTRACKER_PASSWORD" Default="" Mode="" Description="Optional password for the UI and API (can also be set in Settings). Leave empty for open LAN access." Type="Variable" Display="always" Required="false" Mask="true"/>

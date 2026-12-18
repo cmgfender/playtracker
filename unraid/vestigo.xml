@@ -8,25 +8,34 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/cmgfender/playtracker/issues</Support>
   <Project>https://github.com/cmgfender/playtracker</Project>
-  <Overview>Vestigo Media Tracker: self-hosted playtime and session tracker for Steam, Xbox and PlayStation (plus anything you push via the API).&#xD;
+  <Overview>Vestigo Media Tracker (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox, PlayStation and Nintendo Switch, plus anything you push over the API (Epic, GOG, emulators, Playnite).&#xD;
 &#xD;
 Platforms only report lifetime playtime, so Vestigo snapshots it on a schedule (hourly, daily, weekly, monthly or every X days/hours) and turns the difference into play sessions. Live presence (what you're playing right now) pins sessions to exact start/end times and triggers a sync as soon as you stop playing.&#xD;
 &#xD;
 Your existing hours are never dumped onto import day: they are dated from first/last played dates, launch counts, achievement unlock times, release dates and account age, and shown as estimated history.&#xD;
 &#xD;
-Works out of the box: add the container, open the WebUI, connect an account. Stats, heatmaps, year in review, duplicate handling across platforms, CSV/JSON import, REST API, webhooks, error log and diagnostics included.&#xD;
+Works out of the box: install, open the WebUI, connect an account. Stats, heatmaps, year in review, achievements and trophies, series and milestones, duplicate handling across platforms, CSV/JSON and Yamtrack import, REST API, webhooks, nightly backups, error log and diagnostics included. No database server and no other containers needed.&#xD;
 &#xD;
-Already running PlayTracker? Keep its container: it updates to Vestigo by itself. To switch to this template anyway, stop and remove the old container first and point Data at its folder.</Overview>
-  <Category>MediaApp:Other Tools: Status:Stable</Category>
+Already running PlayTracker? Keep its container: it updates to Vestigo by itself. To switch to this template anyway, stop and remove the old container first and point Data at its folder.&#xD;
+&#xD;
+AI disclosure: Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer. Every change passes about 2,100 automated tests before it is published. The code is open source (MIT); see the README for how it is built and tested.</Overview>
+  <Category>MediaApp:Other Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:7720]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/cmgfender/playtracker/main/public/icon-512.png?v=vestigo</Icon>
-  <ExtraSearchTerms>playtracker playtime steam xbox playstation psn nintendo games tracker stats</ExtraSearchTerms>
+  <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
+  <License>MIT</License>
+  <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
+  <Changes>### 1.0.0 (2026-12-18)&#xD;
+- First Community Apps release.</Changes>
+  <Date>2026-12-18</Date>
+  <MinVer>6.9.0</MinVer>
+  <ExtraSearchTerms>vestigo playtracker playtime steam xbox playstation psn nintendo switch games gaming tracker stats achievements trophies hltb yamtrack</ExtraSearchTerms>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/home.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/activity.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/insights.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/legends.png</Screenshot>
-  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <ExtraParams/>
   <PostArgs/>
   <Requires/>
   <Config Name="WebUI Port" Target="7720" Default="7720" Mode="tcp" Description="Web interface and API. Change the host side if 7720 is taken." Type="Port" Display="always" Required="true" Mask="false">7720</Config>
