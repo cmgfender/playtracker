@@ -318,7 +318,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const refusedHosts = new Set();
   const refuseHost = (req, res, json) => {
     const host = hostName(req.headers.host);
-    const name = envSource('ALLOWED_HOSTS') || 'VESTIGO_ALLOWED_HOSTS';
+    const name = envSource('ALLOWED_HOSTS') || `${BRAND.envPrefixes[0]}ALLOWED_HOSTS`;
     if (!refusedHosts.has(host) && refusedHosts.size < 100) {
       refusedHosts.add(host);
       apiLog.warn(`Refused requests for "${host}": with no password set, ${BRAND.name} only answers to IP addresses, localhost and local names (protection against DNS rebinding). If this is how you reach it (a reverse proxy with its own domain), add it to ${name} (${name}=${host}), or set a password.`);
