@@ -186,8 +186,11 @@ describe('Vestigo web UI (no password)', UI, () => {
     const h = await visit('/game/987654');
     try {
       const text = await h.page.locator('#view').innerText();
-      assert.match(text, /Game not found/);
-      assert.equal(await h.page.locator('#view button', { hasText: 'Reload' }).count(), 1);
+      // the same page as an unknown address (E-iPhone-4): Reload can't bring a missing game back
+      assert.match(text, /Not found/);
+      assert.match(text, /isn’t in your library/);
+      assert.equal(await h.page.locator('#view a[href="/"]', { hasText: 'Go home' }).count(), 1);
+      assert.equal(await h.page.locator('#view button', { hasText: 'Reload' }).count(), 0);
       clean(h, [404]);
     } finally { await h.close(); }
   });
