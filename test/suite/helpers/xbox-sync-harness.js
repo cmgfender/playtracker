@@ -91,9 +91,12 @@ export const HOME_IDS = ['750323071', '1022622766', '714681658'];
  * minutes: number | 'absent' | 'novalue', achievements: [ms|null], achStatus }.
  */
 export class FakeXbl {
-  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false } = {}) {
-    // batch: answer POST player/stats (MinutesPlayed for many titles at once); off, it is a 404
+  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false, batchMax = Infinity } = {}) {
+    // batch: answer POST player/stats (MinutesPlayed for many titles at once); off, it is a 404.
+    // batchMax: more titles than this in one request is refused the way the stats service does
+    // it, a 400 (inside OpenXBL's 200 envelope when wrapping)
     this.batch = batch;
+    this.batchMax = batchMax;
     this.key = key;
     this.xuid = xuid;
     this.limit = limit;
@@ -218,6 +221,11 @@ export class FakeXbl {
         const wellFormed = b.arrangebyfield === 'xuid' && Array.isArray(b.xuids) && b.xuids.map(String).includes(this.xuid)
           && rec.asked.length > 0 && rec.asked.every((id) => groupIds.includes(id));
         if (!wellFormed) return json(200, this.body({ groups: [], statlistscollection: [] }), h);
+        if (rec.asked.length > this.batchMax) {
+          const refusal = { Description: 'The request is invalid.', ErrorType: 'InvalidRequest' };
+          if (!this.wrap) { rec.status = 400; return json(400, refusal, h); }
+          return json(200, { content: refusal, code: 400 }, h);
+        }
         // one MinutesPlayed entry per asked title that has the stat (none for 'absent' or unknown
         // titles, no value for 'novalue'), in the shape of the per-title replies
         const stats = [];

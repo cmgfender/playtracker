@@ -278,6 +278,58 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
+  test('a request the stats service refuses as too big (400 inside the 200 envelope) is halved until it is accepted; that size is kept', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ limit: 150, batch: true, batchMax: 40 });
+      const ids = library(x, 1005, { base: 30 });
+      const acc = await h.link(x);
+      const r = await h.sync(acc.id);
+      assert.equal(r.status, 200, r.text);
+      const sizes = x.calls.filter((c) => c.ep === 'batch').map((c) => c.asked.length);
+      assert.deepEqual(sizes.slice(0, 3), [100, 50, 25], 'halved twice, then accepted');
+      assert.equal(sizes.length, 2 + Math.ceil(1005 / 25), 'two refusals, then 25 titles a request');
+      assert.equal(statsCalls(x), 0, 'no per-title reads');
+      assert.equal(h.entries(acc.id).length, ids.length);
+      assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
+      assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred');
+      const acct = await h.account(acc.id);
+      const refusals = (acct.missing_minutes_samples || []).filter((s) => s.batch);
+      assert.equal(refusals.length, 2, 'each refusal is a diagnostics sample');
+      assert.equal(refusals[0].status, 400);
+      assert.equal(refusals[0].error, 'InvalidRequest: The request is invalid.');
+      // a week of play on many titles: the next sync starts at the size that worked
+      const before = x.calls.length;
+      clock.advance(DAY);
+      for (const id of ids.slice(0, 60)) x.play(id, { end: Date.now() - 10 * MIN, minutes: 5 });
+      await h.sync(acc.id);
+      const again = x.callsSince(before).filter((c) => c.ep === 'batch').map((c) => c.asked.length);
+      assert.ok(again.length >= 1 && again.every((n) => n <= 25), `no request over 25 titles: ${again}`);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('refused even at the smallest request: titles are read one by one, and the batch is asked again only a week later', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ limit: 150, batch: true, batchMax: 4 });
+      const ids = library(x, 30, { base: 30 });
+      const acc = await h.link(x);
+      const r = await h.sync(acc.id);
+      assert.equal(r.status, 200, r.text);
+      const sizes = x.calls.filter((c) => c.ep === 'batch').map((c) => c.asked.length);
+      assert.deepEqual(sizes, [30, 15, 10], 'halved to the floor, then given up');
+      assert.equal(statsCalls(x), ids.length, 'every title read one by one in the same sync');
+      assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
+      const before = x.calls.length;
+      clock.advance(DAY);
+      for (const id of ids.slice(0, 12)) x.play(id, { end: Date.now() - 10 * MIN, minutes: 5 });
+      await h.sync(acc.id);
+      assert.equal(x.callsSince(before).filter((c) => c.ep === 'batch').length, 0, 'not asked again within the week');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('on the iPhone (24 requests a sync) the same 1,005 titles finish in one foreground sync', async () => {
     const h = await setup({ runtime: 'ios' });
     try {
