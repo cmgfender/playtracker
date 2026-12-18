@@ -412,7 +412,9 @@ export const xbox = {
         // this title come from live presence instead
         if (!failure) unmetered[extId] = 1;
         // keep a few response outlines (shape and stat names, no values) for diagnostics
-        if (samples.length < 6) samples.push({ title_id: extId, title: t.name, at: new Date().toISOString(), ...(failure ? { error: failure.slice(0, 200) } : outline(stats)) });
+        // (with what the title is: a Store package on consoles, or a PC program the Xbox app saw -
+        // the class with no stat to give; launch check DIAG-5)
+        if (samples.length < 6) samples.push({ title_id: extId, title: t.name, at: new Date().toISOString(), devices: Array.isArray(t.devices) ? t.devices.map(String).slice(0, 6) : [], pfn: !!t.pfn, achievements: Number(t.achievement?.totalAchievements) || 0, ...(failure ? { error: failure.slice(0, 200) } : outline(stats)) });
       } else {
         if (minutes === 0) zeroChecked[extId] = Date.now(); else delete zeroChecked[extId];
         delete unmetered[extId];

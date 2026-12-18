@@ -864,6 +864,10 @@ describe('titles without a MinutesPlayed stat (PC / Game Pass): presence-tracked
         const sample = (await h.account(acc.id)).missing_minutes_samples;
         assert.ok(Array.isArray(sample) && sample.some((s) => s.title_id === '71'), 'the reply outline is kept for diagnostics');
         assert.ok(!sample.some((s) => s.title_id === '72'));
+        const kept = sample.find((s) => s.title_id === '71');
+        assert.ok(Array.isArray(kept.devices) && kept.devices.length, 'the sample says which devices the title is on');
+        assert.equal(typeof kept.pfn, 'boolean', 'and whether it is a Store package');
+        assert.equal(typeof kept.achievements, 'number');
         if (shape === 'novalue') assert.deepEqual(sample.find((s) => s.title_id === '71').minutes_stat?.value ?? null, null);
 
         await h.presenceSpan(x, acc.id, pc(), at(20, 0), at(20, 45));
