@@ -18,6 +18,7 @@ import { snapshotAsync, isBackupName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
 import { HttpError } from '../../util.js';
 import { fulfilWishes } from '../../services/status.js';
+import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -164,7 +165,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/backup', async (c) => {
     if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
     // Each download owns its snapshot and .partial, even across simultaneous server instances.
-    const tmp = path.join(os.tmpdir(), `vestigo-backup-${randomUUID()}.db`);
+    const tmp = path.join(os.tmpdir(), `${BRAND.backupStem}-backup-${randomUUID()}.db`);
     // a read-only connection of its own: SQLite refuses VACUUM while a statement is running on the
     // app's connection (an export still downloading); either way it copies one consistent snapshot.
     // Made in a worker thread and streamed from disk: the server neither waits nor holds the copy in memory.
@@ -175,7 +176,7 @@ export function register(r, app, ctx) {
     let bytes;
     try { bytes = await snapshotAsync({ db, dbFile: app.dbFile, dest: tmp }); } catch (err) { drop(); throw err; }
     if (gone || c.res.destroyed) { drop(); return undefined; }
-    c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="vestigo-${new Date().toISOString().slice(0, 10)}.db"`, 'Content-Length': bytes });
+    c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${BRAND.backupStem}-${new Date().toISOString().slice(0, 10)}.db"`, 'Content-Length': bytes });
     pipeline(fs.createReadStream(tmp), c.res, drop);
     return undefined;
   }, { summary: 'Download a consistent SQLite backup' });
