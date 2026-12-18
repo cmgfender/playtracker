@@ -759,6 +759,8 @@ describe('packaging: existing containers keep updating with no change', () => {
     assert.doesNotMatch(neu, /--restart/, 'Unraid autostart owns restarts; CA rejects run arguments it considers unsafe');
     assert.doesNotMatch(tag(neu, 'Category'), /Status:/, 'Status: is a retired category');
     assert.match(tag(neu, 'Overview'), /AI disclosure/);
+    assert.equal(tag(read('unraid/playtracker.xml'), 'Deprecated'), 'true', 'the legacy template stays for old installs but is not listed in CA beside Vestigo');
+    assert.doesNotMatch(neu, /<Deprecated>/);
   });
 
   test('the image keeps its defaults and CI publishes every build under both names, the old one first', () => {
