@@ -7,10 +7,11 @@
 // finds the server instead. Turn it off with VESTIGO_MDNS=false.
 import dgram from 'node:dgram';
 import os from 'node:os';
+import { BRAND } from '../brand.js';
 
 const GROUP = '224.0.0.251';
 const PORT = 5353;
-const SERVICE = '_vestigo._tcp.local';
+const SERVICE = BRAND.mdnsService;
 const TTL = 120;
 const T = { A: 1, PTR: 12, TXT: 16, SRV: 33, ANY: 255 };
 
@@ -78,7 +79,7 @@ export function buildResponse({ instance, host, port, version, addresses }) {
   srv.writeUInt16BE(0, 0);
   srv.writeUInt16BE(0, 2);
   srv.writeUInt16BE(port, 4);
-  const txt = Buffer.concat([`app=vestigo`, `version=${version}`, 'path=/'].map((s) => {
+  const txt = Buffer.concat([`app=${BRAND.id}`, `version=${version}`, 'path=/'].map((s) => {
     const b = Buffer.from(s, 'utf8');
     return Buffer.concat([Buffer.from([b.length]), b]);
   }));
@@ -96,8 +97,8 @@ export function buildResponse({ instance, host, port, version, addresses }) {
 
 export function advertise({ port, version, log, name = os.hostname() }) {
   const safe = String(name || 'server').replace(/\.local$/i, '').replace(/[^A-Za-z0-9-]/g, '-').slice(0, 40) || 'server';
-  const instance = `Vestigo on ${safe}`;
-  const host = `vestigo-${safe}.local`;
+  const instance = `${BRAND.name} on ${safe}`;
+  const host = `${BRAND.id}-${safe}.local`;
   const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
   let closed = false;
   const send = () => {

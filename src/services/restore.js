@@ -6,6 +6,7 @@ import { tx, migrate, titleRules } from '../db.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
+import { BRAND } from '../brand.js';
 
 const tables = ['games','entries','sessions','snapshots','achievements','game_meta','game_tags','suggest_feedback','dismissed_duplicates'];
 const accounts = db => JSON.stringify(db.prepare('SELECT id,created_at,platform FROM accounts ORDER BY id').all());
@@ -16,7 +17,7 @@ const refuse = message => { throw new HttpError(409, message); };
 const stale = () => refuse('The library or saved copy changed. Preview it again.');
 function check(db, source) {
   if (db.prepare('PRAGMA user_version').get().user_version !== source.prepare('PRAGMA user_version').get().user_version)
-    refuse('This copy uses another database version. Open it in a compatible version of Vestigo first.');
+    refuse(`This copy uses another database version. Open it in a compatible version of ${BRAND.name} first.`);
   if (source.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' || source.prepare('PRAGMA foreign_key_check').get())
     refuse('The saved copy failed its integrity check.');
   if (accounts(db) !== accounts(source)) refuse('This copy has different linked accounts. No changes made.');
@@ -168,8 +169,8 @@ function openSource(file, current, log) {
     db = new DatabaseSync(file, { readOnly:true });
     db.exec('PRAGMA trusted_schema=OFF');
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    if (version > current) refuse('This backup needs a newer version of Vestigo. Update Vestigo and preview it again. Your library is unchanged.');
-    if (version < 1) refuse('This file has no Vestigo database version. Choose another backup. Your library is unchanged.');
+    if (version > current) refuse(`This backup needs a newer version of ${BRAND.name}. Update ${BRAND.name} and preview it again. Your library is unchanged.`);
+    if (version < 1) refuse(`This file has no ${BRAND.name} database version. Choose another backup. Your library is unchanged.`);
     if (version < current) {
       if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
         refuse('The saved copy failed its integrity check.');

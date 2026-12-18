@@ -9,21 +9,25 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { env } from '../env.js';
+import { BRAND } from '../brand.js';
 import { nextRun } from './schedule.js';
 
 const HOUR = 3600_000;
 const RETRY_AFTER = 6 * HOUR; // a failed backup (disk full, folder not writable) is tried again this much later
 const KEEP_BEFORE_UPGRADE = 3;
 const KEEP_BEFORE_IMPORT = 3;
-const SCHEDULED = /^vestigo-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
-const BEFORE_UPGRADE = /^vestigo-before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}\.db$/;
-const BEFORE_RESTORE = /^vestigo-before-restore-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db$/;
-const BEFORE_IMPORT = /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db$/;
+// every name starts with the app's stem (brand.js): vestigo-2026-01-31-040000.db
+const STEM = BRAND.backupStem.replace(/[^a-z0-9-]/gi, '');
+const named = (rest) => new RegExp(`^${STEM}-${rest}$`);
+const SCHEDULED = named(String.raw`\d{4}-\d{2}-\d{2}-\d{6}\.db`);
+const BEFORE_UPGRADE = named(String.raw`before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}\.db`);
+const BEFORE_RESTORE = named(String.raw`before-restore-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
+const BEFORE_IMPORT = named(String.raw`before-import-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
 // the iPhone's iCloud sync sets a library aside here when another copy wins (vestigo-ios CloudSync):
 // listed and downloadable like the rest, so "nothing is lost" holds (audit IOS-3). Never pruned here
-const ICLOUD = /^vestigo-(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{4,19})?\.db$/;
+const ICLOUD = named(String.raw`(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{4,19})?\.db`);
 // the temporary name of a copy being written (see snapshot); one left behind was interrupted
-const PARTIAL = /^vestigo-(?:before-v\d+-|before-import-|before-restore-)?\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.[a-f0-9-]{36})?\.partial$/;
+const PARTIAL = named(String.raw`(?:before-v\d+-|before-import-|before-restore-)?\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.[a-f0-9-]{36})?\.partial`);
 const STALE_PARTIAL = HOUR; // no copy is still being written this long after its file last grew
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -176,7 +180,7 @@ export function backupBeforeUpgrade(dbFile, version, log) {
   if (!current || current >= version) return null;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const name = `vestigo-before-v${version}-${stamp(Date.now())}.db`;
+    const name = `${STEM}-before-v${version}-${stamp(Date.now())}.db`;
     const bytes = snapshot({ dbFile, dest: path.join(dir, name) });
     prune(dir, 'before-upgrade', KEEP_BEFORE_UPGRADE);
     sweepPartials(dir);
@@ -272,7 +276,7 @@ export class Backups {
     this.running = true;
     try {
       fs.mkdirSync(this.dir, { recursive:true });
-      const name = recoveryName(this.dir, 'vestigo-before-restore-' + stamp(Date.now()));
+      const name = recoveryName(this.dir, `${STEM}-before-restore-` + stamp(Date.now()));
       const dest = path.join(this.dir, name);
       if (fs.existsSync(dest)) throw new Error('A recovery copy already exists for this second. Try again.');
       const track = (worker, part) => { this.worker = worker; this.partial = part; };
@@ -285,7 +289,7 @@ export class Backups {
     if (this.running) throw new Error('A backup is being made right now: try the import again in a minute');
     this.running = true;
     const t0 = Date.now();
-    const stem = `vestigo-before-import-${stamp(t0)}`;
+    const stem = `${STEM}-before-import-${stamp(t0)}`;
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       const name = recoveryName(this.dir, stem);
@@ -307,7 +311,7 @@ export class Backups {
     if (unfinished.length) this.log?.info(`Removed ${unfinished.length} unfinished backup ${unfinished.length === 1 ? 'file' : 'files'} left by an interrupted backup`);
     this.running = true;
     const t0 = Date.now();
-    const name = `vestigo-${stamp(t0)}.db`;
+    const name = `${STEM}-${stamp(t0)}.db`;
     return { t0, name, dest: path.join(this.dir, name) };
   }
 

@@ -1,5 +1,6 @@
 // @ts-check
 import crypto from 'node:crypto';
+import { BRAND } from './brand.js';
 import { unmemoized } from './services/stats.js';
 
 const SESSION_DAYS = 30;
@@ -32,7 +33,7 @@ export class Auth {
     this.db = db;
     this.settings = settings;
     this.envPassword = envPassword || null;
-    this.envName = this.envPassword ? envName || 'VESTIGO_PASSWORD' : null;
+    this.envName = this.envPassword ? envName || `${BRAND.envPrefixes[0]}PASSWORD` : null;
   }
 
   enabled() {
@@ -86,7 +87,7 @@ export class Auth {
   // scope: 'full' (the whole API) or 'read' (reading stats only: server.js READ_ONLY_PATHS)
   createToken(name, scope = 'full') {
     if (!TOKEN_SCOPES.includes(scope)) throw Object.assign(new Error(`scope must be ${TOKEN_SCOPES.join(' or ')}`), { status: 400 });
-    const token = `vg_${crypto.randomBytes(24).toString('base64url')}`;
+    const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
     const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'API token').slice(0, 80), sha(token), token.slice(0, 7), Date.now(), scope);
     return { id: Number(r.lastInsertRowid), token, scope };
   }
@@ -105,7 +106,7 @@ export class Auth {
       if (this.enabled()) return { ok: false, via: 'token' };
     }
     if (!this.enabled()) return { ok: true, via: 'open' };
-    const c = cookies.pt_session;
+    const c = cookies[BRAND.cookie];
     if (c) {
       const row = this.db.prepare('SELECT expires_at FROM login_sessions WHERE token_hash = ?').get(sha(c));
       if (row && row.expires_at > Date.now()) return { ok: true, via: 'cookie' };
