@@ -3391,7 +3391,7 @@ describe('Vestigo web assets', () => {
     assert.equal(m.id, '/');
     assert.equal(m.start_url, '/');
     assert.equal(m.scope, '/');
-    assert.equal(m.name, 'Vestigo Media Tracker');
+    assert.equal(m.name, 'Vestigo Play Tracker');
     assert.equal(m.short_name, 'Vestigo');
     assert.deepEqual(m.icons.map((i) => [i.src, i.purpose]), [['/icon.svg', 'any'], ['/icon-192.png', 'any'], ['/icon-512.png', 'any'], ['/icon-maskable-512.png', 'maskable']]);
     for (const i of m.icons.filter((x) => x.type === 'image/png')) {
