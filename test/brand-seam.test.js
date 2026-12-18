@@ -47,7 +47,8 @@ test('brand.css paints the default accent and the logo tile, and app.css holds n
 });
 
 test('the mark and the glyph are drawn in currentColor, so the tile and the icon set colour them', () => {
-  assert.match(UI.mark, /stroke='currentColor'/);
-  assert.match(UI.mark, /stroke-width='4\.2'/);
+  assert.match(UI.mark, /^<svg [^>]*viewBox='0 0 24 24'/);
+  assert.match(UI.mark, /currentColor/);
+  assert.doesNotMatch(UI.mark, /#[0-9a-f]{3,8}\b/i, 'no colour of its own');
   assert.doesNotMatch(UI.glyph, /<svg/, 'the glyph is paths for icon()');
 });
