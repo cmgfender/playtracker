@@ -3,7 +3,7 @@
 **Vestigo** is Latin for "I track, I follow the trail". Platforms only report totals; Vestigo reads
 the traces your play leaves behind and turns them into sessions.
 
-- **Name:** "Vestigo" everywhere in the UI. "Vestigo Media Tracker" is the formal long name: the
+- **Name:** "Vestigo" everywhere in the UI. "Vestigo Play Tracker" is the formal long name: the
   web app manifest name, the README title line, the OpenAPI description, and the Docker and Unraid
   descriptions.
 - **Formerly PlayTracker.** Say so only where someone upgrading needs it (README, the legacy
@@ -44,7 +44,7 @@ for the logo only.
 "Vestigo", capital V only, in the system sans (`--font`) at weight 800, letter-spacing −0.035em,
 line-height 1, 10 px to the right of the mark tile.
 
-- Sidebar: wordmark 19 px with the sub-line "Media tracker" below it (11 px, weight 500, no
+- Sidebar: wordmark 19 px with the sub-line "Game tracker" below it (11 px, weight 500, no
   tracking, `var(--muted)`).
 - Mobile top bar: wordmark 17 px, no sub-line.
 - Login and first run: stacked and centred, wordmark 28 px, then the tagline at 13.5 px in

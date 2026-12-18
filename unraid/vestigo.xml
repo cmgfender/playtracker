@@ -8,7 +8,7 @@
   <Privileged>false</Privileged>
   <Support>https://forums.unraid.net/topic/201657-support-vestigo-play-tracker-formerly-playtracker-self-hosted-game-playtime-tracker/</Support>
   <Project>https://charleschuckcharlie.com/vestigo</Project>
-  <Overview>Vestigo Media Tracker (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox, PlayStation and Nintendo Switch, plus anything you push over the API (Epic, GOG, emulators, Playnite).&#xD;
+  <Overview>Vestigo Play Tracker (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox, PlayStation and Nintendo Switch, plus anything you push over the API (Epic, GOG, emulators, Playnite).&#xD;
 &#xD;
 Platforms only report lifetime playtime, so Vestigo snapshots it on a schedule (hourly, daily, weekly, monthly or every X days/hours) and turns the difference into play sessions. Live presence (what you're playing right now) pins sessions to exact start/end times and triggers a sync as soon as you stop playing.&#xD;
 &#xD;

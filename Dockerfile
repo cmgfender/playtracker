@@ -1,4 +1,4 @@
-# Vestigo Media Tracker (formerly PlayTracker) - zero-dependency Node app (built-in SQLite, bundled ICU time zones).
+# Vestigo Play Tracker (formerly PlayTracker) - zero-dependency Node app (built-in SQLite, bundled ICU time zones).
 # No packages are installed: the image builds offline and starts with no configuration.
 FROM node:26-alpine
 
@@ -24,7 +24,7 @@ HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||7720)+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 LABEL org.opencontainers.image.title="Vestigo" \
-      org.opencontainers.image.description="Vestigo Media Tracker (formerly PlayTracker) - self-hosted playtime and session tracker for Steam, Xbox and PlayStation" \
+      org.opencontainers.image.description="Vestigo Play Tracker (formerly PlayTracker) - self-hosted playtime and session tracker for Steam, Xbox and PlayStation" \
       org.opencontainers.image.source="https://github.com/cmgfender/playtracker" \
       org.opencontainers.image.licenses="MIT" \
       net.unraid.docker.webui="http://[IP]:[PORT:7720]/" \

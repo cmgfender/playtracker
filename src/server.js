@@ -308,7 +308,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
   if (rolled > 1000) log.scoped('rollup').info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
   registerRoutes(router, app);
-  router.get('/api/openapi.json', () => router.openapi({ title: 'Vestigo API', version: pkg.version, description: 'Vestigo Media Tracker — self-hosted playtime and session tracking' }), { summary: 'OpenAPI document', public: true, hidden: true });
+  router.get('/api/openapi.json', () => router.openapi({ title: 'Vestigo API', version: pkg.version, description: 'Vestigo Play Tracker — self-hosted playtime and session tracking' }), { summary: 'OpenAPI document', public: true, hidden: true });
   const serveStatic = staticServer(PUBLIC_DIR, { dev });
   const trustProxy = env('SECURE_COOKIE') === 'true';
 
