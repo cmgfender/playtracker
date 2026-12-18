@@ -121,7 +121,10 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const addHistory = db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?');
   const insSession = db.prepare(`INSERT INTO sessions(entry_id, sync_id, source, kind, minutes, window_start, window_end, started_at, ended_at, confidence, device, note, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const extendSession = db.prepare('UPDATE sessions SET minutes = minutes + ?, ended_at = MAX(COALESCE(ended_at, 0), ?), window_end = MAX(COALESCE(window_end, 0), ?) WHERE id = ?');
+  // (sessions this read changed after they were written: checked again once every title is read)
+  const touched = new Set();
+  const noting = (stmt) => ({ run: (...a) => { touched.add(a[a.length - 1]); return stmt.run(...a); } });
+  const extendSession = noting(db.prepare('UPDATE sessions SET minutes = minutes + ?, ended_at = MAX(COALESCE(ended_at, 0), ?), window_end = MAX(COALESCE(window_end, 0), ?) WHERE id = ?'));
   const sessionMinutes = db.prepare('SELECT minutes FROM sessions WHERE id = ?');
   const sessionRow = db.prepare("SELECT * FROM sessions WHERE id = ? AND kind = 'play'");
   const spansFor = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND started_at < ? AND COALESCE(ended_at, last_seen_at) > ? ORDER BY started_at');
@@ -153,8 +156,8 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const pinnedAt = db.prepare("SELECT * FROM sessions WHERE entry_id = ? AND kind = 'play' AND started_at = ? AND confidence = 'pinned'");
   // a lump over days without a sync, to be asked about (a session presence corroborated is exact: not a guess)
   const markGap = db.prepare("UPDATE sessions SET basis = 'gap' WHERE id IN (SELECT value FROM json_each(?)) AND confidence IS NOT 'exact'");
-  const unpin = db.prepare("UPDATE sessions SET started_at = NULL, ended_at = NULL, window_start = ?, window_end = ?, confidence = 'window', note = ? WHERE id = ?");
-  const continueSession = db.prepare('UPDATE sessions SET minutes = ?, started_at = ?, ended_at = ?, window_start = MIN(window_start, ?), window_end = MAX(window_end, ?), confidence = ? WHERE id = ?');
+  const unpin = noting(db.prepare("UPDATE sessions SET started_at = NULL, ended_at = NULL, window_start = ?, window_end = ?, confidence = 'window', note = ? WHERE id = ?"));
+  const continueSession = noting(db.prepare('UPDATE sessions SET minutes = ?, started_at = ?, ended_at = ?, window_start = MIN(window_start, ?), window_end = MAX(window_end, ?), confidence = ? WHERE id = ?'));
   // what the engine keeps about a copy's platform readings, in its hist (null removes a key)
   const setHist = (id, kv) => {
     const sets = Object.entries(kv).map(([k]) => `'$.${k}', json(?)`);
@@ -232,7 +235,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   // before this account's previous session ended. Otherwise a sitting reads "9:47 - 10:12 AM, 34m".
   const prevEndBefore = db.prepare(`SELECT MAX(s.ended_at) t FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.ended_at IS NOT NULL AND s.ended_at <= ?`);
-  const moveStart = db.prepare('UPDATE sessions SET started_at = ?, window_start = MIN(window_start, ?) WHERE id = ?');
+  const moveStart = noting(db.prepare('UPDATE sessions SET started_at = ?, window_start = MIN(window_start, ?) WHERE id = ?'));
   const fitStart = (id) => {
     const s = id ? sessionRow.get(id) : null;
     if (!s?.started_at || !s.ended_at) return;
@@ -266,13 +269,121 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     toInfer.add(entry.id);
   };
 
-  return { db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, firstSyncAt, trackedFromStart, history, current };
+  return { touched, db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, firstSyncAt, trackedFromStart, history, current };
+}
+
+/**
+ * What no reading of a report may leave behind, however it was placed (the rules above guess where
+ * play went; these hold whatever they guessed):
+ *  - a session never holds more minutes than the time it is placed in: a timed one begins that
+ *    much earlier (not before this account's previous session), else it loses its clock; an
+ *    untimed one's window opens earlier (it began before the window, as step 5 says)
+ *  - one game at a time per account: a session the engine timed by inference never overlaps
+ *    another timed session. What presence watched stands; between two inferred ones the newer
+ *    report stands (it has the later stamp) and the older keeps its day, not its clock.
+ * (A 36-hour total reported after a day's gap was one "session" of 25 hours holding 36: 26 hours
+ * on one day. A launch guessed at 3:26 ran over the next game's launch at 3:52.)
+ */
+function soundSessions(env, extra = []) {
+  const { db, stats, model, account, source } = env;
+  const ids = [...new Set([...stats.new_sessions.map((x) => x.id), ...extra, ...env.touched])];
+  if (!ids.length) return;
+  const row = db.prepare("SELECT * FROM sessions WHERE id = ? AND kind = 'play'");
+  const NOTE = 'Time may include more than one session';
+  const loosened = [];
+  const loosen = (s) => {
+    const we = Math.max(s.window_end ?? s.ended_at, s.ended_at);
+    const ws = Math.min(s.window_start ?? s.started_at, s.started_at, we - s.minutes * MIN);
+    env.unpin.run(ws, we, s.note ?? NOTE, s.id);
+    if (!ids.includes(s.id)) loosened.push(s.id);
+    const n = stats.new_sessions.find((x) => x.id === s.id);
+    if (n) n.confidence = 'window';
+  };
+  const inferred = (s) => s.confidence === 'pinned' && ['sync', 'api'].includes(s.source) && (s.basis == null || s.basis === 'gap');
+  if (model.single_title) {
+    const clash = db.prepare(`SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+        AND s.started_at < ? AND s.ended_at > ? ORDER BY s.id`);
+    for (const id of ids) {
+      let s = row.get(id);
+      if (!s?.started_at || !s.ended_at) continue;
+      for (const o of clash.all(account.id, id, s.ended_at - MIN, s.started_at + MIN)) {
+        // (the later of two sessions of this very read gives way to nothing: the passes above
+        // already settled them; an older inferred one yields to this read's stamp)
+        const isNew = ids.includes(o.id);
+        if (inferred(o) && (!inferred(s) || !isNew || o.id < s.id)) loosen(o);
+        else if (inferred(s)) { loosen(s); break; }
+      }
+    }
+  }
+  for (const id of ids) {
+    let s = row.get(id);
+    if (!s) continue;
+    if (s.started_at != null && s.ended_at != null) {
+      if (s.minutes <= (s.ended_at - s.started_at) / MIN + 1) continue;
+      env.fitStart(id);
+      s = row.get(id);
+      if (s.minutes <= (s.ended_at - s.started_at) / MIN + 1) continue;
+      if (s.confidence === 'exact' || !['sync', 'api'].includes(s.source)) continue;
+      loosen(s);
+    } else if (s.window_start != null && s.window_end != null && s.minutes > (s.window_end - s.window_start) / MIN + 1) {
+      db.prepare('UPDATE sessions SET window_start = ? WHERE id = ?').run(s.window_end - s.minutes * MIN, id);
+    }
+  }
+  roomInDays(env, [...ids, ...loosened]);
+}
+
+/**
+ * A day holds no more of one account's tracked play than the day is long (one game at a time).
+ * Untimed sessions are counted across their windows, each on its own: three games played back to
+ * back around the clock, read once a day, put 25 hours on one date; a lump spread to "the day
+ * before" sat beside a 10-hour sitting on it. What does not fit a day was played before the
+ * window (a sitting already running at the last read): the window of this read's largest untimed
+ * session on that day opens earlier by that much.
+ */
+function roomInDays(env, ids) {
+  const { db, model, account } = env;
+  if (!model.single_title || !ids.length) return;
+  const list = JSON.stringify(ids);
+  const overfull = db.prepare(`SELECT p.day, SUM(p.minutes) m FROM play_days p JOIN sessions s ON s.id = p.session_id JOIN entries e ON e.id = s.entry_id
+    WHERE e.account_id = ? AND s.kind = 'play' AND p.day IN (SELECT day FROM play_days WHERE session_id IN (SELECT value FROM json_each(?)))
+    GROUP BY p.day HAVING SUM(p.minutes) > 1380 ORDER BY p.day DESC`);
+  // (this read's first, then earlier guesses of the engine's own; never a session you logged, edited or answered)
+  const shares = db.prepare(`SELECT s.id, s.minutes, s.window_start, s.window_end, SUM(p.minutes) share FROM play_days p JOIN sessions s ON s.id = p.session_id JOIN entries e ON e.id = s.entry_id
+    WHERE p.day = ? AND e.account_id = ? AND s.kind = 'play' AND s.source IN ('sync', 'api') AND s.confidence = 'window' AND (s.basis IS NULL OR s.basis = 'gap')
+      AND s.started_at IS NULL AND s.window_start IS NOT NULL AND s.window_end > s.window_start
+    GROUP BY s.id ORDER BY s.id IN (SELECT value FROM json_each(?)) DESC, share DESC`);
+  const widen = db.prepare('UPDATE sessions SET window_start = ? WHERE id = ?');
+  for (let pass = 0; pass < 6; pass++) {
+    flushRollups(db);
+    let moved = false;
+    for (const d of overfull.all(account.id, list)) {
+      const [y, mo, dd] = d.day.split('-').map(Number);
+      const len = (new Date(y, mo - 1, dd + 1).getTime() - new Date(y, mo - 1, dd).getTime()) / MIN;
+      let over = d.m - len;
+      if (!(over > 0.5)) continue;
+      for (const x of shares.all(d.day, account.id, list)) {
+        if (over <= 0.5) break;
+        const take = Math.min(over + 1, x.share * 0.95);
+        if (!(take > 0)) continue;
+        // its part of the day once the window opens before the day does
+        const d0 = new Date(y, mo - 1, dd).getTime();
+        const part = Math.min(x.window_end, d0 + len * MIN) - d0;
+        const start = Math.round(x.window_end - (x.minutes * part) / (x.share - take));
+        if (!(start < x.window_start)) continue;
+        widen.run(Math.min(start, d0 - MIN), x.id);
+        over -= take; moved = true;
+      }
+    }
+    if (!moved) break;
+  }
 }
 
 /** After every title is read: spread lumps over days, cap one-at-a-time sittings, mark titles gone, date history again. */
 export function finishRun(env) {
   const { gapJobs, model, stats, db, insSession, syncId, source, now, complete, items, seen, account, toInfer, settings, gapSpans } = env;
   for (const j of gapJobs.sort((x, y) => x.end - y.end)) j.run();
+  const extra = []; // sessions written here, past play()
 
   // one game at a time per account: a later launch (of any game) caps the previous pinned
   // session; minutes that don't fit move to an earlier sitting of that game
@@ -288,7 +399,8 @@ export function finishRun(env) {
       const end = cur.started_at - 5 * MIN;
       if (fits > 0) db.prepare('UPDATE sessions SET minutes = ?, ended_at = ? WHERE id = ?').run(fits, cur.started_at + fits * MIN, cur.id);
       else db.prepare('DELETE FROM sessions WHERE id = ?').run(cur.id);
-      insSession.run(cur.entry_id, syncId, source, 'play', overflow, Math.max(cur.window_start, end - (overflow + 120) * MIN), Math.max(cur.window_start + MIN, end), null, null, 'window', cur.device, 'Earlier sitting (another game was launched)', now);
+      { const we = Math.max(cur.window_start + MIN, end); insSession.run(cur.entry_id, syncId, source, 'play', overflow, Math.min(Math.max(cur.window_start, end - (overflow + 120) * MIN), we - overflow * MIN), we, null, null, 'window', cur.device, 'Earlier sitting (another game was launched)', now); }
+      extra.push(Number(db.prepare('SELECT last_insert_rowid() id').get().id));
       cur.ended_at = cur.started_at + fits * MIN;
     }
   }
@@ -314,6 +426,8 @@ export function finishRun(env) {
       latest = row;
     }
   }
+
+  soundSessions(env, extra);
 
   // titles that vanished from a complete library report (refunds, hidden titles)
   if (complete && model.complete_library && items.length && seen.length) {

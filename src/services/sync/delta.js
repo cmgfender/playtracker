@@ -327,7 +327,10 @@ export function deltaRecorder(env) {
     // The six-hour guess limit applies to a bare counter increase. A
     // completed long sitting can also span a report that saw it running.
     // Keep its earlier day when the provider supplies both boundaries.
-    if (!spans.length && !offline && remaining === delta && remaining > PIN_MAX && remaining <= DAY / MIN) {
+    // (longer than a day too, when the launch seen running is still the last one: a game left
+    // running for 29 hours is that launch plus its minutes, not a lump smeared over two days)
+    if (!spans.length && !offline && remaining === delta && remaining > PIN_MAX &&
+        (remaining <= DAY / MIN || (it.lastPlayedAt === entry.last_played_at && remaining <= 7 * DAY / MIN))) {
       const lp = it.lastPlayedAt;
       const launch = entry.last_played_at;
       const end = launch + remaining * MIN;
