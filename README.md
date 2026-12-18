@@ -420,6 +420,7 @@ The code is open source under the MIT license, so all of it can be read and chec
 - Help with Vestigo: help@charleschuckcharlie.com (attach the file from System › Diagnostics after looking it over)
 - Everything else: info@charleschuckcharlie.com
 - Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
+- Unraid users: the [support thread on the Unraid forum](https://forums.unraid.net/topic/201657-support-vestigo-play-tracker-formerly-playtracker-self-hosted-game-playtime-tracker/).
 - Unraid: the Community Apps listing links here; the template is [`unraid/vestigo.xml`](unraid/vestigo.xml) and the repository profile is [`ca_profile.xml`](ca_profile.xml).
 
 ## License

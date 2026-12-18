@@ -6,7 +6,7 @@
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/cmgfender/playtracker/issues</Support>
+  <Support>https://forums.unraid.net/topic/201657-support-vestigo-play-tracker-formerly-playtracker-self-hosted-game-playtime-tracker/</Support>
   <Project>https://charleschuckcharlie.com/vestigo</Project>
   <Overview>Vestigo Media Tracker (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox, PlayStation and Nintendo Switch, plus anything you push over the API (Epic, GOG, emulators, Playnite).&#xD;
 &#xD;
