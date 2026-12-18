@@ -347,7 +347,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
       assert.equal(batchCalls(x), 3, 'three requests of ten: the second answered with echoed groups only');
-      assert.equal(statsCalls(x), 0, 'no title read one by one');
+      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId), [ids[10]], 'one spot check of the echoed reply, then it is believed');
       assert.equal(h.entries(acc.id).length, 30);
       assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
       assert.equal(h.entry(acc.id, ids[25]).playtime_min, 55, 'the third request was still a batch');
@@ -372,7 +372,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const acc = await h.link(x);
       await h.sync(acc.id);
       assert.equal(batchCalls(x), 2, 'ten titles, then two');
-      assert.equal(statsCalls(x), 0, 'the reply spoke for every title: none has the stat');
+      assert.equal(statsCalls(x), 1, 'one spot check a sync; the replies spoke for every title: none has the stat');
       assert.equal(h.entries(acc.id).length, 12);
       assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 0));
       const { unmetered } = h.svc.account(acc.id).state;
@@ -501,6 +501,25 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       assert.equal(batchCalls(x), 1, 'neither arranged by the player nor an echo of the groups: the batch ends');
       assert.equal(statsCalls(x), 10);
       assert.equal(h.entry(acc.id, '5004').playtime_min, 104, 'no title imported as 0 from an empty reply');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a service that echoes the groups but skips the stats (titles that do have them) is caught by the spot check: nothing imported as "no stat"', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true, echoOnly: true });
+      const ids = library(x, 30, { base: 30 });
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1, 'the first echoed reply is spot-checked and found wanting: the batch ends');
+      assert.equal(statsCalls(x), 30, 'the spot check, then the other titles one by one');
+      assert.equal(x.count('stats', (c) => c.titleId === ids[0]), 1, 'the spot-checked title is read once: its reply is kept');
+      assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 30 + ids.indexOf(id)), 'every title has its minutes');
+      const { unmetered } = h.svc.account(acc.id).state;
+      assert.ok(ids.every((id) => !unmetered?.[id]), 'none demoted to presence tracking');
+      const samples = (await h.account(acc.id)).missing_minutes_samples || [];
+      assert.equal(samples.filter((s) => s.batch).length, 1, 'the untrusted reply is a diagnostics sample');
       await invariants(h);
     } finally { await h.close(); }
   });

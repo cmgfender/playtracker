@@ -430,6 +430,7 @@ export const xbox = {
           return false;
         };
         let i = 0;
+        let spotChecked = false;
         while (i < want.length && budget > 0) {
           const ids = want.slice(i, i + size);
           budget--;
@@ -464,6 +465,22 @@ export const xbox = {
             // nothing about them: noted, and this sync reads the rest one by one
             sample(reply, ids, code || 200);
             break;
+          }
+          // A reply with no stat in it at all (the groups echoed, or an arranged list with
+          // nothing in it) says every title asked has no playtime stat. Before the first such
+          // reply of a sync is believed, one of its titles is read on its own (one request): a
+          // stat there means the service skipped the stats, and nothing in this reply is trusted.
+          if (!spotChecked && budget > 0 && [...got.values()].every((m) => m == null)) {
+            spotChecked = true;
+            budget--;
+            let stats = null;
+            try { stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(ids[0])}`, { headers }, { retries: 1 }); } catch (err) {
+              if (err.auth) throw err;
+              if (err.rateLimited) budget = 0;
+              break; // unverified: the rest of this sync reads one by one
+            }
+            const minutes = findMinutesPlayed(stats);
+            if (minutes != null) { batched.set(ids[0], minutes); sample(reply, ids, code || 200); break; }
           }
           for (const [id, m] of got) batched.set(id, m);
           batchState = { ok_at: Date.now(), size };

@@ -91,7 +91,7 @@ export const HOME_IDS = ['750323071', '1022622766', '714681658'];
  * minutes: number | 'absent' | 'novalue', achievements: [ms|null], achStatus }.
  */
 export class FakeXbl {
-  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false, batchMax = Infinity, groupsMax = 10, needsGroups = true, dropFromBatch = [] } = {}) {
+  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false, batchMax = Infinity, groupsMax = 10, needsGroups = true, dropFromBatch = [], echoOnly = false } = {}) {
     // batch: answer POST player/stats (MinutesPlayed for many titles at once); off, it is a 404.
     // batchMax / groupsMax: more stats / groups than this in one request is refused the way the
     // stats service does it, a 400 (inside OpenXBL's 200 envelope when wrapping). needsGroups:
@@ -103,6 +103,9 @@ export class FakeXbl {
     // titles whose MinutesPlayed the batch reply leaves out although they have it (the per-title
     // reply still carries it): what a reply that drops a stat does to stored minutes
     this.dropFromBatch = new Set(dropFromBatch.map(String));
+    // echoOnly: the batch echoes the groups and never fills the stat list, whatever the titles
+    // have (the per-title replies still carry the stat): a service that skips the stats
+    this.echoOnly = echoOnly;
     this.key = key;
     this.xuid = xuid;
     this.limit = limit;
@@ -241,7 +244,7 @@ export class FakeXbl {
         const stats = [];
         for (const id of rec.asked) {
           const t = this.titles.get(id);
-          if (!t || t.minutes === 'absent' || this.dropFromBatch.has(id)) continue;
+          if (!t || t.minutes === 'absent' || this.dropFromBatch.has(id) || this.echoOnly) continue;
           const base = { xuid: this.xuid, scid: `00000000-0000-0000-0000-0000${id.padStart(8, '0')}`, titleid: id, name: 'MinutesPlayed', type: 'Integer', properties: { DisplayName: 'Minutes Played' } };
           stats.push(typeof t.minutes === 'number' ? { ...base, value: String(t.minutes) } : base);
         }
