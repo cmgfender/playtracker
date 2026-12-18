@@ -112,6 +112,8 @@ describe('Vestigo web UI (no password)', UI, () => {
     ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Librarian','Recent fixes · Vestigo'], ['/librarian/review','Librarian','Library review · Vestigo'], ['/librarian/remember','Librarian','Remember old games · Vestigo'], ['/duplicates', 'Librarian', 'Duplicates · Vestigo'], ['/history', 'Librarian', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
+    // a game that isn't there (a widget's old link) gets the same page as an unknown address (E-iPhone-4)
+    ['/game/999999', 'Library', 'Not found · Vestigo'],
   ];
   async function checkRoutes(viewport) {
     const h = await openPage(browser, S.origin, { viewport });
@@ -123,9 +125,10 @@ describe('Vestigo web UI (no password)', UI, () => {
         await h.settle();
         const text = await h.page.locator('#view').innerText();
         if (/Something went wrong/.test(text)) problems.push(`${path}: shows "Something went wrong": ${text.slice(0, 200)}`);
-        if (path === '/this-route-does-not-exist') {
-          if (!/Not found/.test(text)) problems.push('unknown route does not say Not found');
-          if (await h.page.locator('#view a[href="/"]', { hasText: 'Go home' }).count() !== 1) problems.push('unknown route has no Go home link');
+        if (path === '/this-route-does-not-exist' || path === '/game/999999') {
+          if (!/Not found/.test(text)) problems.push(`${path} does not say Not found`);
+          if (await h.page.locator('#view a[href="/"]', { hasText: 'Go home' }).count() !== 1) problems.push(`${path} has no Go home link`);
+          if (await h.page.locator('#view [data-reload]').count()) problems.push(`${path} offers a Reload that can't help`);
         }
         if (await h.page.title() !== title) problems.push(`${path}: tab title ${JSON.stringify(await h.page.title())}, expected ${JSON.stringify(title)}`);
         const o = await overflow(h.page, viewport.width);
@@ -142,6 +145,10 @@ describe('Vestigo web UI (no password)', UI, () => {
           if (gear !== (expected.length ? 0 : 1)) problems.push(`${path}: the settings gear is ${gear ? '' : 'not '}highlighted`);
         }
       }
+      // the missing game's own 404s are the point of that row; nothing else may fail
+      const missing = (t) => String(typeof t === 'string' ? t : t?.url ?? JSON.stringify(t)).includes('/api/v1/games/999999');
+      h.rec.consoleErrors = h.rec.consoleErrors.filter((t) => !missing(t));
+      h.rec.httpErrors = h.rec.httpErrors.filter((t) => !missing(t));
       clean(h);
       assert.deepEqual(h.rec.httpErrors, [], 'no failed API calls while browsing');
       assert.deepEqual(problems, []);
@@ -179,8 +186,11 @@ describe('Vestigo web UI (no password)', UI, () => {
     const h = await visit('/game/987654');
     try {
       const text = await h.page.locator('#view').innerText();
-      assert.match(text, /Game not found/);
-      assert.equal(await h.page.locator('#view button', { hasText: 'Reload' }).count(), 1);
+      // the same page as an unknown address (E-iPhone-4): Reload can't bring a missing game back
+      assert.match(text, /Not found/);
+      assert.match(text, /isn’t in your library/);
+      assert.equal(await h.page.locator('#view a[href="/"]', { hasText: 'Go home' }).count(), 1);
+      assert.equal(await h.page.locator('#view button', { hasText: 'Reload' }).count(), 0);
       clean(h, [404]);
     } finally { await h.close(); }
   });

@@ -444,7 +444,12 @@ export function undoChange(db, id, { settings = null } = {}) {
         // date set since the fix stays, and the one that would land before or after it is kept)
         if (t.name === 'games' && sets.some((x) => DATE_SET.has(x))) {
           const d = Object.fromEntries(DATE_FIELDS.map((col) => [col, now[col] ?? null]));
-          for (let i = 0; i < sets.length; i++) {
+          // all of them together first: the dates as they were before the fix are in order with
+          // each other, and taking them one at a time against the fixed ones can drop a date that
+          // only looks out of order next to a date the undo is about to clear (A-1)
+          const whole = { ...d };
+          for (let i = 0; i < sets.length; i++) if (DATE_SET.has(sets[i])) whole[sets[i].slice(1, sets[i].indexOf('"', 1))] = args[i];
+          for (let i = 0; datesInOrder(whole) ? false : i < sets.length; i++) {
             if (!DATE_SET.has(sets[i])) continue;
             const col = sets[i].slice(1, sets[i].indexOf('"', 1));
             const keep = d[col];
