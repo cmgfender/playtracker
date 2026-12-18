@@ -139,7 +139,7 @@ export class Answers {
       // a file that is not a usable database (a crash mid-write, random bytes) would fail the same
       // way at every launch, with nothing kept and everything worked out again each time: it only
       // ever held answers that can be worked out again, so it is started afresh (D-1)
-      const s = this.store;
+      const s = /** @type {any} */ (this.store);
       try { if (s && typeof s.close === 'function') s.close(); } catch { /* not open */ }
       this.store = null;
       for (const suffix of ['', '-wal', '-shm']) { try { fs.rmSync(file + suffix, { force: true }); } catch { /* best effort */ } }
