@@ -1333,7 +1333,12 @@ export async function route({ focus = false } = {}) {
       }
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
-      view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
+      // a game or item that isn't there (deleted, merged, an old link from a widget): the same page as
+      // an unknown address, never "Something went wrong" with a Reload that can't help (E-iPhone-4)
+      if (e.status === 404 && !e.offline) {
+        setTitle('Not found');
+        view.innerHTML = notFoundState(name === 'game' ? 'This game isn’t in your library. It may have been deleted or merged into another.' : 'It may have been deleted or merged.');
+      } else view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
         : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
     } finally {
       if (loadingView === load) loadingView = null;
@@ -1350,10 +1355,15 @@ export async function route({ focus = false } = {}) {
   }
   state.view = null;
   setTitle('Not found');
-  view.innerHTML = `<div class="empty"><h2>Not found</h2><a class="btn" href="/" data-link>Go home</a></div>`;
+  view.innerHTML = notFoundState('There’s no page at this address.');
   showView(view);
   view.removeAttribute('aria-busy');
   if (focus) focusPage(view);
+}
+
+/** The one "not found" page: an unknown address, and a game or item that isn't there. */
+function notFoundState(why) {
+  return `<div class="empty" id="not-found"><div class="em-ic">${icon('info')}</div><h2>Not found</h2><p>${esc(why)}</p><a class="btn" href="/" data-link>Go home</a></div>`;
 }
 
 // ---------- stacked tables (P15): on a phone a table.stack shows each row as a block, each cell under its column's name ----------

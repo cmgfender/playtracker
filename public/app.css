@@ -246,6 +246,9 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
   .tabbar .pip { position: absolute; top: 10px; left: calc(50% + 7px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg2); }
   .tabbar .pip.bad { background: var(--bad); }
   .tabbar a svg { width: 23px; height: 23px; }
+  /* six labels must share the width at every text size: a long one is cut, never the bar widened (WEB-2) */
+  .tabbar a { min-width: 0; }
+  .tabbar a > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* light: the translucent bar takes on colourful covers scrolling under it, so its labels need more weight than --muted */
   :root[data-theme="light"] .tabbar a:not(.active) { color: color-mix(in srgb, var(--muted) 75%, var(--text)); }
   .tabbar a.active { color: var(--text); }
@@ -3006,6 +3009,10 @@ html.read-only .start-memories { display:none }
 .tidy-marks li { position: relative; padding-left: 22px; display: flex; justify-content: space-between; gap: 10px; font-size: 0.875rem; }
 .tidy-marks li::before { content: ""; position: absolute; left: 0; top: 5px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--panel); }
 .tidy-marks li span { color: var(--muted); white-space: nowrap; }
+/* accessibility text sizes: the clue and its date stack rather than run off the card (WEB-2) */
+html.big-type .tidy-marks li { flex-wrap: wrap; }
+html.big-type .tidy-marks li span { white-space: normal; flex-basis: 100%; }
+html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 @media (max-width: 860px) {
   .tidy-gcols { grid-template-columns: minmax(0, 1fr); }
   .tidy-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }

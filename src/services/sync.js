@@ -492,7 +492,7 @@ export class SyncService {
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
       // (held back only because the iOS app was in the background, not by the hour's budget: soon)
-      const backfill = account.last_sync_at + (account.state.deferred_by === 'background' ? 2 * MIN : HOUR + 2 * MIN);
+      const backfill = account.last_sync_at + (['background', 'device'].includes(account.state.deferred_by) ? 2 * MIN : HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
     const soon = this.soonFor(account, now);
@@ -594,6 +594,7 @@ export class SyncService {
 
   ctxFor(account, { counters, warnings } = {}) {
     const getEntry = this.db.prepare('SELECT * FROM entries WHERE account_id = ? AND ext_id = ?');
+    let steamTitles = null;
     const live = this.lease(account.id);
     return {
       http: (url, opts, cfg = {}) => httpJson(url, opts, { ...cfg, onResult: (r) => { if (live()) this.recordCall(account.id, r, counters); } }),
@@ -613,6 +614,16 @@ export class SyncService {
       stopped: () => this.stopping || !live(),
       // the iOS app in the background: a refresh has seconds, so a sync reads only a little and saves it
       background: () => this.presencePaused,
+      // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
+      onDevice: () => this.onDevice,
+      // a title the library tracks on a Steam account (the Xbox app on a PC lists Steam's launches too)
+      onSteam: (title) => {
+        const norm = normalizeTitle(String(title || ''));
+        if (!norm) return false;
+        steamTitles ??= this.db.prepare(`SELECT DISTINCT g.norm_title n FROM entries e JOIN accounts a ON a.id = e.account_id AND a.platform = 'steam'
+          JOIN games g ON g.id = e.game_id WHERE e.account_id != ? AND e.excluded = 0`).all(account.id).map((r) => r.n).filter(Boolean);
+        return steamTitles.some((n) => sameTitleFamily(norm, n));
+      },
       // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
       keepState: (fields) => {
         if (!live() || !fields || typeof fields !== 'object') return;
@@ -655,6 +666,7 @@ export class SyncService {
       let info = null;
       let complete = !pushedItems;
       let capped = false;
+      let retire = [];
       if (!items) {
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
         items = res.items;
@@ -662,6 +674,7 @@ export class SyncService {
         info = res.info || null;
         if (res.complete === false) complete = false;
         capped = !!res.capped;
+        retire = Array.isArray(res.retire) ? res.retire.map(String) : [];
         if (res.warning) warnings.push(res.warning);
         if (!items) throw new Error('This account receives data through the API (POST /api/v1/accounts/:id/report)');
       }
@@ -671,6 +684,10 @@ export class SyncService {
         if (!live()) throw new Error('Account not found');
         // a list cut off at the platform's cap: titles it no longer shows were not removed
         if (capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
+        // titles the provider now says are not this account's games (Steam's play seen by the Xbox
+        // app): an earlier import's copy with no hours of its own is listed as gone, like a title
+        // that left the library, so the Librarian can clear it
+        if (retire.length) db.prepare('UPDATE entries SET missing_since = COALESCE(missing_since, ?) WHERE account_id = ? AND playtime_min = 0 AND ext_id IN (SELECT value FROM json_each(?))').run(now, account.id, JSON.stringify(retire));
         // with the state fetched in this sync (e.g. the account creation date that bounds history)
         const s = applyItems(db, { ...account, state: { ...account.state, ...(state || {}) } }, items, { settings: this.settings.all(), now, syncId, initial, source: 'sync', complete });
         // learned last-played semantics (from presence) accumulate per account

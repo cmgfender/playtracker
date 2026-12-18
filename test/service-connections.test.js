@@ -9,7 +9,7 @@ import { httpError, httpJson } from '../src/providers/http.js';
 import { steam } from '../src/providers/steam.js';
 import { psn, readNpsso } from '../src/providers/psn.js';
 import { nintendo, signInUrl, _forgetPending } from '../src/providers/nintendo.js';
-import { xbox, BACKGROUND_READS } from '../src/providers/xbox.js';
+import { xbox, BACKGROUND_READS, DEVICE_READS } from '../src/providers/xbox.js';
 import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { SyncService } from '../src/services/sync.js';
@@ -138,6 +138,13 @@ test('Xbox in the iOS background: a few playtime reads per sync, the rest deferr
   const fg = await xbox.fetchLibrary(account, ctxWith({ background: () => false, remainingBudget: (l) => l }));
   assert.equal(stats, titles.length, 'in the foreground the hour\'s budget decides');
   assert.equal(fg.state.deferred_by, null);
+  // the iOS app in the foreground (DIAG-4): a minute's worth per sync, saved, the rest due again in minutes
+  stats = 0;
+  const dev = await xbox.fetchLibrary({ ...account, state: {} }, ctxWith({ background: () => false, onDevice: () => true, remainingBudget: (l) => l }));
+  assert.equal(stats, DEVICE_READS, 'on the phone a sync reads a short batch');
+  assert.equal(dev.state.deferred_titles.length, titles.length - DEVICE_READS);
+  assert.equal(dev.state.deferred_by, 'device');
+  assert.equal(dev.complete, false);
 
   // the scheduler: held back by the background, due 2 minutes after the sync; by the budget, an hour
   const db = openDb(':memory:');

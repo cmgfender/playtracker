@@ -32,8 +32,9 @@ test('a day over 24 hours stays in review when its first game is hidden', async 
   const s = await app(t);
   const a = await s.ok('/games', post({ title: 'Hidden first' }));
   const b = await s.ok('/games', post({ title: 'Visible second' }));
-  await s.ok('/sessions', post({ game_id: a.id, minutes: 800, ended_at: '2024-03-02T20:00:00Z' }));
-  await s.ok('/sessions', post({ game_id: b.id, minutes: 800, ended_at: '2024-03-02T22:00:00Z' }));
+  // local times: in a zone far from UTC the Z-stamped evenings fall on two local days (A-2)
+  await s.ok('/sessions', post({ game_id: a.id, minutes: 800, ended_at: new Date(2024, 2, 2, 20).toISOString() }));
+  await s.ok('/sessions', post({ game_id: b.id, minutes: 800, ended_at: new Date(2024, 2, 2, 22).toISOString() }));
   await s.ok('/games/' + a.id, { method: 'PATCH', body: { hidden: true } });
   const days = (await s.ok('/librarian')).issues.filter(i => i.group === 'Sessions');
   assert.equal(days.length, 1);

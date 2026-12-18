@@ -17,6 +17,7 @@
 // zone and the day. Only plain JSON is kept: an answer that would not come back the same (a Map, a
 // NaN, an undefined field) is never kept. Every failure here only means "not kept".
 
+import fs from 'node:fs';
 import { dayKey } from './stats.js';
 
 /** Tables no kept answer reads, or that are this mechanism's own. */
@@ -120,7 +121,7 @@ export class Answers {
     this.code = code;
     this.ok = false;
     if (!file || !code) return;
-    try {
+    const attach = () => {
       this.store = open ? open(file) : new DatabaseSync(file);
       this.store.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF; PRAGMA busy_timeout = 1000');
       this.store.exec('CREATE TABLE IF NOT EXISTS answers(key TEXT PRIMARY KEY, state TEXT NOT NULL, json TEXT NOT NULL)');
@@ -131,8 +132,18 @@ export class Answers {
       this.prune = this.store.prepare('DELETE FROM answers WHERE state <> ?');
       this.ok = true;
       this.pruned = null;
+    };
+    try {
+      attach();
     } catch {
-      this.ok = false;
+      // a file that is not a usable database (a crash mid-write, random bytes) would fail the same
+      // way at every launch, with nothing kept and everything worked out again each time: it only
+      // ever held answers that can be worked out again, so it is started afresh (D-1)
+      const s = /** @type {any} */ (this.store);
+      try { if (s && typeof s.close === 'function') s.close(); } catch { /* not open */ }
+      this.store = null;
+      for (const suffix of ['', '-wal', '-shm']) { try { fs.rmSync(file + suffix, { force: true }); } catch { /* best effort */ } }
+      try { attach(); this.reset = true; } catch { this.ok = false; }
     }
   }
 
