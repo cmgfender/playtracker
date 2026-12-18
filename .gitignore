@@ -4,4 +4,6 @@ data/
 *.db
 *.db-*
 .DS_Store
-.claude/worktrees/
+# AI assistant files: kept locally, not published
+.claude/
+CLAUDE.md
