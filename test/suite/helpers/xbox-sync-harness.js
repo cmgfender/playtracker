@@ -76,6 +76,7 @@ function endpointOf(p) {
   if (p === '/api/v2/player/titleHistory') return 'titleHistory';
   if (p === '/api/v2/presence') return 'presence';
   if (p.startsWith('/api/v2/achievements/stats/')) return 'stats';
+  if (p === '/api/v2/player/stats') return 'batch';
   if (p.startsWith('/api/v2/achievements/player/')) return 'achievements';
   if (p === '/api/v2/dvr/screenshots') return 'screenshots';
   if (p === '/api/v2/dvr/gameclips') return 'gameclips';
@@ -90,7 +91,9 @@ export const HOME_IDS = ['750323071', '1022622766', '714681658'];
  * minutes: number | 'absent' | 'novalue', achievements: [ms|null], achStatus }.
  */
 export class FakeXbl {
-  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100 } = {}) {
+  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false } = {}) {
+    // batch: answer POST player/stats (MinutesPlayed for many titles at once); off, it is a 404
+    this.batch = batch;
     this.key = key;
     this.xuid = xuid;
     this.limit = limit;
@@ -152,10 +155,11 @@ export class FakeXbl {
 
   body(content) { return this.wrap ? { content, code: 200 } : content; }
 
-  async handle(u) {
+  async handle(u, opts = {}) {
     const ep = endpointOf(u.pathname);
     const titleId = ep === 'stats' ? decodeURIComponent(u.pathname.split('/').pop()) : ep === 'achievements' ? decodeURIComponent(u.pathname.split('/').pop()) : null;
     const rec = { ep, path: u.pathname, titleId, at: Date.now(), hour: this.hour() };
+    if (ep === 'batch') { try { rec.asked = JSON.parse(String(opts.body || '{}')).stats?.map((x) => String(x.titleId)) ?? []; } catch { rec.asked = []; } }
     this.calls.push(rec);
     // the quota: once spent, every request is refused until the hour turns
     if (this.spentNow() >= this.limit) {
@@ -201,6 +205,19 @@ export class FakeXbl {
         if (t && t.minutes === 'novalue') heroStats = [{ groupproperties: { Ordinal: 'Integer', DisplayFormat: 'Integer' }, ...base, name: 'MinutesPlayed', type: 'Integer', properties: { DisplayName: 'Minutes Played' } }];
         const groups = [{ name: 'Hero', titleid: String(titleId), statlistscollection: heroStats.length ? [{ arrangebyfield: 'xuid', arrangebyfieldid: this.xuid, stats: heroStats }] : [] }];
         return json(200, this.body({ groups, statlistscollection: [{ arrangebyfield: 'xuid', arrangebyfieldid: this.xuid, stats: [] }] }), h);
+      }
+      case 'batch': {
+        if (!this.batch) { rec.status = 404; return json(404, { error: 'Not Found' }, h); }
+        // one MinutesPlayed entry per asked title that has the stat (none for 'absent' or unknown
+        // titles, no value for 'novalue'), in the shape of the per-title replies
+        const stats = [];
+        for (const id of rec.asked) {
+          const t = this.titles.get(id);
+          if (!t || t.minutes === 'absent') continue;
+          const base = { xuid: this.xuid, scid: `00000000-0000-0000-0000-0000${id.padStart(8, '0')}`, titleid: id, name: 'MinutesPlayed', type: 'Integer', properties: { DisplayName: 'Minutes Played' } };
+          stats.push(typeof t.minutes === 'number' ? { ...base, value: String(t.minutes) } : base);
+        }
+        return json(200, this.body({ groups: [], statlistscollection: [{ arrangebyfield: 'xuid', arrangebyfieldid: this.xuid, stats }] }), h);
       }
       case 'presence': {
         const me = this.presence
@@ -265,11 +282,11 @@ const quietLog = (sink) => ({
 });
 
 /** Start Vestigo in-process with the virtual clock and the fetch router installed. */
-export async function setup({ now = T0, dbFile = ':memory:', scheduler = false } = {}) {
+export async function setup({ now = T0, dbFile = ':memory:', scheduler = false, runtime = 'server' } = {}) {
   clock.install(now);
   installFetch();
   const logs = [];
-  const instance = createApp({ dbFile, password: '', log: quietLog(logs), scheduler });
+  const instance = createApp({ dbFile, password: '', log: quietLog(logs), scheduler, runtime });
   await new Promise((r) => instance.server.listen(0, '127.0.0.1', r));
   const port = instance.server.address().port;
   const raw = client(port);

@@ -129,7 +129,8 @@ test('Xbox in the iOS background: a few playtime reads per sync, the rest deferr
     if (p.includes('/achievements/stats/')) { stats++; return json({ statlistscollection: [{ stats: [{ name: 'MinutesPlayed', value: '90' }] }] }); }
     return json({});
   };
-  const account = { id: 2, platform: 'xbox', config: { api_key: 'k' }, state: {} };
+  // (per-title reads: an OpenXBL that refused the batch endpoint this week)
+  const account = { id: 2, platform: 'xbox', config: { api_key: 'k' }, state: { stats_batch: { refused_at: Date.now() } } };
   const bg = await xbox.fetchLibrary(account, ctxWith({ background: () => true, remainingBudget: (l) => l }));
   assert.equal(stats, BACKGROUND_READS);
   assert.equal(bg.state.deferred_titles.length, titles.length - BACKGROUND_READS);
@@ -140,7 +141,7 @@ test('Xbox in the iOS background: a few playtime reads per sync, the rest deferr
   assert.equal(fg.state.deferred_by, null);
   // the iOS app in the foreground (DIAG-4): a minute's worth per sync, saved, the rest due again in minutes
   stats = 0;
-  const dev = await xbox.fetchLibrary({ ...account, state: {} }, ctxWith({ background: () => false, onDevice: () => true, remainingBudget: (l) => l }));
+  const dev = await xbox.fetchLibrary({ ...account, state: { stats_batch: { refused_at: Date.now() } } }, ctxWith({ background: () => false, onDevice: () => true, remainingBudget: (l) => l }));
   assert.equal(stats, DEVICE_READS, 'on the phone a sync reads a short batch');
   assert.equal(dev.state.deferred_titles.length, titles.length - DEVICE_READS);
   assert.equal(dev.state.deferred_by, 'device');
@@ -156,6 +157,33 @@ test('Xbox in the iOS background: a few playtime reads per sync, the rest deferr
   const next = (st) => svc.computeNext({ id: 9, platform: 'xbox', enabled: 1, last_sync_at: at, state: { deferred_titles: ['1'], ...st } });
   assert.ok(next({ deferred_by: 'background' }) <= at + 2 * 60_000 + 1000);
   assert.ok(next({ deferred_by: null }) >= at + 60 * 60_000);
+});
+
+test('Xbox in the iOS background with batched playtime: one request reads 60 titles, nothing deferred', async () => {
+  const titles = Array.from({ length: 60 }, (_, i) => ({ titleId: String(1000 + i), name: `Game ${i}`, type: 'Game', titleHistory: { lastTimePlayed: new Date(Date.now() - i * 3_600_000).toISOString() } }));
+  let stats = 0;
+  const batches = [];
+  globalThis.fetch = async (u, o = {}) => {
+    const p = new URL(String(u)).pathname;
+    if (p.endsWith('/player/titleHistory')) return json({ xuid: '2533', titles });
+    if (p.endsWith('/player/stats')) {
+      const body = JSON.parse(o.body);
+      batches.push(body);
+      return json({ statlistscollection: [{ stats: body.stats.map((x) => ({ titleid: x.titleId, name: 'MinutesPlayed', value: '90' })) }] });
+    }
+    if (p.includes('/achievements/stats/')) { stats++; return json({}); }
+    return json({});
+  };
+  const r = await xbox.fetchLibrary({ id: 2, platform: 'xbox', config: { api_key: 'k' }, state: {} }, ctxWith({ background: () => true, remainingBudget: (l) => l }));
+  assert.equal(batches.length, 1);
+  assert.deepEqual(batches[0].xuids, ['2533']);
+  assert.equal(batches[0].stats.length, 60);
+  assert.ok(batches[0].stats.every((x) => x.name === 'MinutesPlayed'));
+  assert.equal(stats, 0);
+  assert.equal(r.items.length, 60);
+  assert.ok(r.items.every((i) => i.playtimeMin === 90));
+  assert.equal(r.state.deferred_titles.length, 0);
+  assert.equal(r.complete, true);
 });
 
 test('the accounts API says when a sign-in was turned down and when a PlayStation sign-in runs out; Nintendo sign-in links survive and stay private', async () => {
