@@ -1333,7 +1333,11 @@ export async function route({ focus = false } = {}) {
       }
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
+      // a game, session or list that doesn't exist (an old link, a widget for a deleted game) reads
+      // the same as a page that doesn't: "Not found", not a reload that can't help
+      if (e.status === 404 && !e.offline) setTitle('Not found');
       view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
+        : e.status === 404 ? `<div class="empty"><h2>Not found</h2><p>${esc(e.message)}</p><a class="btn" href="/" data-link>Go home</a></div>`
         : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
     } finally {
       if (loadingView === load) loadingView = null;
