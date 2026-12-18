@@ -308,7 +308,8 @@ export function icon(name, cls = '') {
 // ---------- brand ----------
 // (name, words, mark and colours: brand.js)
 export const APP = BRAND.name;
-export const MARK = BRAND.mark;
+// the logo tile's contents: the brand's full icon when it has one, else the mark on the gradient
+export const MARK = BRAND.icon || BRAND.mark;
 
 /** Tile + wordmark. `sub` adds the sub-line ("Game tracker", sidebar); `stacked` is the centred login / first-run lockup. */
 export function brand({ sub = false, stacked = false, link = true, cls = '' } = {}) {

@@ -46,6 +46,14 @@ test('brand.css paints the default accent and the logo tile, and app.css holds n
   assert.ok(html.indexOf('href="/brand.css"') > 0 && html.indexOf('href="/brand.css"') < html.indexOf('href="/app.css"'), 'brand.css loads first');
 });
 
+test('a full icon, when the brand has one, fills the logo tile and keeps its ids to itself', () => {
+  assert.ok('icon' in UI, 'icon is set, to an <svg> or null');
+  if (!UI.icon) return;
+  assert.match(UI.icon, /^<svg [^>]*style='[^']*width:100%;height:100%/, 'it fills the tile (app.css sizes a mark smaller)');
+  const ids = [...UI.icon.matchAll(/\bid='([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(ids.filter((id) => !id.startsWith('brand-')), [], 'it sits inline beside other SVGs');
+});
+
 test('the mark and the glyph are drawn in currentColor, so the tile and the icon set colour them', () => {
   assert.match(UI.mark, /^<svg [^>]*viewBox='0 0 24 24'/);
   assert.match(UI.mark, /currentColor/);
