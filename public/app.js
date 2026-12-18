@@ -266,7 +266,7 @@ const P = {
   key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
   code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
   // the brand mark's dashed V as a regular stroke-2 icon (the mark itself is too heavy beside other icons)
-  trail: '<path d="M3.8 3.6 5.9 7.7M7.7 11.2l2 4M14.3 15.2l2-4M18.1 7.7l2.1-4.1"/><circle cx="12" cy="19.5" r="1.8" fill="currentColor"/>',
+  trail: BRAND.glyph,
   external: '<path d="M7 17 17 7M8 7h9v9"/>',
   flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.3 1.6 1.4 2.8 2.5 2.8z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
