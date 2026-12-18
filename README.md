@@ -4,6 +4,8 @@
 
 A self-hosted game playtime and session tracker for Docker and Unraid. It's fast, mobile-friendly and has a full API.
 
+**Official site:** [charleschuckcharlie.com/vestigo](https://charleschuckcharlie.com/vestigo)
+
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
 </p>
@@ -387,6 +389,18 @@ The app is plain Node 22 with no dependencies and no build step:
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
+
+## Support the project
+
+Vestigo is free and open source. There are no ads, no sign-up and no tracking, and your data stays on your own server. If it's useful to you, you can support it on **[Patreon](https://www.patreon.com/cw/charleschuckcharlie)**.
+
+Why it helps:
+
+- **Platforms change without warning.** Only Steam has an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
+- **Testing takes real time.** Each release has to pass about 2,100 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
+- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
+
+Not able to give? A GitHub star, a bug report or telling a friend helps too.
 
 ## How Vestigo is made (AI disclosure)
 

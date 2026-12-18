@@ -7,7 +7,7 @@
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
   <Support>https://github.com/cmgfender/playtracker/issues</Support>
-  <Project>https://github.com/cmgfender/playtracker</Project>
+  <Project>https://charleschuckcharlie.com/vestigo</Project>
   <Overview>Vestigo Media Tracker (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox, PlayStation and Nintendo Switch, plus anything you push over the API (Epic, GOG, emulators, Playnite).&#xD;
 &#xD;
 Platforms only report lifetime playtime, so Vestigo snapshots it on a schedule (hourly, daily, weekly, monthly or every X days/hours) and turns the difference into play sessions. Live presence (what you're playing right now) pins sessions to exact start/end times and triggers a sync as soon as you stop playing.&#xD;
@@ -33,6 +33,8 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - First Community Apps release.</Changes>
   <Date>2026-12-18</Date>
   <MinVer>6.9.0</MinVer>
+  <DonateText>Support Vestigo on Patreon</DonateText>
+  <DonateLink>https://www.patreon.com/cw/charleschuckcharlie</DonateLink>
   <ExtraSearchTerms>vestigo playtracker playtime steam xbox playstation psn nintendo switch games gaming tracker stats achievements trophies hltb yamtrack</ExtraSearchTerms>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/home.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/activity.png</Screenshot>
