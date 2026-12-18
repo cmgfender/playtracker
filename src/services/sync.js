@@ -27,6 +27,7 @@ export const HOUR = 60 * MIN;
 export const DEVICE_STEAM_ENRICH = 20;
 // a lifetime total above a hundred years is a bad reading (a value in seconds or ms), not play
 const MAX_READING_MIN = 100 * 366 * 1440;
+const CLOCK_AHEAD = 2 * 3_600_000; // a last played time this far ahead of ours is a fast clock: it is now
 const CRUMB_MIN = 2; // a remainder this small after a recorded sitting is its rounding, not other play
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
 export const DAY = 24 * HOUR;
@@ -205,7 +206,12 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     if (!it || it.extId == null) continue;
     // a last played time ahead of ours (the platform's clock runs fast) is now: a session never
     // ends in the future
-    if (it.lastPlayedAt > now) it = { ...it, lastPlayedAt: now };
+    if (it.lastPlayedAt > now) it = { ...it, lastPlayedAt: it.lastPlayedAt - now <= CLOCK_AHEAD ? now : null };
+    // ... and a stamp that is no time at all (a negative or unreadable number), a last played
+    // time further ahead than any clock runs fast (a console set to the wrong year) or a first
+    // played time that has not come yet says nothing: stored, it dated history after today
+    if (it.lastPlayedAt != null && !(Number.isFinite(it.lastPlayedAt) && it.lastPlayedAt > 0)) it = { ...it, lastPlayedAt: null };
+    if (it.firstPlayedAt != null && !(Number.isFinite(it.firstPlayedAt) && it.firstPlayedAt > 0 && it.firstPlayedAt <= now)) it = { ...it, firstPlayedAt: null };
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
@@ -339,9 +345,19 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       if (delta === 0) {
         keepEntry.run(it.playCount ?? null, metaJson, entry.id, it.playCount ?? null, metaJson);
         unmemoized(db, checkedEntry.run(now, entry.id));
+        if (eh?.crumb) setHist(entry.id, { crumb: null });
+      } else if (eh) {
+        // The crumb was played before the read that first showed it. A read that finds it
+        // unchanged saw no play since the one before: the next sitting's window begins there, not
+        // at the read before the crumb (a one-minute launch, then a month of hourly reads, made
+        // the next evening's sitting "days without a sync": asked about, a minute put on a day
+        // in between).
+        if (eh.crumb === delta) unmemoized(db, checkedEntry.run(now, entry.id));
+        else setHist(entry.id, { crumb: delta });
       }
       continue;
     }
+    if (eh?.crumb) setHist(entry.id, { crumb: null });
 
     if (delta < 0) {
       // A lower total than before is almost always a glitch (an empty stat, a bad report) that

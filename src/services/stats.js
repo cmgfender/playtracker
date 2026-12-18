@@ -354,7 +354,7 @@ export function computeStats(db, opts = {}) {
 
     // per-game totals; SUM(ends) counts sessions ending in range (a session spanning the range start counts once, where it ends)
     const perGame = db.prepare(`SELECT p.game_id, SUM(p.minutes) minutes, SUM(p.minutes * p.estimated) est, SUM(p.ends) sessions, GROUP_CONCAT(DISTINCT p.platform) platforms, MAX(p.day) last_day
-      ${f.sql} GROUP BY p.game_id ORDER BY minutes DESC`).all(...f.args);
+      ${f.sql} GROUP BY p.game_id ORDER BY minutes DESC, p.game_id`).all(...f.args);
     const top = perGame.slice(0, topLimit);
     const sessionCount = perGame.reduce((a, x) => a + x.sessions, 0);
     const gameInfo = db.prepare('SELECT title, cover_url FROM games WHERE id = ?');
