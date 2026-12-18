@@ -38,6 +38,40 @@ export function findMinutesPlayed(obj) {
   return null;
 }
 
+/** Titles whose playtime one player/stats request asks for (OpenXBL takes far more; kept modest). */
+export const BATCH_TITLES = 100;
+/** Fewer titles to read than this: one request each, as always (a batch saves nothing). */
+export const BATCH_MIN = 5;
+/** After OpenXBL refused the batch endpoint, per-title reads only, asking again after this. */
+export const BATCH_RETRY = 7 * 24 * 3_600_000;
+
+/**
+ * MinutesPlayed per title from a player/stats (batch) reply: Map titleId -> minutes, or null for a
+ * title the reply answered without the stat. Null when the reply can't be trusted to speak for
+ * every title asked (no stat in it carries a title id we asked for): those are read one by one.
+ */
+export function batchMinutes(reply, ids) {
+  const asked = new Set(ids.map(String));
+  const found = new Map();
+  const walk = (o, d = 0) => {
+    if (!o || typeof o !== 'object' || d > 10) return;
+    if (Array.isArray(o)) { for (const v of o) walk(v, d + 1); return; }
+    const id = o.titleid ?? o.titleId ?? o.TitleId;
+    if (id != null && asked.has(String(id)) && String(o.name ?? o.Name ?? '').toLowerCase() === 'minutesplayed') {
+      const raw = o.value ?? o.Value;
+      const n = raw == null || String(raw).trim() === '' ? NaN : Number(raw);
+      const minutes = Number.isFinite(n) ? Math.floor(n) : null;
+      if (minutes != null || !found.has(String(id))) found.set(String(id), minutes);
+    }
+    for (const v of Object.values(o)) walk(v, d + 1);
+  };
+  walk(reply);
+  if (!found.size) return null;
+  const out = new Map();
+  for (const id of asked) out.set(id, found.get(id) ?? null);
+  return out;
+}
+
 /** Outline of a stats response for diagnostics: top-level keys, stat names, size. No values. */
 export function outline(obj) {
   const names = new Set();
@@ -272,7 +306,7 @@ export const xbox = {
     limitations: [
       'Requires the third-party OpenXBL service (Microsoft offers no public consumer API).',
       'Minutes need one request per title; only titles whose last-played time changed are re-queried, the rest reuse the stored value.',
-      'A large first import is spread over several hourly budgets; deferred titles are imported as history once fetched.',
+      'Playtime is read 100 titles a request (player/stats), so even a 1,000-title first import takes about a dozen requests. If OpenXBL refuses that, titles are read one by one and a large first import is spread over several hourly budgets; deferred titles are imported as history once fetched.',
       'Some titles (apps, some backward-compatible 360 games) have no MinutesPlayed stat - tracked from last played only.',
       'The MinutesPlayed stat can lag a session by several minutes.',
       'Exact endpoint shapes are not officially documented; responses are parsed defensively.',
@@ -326,6 +360,55 @@ export const xbox = {
     let rechecks = 0;
     // most recently played first so active games are always fresh
     titles.sort((a, b) => Date.parse(b.titleHistory?.lastTimePlayed || 0) - Date.parse(a.titleHistory?.lastTimePlayed || 0));
+    // Playtime in batches: one player/stats request answers BATCH_TITLES titles, where a per-title
+    // read costs a request each - a first import of 1,000 titles fits in ~10 requests, not seven
+    // hours of the hourly limit. Asked for every title the loop below might read (a few extra cost
+    // nothing); a title the batch didn't settle is read one by one, as before.
+    const batched = new Map();
+    const xuidNow = xuidOf(hist) || account.state.xuid;
+    let batchState = account.state.stats_batch ?? null;
+    const batchOff = batchState?.refused_at > Date.now() - BATCH_RETRY;
+    if (xuidNow && !batchOff && budget > 0) {
+      const want = [];
+      for (const t of titles) {
+        const id = String(t.titleId);
+        if (HOME_TITLE_IDS.has(id) || pcProgram(t)) continue;
+        if (account.config.include_apps !== 'on' && String(t.type || '').toLowerCase() === 'app') continue;
+        const e = ctx.getEntry(id);
+        const lp = t.titleHistory?.lastTimePlayed ? Date.parse(t.titleHistory.lastTimePlayed) : null;
+        const ch = !(e && e.last_played_at && lp && lp <= e.last_played_at);
+        if (!e || ch || !e.playtime_min || readSoon[id] || id in deferredSince || statFailures[id]) want.push(id);
+      }
+      if (want.length >= BATCH_MIN) {
+        for (let i = 0; i < want.length && budget > 0; i += BATCH_TITLES) {
+          const ids = want.slice(i, i + BATCH_TITLES);
+          budget--;
+          let reply;
+          try {
+            reply = await ctx.http(`${API}/player/stats`, {
+              method: 'POST',
+              headers: { ...headers, 'Content-Type': 'application/json' },
+              // (the body other OpenXBL clients send and get answered: the player and the stats wanted)
+              body: JSON.stringify({ xuids: [String(xuidNow)], stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })) }),
+            }, { retries: 1 });
+          } catch (err) {
+            if (err.auth) throw err;
+            if (err.rateLimited) { budget = 0; break; }
+            // refused outright (no such endpoint on this plan, a body it won't take): per-title
+            // reads for a week; a server or network error: per-title reads this sync only
+            if (err.status >= 400 && err.status < 500) batchState = { refused_at: Date.now(), status: err.status };
+            break;
+          }
+          const got = batchMinutes(reply, ids);
+          if (!got) {
+            if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), ...outline(reply) });
+            break;
+          }
+          for (const [id, m] of got) batched.set(id, m);
+          batchState = { ok_at: Date.now() };
+        }
+      }
+    }
     for (const t of titles) {
       const extId = String(t.titleId);
       if (HOME_TITLE_IDS.has(extId)) continue;
@@ -379,15 +462,19 @@ export const xbox = {
         items.push({ ...base, playtimeMin: existing.playtime_min });
         continue;
       }
-      if (budget <= 0) { deferredIds.push(extId); continue; }
-      budget--;
+      const inBatch = batched.has(extId);
+      if (!inBatch && budget <= 0) { deferredIds.push(extId); continue; }
+      if (!inBatch) budget--;
       if (recheckOnly) rechecks++;
       let minutes = null;
       let failure = null;
       let stats = null;
       try {
-        stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1 });
-        minutes = findMinutesPlayed(stats);
+        if (inBatch) minutes = batched.get(extId);
+        else {
+          stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1 });
+          minutes = findMinutesPlayed(stats);
+        }
       } catch (err) {
         if (err.auth) throw err;
         if (err.rateLimited) { deferredIds.push(extId); budget = 0; continue; }
@@ -540,7 +627,7 @@ export const xbox = {
         playtimeMin: existing?.playtime_min ?? 0,
       });
     }
-    const state = { ...account.state, xuid: xuidOf(hist) || account.state.xuid };
+    const state = { ...account.state, xuid: xuidOf(hist) || account.state.xuid, stats_batch: batchState };
     // only titles actually waiting for budget (not skipped apps) - they are fetched by hourly back-fill syncs
     state.deferred_titles = deferredIds.slice(0, 5000);
     // deferred only because the app read a little at a time (the hour's budget had room): due again soon

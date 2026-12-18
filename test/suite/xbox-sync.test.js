@@ -231,6 +231,177 @@ describe('title history import', () => {
 });
 
 // =====================================================================================
+describe('playtime in batches (player/stats): a big library in a few requests', () => {
+  const statsCalls = (x) => x.count('stats');
+  const batchCalls = (x) => x.count('batch');
+
+  test('a first import of 1,005 titles reads every playtime in 11 batch requests, all as history, with nothing deferred', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ limit: 150, batch: true });
+      const ids = library(x, 1005, { base: 30 });
+      const acc = await h.link(x);
+      const r = await h.sync(acc.id);
+      assert.equal(r.status, 200, r.text);
+      assert.equal(batchCalls(x), 11, 'ceil(1005 / 100) batch requests');
+      assert.equal(statsCalls(x), 0, 'no per-title reads');
+      assert.ok(x.calls.every((c) => c.ep !== 'batch' || c.asked.length <= 100), 'at most 100 titles a batch');
+      assert.equal(h.entries(acc.id).length, ids.length);
+      assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
+      assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred');
+      assert.equal(h.playSessions(acc.id).length, 0, 'a first import is history, never new play');
+      const total = ids.reduce((n, _, i) => n + 30 + i, 0);
+      assert.equal((await h.get('/stats/lifetime')).total_minutes, total);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('on the iPhone (24 requests a sync) the same 1,005 titles finish in one foreground sync', async () => {
+    const h = await setup({ runtime: 'ios' });
+    try {
+      const x = new FakeXbl({ limit: 150, batch: true });
+      library(x, 1005);
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(h.entries(acc.id).length, 1005);
+      assert.equal(statsCalls(x), 0);
+      const reads = x.count('titleHistory') + x.count('batch');
+      assert.ok(reads <= 24, `one sync's worth of requests (${reads})`);
+      assert.notEqual(h.lastSync(acc.id).status, 'warning');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('titles the batch answers without the stat are tracked from presence, exactly like a per-title reply without it', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      library(x, 8);
+      x.title('5002', { minutes: 'absent' });
+      x.title('5005', { minutes: 'novalue' });
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1);
+      assert.equal(statsCalls(x), 0);
+      assert.equal(h.entries(acc.id).length, 8);
+      assert.equal(h.entry(acc.id, '5002').playtime_min, 0);
+      assert.equal(h.entry(acc.id, '5005').playtime_min, 0);
+      assert.equal(h.entry(acc.id, '5003').playtime_min, 103);
+      const { unmetered } = h.svc.account(acc.id).state;
+      assert.ok(unmetered['5002'] && unmetered['5005'] && !unmetered['5003']);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('play after the import: a few changed titles are read one by one, many at once in a batch; the new minutes are play', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      library(x, 20);
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      // two titles played: fewer than a batch is worth
+      clock.advance(3 * HOUR);
+      x.play('5000', { end: Date.now() - 10 * MIN, minutes: 45 });
+      x.play('5001', { end: Date.now() - 5 * MIN, minutes: 30 });
+      let before = x.calls.length;
+      await h.sync(acc.id);
+      assert.deepEqual(x.callsSince(before).filter((c) => c.ep === 'stats' || c.ep === 'batch').map((c) => c.ep), ['stats', 'stats']);
+      assert.equal(h.playSessions(acc.id).length, 2);
+      // a weekend of play on eight titles: one batch
+      clock.advance(DAY);
+      for (let i = 2; i < 10; i++) x.play(String(5000 + i), { end: Date.now() - i * 20 * MIN, minutes: 15 });
+      before = x.calls.length;
+      await h.sync(acc.id);
+      const since = x.callsSince(before);
+      assert.equal(since.filter((c) => c.ep === 'batch').length, 1);
+      assert.equal(since.filter((c) => c.ep === 'stats').length, 0);
+      assert.equal(h.playSessions(acc.id).length, 10);
+      assert.equal(h.playSessions(acc.id).filter((s) => s.minutes === 15).length, 8);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('OpenXBL refusing the batch (404) costs one request: titles are read one by one, and the batch is asked again only a week later', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ limit: 1000 });
+      library(x, 30);
+      const acc = await h.link(x, { hourly_limit: '1000' });
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1);
+      assert.equal(statsCalls(x), 30, 'the same sync falls back to per-title reads');
+      assert.equal(h.entries(acc.id).length, 30);
+      // played again the next day: no second try at the batch yet
+      clock.advance(DAY);
+      for (let i = 0; i < 6; i++) x.play(String(5000 + i), { end: Date.now() - (i + 1) * 10 * MIN, minutes: 20 });
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1, 'not asked again within the week');
+      // a week on, OpenXBL answers it
+      clock.advance(7 * DAY);
+      x.batch = true;
+      for (let i = 6; i < 12; i++) x.play(String(5000 + i), { end: Date.now() - (i + 1) * 10 * MIN, minutes: 20 });
+      const before = statsCalls(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 2);
+      assert.equal(statsCalls(x), before, 'the batch is used again');
+      assert.equal(h.playSessions(acc.id).length, 12);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a batch reply that names none of the titles asked is not trusted: they are read one by one in the same sync', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      library(x, 10);
+      x.on.batch = () => new Response(JSON.stringify({ content: { groups: [], statlistscollection: [] }, code: 200 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1);
+      assert.equal(statsCalls(x), 10);
+      assert.equal(h.entry(acc.id, '5004').playtime_min, 104, 'no title imported as 0 from an empty reply');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a 429 on the batch pauses the account: nothing imported as 0, every title deferred to after the reset', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      library(x, 40);
+      x.queued.batch = [{ status: 429 }];
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(statsCalls(x), 0, 'no per-title reads after the 429');
+      assert.equal(h.entries(acc.id).filter((e) => e.playtime_min === 0).length, 0);
+      clock.set(x.resetAt() + 2 * MIN);
+      await h.sync(acc.id);
+      assert.equal(h.entries(acc.id).length, 40);
+      assert.equal(h.playSessions(acc.id).length, 0, 'still history');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a server error on the batch: per-title reads this sync, the batch again next sync', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true, limit: 1000 });
+      library(x, 12);
+      x.queued.batch = [{ status: 503 }, { status: 503 }]; // (and its one retry)
+      const acc = await h.link(x, { hourly_limit: '1000' });
+      await h.sync(acc.id);
+      assert.equal(statsCalls(x), 12);
+      clock.advance(DAY);
+      for (let i = 0; i < 6; i++) x.play(String(5000 + i), { end: Date.now() - (i + 1) * 10 * MIN, minutes: 20 });
+      const before = statsCalls(x);
+      await h.sync(acc.id);
+      assert.equal(statsCalls(x), before, 'the batch is trusted again after a 5xx');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+});
+
 describe('hourly budget, deferred titles and hourly back-fill', () => {
   /** Titles inserted in scrambled order, so "most recently played first" is the app's doing. */
   function scrambled(x, n, { base = 60, idBase = 7000 } = {}) {
@@ -1282,10 +1453,11 @@ describe('enrichment: achievements, screenshots and clips date history once the 
   test('enrichment never spends the last 30% of the hourly budget (screenshots / clips included)', async () => {
     const h = await setup();
     try {
-      const x = new FakeXbl({ limit: 20 });
+      const x = new FakeXbl({ limit: 20, batch: true });
       for (let i = 0; i < 14; i++) x.title(String(400 + i), { name: `T${i}`, minutes: 200, lastPlayed: T0 - (i + 2) * DAY });
       const acc = await h.link(x, { hourly_limit: '20' });
-      await h.sync(acc.id); // 15 requests: 5 of 20 left (25%)
+      x.useElsewhere(13); // another app with the same key
+      await h.sync(acc.id); // + title history and one batch of playtimes: 15 requests, 5 of 20 left (25%)
       assert.equal(x.count('screenshots') + x.count('gameclips') + x.count('achievements'), 0, 'enrichment waits for an hour with more than 30% left');
       assert.ok(x.remaining() >= 5);
     } finally { await h.close(); }
