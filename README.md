@@ -69,7 +69,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 ### Unraid (zero configuration)
 
-1. **Install it.** In the Unraid web UI, open **Apps** (Community Applications), search for **Vestigo** and click **Install**. Before it is listed there, or to install by hand: go to **Docker → Add Container** and paste the template URL `https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml`. Or save [`unraid/vestigo.xml`](unraid/vestigo.xml) to `/boot/config/plugins/dockerMan/templates-user/my-vestigo.xml` and pick it. (Already running PlayTracker? You don't need this: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).)
+1. **Install it.** In the Unraid web UI, open **Apps** (Community Applications), search for **Vestigo** and click **Install** ([its Community Apps page](https://ca.unraid.net/apps/vestigo-07t8p2q1u7vhq6)). To install by hand instead: go to **Docker → Add Container** and paste the template URL `https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml`. Or save [`unraid/vestigo.xml`](unraid/vestigo.xml) to `/boot/config/plugins/dockerMan/templates-user/my-vestigo.xml` and pick it. (Already running PlayTracker? You don't need this: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).)
 2. **Click Apply.** No fields need changing:
    - **Port:** `7720`. It's uncommon, so it won't collide with the usual 8080 apps.
    - **Data:** `/mnt/user/appdata/vestigo`.
