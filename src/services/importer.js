@@ -58,7 +58,9 @@ export function parseCsv(text, { commaOnly = false } = {}) {
   const nonEmpty = rows.filter((r) => r.some((c) => c.trim()));
   if (!nonEmpty.length) return [];
   const head = nonEmpty[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
-  return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+  // (the apostrophe csvEsc put before a formula-like cell comes off again)
+  const unmark = (c) => (/^'[=@+-]/.test(c) ? c.slice(1) : c);
+  return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, unmark((r[i] ?? '').trim())])));
 }
 
 // A number as a person or a spreadsheet writes it: "1,234" and "1 234" are thousands, "12,5" and
@@ -764,9 +766,13 @@ const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
   'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id'];
+/** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
+ * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
+ * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
+export const formulaSafe = (s) => (/^[=@\t\r]/.test(s) || (/^[-+]/.test(s) && !/^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s)) ? `'${s}` : s);
 const csvEsc = (v) => {
-  const s = v == null ? '' : String(v);
-  return /[",\n\r\t;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const s = formulaSafe(v == null ? '' : String(v));
+  return /[",\n\r\t;']/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 const iso = (t) => (Number.isFinite(t) && t && Math.abs(t) <= 8.64e15 ? new Date(t).toISOString() : null);
 

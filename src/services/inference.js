@@ -57,12 +57,22 @@ function daysBetween(a, b) { return Math.round((startOfDay(b) - startOfDay(a)) /
  * Allocate `minutes` across days [0, n) using weights, honoring a per-day cap and a
  * minimum per active day. Returns an array of minutes per day (floats).
  */
-export function allocate(minutes, weights, { cap = 600, minDay = 15 } = {}) {
+export function allocate(minutes, weights, { cap = 600, minDay = 15, floors = null } = {}) {
   const n = weights.length;
   const alloc = new Array(n).fill(0);
   if (!n || minutes <= 0) return alloc;
   const caps = Array.isArray(cap) ? cap : null;
   const capOf = (i) => (caps ? caps[i] : cap);
+  // days that were certainly played (an unlock that day) get their minimum sitting first, within
+  // the day's room; the rest is spread as usual, so a small total no longer lands beside the proof
+  if (Array.isArray(floors)) {
+    const base = floors.map((f, i) => Math.max(0, Math.min(Number(f) || 0, capOf(i))));
+    const need = base.reduce((a, x) => a + x, 0);
+    if (need > 0 && need <= minutes) {
+      const rest = allocate(minutes - need, weights, { cap: Array.from({ length: n }, (_, i) => capOf(i) - base[i]), minDay });
+      return rest.map((v, i) => v + base[i]);
+    }
+  }
   if (minutes < minDay) {
     // too little to spread: put it all on the most likely day that has room
     let best = -1;
@@ -236,6 +246,12 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
       return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
     });
   };
+  // an unlock is proof of play that day: at least the minimum sitting lands on it (E-7)
+  const anchorFloors = (d0, n, end) => {
+    const f = new Array(n).fill(0);
+    for (const a of anchors) if (a >= d0 && a <= end) { const i = daysBetween(d0, a); if (i >= 0 && i < n) f[i] = minDay; }
+    return f;
+  };
   const total = Math.max(0, Math.round(e.minutes || 0));
   const result = { chunks: [], undated: 0, confidence: null, window: null, reasons: [] };
   if (!total) return result;
@@ -292,7 +308,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
       + anchors.reduce((a, t) => a + 2 * Math.exp(-((daysBetween(d0, t) - i) ** 2) / 2), 0));
     const hardEnd = Math.min(T, wEnd);
     const caps = capsFor(d0, n, hardEnd);
-    const alloc = allocate(r, weights, { cap: caps, minDay });
+    const alloc = allocate(r, weights, { cap: caps, minDay, floors: anchorFloors(d0, n, wEnd) });
     const placed = alloc.reduce((a, x) => a + x, 0);
     result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps }).map((c) => ({ ...c, confidence: 'medium', why: 'recent' })));
     remaining -= placed;
@@ -309,6 +325,11 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     const yours = e.manual?.end != null || (e.manual?.start != null && lastPlayed != null && lastPlayed < e.manual.start);
     if (yours) upper = latest;
     let end = e.manual?.end ?? (!yours && lastPlayed != null && lastPlayed <= upper ? lastPlayed : null);
+    // played in the counter's days (last played inside them): the older history ran up to the day
+    // before them, however old its unlocks are - an unlock is a day of that history, not its end
+    // (it ended 2,800 minutes in the five days before a 2022 unlock, three years of play unplaced)
+    const recentEnd = end == null && e.recent?.minutes > 0 && !yours && lastPlayed != null && lastPlayed > upper;
+    if (recentEnd) end = upper;
     const anchorMax = anchors.filter((a) => a <= upper).at(-1);
     if (end == null && anchorMax) end = anchorMax;
     // an unlock after the platform's last played date is play after it: that date is stale (another
@@ -401,6 +422,9 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
         const span = Math.max(1, endIdx - off);
         const raw = Array.from({ length: len }, (_, i) => {
           if (coarse) return 1;
+          // days added before the known start (room for what its days could not hold) take only
+          // the overflow: a fraction of the start day's weight, fading backwards
+          if (i < off) return 0.25 * Math.exp(-(off - i) / 2) * (knownStart ? 1 : 0.6) + tailW / 4;
           let w = (knownStart ? 1 : 0.6) * Math.exp(-Math.max(0, i - off) / tau) + tailW;
           if (knownEnd) w += shape.endBump * Math.exp(-(endIdx - i) / tauEnd);
           return w;
@@ -415,21 +439,25 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
         }
         return base.map((b, i) => {
           let w = b;
-          for (const a of anchorIdx) w += 1.5 * Math.exp(-((a - i) ** 2) / 4.5);
+          // (an unlock's weight spills onto its neighbours, but not onto days added for overflow:
+          // those take only what the unlock days could not hold)
+          for (const a of anchorIdx) if (i >= off || a === i) w += 1.5 * Math.exp(-((a - i) ** 2) / 4.5);
           return w;
         });
       };
       let caps = capsFor(d0, n, hardEnd);
-      let alloc = allocate(remaining, build(d0, n), { cap: caps, minDay });
+      let alloc = allocate(remaining, build(d0, n), { cap: caps, minDay, floors: anchorFloors(d0, n, end) });
       let placed = alloc.reduce((a, x) => a + x, 0);
-      // days already busy with other games: widen the window backwards (unless the start is known)
+      // days the window could not hold (busy with other games, a short window): widen it backwards
+      // by the days the shortfall needs (unless the start is known) - once by a week for an hour
+      // over, which moved half the play off the unlock days
       for (let tries = 0; remaining - placed > 0.5 && hardStart == null && tries < 4; tries++) {
-        const extra = Math.ceil((remaining - placed) / Math.max(60, maxPerDay / 2)) * (tries + 1) + 7;
+        const extra = Math.max(1, Math.ceil((remaining - placed) / maxPerDay)) * (tries + 1);
         const nd0 = startOfDay(Math.max(floor, addDays(d0, -extra)));
         if (nd0 >= d0) break;
         const nn = daysBetween(nd0, end) + 1;
         caps = capsFor(nd0, nn, hardEnd);
-        const a2 = allocate(remaining, build(nd0, nn), { cap: caps, minDay });
+        const a2 = allocate(remaining, build(nd0, nn), { cap: caps, minDay, floors: anchorFloors(nd0, nn, end) });
         d0 = nd0; n = nn; alloc = a2;
         placed = alloc.reduce((a, x) => a + x, 0);
       }

@@ -19,6 +19,15 @@ import { HttpError, toInt } from '../../util.js';
 import { SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, dateHttp, recentFromDay, GAME_LIST, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
+/** cover_url: a web address (or inline image data), or nothing. Any other scheme (javascript:, file:)
+ * is refused rather than put in every page's <img src> (WEB-6). */
+function coverField(body) {
+  const v = textField(body, 'cover_url', MAX_URL);
+  if (v == null || v === '') return v;
+  if (!/^(https?:\/\/|data:image\/)/i.test(v)) throw new HttpError(400, 'cover_url must start with http://, https:// or data:image/');
+  return v;
+}
+
 export function register(r, app, ctx) {
   const { clamp, arr, db, settings, sync, dry, gameTitle, fix, FIX_Q, FIX_RET, getGame } = ctx;
 
@@ -74,7 +83,8 @@ export function register(r, app, ctx) {
       byKind.set(t.slice(0, i), [...(byKind.get(t.slice(0, i)) || []), t.slice(i + 1)]);
     }
     for (const [kind, list] of byKind) { where.push(`g.id IN (SELECT game_id FROM game_tags WHERE kind = ? AND name IN (${list.map(() => '?').join(',')}))`); args.push(kind, ...list); }
-    const order = GAME_SORTS[q.sort] || GAME_SORTS[settings.get('default_library_sort')] || GAME_SORTS.recent;
+    const sortOf = (k) => (k != null && Object.hasOwn(GAME_SORTS, String(k)) ? GAME_SORTS[String(k)] : null);
+    const order = sortOf(q.sort) || sortOf(settings.get('default_library_sort')) || GAME_SORTS.recent;
     const limit = Math.min(5000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
     const base = `${GAME_LIST} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
@@ -89,7 +99,7 @@ export function register(r, app, ctx) {
     const title = typeof c.body.title === 'string' ? c.body.title.trim() : '';
     if (!title) throw new HttpError(400, 'title is required');
     tooLong(title);
-    const coverUrl = textField(c.body, 'cover_url', MAX_URL);
+    const coverUrl = coverField(c.body);
     // where it was played (a console without an account here: "Nintendo 64")
     const playedOn = textField(c.body, 'played_on')?.trim().slice(0, 60) || null;
     // the hours played before it was added, and roughly when: dated like a platform's history
@@ -236,7 +246,7 @@ export function register(r, app, ctx) {
       tooLong(t);
       sets.push('title = ?', 'norm_title = ?'); args.push(t, normalizeTitle(t));
     }
-    if ('cover_url' in b) { sets.push('cover_url = ?'); args.push(textField(b, 'cover_url', MAX_URL)); }
+    if ('cover_url' in b) { sets.push('cover_url = ?'); args.push(coverField(b)); }
     if ('status' in b) {
       if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
       // (the wish list is for games you don't have yet: one with play is never a wish)
