@@ -1537,6 +1537,7 @@ function setOffline(t) {
   if (next === state.offline) return;
   state.offline = next;
   paintOffline();
+  scheduleReconnect(true);
 }
 function paintOffline() {
   document.documentElement.classList.toggle('is-offline', !!state.offline);
@@ -1546,7 +1547,42 @@ function paintOffline() {
   const when = t && new Date(t).toDateString() !== new Date().toDateString() ? `${fmtDate(t)} ${fmtTime(t)}` : fmtTime(t);
   bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Retry</button>` : '';
 }
-window.addEventListener('online', () => {
+// The 'online' event fires only when the device's own network returns, never when an unreachable
+// server comes back (asleep, restarting, out of reach away from home). While the offline bar shows,
+// ask the server now and then (10 s, doubling to a minute; at once when the page is shown again) and
+// reload the view as soon as it answers.
+let reconnectTimer = 0;
+let reconnectDelay = 0;
+function scheduleReconnect(reset = false) {
+  clearTimeout(reconnectTimer);
+  if (reset) reconnectDelay = 0;
+  if (!state.offline || state.runtime === 'ios') { reconnectDelay = 0; return; }
+  reconnectDelay = Math.min(reconnectDelay ? reconnectDelay * 2 : 10_000, 60_000);
+  reconnectTimer = setTimeout(probeServer, reconnectDelay);
+}
+let probing = false;
+async function probeServer() {
+  if (!state.offline || probing) return;
+  if (document.hidden) { scheduleReconnect(); return; }
+  probing = true;
+  let back = false;
+  try {
+    // any answer from the server itself counts (a sign-in request too); the service worker's saved
+    // copy carries X-Vestigo-Offline and does not
+    const res = await fetch('/api/v1/auth/status', { cache: 'no-store', signal: AbortSignal.timeout(9000) });
+    back = !res.headers.get('X-Vestigo-Offline');
+  } catch { /* still out of reach */ }
+  probing = false;
+  if (!state.offline) return;
+  if (back) reconnect();
+  // a view that can't be reloaded now (typing, Remember) keeps the bar: ask again later
+  if (state.offline) scheduleReconnect();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.offline) { scheduleReconnect(true); probeServer(); }
+});
+window.addEventListener('online', () => reconnect());
+function reconnect() {
   // A local library never needs a reload when Wi-Fi comes back. The
   // device-check event refreshes status after an actual account check.
   if (state.runtime === 'ios' || state.needLogin || !$('#app .shell') || ['remember','history'].includes(state.view)) return;
@@ -1558,7 +1594,7 @@ window.addEventListener('online', () => {
     return;
   }
   rerender();
-});
+}
 
 // ---------- sync polling ----------
 const syncLabel = () => {
