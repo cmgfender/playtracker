@@ -275,7 +275,8 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
 /**
  * What no reading of a report may leave behind, however it was placed (the rules above guess where
  * play went; these hold whatever they guessed):
- *  - a session never holds more minutes than the time it is placed in: a timed one begins that
+ *  - a session the engine placed never holds more minutes than the time it is placed in (one
+ *    presence watched keeps the times it saw): a timed one begins that
  *    much earlier (not before this account's previous session), else it loses its clock; an
  *    untimed one's window opens earlier (it began before the window, as step 5 says)
  *  - one game at a time per account: a session the engine timed by inference never overlaps
@@ -284,8 +285,9 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
  * (A 36-hour total reported after a day's gap was one "session" of 25 hours holding 36: 26 hours
  * on one day. A launch guessed at 3:26 ran over the next game's launch at 3:52.)
  */
+const SKEW_MIN = 3; // whole-minute counters and a platform clock a little ahead: not a misfit
 function soundSessions(env, extra = []) {
-  const { db, stats, model, account, source } = env;
+  const { db, stats, model, account } = env;
   const ids = [...new Set([...stats.new_sessions.map((x) => x.id), ...extra, ...env.touched])];
   if (!ids.length) return;
   const row = db.prepare("SELECT * FROM sessions WHERE id = ? AND kind = 'play'");
@@ -320,17 +322,18 @@ function soundSessions(env, extra = []) {
     let s = row.get(id);
     if (!s) continue;
     if (s.started_at != null && s.ended_at != null) {
-      if (s.minutes <= (s.ended_at - s.started_at) / MIN + 1) continue;
+      // (what presence watched keeps the times it saw: minutes credited late are the platform's count)
+      if (s.confidence === 'exact' || !['sync', 'api'].includes(s.source)) continue;
+      if (s.minutes <= (s.ended_at - s.started_at) / MIN + SKEW_MIN) continue;
       env.fitStart(id);
       s = row.get(id);
-      if (s.minutes <= (s.ended_at - s.started_at) / MIN + 1) continue;
-      if (s.confidence === 'exact' || !['sync', 'api'].includes(s.source)) continue;
+      if (s.minutes <= (s.ended_at - s.started_at) / MIN + SKEW_MIN) continue;
       loosen(s);
     } else if (s.window_start != null && s.window_end != null && s.minutes > (s.window_end - s.window_start) / MIN + 1) {
       db.prepare('UPDATE sessions SET window_start = ? WHERE id = ?').run(s.window_end - s.minutes * MIN, id);
     }
   }
-  roomInDays(env, [...ids, ...loosened]);
+  roomInDays(env, [...ids, ...loosened], loosen);
 }
 
 /**
@@ -341,10 +344,11 @@ function soundSessions(env, extra = []) {
  * window (a sitting already running at the last read): the window of this read's largest untimed
  * session on that day opens earlier by that much.
  */
-function roomInDays(env, ids) {
+function roomInDays(env, ids, loosen) {
   const { db, model, account } = env;
   if (!model.single_title || !ids.length) return;
-  const list = JSON.stringify(ids);
+  const all = new Set(ids); // every session whose days this may have changed
+  let list = JSON.stringify([...all]);
   const overfull = db.prepare(`SELECT p.day, SUM(p.minutes) m FROM play_days p JOIN sessions s ON s.id = p.session_id JOIN entries e ON e.id = s.entry_id
     WHERE e.account_id = ? AND s.kind = 'play' AND p.day IN (SELECT day FROM play_days WHERE session_id IN (SELECT value FROM json_each(?)))
     GROUP BY p.day HAVING SUM(p.minutes) > 1380 ORDER BY p.day DESC`);
@@ -354,8 +358,12 @@ function roomInDays(env, ids) {
       AND s.started_at IS NULL AND s.window_start IS NOT NULL AND s.window_end > s.window_start
     GROUP BY s.id ORDER BY s.id IN (SELECT value FROM json_each(?)) DESC, share DESC`);
   const widen = db.prepare('UPDATE sessions SET window_start = ? WHERE id = ?');
-  for (let pass = 0; pass < 6; pass++) {
+  const pinned = db.prepare(`SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE e.account_id = ? AND s.kind = 'play' AND s.source IN ('sync', 'api') AND s.confidence = 'pinned' AND (s.basis IS NULL OR s.basis = 'gap')
+      AND s.started_at < ? AND s.ended_at > ? AND s.id IN (SELECT value FROM json_each(?)) ORDER BY s.minutes DESC LIMIT 1`);
+  for (let pass = 0; pass < 8; pass++) {
     flushRollups(db);
+    list = JSON.stringify([...all]);
     let moved = false;
     for (const d of overfull.all(account.id, list)) {
       const [y, mo, dd] = d.day.split('-').map(Number);
@@ -371,11 +379,46 @@ function roomInDays(env, ids) {
         const part = Math.min(x.window_end, d0 + len * MIN) - d0;
         const start = Math.round(x.window_end - (x.minutes * part) / (x.share - take));
         if (!(start < x.window_start)) continue;
-        widen.run(Math.min(start, d0 - MIN), x.id);
-        over -= take; moved = true;
+        // (never further back than two weeks)
+        const to = Math.max(Math.min(start, d0 - MIN), x.window_end - 14 * DAY);
+        if (!(to < x.window_start)) continue;
+        widen.run(to, x.id); all.add(x.id);
+        over -= to === Math.min(start, d0 - MIN) ? take : x.share - (x.minutes * part) / (x.window_end - to);
+        moved = true;
+      }
+      // still too full: a sitting the engine pinned on this day is a guess too. It becomes
+      // "sometime between the two reads", which the next pass can open earlier.
+      if (over > 0.5 && pass < 4) {
+        const d0 = new Date(y, mo - 1, dd).getTime();
+        for (const s of pinned.all(account.id, d0 + len * MIN, d0, list)) { loosen(s); moved = true; }
       }
     }
     if (!moved) break;
+  }
+  // What still does not fit was not played in these days at all: the platform counted it late
+  // (offline play, a back-fill). Those minutes stay in the total, undated, rather than on a day
+  // that has no room for them.
+  flushRollups(db);
+  list = JSON.stringify([...all]);
+  const trim = db.prepare('UPDATE sessions SET minutes = ? WHERE id = ?');
+  for (const d of overfull.all(account.id, list)) {
+    const [y, mo, dd] = d.day.split('-').map(Number);
+    const len = (new Date(y, mo - 1, dd + 1).getTime() - new Date(y, mo - 1, dd).getTime()) / MIN;
+    let over = d.m - len;
+    for (const x of shares.all(d.day, account.id, list)) {
+      if (!(over > 0.5)) break;
+      const cut = Math.min(x.minutes, Math.ceil((x.minutes * Math.min(over, x.share)) / x.share));
+      if (!(cut > 0)) continue;
+      const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(x.id);
+      if (cut >= s.minutes) db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id);
+      else trim.run(s.minutes - cut, s.id);
+      env.insSession.run(s.entry_id, env.syncId, env.source, 'baseline', cut, null, env.now, null, null, null, null, 'Reported late by the platform (offline play / back-fill) - undated', env.now);
+      env.stats.baseline_minutes += cut; env.stats.late_minutes = (env.stats.late_minutes ?? 0) + cut;
+      const n = env.stats.new_sessions.find((v) => v.id === s.id);
+      if (n) n.minutes = s.minutes - cut;
+      over -= Math.min(over, x.share);
+      flushRollups(db);
+    }
   }
 }
 

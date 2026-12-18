@@ -33,8 +33,9 @@ describe('wild timing worlds', { concurrency: 4 }, () => {
 //  19         a 29-hour sitting, its launch seen running, smeared over two days
 //  20         404 minutes in a one-minute window
 //  42, 74     an earlier guess left standing over a later, certain session
+//  97         more minutes reported than the hours between two reads hold: the rest is undated
 test('worlds that each broke a rule once stay sound', { timeout: 600_000 }, async () => {
-  const res = await run('America/New_York', { WILD_SEEDS: '3,4,5,7,12,13,15,19,20,30,42,45,74,94,95' });
+  const res = await run('America/New_York', { WILD_SEEDS: '3,4,5,7,12,13,15,19,20,30,42,45,74,94,95,97' });
   assert.deepEqual(res.violations, []);
 });
 
@@ -61,4 +62,10 @@ for (const tz of ['America/New_York', 'Pacific/Apia']) {
     assert.deepEqual(res.violations, []);
   });
 }
+
+// 514, 517: 138 hours reported at once for a two-day gap put a window's start in 1899.
+test('bad days that once put a session before 1900 (Lord Howe)', { timeout: 600_000 }, async () => {
+  const res = await run('Australia/Lord_Howe', { WILD_CHAOS: '1', WILD_SEEDS: '514,517' });
+  assert.deepEqual(res.violations, []);
+});
 });

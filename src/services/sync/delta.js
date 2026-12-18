@@ -552,6 +552,16 @@ export function deltaRecorder(env) {
 
         let rest = total;
         let restTo = end;
+        // A gap holds what its time can: from its start to the last play, and one sitting
+        // already running when it began. More than that was played earlier and reported late:
+        // undated, as any late report - never days of 30 hours.
+        const holds = Math.max(1, Math.floor((end - from) / MIN)) + (model.countsInProgress() ? 0 : model.max_session_min);
+        if (rest > holds) {
+          const over = rest - holds;
+          env.insSession.run(entry.id, env.syncId, source, 'baseline', over, null, now, null, null, null, null, 'Reported late by the platform (offline play / back-fill) - undated', now);
+          stats.baseline_minutes += over; stats.late_minutes += over;
+          rest = holds;
+        }
         // the launch counter (PlayStation) and Nintendo's days-played count: how many days had play
         const launches = pcDelta > 1 ? pcDelta : null;
         const daysBefore = Number(prevMeta?.played_days); const daysNow = Number(it.meta?.played_days);

@@ -297,9 +297,9 @@ export function violations(db, { now, accounts, chaos = false }) {
     for (const e of q(`SELECT id, ${col} v FROM entries WHERE ${col} IS NOT NULL AND (typeof(${col}) != 'integer' OR ${col} <= 0 OR ${col} > ?)`, now + 1000)) out.push(`entry ${e.id}: ${col} = ${e.v}`);
   }
   for (const s of q('SELECT id, started_at, ended_at, window_start, window_end FROM sessions WHERE started_at > ended_at OR window_start > window_end OR (started_at IS NULL) != (ended_at IS NULL)')) out.push(`session ${s.id}: runs backwards or has half its times ${JSON.stringify(s)}`);
-  // tracked play fits the span it is placed in
+  // tracked play fits the span it is placed in (a session presence watched keeps the times it saw)
   for (const s of q(`SELECT id, minutes, started_at, ended_at, window_start, window_end FROM sessions WHERE kind = 'play' AND (
-      (started_at IS NOT NULL AND ended_at IS NOT NULL AND minutes > (ended_at - started_at) / 60000.0 + CASE WHEN confidence = 'exact' THEN 6 ELSE 2 END)
+      (started_at IS NOT NULL AND ended_at IS NOT NULL AND confidence IS NOT 'exact' AND minutes > (ended_at - started_at) / 60000.0 + 3)
       OR (started_at IS NULL AND window_start IS NOT NULL AND window_end IS NOT NULL AND minutes > (window_end - window_start) / 60000.0 + 1))`)) out.push(`session ${s.id}: ${s.minutes} min do not fit ${JSON.stringify(s)}`);
   // one game at a time per account: timed sessions never overlap
   for (const id of accounts) {
@@ -381,6 +381,7 @@ export async function runWorld(seed, opts = {}) {
       for (; pi < polls.length && polls[pi][0] < at; pi++) {
         if (polls[pi][0] <= clock.now) continue;
         clock.set(polls[pi][0]);
+        highest = Math.max(highest, polls[pi][0]);
         await svc.pollPresence(svc.account(ids[polls[pi][1]]));
       }
       // chaos: the device's own clock is wrong for a read (set back, or ahead)
