@@ -159,7 +159,10 @@ export class FakeXbl {
     const ep = endpointOf(u.pathname);
     const titleId = ep === 'stats' ? decodeURIComponent(u.pathname.split('/').pop()) : ep === 'achievements' ? decodeURIComponent(u.pathname.split('/').pop()) : null;
     const rec = { ep, path: u.pathname, titleId, at: Date.now(), hour: this.hour() };
-    if (ep === 'batch') { try { rec.asked = JSON.parse(String(opts.body || '{}')).stats?.map((x) => String(x.titleId)) ?? []; } catch { rec.asked = []; } }
+    if (ep === 'batch') {
+      try { rec.body = JSON.parse(String(opts.body || '{}')); } catch { rec.body = {}; }
+      rec.asked = Array.isArray(rec.body.stats) ? rec.body.stats.map((x) => String(x.titleId)) : [];
+    }
     this.calls.push(rec);
     // the quota: once spent, every request is refused until the hour turns
     if (this.spentNow() >= this.limit) {
@@ -208,6 +211,13 @@ export class FakeXbl {
       }
       case 'batch': {
         if (!this.batch) { rec.status = 404; return json(404, { error: 'Not Found' }, h); }
+        // as the live service answers (Dec 18 2026): a body without arrangebyfield, this player
+        // and a group per title gets empty groups and an empty stat list, status 200
+        const b = rec.body;
+        const groupIds = Array.isArray(b.groups) ? b.groups.filter((g) => g && g.name === 'Hero').map((g) => String(g.titleId)) : [];
+        const wellFormed = b.arrangebyfield === 'xuid' && Array.isArray(b.xuids) && b.xuids.map(String).includes(this.xuid)
+          && rec.asked.length > 0 && rec.asked.every((id) => groupIds.includes(id));
+        if (!wellFormed) return json(200, this.body({ groups: [], statlistscollection: [] }), h);
         // one MinutesPlayed entry per asked title that has the stat (none for 'absent' or unknown
         // titles, no value for 'novalue'), in the shape of the per-title replies
         const stats = [];
@@ -217,7 +227,8 @@ export class FakeXbl {
           const base = { xuid: this.xuid, scid: `00000000-0000-0000-0000-0000${id.padStart(8, '0')}`, titleid: id, name: 'MinutesPlayed', type: 'Integer', properties: { DisplayName: 'Minutes Played' } };
           stats.push(typeof t.minutes === 'number' ? { ...base, value: String(t.minutes) } : base);
         }
-        return json(200, this.body({ groups: [], statlistscollection: [{ arrangebyfield: 'xuid', arrangebyfieldid: this.xuid, stats }] }), h);
+        const groups = groupIds.map((id) => ({ name: 'Hero', titleid: id, statlistscollection: [] }));
+        return json(200, this.body({ groups, statlistscollection: [{ arrangebyfield: 'xuid', arrangebyfieldid: this.xuid, stats }] }), h);
       }
       case 'presence': {
         const me = this.presence

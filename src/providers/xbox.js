@@ -388,8 +388,15 @@ export const xbox = {
             reply = await ctx.http(`${API}/player/stats`, {
               method: 'POST',
               headers: { ...headers, 'Content-Type': 'application/json' },
-              // (the body other OpenXBL clients send and get answered: the player and the stats wanted)
-              body: JSON.stringify({ xuids: [String(xuidNow)], stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })) }),
+              // the body OpenXBL documents and every working client sends: arranged by player, the
+              // player, a Hero group and a MinutesPlayed stat per title. The stat list alone is
+              // answered with empty groups and an empty stat list (live, Dec 18 2026).
+              body: JSON.stringify({
+                arrangebyfield: 'xuid',
+                xuids: [String(xuidNow)],
+                groups: ids.map((titleId) => ({ name: 'Hero', titleId })),
+                stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })),
+              }),
             }, { retries: 1 });
           } catch (err) {
             if (err.auth) throw err;
