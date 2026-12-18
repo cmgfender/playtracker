@@ -292,6 +292,11 @@ export const BACKGROUND_READS = 12;
 // its requests spent for nothing (launch check DIAG-4). So on the phone each sync reads a minute's
 // worth and saves it; the rest wait as deferred titles, read by a back-fill sync two minutes later.
 export const DEVICE_READS = 24;
+// Batch requests on the phone: ten titles each, so this many settle 800 titles, a whole library
+// but the largest, in one sync a person started (several minutes, the import banner showing).
+// Spread over back-fills of DEVICE_READS requests, a live 721-title back-fill took hours (Dec 18
+// 2026). The hour's budget still bounds it; a background refresh keeps BACKGROUND_READS.
+export const DEVICE_BATCH_READS = 80;
 
 export const xbox = {
   id: 'xbox',
@@ -368,9 +373,10 @@ export const xbox = {
     // read is done: a few titles a refresh (the rest wait as deferred titles, read by the next syncs),
     // never a long read iOS stops before anything is saved - its requests spent for nothing
     const hourly = budget;
+    const onDevice = !ctx.background?.() && !!ctx.onDevice?.();
     if (ctx.background?.()) budget = Math.min(budget, BACKGROUND_READS);
-    else if (ctx.onDevice?.()) budget = Math.min(budget, DEVICE_READS);
-    const backgroundCap = budget < hourly;
+    else if (onDevice) budget = Math.min(budget, DEVICE_READS);
+    let backgroundCap = budget < hourly; // held by the app's short read, not by the hour
     const items = [];
     const deferredIds = [];
     let missing = 0;
@@ -444,8 +450,13 @@ export const xbox = {
           batchState = { refused_at: Date.now(), status, size };
           return false;
         };
+        // on the phone the batch gets its own, larger allowance (the per-title reads after it
+        // keep theirs); a pass this allowance ends leaves the rest to the back-fill's batch, two
+        // minutes on, not to one-by-one reads at ten times the cost
+        if (onDevice) { budget = Math.min(hourly, DEVICE_BATCH_READS); backgroundCap = DEVICE_BATCH_READS < hourly; }
         let i = 0;
         let spotChecked = false;
+        let failed = 0;
         while (i < want.length && budget > 0) {
           const ids = want.slice(i, i + size);
           budget--;
@@ -460,15 +471,21 @@ export const xbox = {
                 groups: ids.map((titleId) => ({ name: 'Hero', titleId })),
                 stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })),
               }),
-            }, { retries: 1 });
+            }, { retries: 1, timeoutMs: 60_000 }); // ten titles' worth of work: longer than one title's
           } catch (err) {
             if (err.auth) throw err;
             if (err.rateLimited) { budget = 0; break; }
             if (err.status === 400 || err.status === 413) { if (refused(null, err.status, ids)) continue; break; }
-            // refused outright (no such endpoint on this plan): per-title reads for a week; a
-            // server or network error: per-title reads this sync only
-            if (err.status >= 400 && err.status < 500) batchState = { refused_at: Date.now(), status: err.status };
-            break;
+            // refused outright (no such endpoint on this plan): per-title reads for a week
+            if (err.status >= 400 && err.status < 500) { batchState = { refused_at: Date.now(), status: err.status }; break; }
+            // a server or network error (the service timing out, a phone's connection dropping)
+            // says nothing about the shape: these titles are read one by one and the next request
+            // goes on. Three such errors end the batch for this sync. (A live phone sync lost its
+            // batch to one error and read the rest one by one, Dec 18 2026.)
+            if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), error: String(err.message || err).slice(0, 200) });
+            if (++failed >= 3) break;
+            i += ids.length;
+            continue;
           }
           // the stats service's own refusal comes through OpenXBL as a 200 with its code inside
           const code = envelopeCode(reply);
@@ -501,6 +518,9 @@ export const xbox = {
           batchState = { ok_at: Date.now(), size };
           i += ids.length;
         }
+        // the phone's one-by-one reads: their own short allowance, and none when the batch ran out
+        // of requests with titles still to ask (the back-fill's batch takes those, two minutes on)
+        if (onDevice) budget = i < want.length && budget <= 0 ? 0 : Math.min(budget, DEVICE_READS);
       }
     }
     for (const t of titles) {
