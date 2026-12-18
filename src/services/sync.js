@@ -23,6 +23,8 @@ import { deltaRecorder } from './sync/delta.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
+/** Steam titles per enrichment run on the phone (a run is saved only when it ends). */
+export const DEVICE_STEAM_ENRICH = 20;
 // a lifetime total above a hundred years is a bad reading (a value in seconds or ms), not play
 const MAX_READING_MIN = 100 * 366 * 1440;
 const CRUMB_MIN = 2; // a remainder this small after a recorded sitting is its rounding, not other play
@@ -773,10 +775,15 @@ export class SyncService {
     return p;
   }
 
-  async _enrich(accountId, { limit = 300 } = {}) {
+  async _enrich(accountId, { limit } = {}) {
     const account = this.account(accountId);
     const provider = providers[account?.platform];
     if (!account || !provider?.enrich) return null;
+    // A run's replies are saved together at its end. Steam paces a title at ~2 s (the store's limit),
+    // so 300 titles took 10 minutes: on a phone the app was suspended first, nothing was kept, and
+    // the next run asked the same titles again (1,482 calls, no achievements). On the phone, small
+    // runs, each saved, then the next 5 s later.
+    limit ??= this.onDevice && account.platform === 'steam' ? DEVICE_STEAM_ENRICH : 300;
     const entries = this.db.prepare('SELECT * FROM entries WHERE account_id = ? AND baseline_min > 0 AND enriched_at IS NULL ORDER BY baseline_min DESC LIMIT ?').all(accountId, limit);
     const live = this.lease(accountId);
     let out = { updated: 0, anchored: 0, remaining: 0 };

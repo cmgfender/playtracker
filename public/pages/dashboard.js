@@ -1,6 +1,6 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, STATUSES, cover, icon, api, toast, fail, modal,
-  rerender, state, syncMessage, plural, MARK, tagline, dayLabel,
+  rerender, state, syncMessage, importing, plural, MARK, tagline, dayLabel,
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
@@ -38,7 +38,7 @@ function trackingHealth(accounts) {
   if (!on.length && window.vestigoApp?.demo) return null;
   const failing = on.filter((a) => a.last_status === 'error' && !a.syncing);
   if (failing.length) return { level: 'bad', text: `${failing[0].name} sync failed${failing.length > 1 ? ` (+${failing.length - 1} more)` : ''}`, action: 'Fix' };
-  const warning = on.find(a => a.last_status === 'warning' && !a.syncing);
+  const warning = on.find(a => a.last_status === 'warning' && !a.syncing && importing(a.last_error) == null);
   if (warning && state.runtime === 'ios') return { level: 'warn', text: `${warning.name} needs attention`, action: 'Accounts' };
   const paused = accounts.length - on.length;
   if (paused) return { level: 'warn', text: `${plural(paused, 'account')} paused`, action: 'Resume' };

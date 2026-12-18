@@ -1547,6 +1547,7 @@ function setOffline(t) {
   if (next === state.offline) return;
   state.offline = next;
   paintOffline();
+  scheduleReconnect(true);
 }
 function paintOffline() {
   document.documentElement.classList.toggle('is-offline', !!state.offline);
@@ -1556,7 +1557,42 @@ function paintOffline() {
   const when = t && new Date(t).toDateString() !== new Date().toDateString() ? `${fmtDate(t)} ${fmtTime(t)}` : fmtTime(t);
   bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Retry</button>` : '';
 }
-window.addEventListener('online', () => {
+// The 'online' event fires only when the device's own network returns, never when an unreachable
+// server comes back (asleep, restarting, out of reach away from home). While the offline bar shows,
+// ask the server now and then (10 s, doubling to a minute; at once when the page is shown again) and
+// reload the view as soon as it answers.
+let reconnectTimer = 0;
+let reconnectDelay = 0;
+function scheduleReconnect(reset = false) {
+  clearTimeout(reconnectTimer);
+  if (reset) reconnectDelay = 0;
+  if (!state.offline || state.runtime === 'ios') { reconnectDelay = 0; return; }
+  reconnectDelay = Math.min(reconnectDelay ? reconnectDelay * 2 : 10_000, 60_000);
+  reconnectTimer = setTimeout(probeServer, reconnectDelay);
+}
+let probing = false;
+async function probeServer() {
+  if (!state.offline || probing) return;
+  if (document.hidden) { scheduleReconnect(); return; }
+  probing = true;
+  let back = false;
+  try {
+    // any answer from the server itself counts (a sign-in request too); the service worker's saved
+    // copy carries X-Vestigo-Offline and does not
+    const res = await fetch('/api/v1/auth/status', { cache: 'no-store', signal: AbortSignal.timeout(9000) });
+    back = !res.headers.get('X-Vestigo-Offline');
+  } catch { /* still out of reach */ }
+  probing = false;
+  if (!state.offline) return;
+  if (back) reconnect();
+  // a view that can't be reloaded now (typing, Remember) keeps the bar: ask again later
+  if (state.offline) scheduleReconnect();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.offline) { scheduleReconnect(true); probeServer(); }
+});
+window.addEventListener('online', () => reconnect());
+function reconnect() {
   // A local library never needs a reload when Wi-Fi comes back. The
   // device-check event refreshes status after an actual account check.
   if (state.runtime === 'ios' || state.needLogin || !$('#app .shell') || ['remember','history'].includes(state.view)) return;
@@ -1568,7 +1604,7 @@ window.addEventListener('online', () => {
     return;
   }
   rerender();
-});
+}
 
 // ---------- sync polling ----------
 const syncLabel = () => {
@@ -1687,6 +1723,16 @@ function endSyncProgress() {
   paintAccountSync([]);
 }
 
+/**
+ * A first import bigger than the platform's hourly allowance (Xbox through OpenXBL: 150 requests an
+ * hour) waits for the next hours on purpose. Its note is progress, not a problem: never
+ * "needs attention" in red. The number of titles still to come, or null.
+ */
+export function importing(detail) {
+  const m = /^(\d+) titles deferred to stay within the OpenXBL hourly limit/.exec(detail || '');
+  return m && !detail.includes(';') ? Number(m[1]) : null;
+}
+
 export function syncMessage(detail) {
   if (state.runtime !== 'ios' || !detail) return detail;
   if (/^(Network error talking to |Request to .+ timed out after )/i.test(detail)) {
@@ -1736,6 +1782,10 @@ async function syncDone(accounts, refresh) {
     toast(`${a?.name || failed.account_name || 'Sync'} sync failed${failed.error ? ` — ${syncMessage(failed.error)}` : ''}`, { bad: true, ms: Infinity, action: { ...review, label: 'Fix' } });
   } else if (local && incomplete) {
     toast('Couldn’t confirm the sync. Check the latest result in Accounts.', { bad: true, action: review });
+  } else if (local && warning && importing(warning.error) != null) {
+    const a = accounts.find(x => x.id === warning.account_id);
+    const left = importing(warning.error);
+    toast(`${a?.name || 'Xbox'} is still importing · ${plural(left, 'title')} ${left === 1 ? 'comes' : 'come'} in over the next hours, within OpenXBL’s hourly limit`);
   } else if (local && warning) {
     const a = accounts.find(x => x.id === warning.account_id);
     toast(`${a.name} needs attention. ${syncMessage(warning.error) || 'Check the warning in Accounts.'}`, { bad: true, action: review });
