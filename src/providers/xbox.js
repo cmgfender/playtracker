@@ -38,14 +38,16 @@ export function findMinutesPlayed(obj) {
   return null;
 }
 
-/** Titles whose playtime one player/stats request asks for (OpenXBL takes far more; kept modest). */
-export const BATCH_TITLES = 100;
+/**
+ * Titles one player/stats request asks for, each as a Hero group beside its MinutesPlayed stat: the
+ * stats service refused 12 and took 10 (live, Dec 18 2026). The stat list alone, without the groups,
+ * it answers with empty collections whatever the size: that shape never worked.
+ */
+export const BATCH_TITLES = 10;
 /** Fewer titles to read than this: one request each, as always (a batch saves nothing). */
 export const BATCH_MIN = 5;
 /** The smallest batch worth asking: a 400 at this size means the request itself is wrong. */
 export const BATCH_FLOOR = 5;
-/** Titles a request may name a Hero group for: the stats service refused 12 and took 10 (live, Dec 18 2026). */
-export const BATCH_GROUPS = 10;
 /** After OpenXBL refused the batch endpoint, per-title reads only, asking again after this. */
 export const BATCH_RETRY = 7 * 24 * 3_600_000;
 
@@ -66,12 +68,13 @@ export function errorText(reply) {
 /**
  * MinutesPlayed per title from a player/stats (batch) reply: Map titleId -> minutes, or null for a
  * title the reply answered without the stat. Null when the reply can't be trusted to speak for
- * every title asked (not arranged by our player, and no stat in it carries a title id we asked
- * for): those are read one by one.
+ * every title asked: it is neither arranged by our player nor an echo of the Hero group of every
+ * title asked, and no stat in it carries a title id we asked for. Those are read one by one.
  */
 export function batchMinutes(reply, ids, xuid = null) {
   const asked = new Set(ids.map(String));
   const found = new Map();
+  const echoed = new Set();
   let arranged = false;
   const walk = (o, d = 0) => {
     if (!o || typeof o !== 'object' || d > 10) return;
@@ -80,7 +83,12 @@ export function batchMinutes(reply, ids, xuid = null) {
     // title absent from the stats has no playtime stat (many Xbox 360 and PC titles)
     if (xuid != null && String(o.arrangebyfield ?? '').toLowerCase() === 'xuid' && String(o.arrangebyfieldid ?? '') === String(xuid)) arranged = true;
     const id = o.titleid ?? o.titleId ?? o.TitleId;
-    if (id != null && asked.has(String(id)) && String(o.name ?? o.Name ?? '').toLowerCase() === 'minutesplayed') {
+    const name = String(o.name ?? o.Name ?? '').toLowerCase();
+    // the Hero group of a title the service has no stat for comes back echoed, with an empty stat
+    // list (live, Dec 18 2026: ten Xbox 360 titles as ten empty groups and no stat list at all).
+    // The request was understood and that title answered: it has no playtime stat.
+    if (id != null && asked.has(String(id)) && name === 'hero') echoed.add(String(id));
+    if (id != null && asked.has(String(id)) && name === 'minutesplayed') {
       const raw = o.value ?? o.Value;
       const n = raw == null || String(raw).trim() === '' ? NaN : Number(raw);
       const minutes = Number.isFinite(n) ? Math.floor(n) : null;
@@ -89,7 +97,8 @@ export function batchMinutes(reply, ids, xuid = null) {
     for (const v of Object.values(o)) walk(v, d + 1);
   };
   walk(reply);
-  if (!found.size && !arranged) return null;
+  const echo = [...asked].every((id) => echoed.has(id));
+  if (!found.size && !arranged && !echo) return null;
   const out = new Map();
   for (const id of asked) out.set(id, found.get(id) ?? null);
   return out;
@@ -329,7 +338,7 @@ export const xbox = {
     limitations: [
       'Requires the third-party OpenXBL service (Microsoft offers no public consumer API).',
       'Minutes need one request per title; only titles whose last-played time changed are re-queried, the rest reuse the stored value.',
-      'Playtime is read many titles a request (player/stats): a 1,000-title first import takes about a dozen requests, or about a hundred when the stats service only takes ten titles at once. If it refuses the batch, titles are read one by one and a large first import is spread over several hourly budgets; deferred titles are imported as history once fetched.',
+      'Playtime is read ten titles a request (player/stats, a Hero group and a MinutesPlayed stat per title): a 1,000-title first import takes about a hundred requests. If the stats service refuses the batch, titles are read one by one and a large first import is spread over several hourly budgets; deferred titles are imported as history once fetched.',
       'Some titles (apps, some backward-compatible 360 games) have no MinutesPlayed stat - tracked from last played only.',
       'The MinutesPlayed stat can lag a session by several minutes.',
       'Exact endpoint shapes are not officially documented; responses are parsed defensively.',
@@ -384,7 +393,7 @@ export const xbox = {
     // most recently played first so active games are always fresh
     titles.sort((a, b) => Date.parse(b.titleHistory?.lastTimePlayed || 0) - Date.parse(a.titleHistory?.lastTimePlayed || 0));
     // Playtime in batches: one player/stats request answers BATCH_TITLES titles, where a per-title
-    // read costs a request each - a first import of 1,000 titles fits in ~10 requests, not seven
+    // read costs a request each - a first import of 1,000 titles fits in ~100 requests, not seven
     // hours of the hourly limit. Asked for every title the loop below might read (a few extra cost
     // nothing); a title the batch didn't settle is read one by one, as before.
     const batched = new Map();
@@ -403,25 +412,21 @@ export const xbox = {
         if (!e || ch || !e.playtime_min || readSoon[id] || id in deferredSince || statFailures[id]) want.push(id);
       }
       if (want.length >= BATCH_MIN) {
-        // Two request shapes. The stat list alone names every title (the service took 100 at
-        // once); with a Hero group per title beside it, the shape OpenXBL documents, the service
-        // refused 12 titles as malformed and took 10 (live, Dec 18 2026). The stat list is asked
-        // first; a reply it does not arrange by our player means it wants the groups: then the
-        // request carries them and names BATCH_GROUPS titles at most. A 400 halves the request
-        // (from the size actually asked) down to BATCH_FLOOR; the shape and size that work are
-        // kept in state.stats_batch, so the next sync starts there.
-        let groups = batchState?.groups === true;
-        const cap = () => (groups ? BATCH_GROUPS : BATCH_TITLES);
-        let size = Math.min(cap(), Math.max(BATCH_FLOOR, Math.floor(Number(batchState?.size)) || cap()));
+        // The request names each title twice, the shape OpenXBL documents: a Hero group and a
+        // MinutesPlayed stat. The service answers the titles it has the stat for in a stat list
+        // arranged by our player, and echoes the group of a title it has no stat for, empty
+        // (live, Dec 18 2026). A 400 halves the request (from the size actually asked) down to
+        // BATCH_FLOOR; a refusal there ends the batch for a week. The size that works is kept in
+        // state.stats_batch, so the next sync starts there.
+        let size = Math.min(BATCH_TITLES, Math.max(BATCH_FLOOR, Math.floor(Number(batchState?.size)) || BATCH_TITLES));
         const sample = (reply, ids, status) => {
-          if (samples.length < 6) samples.push({ batch: true, titles: ids.length, groups, at: new Date().toISOString(), ...(status ? { status } : {}), ...errorText(reply), ...outline(reply) });
+          if (samples.length < 6) samples.push({ batch: true, titles: ids.length, at: new Date().toISOString(), ...(status ? { status } : {}), ...errorText(reply), ...outline(reply) });
         };
-        // a refusal: a smaller request, then the other shape, then give the batch up for a week
+        // a refusal: a smaller request, then give the batch up for a week
         const refused = (reply, status, ids) => {
           sample(reply, ids, status);
           if (ids.length > BATCH_FLOOR) { size = Math.max(BATCH_FLOOR, Math.floor(ids.length / 2)); return true; }
-          if (!groups) { groups = true; size = BATCH_GROUPS; return true; }
-          batchState = { refused_at: Date.now(), status, size, groups };
+          batchState = { refused_at: Date.now(), status, size };
           return false;
         };
         let i = 0;
@@ -436,7 +441,7 @@ export const xbox = {
               body: JSON.stringify({
                 arrangebyfield: 'xuid',
                 xuids: [String(xuidNow)],
-                ...(groups ? { groups: ids.map((titleId) => ({ name: 'Hero', titleId })) } : {}),
+                groups: ids.map((titleId) => ({ name: 'Hero', titleId })),
                 stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })),
               }),
             }, { retries: 1 });
@@ -455,14 +460,13 @@ export const xbox = {
           if (code === 429) { budget = 0; break; }
           const got = code >= 400 ? null : batchMinutes(reply, ids, xuidNow);
           if (!got) {
+            // a reply naming none of the titles asked, neither a stat nor an echoed group, says
+            // nothing about them: noted, and this sync reads the rest one by one
             sample(reply, ids, code || 200);
-            // not arranged by our player: the service wants the groups (the list alone was
-            // answered with empty collections, live) - once; a second such reply ends the batch
-            if (!groups) { groups = true; size = Math.min(size, BATCH_GROUPS); continue; }
             break;
           }
           for (const [id, m] of got) batched.set(id, m);
-          batchState = { ok_at: Date.now(), size, groups };
+          batchState = { ok_at: Date.now(), size };
           i += ids.length;
         }
       }
@@ -520,7 +524,9 @@ export const xbox = {
         items.push({ ...base, playtimeMin: existing.playtime_min });
         continue;
       }
-      const inBatch = batched.has(extId);
+      // a batch that answered a title without the stat never takes minutes the title already
+      // has: that title is read one by one, as it would be without the batch
+      const inBatch = batched.has(extId) && !(batched.get(extId) == null && existing?.playtime_min > 0);
       if (!inBatch && budget <= 0) { deferredIds.push(extId); continue; }
       if (!inBatch) budget--;
       if (recheckOnly) rechecks++;

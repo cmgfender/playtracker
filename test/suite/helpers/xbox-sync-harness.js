@@ -91,7 +91,7 @@ export const HOME_IDS = ['750323071', '1022622766', '714681658'];
  * minutes: number | 'absent' | 'novalue', achievements: [ms|null], achStatus }.
  */
 export class FakeXbl {
-  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false, batchMax = Infinity, groupsMax = Infinity, needsGroups = false } = {}) {
+  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false, batchMax = Infinity, groupsMax = 10, needsGroups = true, dropFromBatch = [] } = {}) {
     // batch: answer POST player/stats (MinutesPlayed for many titles at once); off, it is a 404.
     // batchMax / groupsMax: more stats / groups than this in one request is refused the way the
     // stats service does it, a 400 (inside OpenXBL's 200 envelope when wrapping). needsGroups:
@@ -100,6 +100,9 @@ export class FakeXbl {
     this.batchMax = batchMax;
     this.groupsMax = groupsMax;
     this.needsGroups = needsGroups;
+    // titles whose MinutesPlayed the batch reply leaves out although they have it (the per-title
+    // reply still carries it): what a reply that drops a stat does to stored minutes
+    this.dropFromBatch = new Set(dropFromBatch.map(String));
     this.key = key;
     this.xuid = xuid;
     this.limit = limit;
@@ -217,9 +220,11 @@ export class FakeXbl {
       }
       case 'batch': {
         if (!this.batch) { rec.status = 404; return json(404, { error: 'Not Found' }, h); }
-        // as the live service answers (Dec 18 2026): a body without arrangebyfield and this player
-        // (or, when it insists on them, without a Hero group per title) gets empty groups and an
-        // empty stat list, status 200, arranged by nobody; too many groups or stats is a 400
+        // as the live service answers (Dec 18 2026): a body without arrangebyfield and this player,
+        // or without a Hero group per title (the stat list alone), gets empty groups and an empty
+        // stat list, status 200, arranged by nobody; more than ten groups (or too many stats) is a
+        // 400; titles without the stat get their Hero group echoed, empty, and when no asked title
+        // has the stat the reply is those echoes and an empty stat list (no arrangement at all)
         const b = rec.body;
         const groupIds = Array.isArray(b.groups) ? b.groups.filter((g) => g && g.name === 'Hero').map((g) => String(g.titleId)) : [];
         rec.groups = groupIds.length;
@@ -236,11 +241,12 @@ export class FakeXbl {
         const stats = [];
         for (const id of rec.asked) {
           const t = this.titles.get(id);
-          if (!t || t.minutes === 'absent') continue;
+          if (!t || t.minutes === 'absent' || this.dropFromBatch.has(id)) continue;
           const base = { xuid: this.xuid, scid: `00000000-0000-0000-0000-0000${id.padStart(8, '0')}`, titleid: id, name: 'MinutesPlayed', type: 'Integer', properties: { DisplayName: 'Minutes Played' } };
           stats.push(typeof t.minutes === 'number' ? { ...base, value: String(t.minutes) } : base);
         }
         const groups = groupIds.map((id) => ({ name: 'Hero', titleid: id, statlistscollection: [] }));
+        if (groups.length && !stats.length) return json(200, this.body({ groups, statlistscollection: [] }), h);
         return json(200, this.body({ groups, statlistscollection: [{ arrangebyfield: 'xuid', arrangebyfieldid: this.xuid, stats }] }), h);
       }
       case 'presence': {
