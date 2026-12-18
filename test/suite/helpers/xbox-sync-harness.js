@@ -91,12 +91,15 @@ export const HOME_IDS = ['750323071', '1022622766', '714681658'];
  * minutes: number | 'absent' | 'novalue', achievements: [ms|null], achStatus }.
  */
 export class FakeXbl {
-  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false, batchMax = Infinity } = {}) {
+  constructor({ key = 'xbl-key-A', xuid = '2533274800000001', limit = 150, includeXuid = true, wrap = true, enrichLatencyMs = 1100, batch = false, batchMax = Infinity, groupsMax = Infinity, needsGroups = false } = {}) {
     // batch: answer POST player/stats (MinutesPlayed for many titles at once); off, it is a 404.
-    // batchMax: more titles than this in one request is refused the way the stats service does
-    // it, a 400 (inside OpenXBL's 200 envelope when wrapping)
+    // batchMax / groupsMax: more stats / groups than this in one request is refused the way the
+    // stats service does it, a 400 (inside OpenXBL's 200 envelope when wrapping). needsGroups:
+    // a request without a group per title is answered with empty collections, not arranged
     this.batch = batch;
     this.batchMax = batchMax;
+    this.groupsMax = groupsMax;
+    this.needsGroups = needsGroups;
     this.key = key;
     this.xuid = xuid;
     this.limit = limit;
@@ -214,15 +217,17 @@ export class FakeXbl {
       }
       case 'batch': {
         if (!this.batch) { rec.status = 404; return json(404, { error: 'Not Found' }, h); }
-        // as the live service answers (Dec 18 2026): a body without arrangebyfield, this player
-        // and a group per title gets empty groups and an empty stat list, status 200
+        // as the live service answers (Dec 18 2026): a body without arrangebyfield and this player
+        // (or, when it insists on them, without a Hero group per title) gets empty groups and an
+        // empty stat list, status 200, arranged by nobody; too many groups or stats is a 400
         const b = rec.body;
         const groupIds = Array.isArray(b.groups) ? b.groups.filter((g) => g && g.name === 'Hero').map((g) => String(g.titleId)) : [];
-        const wellFormed = b.arrangebyfield === 'xuid' && Array.isArray(b.xuids) && b.xuids.map(String).includes(this.xuid)
-          && rec.asked.length > 0 && rec.asked.every((id) => groupIds.includes(id));
+        rec.groups = groupIds.length;
+        const wellFormed = b.arrangebyfield === 'xuid' && Array.isArray(b.xuids) && b.xuids.map(String).includes(this.xuid) && rec.asked.length > 0
+          && (!this.needsGroups || rec.asked.every((id) => groupIds.includes(id)));
         if (!wellFormed) return json(200, this.body({ groups: [], statlistscollection: [] }), h);
-        if (rec.asked.length > this.batchMax) {
-          const refusal = { Description: 'The request is invalid.', ErrorType: 'InvalidRequest' };
+        if (rec.asked.length > this.batchMax || groupIds.length > this.groupsMax) {
+          const refusal = { Description: 'Invalid Request', ErrorType: 'InvalidRequestError' };
           if (!this.wrap) { rec.status = 400; return json(400, refusal, h); }
           return json(200, { content: refusal, code: 400 }, h);
         }
