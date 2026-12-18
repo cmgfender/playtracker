@@ -387,6 +387,29 @@ Nothing reaches the published image without passing the checks:
 
 The code is open source under the MIT license, so all of it can be read and checked.
 
+## FAQ
+
+**What is Vestigo?**
+A free, open-source, self-hosted game playtime tracker. It reads your lifetime playtime from Steam, Xbox, PlayStation and Nintendo Switch on a schedule and turns the difference into dated play sessions, stats and achievements.
+
+**How do I install Vestigo on Unraid?**
+Open **Apps** in the Unraid web UI, search for **Vestigo** and click **Install** ([Community Apps listing](https://ca.unraid.net/apps/vestigo-07t8p2q1u7vhq6)). No fields need changing. Then open the WebUI on port 7720.
+
+**Can I run it without Unraid?**
+Yes. Any machine with Docker works: see [Docker](#docker). It is a single container with no database server.
+
+**Does it track Nintendo Switch playtime?**
+Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
+
+**Is there an iPhone or Apple TV app?**
+Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) for iPhone, iPad and Apple TV connects to your server for free.
+
+**Is it free?**
+Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.
+
+**What happened to PlayTracker?**
+It was renamed Vestigo. Existing installs keep updating with nothing to change: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).
+
 ## Help & contact
 
 - Help with Vestigo: help@charleschuckcharlie.com (attach the file from System › Diagnostics after looking it over)
