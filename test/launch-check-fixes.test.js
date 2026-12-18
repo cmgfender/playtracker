@@ -1,6 +1,9 @@
 // Launch check (Dec 17): fixes for the web and data findings. WEB-4 a sort name from Object.prototype,
 // WEB-5 formula cells in CSV exports, WEB-6 cover_url schemes, WEB-8 a page address with a dot, A-1 an
 // undone dates fix losing a date, SEC-C1 a full token in the URL, D-1 a corrupt kept-answers file.
+// (the estimation tests below place play on calendar days: pinned to UTC, as the Xbox suite is,
+// so a Mac in New York sees the same days as CI)
+import './suite/helpers/xbox-sync-tz.js';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
