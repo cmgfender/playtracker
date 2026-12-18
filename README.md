@@ -4,6 +4,10 @@
 
 A self-hosted game playtime and session tracker for Docker and Unraid. It's fast, mobile-friendly and has a full API.
 
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
+</p>
+
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. It is free with your own server, or runs the same engine on the phone with no server. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
@@ -56,14 +60,24 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - A weekly summary through the webhook: last week's hours, top games, new games and achievements.
   - Installable as a mobile web app (PWA).
 
+## Screenshots
+
 <p>
-  <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for tonight" width="49%">
+  <img src="docs/screenshots/game.png" alt="Vestigo game page: lifetime hours, tracked and pre-tracking time, sessions and achievements for one game" width="49%">
+  <img src="docs/screenshots/year-in-review.png" alt="Vestigo Year in review: hours played, game of the year, longest streak and best month" width="49%">
   <img src="docs/screenshots/activity.png" alt="Vestigo Activity page: playtime per day by platform" width="49%">
   <img src="docs/screenshots/insights.png" alt="Vestigo Insights page: findings from your play" width="49%">
-  <img src="docs/screenshots/legends.png" alt="Vestigo Legends page: your eras and series" width="49%">
 </p>
 
-<sub>Screenshots from the demo library (<code>npm run demo</code>).</sub>
+On a phone (installable as a web app):
+
+<p>
+  <img src="docs/screenshots/phone-today.png" alt="Vestigo Today page on a phone, dark theme" width="32%">
+  <img src="docs/screenshots/phone-game.png" alt="Vestigo game page on a phone, light theme" width="32%">
+  <img src="docs/screenshots/phone-activity.png" alt="Vestigo Activity page on a phone, dark theme" width="32%">
+</p>
+
+<sub>All screenshots come from the built-in demo library (<code>npm run demo</code>), with no real accounts.</sub>
 
 ## Quick start
 
