@@ -159,7 +159,7 @@ test('Xbox in the iOS background: a few playtime reads per sync, the rest deferr
   assert.ok(next({ deferred_by: null }) >= at + 60 * 60_000);
 });
 
-test('Xbox in the iOS background with batched playtime: one request reads 60 titles, nothing deferred', async () => {
+test('Xbox in the iOS background with batched playtime: six requests of ten read 60 titles, nothing deferred', async () => {
   const titles = Array.from({ length: 60 }, (_, i) => ({ titleId: String(1000 + i), name: `Game ${i}`, type: 'Game', titleHistory: { lastTimePlayed: new Date(Date.now() - i * 3_600_000).toISOString() } }));
   let stats = 0;
   const batches = [];
@@ -175,10 +175,11 @@ test('Xbox in the iOS background with batched playtime: one request reads 60 tit
     return json({});
   };
   const r = await xbox.fetchLibrary({ id: 2, platform: 'xbox', config: { api_key: 'k' }, state: {} }, ctxWith({ background: () => true, remainingBudget: (l) => l }));
-  assert.equal(batches.length, 1);
-  assert.deepEqual(batches[0].xuids, ['2533']);
-  assert.equal(batches[0].stats.length, 60);
-  assert.ok(batches[0].stats.every((x) => x.name === 'MinutesPlayed'));
+  assert.equal(batches.length, 6, 'ten titles a request, within the background allowance of 12');
+  assert.ok(batches.every((b) => b.arrangebyfield === 'xuid' && b.xuids.length === 1 && b.xuids[0] === '2533'));
+  assert.ok(batches.every((b) => b.stats.length <= 10 && b.groups.length === b.stats.length));
+  assert.equal(batches.reduce((n, b) => n + b.stats.length, 0), 60);
+  assert.ok(batches.every((b) => b.stats.every((x) => x.name === 'MinutesPlayed') && b.groups.every((g) => g.name === 'Hero')));
   assert.equal(stats, 0);
   assert.equal(r.items.length, 60);
   assert.ok(r.items.every((i) => i.playtimeMin === 90));

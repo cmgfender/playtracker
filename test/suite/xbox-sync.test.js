@@ -14,6 +14,7 @@ import path from 'node:path';
 import {
   MIN, HOUR, DAY, T0, clock, FakeXbl, device, setup, unbalanced, badRollups, futureSessions, unexpectedHosts, restoreFetch, HOME_IDS,
 } from './helpers/xbox-sync-harness.js';
+import { batchMinutes } from '../../src/providers/xbox.js';
 
 /** Invariants that must hold after anything the app does. */
 async function invariants(h, label = '') {
@@ -235,7 +236,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
   const statsCalls = (x) => x.count('stats');
   const batchCalls = (x) => x.count('batch');
 
-  test('a first import of 1,005 titles reads every playtime in 11 batch requests, all as history, with nothing deferred', async () => {
+  test('a first import of 1,005 titles reads every playtime in 101 batch requests of ten, all as history, with nothing deferred', async () => {
     const h = await setup();
     try {
       const x = new FakeXbl({ limit: 150, batch: true });
@@ -243,9 +244,9 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const acc = await h.link(x);
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
-      assert.equal(batchCalls(x), 11, 'ceil(1005 / 100) batch requests');
+      assert.equal(batchCalls(x), 101, 'ceil(1005 / 10) batch requests');
       assert.equal(statsCalls(x), 0, 'no per-title reads');
-      assert.ok(x.calls.every((c) => c.ep !== 'batch' || c.asked.length <= 100), 'at most 100 titles a batch');
+      assert.ok(x.calls.every((c) => c.ep !== 'batch' || (c.asked.length <= 10 && c.groups === c.asked.length)), 'at most ten titles a batch, each with its Hero group');
       assert.equal(h.entries(acc.id).length, ids.length);
       assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
       assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred');
@@ -256,7 +257,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
-  test('the batch asks for the stat list arranged by xuid for the player, a MinutesPlayed stat per title and no groups', async () => {
+  test('the batch asks, arranged by xuid for the player, for a Hero group and a MinutesPlayed stat per title, ten titles at most', async () => {
     const h = await setup();
     try {
       const x = new FakeXbl({ batch: true });
@@ -264,13 +265,18 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const acc = await h.link(x);
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
-      const [call] = x.calls.filter((c) => c.ep === 'batch');
-      assert.ok(call, 'one batch request');
-      assert.equal(call.body.arrangebyfield, 'xuid');
-      assert.deepEqual(call.body.xuids, [x.xuid]);
-      assert.equal(call.body.groups, undefined, 'no Hero groups: the service takes ten of those at most');
-      assert.deepEqual(call.body.stats.map((s) => s.name), ids.map(() => 'MinutesPlayed'));
-      assert.deepEqual([...call.body.stats.map((s) => String(s.titleId))].sort(), [...ids].sort(), 'every title asked once');
+      const calls = x.calls.filter((c) => c.ep === 'batch');
+      assert.equal(calls.length, 2, 'ten titles, then two');
+      const asked = [];
+      for (const call of calls) {
+        assert.equal(call.body.arrangebyfield, 'xuid');
+        assert.deepEqual(call.body.xuids, [x.xuid]);
+        assert.ok(call.body.stats.length <= 10);
+        assert.deepEqual(call.body.stats.map((s) => s.name), call.body.stats.map(() => 'MinutesPlayed'));
+        assert.deepEqual(call.body.groups.map((g) => [g.name, String(g.titleId)]), call.body.stats.map((s) => ['Hero', String(s.titleId)]), 'a Hero group beside each stat, the shape OpenXBL documents');
+        asked.push(...call.body.stats.map((s) => String(s.titleId)));
+      }
+      assert.deepEqual([...asked].sort(), [...ids].sort(), 'every title asked once');
       assert.equal(h.entry(acc.id, ids[3]).playtime_min, 33, 'answered: the batch is trusted');
       assert.equal(x.count('stats'), 0, 'no per-title reads');
       await invariants(h);
@@ -280,31 +286,31 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
   test('a request the stats service refuses as too big (400 inside the 200 envelope) is halved until it is accepted; that size is kept', async () => {
     const h = await setup();
     try {
-      const x = new FakeXbl({ limit: 150, batch: true, batchMax: 40 });
-      const ids = library(x, 1005, { base: 30 });
+      const x = new FakeXbl({ limit: 150, batch: true, groupsMax: 7 });
+      const ids = library(x, 60, { base: 30 });
       const acc = await h.link(x);
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
       const sizes = x.calls.filter((c) => c.ep === 'batch').map((c) => c.asked.length);
-      assert.deepEqual(sizes.slice(0, 3), [100, 50, 25], 'halved twice, then accepted');
-      assert.equal(sizes.length, 2 + Math.ceil(1005 / 25), 'two refusals, then 25 titles a request');
+      assert.deepEqual(sizes.slice(0, 2), [10, 5], 'halved once, then accepted');
+      assert.equal(sizes.length, 1 + Math.ceil(60 / 5), 'one refusal, then five titles a request');
       assert.equal(statsCalls(x), 0, 'no per-title reads');
       assert.equal(h.entries(acc.id).length, ids.length);
       assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
       assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred');
       const acct = await h.account(acc.id);
       const refusals = (acct.missing_minutes_samples || []).filter((s) => s.batch);
-      assert.equal(refusals.length, 2, 'each refusal is a diagnostics sample');
+      assert.equal(refusals.length, 1, 'the refusal is a diagnostics sample');
       assert.equal(refusals[0].status, 400);
+      assert.equal(refusals[0].titles, 10);
       assert.equal(refusals[0].error, 'InvalidRequestError: Invalid Request');
-      assert.equal(refusals[0].groups, false);
       // a week of play on many titles: the next sync starts at the size that worked
       const before = x.calls.length;
       clock.advance(DAY);
-      for (const id of ids.slice(0, 60)) x.play(id, { end: Date.now() - 10 * MIN, minutes: 5 });
+      for (const id of ids.slice(0, 30)) x.play(id, { end: Date.now() - 10 * MIN, minutes: 5 });
       await h.sync(acc.id);
       const again = x.callsSince(before).filter((c) => c.ep === 'batch').map((c) => c.asked.length);
-      assert.ok(again.length >= 1 && again.every((n) => n <= 25), `no request over 25 titles: ${again}`);
+      assert.ok(again.length >= 1 && again.every((n) => n <= 5), `no request over 5 titles: ${again}`);
       await invariants(h);
     } finally { await h.close(); }
   });
@@ -312,14 +318,14 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
   test('refused even at the smallest request: titles are read one by one, and the batch is asked again only a week later', async () => {
     const h = await setup();
     try {
-      const x = new FakeXbl({ limit: 150, batch: true, batchMax: 4 });
+      const x = new FakeXbl({ limit: 150, batch: true, groupsMax: 4 });
       const ids = library(x, 30, { base: 30 });
       const acc = await h.link(x);
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
       const sizes = x.calls.filter((c) => c.ep === 'batch').map((c) => c.asked.length);
-      assert.deepEqual(sizes, [30, 15, 7, 5, 10, 5], 'halved to the floor, then once more with groups, then given up');
-      assert.deepEqual(x.calls.filter((c) => c.ep === 'batch').map((c) => c.groups), [0, 0, 0, 0, 10, 5]);
+      assert.deepEqual(sizes, [10, 5], 'halved to the floor, then given up');
+      assert.deepEqual(x.calls.filter((c) => c.ep === 'batch').map((c) => c.groups), [10, 5], 'a Hero group per title each time');
       assert.equal(statsCalls(x), ids.length, 'every title read one by one in the same sync');
       assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
       const before = x.calls.length;
@@ -331,38 +337,33 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
-  test('a service that wants a Hero group per title (the stat list alone is answered unarranged) gets them, ten titles a request, from the second request on; the shape is kept', async () => {
+  test('ten titles none of which has the stat come back as their Hero groups echoed and no stat list (live, Dec 18 2026): an answer, trusted, and the batch goes on', async () => {
     const h = await setup();
     try {
-      const x = new FakeXbl({ limit: 150, batch: true, needsGroups: true, groupsMax: 10 });
-      const ids = library(x, 1005, { base: 30 });
+      const x = new FakeXbl({ batch: true });
+      const ids = library(x, 30, { base: 30 });
+      for (const id of ids.slice(10, 20)) x.title(id, { minutes: 'absent' });
       const acc = await h.link(x);
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
-      const calls = x.calls.filter((c) => c.ep === 'batch');
-      assert.deepEqual(calls.slice(0, 2).map((c) => [c.asked.length, c.groups]), [[100, 0], [10, 10]], 'the list alone once, then ten titles with groups');
-      assert.equal(calls.length, 1 + Math.ceil(1005 / 10), 'one unarranged reply, then 101 requests of ten');
-      assert.ok(calls.slice(1).every((c) => c.asked.length <= 10 && c.groups === c.asked.length));
-      assert.equal(statsCalls(x), 0, 'no per-title reads');
-      assert.equal(h.entries(acc.id).length, ids.length);
+      assert.equal(batchCalls(x), 3, 'three requests of ten: the second answered with echoed groups only');
+      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId), [ids[10]], 'one spot check of the echoed reply, then it is believed');
+      assert.equal(h.entries(acc.id).length, 30);
       assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
-      assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred: 1 + 102 requests of 150');
-      const acct = await h.account(acc.id);
-      const unarranged = (acct.missing_minutes_samples || []).filter((s) => s.batch);
-      assert.equal(unarranged.length, 1);
-      assert.equal(unarranged[0].groups, false);
-      // played again: straight to ten titles with groups
-      clock.advance(DAY);
-      for (const id of ids.slice(0, 30)) x.play(id, { end: Date.now() - 10 * MIN, minutes: 5 });
-      const before = x.calls.length;
-      await h.sync(acc.id);
-      const again = x.callsSince(before).filter((c) => c.ep === 'batch');
-      assert.ok(again.length >= 3 && again.every((c) => c.asked.length <= 10 && c.groups === c.asked.length), 'the shape that worked, from the first request');
+      assert.equal(h.entry(acc.id, ids[25]).playtime_min, 55, 'the third request was still a batch');
+      assert.ok(ids.slice(10, 20).every((id) => h.entry(acc.id, id).playtime_min === 0));
+      const { unmetered } = h.svc.account(acc.id).state;
+      assert.ok(ids.slice(10, 20).every((id) => unmetered[id]), 'the stat-less titles are tracked from presence');
+      assert.ok(ids.slice(0, 10).concat(ids.slice(20)).every((id) => !unmetered[id]));
+      assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred');
+      const samples = (await h.account(acc.id)).missing_minutes_samples || [];
+      assert.ok(samples.length > 0 && samples.every((s) => s.from === 'batch' && !s.batch), 'noted as answered by the batch, not as odd replies');
+      assert.deepEqual(h.svc.account(acc.id).state.stats_batch?.size, 10, 'the size that worked is kept');
       await invariants(h);
     } finally { await h.close(); }
   });
 
-  test('a batch of titles none of which has the stat, arranged by the player, is trusted: no title is read again one by one', async () => {
+  test('a whole library without the stat (every reply the groups echoed, no stat list) is trusted: no title is read again one by one', async () => {
     const h = await setup();
     try {
       const x = new FakeXbl({ batch: true });
@@ -370,8 +371,8 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       for (const id of ids) x.title(id, { minutes: 'absent' });
       const acc = await h.link(x);
       await h.sync(acc.id);
-      assert.equal(batchCalls(x), 1);
-      assert.equal(statsCalls(x), 0, 'the reply spoke for every title: none has the stat');
+      assert.equal(batchCalls(x), 2, 'ten titles, then two');
+      assert.equal(statsCalls(x), 1, 'one spot check a sync; the replies spoke for every title: none has the stat');
       assert.equal(h.entries(acc.id).length, 12);
       assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 0));
       const { unmetered } = h.svc.account(acc.id).state;
@@ -382,18 +383,31 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
-  test('on the iPhone (24 requests a sync) the same 1,005 titles finish in one foreground sync', async () => {
+  test('on the iPhone (24 requests a sync) a first import of 1,005 titles reads 240 a sync and the back-fills two minutes apart finish it, all in batches', async () => {
     const h = await setup({ runtime: 'ios' });
     try {
       const x = new FakeXbl({ limit: 150, batch: true });
-      library(x, 1005);
+      const ids = library(x, 1005, { base: 30 });
       const acc = await h.link(x);
       await h.sync(acc.id);
-      assert.equal(h.entries(acc.id).length, 1005);
+      const first = batchCalls(x);
+      assert.ok(first <= 24, `one sync's worth of requests (${first})`);
+      assert.equal(h.entries(acc.id).length, 10 * first, 'every batched title imported, the rest deferred');
       assert.equal(statsCalls(x), 0);
-      const reads = x.count('titleHistory') + x.count('batch');
-      assert.ok(reads <= 24, `one sync's worth of requests (${reads})`);
-      assert.notEqual(h.lastSync(acc.id).status, 'warning');
+      assert.match(h.lastSync(acc.id).error || '', /deferred/);
+      let a = await h.account(acc.id);
+      assert.ok(a.next_sync_at - a.last_sync_at <= 5 * MIN, `back-fill soon (${(a.next_sync_at - a.last_sync_at) / MIN} min)`);
+      for (let i = 0; i < 8 && /deferred/.test(h.lastSync(acc.id).error || ''); i++) {
+        clock.set(a.next_sync_at);
+        await h.sync(acc.id);
+        a = await h.account(acc.id);
+      }
+      assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred any more');
+      assert.equal(h.entries(acc.id).length, 1005);
+      assert.equal(statsCalls(x), 0, 'the back-fills batch too');
+      assert.equal(batchCalls(x), Math.ceil(1005 / 10));
+      assert.equal(h.entry(acc.id, ids[1000]).playtime_min, 1030);
+      assert.equal(h.playSessions(acc.id).length, 0, 'a first import is history, never new play');
       await invariants(h);
     } finally { await h.close(); }
   });
@@ -484,11 +498,107 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       x.on.batch = () => new Response(JSON.stringify({ content: { groups: [], statlistscollection: [] }, code: 200 }), { status: 200, headers: { 'content-type': 'application/json' } });
       const acc = await h.link(x);
       await h.sync(acc.id);
-      assert.equal(batchCalls(x), 2, 'the stat list alone, then once with groups; a second unarranged reply ends the batch');
+      assert.equal(batchCalls(x), 1, 'neither arranged by the player nor an echo of the groups: the batch ends');
       assert.equal(statsCalls(x), 10);
       assert.equal(h.entry(acc.id, '5004').playtime_min, 104, 'no title imported as 0 from an empty reply');
       await invariants(h);
     } finally { await h.close(); }
+  });
+
+  test('a service that echoes the groups but skips the stats (titles that do have them) is caught by the spot check: nothing imported as "no stat"', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true, echoOnly: true });
+      const ids = library(x, 30, { base: 30 });
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1, 'the first echoed reply is spot-checked and found wanting: the batch ends');
+      assert.equal(statsCalls(x), 30, 'the spot check, then the other titles one by one');
+      assert.equal(x.count('stats', (c) => c.titleId === ids[0]), 1, 'the spot-checked title is read once: its reply is kept');
+      assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 30 + ids.indexOf(id)), 'every title has its minutes');
+      const { unmetered } = h.svc.account(acc.id).state;
+      assert.ok(ids.every((id) => !unmetered?.[id]), 'none demoted to presence tracking');
+      const samples = (await h.account(acc.id)).missing_minutes_samples || [];
+      assert.equal(samples.filter((s) => s.batch).length, 1, 'the untrusted reply is a diagnostics sample');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a reply that echoes the groups of some titles asked but not all is not trusted either', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      library(x, 10);
+      x.on.batch = (u, rec) => {
+        const groups = rec.asked.slice(1).map((id) => ({ name: 'Hero', titleid: id, statlistscollection: [] }));
+        return new Response(JSON.stringify({ content: { groups, statlistscollection: [] }, code: 200 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1);
+      assert.equal(statsCalls(x), 10, 'every title read one by one');
+      assert.equal(h.entry(acc.id, '5000').playtime_min, 100);
+      assert.equal(h.entry(acc.id, '5004').playtime_min, 104);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a batch reply that leaves out the stat of a title with stored minutes never takes them: that title is read one by one', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      library(x, 12);
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(h.entry(acc.id, '5003').playtime_min, 103);
+      clock.advance(DAY);
+      for (let i = 0; i < 8; i++) x.play(String(5000 + i), { end: Date.now() - (i + 1) * 10 * MIN, minutes: 15 });
+      x.dropFromBatch.add('5003');
+      const before = x.calls.length;
+      await h.sync(acc.id);
+      const since = x.callsSince(before);
+      assert.equal(since.filter((c) => c.ep === 'batch').length, 1);
+      assert.deepEqual(since.filter((c) => c.ep === 'stats').map((c) => c.titleId), ['5003'], 'only the title the batch left out');
+      assert.equal(h.entry(acc.id, '5003').playtime_min, 118);
+      assert.ok(!h.svc.account(acc.id).state.unmetered?.['5003'], 'not demoted to presence tracking');
+      assert.equal(h.playSessions(acc.id).filter((s) => s.minutes === 15).length, 8);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  describe('reading a player/stats reply (the shapes seen live, Dec 18 2026)', () => {
+    const XUID = '2533274800000001';
+    const ids = ['1397819386', '341793932', '315573679', '1480657142', '5', '6', '7', '8', '9', '10'];
+    const hero = (id) => ({ name: 'Hero', titleid: id, statlistscollection: [] });
+    const stat = (id, value) => ({ xuid: XUID, scid: '00000000-0000-0000-0000-000000000001', titleid: id, name: 'MinutesPlayed', type: 'Integer', ...(value == null ? {} : { value: String(value) }), properties: { DisplayName: 'Minutes Played' } });
+
+    test('empty collections (the stat list alone, or a body the service did not understand): no answer', () => {
+      assert.equal(batchMinutes({ content: { groups: [], statlistscollection: [] }, code: 200 }, ids, XUID), null);
+    });
+
+    test('every group echoed empty and no stat list: every title answered, none has the stat', () => {
+      const got = batchMinutes({ content: { groups: ids.map(hero), statlistscollection: [] }, code: 200 }, ids, XUID);
+      assert.ok(got);
+      assert.deepEqual([...got.entries()], ids.map((id) => [id, null]));
+    });
+
+    test('only some groups echoed: no answer for the rest, so none', () => {
+      assert.equal(batchMinutes({ content: { groups: ids.slice(0, 9).map(hero), statlistscollection: [] }, code: 200 }, ids, XUID), null);
+    });
+
+    test('a stat list arranged by the player: minutes where the stat is, null where it is not', () => {
+      const reply = { content: { groups: ids.map(hero), statlistscollection: [{ arrangebyfield: 'xuid', arrangebyfieldid: XUID, stats: [stat(ids[0], 59), stat(ids[3], 0), stat(ids[5])] }] }, code: 200 };
+      const got = batchMinutes(reply, ids, XUID);
+      assert.equal(got.get(ids[0]), 59);
+      assert.equal(got.get(ids[3]), 0);
+      assert.equal(got.get(ids[5]), null, 'the stat without a value');
+      assert.equal(got.get(ids[1]), null);
+      assert.equal(got.size, 10);
+    });
+
+    test('arranged by another player, naming none of the titles asked: no answer', () => {
+      assert.equal(batchMinutes({ content: { groups: [], statlistscollection: [{ arrangebyfield: 'xuid', arrangebyfieldid: '1', stats: [] }] }, code: 200 }, ids, XUID), null);
+    });
   });
 
   test('a 429 on the batch pauses the account: nothing imported as 0, every title deferred to after the reset', async () => {
@@ -1580,10 +1690,10 @@ describe('enrichment: achievements, screenshots and clips date history once the 
     const h = await setup();
     try {
       const x = new FakeXbl({ limit: 20, batch: true });
-      for (let i = 0; i < 14; i++) x.title(String(400 + i), { name: `T${i}`, minutes: 200, lastPlayed: T0 - (i + 2) * DAY });
+      for (let i = 0; i < 10; i++) x.title(String(400 + i), { name: `T${i}`, minutes: 200, lastPlayed: T0 - (i + 2) * DAY });
       const acc = await h.link(x, { hourly_limit: '20' });
       x.useElsewhere(13); // another app with the same key
-      await h.sync(acc.id); // + title history and one batch of playtimes: 15 requests, 5 of 20 left (25%)
+      await h.sync(acc.id); // + title history and one batch of ten playtimes: 15 requests, 5 of 20 left (25%)
       assert.equal(x.count('screenshots') + x.count('gameclips') + x.count('achievements'), 0, 'enrichment waits for an hour with more than 30% left');
       assert.ok(x.remaining() >= 5);
     } finally { await h.close(); }
