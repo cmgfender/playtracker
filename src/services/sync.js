@@ -682,7 +682,7 @@ export class SyncService {
       let info = null;
       let complete = !pushedItems;
       let capped = false;
-      let retire = [];
+      let retire = []; let retired = 0;
       if (!items) {
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
         items = res.items;
@@ -701,9 +701,20 @@ export class SyncService {
         // a list cut off at the platform's cap: titles it no longer shows were not removed
         if (capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
         // titles the provider now says are not this account's games (Steam's play seen by the Xbox
-        // app): an earlier import's copy with no hours of its own is listed as gone, like a title
-        // that left the library, so the Librarian can clear it
-        if (retire.length) db.prepare('UPDATE entries SET missing_since = COALESCE(missing_since, ?) WHERE account_id = ? AND playtime_min = 0 AND ext_id IN (SELECT value FROM json_each(?))').run(now, account.id, JSON.stringify(retire));
+        // app): an earlier import's copy with nothing of its own (no hours, no plays, no history you
+        // set) is removed, as a fresh import would never have made it; one that holds something is
+        // listed as gone, like a title that left the library, so the Librarian can clear it
+        if (retire.length) {
+          const gone = db.prepare(`SELECT id, game_id FROM entries WHERE account_id = ? AND playtime_min = 0 AND baseline_min = 0 AND excluded = 0
+            AND json_extract(hist, '$.manual') IS NULL AND NOT EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id)
+            AND ext_id IN (SELECT value FROM json_each(?))`).all(account.id, JSON.stringify(retire));
+          for (const e of gone) {
+            db.prepare('DELETE FROM entries WHERE id = ?').run(e.id);
+            db.prepare('DELETE FROM games WHERE id = ? AND NOT EXISTS (SELECT 1 FROM entries WHERE game_id = ?)').run(e.game_id, e.game_id);
+          }
+          if (gone.length) retired = gone.length;
+          db.prepare('UPDATE entries SET missing_since = COALESCE(missing_since, ?) WHERE account_id = ? AND playtime_min = 0 AND ext_id IN (SELECT value FROM json_each(?))').run(now, account.id, JSON.stringify(retire));
+        }
         // with the state fetched in this sync (e.g. the account creation date that bounds history)
         const s = applyItems(db, { ...account, state: { ...account.state, ...(state || {}) } }, items, { settings: this.settings.all(), now, syncId, initial, source: 'sync', complete });
         // learned last-played semantics (from presence) accumulate per account
@@ -711,6 +722,7 @@ export class SyncService {
           const prevCal = state?.calibration?.last_played || account.state?.calibration?.last_played || { start: 0, end: 0 };
           state = { ...(state || {}), calibration: { ...(state?.calibration || {}), last_played: { start: prevCal.start + s.calibration.start, end: prevCal.end + s.calibration.end, updated_at: now } } };
         }
+        if (retired) info = { ...(info || {}), steam_echoes_removed: retired };
         const details = { api: counters, warnings, info, history_minutes: s.history_minutes, estimated_minutes: s.estimated_minutes, exact_sessions: s.exact_sessions, late_minutes: s.late_minutes, removed: s.removed, calibration: s.calibration };
         unmemoized(db, db.prepare(`UPDATE syncs SET finished_at = ?, status = ?, games_seen = ?, games_changed = ?, games_new = ?, sessions_created = ?, minutes_added = ?, baseline_minutes = ?, error = ?, duration_ms = ?, details = ? WHERE id = ?`)
           .run(now, warning ? 'warning' : 'ok', s.games_seen, s.games_changed, s.games_new, s.sessions_created, s.minutes_added, s.history_minutes + s.baseline_minutes, warning, Date.now() - startedAt, JSON.stringify(details), syncId));
