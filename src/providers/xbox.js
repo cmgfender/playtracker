@@ -67,10 +67,11 @@ export function errorText(reply) {
 }
 
 /**
- * MinutesPlayed per title from a player/stats (batch) reply: Map titleId -> minutes, or null for a
- * title the reply answered without the stat. Null when the reply can't be trusted to speak for
- * every title asked: it is neither arranged by our player nor an echo of the Hero group of every
- * title asked, and no stat in it carries a title id we asked for. Those are read one by one.
+ * Minutes from a player/stats reply: title id -> minutes for every title asked that the reply
+ * carries a MinutesPlayed stat for (null when the stat is there without a value: that title has
+ * no playtime). A title the reply only echoes (its Hero group, no stat) is not in the map: the
+ * one-title read decides it. Null when the reply can't be trusted to speak for the titles asked
+ * (none of them named, or arranged by another player).
  */
 export function batchMinutes(reply, ids, xuid = null) {
   const asked = new Set(ids.map(String));
@@ -85,9 +86,11 @@ export function batchMinutes(reply, ids, xuid = null) {
     if (xuid != null && String(o.arrangebyfield ?? '').toLowerCase() === 'xuid' && String(o.arrangebyfieldid ?? '') === String(xuid)) arranged = true;
     const id = o.titleid ?? o.titleId ?? o.TitleId;
     const name = String(o.name ?? o.Name ?? '').toLowerCase();
-    // the Hero group of a title the service has no stat for comes back echoed, with an empty stat
-    // list (live, Dec 18 2026: ten Xbox 360 titles as ten empty groups and no stat list at all).
-    // The request was understood and that title answered: it has no playtime stat.
+    // the Hero group of a title the service returns no stat for comes back echoed, with an empty
+    // stat list (live, Dec 18 2026: ten titles as ten empty groups and no stat list at all). The
+    // request was understood, but the echo says nothing about the title: five of sixteen echoed
+    // titles had the stat when asked one at a time (AC Syndicate 2,064 min, Far Cry Primal 1,072,
+    // live Dec 18 2026), so an echoed title is left for the one-title read.
     if (id != null && asked.has(String(id)) && name === 'hero') echoed.add(String(id));
     if (id != null && asked.has(String(id)) && name === 'minutesplayed') {
       const raw = o.value ?? o.Value;
@@ -100,9 +103,8 @@ export function batchMinutes(reply, ids, xuid = null) {
   walk(reply);
   const echo = [...asked].every((id) => echoed.has(id));
   if (!found.size && !arranged && !echo) return null;
-  const out = new Map();
-  for (const id of asked) out.set(id, found.get(id) ?? null);
-  return out;
+  // only the titles the reply carries a stat for (a stat without a value: the title has none)
+  return found;
 }
 
 /** Outline of a stats response for diagnostics: top-level keys, stat names, size. No values. */
@@ -298,6 +300,8 @@ export const DEVICE_READS = 24;
 // Spread over back-fills of DEVICE_READS requests, a live 721-title back-fill took hours (Dec 18
 // 2026). The hour's budget still bounds it; a background refresh keeps BACKGROUND_READS.
 export const DEVICE_BATCH_READS = 80;
+// bump to read every zero-minute title again once (state.zero_fix)
+export const ZERO_FIX = 1;
 
 export const xbox = {
   id: 'xbox',
@@ -383,7 +387,11 @@ export const xbox = {
     let missing = 0;
     let programs = 0; // PC programs the Xbox app saw (no stat to ask for)
     const echoes = []; // ... that the library already tracks on Steam: not this account's games
-    const zeroChecked = { ...(account.state.zero_checked || {}) };
+    // Titles at 0 minutes settled by an echoed batch reply (1.0.1 to 1.0.3) may have the stat
+    // after all: once, every title without minutes is read again one at a time, past the weekly
+    // cap (the hour's budget still bounds it; the rest wait as deferred titles)
+    const repair = account.state.zero_fix !== ZERO_FIX;
+    const zeroChecked = repair ? {} : { ...(account.state.zero_checked || {}) };
     const statFailures = { ...(account.state.stat_failures || {}) };
     // titles whose MinutesPlayed was read within an hour of their last play: the stat can still
     // lag then, so it is read once more on a later sync (otherwise the late minutes would only
@@ -392,7 +400,7 @@ export const xbox = {
     // when each deferred title was first deferred: null = during the first import (its playtime
     // is history), else the sync before the deferral (its new play is counted from there)
     const deferredSince = Object.fromEntries((account.state.deferred_titles || []).map((id) => [id, account.state.deferred_since?.[id] ?? null]));
-    const unmetered = { ...(account.state.unmetered || {}) };
+    const unmetered = { ...(account.state.unmetered || {}) }; // (kept through the repair: a stat found is history, as on a weekly recheck)
     const samples = [];
     // weekly rechecks of titles without playtime, at most this many per sync (the rest wait for the next)
     const recheckCap = Math.max(5, Math.floor(this.hourlyLimit(account) * 0.1));
@@ -427,7 +435,7 @@ export const xbox = {
         const zl = zeroChecked[id] && lp && zeroChecked[id] - lp < 3_600_000;
         const lag = readSoon[id] && lp && readSoon[id] - lp < 3_600_000;
         const recheck = !ch && !lag && !zl && (unmetered[id] || !e.playtime_min);
-        if (recheck && due && planned >= recheckCap) continue;
+        if (recheck && due && planned >= recheckCap && !repair) continue;
         if (unmetered[id] && !due) continue;
         if (!ch && !lag && !(!e.playtime_min && (due || zl))) continue;
         if (recheck) planned++;
@@ -456,8 +464,8 @@ export const xbox = {
         // minutes on, not to one-by-one reads at ten times the cost
         if (onDevice) { budget = Math.min(hourly, DEVICE_BATCH_READS); backgroundCap = DEVICE_BATCH_READS < hourly; }
         let i = 0;
-        let spotChecked = false;
         let failed = 0;
+        let echoSampled = false;
         while (i < want.length && budget > 0) {
           const ids = want.slice(i, i + size);
           budget--;
@@ -499,21 +507,12 @@ export const xbox = {
             sample(reply, ids, code || 200);
             break;
           }
-          // A reply with no stat in it at all (the groups echoed, or an arranged list with
-          // nothing in it) says every title asked has no playtime stat. Before the first such
-          // reply of a sync is believed, one of its titles is read on its own (one request): a
-          // stat there means the service skipped the stats, and nothing in this reply is trusted.
-          if (!spotChecked && budget > 0 && [...got.values()].every((m) => m == null)) {
-            spotChecked = true;
-            budget--;
-            let stats = null;
-            try { stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(ids[0])}`, { headers }, { retries: 1 }); } catch (err) {
-              if (err.auth) throw err;
-              if (err.rateLimited) budget = 0;
-              break; // unverified: the rest of this sync reads one by one
-            }
-            const minutes = findMinutesPlayed(stats);
-            if (minutes != null) { batched.set(ids[0], minutes); sample(reply, ids, code || 200); break; }
+          // A title the reply only echoes (no stat) is left to the one-title read below: the
+          // echo is not an answer (live, Dec 18 2026: five of sixteen echoed titles had minutes
+          // when asked alone). One such reply a sync is kept for diagnostics.
+          if (got.size < ids.length && !echoSampled && samples.length < 6) {
+            echoSampled = true;
+            samples.push({ batch: true, titles: ids.length, echoed: ids.length - got.size, at: new Date().toISOString(), ...outline(reply) });
           }
           for (const [id, m] of got) batched.set(id, m);
           batchState = { ok_at: Date.now(), size };
@@ -560,7 +559,7 @@ export const xbox = {
       const zeroLag = zeroChecked[extId] && lastPlayedAt && zeroChecked[extId] - lastPlayedAt < 3_600_000;
       const lagged = readSoon[extId] && lastPlayedAt && readSoon[extId] - lastPlayedAt < 3_600_000;
       const recheckOnly = existing && !changed && !lagged && !zeroLag && (wasUnmetered || !existing.playtime_min);
-      if (recheckOnly && recheckDue && rechecks >= recheckCap) {
+      if (recheckOnly && recheckDue && rechecks >= recheckCap && !repair) {
         items.push({ ...base, playtimeMin: existing.playtime_min });
         continue;
       }
@@ -751,6 +750,7 @@ export const xbox = {
     state.deferred_by = deferredIds.length && backgroundCap && budget <= 0 ? (ctx.background?.() ? 'background' : 'device') : null;
     state.deferred_since = Object.fromEntries(state.deferred_titles.map((id) => [id, id in deferredSince ? deferredSince[id] : (account.last_sync_at ?? null)]));
     state.zero_checked = zeroChecked;
+    state.zero_fix = ZERO_FIX;
     state.read_soon = readSoon;
     state.stat_failures = statFailures;
     state.unmetered = unmetered;
