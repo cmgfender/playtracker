@@ -1,5 +1,6 @@
 import { esc, icon, api, state, plural, fmtHours } from '../app.js';
 import { prose, emptyState } from './shared.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // You: the hub of the pages about the player (Insights, Legends, Year in review; Trophies is its own tab). It
@@ -22,7 +23,7 @@ export async function you(view, stale) {
   // nothing played yet: one way forward, not a year in review of nothing
   if (!m?.first_day && !found.length && !near.length) {
     view.innerHTML = `<div class="page-h"><div><h1>You</h1><p>What your play says about you.</p></div></div>
-      <div class="card">${emptyState('user', 'Nothing to tell yet', 'Once Vestigo knows what you have played, this is where your habits, your stories and your year in review show up.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
+      <div class="card">${emptyState('user', 'Nothing to tell yet', `Once ${BRAND.name} knows what you have played, this is where your habits, your stories and your year in review show up.`, `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
     return;
   }
   view.innerHTML = `<div class="page-h"><div><h1>You</h1><p>What your play says about you${m?.first_day ? `, from ${m.first_precision === 'day' ? '' : 'about '}${m.first_day.slice(0, 4)} on` : ''}.</p>${life?.total_minutes ? `<p class="you-life"><b>${fmtHours(life.total_minutes)} hours</b> across ${plural(life.games_played || life.games, 'game')}${life.platforms?.length > 1 ? ` on ${plural(life.platforms.length, 'platform')}` : ''}, all time</p>` : ''}</div></div>

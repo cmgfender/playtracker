@@ -1,5 +1,6 @@
 import { ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
+import { BRAND } from '../brand.js';
 
 // Same public client used by the PlayStation App (and the psn-api project).
 const AUTH_BASE = 'https://ca.account.sony.com/api/authz/v3/oauth';
@@ -140,7 +141,7 @@ export const psn = {
         'In the same browser, open https://ca.account.sony.com/api/v1/ssocookie',
         'It shows {"npsso":"…"}: copy the 64 letters and numbers between the quotes after npsso and paste them here.',
       ],
-      help: 'The token signs Vestigo in to read your own play. It is swapped for a sign-in that lasts about two months. When that runs out, the account shows a sign-in problem and you paste a fresh token the same way.' },
+      help: `The token signs ${BRAND.name} in to read your own play. It is swapped for a sign-in that lasts about two months. When that runs out, the account shows a sign-in problem and you paste a fresh token the same way.` },
     { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every 3 minutes, so sessions get exact start and end times.' },
   ],
   need: 'A sign-in token, copied from playstation.com',

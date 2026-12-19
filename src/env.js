@@ -2,12 +2,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { BRAND } from './brand.js';
 
 // Configuration from the environment. Vestigo was called PlayTracker before, so every VESTIGO_X
 // variable also answers to its old name PLAYTRACKER_X: existing containers (Unraid templates,
 // compose files) keep working unchanged after an update. VESTIGO_X wins when both are set.
 // Empty values count as unset, because Unraid passes the template's empty variables.
-const PREFIXES = ['VESTIGO_', 'PLAYTRACKER_'];
+const PREFIXES = BRAND.envPrefixes;
 
 /** The variable that supplies setting `name` ('VESTIGO_PASSWORD', 'PLAYTRACKER_PASSWORD'), or null. */
 export function envSource(name) {
@@ -26,8 +27,8 @@ export function env(name, fallback) {
 
 export const dataDir = () => env('DATA', './data');
 
-export const DB_NAME = 'vestigo.db';
-const LEGACY_DB_NAME = 'playtracker.db'; // what PlayTracker created; used in place, never renamed
+export const DB_NAME = BRAND.dbName;
+const LEGACY_DB_NAME = BRAND.legacyDbName; // what PlayTracker created; used in place, never renamed
 
 const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
 
@@ -62,8 +63,8 @@ export function resolveDbFile({ dir = dataDir(), log } = {}) {
   const explicit = env('DB');
   if (explicit) return explicit;
   const current = path.join(dir, DB_NAME);
-  const legacy = path.join(dir, LEGACY_DB_NAME);
-  if (!isFile(legacy)) return current;
+  const legacy = LEGACY_DB_NAME ? path.join(dir, LEGACY_DB_NAME) : null;
+  if (!legacy || !isFile(legacy)) return current;
   if (!isFile(current)) return legacy;
   const games = { [current]: countGames(current), [legacy]: countGames(legacy) };
   const file = games[legacy] > games[current] ? legacy : current;

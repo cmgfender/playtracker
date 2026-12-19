@@ -18,6 +18,7 @@
 // achievements, session-length frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
 import { memo, dayKey, parseDay, addDays, playedGameIds } from './stats.js';
+import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -308,7 +309,7 @@ export function suggest(db, opts = {}) {
     picks: picks.map((c) => pickOut(c, def)),
     considered: scored.length,
     excluded_counts: excluded,
-    note: 'Vestigo cannot see what is installed: picks come from every game you own on the chosen platforms.',
+    note: `${BRAND.name} cannot see what is installed: picks come from every game you own on the chosen platforms.`,
   };
 }
 

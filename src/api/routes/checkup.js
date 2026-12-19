@@ -7,6 +7,7 @@ import { stillPlaying } from '../../services/status.js';
 import { reinferMany } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
 import { scanRows, HttpError, toInt } from '../../util.js';
+import { BRAND } from '../../brand.js';
 
 const CHECKS = [...Object.keys(FILLS), ...FINDINGS];
 const WORD = { 'start-dates': 'start date', 'completed-dates': '100% date', 'dropped-dates': 'dropped date' };
@@ -22,7 +23,7 @@ export function register(r, app, ctx) {
   };
 
   r.get('/api/v1/librarian/checkup', () => libraryCheckup(db), {
-    summary: 'The Checkup: library health, what Vestigo can fill in bulk and what may be wrong, each with a count and a few games',
+    summary: `The Checkup: library health, what ${BRAND.name} can fill in bulk and what may be wrong, each with a count and a few games`,
     returns: '{ meters: { statuses: { have, of, can_fill }, start_dates: { have, of (games played), can_fill (sure), likely }, duplicates: { counted_twice, suggestions, different_games } }, '
       + 'statuses: { count, counts, sample }, still_playing: { count, sample }, fills: [{ id: start-dates|completed-dates|dropped-dates, count, sure, sample: [{ game_id, title, cover_url }] }], '
       + `findings: [{ id: ${FINDINGS.join('|')}, count, sample }], waiting }`,

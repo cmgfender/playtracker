@@ -3,6 +3,7 @@
 
 import { computeStats, dayKey, parseDay, resolveRange, memo, firstPlayedIn } from './stats.js';
 import { fmtMinutes, background } from '../util.js';
+import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
 const LATE_DAYS = 3; // a summary missed for longer (the server was off) is skipped, not sent late
@@ -68,7 +69,7 @@ function summarize(db, { from, next, end, now, weeksAgo, weekStartsOn }) {
 /** The summary as chat text (Discord / Slack / the generic webhook's `text`). */
 export function summaryText(s) {
   const d = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const head = `Vestigo · your week (${d(s.week.from)} – ${d(s.week.to)})`;
+  const head = `${BRAND.name} · your week (${d(s.week.from)} – ${d(s.week.to)})`;
   if (!s.minutes) return `${head}\nNo tracked play this week${s.previous_minutes ? ` (${fmtMinutes(s.previous_minutes)} the week before)` : ''}.`;
   const change = s.change_percent == null ? '' : s.change_percent === 0 ? ', same as the week before' : `, ${Math.abs(s.change_percent)}% ${s.change_percent > 0 ? 'more' : 'less'} than the week before`;
   const lines = [head, `${fmtMinutes(s.minutes)} over ${plural(s.days_played, 'day')} · ${plural(s.sessions, 'session')} · ${plural(s.games_played, 'game')}${change}`];

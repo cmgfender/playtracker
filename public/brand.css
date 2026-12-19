@@ -1,0 +1,15 @@
+/* The app's own colours (docs/BRAND.md): the default accent, the second accent for time, live and
+   progress highlights, and the logo tile. A sister app built from this code (Specto) replaces only
+   this file; app.css reads these and holds no brand colour of its own. */
+:root {
+  /* the default interface accent (white text on it: 4.62:1); a chosen accent replaces it */
+  --accent: #7656ff;
+  --accent2: #22d3ee;
+  /* the logo tile: fixed brand colours, never the user's accent, so it always matches the app icon */
+  --brand-grad: linear-gradient(135deg, #7656ff, #0891b2);
+  --brand-glow: #7656ff;
+}
+:root[data-theme="light"] {
+  --accent2: #0e7490;
+  --accent2-ink: #155e75;
+}

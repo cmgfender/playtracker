@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { parseCsv, importRows, noteInvalidPlaytime, formulaSafe } from './importer.js';
 import { normalizeTitle } from './titles.js';
 import { HttpError } from '../util.js';
+import { BRAND } from '../brand.js';
 
 const MIN = 60_000;
 
@@ -283,7 +284,7 @@ export class YamtrackClient {
     try {
       res = await this.fetch(url, {
         method, body, redirect: 'manual', signal: AbortSignal.timeout(this.timeout),
-        headers: { 'User-Agent': 'Vestigo', Accept: 'text/html,*/*', Cookie: this.cookies.header(), ...(method === 'POST' ? { Origin: new URL(this.base).origin, Referer: url } : {}), ...headers },
+        headers: { 'User-Agent': `${BRAND.name}`, Accept: 'text/html,*/*', Cookie: this.cookies.header(), ...(method === 'POST' ? { Origin: new URL(this.base).origin, Referer: url } : {}), ...headers },
       });
     } catch (err) {
       const why = err.name === 'TimeoutError' ? 'did not answer in time' : (err.cause?.code || err.message);
@@ -336,7 +337,7 @@ export class YamtrackClient {
     const to = res.headers.get('location') || '';
     // the session lapsed (signed out, a restart that dropped it): sign in again, once
     if ((res.status === 302 && /accounts\/login/.test(to)) || res.status === 403) {
-      if (!retry) throw new YamtrackError(res.status === 403 ? 'Yamtrack refused the upload (CSRF check)' : 'Yamtrack signed Vestigo out', { kind: 'auth' });
+      if (!retry) throw new YamtrackError(res.status === 403 ? 'Yamtrack refused the upload (CSRF check)' : `Yamtrack signed ${BRAND.name} out`, { kind: 'auth' });
       this.signedIn = false;
       return this.upload(csv, { retry: false });
     }

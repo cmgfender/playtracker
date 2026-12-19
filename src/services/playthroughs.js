@@ -19,6 +19,7 @@ export const isPlaythrough = (e) => e && e.account_id == null && String(e.ext_id
 
 export { PLAYED_ON, playedOn, playedOnList } from './playedon.js';
 import { playedOn } from './playedon.js';
+import { BRAND } from '../brand.js';
 
 const tracked = (e) => { const h = JSON.parse(e.hist || '{}'); return Math.min(h.tracking_start || e.first_seen_at, e.account_created_at || Infinity); };
 
@@ -33,7 +34,7 @@ export function checkPlaythrough(db, gameId, p) {
   // play after an account began tracking it is tracked (or was missed: a session, not a playthrough)
   const after = synced.find((e) => (p.end || p.start) && (p.end || p.start) > tracked(e));
   if (after) {
-    throw new HttpError(400, `Vestigo has tracked ${after.account_name} since ${new Date(tracked(after)).toISOString().slice(0, 10)}, so play after that is already counted. Log a session for any it missed.`);
+    throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toISOString().slice(0, 10)}, so play after that is already counted. Log a session for any it missed.`);
   }
   // the account's hours from before tracking may be this very play
   const holds = !p.separate && p.minutes > 0 ? synced.filter((e) => e.baseline_min > 0) : [];
@@ -82,7 +83,7 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     const platform = playedOn(b.platform ?? b.played_on).platform;
     const raw = game && copyRelease({title:game.title,platform},game);
     const rel = raw && raw===game.release_date ? localDay(calendarDay(raw)) : raw;
-    if (!rel) throw new HttpError(400, 'Vestigo does not know when this game came out: give the dates instead');
+    if (!rel) throw new HttpError(400, `${BRAND.name} does not know when this game came out: give the dates instead`);
     const d = new Date(rel); d.setMonth(d.getMonth() + 3);
     start = rel; end = Math.min(now, d.getTime());
   }

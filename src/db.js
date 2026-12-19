@@ -5,6 +5,8 @@ import path from 'node:path';
 import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
 import { canonicalPlatform } from './services/platforms.js';
+import { BRAND } from './brand.js';
+import { env } from './env.js';
 
 /** Shipped steps never change (test/migrations-order.test.js), so their text is not type-checked. @type {any[]} */
 export const MIGRATIONS = [
@@ -641,7 +643,7 @@ export function plannerStats(db) {
  */
 export class NewerDatabaseError extends Error {
   constructor(found, known) {
-    super(`This library was upgraded by a newer Vestigo (database schema ${found}; this version knows up to ${known}). Update Vestigo, or restore the copy saved before that upgrade (backups/vestigo-before-v${found}-*.db or earlier). To open it anyway, set VESTIGO_ALLOW_NEWER_DB=1.`);
+    super(`This library was upgraded by a newer ${BRAND.name} (database schema ${found}; this version knows up to ${known}). Update ${BRAND.name}, or restore the copy saved before that upgrade (backups/${BRAND.backupStem}-before-v${found}-*.db or earlier). To open it anyway, set ${BRAND.envPrefixes[0]}ALLOW_NEWER_DB=1.`);
     this.name = 'NewerDatabaseError';
     this.found = found;
     this.known = known;
@@ -650,7 +652,7 @@ export class NewerDatabaseError extends Error {
 
 export function migrate(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  const allow = /^(1|true|yes)$/i.test(process.env.VESTIGO_ALLOW_NEWER_DB || process.env.PLAYTRACKER_ALLOW_NEWER_DB || '');
+  const allow = /^(1|true|yes)$/i.test(env('ALLOW_NEWER_DB', ''));
   if (version > MIGRATIONS.length && !allow) {
     db.close();
     throw new NewerDatabaseError(version, MIGRATIONS.length);

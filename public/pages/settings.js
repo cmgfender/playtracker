@@ -5,6 +5,7 @@ import {
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // Settings
@@ -83,7 +84,7 @@ export function ytStatus(st) {
     <div class="row wrap" style="margin-top:10px"><button class="btn sm${st.pending ? ' primary' : ''}" id="yt-send" ${st.busy ? 'disabled' : ''}>${icon('sync')}${st.pending ? `Send ${plural(st.pending, 'game')} now` : 'Send now'}</button>${l?.ok && l.sent ? '<button class="btn sm ghost" id="yt-all">Send every game again</button>' : ''}</div>`;
 }
 
-const ACCENTS = [['#7656ff', 'Violet (default)'], ['#22d3ee', 'Cyan'], ['#34d399', 'Mint'], ['#f472b6', 'Rose'], ['#fb923c', 'Ember'], ['#facc15', 'Gold'], ['#ef4444', 'Red'], ['#60a5fa', 'Sky']];
+const ACCENTS = BRAND.accents;
 function segSetting(key, title, opts, s, desc = '') {
   return `<div class="setting"><div><div class="t">${title}</div>${desc ? `<div class="d">${desc}</div>` : ''}</div><div class="seg" data-seg="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(s[key]) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
 }
@@ -106,8 +107,8 @@ function appCard() {
  * iPhone app they are shown first and go only from the person's own Mail; on a server they are a download.
  */
 function helpCard(health) {
-  const ver = health?.version ? `Vestigo ${health.version}${health.revision ? ` (${String(health.revision).slice(0, 7)})` : ''}` : 'Vestigo';
-  const subject = encodeURIComponent(`Vestigo help (${health?.version ? `version ${health.version}` : 'web'})`);
+  const ver = health?.version ? `${BRAND.name} ${health.version}${health.revision ? ` (${String(health.revision).slice(0, 7)})` : ''}` : BRAND.name;
+  const subject = encodeURIComponent(`${BRAND.name} help (${health?.version ? `version ${health.version}` : 'web'})`);
   const inApp = !!window.vestigoApp;
   return `<div class="card set-pane" id="help"><div class="card-h"><h2>Help &amp; contact</h2></div>
     <div class="setting"><div><div class="t">Get help</div><div class="d">Something not working, or a question about your numbers: <a class="link" href="mailto:${CONTACT.help}?subject=${subject}">${CONTACT.help}</a></div></div><a class="btn sm" href="mailto:${CONTACT.help}?subject=${subject}">${icon('mail')}Email</a></div>
@@ -124,7 +125,7 @@ function helpCard(health) {
 function installRow() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const d = !window.isSecureContext ? 'Install and offline need HTTPS, e.g. through your reverse proxy.'
-    : standalone ? 'Installed: Vestigo opens in its own window, and pages you opened work offline.'
+    : standalone ? `Installed: ${BRAND.name} opens in its own window, and pages you opened work offline.`
       : state.installPrompt ? 'Its own window and icon, and pages you opened work offline.'
         : 'Use your browser’s Install or Add to Home Screen option. Pages you opened work offline.';
   return `<div class="setting" id="install"><div><div class="t">Install app</div><div class="d">${d}</div></div>${window.isSecureContext && !standalone && state.installPrompt ? `<button class="btn sm" id="inst-go">${icon('download')}Install</button>` : ''}</div>`;
@@ -151,7 +152,7 @@ function savedTick(at, what) {
 export const SETTINGS_INDEX = [
   ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription icloud device']]],
   ['Display', [
-    ['appearance', 'Appearance', 'theme', '#7656ff', 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
+    ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
     ['home', 'Today page', 'home', '#f59e0b', 'home dashboard sections order show hide'],
   ]],
@@ -213,7 +214,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
   });
   const row = ({ id, name, ic, c }, v) => `<button type="button" class="item set-row" data-open="${id}"><span class="mi set-ic" style="--c:${c}">${icon(ic, 'ic-16')}</span><span class="grow ttl">${esc(name)}</span><span class="set-val" data-val="${id}">${v[id] || ''}</span>${icon('chevR', 'ic-16 chev')}</button>`;
   const v0 = values(s);
-  list.innerHTML = `${secFirst ? `<button type="button" class="set-alert" data-open="security">${icon('lock', 'ic-16')}<span><b>No password set.</b> Anyone on your network can open Vestigo. Set one.</span></button>` : ''}
+  list.innerHTML = `${secFirst ? `<button type="button" class="set-alert" data-open="security">${icon('lock', 'ic-16')}<span><b>No password set.</b> Anyone on your network can open ${BRAND.name}. Set one.</span></button>` : ''}
     ${groups.map(([g, rows], i) => `<section class="set-group"${g ? ` aria-labelledby="sg-${i}"` : ''}>${g ? `<h2 class="nav-group" id="sg-${i}">${g}</h2>` : ''}<div class="card pad-0">${rows.map(([id]) => row(meta[id], v0)).join('')}</div></section>`).join('')}`;
   const rows = [...list.querySelectorAll('.set-row')];
 
@@ -367,7 +368,7 @@ export async function settings(view, stale) {
   // Security: first on the page while anyone on the network can open Vestigo, else in its place
   const securityCard = onDevice ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
-          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : '<p class="small muted" style="margin:0">No password set — anyone on your network can open Vestigo. Set one before exposing it through a reverse proxy.</p>'}
+          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set — anyone on your network can open ${BRAND.name}. Set one before exposing it through a reverse proxy.</p>`}
             <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
             <div><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
         </div>`;
@@ -389,7 +390,7 @@ export async function settings(view, stale) {
           ${segSetting('ui_density', 'Density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], s, 'Compact fits more on screen')}
           ${segSetting('time_format', 'Time format', [['hm', '1h 5m'], ['decimal', '1.1h']], s)}
           <div class="setting"><div><div class="t">Week starts on</div><div class="d">For “this week”, weekly charts, the weekly summary and weekly backups</div></div><select class="input" data-num="week_starts_on" style="width:auto"><option value="1" ${s.week_starts_on === 1 ? 'selected' : ''}>Monday</option><option value="0" ${s.week_starts_on === 0 ? 'selected' : ''}>Sunday</option></select></div>
-          <div class="setting"><div><div class="t">Start page</div><div class="d">What opens when you launch Vestigo</div></div><select class="input" data-str="start_page" style="width:auto">${[['home', 'Today'], ['library', 'Library'], ['stats', 'Activity'], ['sessions', 'Sessions']].map(([v, l]) => `<option value="${v}" ${s.start_page === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div class="setting"><div><div class="t">Start page</div><div class="d">What opens when you launch ${BRAND.name}</div></div><select class="input" data-str="start_page" style="width:auto">${[['home', 'Today'], ['library', 'Library'], ['stats', 'Activity'], ['sessions', 'Sessions']].map(([v, l]) => `<option value="${v}" ${s.start_page === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           ${window.vestigoApp ? '' : installRow()}
         </div>
         <div class="card set-pane" id="library"><div class="card-h"><h2>Library</h2></div>
@@ -404,7 +405,7 @@ export async function settings(view, stale) {
           <div id="set-layout"></div>
         </div>
         <div class="card set-pane" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
-          <p class="small muted" style="margin-top:-6px">${onDevice ? 'How often Vestigo checks your accounts while the app is open. In the background iOS chooses when it may check, so those checks can come later than this. The playtime added between two checks becomes one session. Saved as you change it.' : 'How often Vestigo checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.'}</p>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? `How often ${BRAND.name} checks your accounts while the app is open. In the background iOS chooses when it may check, so those checks can come later than this. The playtime added between two checks becomes one session. Saved as you change it.` : `How often ${BRAND.name} checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.`}</p>
           <form class="stack" id="sched-f">${scheduleFields(s)}</form>
         </div>
         <div class="card set-pane" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
@@ -452,7 +453,7 @@ export async function settings(view, stale) {
           <div id="bk-box">${backupBox(bk)}</div>`}
         </div>
         <div class="card set-pane" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
-          <p class="small muted" style="margin-top:-6px">Keep your <a class="link" href="https://github.com/FuzzyGrim/Yamtrack" target="_blank" rel="noopener">Yamtrack</a> in step with what you play. Vestigo sends each game’s time, status, rating and notes to your Yamtrack server after a sync. Yamtrack merges them in: time only goes up and nothing you set there is replaced.</p>
+          <p class="small muted" style="margin-top:-6px">Keep your <a class="link" href="https://github.com/FuzzyGrim/Yamtrack" target="_blank" rel="noopener">Yamtrack</a> in step with what you play. ${BRAND.name} sends each game’s time, status, rating and notes to your Yamtrack server after a sync. Yamtrack merges them in: time only goes up and nothing you set there is replaced.</p>
           ${onDevice ? '' : `${yt?.configured ? `<details id="yt-acct" class="yt-acct"><summary><span class="grow"><span class="t">Signed in as ${esc(yt.username)}</span><span class="d mono">${esc(yt.url.replace(/^https?:\/\//, ''))}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary>` : ''}<form class="stack" id="yt-f" autocomplete="off"${yt?.configured ? ' style="margin-top:12px"' : ''}>
             <div class="field"><label for="yt-url">Yamtrack address</label><input class="input" id="yt-url" type="url" inputmode="url" value="${esc(s.yamtrack_url || '')}" placeholder="http://192.168.1.10:8000" spellcheck="false"></div>
             <div class="grid grid-2" style="gap:12px">
@@ -469,11 +470,11 @@ export async function settings(view, stale) {
               <li><b>One row per game:</b> its time on every platform added up, its status (Playing is In progress, Beaten and Completed are Completed, Backlog is Planning), your stars as a score out of 10, and your notes.</li>
               <li><b>The same entry every time:</b> a game IGDB matched goes to its IGDB entry, the one Yamtrack lists. One without a match goes as a manual entry of its own. <a class="link" href="#metadata">Game metadata</a> matches more of them.</li>
               <li><b>Only what changed:</b> after the first send, only games whose time, status, rating or notes changed go again.</li>
-              <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so Vestigo signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
+              <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so ${BRAND.name} signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
             </ul></details>
         </div>
         ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
-          <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), Vestigo adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
+          <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
             <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" spellcheck="false"></div>
             <div class="field"><label for="ig-secret">Client secret</label><input class="input" id="ig-secret" type="password" placeholder="${s.igdb_secret_set ? 'Saved (type a new one to replace it)' : ''}" spellcheck="false"></div>
@@ -485,7 +486,7 @@ export async function settings(view, stale) {
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
-          <p class="small muted" style="margin-top:-6px">${onDevice ? 'Messages to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link, sent when this iPhone checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.' : 'Messages from this server to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link.'}${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ' Alerts on an iPhone are set in the Vestigo iPhone app.'}</p>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? 'Messages to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link, sent when this iPhone checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.' : 'Messages from this server to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link.'}${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
           <div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with ntfy, Gotify bridges, Home Assistant, n8n…</div></div>
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
           ${sw('weekly_summary', 'Weekly summary', `Last week’s hours, top games, new games and achievements, sent on ${WEEKDAY[s.week_starts_on ?? 1]}s (the first day of your week)`)}
@@ -761,7 +762,7 @@ export async function settings(view, stale) {
     else if (e.target.closest('#yt-all')) ytSend(true);
   });
   $('#yt-off')?.addEventListener('click', async () => {
-    if (!(await confirmBox('Vestigo stops sending to Yamtrack and forgets the address, username and password. What Yamtrack already has stays there.', { ok: 'Disconnect', danger: true, title: 'Disconnect Yamtrack?' }))) return;
+    if (!(await confirmBox(`${BRAND.name} stops sending to Yamtrack and forgets the address, username and password. What Yamtrack already has stays there.`, { ok: 'Disconnect', danger: true, title: 'Disconnect Yamtrack?' }))) return;
     try { await api('/settings', { method: 'PUT', body: { yamtrack_url: '', yamtrack_username: '', yamtrack_password: '', yamtrack_auto: false } }); rerender(); } catch (err) { fail(err); }
   });
   // IGDB: save and test the credentials, match now, follow a pass while it runs
@@ -786,7 +787,7 @@ export async function settings(view, stale) {
     } catch (err) { fail(err); igShow(await api('/igdb/status').catch(() => ig)); }
   });
   $('#ig-off')?.addEventListener('click', async () => {
-    if (!(await confirmBox('Vestigo stops asking IGDB. The metadata already matched stays; remove the client id and secret?', { ok: 'Remove', danger: true, title: 'Remove IGDB?' }))) return;
+    if (!(await confirmBox(`${BRAND.name} stops asking IGDB. The metadata already matched stays; remove the client id and secret?`, { ok: 'Remove', danger: true, title: 'Remove IGDB?' }))) return;
     try { await api('/settings', { method: 'PUT', body: { igdb_client_id: '', igdb_client_secret: '' } }); rerender(); } catch (err) { fail(err); }
   });
   $('#ig-st')?.addEventListener('click', async (e) => {
@@ -849,7 +850,7 @@ export async function settings(view, stale) {
   }));
   $('#tok-pair')?.addEventListener('click', () => modal({
     title: 'Pair a TV',
-    body: '<p class="small muted">Open Vestigo on the TV and choose this server. Type the six letters it shows. The TV gets a read-only token, listed here, that you can revoke at any time.</p><div class="field"><label for="pair-code">Code</label><input class="input mono" id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="KXMRTA"></div>',
+    body: `<p class="small muted">Open ${BRAND.name} on the TV and choose this server. Type the six letters it shows. The TV gets a read-only token, listed here, that you can revoke at any time.</p><div class="field"><label for="pair-code">Code</label><input class="input mono" id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="KXMRTA"></div>`,
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="pair-go">Pair</button>',
     onMount(el) {
       const go = async () => {

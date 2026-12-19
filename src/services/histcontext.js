@@ -5,6 +5,7 @@
 // (yours, or one you are about to set) disagrees with that evidence.
 import { copyRelease, originalPlay } from './release-evidence.js';
 import { realTime, looksCoarse } from './inference.js';
+import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
 /**
@@ -93,7 +94,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
     realTime(h.last_played_at) && h.last_played_at < ts + DAY && { key: 'last_played', label: 'Last played', at: Math.min(h.last_played_at, ts), source: where || 'import', use: 'end' },
     realTime(tracked?.first) && { key: 'first_tracked', label: 'First tracked session', at: tracked.first, use: 'end' },
     // (a game added by hand: the day it was added)
-    { key: 'tracking', label: e.account_id == null && e.platform === 'manual' ? 'Added to Vestigo' : 'Tracking began', at: ts, use: 'end' },
+    { key: 'tracking', label: e.account_id == null && e.platform === 'manual' ? `Added to ${BRAND.name}` : 'Tracking began', at: ts, use: 'end' },
   ].filter(Boolean).sort((a, b) => a.at - b.at);
 
   const manual = h.manual && (h.manual.start || h.manual.end) ? h.manual : null;

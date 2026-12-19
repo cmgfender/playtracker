@@ -3,6 +3,7 @@ import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
+import { BRAND } from './brand.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
 export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
@@ -265,7 +266,7 @@ const P = {
   key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
   code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
   // the brand mark's dashed V as a regular stroke-2 icon (the mark itself is too heavy beside other icons)
-  trail: '<path d="M3.8 3.6 5.9 7.7M7.7 11.2l2 4M14.3 15.2l2-4M18.1 7.7l2.1-4.1"/><circle cx="12" cy="19.5" r="1.8" fill="currentColor"/>',
+  trail: BRAND.glyph,
   external: '<path d="M7 17 17 7M8 7h9v9"/>',
   flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.3 1.6 1.4 2.8 2.5 2.8z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -305,19 +306,19 @@ export function icon(name, cls = '') {
 }
 
 // ---------- brand ----------
-export const APP = 'Vestigo';
-/** The Vestigo mark: a V walked in steps that meet at a dot; the oldest steps fade. Not an icon(): it has its own stroke. */
-export const MARK = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='4.2' stroke-linecap='round' aria-hidden='true'><path d='M4.06 4.16 5.53 7.01' opacity='.55'/><path d='M7.96 11.72 9.43 14.56' opacity='.8'/><path d='M14.57 14.56 16.04 11.72M18.47 7.01 19.94 4.16'/><circle cx='12' cy='19.54' r='2.4' fill='currentColor' stroke='none'/></svg>";
-const TAGLINE = 'Every session leaves a trace.';
+// (name, words, mark and colours: brand.js)
+export const APP = BRAND.name;
+// the logo tile's contents: the brand's full icon when it has one, else the mark on the gradient
+export const MARK = BRAND.icon ? `<img src="${BRAND.icon}" alt="">` : BRAND.mark;
 
-/** Tile + wordmark. `sub` adds the "Game tracker" line (sidebar); `stacked` is the centred login / first-run lockup. */
+/** Tile + wordmark. `sub` adds the sub-line ("Game tracker", sidebar); `stacked` is the centred login / first-run lockup. */
 export function brand({ sub = false, stacked = false, link = true, cls = '' } = {}) {
-  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? ' <small>Game tracker</small>' : ''}</span>`;
+  const inner = `<span class="brand-mark">${MARK}</span><span class="brand-word">${APP}${sub ? ` <small>${BRAND.sub}</small>` : ''}</span>`;
   const c = `brand${stacked ? ' brand-stack' : ''}${cls ? ` ${cls}` : ''}`;
   // (its name starts with the words it shows, "Vestigo Game tracker": what you see is what you say to voice control)
-  return link ? `<a class="${c}" href="/" data-link aria-label="${APP}${sub ? ' Game tracker' : ''}, home">${inner}</a>` : `<div class="${c}">${inner}</div>`;
+  return link ? `<a class="${c}" href="/" data-link aria-label="${APP}${sub ? ` ${BRAND.sub}` : ''}, home">${inner}</a>` : `<div class="${c}">${inner}</div>`;
 }
-export const tagline = () => `<p class="tagline">${TAGLINE}</p>`;
+export const tagline = () => `<p class="tagline">${BRAND.tagline}</p>`;
 
 /** Tab / history title: "Vestigo" alone, or "<page> · Vestigo". */
 export function setTitle(page = '') {
@@ -1179,10 +1180,10 @@ const offlineState = () => {
   const kept = !!navigator.serviceWorker?.controller || OFFLINE_COPIES;
   const unreachable = !server && navigator.onLine;
   waitForServer();
-  return `<div class="empty" data-offline-state><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : unreachable ? 'Can’t reach your Vestigo server' : 'You’re offline'}</h2>
+  return `<div class="empty" data-offline-state><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : unreachable ? `Can’t reach your ${BRAND.name} server` : 'You’re offline'}</h2>
   <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.'
     : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
-      : unreachable ? 'Vestigo isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.'
+      : unreachable ? `${BRAND.name} isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.`
         : 'This page opens again by itself when you’re back online.'}</p>
   <button class="btn" data-action="retry">Retry</button></div>`;
 };
@@ -2117,7 +2118,7 @@ export function palette() {
         };
         const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
         if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
-          sub:'Passwords and TV pairing are managed on your Vestigo server. Open Help.'});
+          sub:`Passwords and TV pairing are managed on your ${BRAND.name} server. Open Help.`});
         const gameItem = (g) => ({ game: g, label: g.title, sub: `${esc(platformNames(g))} · ${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
@@ -2245,8 +2246,8 @@ function fromOklab([L, A, B]) {
 const mixOklab = (a, b, w) => { const A = toOklab(a); const B = toOklab(b); return fromOklab(A.map((v, i) => v * w + B[i] * (1 - w))); };
 const mixSrgb = (a, b, w) => a.map((v, i) => v * w + b[i] * (1 - w));
 
-export const DEFAULT_ACCENT = '#7656ff';
-/** The accent to show: the old default #7c5cff (white text 4.35:1) is read as #7656ff; any other colour is kept. */
+export const DEFAULT_ACCENT = BRAND.accent;
+/** The accent to show: the old default #7c5cff (white text 4.35:1) is read as the default; any other colour is kept. */
 export function accentOf(s) {
   const a = String(s?.accent || DEFAULT_ACCENT).toLowerCase();
   return a === '#7c5cff' || !rgbOf(a) ? DEFAULT_ACCENT : a;

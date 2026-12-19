@@ -8,6 +8,7 @@ import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
 import { reconcileAssumed, assumedSummary } from '../../services/assumed.js';
 import { HttpError, toInt, background } from '../../util.js';
+import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -100,7 +101,7 @@ export function register(r, app, ctx) {
     returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or handed over more than a minute ago',
   });
   r.post('/api/v1/pair/approve', (c) => {
-    if (c.auth.via === 'token') throw new HttpError(403, 'Enter the code in Vestigo\'s Settings, signed in');
+    if (c.auth.via === 'token') throw new HttpError(403, `Enter the code in ${BRAND.name}'s Settings, signed in`);
     prunePairings();
     const code = String(c.body.code || '').toUpperCase().replace(/[^A-Z]/g, '');
     const p = [...pairings.values()].find((x) => x.code === code && !x.token);

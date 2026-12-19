@@ -7,6 +7,7 @@ import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal, signInNote } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet } from './fix.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // Dashboard
@@ -83,10 +84,10 @@ const platList = (names, last = 'or') => (names.length > 1 ? `${names.slice(0, -
 /** First run: what Vestigo does, in three steps, with a worked example of the third. */
 function howItWorks(platNames) {
   const step = (n, title, text) => `<li><span class="hiw-n" aria-hidden="true">${n}</span><div><b>${title}</b><div class="small muted">${text}</div></div></li>`;
-  return `<section class="hiw" aria-labelledby="hiw-h"><h2 id="hiw-h" class="hiw-h">How Vestigo works</h2><ol>
-    ${step(1, 'Connect your accounts', `${esc(platList(platNames, 'and') || 'Your platforms')}. Vestigo only reads your own play.`)}
-    ${step(2, 'Your history comes in', 'Vestigo imports the games and hours each platform shares. Older dates may be estimates.')}
-    ${step(3, 'New play becomes sessions', `When a game’s playtime increases, Vestigo records the difference as a session.
+  return `<section class="hiw" aria-labelledby="hiw-h"><h2 id="hiw-h" class="hiw-h">How ${BRAND.name} works</h2><ol>
+    ${step(1, 'Connect your accounts', `${esc(platList(platNames, 'and') || 'Your platforms')}. ${BRAND.name} only reads your own play.`)}
+    ${step(2, 'Your history comes in', `${BRAND.name} imports the games and hours each platform shares. Older dates may be estimates.`)}
+    ${step(3, 'New play becomes sessions', `When a game’s playtime increases, ${BRAND.name} records the difference as a session.
       <span class="hiw-ex"><span>Hades</span><span>41h 20m</span>${icon('arrowR', 'ic-inline')}<span>43h 00m</span><span class="hiw-eq">= 1h 40m session</span></span>`)}
   </ol></section>`;
 }
@@ -215,7 +216,7 @@ export async function dashboard(view, stale) {
     if (stale()) return;
     view.innerHTML = `<div class="page-h"><div><h1>${greeting}</h1><p>Let’s get your play history in.</p></div></div>
       <div class="card onboard fade-in">
-        <div class="onboard-head"><div class="brand brand-stack"><span class="brand-mark">${MARK}</span><h2 class="brand-word">Welcome to Vestigo</h2></div>${tagline()}</div>
+        <div class="onboard-head"><div class="brand brand-stack"><span class="brand-mark">${MARK}</span><h2 class="brand-word">Welcome to ${BRAND.name}</h2></div>${tagline()}</div>
         <div class="first-actions">
           <button class="btn primary" id="dash-log">${icon('plus')}Add play</button>
           <a class="btn first-memories" href="/librarian/remember" data-link>${icon('book')}Remember old games</a>
@@ -537,7 +538,7 @@ function healthFix(h, accounts) {
   if (h.level === 'bad') return [esc(h.text.replace(/ sync failed/, ' couldn’t be checked')), 'See what went wrong'];
   if (h.action === 'Accounts') return [esc(h.text), 'Review the sync warning'];
   const paused = accounts.filter((a) => !a.enabled).length;
-  if (paused) return [paused === accounts.length ? 'Vestigo isn’t checking your accounts right now' : `${plural(paused, 'account')} ${paused === 1 ? 'isn’t' : 'aren’t'} being checked`, 'Turn it back on'];
+  if (paused) return [paused === accounts.length ? `${BRAND.name} isn’t checking your accounts right now` : `${plural(paused, 'account')} ${paused === 1 ? 'isn’t' : 'aren’t'} being checked`, 'Turn it back on'];
   return [esc(h.text), 'Check your accounts'];
 }
 /** The milestones nearest to being reached (GET /stats/milestones' coming), with what is left. */

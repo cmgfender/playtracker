@@ -3,6 +3,7 @@ import { api, cover, esc, fail, fmtDate, fmtTime, icon, modal, navigate, rerende
 import { changeToast, correction, editPlayHours, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
+import { BRAND } from '../brand.js';
 
 export const reviewArt = `<svg class="lr-art" viewBox="0 0 254 156" aria-hidden="true">
   <defs><linearGradient id="lr-book" x2="1" y2="1"><stop stop-color="#b8aaff"/><stop offset="1" stop-color="#674ae1"/></linearGradient></defs>
@@ -309,7 +310,7 @@ function restoreComparison(file, preview) {
       ${x.fields?.length ? '<div class="muted">' + esc(fields(x.fields)) + '</div>' : ''}</div>`);
   return `<section class="lr-restore-preview">
     <p>Saved ${esc(fmtDate(file.at))} · ${esc(fmtTime(file.at))}</p>
-    ${preview.upgraded ? '<p>This backup is from an older version of Vestigo. We updated a temporary copy for comparison. The original backup stays unchanged.</p>' : ''}
+    ${preview.upgraded ? `<p>This backup is from an older version of ${BRAND.name}. We updated a temporary copy for comparison. The original backup stays unchanged.</p>` : ''}
     <table aria-label="Library comparison"><thead><tr><th scope="col">Library</th><th scope="col">Now</th><th scope="col">After restore</th></tr></thead>
       <tbody>${row('Games','games')}${row('Play sessions','sessions')}${row('Playtime','minutes')}</tbody></table>
     <p><b>${games.added} added · ${games.removed} removed · ${games.modified} changed</b></p>
@@ -322,7 +323,7 @@ function restoreComparison(file, preview) {
     </details>
     <div class="lr-restore-notice"><b>Recent fixes and current activity will be cleared.</b>
       <p>This replaces your games, copies, details, tags, sessions, snapshots, achievements and review decisions.</p>
-      <p>Accounts, sign-ins and settings stay. Vestigo saves a safety copy first.</p></div>
+      <p>Accounts, sign-ins and settings stay. ${BRAND.name} saves a safety copy first.</p></div>
     <label class="lr-confirm"><input type="checkbox" id="lr-understand">Replace my current library records</label>
   </section>`;
 }
@@ -330,7 +331,7 @@ function restoreComparison(file, preview) {
 async function restorePoints() {
   const list = await api('/backups');
   if (!list.dir) return toast('Recovery requires a library saved on disk.');
-  if (!list.can_download) return toast('Sign in or open Vestigo on the server to restore a library.');
+  if (!list.can_download) return toast(`Sign in or open ${BRAND.name} on the server to restore a library.`);
   const files = list.files;
   modal({ title:'Restore points', body:`<p>Preview an earlier library or save a copy now. A restore replaces the records in this library, including on devices that use it.</p>
     <button class="btn" id="lr-save-copy">Save a copy now</button>

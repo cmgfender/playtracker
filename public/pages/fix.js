@@ -1,5 +1,6 @@
 import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat, navigate } from '../app.js';
 import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
+import { BRAND } from '../brand.js';
 
 // =====================================================================
 // One way to fix anything. Every correction (a copy counted twice, two games that are one, a wrong
@@ -534,13 +535,13 @@ export function stillPlayingSheet(items, { onDone = rerender } = {}) {
   const list = `<ul class="fx-list">${items.slice(0, 8).map((x) => `<li class="fx-li">${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${x.last_played_at ? `last played ${ago(x.last_played_at)}` : 'no play recorded'}</span></span></li>`).join('')}${items.length > 8 ? `<li class="fx-li small muted">and ${items.length - 8} more</li>` : ''}</ul>`;
   return fixSheet({
     title: one ? `Still playing ${esc(items[0].title)}?` : `Still playing these ${items.length} games?`,
-    lead: `${one ? 'It is' : 'They are'} marked Playing, but Vestigo has seen no play for 3 months or more. A file you imported may have set it long ago.`,
+    lead: `${one ? 'It is' : 'They are'} marked Playing, but ${BRAND.name} has seen no play for 3 months or more. A file you imported may have set it long ago.`,
     intro: list,
     choices: [
       { id: 'unset', label: one ? 'Not playing it' : 'Not playing any of them', desc: `Clear the status. Your hours and dates stay as they are.`, cta: 'Clear the status', request: call('unset') },
       { id: 'paused', label: 'On hold', desc: `Mark ${them} On hold, to come back to.`, cta: 'Put on hold', request: call('paused') },
       { id: 'beaten', label: 'Beaten', desc: `Mark ${them} Beaten: you saw the ending.`, cta: 'Mark beaten', request: call('beaten') },
-      { id: 'playing', label: 'Still playing', desc: 'Keep Playing. Vestigo asks again only after 3 more months without play.', cta: 'Keep playing', request: call('playing') },
+      { id: 'playing', label: 'Still playing', desc: `Keep Playing. ${BRAND.name} asks again only after 3 more months without play.`, cta: 'Keep playing', request: call('playing') },
     ],
     onDone,
   });
@@ -672,7 +673,7 @@ const ADD_HELP = [
   ['Where', ['on N64', 'on Switch', 'on my brother’s PS2']],
   ['How it went', ['beat it', '100%', 'gave up']],
 ];
-export const sayField = (id, { label = 'Say it in your words', how = 'Say where, when and roughly how long, in any order, like you’d tell a friend. Vestigo shows what it made of it below, and you can change any part before saving.', placeholder = 'at release during the summer, about 100 hours', help = SAY_HELP, quick = [] } = {}) => `<div class="field say-field">
+export const sayField = (id, { label = 'Say it in your words', how = `Say where, when and roughly how long, in any order, like you’d tell a friend. ${BRAND.name} shows what it made of it below, and you can change any part before saving.`, placeholder = 'at release during the summer, about 100 hours', help = SAY_HELP, quick = [] } = {}) => `<div class="field say-field">
     <label for="${id}-say">${label}</label>
     <p class="tiny muted say-how" id="${id}-say-how">${how}</p>
     <textarea class="input say-input" id="${id}-say" rows="2" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(placeholder)}" aria-describedby="${id}-say-how ${id}-say-read"></textarea>
@@ -721,7 +722,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     return { original, release: g.meta?.release_date || (original ? Date.UTC(g.franchise.year, 0, 1) : null), releasedOn: g.meta?.released_on || [], copyOn: hint?.on || null, copies, anchors: { first: sp.first_day || sp.unlock_first_day || null, last: lastDay, beat: done ? lastDay : null } };
   };
   let gc = gameCtx(g, hint);
-  const ctx = () => ({ ...state.ctx, ...gc, ...(opts.ctx || {}), today: todayKey(), answers: state.answers });
+  const ctx = () => ({ ...state.ctx, ...gc, ...(opts.ctx || {}), today: todayKey(), answers: state.answers, app: BRAND.name });
   Promise.all([playedOnList(), myEras()]).then(([platforms, eras]) => {
     state.ctx = { platforms, eras, south: southern() };
     if (state.text) render(true);
@@ -743,7 +744,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     if (pre.marks.length) { r.marks = [...pre.marks, ...r.marks].sort((a, b) => a.start - b.start); r.unused = r.unused.filter((x) => !pre.marks.some((m) => state.text.slice(m.start, m.end).toLowerCase().includes(x.toLowerCase()))); }
     // read again for the same words (an answer, the game found): your changes to the fields stay
     if (state.editsFor !== state.text) { state.edits = []; state.editsFor = state.text; }
-    if (!r.marks.length) { read.innerHTML = `<p class="small muted">Vestigo didn’t catch ${opts.nothing || 'a console, a time or hours in that. Try “on N64 in summer 1998, 30 hours”, or fill in the fields below.'}</p>`; return; }
+    if (!r.marks.length) { read.innerHTML = `<p class="small muted">${BRAND.name} didn’t catch ${opts.nothing || 'a console, a time or hours in that. Try “on N64 in summer 1998, 30 hours”, or fill in the fields below.'}</p>`; return; }
     // Vestigo's reading, as fields you can change (a guess is marked; your change wins)
     const dayIn = (v) => (v ? `${v}` : '');
     const plays = r.plays.map((p0, i) => {
@@ -777,8 +778,8 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
       if (a.kind === 'era') return `<div class="say-ask"><span class="small">When was ${esc(a.name.toLowerCase())}? <span class="muted">Saved as an era of yours, for next time.</span></span><div class="row" style="gap:8px;align-items:center"><input class="input say-era" data-era="${esc(a.name)}" data-end="0" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="From (year)" aria-label="${esc(a.name)} began (year)" style="width:9em"><span class="muted">to</span><input class="input say-era" data-era="${esc(a.name)}" data-end="1" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="To (year)" aria-label="${esc(a.name)} ended (year)" style="width:9em"></div></div>`;
-      if (a.kind === 'release_year') return `<div class="say-ask"><span class="small">When did it come out on ${esc(a.on)}? <span class="muted">Vestigo’s date is for another version of it.</span></span><div class="chips">${a.options.map((y) => chip(`data-say-relyear="${y}"`, String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed, like “in 1998”.</span></div>`;
-      if (a.kind === 'release') return '<p class="small muted">Vestigo doesn’t know when this game came out. Say a year instead, like “in 1998”.</p>';
+      if (a.kind === 'release_year') return `<div class="say-ask"><span class="small">When did it come out on ${esc(a.on)}? <span class="muted">${BRAND.name}’s date is for another version of it.</span></span><div class="chips">${a.options.map((y) => chip(`data-say-relyear="${y}"`, String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed, like “in 1998”.</span></div>`;
+      if (a.kind === 'release') return `<p class="small muted">${BRAND.name} doesn’t know when this game came out. Say a year instead, like “in 1998”.</p>`;
       if (a.kind === 'anchor') return `<div class="say-ask"><label class="small" for="${id}-anchor-${a.anchor}">${esc(a.words)}</label><input class="input say-anchor" id="${id}-anchor-${a.anchor}" data-anchor="${a.anchor}" type="month" max="${todayKey().slice(0, 7)}" style="width:12em"><span class="tiny muted">Or say it, like “a little after beating it in 1999”.</span></div>`;
       return '';
     }).join('');

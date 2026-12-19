@@ -28,6 +28,7 @@ import { HttpError } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
 import { createLogger, asLogger } from './logger.js';
 import { env, envSource, dataDir, resolveDbFile } from './env.js';
+import { BRAND } from './brand.js';
 import os from 'node:os';
 import net from 'node:net';
 
@@ -227,7 +228,7 @@ function sendJson(req, res, status, data) {
   return gzip(body, { level: 5 }).then(send, () => { delete headers['Content-Encoding']; send(body); });
 }
 
-export const DEFAULT_PORT = 7720;
+export const DEFAULT_PORT = BRAND.port;
 
 // Local names nobody outside the network can point at this server: mDNS (.local), what home
 // routers hand out (.lan, .home, .localdomain, .fritz.box), and the reserved private-use ones
@@ -308,7 +309,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
   if (rolled > 1000) log.scoped('rollup').info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
   registerRoutes(router, app);
-  router.get('/api/openapi.json', () => router.openapi({ title: 'Vestigo API', version: pkg.version, description: 'Vestigo Play Tracker — self-hosted playtime and session tracking' }), { summary: 'OpenAPI document', public: true, hidden: true });
+  router.get('/api/openapi.json', () => router.openapi({ title: `${BRAND.name} API`, version: pkg.version, description: `${BRAND.fullName} — ${BRAND.about}` }), { summary: 'OpenAPI document', public: true, hidden: true });
   const serveStatic = staticServer(PUBLIC_DIR, { dev });
   const trustProxy = env('SECURE_COOKIE') === 'true';
 
@@ -317,12 +318,12 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const refusedHosts = new Set();
   const refuseHost = (req, res, json) => {
     const host = hostName(req.headers.host);
-    const name = envSource('ALLOWED_HOSTS') || 'VESTIGO_ALLOWED_HOSTS';
+    const name = envSource('ALLOWED_HOSTS') || `${BRAND.envPrefixes[0]}ALLOWED_HOSTS`;
     if (!refusedHosts.has(host) && refusedHosts.size < 100) {
       refusedHosts.add(host);
-      apiLog.warn(`Refused requests for "${host}": with no password set, Vestigo only answers to IP addresses, localhost and local names (protection against DNS rebinding). If this is how you reach it (a reverse proxy with its own domain), add it to ${name} (${name}=${host}), or set a password.`);
+      apiLog.warn(`Refused requests for "${host}": with no password set, ${BRAND.name} only answers to IP addresses, localhost and local names (protection against DNS rebinding). If this is how you reach it (a reverse proxy with its own domain), add it to ${name} (${name}=${host}), or set a password.`);
     }
-    const msg = `"${host}" is not an allowed address for this Vestigo: without a password it only answers to IP addresses, localhost and local names. Add it to ${name}, or set a password.`;
+    const msg = `"${host}" is not an allowed address for this ${BRAND.name}: without a password it only answers to IP addresses, localhost and local names. Add it to ${name}, or set a password.`;
     if (json) return sendJson(req, res, 403, { error: msg });
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(msg);
@@ -477,7 +478,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     ];
     res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4' });
     // the same series under the old playtracker_ names, so existing dashboards keep working (deprecated, kept until 2.0)
-    res.end([...series('vestigo'), ...series('playtracker')].join('\n') + '\n');
+    res.end(BRAND.metricsPrefixes.flatMap((p) => series(p)).join('\n') + '\n');
   }
 
   const server = http.createServer((req, res) => {
@@ -622,7 +623,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   listen(instance.server, port, log).then((actual) => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    log.info(`Vestigo ${pkg.version}${REVISION ? ` (${REVISION})` : ''} ready on port ${actual} (TZ=${tz}, db=${instance.app.dbFile})`);
+    log.info(`${BRAND.name} ${pkg.version}${REVISION ? ` (${REVISION})` : ''} ready on port ${actual} (TZ=${tz}, db=${instance.app.dbFile})`);
     for (const ip of lanAddresses()) log.info(`  → http://${ip}:${actual}`);
     if (tz === 'UTC' && !process.env.TZ) log.warn('TZ is not set - daily stats use UTC. Set the TZ variable (e.g. America/New_York).');
     // Bonjour, so the iPhone app finds this server on the home network (needs host networking)

@@ -1,5 +1,6 @@
 // Health, platforms and signing in to Vestigo itself.
 import { env } from '../../env.js';
+import { BRAND } from '../../brand.js';
 import { providers, providerInfo } from '../../providers/index.js';
 import { HttpError } from '../../util.js';
 
@@ -8,7 +9,7 @@ export function register(r, app, ctx) {
   const { auth, version, revision, runtime, offered, signIns } = ctx;
 
   // ---------- meta ----------
-  r.get('/api/v1/health', () => ({ ok: true, app: 'vestigo', runtime, version, revision, time: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { summary: 'Health check', public: true });
+  r.get('/api/v1/health', () => ({ ok: true, app: BRAND.id, runtime, version, revision, time: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { summary: 'Health check', public: true });
   r.get('/api/v1/platforms', () => providerInfo(offered), { summary: 'Supported platforms and their credential fields' });
   r.get('/api/v1/platforms/:id/sign-in', (c) => {
     const p = providers[c.params.id];
@@ -23,7 +24,7 @@ export function register(r, app, ctx) {
     ...(c.auth.ok ? { password_env: auth.passwordEnv() } : {}),
     // Distinguish a rejected browser session from a first visit. Never
     // report a credential or whether it once existed in the database.
-    ...(!c.auth.ok && !c.auth.via && c.cookies?.pt_session ? { session_ended: true } : {}),
+    ...(!c.auth.ok && !c.auth.via && c.cookies?.[BRAND.cookie] ? { session_ended: true } : {}),
   }), { summary: 'Auth status', public: true });
   // failed logins per client address: after 5 within 15 minutes, wait (grows up to 15 minutes)
   const failures = new Map();
@@ -54,12 +55,12 @@ export function register(r, app, ctx) {
     }
     failures.delete(ip);
     const s = auth.createLoginSession();
-    c.setCookie('pt_session', s.token, s.maxAge);
+    c.setCookie(BRAND.cookie, s.token, s.maxAge);
     return { ok: true };
   }, { summary: 'Log in (sets a cookie)', body: '{ password }', public: true });
   r.post('/api/v1/auth/logout', (c) => {
-    auth.destroyLoginSession(c.cookies.pt_session);
-    c.setCookie('pt_session', '', 0);
+    auth.destroyLoginSession(c.cookies[BRAND.cookie]);
+    c.setCookie(BRAND.cookie, '', 0);
     return { ok: true };
   }, { summary: 'Log out', public: true });
   r.put('/api/v1/auth/password', (c) => {
@@ -68,7 +69,7 @@ export function register(r, app, ctx) {
     const revoked = auth.setPassword(c.body.password ? String(c.body.password) : '');
     if (c.body.password) {
       const s = auth.createLoginSession();
-      c.setCookie('pt_session', s.token, s.maxAge);
+      c.setCookie(BRAND.cookie, s.token, s.maxAge);
     }
     return { ok: true, auth_enabled: auth.enabled(), tokens_revoked: revoked };
   }, { summary: 'Set, change or remove (empty) the UI password. Signs out every other session and revokes full-access API tokens (read-only ones, such as a paired TV, keep working)', body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }' });
