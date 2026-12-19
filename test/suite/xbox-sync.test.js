@@ -337,7 +337,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
-  test('ten titles none of which has the stat come back as their Hero groups echoed and no stat list (live, Dec 18 2026): an answer, trusted, and the batch goes on', async () => {
+  test('ten titles the batch only echoes (their Hero groups, no stat list; live, Dec 18 2026) are read one by one, and the batch goes on', async () => {
     const h = await setup();
     try {
       const x = new FakeXbl({ batch: true });
@@ -347,7 +347,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
       assert.equal(batchCalls(x), 3, 'three requests of ten: the second answered with echoed groups only');
-      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId), [ids[10]], 'one spot check of the echoed reply, then it is believed');
+      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId), ids.slice(10, 20), 'the echoed titles read one by one, each once');
       assert.equal(h.entries(acc.id).length, 30);
       assert.equal(h.entry(acc.id, ids[7]).playtime_min, 37);
       assert.equal(h.entry(acc.id, ids[25]).playtime_min, 55, 'the third request was still a batch');
@@ -357,13 +357,15 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       assert.ok(ids.slice(0, 10).concat(ids.slice(20)).every((id) => !unmetered[id]));
       assert.equal(h.lastSync(acc.id).status, 'ok', 'nothing deferred');
       const samples = (await h.account(acc.id)).missing_minutes_samples || [];
-      assert.ok(samples.length > 0 && samples.every((s) => s.from === 'batch' && !s.batch), 'noted as answered by the batch, not as odd replies');
+      assert.equal(samples.filter((s) => s.batch).length, 1, 'the echoed reply is noted once');
+      assert.equal(samples.find((s) => s.batch).echoed, 10);
+      assert.ok(samples.some((s) => !s.batch && s.title_id === ids[10]), 'the one-title replies without the stat are noted as before');
       assert.deepEqual(h.svc.account(acc.id).state.stats_batch?.size, 10, 'the size that worked is kept');
       await invariants(h);
     } finally { await h.close(); }
   });
 
-  test('a whole library without the stat (every reply the groups echoed, no stat list) is trusted: no title is read again one by one', async () => {
+  test('a whole library the batch only echoes (every reply the groups, no stat list): every title is read one by one, none taken as zero on the echo', async () => {
     const h = await setup();
     try {
       const x = new FakeXbl({ batch: true });
@@ -372,13 +374,13 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const acc = await h.link(x);
       await h.sync(acc.id);
       assert.equal(batchCalls(x), 2, 'ten titles, then two');
-      assert.equal(statsCalls(x), 1, 'one spot check a sync; the replies spoke for every title: none has the stat');
+      assert.equal(statsCalls(x), 12, 'the echo is no answer: every title read on its own');
       assert.equal(h.entries(acc.id).length, 12);
       assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 0));
       const { unmetered } = h.svc.account(acc.id).state;
-      assert.ok(ids.every((id) => unmetered[id]), 'all tracked from presence');
+      assert.ok(ids.every((id) => unmetered[id]), 'all tracked from presence, by their one-title replies');
       const samples = (await h.account(acc.id)).missing_minutes_samples || [];
-      assert.ok(samples.length > 0 && samples.every((s) => s.from === 'batch' && !s.batch && s.bytes === undefined), 'the titles are noted as answered by the batch, not as odd replies');
+      assert.equal(samples.filter((s) => s.batch).length, 1, 'one echoed reply noted a sync');
       await invariants(h);
     } finally { await h.close(); }
   });
@@ -483,12 +485,12 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     try {
       const x = new FakeXbl({ batch: true });
       library(x, 8);
-      x.title('5002', { minutes: 'absent' });
-      x.title('5005', { minutes: 'novalue' });
+      x.title('5002', { minutes: 'absent' }); // echoed by the batch: read on its own
+      x.title('5005', { minutes: 'novalue' }); // the stat there without a value: answered by the batch
       const acc = await h.link(x);
       await h.sync(acc.id);
       assert.equal(batchCalls(x), 1);
-      assert.equal(statsCalls(x), 0);
+      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId), ['5002']);
       assert.equal(h.entries(acc.id).length, 8);
       assert.equal(h.entry(acc.id, '5002').playtime_min, 0);
       assert.equal(h.entry(acc.id, '5005').playtime_min, 0);
@@ -571,21 +573,72 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
-  test('a service that echoes the groups but skips the stats (titles that do have them) is caught by the spot check: nothing imported as "no stat"', async () => {
+  test('a service that echoes the groups but skips the stats (titles that do have them): every title read one by one, nothing imported as "no stat"', async () => {
     const h = await setup();
     try {
       const x = new FakeXbl({ batch: true, echoOnly: true });
       const ids = library(x, 30, { base: 30 });
       const acc = await h.link(x);
       await h.sync(acc.id);
-      assert.equal(batchCalls(x), 1, 'the first echoed reply is spot-checked and found wanting: the batch ends');
-      assert.equal(statsCalls(x), 30, 'the spot check, then the other titles one by one');
-      assert.equal(x.count('stats', (c) => c.titleId === ids[0]), 1, 'the spot-checked title is read once: its reply is kept');
+      assert.equal(batchCalls(x), 3, 'the batch goes on (an echo is not a refusal)');
+      assert.equal(statsCalls(x), 30, 'every echoed title one by one');
+      assert.equal(x.count('stats', (c) => c.titleId === ids[0]), 1, 'each once');
       assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 30 + ids.indexOf(id)), 'every title has its minutes');
       const { unmetered } = h.svc.account(acc.id).state;
       assert.ok(ids.every((id) => !unmetered?.[id]), 'none demoted to presence tracking');
       const samples = (await h.account(acc.id)).missing_minutes_samples || [];
-      assert.equal(samples.filter((s) => s.batch).length, 1, 'the untrusted reply is a diagnostics sample');
+      assert.equal(samples.filter((s) => s.batch).length, 1, 'one echoed reply is a diagnostics sample');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a title the batch echoes but that has the stat when asked alone gets its minutes (live, Dec 18 2026: AC Syndicate, Far Cry Primal)', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true, dropFromBatch: ['5004', '5007'] });
+      library(x, 10);
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 1);
+      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId).sort(), ['5004', '5007']);
+      assert.equal(h.entry(acc.id, '5004').playtime_min, 104);
+      assert.equal(h.entry(acc.id, '5007').playtime_min, 107);
+      assert.equal(h.entry(acc.id, '5003').playtime_min, 103);
+      const { unmetered } = h.svc.account(acc.id).state;
+      assert.ok(!unmetered?.['5004'] && !unmetered?.['5007'], 'not demoted to presence tracking');
+      assert.equal(h.lastSync(acc.id).status, 'ok');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('titles at zero minutes from an earlier version are read again once, all of them, past the weekly cap; then not again', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      const ids = library(x, 30, { base: 30 });
+      for (const id of ids) x.title(id, { minutes: 'absent' });
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 0));
+      // the stat was there all along (an echoed reply had been taken as "no stat"), and the app
+      // is updated: state.zero_fix from before the fix
+      for (const id of ids) x.title(id, { minutes: 30 + ids.indexOf(id) });
+      h.svc.db.prepare("UPDATE accounts SET state = json_remove(state, '$.zero_fix') WHERE id = ?").run(acc.id);
+      h.svc.account(acc.id); // (re-read)
+      clock.advance(HOUR);
+      const before = x.calls.length;
+      await h.sync(acc.id);
+      const since = x.callsSince(before);
+      assert.ok(since.filter((c) => c.ep === 'batch').length >= 3, 'all 30 asked, in batches first');
+      assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 30 + ids.indexOf(id)), 'every title has its minutes back');
+      assert.equal(h.playSessions(acc.id).length, 0, 'the recovered minutes are history, not new play');
+      const { unmetered, zero_fix } = h.svc.account(acc.id).state;
+      assert.ok(ids.every((id) => !unmetered?.[id]));
+      assert.ok(zero_fix >= 1, 'the repair is marked done');
+      clock.advance(HOUR);
+      const again = x.calls.length;
+      await h.sync(acc.id);
+      assert.deepEqual(x.callsSince(again).filter((c) => c.ep === 'batch' || c.ep === 'stats'), [], 'nothing asked again');
       await invariants(h);
     } finally { await h.close(); }
   });
@@ -642,10 +695,10 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       assert.equal(batchMinutes({ content: { groups: [], statlistscollection: [] }, code: 200 }, ids, XUID), null);
     });
 
-    test('every group echoed empty and no stat list: every title answered, none has the stat', () => {
+    test('every group echoed empty and no stat list: the request was understood, but no title is answered (each is read on its own)', () => {
       const got = batchMinutes({ content: { groups: ids.map(hero), statlistscollection: [] }, code: 200 }, ids, XUID);
-      assert.ok(got);
-      assert.deepEqual([...got.entries()], ids.map((id) => [id, null]));
+      assert.ok(got, 'not an untrusted reply');
+      assert.equal(got.size, 0);
     });
 
     test('only some groups echoed: no answer for the rest, so none', () => {
@@ -657,9 +710,10 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const got = batchMinutes(reply, ids, XUID);
       assert.equal(got.get(ids[0]), 59);
       assert.equal(got.get(ids[3]), 0);
-      assert.equal(got.get(ids[5]), null, 'the stat without a value');
-      assert.equal(got.get(ids[1]), null);
-      assert.equal(got.size, 10);
+      assert.equal(got.get(ids[5]), null, 'the stat without a value: no playtime');
+      assert.ok(got.has(ids[5]));
+      assert.ok(!got.has(ids[1]), 'no stat for it in the reply: not answered');
+      assert.equal(got.size, 3);
     });
 
     test('arranged by another player, naming none of the titles asked: no answer', () => {
@@ -2102,7 +2156,7 @@ describe('weekly rechecks of titles without playtime', () => {
       const acc = await h.link(x);
       await h.sync(acc.id);
       assert.equal(askedIn(x.calls).length, 61, 'the first import asks every title, in batches');
-      assert.equal(statsCalls(x), 1, 'one spot check of the first stat-less reply');
+      assert.equal(statsCalls(x), 60, 'the echoed titles then one by one');
       // the next day nothing is due: no playtime request at all
       clock.advance(DAY);
       let before = x.calls.length;
@@ -2115,6 +2169,7 @@ describe('weekly rechecks of titles without playtime', () => {
       const asked = askedIn(x.callsSince(before));
       assert.ok(asked.length > 0 && asked.length <= 15, `a few rechecks per sync, not all 60 (asked ${asked.length})`);
       assert.ok(x.callsSince(before).filter((c) => c.ep === 'batch').length <= 2, 'in at most two requests');
+      assert.ok(x.callsSince(before).filter((c) => c.ep === 'stats').length <= 15, 'then those few one by one');
       assert.equal(r.body.games_seen, 61);
       assert.equal(JSON.parse(h.lastSync(acc.id).details).info.deferred, 0, 'a recheck that waits is not a deferred title');
       // the rest follow on later syncs, each title asked once
