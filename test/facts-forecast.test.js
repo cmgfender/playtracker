@@ -123,6 +123,66 @@ describe('facts for today', () => {
   });
 });
 
+describe('the TV\'s On this day in a library whose earlier years are estimated history', () => {
+  let h; let g;
+  before(async () => {
+    guardNetwork();
+    clock.install(NOW);
+    h = await startApp();
+    g = {};
+    for (const t of ['Halo', 'Forza', 'Bloodborne', 'Tracked', 'Hidden']) g[t] = await addGame(h, t);
+    const entry = async (id) => (await h.get(`/games/${id}`)).entries[0].id;
+    const ach = h.db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, 0, 0)');
+    // no tracked play in earlier years at all, only what the platforms dated
+    await logSession(h, g.Halo, local(2026, 3, 2, 19), 60);
+    await logSession(h, g.Forza, local(2026, 3, 2, 21), 60);
+    await logSession(h, g.Bloodborne, local(2026, 3, 3, 19), 60);
+    await logSession(h, g.Hidden, local(2026, 3, 3, 21), 60);
+    const [halo, forza, blood, hidden] = [await entry(g.Halo), await entry(g.Forza), await entry(g.Bloodborne), await entry(g.Hidden)];
+    h.db.prepare("UPDATE entries SET platform = 'psn' WHERE id = ?").run(blood);
+    // 2019: one in Halo, three in Forza (the day's game), first and last minute of the day
+    ach.run(halo, 'h1', 'Finish the Fight', local(2019, 3, 18, 0) + 60_000, 4);
+    for (const [i, hr] of [[1, 9], [2, 12], [3, 23]]) ach.run(forza, `f${i}`, `Lap ${i}`, local(2019, 3, 18, hr) + 59 * 60_000, 30);
+    // 2016: a single trophy, named; the day before and after say nothing
+    ach.run(blood, 'b1', 'Hunter', local(2016, 3, 18, 22), 12);
+    ach.run(blood, 'b2', 'Dawn', local(2016, 3, 19, 0, 1), 9);
+    ach.run(blood, 'b3', 'Dusk', local(2016, 3, 17, 23, 59), 9);
+    // 2014: two trophies
+    ach.run(blood, 'b4', 'One', local(2014, 3, 18, 10), 50);
+    ach.run(blood, 'b5', 'Two', local(2014, 3, 18, 11), 50);
+    // 2012: only a hidden game
+    h.db.prepare('UPDATE games SET hidden = 1 WHERE id = ?').run(g.Hidden);
+    ach.run(hidden, 'x1', 'Secret', local(2012, 3, 18, 10), 1);
+    // 2021: tracked play that day wins over the unlocks
+    await logSession(h, g.Tracked, local(2021, 3, 18, 19), 45);
+    ach.run(halo, 'h2', 'Legendary', local(2021, 3, 18, 20), 2);
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('a year with no tracked play that day recalls the game whose achievements or trophies were unlocked on it', async () => {
+    const show = await h.get('/showcase');
+    const p = show.played_on_this_day;
+    assert.deepEqual(p.map((f) => [f.year, f.game_id, f.event, f.years_ago]), [
+      [2021, g.Tracked, 'played', 5], [2019, g.Forza, 'unlocked', 7], [2016, g.Bloodborne, 'unlocked', 10], [2014, g.Bloodborne, 'unlocked', 12],
+    ]);
+    assert.deepEqual(p.map((f) => f.text), [
+      '5 years ago today you played Tracked for 45m.',
+      '7 years ago today you unlocked 3 achievements in Forza.',
+      '10 years ago today you unlocked \u201cHunter\u201d in Bloodborne.',
+      '12 years ago today you unlocked 2 trophies in Bloodborne.',
+    ]);
+    for (const f of p) {
+      assert.ok(f.text.startsWith(f.bold), 'the TV lifts "N years ago today" off the sentence');
+      assert.equal(f.text.slice(f.title_at), `${f.title}.`.replace(/^Tracked\.$/, 'Tracked for 45m.'));
+      assert.ok(String(f.game_id) in show.art, `art for ${f.title}`);
+    }
+    assert.equal(p[1].minutes, undefined, 'nothing recorded how long');
+    assert.equal(p[1].unlocks, 3);
+    const r = await h.get('/stats/facts?limit=20');
+    assert.ok(!r.facts.some((f) => f.event === 'unlocked'), 'Home keeps to anniversaries');
+  });
+});
+
 describe('facts: a streak at a mark, the biggest week, a round number few games reached', () => {
   let h; let z;
   before(async () => {

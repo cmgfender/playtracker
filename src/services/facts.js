@@ -28,8 +28,8 @@ const TOP_RANKS = 10;
 const RARE_GAMES = 10;          // a round number is news while at most this many games have reached it
 const STARTED_MIN = 120;        // minutes of a game before its first day is an anniversary
 const ENDED_MIN = 300;          // ... before its last day is
-const PEAK_MIN = 180;
-const PLAYED_MIN = 30;           // minutes of a game on this date, in an earlier year, before the TV recalls it           // minutes of a day before it is a game's "biggest day"
+const PEAK_MIN = 180;           // minutes of a day before it is a game's "biggest day"
+const PLAYED_MIN = 30;          // minutes of a game on this date, in an earlier year, before the TV recalls it
 const STREAK_MARKS = [7, 14, 30, 50, 100, 200, 365, 500, 730, 1000];
 const GAME_HOURS = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
 const LIFE_HOURS = [100, 250, 500, 1000, 2500, 5000, 10000, 25000];
@@ -64,14 +64,20 @@ export function facts(db, { now = Date.now(), weekStartsOn = 1, limit = 6 } = {}
  * game that day, shaped like an on_this_day fact (event 'played'). Not a fact for Home, which
  * keeps to anniversaries (a first, last or biggest day): the Apple TV's On this day frame shows
  * these when today has no anniversary, so most dates still have a memory.
+ *
+ * Most of a library's earlier years are estimated history (spread over months, no day of its
+ * own), so a year with no tracked play that day falls back to the achievements and trophies
+ * unlocked on it (event 'unlocked'): a platform's own record that the game was played that day.
+ * The game with the most unlocks is said, and no minutes, which nothing recorded.
  */
 export function playedOnThisDay(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
   return memo(db, `played-this-day:${today}`, () => {
     const thisYear = Number(today.slice(0, 4));
+    const mmdd = today.slice(5);
     const tracked = filter('p', { estimates: 'exclude' });
     const rows = db.prepare(`SELECT p.day, p.game_id, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.day, p.game_id HAVING m >= ?`)
-      .all(...tracked.args, today.slice(5), `${thisYear}-01-01`, PLAYED_MIN);
+      .all(...tracked.args, mmdd, `${thisYear}-01-01`, PLAYED_MIN);
     const games = new Map(db.prepare('SELECT id, title, hidden FROM games').all().map((g) => [g.id, g]));
     const best = new Map();
     for (const x of rows) {
@@ -80,12 +86,45 @@ export function playedOnThisDay(db, { now = Date.now() } = {}) {
       const top = best.get(x.day);
       if (!top || x.m > top.m || (x.m === top.m && x.game_id < top.game_id)) best.set(x.day, x);
     }
-    return [...best.values()].sort((a, b) => b.day.localeCompare(a.day)).map((x) => {
+    // years with no tracked play that day: what was unlocked on it
+    const first = db.prepare('SELECT MIN(a.unlocked_at) t FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at IS NOT NULL').get().t;
+    const unlocksOn = db.prepare(`SELECT e.game_id, e.platform, a.name, a.rarity, a.unlocked_at t FROM achievements a JOIN entries e ON e.id = a.entry_id
+      WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at < ?`);
+    const unlocked = new Map();
+    for (let y = first == null ? thisYear : new Date(first).getFullYear(); y < thisYear; y++) {
+      const day = `${y}-${mmdd}`;
+      if (best.has(day)) continue;
+      const [mo, d] = mmdd.split('-').map(Number);
+      const from = new Date(y, mo - 1, d).getTime();
+      if (dayKey(from) !== day) continue; // February 29 in a year without one
+      const per = new Map();
+      for (const r of unlocksOn.all(from, new Date(y, mo - 1, d + 1).getTime())) {
+        const g = games.get(r.game_id);
+        if (!g || g.hidden) continue;
+        const x = per.get(r.game_id) || per.set(r.game_id, { day, game_id: r.game_id, n: 0, trophies: r.platform === 'psn', rare: null }).get(r.game_id);
+        x.n++;
+        // the one to name when there is one: the rarest, else the first of the day
+        const rarity = r.rarity ?? 101;
+        if (!x.rare || rarity < x.rare.rarity || (rarity === x.rare.rarity && r.t < x.rare.t)) x.rare = { name: r.name, rarity, t: r.t };
+      }
+      let top = null;
+      for (const x of per.values()) if (!top || x.n > top.n || (x.n === top.n && x.game_id < top.game_id)) top = x;
+      if (top) unlocked.set(day, top);
+    }
+    const said = (x) => {
       const n = thisYear - Number(x.day.slice(0, 4));
       const t = games.get(x.game_id).title;
-      return { id: `on_this_day:played:${x.game_id}:${x.day.slice(0, 4)}`, kind: 'on_this_day', text: `${years(n)} ago today you played ${t} for ${fmtMinutes(x.m)}.`, bold: `${years(n)} ago today`,
-        game_id: x.game_id, title: t, day: x.day, year: Number(x.day.slice(0, 4)), years_ago: n, minutes: Math.round(x.m), event: 'played', title_at: `${years(n)} ago today you played `.length };
-    });
+      const base = { kind: 'on_this_day', bold: `${years(n)} ago today`, game_id: x.game_id, title: t, day: x.day, year: Number(x.day.slice(0, 4)), years_ago: n };
+      if (x.m != null) {
+        const lead = `${years(n)} ago today you played `;
+        return { id: `on_this_day:played:${x.game_id}:${x.day.slice(0, 4)}`, ...base, text: `${lead}${t} for ${fmtMinutes(x.m)}.`, minutes: Math.round(x.m), event: 'played', title_at: lead.length };
+      }
+      const name = x.rare.name?.trim();
+      const what = x.n === 1 && name ? `\u201c${name}\u201d` : plural(x.n, x.trophies ? 'trophy' : 'achievement').replace(/trophys$/, 'trophies');
+      const lead = `${years(n)} ago today you unlocked ${what} in `;
+      return { id: `on_this_day:unlocked:${x.game_id}:${x.day.slice(0, 4)}`, ...base, text: `${lead}${t}.`, unlocks: x.n, event: 'unlocked', title_at: lead.length };
+    };
+    return [...best.values(), ...unlocked.values()].sort((a, b) => b.day.localeCompare(a.day)).map(said);
   });
 }
 
