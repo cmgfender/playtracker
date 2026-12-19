@@ -401,6 +401,11 @@ export const xbox = {
     // is history), else the sync before the deferral (its new play is counted from there)
     const deferredSince = Object.fromEntries((account.state.deferred_titles || []).map((id) => [id, account.state.deferred_since?.[id] ?? null]));
     const unmetered = { ...(account.state.unmetered || {}) }; // (kept through the repair: a stat found is history, as on a weekly recheck)
+    // titles a batch reply echoed (no stat, nothing known) in the last week: the batch cannot
+    // answer them, so they are not asked again in a batch but read one at a time (a phone's
+    // back-fill that re-batched its 178 deferred echoes each pass spent 18 requests a pass on
+    // replies that said nothing, Dec 19 2026)
+    const echoedAt = Object.fromEntries(Object.entries(account.state.echoed || {}).filter(([, t]) => t > Date.now() - 7 * 86_400_000));
     const samples = [];
     // weekly rechecks of titles without playtime, at most this many per sync (the rest wait for the next)
     const recheckCap = Math.max(5, Math.floor(this.hourlyLimit(account) * 0.1));
@@ -427,6 +432,7 @@ export const xbox = {
         const id = String(t.titleId);
         if (HOME_TITLE_IDS.has(id) || pcProgram(t)) continue;
         if (account.config.include_apps !== 'on' && String(t.type || '').toLowerCase() === 'app') continue;
+        if (echoedAt[id]) continue; // the one-title read below answers it
         const e = ctx.getEntry(id);
         if (!e || id in deferredSince || statFailures[id]) { want.push(id); continue; }
         const lp = t.titleHistory?.lastTimePlayed ? Date.parse(t.titleHistory.lastTimePlayed) : null;
@@ -514,7 +520,8 @@ export const xbox = {
             echoSampled = true;
             samples.push({ batch: true, titles: ids.length, echoed: ids.length - got.size, at: new Date().toISOString(), ...outline(reply) });
           }
-          for (const [id, m] of got) batched.set(id, m);
+          for (const [id, m] of got) { batched.set(id, m); delete echoedAt[id]; }
+          for (const id of ids) if (!got.has(id)) echoedAt[id] = Date.now();
           batchState = { ok_at: Date.now(), size };
           i += ids.length;
         }
@@ -590,6 +597,7 @@ export const xbox = {
         else {
           stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1 });
           minutes = findMinutesPlayed(stats);
+          delete echoedAt[extId]; // answered one at a time: a later batch may ask again
         }
       } catch (err) {
         if (err.auth) throw err;
@@ -754,6 +762,7 @@ export const xbox = {
     state.read_soon = readSoon;
     state.stat_failures = statFailures;
     state.unmetered = unmetered;
+    state.echoed = Object.fromEntries(Object.entries(echoedAt).slice(-5000));
     if (samples.length) state.missing_minutes_samples = samples;
     state.beyond_cap = Object.fromEntries(Object.entries(beyond).sort((a, b) => (b[1].last ?? 0) - (a[1].last ?? 0)).slice(0, BEYOND_CAP_MAX));
     state.beyond_cap_at = beyondAt;

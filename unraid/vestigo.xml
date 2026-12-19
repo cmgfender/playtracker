@@ -26,7 +26,11 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.4 (2026-12-18)&#xD;
+  <Changes>### 1.0.5 (2026-12-19)&#xD;
+- Xbox: a title the batch echoes is read on its own next time instead of being batched again; the 0-minute Xbox copy of a game you play on Steam is removed when it holds no hours or plays of its own.&#xD;
+- Game page: a play guessed to one day shows one date.&#xD;
+&#xD;
+### 1.0.4 (2026-12-18)&#xD;
 - Xbox: a title the batch answers without a playtime stat is read on its own instead of being taken as zero; every title at zero minutes is read again once.&#xD;
 &#xD;
 ### 1.0.3 (2026-12-18)&#xD;

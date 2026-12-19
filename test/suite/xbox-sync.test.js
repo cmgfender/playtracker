@@ -611,6 +611,35 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
+  test('on the iPhone, echoed titles the pass could not read one by one are not batched again next pass: the back-fill reads them one at a time', async () => {
+    const h = await setup({ runtime: 'ios' });
+    try {
+      const dropped = ['5002', '5005', '5008', '5011', '5014', '5017', '5020', '5023', '5026', '5029', '5031', '5033', '5035', '5037', '5039'];
+      const x = new FakeXbl({ limit: 150, batch: true, dropFromBatch: dropped });
+      library(x, 40, { base: 30 });
+      // the hour already spent down to 4 batch requests + 7 one-by-one reads (+ the 15% reserve, + the titleHistory request)
+      x.spent.set(x.hour(), 150 - 23 - 1 - 4 - 7);
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 4);
+      assert.equal(statsCalls(x), 7, 'the echoed titles are read one by one until the hour runs out');
+      const { deferred_titles: left, echoed } = h.svc.account(acc.id).state;
+      assert.equal(left.length, 8, 'the rest wait');
+      assert.ok(left.every((id) => echoed[id]), 'remembered as echoed');
+      assert.ok(dropped.every((id) => h.entry(acc.id, id)?.playtime_min !== 0), 'no echoed title was settled at 0 minutes');
+      // the next hour: the back-fill asks the service for the 8 one at a time, no batch (it said nothing about them)
+      clock.advance(60 * MIN);
+      x.calls.length = 0;
+      await h.sync(acc.id);
+      assert.equal(batchCalls(x), 0, 'echoed titles are not batched again');
+      assert.equal(statsCalls(x), 8);
+      assert.equal(h.lastSync(acc.id).status, 'ok');
+      for (const id of dropped) assert.equal(h.entry(acc.id, id).playtime_min, Number(id) - 4970, id);
+      assert.deepEqual(h.svc.account(acc.id).state.echoed, {}, 'all answered: nothing left marked');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('titles at zero minutes from an earlier version are read again once, all of them, past the weekly cap; then not again', async () => {
     const h = await setup();
     try {

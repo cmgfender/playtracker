@@ -58,11 +58,30 @@ test('Xbox: PC programs cost no stat request; one the library has on Steam is no
     info = JSON.parse(h.lastSync(acc.id).details).info;
     assert.equal(info.steam_echoes, 1);
     assert.equal(info.pc_programs, 1);
-    assert.ok(h.entry(acc.id, '200').missing_since, "Steam's Balatro: the Xbox copy from the first import is listed as gone");
+    assert.equal(h.entry(acc.id, '200'), undefined, "Steam's Balatro: the Xbox copy from the first import held nothing of its own and is removed");
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ?').get(gameId).n, 1, 'the Steam copy stays');
+    assert.equal(info.steam_echoes_removed, 1);
     assert.equal(h.entry(acc.id, '300').missing_since, null, 'Dolphin stays');
     assert.equal(h.entry(acc.id, '100').missing_since, null);
     const sync = h.lastSync(acc.id);
     assert.equal(sync.status, 'ok');
+
+    // an echo copy with a play of its own (logged by hand, or seen live) is kept and listed as gone
+    x.title('600', program('Timberborn', clock.now() - DAY));
+    clock.advance(DAY);
+    await h.sync(acc.id);
+    const tb = h.entry(acc.id, '600');
+    assert.ok(tb, 'no Steam copy yet: an Xbox entry');
+    h.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, created_at, confidence) VALUES (?, 'manual', 'play', 30, ?, ?, ?, ?, ?, 'exact')").run(tb.id, clock.now() - DAY, clock.now() - DAY + 1_800_000, clock.now() - DAY, clock.now() - DAY + 1_800_000, clock.now());
+    const g3 = findOrCreateGame(h.db, { title: 'Timberborn' }, { now: clock.now() });
+    h.db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, last_synced_at, meta)
+      VALUES (?, ?, 'steam', '1062090', 'Timberborn', 120, ?, ?, ?, '{}')`).run(steamId, g3, clock.now() - DAY, T0, T0);
+    clock.advance(DAY);
+    await h.sync(acc.id);
+    assert.ok(h.entry(acc.id, '600'), 'a copy with a play of its own is not removed');
+    assert.ok(h.entry(acc.id, '600').missing_since, 'it is listed as gone for the Librarian');
+    info = JSON.parse(h.lastSync(acc.id).details).info;
+    assert.equal(info.steam_echoes_removed, undefined);
 
     // a program first seen while Steam already has the game never becomes an Xbox entry
     x.title('500', program('Half-Life: Alyx', clock.now() - DAY));
@@ -74,6 +93,6 @@ test('Xbox: PC programs cost no stat request; one the library has on Steam is no
     assert.equal(h.entry(acc.id, '500'), undefined, 'no Xbox copy of a Steam game');
     assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ?').get(g2).n, 1);
     info = JSON.parse(h.lastSync(acc.id).details).info;
-    assert.equal(info.steam_echoes, 2);
+    assert.equal(info.steam_echoes, 3);
   } finally { await h.close(); }
 });
