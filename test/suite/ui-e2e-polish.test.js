@@ -450,6 +450,43 @@ describe('Vestigo web UI, polish on a one-game library', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('Add a game: one of your eras is a fourth way to say when, its hours spread over the era', async () => {
+    const era = await T.ok('/legends/eras', { method: 'POST', body: { name: 'College', from: '2010-09', to: '2014-05' } });
+    const h = await visit(T, '/library');
+    const { page } = h;
+    try {
+      await page.locator('#lib-add').click();
+      await modalReady(page);
+      await page.locator('.modal #ag-mode [data-mode=era]').waitFor();
+      assert.deepEqual(await page.locator('.modal #ag-mode button').allTextContents(), ['A year or period', 'One of your eras', 'Exact dates', 'Not sure']);
+      await page.locator('.modal [name=title]').fill('Dorm Room Classic');
+      await page.locator('.modal [name=hours]').fill('40');
+      await page.locator('.modal [data-mode=era]').click();
+      assert.equal(await page.locator('.modal #ag-when').isVisible(), false);
+      assert.equal(await page.locator('.modal #ag-sum').textContent(), 'Pick the era you played it in.');
+      assert.deepEqual(await page.locator('.modal #ag-era-s option').allTextContents(), ['Era…', 'College (2010 – 2014)']);
+      await page.locator('.modal #ag-era-s').selectOption(String(era.id));
+      assert.match(await page.locator('.modal #ag-sum').textContent(), /^During College: 40h spread evenly from Sep 2010 to May 2014: about /);
+      // exact dates start from the era
+      await page.locator('.modal [data-mode=dates]').click();
+      assert.equal(await page.locator('.modal [name=s]').inputValue(), '2010-09-01');
+      assert.equal(await page.locator('.modal [name=e]').inputValue(), '2014-05-31');
+      await page.locator('.modal [data-mode=era]').click();
+      await page.locator('#ag-save').click();
+      await page.waitForURL(/\/game\/\d+$/);
+      await h.settle();
+      const r = T.db.prepare(`SELECT SUM(s.minutes) m, MIN(COALESCE(s.started_at, s.window_start)) a, MAX(COALESCE(s.ended_at, s.window_end)) b, GROUP_CONCAT(DISTINCT s.kind) kinds
+        FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id WHERE g.title = ?`).get('Dorm Room Classic');
+      assert.equal(r.m, 2400);
+      assert.equal(r.kinds, 'estimate', 'history, not play');
+      assert.ok(r.a >= new Date(2010, 8, 1).getTime() && r.b < new Date(2014, 5, 1).getTime(), `within College: ${new Date(r.a)} - ${new Date(r.b)}`);
+      clean(h);
+    } finally {
+      await h.close();
+      await T.ok(`/legends/eras/${era.id}`, { method: 'DELETE' });
+    }
+  });
+
   test('Sessions: Done in the selection bar gives keyboard focus back to Select', async () => {
     const h = await visit(T, '/sessions');
     const { page } = h;

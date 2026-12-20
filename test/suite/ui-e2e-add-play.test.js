@@ -116,6 +116,39 @@ for (const runtime of ['server', 'ios']) {
       } finally { await h.close(); }
     });
 
+    test('an original (MGS3, 2004): "One of your eras" on When; an era over before it came out is not offered', async () => {
+      const old = await S.ok('/legends/eras', { method: 'POST', body: { name: 'Middle school', from: '1998', to: '2001' } });
+      const era = await S.ok('/legends/eras', { method: 'POST', body: { name: 'First job', from: '2007-03', to: '2009-08' } });
+      const h = await visit(`/game/${id.mgs3}`);
+      const { page } = h;
+      try {
+        await page.locator('#g-add-play').click();
+        const sheet = page.locator('.ap-sheet');
+        await sheet.locator('.ap-q', { hasText: 'Where did you play' }).waitFor();
+        await sheet.locator('.ap-opt[data-on="ps2"]').click();
+        await sheet.locator('[data-era]').waitFor();
+        assert.deepEqual(await sheet.locator('[data-era] option').allTextContents(), ['Era', 'First job (2007 – 2009)'], 'Middle school ended before 2004');
+        const label = await sheet.locator('.ap-q').textContent();
+        await sheet.locator('[data-era]').selectOption(String(era.id));
+        await sheet.locator('[data-min="typed"]').click();
+        await sheet.locator('[data-hours] input').fill('60');
+        await sheet.locator('[data-hours-go]').click();
+        if (await sheet.locator('[data-fin]').count()) await sheet.locator('[data-fin="unsure"]').click();
+        await sheet.locator('.ap-prev').waitFor();
+        assert.match(await sheet.locator('.ap-prev').textContent(), /First job \(2007 – 2009\).*~60h/s);
+        await page.locator('[data-save]').click();
+        await toast(page, 'play (First job)');
+        const pt = S.db.prepare("SELECT id, playtime_min FROM entries WHERE game_id = ? AND ext_id LIKE 'playthrough:%' ORDER BY id DESC").get(id.mgs3);
+        assert.equal(pt.playtime_min, 3600);
+        const r = S.db.prepare('SELECT MIN(COALESCE(started_at, window_start)) a, MAX(COALESCE(ended_at, window_end)) b FROM sessions WHERE entry_id = ?').get(pt.id);
+        assert.ok(r.a >= new Date(2007, 2, 1).getTime() && r.b < new Date(2009, 8, 1).getTime(), `within First job (${label}): ${new Date(r.a)} - ${new Date(r.b)}`);
+        clean(h);
+      } finally {
+        await h.close();
+        for (const e of [old, era]) await S.ok(`/legends/eras/${e.id}`, { method: 'DELETE' });
+      }
+    });
+
     test('Oblivion Remastered, with Oblivion (2006) in the library: a 2006 play goes on Oblivion’s own page', async () => {
       const h = await visit(`/game/${id.oblr}`);
       const { page } = h;
