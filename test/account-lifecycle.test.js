@@ -491,3 +491,27 @@ test('Open account sheet • same masked ending, different saved key',async t=>{
   await call('/accounts/'+a.id+'?if_version='+a.version,{config:{api_key:'third-1234'}},409,'PATCH');
   assert.notEqual(change.version,a.version);
 });
+
+for (const platform of ['xbox', 'steam', 'psn', 'custom']) {
+  test(platform + ' • unlink confirmation expires when another device annotates a session without changing hours', async t => {
+    const db = library(t);
+    provider(t, platform, async () => { throw new Error('no network in a push test'); });
+    t.mock.timers.enable({apis:['Date'], now:Date.UTC(2026, 4, 4, 12)});
+    const account = await link(platform);
+    await report(account, 40);
+    t.mock.timers.tick(45 * 60000);
+    await report(account, 75);
+    const [seen] = await connected();
+    const unlink = a => '/accounts/' + a.id + '?if_version=' + a.version + '&if_removal=' + a.removal_version;
+    const row = db.prepare("SELECT id FROM sessions WHERE kind='play' ORDER BY id DESC").get();
+    assert.ok(row, JSON.stringify(db.prepare('SELECT source, kind, minutes FROM sessions').all()));
+    await call('/sessions/' + row.id, {note:'Our last co-op game'}, 200, 'PATCH');
+    const [updated] = await connected();
+    assert.equal(updated.minutes, seen.minutes);
+    assert.equal(updated.games, seen.games);
+    await call(unlink(seen), null, 409, 'DELETE');
+    assert.equal(db.prepare('SELECT note FROM sessions WHERE id=?').get(row.id).note, 'Our last co-op game');
+    await call(unlink(updated), null, 200, 'DELETE');
+    assert.deepEqual(await connected(), []);
+  });
+}

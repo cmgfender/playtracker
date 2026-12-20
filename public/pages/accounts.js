@@ -162,7 +162,7 @@ export async function accountModal(platforms, existing = null) {
         const explain = e => {
           const out = el.querySelector('#acc-test-r');
           out.innerHTML = `<p role="alert" style="color:var(--bad)">${esc(e.message)}</p>`;
-          if (existing && (e.status === 404 || (e.status === 409 && e.message.includes('This account changed')))) {
+          if (existing && (e.status === 404 || (e.status === 409 && (e.message.includes('This account changed') || e.data?.details?.code === 'unlink_changed')))) {
             lock(true);
             form.inert = false;
             for (const field of form.querySelectorAll('input, select, button')) field.disabled = true;

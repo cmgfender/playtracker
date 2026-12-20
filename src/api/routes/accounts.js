@@ -6,6 +6,7 @@ import { providers } from '../../providers/index.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { copyPlatform } from '../../services/release-evidence.js';
+import { dataVersion } from '../../services/stats.js';
 import { validateSettings } from '../../services/settings.js';
 import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -32,14 +33,19 @@ export function register(r, app, ctx) {
   const salt = randomBytes(32);
   const stamp = fields => createHash('sha256').update(salt).update(JSON.stringify(fields)).digest('hex');
   const version = a => stamp([a.id, a.platform, a.created_at, a.name, a.enabled, a.schedule, a.config]);
-  const removal = a => stamp([version(a), a.minutes, a.games]);
+  // Unlink drops sessions, including personal annotations. The hours and
+  // count alone miss edits. Use the library revision only for deletion so
+  // Accounts stays cheap and a sync never blocks a rename or pause.
+  const removal = a => stamp([version(a), a.minutes, a.games, dataVersion(db)]);
   const read = a => ({ ...publicAccount(a, sync), version: version(a) });
   const accountRows = `SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
       (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a`;
   const guard = (c, a, deleting = false) => {
-    if ((c.query.if_version !== undefined && c.query.if_version !== version(a)) ||
-        (deleting && c.query.if_removal !== undefined && c.query.if_removal !== removal(a))) {
+    if (c.query.if_version !== undefined && c.query.if_version !== version(a)) {
       throw new HttpError(409, 'This account changed. Open Accounts again and check the latest details before continuing.');
+    }
+    if (deleting && c.query.if_removal !== undefined && c.query.if_removal !== removal(a)) {
+      throw new HttpError(409, 'Your library changed. Reload Accounts and check what will be removed before unlinking.', { code: 'unlink_changed' });
     }
   };
   const versionQuery = { if_version: 'Account version from the open sheet. Reject an outdated edit with 409.' };
@@ -282,7 +288,7 @@ export function register(r, app, ctx) {
     });
     sync.forget(id);
     return { ok: true, kept_games: kept };
-  }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Check the displayed game count and playtime.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
+  }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Reject a stale library revision before deleting account history.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
     const id = routeId(c.params.id);

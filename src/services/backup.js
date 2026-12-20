@@ -4,7 +4,7 @@
 // Only files this module names are ever pruned: anything else in the folder is left alone.
 
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,6 +13,9 @@ import { BRAND } from '../brand.js';
 import { nextRun } from './schedule.js';
 
 const HOUR = 3600_000;
+// A small tolerance covers filesystem rounding and network shares. A
+// clock rollback or an imported file from next year must not stop backups.
+const ahead = (at, now) => at > now + 60000;
 const RETRY_AFTER = 6 * HOUR; // a failed backup (disk full, folder not writable) is tried again this much later
 const KEEP_BEFORE_UPGRADE = 3;
 const KEEP_BEFORE_IMPORT = 3;
@@ -133,6 +136,14 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
   return (await fs.promises.stat(dest)).size;
 }
 
+// Names can be reused after rotation. Include file identity and change
+// time where available, without reading entire multi-gigabyte databases.
+export function backupVersion(name, st) {
+  return createHash('sha256').update(JSON.stringify([
+    name, st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.birthtimeMs,
+  ])).digest('hex');
+}
+
 /** The backups in `dir`, newest first: { name, kind: 'scheduled' | 'before-upgrade' | 'before-import' | 'before-restore' | 'icloud', at, bytes }. */
 export function listBackups(dir) {
   if (!dir) return [];
@@ -142,7 +153,7 @@ export function listBackups(dir) {
   for (const name of names) {
     const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_RESTORE.test(name) ? 'before-restore' : BEFORE_IMPORT.test(name) ? 'before-import' : ICLOUD.test(name) ? 'icloud' : null;
     if (!kind) continue;
-    try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size }); } catch { /* removed meanwhile */ }
+    try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size, version: backupVersion(name, st) }); } catch { /* removed meanwhile */ }
   }
   // At equal mtimes a numbered suffix is newer than the unsuffixed .db.
   // Locale collation puts underscores before dots in some environments.
@@ -157,7 +168,9 @@ function prune(dir, kind, keep, justSaved = null) {
   const copies = listBackups(dir).filter(x => x.kind === kind);
   // Never report a successful save and immediately prune that very file
   // because an earlier backup has a future mtime.
-  if (justSaved) copies.sort((a, b) => Number(b.name === justSaved) - Number(a.name === justSaved));
+  const now = Date.now();
+  copies.sort((a, b) => Number(b.name === justSaved) - Number(a.name === justSaved)
+    || Number(ahead(a.at, now)) - Number(ahead(b.at, now)));
   for (const b of copies.slice(Math.max(1, keep))) {
     try { fs.unlinkSync(path.join(dir, b.name)); removed.push(b.name); } catch { /* already gone */ }
   }
@@ -246,14 +259,24 @@ export class Backups {
     this.running = false;
   }
 
+  latest(files, now) {
+    const last = files.find(b => b.kind === 'scheduled' && !ahead(b.at, now));
+    // If the backup disk itself runs ahead, remember our own write time
+    // so the timer does not create a new file on every tick.
+    const saved = this.clockOverride;
+    if (saved && !ahead(saved.at, now) && (!last || saved.at > last.at)
+      && files.some(b => b.name === saved.name && b.at === saved.diskTime)) return saved;
+    return last;
+  }
+
   /** The time the next scheduled backup is due, or null (off, or in memory). */
   nextAt(now = Date.now()) {
     const s = this.settings.all();
     if (!this.dir || s.backup_mode === 'off') return null;
-    const last = listBackups(this.dir).find((b) => b.kind === 'scheduled');
+    const last = this.latest(listBackups(this.dir), now);
     const sched = { schedule_mode: s.backup_mode === 'weekly' ? 'weekly' : 'daily', schedule_time: s.backup_time, schedule_weekday: s.week_starts_on ?? 1 };
     let next = nextRun(sched, last ? last.at : null, now);
-    if (this.lastError && next < this.lastError.at + RETRY_AFTER && !this.roomMade()) next = this.lastError.at + RETRY_AFTER;
+    if (this.lastError && !ahead(this.lastError.at, now) && next < this.lastError.at + RETRY_AFTER && !this.roomMade()) next = this.lastError.at + RETRY_AFTER;
     return next;
   }
 
@@ -355,6 +378,9 @@ export class Backups {
 
   saved({ t0, name, removed: before = [] }, bytes, reason) {
     const removed = [...before, ...prune(this.dir, 'scheduled', this.keep(), name)];
+    const now = Date.now();
+    const file = listBackups(this.dir).find(b => b.name === name);
+    this.clockOverride = file && ahead(file.at, now) ? { ...file, at:now, diskTime:file.at } : null;
     this.lastError = null;
     this.full = null;
     this.log?.info(`Backup saved: ${name} (${(bytes / 1048576).toFixed(1)} MB, ${Date.now() - t0}ms)${removed.length ? `, removed ${removed.length} older` : ''}`, { reason });
@@ -394,7 +420,7 @@ export class Backups {
     return {
       enabled: !!this.dir && s.backup_mode !== 'off', mode: s.backup_mode, time: s.backup_time, keep: this.keep(), dir: this.dir,
       count: scheduled.length, total_bytes: files.reduce((a, b) => a + b.bytes, 0),
-      last: scheduled[0] || null, next_at: this.nextAt(now), last_error: this.lastError,
+      last: this.latest(scheduled, now) || null, next_at: this.nextAt(now), last_error: this.lastError,
       files,
     };
   }
