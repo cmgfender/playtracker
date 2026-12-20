@@ -24,19 +24,38 @@ export function pcProgram(t) {
   return !(Number(a.totalAchievements) > 0 || Number(a.totalGamerscore) > 0 || Number(a.currentAchievements) > 0);
 }
 
-/** Walk an arbitrary stats payload and return the MinutesPlayed value, if any. */
-export function findMinutesPlayed(obj) {
-  if (!obj || typeof obj !== 'object') return null;
-  if (Array.isArray(obj)) {
-    for (const v of obj) { const r = findMinutesPlayed(v); if (r != null) return r; }
+// An enclosing player group and a stat can each identify the owner. Neither
+// may contradict the player we requested. Older replies may omit both.
+function otherPlayer(obj, xuid) {
+  if (xuid == null) return false;
+  const player = obj.xuid ?? obj.Xuid ?? obj.XUID;
+  const grouped = String(obj.arrangebyfield ?? '').toLowerCase() === 'xuid' ? obj.arrangebyfieldid : null;
+  return (player != null && String(player) !== String(xuid)) || (grouped != null && String(grouped) !== String(xuid));
+}
+
+/** Find the requested player's minutes, distinguishing a mismatched reply from a missing stat. */
+export function findMinutesPlayed(obj, xuid = null, titleId = null) {
+  let mismatch = false;
+  const read = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 16) return null;
+    const id = o.titleid ?? o.titleId ?? o.TitleId;
+    if (otherPlayer(o, xuid) || (titleId != null && id != null && String(id) !== String(titleId))) {
+      mismatch = true;
+      return null;
+    }
+    if (String(o.name ?? o.Name ?? '').toLowerCase() === 'minutesplayed') {
+      const raw = o.value ?? o.Value;
+      if (raw != null && String(raw).trim() && Number.isFinite(Number(raw))) return Math.floor(Number(raw));
+    }
+    for (const v of Object.values(o)) {
+      const minutes = read(v, depth + 1);
+      if (minutes != null) return minutes;
+    }
     return null;
-  }
-  if (String(obj.name || obj.Name || '').toLowerCase() === 'minutesplayed' && (obj.value ?? obj.Value) != null && String(obj.value ?? obj.Value).trim() !== '') {
-    const n = Number(obj.value ?? obj.Value);
-    return Number.isFinite(n) ? Math.floor(n) : null;
-  }
-  for (const v of Object.values(obj)) { const r = findMinutesPlayed(v); if (r != null) return r; }
-  return null;
+  };
+  const minutes = read(obj, 0);
+  if (minutes == null && mismatch) throw new ProviderError('Xbox returned stats for a different player or game');
+  return minutes;
 }
 
 /**
@@ -83,6 +102,7 @@ export function batchMinutes(reply, ids, xuid = null) {
   const walk = (o, d = 0) => {
     if (!o || typeof o !== 'object' || d > 10) return;
     if (Array.isArray(o)) { for (const v of o) walk(v, d + 1); return; }
+    if (otherPlayer(o, xuid)) return;
     // the stats service arranged its answer by our player: it understood the request, and a
     // title absent from the stats has no playtime stat (many Xbox 360 and PC titles)
     if (xuid != null && String(o.arrangebyfield ?? '').toLowerCase() === 'xuid' && String(o.arrangebyfieldid ?? '') === String(xuid)) arranged = true;
@@ -370,8 +390,9 @@ export const xbox = {
 
   async fetchLibrary(account, ctx) {
     const headers = this.headers(account);
-    const hist = await ctx.http(`${API}/player/titleHistory`, { headers });
-    const titles = unwrap(hist)?.titles || hist?.titles || [];
+    const hist = await ctx.http(`${API}/player/titleHistory`, { headers }, { bodyStatus: envelopeCode });
+    const titles = unwrap(hist)?.titles ?? hist?.titles;
+    if (!Array.isArray(titles)) throw new ProviderError('Xbox did not return a title list. Try syncing again later.');
     // Xbox lists only the most recently played titles (1000 at most): at the cap, a title missing
     // from the list may just have dropped off its end, so the report can't show what was removed
     const capped = titles.length >= (this.titleHistoryCap ?? TITLE_HISTORY_CAP);
@@ -491,7 +512,7 @@ export const xbox = {
                 groups: ids.map((titleId) => ({ name: 'Hero', titleId })),
                 stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })),
               }),
-            }, { retries: 1, timeoutMs: 60_000 }); // ten titles' worth of work: longer than one title's
+            }, { retries: 1, timeoutMs: 60_000, bodyStatus: (r) => envelopeCode(r) === 429 ? 429 : 0 }); // ten titles' worth of work: longer than one title's
           } catch (err) {
             if (err.auth) throw err;
             if (err.rateLimited) { budget = 0; break; }
@@ -605,8 +626,8 @@ export const xbox = {
       try {
         if (inBatch) minutes = batched.get(extId);
         else {
-          stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1 });
-          minutes = findMinutesPlayed(stats);
+          stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, bodyStatus: envelopeCode });
+          minutes = findMinutesPlayed(stats, xuidNow, extId);
           delete echoedAt[extId]; // answered one at a time: a later batch may ask again
         }
       } catch (err) {
@@ -779,7 +800,10 @@ export const xbox = {
     state.beyond_cap_tokens = beyondTokens;
     delete state.beyond_cap_token;
     const deferred = deferredIds.length;
-    const warning = deferred ? `${deferred} titles deferred to stay within the OpenXBL hourly limit - fetched by hourly back-fill syncs` : null;
+    const retrying = deferredIds.some((id) => statFailures[id]);
+    const warning = retrying
+      ? `Xbox could not confirm playtime. ${deferred} ${deferred === 1 ? 'title' : 'titles'} deferred until the next sync.`
+      : deferred ? `${deferred} titles deferred to stay within the OpenXBL hourly limit - fetched by hourly back-fill syncs` : null;
     return { items, state, warning, complete: deferred === 0 && !capped, capped, retire: echoes, info: { titles: titles.length, missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },
 

@@ -1014,7 +1014,7 @@ describe('hourly budget, deferred titles and hourly back-fill', () => {
       assert.equal(r.status, 200, r.text);
       assert.equal(h.entry(acc.id, '41'), undefined, 'not imported with a made-up 0');
       assert.equal(h.entry(acc.id, '42').playtime_min, 300);
-      assert.match(h.lastSync(acc.id).error || '', /1 titles deferred/);
+      assert.match(h.lastSync(acc.id).error || '', /Xbox could not confirm playtime\. 1 title deferred until the next sync\./);
       assert.equal((await h.account(acc.id)).missing_minutes_samples, undefined, 'a server error is not "no playtime stat"');
       clock.set((await h.account(acc.id)).next_sync_at);
       await h.sync(acc.id);
