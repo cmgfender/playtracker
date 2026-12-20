@@ -486,11 +486,12 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const x = new FakeXbl({ batch: true });
       library(x, 8);
       x.title('5002', { minutes: 'absent' }); // echoed by the batch: read on its own
-      x.title('5005', { minutes: 'novalue' }); // the stat there without a value: answered by the batch
+      x.title('5005', { minutes: 'novalue' }); // the stat there without a value: unknown too, read on its own
       const acc = await h.link(x);
       await h.sync(acc.id);
       assert.equal(batchCalls(x), 1);
-      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId), ['5002']);
+      assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId).sort(), ['5002', '5005']);
+      assert.equal(JSON.parse(h.lastSync(acc.id).details).info.batch_unanswered, 2);
       assert.equal(h.entries(acc.id).length, 8);
       assert.equal(h.entry(acc.id, '5002').playtime_min, 0);
       assert.equal(h.entry(acc.id, '5005').playtime_min, 0);
@@ -640,6 +641,47 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
     } finally { await h.close(); }
   });
 
+  test('on the iPhone, titles deferred for a one-title read are read in the next passes past the weekly recheck cap, never dropped', async () => {
+    const h = await setup({ runtime: 'ios' });
+    try {
+      // the weekly recheck cap is 15 (10% of 150), the phone's one-by-one allowance 24
+      const x = new FakeXbl({ limit: 150, batch: true });
+      const ids = library(x, 50, { base: 30 });
+      for (const id of ids) x.title(id, { minutes: 'absent' });
+      const acc = await h.link(x);
+      for (let pass = 0; pass < 3; pass++) { await h.sync(acc.id); clock.advance(3 * MIN); } // 24 + 24 + 2 read one by one
+      assert.equal(h.lastSync(acc.id).status, 'ok');
+      assert.ok(ids.every((id) => h.entry(acc.id, id).playtime_min === 0), 'all 50 in at zero minutes');
+      // the stat was there all along for 40 of them: the batch still echoes them (dropFromBatch), the one-title read finds it
+      for (const id of ids.slice(0, 40)) { x.title(id, { minutes: 30 + ids.indexOf(id) }); x.dropFromBatch.add(id); }
+      h.svc.db.prepare("UPDATE accounts SET state = json_remove(state, '$.zero_fix') WHERE id = ?").run(acc.id);
+      h.svc.account(acc.id);
+      clock.advance(HOUR);
+      let before = x.calls.length;
+      await h.sync(acc.id); // the repair pass: 5 batch requests, 24 one-title reads, 26 deferred
+      assert.equal(x.callsSince(before).filter((c) => c.ep === 'batch').length, 5);
+      assert.equal(x.callsSince(before).filter((c) => c.ep === 'stats').length, 24);
+      assert.equal(h.svc.account(acc.id).state.deferred_titles.length, 26);
+      // the back-fill, same hour: the carried titles are read one at a time, 24 more (the allowance), not 15 (the weekly cap)
+      clock.advance(3 * MIN);
+      before = x.calls.length;
+      await h.sync(acc.id);
+      assert.equal(x.callsSince(before).filter((c) => c.ep === 'batch').length, 0, 'not batched again');
+      assert.equal(x.callsSince(before).filter((c) => c.ep === 'stats').length, 24, 'past the weekly cap of 15');
+      assert.equal(h.svc.account(acc.id).state.deferred_titles.length, 2, 'the last two carried on, not dropped');
+      clock.advance(3 * MIN);
+      before = x.calls.length;
+      await h.sync(acc.id);
+      assert.equal(x.callsSince(before).filter((c) => c.ep === 'stats').length, 2);
+      assert.equal(h.lastSync(acc.id).status, 'ok');
+      assert.deepEqual(h.svc.account(acc.id).state.deferred_titles, []);
+      for (const id of ids.slice(0, 40)) assert.equal(h.entry(acc.id, id).playtime_min, 30 + ids.indexOf(id), id);
+      for (const id of ids.slice(40)) assert.equal(h.entry(acc.id, id).playtime_min, 0, id);
+      assert.equal(h.playSessions(acc.id).length, 0, 'minutes found on a recheck are history, not new play');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('titles at zero minutes from an earlier version are read again once, all of them, past the weekly cap; then not again', async () => {
     const h = await setup();
     try {
@@ -739,10 +781,9 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       const got = batchMinutes(reply, ids, XUID);
       assert.equal(got.get(ids[0]), 59);
       assert.equal(got.get(ids[3]), 0);
-      assert.equal(got.get(ids[5]), null, 'the stat without a value: no playtime');
-      assert.ok(got.has(ids[5]));
+      assert.ok(!got.has(ids[5]), 'the stat without a value: not answered (the one-title read decides)');
       assert.ok(!got.has(ids[1]), 'no stat for it in the reply: not answered');
-      assert.equal(got.size, 3);
+      assert.equal(got.size, 2);
     });
 
     test('arranged by another player, naming none of the titles asked: no answer', () => {
