@@ -264,27 +264,6 @@ export function correction(db, spec, fn) {
   });
 }
 
-/** The same, for a fix that waits on the network (an IGDB match): read before, made, read after. */
-export async function correctionAsync(db, spec, fn) {
-  const scope = resolveScope(db, spec.scope || {});
-  const ids = maxIds(db, scope.deep);
-  const before = capture(db, scope);
-  const m0 = measure(db, scope.games);
-  const result = await fn();
-  return tx(db, () => {
-    flushRollups(db);
-    const sc = afterScope(db, scope, before, spec.extraGames?.(result));
-    // a fix that brings play back to a game on the wish list (a copy counted again, an undo) ends the wish
-    fulfilWishes(db, { gameIds: [...sc.games] });
-    // and play it moves to before a status you just set (a session's time corrected) dates that status
-    restampStatusDates(db, { gameIds: sc.games });
-    const after = capture(db, sc);
-    const m1 = measure(db, sc.games);
-    const change = save(db, { kind: spec.kind, label: typeof spec.label === 'function' ? spec.label(result) : spec.label, scope: sc, before, after, ids, m0, m1 });
-    return { result, change };
-  });
-}
-
 function preview(db, spec, scope, fn) {
   const outer = inTx(db);
   const sp = `fix_preview_${Date.now()}`;

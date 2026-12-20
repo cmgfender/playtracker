@@ -4,7 +4,7 @@ import { tx } from '../db.js';
 import { earliestLaunch } from '../services/release-evidence.js';
 import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
-import { gameMeta } from '../services/igdb.js';
+import { gameMeta, matchVersion } from '../services/igdb.js';
 import { correction, CHANGE_DOC } from '../services/changes.js';
 import { stillPlaying } from '../services/status.js';
 import { gameDates } from '../services/statusdates.js';
@@ -86,7 +86,7 @@ function context(app) {
     if (!g) {
       const bare = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
       if (!bare) throw new HttpError(404, 'Game not found');
-      return { ...gameRow(bare), entries: [], achievements: null, meta: gameMeta(db, id), dates: gameDates(db, id, { summary: null }) };
+      return { ...gameRow(bare), entries: [], achievements: null, meta: gameMeta(db, id), meta_version: matchVersion(db, id), dates: gameDates(db, id, { summary: null }) };
     }
     const rows = db.prepare(`SELECT e.*, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? ORDER BY e.playtime_min DESC`).all(id);
     const ach = entrySummaries(db, rows);
@@ -128,7 +128,7 @@ function context(app) {
       ...gameRow(g),
       entries,
       earliest_release: earliestLaunch(rows),
-      meta: gameMeta(db, id),
+      meta: gameMeta(db, id), meta_version: matchVersion(db, id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,
       which_days: whichDays(db, { gameId: id }),
