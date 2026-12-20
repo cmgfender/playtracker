@@ -19,8 +19,8 @@ const KEEP_BEFORE_IMPORT = 3;
 // every name starts with the app's stem (brand.js): vestigo-2026-01-31-040000.db
 const STEM = BRAND.backupStem.replace(/[^a-z0-9-]/gi, '');
 const named = (rest) => new RegExp(`^${STEM}-${rest}$`);
-const SCHEDULED = named(String.raw`\d{4}-\d{2}-\d{2}-\d{6}\.db`);
-const BEFORE_UPGRADE = named(String.raw`before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}\.db`);
+const SCHEDULED = named(String.raw`\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
+const BEFORE_UPGRADE = named(String.raw`before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
 const BEFORE_RESTORE = named(String.raw`before-restore-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
 const BEFORE_IMPORT = named(String.raw`before-import-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
 // the iPhone's iCloud sync sets a library aside here when another copy wins (vestigo-ios CloudSync):
@@ -47,12 +47,14 @@ export function backupDir(dbFile) {
  */
 /** @param {{ db?: import('node:sqlite').DatabaseSync, dbFile: string, dest: string }} what */
 export function snapshot({ db, dbFile, dest }) {
-  const part = `${dest}.partial`;
+  const stored = SCHEDULED.test(path.basename(dest)) || BEFORE_UPGRADE.test(path.basename(dest));
+  const part = stored ? `${dest}.${randomUUID()}.partial` : `${dest}.partial`;
   const src = dbFile && dbFile !== ':memory:' ? new DatabaseSync(dbFile, { readOnly: true }) : db;
   try {
     try { fs.unlinkSync(part); } catch { /* none left over */ }
     src.exec(`VACUUM INTO '${part.replace(/'/g, "''")}'`);
-    fs.renameSync(part, dest);
+    if (stored) publishBackup(part, dest);
+    else fs.renameSync(part, dest);
   } catch (err) {
     try { fs.unlinkSync(part); } catch { /* never written */ }
     throw err;
@@ -60,6 +62,23 @@ export function snapshot({ db, dbFile, dest }) {
     if (src !== db) src.close();
   }
   return fs.statSync(dest).size;
+}
+
+// A second writer may finish after the name was chosen. Link the finished
+// file without replacing an existing backup. Embedded and some network
+// filesystems only offer rename, so check again just before moving there.
+function publishBackup(part, dest) {
+  if (fs.linkSync) {
+    try {
+      fs.linkSync(part, dest);
+      try { fs.unlinkSync(part); } catch { /* the sweep removes leftover partials */ }
+      return;
+    } catch (err) {
+      if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'ENOSYS'].includes(err.code)) throw err;
+    }
+  }
+  if (fs.existsSync(dest)) throw new Error('A backup with this name already exists. Try again.');
+  fs.renameSync(part, dest);
 }
 
 // VACUUM INTO on a connection of the worker's own (CommonJS: an eval'd worker is not a module)
@@ -78,7 +97,8 @@ try { db.exec(workerData.sql); } finally { db.close(); }
 export async function snapshotAsync({ db, dbFile, dest, track }) {
   if (!dbFile || dbFile === ':memory:') return snapshot({ db, dbFile, dest });
   const recovery = BEFORE_IMPORT.test(path.basename(dest)) || BEFORE_RESTORE.test(path.basename(dest));
-  const part = recovery ? `${dest}.${randomUUID()}.partial` : `${dest}.partial`;
+  const scheduled = SCHEDULED.test(path.basename(dest));
+  const part = recovery || scheduled ? `${dest}.${randomUUID()}.partial` : `${dest}.partial`;
   try {
     await fs.promises.rm(part, { force: true }); // none left over
     await new Promise((resolve, reject) => {
@@ -94,7 +114,9 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
       } finally { copy.close(); }
       if (fs.existsSync(dest)) throw new Error('A recovery copy already exists. Preview again.');
     }
-    if (recovery && fs.promises.link) {
+    if (scheduled) {
+      publishBackup(part, dest);
+    } else if (recovery && fs.promises.link) {
       // Atomic no-replace publication even if two server instances share a folder.
       await fs.promises.link(part, dest);
       await fs.promises.rm(part, { force:true });
@@ -122,15 +144,21 @@ export function listBackups(dir) {
     if (!kind) continue;
     try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size }); } catch { /* removed meanwhile */ }
   }
-  return out.sort((a, b) => b.at - a.at || b.name.localeCompare(a.name));
+  // At equal mtimes a numbered suffix is newer than the unsuffixed .db.
+  // Locale collation puts underscores before dots in some environments.
+  return out.sort((a, b) => b.at - a.at || (b.name > a.name ? 1 : b.name < a.name ? -1 : 0));
 }
 
 export const isBackupName = (name) => SCHEDULED.test(name) || BEFORE_UPGRADE.test(name) || BEFORE_RESTORE.test(name) || BEFORE_IMPORT.test(name) || ICLOUD.test(name);
 
 /** Remove the oldest backups of `kind` beyond `keep`. Returns the names removed. */
-function prune(dir, kind, keep) {
+function prune(dir, kind, keep, justSaved = null) {
   const removed = [];
-  for (const b of listBackups(dir).filter((x) => x.kind === kind).slice(Math.max(1, keep))) {
+  const copies = listBackups(dir).filter(x => x.kind === kind);
+  // Never report a successful save and immediately prune that very file
+  // because an earlier backup has a future mtime.
+  if (justSaved) copies.sort((a, b) => Number(b.name === justSaved) - Number(a.name === justSaved));
+  for (const b of copies.slice(Math.max(1, keep))) {
     try { fs.unlinkSync(path.join(dir, b.name)); removed.push(b.name); } catch { /* already gone */ }
   }
   return removed;
@@ -180,9 +208,9 @@ export function backupBeforeUpgrade(dbFile, version, log) {
   if (!current || current >= version) return null;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const name = `${STEM}-before-v${version}-${stamp(Date.now())}.db`;
+    const name = recoveryName(dir, `${STEM}-before-v${version}-${stamp(Date.now())}`);
     const bytes = snapshot({ dbFile, dest: path.join(dir, name) });
-    prune(dir, 'before-upgrade', KEEP_BEFORE_UPGRADE);
+    prune(dir, 'before-upgrade', KEEP_BEFORE_UPGRADE, name);
     sweepPartials(dir);
     log?.info(`Database schema ${current} → ${version}: saved a copy first (backups/${name}, ${(bytes / 1048576).toFixed(1)} MB)`);
     return name;
@@ -295,7 +323,7 @@ export class Backups {
       const name = recoveryName(this.dir, stem);
       const track = (worker, part) => { this.worker = worker; this.partial = part; };
       const bytes = await snapshotAsync({ db: this.db, dbFile: this.dbFile, dest: path.join(this.dir, name), track });
-      prune(this.dir, 'before-import', KEEP_BEFORE_IMPORT);
+      prune(this.dir, 'before-import', KEEP_BEFORE_IMPORT, name);
       this.log?.info(`Saved a copy before an import: ${name} (${(bytes / 1048576).toFixed(1)} MB, ${Date.now() - t0}ms)`);
       return { name, bytes };
     } finally {
@@ -310,9 +338,7 @@ export class Backups {
     const unfinished = sweepPartials(this.dir);
     if (unfinished.length) this.log?.info(`Removed ${unfinished.length} unfinished backup ${unfinished.length === 1 ? 'file' : 'files'} left by an interrupted backup`);
     this.running = true;
-    const t0 = Date.now();
-    const name = `${STEM}-${stamp(t0)}.db`;
-    return { t0, name, dest: path.join(this.dir, name) };
+    return { t0: Date.now(), name: '', dest: '' };
   }
 
   /**
@@ -321,11 +347,14 @@ export class Backups {
    */
   prepare(job) {
     fs.mkdirSync(this.dir, { recursive: true });
+    // Keep a second copy from the same second distinct, even on a clock rollback.
+    job.name = recoveryName(this.dir, `${STEM}-${stamp(job.t0 ?? Date.now())}`);
+    job.dest = path.join(this.dir, job.name);
     job.removed = prune(this.dir, 'scheduled', this.keep());
   }
 
   saved({ t0, name, removed: before = [] }, bytes, reason) {
-    const removed = [...before, ...prune(this.dir, 'scheduled', this.keep())];
+    const removed = [...before, ...prune(this.dir, 'scheduled', this.keep(), name)];
     this.lastError = null;
     this.full = null;
     this.log?.info(`Backup saved: ${name} (${(bytes / 1048576).toFixed(1)} MB, ${Date.now() - t0}ms)${removed.length ? `, removed ${removed.length} older` : ''}`, { reason });
