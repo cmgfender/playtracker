@@ -68,10 +68,12 @@ export function errorText(reply) {
 
 /**
  * Minutes from a player/stats reply: title id -> minutes for every title asked that the reply
- * carries a MinutesPlayed stat for (null when the stat is there without a value: that title has
- * no playtime). A title the reply only echoes (its Hero group, no stat) is not in the map: the
- * one-title read decides it. Null when the reply can't be trusted to speak for the titles asked
- * (none of them named, or arranged by another player).
+ * carries a MinutesPlayed stat with a value for. A title the reply only echoes (its Hero group,
+ * no stat), or answers with the stat but no value, is not in the map: the one-title read decides
+ * it (live, Dec 19 2026: a phone's batch gave AC Syndicate the stat without a value where the
+ * one-title read had found 2,064 minutes in October; the batch resolves some titles' stats and
+ * not others, the one-title endpoint resolves them all). Null when the reply can't be trusted to
+ * speak for the titles asked (none of them named, or arranged by another player).
  */
 export function batchMinutes(reply, ids, xuid = null) {
   const asked = new Set(ids.map(String));
@@ -95,15 +97,14 @@ export function batchMinutes(reply, ids, xuid = null) {
     if (id != null && asked.has(String(id)) && name === 'minutesplayed') {
       const raw = o.value ?? o.Value;
       const n = raw == null || String(raw).trim() === '' ? NaN : Number(raw);
-      const minutes = Number.isFinite(n) ? Math.floor(n) : null;
-      if (minutes != null || !found.has(String(id))) found.set(String(id), minutes);
+      if (Number.isFinite(n)) found.set(String(id), Math.floor(n));
     }
     for (const v of Object.values(o)) walk(v, d + 1);
   };
   walk(reply);
   const echo = [...asked].every((id) => echoed.has(id));
   if (!found.size && !arranged && !echo) return null;
-  // only the titles the reply carries a stat for (a stat without a value: the title has none)
+  // only the titles the reply carries a stat with a value for
   return found;
 }
 
@@ -301,7 +302,9 @@ export const DEVICE_READS = 24;
 // 2026). The hour's budget still bounds it; a background refresh keeps BACKGROUND_READS.
 export const DEVICE_BATCH_READS = 80;
 // bump to read every zero-minute title again once (state.zero_fix)
-export const ZERO_FIX = 1;
+// 2: the stat without a value in a batch reply had been taken as no playtime (1.0.4, 1.0.5);
+// every title at zero minutes is read again once more under the one-title rule
+export const ZERO_FIX = 2;
 
 export const xbox = {
   id: 'xbox',
@@ -417,6 +420,7 @@ export const xbox = {
     // hours of the hourly limit. Asked for every title the loop below might read (a few extra cost
     // nothing); a title the batch didn't settle is read one by one, as before.
     const batched = new Map();
+    let batchUnanswered = 0;
     const xuidNow = xuidOf(hist) || account.state.xuid;
     let batchState = account.state.stats_batch ?? null;
     const batchOff = batchState?.refused_at > Date.now() - BATCH_RETRY;
@@ -472,6 +476,7 @@ export const xbox = {
         let i = 0;
         let failed = 0;
         let echoSampled = false;
+        let unanswered = 0; // titles the batch echoed or gave the stat without a value: read one at a time
         while (i < want.length && budget > 0) {
           const ids = want.slice(i, i + size);
           budget--;
@@ -521,7 +526,8 @@ export const xbox = {
             samples.push({ batch: true, titles: ids.length, echoed: ids.length - got.size, at: new Date().toISOString(), ...outline(reply) });
           }
           for (const [id, m] of got) { batched.set(id, m); delete echoedAt[id]; }
-          for (const id of ids) if (!got.has(id)) echoedAt[id] = Date.now();
+          for (const id of ids) if (!got.has(id)) { echoedAt[id] = Date.now(); unanswered++; }
+          batchUnanswered = unanswered;
           batchState = { ok_at: Date.now(), size };
           i += ids.length;
         }
@@ -566,7 +572,11 @@ export const xbox = {
       const zeroLag = zeroChecked[extId] && lastPlayedAt && zeroChecked[extId] - lastPlayedAt < 3_600_000;
       const lagged = readSoon[extId] && lastPlayedAt && readSoon[extId] - lastPlayedAt < 3_600_000;
       const recheckOnly = existing && !changed && !lagged && !zeroLag && (wasUnmetered || !existing.playtime_min);
-      if (recheckOnly && recheckDue && rechecks >= recheckCap && !repair) {
+      // a title deferred by an earlier sync was promised to the back-fill: it is read, or deferred
+      // again, never left out by the weekly cap (a phone's back-fill read 12 of 178 deferred titles
+      // and reported nothing deferred, Dec 19 2026)
+      const carried = extId in deferredSince;
+      if (recheckOnly && recheckDue && rechecks >= recheckCap && !repair && !carried) {
         items.push({ ...base, playtimeMin: existing.playtime_min });
         continue;
       }
@@ -770,7 +780,7 @@ export const xbox = {
     delete state.beyond_cap_token;
     const deferred = deferredIds.length;
     const warning = deferred ? `${deferred} titles deferred to stay within the OpenXBL hourly limit - fetched by hourly back-fill syncs` : null;
-    return { items, state, warning, complete: deferred === 0 && !capped, capped, retire: echoes, info: { titles: titles.length, missing_minutes: missing, deferred, ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
+    return { items, state, warning, complete: deferred === 0 && !capped, capped, retire: echoes, info: { titles: titles.length, missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },
 
   async presence(account, ctx) {
