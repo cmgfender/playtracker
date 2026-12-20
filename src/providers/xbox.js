@@ -604,13 +604,15 @@ export const xbox = {
       // played since last time, but the platform reports no playtime: tracked by presence, with
       // a fallback session ending at the new last-played time when presence missed it
       const fallback = existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {};
-      if (existing && wasUnmetered && !recheckDue) {
+      // A queued read outranks both caches below. Even a successful batch
+      // result would otherwise be ignored and the title dropped from the queue.
+      if (!carried && existing && wasUnmetered && !recheckDue) {
         items.push({ ...base, playtimeMin: existing.playtime_min, ...fallback });
         continue;
       }
       // unchanged since last time: reuse the stored minutes (titles stuck at 0 are rechecked
       // weekly, or on the next sync when the 0 was read right after a session: the stat lags it)
-      if (existing && !changed && !lagged && !(!existing.playtime_min && (recheckDue || zeroLag))) {
+      if (!carried && existing && !changed && !lagged && !(!existing.playtime_min && (recheckDue || zeroLag))) {
         items.push({ ...base, playtimeMin: existing.playtime_min });
         continue;
       }
