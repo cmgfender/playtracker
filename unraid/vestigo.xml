@@ -26,7 +26,10 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.7 (2026-12-20)&#xD;
+  <Changes>### 1.0.8 (2026-12-20)&#xD;
+- Xbox sync keeps pending games when the service fails to return your library. It retries failed playtime reads and ignores minutes identified as belonging to another player or game. Includes the 1.0.7 fix that protects separate PC games and personal edits.&#xD;
+&#xD;
+### 1.0.7 (2026-12-20)&#xD;
 - Xbox sync keeps separate PC games and their notes, ratings, favorites and completion dates when Steam has a similar title. It can only remove an empty Xbox copy if Steam still has a copy on the same game.&#xD;
 &#xD;
 ### 1.0.6 (2026-12-19)&#xD;
