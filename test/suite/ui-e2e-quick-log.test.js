@@ -275,3 +275,107 @@ for (const runtime of ['ios','server']) test('Add play • a sentence with two e
   assert.equal((await app.ok('/games/'+ps4.id)).minutes,157);
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+for (const runtime of ['ios', 'server']) {
+  test('A remembered win and its first session never offer competing Undo buttons • ' + runtime, UI, async t => {
+    const { page, app, run, rec } = await launch(t, runtime);
+    await page.goto(app.origin + '/librarian/remember');
+    await waitView(page);
+    const mario = page.getByRole('article', { name: 'Super Mario 64', exact: true });
+    await mario.getByText('Beat it', { exact: true }).click();
+    await mario.getByLabel('I kept playing after I beat it').check();
+    await page.getByRole('button', { name: 'Review 1 game' }).click();
+    await page.getByRole('button', { name: 'Save 1 game' }).click();
+    const undo = page.getByRole('button', { name: 'Undo', exact: true });
+    await undo.waitFor();
+    // A touch or keyboard focus can keep this notification alive through the next save.
+    await undo.dispatchEvent('pointerenter');
+    await page.locator('.tabbar a[href="/library"]').click();
+    await page.getByText('1 game · 0m total', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Add play', exact: true }).first().click();
+    const { games } = await run({ action: 'games', group: 'all' });
+    assert.equal(games.length, 1);
+    const id = games[0].id;
+    assert.equal(await undo.count(), 1, 'prior memory notification is still present');
+    assert.ok((await run({ action: 'save', id, minutes: 30, ended: Date.now(), note: '' })).ok);
+    await page.getByText('1 game · 30m total', { exact: true }).waitFor();
+    assert.equal(await undo.count(), 1, 'only the session should be offered for Undo');
+    await undo.click();
+    const redo = page.getByRole('button', { name: 'Redo', exact: true });
+    await redo.waitFor();
+    const saved = app.db.prepare("SELECT id FROM changes WHERE kind='log_session'").get();
+    assert.equal(app.db.prepare("SELECT reverts FROM changes WHERE kind='undo'").get().reverts, saved.id);
+    assert.equal(app.db.prepare("SELECT undone_at FROM changes WHERE kind='playthroughs'").get().undone_at, null);
+    await page.reload();
+    await waitView(page);
+    await page.getByText('1 game · 0m total', { exact: true }).waitFor();
+    const game = await app.ok('/games/' + id);
+    assert.equal(game.status, 'beaten');
+    assert.equal(game.entries[0].meta.kept_playing, true);
+    assert.equal((await app.ok('/sessions')).total, 0);
+    assert.deepEqual(rec.pageErrors, []);
+  });
+}
+
+test('A new save replaces pending Redo even with focus and leaves other notices alone', UI, async t => {
+  const { page, app, rec } = await launch(t, 'ios');
+  await page.goto(app.origin + '/library');
+  await waitView(page);
+  const result = await page.evaluate(async () => {
+    const { toast } = await import('/app.js');
+    const calls = [];
+    const notice = label => toast(label, { ms: Infinity, action: { label, run: () => calls.push(label) } });
+    const unrelated = notice('Check');
+    const old = notice('Redo').el.querySelector('button');
+    old.focus();
+    const current = notice('Undo').el.querySelector('button');
+    old.click();
+    const active = Array.from(document.querySelectorAll('#toasts .toast-act'), b => b.textContent);
+    current.click();
+    unrelated.el.querySelector('button').click();
+    return { active, calls };
+  });
+  assert.deepEqual(result.active, ['Check', 'Undo']);
+  assert.deepEqual(result.calls, ['Undo', 'Check']);
+  assert.deepEqual(rec.pageErrors, []);
+});
+
+for (const runtime of ['server', 'ios']) {
+  test('A stale detail screen cannot save notes to a replacement • ' + runtime, UI, async t => {
+    const { app, page } = await launch(t, runtime);
+    const add = title => app.ok('/games', {method: 'POST', body: { title, played_on: 'PS2' }});
+    const old = await add('Old game');
+    await page.goto(app.origin + '/game/' + old.id);
+    await page.locator('#g-notes').waitFor();
+    await app.ok('/games/' + old.id, {method: 'DELETE'});
+    const fresh = await add('New game');
+    assert.equal(fresh.id, old.id);
+    await page.locator('#g-notes').fill('My first ending');
+    await page.locator('#g-notes-st', {hasText: 'Not saved'}).waitFor();
+    assert.ok(!(await app.ok('/games/' + fresh.id)).notes);
+  });
+
+  test('A stale detail delete preview cannot remove a newer copy of the same title • ' + runtime, UI, async t => {
+    const { app, page } = await launch(t, runtime);
+    const add = played_on => app.ok('/games', {method: 'POST', body: { title: 'GoldenEye 007', played_on }});
+    const old = await add('Xbox');
+    await page.goto(app.origin + '/game/' + old.id);
+    await page.locator('#g-more').click();
+    await page.locator('#g-del').click();
+    await page.locator('#fx-go:enabled').waitFor();
+    await app.ok('/games/' + old.id, {method: 'DELETE'});
+    const fresh = await add('N64');
+    assert.equal(fresh.id, old.id);
+    const response = page.waitForResponse(r => r.request().method() === 'DELETE');
+    await page.locator('#fx-go').click();
+    assert.equal((await response).status(), 409);
+    assert.equal((await app.ok('/games/' + fresh.id)).manual_system, fresh.manual_system);
+    await page.reload();
+    await page.locator('#g-more').click();
+    await page.locator('#g-del').click();
+    const success = page.waitForResponse(r => r.request().method() === 'DELETE' && !r.url().includes('dry_run'));
+    await page.locator('#fx-go:enabled').click();
+    assert.equal((await success).status(), 200);
+    assert.equal((await app.ok('/games')).total, 0);
+  });
+}

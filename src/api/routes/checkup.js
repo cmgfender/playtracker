@@ -6,7 +6,7 @@ import { statusSuggestions } from '../../services/statussuggest.js';
 import { stillPlaying } from '../../services/status.js';
 import { reinferMany } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
-import { scanRows, HttpError, toInt } from '../../util.js';
+import { scanRows, HttpError, recordId, routeId } from '../../util.js';
 import { BRAND } from '../../brand.js';
 
 const CHECKS = [...Object.keys(FILLS), ...FINDINGS];
@@ -49,7 +49,7 @@ export function register(r, app, ctx) {
   });
 
   r.post('/api/v1/librarian/repair-launch', c => {
-    const gid = toInt(c.body?.game_id);
+    const gid = recordId(c.body?.game_id);
     if (!(gid > 0)) throw new HttpError(400,'Choose a game to review.');
     const match = findingItems(db,'before-release',{gameId:gid}).find(x=>x.why.from==='year');
     const w = match?.why;
@@ -102,7 +102,7 @@ export function register(r, app, ctx) {
   }, { summary: '"This is right": the games are left out of the check from now on. A fix, undoable', body: '{ game_ids: [id] }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
 
   r.get('/api/v1/games/:id/checkup', (c) => {
-    const out = gameCheckup(db, toInt(c.params.id));
+    const out = gameCheckup(db, routeId(c.params.id));
     if (!out) throw new HttpError(404, 'Game not found');
     return out;
   }, {

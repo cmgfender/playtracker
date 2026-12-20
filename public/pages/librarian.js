@@ -1,6 +1,6 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, fail, fmtDate, fmtTime, icon, modal, navigate, rerender, toast } from '../app.js';
-import { changeToast, correction, editPlayHours, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
+import { expectedGame, changeToast, correction, editPlayHours, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
 import { BRAND } from '../brand.js';
@@ -70,14 +70,14 @@ export async function tools(id, issue, stale = () => false) {
   const merge = () => {
     const pick = gamePickInput('merge', { exclude: [id] });
     return fixSheet({ title: 'Merge into ' + esc(g.title) + '?', lead: 'Choose another game to move its copies, hours and sessions here.',
-      choices: [correction(el => [{ type: 'merge', game: id, source: pick.picked(el) }], 'Merge games', pick)] });
+      choices: [correction(el => [{ type: 'merge', game: id, expected_game: expectedGame(g), source: pick.picked(el), expected_source: pick.expected() }], 'Merge games', pick)] });
   };
   const split = e => () => fixSheet({ title: 'Separate this release?', lead: esc(e.title) + ' · ' + source(e),
-    choices: [correction(() => [{ type: 'split', game: id, entry: e.id }], 'Separate release')] });
+    choices: [correction(() => [{ type: 'split', game: id, expected_game: expectedGame(g), entry: e.id }], 'Separate release')] });
   const platform = e => () => fixSheet({ title: 'Correct platform', lead: source(e), choices: [{ id: 'platform', cta: 'Set platform',
     input: '<label>Played on<input class="input" placeholder="PS2" id="lr-console"></label>',
     ready: el => !!el.querySelector('#lr-console').value.trim(),
-    request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { played_on: el.querySelector('#lr-console').value } })(dry) }] });
+    request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { expected_game: expectedGame(g), played_on: el.querySelector('#lr-console').value } })(dry) }] });
   const afterEnding = e => () => {
     const kept = !!e.meta?.kept_playing;
     const action = kept ? 'Remove this detail' : 'Save this detail';

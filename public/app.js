@@ -612,6 +612,9 @@ async function readOfflineCopy(path, library) {
 export const haptic = (kind) => { try { window.vestigoApp?.haptic?.(kind); } catch { /* an older app */ } };
 
 // ---------- toasts / modals ----------
+// A previous action can still be focused or hovered when the next save
+// arrives. Only the latest Undo or Redo belongs in the live region.
+let historyToast = null;
 /**
  * A toast: #toasts is a polite live region, so it is announced; errors are repeated in the #alerts
  * region (role=alert). `action` adds a button ({ label, run }), e.g. Undo; such a toast stays 6s, an
@@ -629,6 +632,7 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
   let left = ms ?? (bad ? 10000 : action ? 6000 : 3200);
   let since = 0;
   const dismiss = () => {
+    if (historyToast?.el === el) historyToast = null;
     clearTimeout(timer);
     if (!el.isConnected) return;
     // keyboard focus on the toast goes back into the page instead of to <body>
@@ -642,10 +646,21 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
   if (action) {
     const b = document.createElement('button');
     b.type = 'button';
+    if (action.label === 'Undo' || action.label === 'Redo') {
+      const old = historyToast;
+      old?.dismiss();
+      old?.el.remove();
+      historyToast = { el, dismiss };
+    }
     b.className = 'toast-act';
     b.textContent = action.label;
     // A fading action must not sit beside its replacement or move it mid-tap.
-    b.addEventListener('click', () => { dismiss(); el.remove(); action.run(); }, { once:true });
+    b.addEventListener('click', () => {
+      if (!el.isConnected || el.inert) return;
+      dismiss();
+      el.remove();
+      action.run();
+    }, { once:true });
     el.append(b);
   }
   if (bad) {

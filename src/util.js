@@ -29,6 +29,26 @@ export class HttpError extends Error {
   }
 }
 
+// Route and form identifiers must name a whole record. parseInt truncates
+// fractions and trailing text. Number also accepts booleans and arrays.
+function validId(value) {
+  const id = typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+// Keep the existing not-found response for malformed resource URLs.
+export function routeId(value) {
+  const id = validId(value);
+  if (!id) throw new HttpError(404, 'Record not found.');
+  return id;
+}
+
+export function recordId(value) {
+  const id = validId(value);
+  if (!id) throw new HttpError(400, 'Invalid record ID. Refresh the list and select again.');
+  return id;
+}
+
 export const toInt = (v, def = null) => {
   if (v === undefined || v === null || v === '') return def;
   const n = Number.parseInt(v, 10);

@@ -11,7 +11,7 @@ import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
-import { HttpError, toInt, toTime, background } from '../../util.js';
+import { HttpError, routeId, toInt, toTime, background } from '../../util.js';
 import { publicAccount, requireFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -121,7 +121,7 @@ export function register(r, app, ctx) {
   }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
 
   r.patch('/api/v1/accounts/:id', async (c) => {
-    const a = sync.account(toInt(c.params.id));
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
     guard(c, a);
     const b = c.body;
@@ -234,7 +234,7 @@ export function register(r, app, ctx) {
   });
 
   r.delete('/api/v1/accounts/:id', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const account = parseAccount(db.prepare(accountRows + ' WHERE a.id = ?').get(id));
     if (!account) throw new HttpError(404, 'Account not found');
     guard(c, account, true);
@@ -285,7 +285,7 @@ export function register(r, app, ctx) {
   }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Check the displayed game count and playtime.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const account = sync.account(id);
     if (!account) throw new HttpError(404, 'Account not found');
     if (sync.waitingForSignIn(account)) throw new HttpError(409, 'Waiting for iCloud Keychain. Try Sync now again later or edit this account to sign in here.');
@@ -295,7 +295,7 @@ export function register(r, app, ctx) {
   }, { summary: 'Sync now (?wait=true to wait for the result)', query: { wait: 'true' } });
 
   r.post('/api/v1/accounts/:id/report', async (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     if (!sync.account(id)) throw new HttpError(404, 'Account not found');
     const games = c.body.games || c.body.items;
     if (!Array.isArray(games)) throw new HttpError(400, 'games must be an array');
@@ -334,14 +334,14 @@ export function register(r, app, ctx) {
   }, { summary: 'Push lifetime totals for an account; deltas become sessions. Optional dates/play counts are used to date history on the first report.', body: '{ games: [{ id, title, playtime_minutes, last_played_at?, first_played_at?, date_added?, play_count?, recent_minutes?, recent_days?, device?, cover_url?, backfill? }] }', bigBody: true });
 
   r.post('/api/v1/accounts/:id/presence', (c) => {
-    const a = sync.account(toInt(c.params.id));
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
     const playing = arr(c.body.playing, 'playing').filter((p) => p && typeof p === 'object' && (p.id ?? p.ext_id ?? p.title) != null).map((p) => ({ extId: String(p.id ?? p.ext_id ?? p.title), title: textOr(p.title), device: textOr(p.device) }));
     return sync.applyPresence(a, playing, { intervalSec: toInt(c.body.interval_sec, 120) });
   }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times', body: '{ playing: [{ id, title? }], interval_sec? }' });
 
   r.post('/api/v1/accounts/:id/enrich', async (c) => {
-    const a = sync.account(toInt(c.params.id));
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
     if (sync.waitingForSignIn(a)) throw new HttpError(409, 'Waiting for iCloud Keychain. Try again later or sign in again in Accounts.');
     if (c.body.reset) db.prepare('UPDATE entries SET enriched_at = NULL WHERE account_id = ?').run(a.id);
@@ -356,7 +356,7 @@ export function register(r, app, ctx) {
   });
 
   r.post('/api/v1/accounts/:id/licenses', (c) => {
-    const a = sync.account(toInt(c.params.id));
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
     const text = c.rawType === 'csv' ? c.rawBody : c.body.text;
     if (!text || typeof text !== 'string') throw new HttpError(400, 'Send { text } with the table copied from store.steampowered.com/account/licenses');

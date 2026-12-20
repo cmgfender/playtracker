@@ -19,7 +19,7 @@ import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
 import { sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
-import { HttpError, toInt, fmtMinutes as fmtMins } from '../../util.js';
+import { HttpError, recordId, routeId, toInt, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
@@ -76,7 +76,7 @@ export function register(r, app, ctx) {
   r.post('/api/v1/same-play', (c) => {
     if (c.body.playthrough_id != null) {
       // a playthrough you typed and an account that may count the same play
-      const pt = toInt(c.body.playthrough_id); const en = toInt(c.body.entry_id);
+      const pt = recordId(c.body.playthrough_id); const en = recordId(c.body.entry_id);
       if (typeof c.body.same !== 'boolean') throw new HttpError(400, 'same must be true (the account counts this play) or false (two different plays)');
       const p = db.prepare('SELECT game_id, meta FROM entries WHERE id = ?').get(pt);
       if (!p) throw new HttpError(404, 'Playthrough not found');
@@ -85,7 +85,7 @@ export function register(r, app, ctx) {
       const label = c.body.same ? `Same play: ${acct} already counts the ${on} play of ${gameTitle(p.game_id)}` : `Two different plays of ${gameTitle(p.game_id)}: ${on} and ${acct}`;
       return fix(c, { kind: 'same_play', label, scope: { games: [p.game_id] } }, () => tx(db, () => answerPlaythrough(db, pt, en, c.body.same, { settings: settings.all() })));
     }
-    const id = toInt(c.body.entry_id);
+    const id = recordId(c.body.entry_id);
     const answer = String(c.body.answer || '');
     if (!['most', 'account', 'separate'].includes(answer)) throw new HttpError(400, 'answer must be most, account or separate');
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
@@ -171,7 +171,7 @@ export function register(r, app, ctx) {
   // One sentence may describe both a playthrough and individual sessions.
   // Use a distinct route so an older server cannot silently save only part.
   r.post('/api/v1/games/:id/add-play', (c) => {
-    const gid = toInt(c.params.id);
+    const gid = routeId(c.params.id);
     const { sessions, plays = [], expected_game } = c.body || {};
     if (!Array.isArray(sessions) || !sessions.length || !Array.isArray(plays) || sessions.length + plays.length > 40)
       throw new HttpError(400, 'Add at least one session and up to 40 plays in total.');
@@ -203,7 +203,7 @@ export function register(r, app, ctx) {
     returns:`{ game_id, session_ids, playthrough_ids }.${FIX_RET}`});
 
   r.post('/api/v1/games/:id/playthroughs', (c) => {
-    const gid = toInt(c.params.id);
+    const gid = routeId(c.params.id);
     checkSelectedGame(db, gid, c.body?.expected_game);
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(gid)) throw new HttpError(404, 'Game not found');
     const now = Date.now();
@@ -233,7 +233,7 @@ export function register(r, app, ctx) {
     returns: `{ playthrough_id, playthrough_ids? (plays), game_id }.${FIX_RET}` });
   // ---------- the original of a remake, remaster or re-release: the release a play can be of ----------
   r.get('/api/v1/games/:id/original', (c) => {
-    const o = originalOf(db, toInt(c.params.id));
+    const o = originalOf(db, routeId(c.params.id));
     return { original: o ? { title: o.title, year: o.year, game_id: o.game_id } : null };
   }, { summary: 'The original of a remake, remaster or re-release (null for any other game)', returns: '{ original: { title, year, game_id (yours, or null) } | null }' });
   r.post('/api/v1/playthroughs/bulk', (c) => {
@@ -291,10 +291,10 @@ export function register(r, app, ctx) {
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
     { summary: `Games marked Playing that have not been played in ${STILL_PLAYING_DAYS} days, oldest play first`, returns: '{ items: [{ game_id, title, cover_url, last_played_at, days_idle }], days }' });
   r.post('/api/v1/still-playing', (c) => {
-    const ids = [...new Set((Array.isArray(c.body.game_ids) ? c.body.game_ids : [c.body.game_id]).map(toInt).filter((x) => x > 0))];
+    const ids = [...new Set((Array.isArray(c.body.game_ids) ? c.body.game_ids : [c.body.game_id]).map(recordId))];
     const answer = String(c.body.answer || '');
     if (!ids.length) throw new HttpError(400, 'Send game_id or game_ids');
-    if (!STILL_ANSWERS[answer]) throw new HttpError(400, `answer must be one of ${Object.keys(STILL_ANSWERS).join(', ')}`);
+    if (!Object.hasOwn(STILL_ANSWERS, answer)) throw new HttpError(400, `answer must be one of ${Object.keys(STILL_ANSWERS).join(', ')}`);
     const found = db.prepare(`SELECT id FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.id);
     if (found.length !== ids.length) throw new HttpError(404, 'Game not found');
     const what = { playing: 'Still playing', paused: 'On hold', beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped', unset: 'No status' }[answer];
@@ -317,10 +317,11 @@ export function register(r, app, ctx) {
   }, { query: FIX_Q, summary: 'Answer "Which days did you play?" for one lump: the minutes of each day (they must add up to the lump), or "keep" for the guess', body: '{ key, days: { "YYYY-MM-DD": whole minutes } } | { key, answer: "keep" }. Use the opaque key returned for this report. Reopen the review if it has changed.', returns: `{ key, days | answer }.${FIX_RET}` });
 
   r.patch('/api/v1/entries/:id/history', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     const b = c.body || {};
+    if (!('memory_year' in b)) checkSelectedGame(db, e.game_id, b.expected_game);
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
     const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let ${BRAND.name} date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
@@ -329,7 +330,7 @@ export function register(r, app, ctx) {
     return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c));
   }, HISTORY_DOC);
   function historyPatch(c) {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     const b = c.body;
@@ -446,7 +447,7 @@ export function register(r, app, ctx) {
   }
 
   r.get('/api/v1/entries/:id/history/context', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     if (!db.prepare('SELECT 1 FROM entries WHERE id = ?').get(id)) throw new HttpError(404, 'Entry not found');
     const q = c.query;
     const start = timeField(q, 'start');

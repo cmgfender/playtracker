@@ -45,6 +45,20 @@ const IDENTITY = {
   achievements: ['ach_id'],
   snapshots: ['taken_at'],
 };
+// A matching id establishes identity, not permission to erase edits made
+// after an addition. Ignore bookkeeping and derived history, including
+// updated_at, so reversing an edit makes the original Undo usable again.
+const USER_FIELDS = {
+  games: ['title', 'notes', 'favorite', 'rating', 'cover_url', 'status', 'hidden', 'merge_locked', ...DATE_FIELDS],
+  entries: ['game_id', 'title', 'platform', 'excluded', 'playtime_min', 'baseline_min', 'meta', 'hist'],
+  sessions: ['entry_id', 'kind', 'minutes', 'started_at', 'ended_at', 'window_start', 'window_end', 'note'],
+};
+function protectEdits(t, saved, current) {
+  const fields = USER_FIELDS[t.name];
+  if (!fields || fields.every(col => !Object.hasOwn(saved, col) || sameCol(t, col, saved[col], current[col]))) return;
+  const what = { games: 'game', entries: 'copy', sessions: 'session' }[t.name];
+  throw Object.assign(new Error(`This ${what} has newer edits. Nothing was removed. Review those edits before trying Undo again.`), { status: 409 });
+}
 // totals that add up: what a fix moved is taken back as a difference when something changed them
 // since (a sync added play, a later fix logged a session), so the later change is kept and the
 // fix's own minutes still go
@@ -213,7 +227,11 @@ function save(db, { kind, label, scope, before, after, ids, m0, m1, reverts = nu
   const data = diff(db, before, after, ids, scope, kind === 'undo');
   const effect = effectOf(m0, m1);
   const games = [...new Set([...scope.games, ...Object.keys(m1.games).map(Number)])];
-  const r = db.prepare('INSERT INTO changes(at, kind, label, game_ids, effect, data, reverts) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  // SQLite would otherwise reuse id 1 when a restore empties Recent fixes.
+  const r = db.prepare(`INSERT INTO changes(id, at, kind, label, game_ids, effect, data, reverts)
+    VALUES (MAX(COALESCE((SELECT MAX(id) FROM changes), 0),
+                COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='retired_change_id'), 0)) + 1,
+            ?, ?, ?, ?, ?, ?, ?)`)
     .run(Date.now(), kind, label, JSON.stringify(games), JSON.stringify(effect), JSON.stringify(data), reverts);
   prune(db);
   return { id: Number(r.lastInsertRowid), kind, label, effect, can_undo: Object.keys(data).length > 0 };
@@ -480,6 +498,9 @@ export function undoChange(db, id, { settings = null } = {}) {
           continue;
         }
         if (t.name === 'games' && db.prepare('SELECT 1 FROM entries WHERE game_id = ?').get(row.id)) { kept++; continue; }
+        // Inside the correction transaction so a conflict also rolls back
+        // any children already removed from this game or another in the batch.
+        protectEdits(t, row, now);
         touchedGames.add(t.name === 'games' ? now.id : now.game_id);
         if (t.name !== 'entries' && now.entry_id != null) touchedEntries.add(now.entry_id);
         if (t.name === 'sessions' && now.source === 'manual') removedManual.push(now);

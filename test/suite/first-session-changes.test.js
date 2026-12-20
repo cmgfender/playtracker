@@ -72,3 +72,156 @@ for (const runtime of ['server','ios']) {
     assert.equal(sessions.items[0].minutes,37);
   });
 }
+
+// A save can outlive the popup in Recent fixes. Refuse a destructive reversal
+// before removing data that someone edited after the original action.
+async function protectedUndo(app, change) {
+  const snapshot = () => ['games', 'entries', 'sessions', 'changes'].map(table =>
+    app.db.prepare('SELECT * FROM ' + table + ' ORDER BY id').all());
+  const before = snapshot();
+  const r = await app.api('/changes/' + change.id + '/undo', { method: 'POST', body: {} });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /newer|edited|changed/i);
+  assert.deepEqual(snapshot(), before);
+}
+
+for (const runtime of ['server', 'ios']) {
+  for (const [key, value] of Object.entries({
+    notes: 'A present from my brother', rating: 0, favorite: true, status: 'completed',
+    completed_on: '2018', title: 'My title', hidden: true, merge_locked: true,
+    cover_url: 'https://example.com/cover.jpg'
+  })) {
+    test(runtime + ' • Undo Add game preserves a later ' + key + ' edit', async t => {
+      const app = await library(t, runtime);
+      const game = await app.post('/games', { title: 'Favorite game', played_on: 'PS2' });
+      await app.ok('/games/' + game.id, { method: 'PATCH', body: { [key]: value } });
+      await protectedUndo(app, game.change);
+    });
+  }
+
+  for (const patch of [{ minutes: 45 }, { note: 'First win' }, { kind: 'baseline' }]) {
+    test(runtime + ' • Undo Log session protects a later ' + Object.keys(patch)[0] + ' edit', async t => {
+      const app = await library(t, runtime);
+      const game = await app.add('First game');
+      const session = await app.post('/sessions', { game_id: game.id, minutes: 30 });
+      await app.ok('/sessions/' + session.id, { method: 'PATCH', body: patch });
+      await protectedUndo(app, session.change);
+    });
+  }
+
+  for (const patch of [{ playtime_min: 300 }, { played_on: 'PS3' }, { excluded: true }]) {
+    test(runtime + ' • Undo Add game preserves a later copy ' + Object.keys(patch)[0] + ' edit', async t => {
+      const app = await library(t, runtime);
+      const game = await app.post('/games', { title: 'Second console', played_on: 'PS2' });
+      await app.ok('/entries/' + game.entries[0].id, { method: 'PATCH', body: patch });
+      await protectedUndo(app, game.change);
+    });
+  }
+
+  test(runtime + ' • an edit to one remembered game protects the whole batch, and reversing the edit permits Undo', async t => {
+    const app = await library(t, runtime);
+    const saved = await app.post('/playthroughs/bulk', { remember: true, rows: [
+      { title: 'Super Mario 64', platform: 'n64', minutes: null, year: null, status: 'beaten' },
+      { title: 'GoldenEye 007', platform: 'n64', minutes: 600, year: 1999, status: 'beaten' }
+    ] });
+    const path = '/games/' + saved.game_ids[1];
+    const edit = await app.ok(path, { method: 'PATCH', body: { title: 'A favorite from school' } });
+    await protectedUndo(app, saved.change);
+    await app.post('/changes/' + edit.change.id + '/undo');
+    const undone = await app.post('/changes/' + saved.change.id + '/undo');
+    assert.equal((await app.ok('/games')).total, 0);
+    await app.post('/changes/' + undone.change.id + '/undo');
+    assert.equal((await app.ok('/games')).total, 2);
+    assert.equal((await app.ok('/games')).total_minutes, 600);
+  });
+}
+
+for (const runtime of ['server', 'ios']) {
+  for (const [label, request] of [
+    ['delete game', g => ['DELETE', '/games/' + g.id + 'x']],
+    ['undo correction', g => ['POST', '/changes/' + g.change.id + '.2/undo', {}]],
+    ['log session', g => ['POST', '/sessions', { game_id: g.id + '.5', minutes: 20 }]],
+    ['move copy', (g, h) => ['POST', '/entries/' + h.entries[0].id + '/move', { game_id: g.id + 'x' }]],
+    ['merge games', (g, h) => ['POST', '/games/' + h.id + '/merge', { source_ids: [true] }]],
+    ['bulk delete sessions', (g, h, s) => ['POST', '/sessions/bulk', { ids: [s.id, 'unknown'], action: 'delete' }]],
+    ['still playing', (g, h) => ['POST', '/still-playing', { game_ids: [h.id, null], answer: 'dropped' }]]
+  ]) {
+    test(runtime + ' • invalid record identifiers cannot partially apply ' + label, async t => {
+      const app = await library(t, runtime);
+      const g = await app.add('First');
+      const h = await app.add('Second');
+      const s = await app.post('/sessions', { game_id: h.id, minutes: 25 });
+      const snapshot = () => ['games', 'entries', 'sessions', 'changes'].map(table =>
+        app.db.prepare('SELECT * FROM ' + table + ' ORDER BY id').all());
+      const before = snapshot();
+      const [method, path, body] = request(g, h, s);
+      const response = await app.api(path, { method, body });
+      assert.ok([400, 404].includes(response.status), 'Unexpected response ' + response.status);
+      assert.deepEqual(snapshot(), before);
+    });
+  }
+}
+
+for (const runtime of ['server', 'ios']) {
+  for (const [label, request] of [
+    ['edit notes', g => ['PATCH', '/games/' + g.id, { notes: 'For the old game' }]],
+    ['set dates', g => ['PATCH', '/games/' + g.id + '/dates', { beaten_on: '2019' }]],
+    ['delete game', g => ['DELETE', '/games/' + g.id, {}]],
+    ['merge into replacement', (g, h) => ['POST', '/games/' + g.id + '/merge', { source_ids: [h.id] }]],
+    ['merge replacement into another', (g, h) => ['POST', '/games/' + h.id + '/merge',
+      { source_ids: [g.id], expected_game: selection(h), expected_sources: [selection(g)] }]],
+    ['move to replacement', (g, h) => ['POST', '/entries/' + h.entries[0].id + '/move',
+      { game_id: g.id, expected_game: selection(h), expected_target: selection(g) }]],
+    ['move from replacement', (g, h) => ['POST', '/entries/' + g.entries[0].id + '/move', { game_id: h.id }]],
+    ['hide copy', g => ['PATCH', '/entries/' + g.entries[0].id, { excluded: true }]],
+    ['change history', g => ['PATCH', '/entries/' + g.entries[0].id + '/history', { mode: 'undated' }]],
+    ['split copy', g => ['POST', '/entries/' + g.entries[0].id + '/split', {}]],
+  ]) {
+    test(runtime + ' • stale game detail cannot ' + label + ' after a second client replaced the game', async t => {
+      const app = await library(t, runtime);
+      const other = await app.add('A different game');
+      const old = await app.add('First game');
+      const [method, path, data] = request(old, other);
+      const body = { expected_game: selection(old), ...data };
+      const version = (await app.get(old.id)).delete_version;
+      const deletion = '/games/' + old.id + '?if_version=' + version;
+      await app.ok(deletion, { method: 'DELETE' });
+      const replacement = await app.add('Replacement', 'N64');
+      assert.equal(replacement.id, old.id);
+      assert.equal(replacement.entries[0].id, old.entries[0].id);
+      const snapshot = () => ['games', 'entries', 'sessions', 'changes'].map(table =>
+        app.db.prepare('SELECT * FROM ' + table + ' ORDER BY id').all());
+      const before = snapshot();
+      for (const suffix of ['', '?dry_run=true']) {
+        const r = method === 'DELETE'
+          ? await app.api(deletion + (suffix ? '&dry_run=true' : ''), { method })
+          : await app.api(path + suffix, { method, body });
+        assert.equal(r.status, 409, JSON.stringify(r.body).slice(0, 120));
+        assert.match(r.body.error, /pick it again/i);
+        assert.deepEqual(snapshot(), before);
+      }
+    });
+  }
+}
+
+for (const runtime of ['server', 'ios']) {
+  for (const type of ['merge', 'transfer', 'hours']) {
+    test(runtime + ' • Librarian rejects a stale ' + type + ' selection before the preview', async t => {
+      const app = await library(t, runtime);
+      const kept = await app.add('Game to keep');
+      const old = await app.add('First release');
+      await app.ok('/games/' + old.id, { method: 'DELETE' });
+      const fresh = await app.add('New release');
+      assert.equal(fresh.id, old.id);
+      const action = type === 'merge' ? { game: kept.id, source: old.id, expected_source: selection(old) }
+        : type === 'transfer' ? { game: kept.id, entry: kept.entries[0].id, target: old.id, expected_target: selection(old) }
+          : { game: old.id, entry: old.entries[0].id, expected_game: selection(old) };
+      const response = await app.api('/librarian/apply?dry_run=true', {
+        method: 'POST', body: { actions: [{ type, ...action }] }
+      });
+      assert.equal(response.status, 409);
+      assert.match(response.body.error, /pick it again/i);
+      assert.equal((await app.get(fresh.id)).title, fresh.title);
+    });
+  }
+}

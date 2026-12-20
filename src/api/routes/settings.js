@@ -7,7 +7,7 @@ import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
 import { reconcileAssumed, assumedSummary } from '../../services/assumed.js';
-import { HttpError, toInt, background } from '../../util.js';
+import { HttpError, routeId, background } from '../../util.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -110,5 +110,5 @@ export function register(r, app, ctx) {
     p.token = t.token;
     return { ok: true, name: p.name, token_id: t.id };
   }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code }', returns: '{ ok, name, token_id }' });
-  r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(toInt(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
+  r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(routeId(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
 }

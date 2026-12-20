@@ -1,5 +1,5 @@
 // The dashboard summary, games, statuses and fixes (each kept so it can be undone; ?dry_run=true changes nothing).
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
@@ -15,8 +15,8 @@ import { earliestLaunch } from '../../services/release-evidence.js';
 import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { gameStory } from '../../services/gamestory.js';
-import { HttpError, toInt } from '../../util.js';
-import { SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, dateHttp, recentFromDay, GAME_LIST, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { HttpError, recordId, routeId, toInt } from '../../util.js';
+import { checkSelectedGame, SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, dateHttp, recentFromDay, GAME_LIST, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -161,7 +161,7 @@ export function register(r, app, ctx) {
   });
   let pendingRepair;
   r.post('/api/v1/changes/:id/undo', async c => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(404,'That fix is no longer on record');
     const repair = transferRepairs(db,id)[0];
     if (!repair) {
@@ -199,13 +199,20 @@ export function register(r, app, ctx) {
     returns: `{ ok, kept (values left as they are now: they changed after the fix), change: ${CHANGE_DOC} }`,
   });
 
+  // DELETE has no request body. Bind both the preview and the final tap
+  // to the game and copies that were visible when the detail page opened.
+  const deleteVersion = id => createHash('sha256').update(JSON.stringify([
+    db.prepare('SELECT * FROM games WHERE id = ?').get(id),
+    db.prepare('SELECT * FROM entries WHERE game_id = ? ORDER BY id').all(id),
+  ])).digest('hex');
+
   r.get('/api/v1/games/:id', (c) => {
-    const game = getGame(toInt(c.params.id));
+    const game = getGame(routeId(c.params.id));
     // sessions=n: the newest n only (the TV draws 8); 300 at most, as always
     const sessionLimit = clamp(c.query.sessions, 300, 0, 300);
     const sessions = db.prepare(`${SESSION_SELECT} WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind IN ('play', 'baseline') ORDER BY s.sort_time DESC, s.id DESC LIMIT ?`).all(game.id, sessionLimit).map(sessionRow);
     const stats = computeStats(db, { range: 'all', gameId: game.id, group: 'month', weekStartsOn: settings.get('week_starts_on'), topLimit: 1 });
-    return { ...game, sessions, sessions_truncated: game.summary && game.summary.sessions > sessionLimit, series: stats.series, weekday: stats.weekday, story: gameStory(db, game.id) };
+    return { ...game, delete_version: deleteVersion(game.id), sessions, sessions_truncated: game.summary && game.summary.sessions > sessionLimit, series: stats.series, weekday: stats.weekday, story: gameStory(db, game.id) };
   }, {
     summary: 'Game detail with entries, latest 300 sessions, monthly history, achievement summaries',
     query: { sessions: '0..300: how many of the newest sessions to send (default 300)' },
@@ -213,7 +220,7 @@ export function register(r, app, ctx) {
   });
 
   r.get('/api/v1/games/:id/achievements', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     if (!db.prepare('SELECT id FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
     const state = c.query.state || 'all';
     if (!['all', 'unlocked', 'locked'].includes(state)) throw new HttpError(400, 'state must be all, unlocked or locked');
@@ -233,11 +240,12 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/entries/:id/snapshots', (c) => {
     const limit = clamp(c.query.limit, 1000, 1, 10000);
-    return db.prepare('SELECT taken_at, playtime_min, sync_id FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC LIMIT ?').all(toInt(c.params.id), limit);
+    return db.prepare('SELECT taken_at, playtime_min, sync_id FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC LIMIT ?').all(routeId(c.params.id), limit);
   }, { summary: 'Raw playtime snapshots for an entry (newest first)', query: { limit: 'max 10000' } });
 
   r.patch('/api/v1/games/:id', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
+    checkSelectedGame(db, id, c.body?.expected_game);
     if (!db.prepare('SELECT id FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
     const b = c.body;
     const sets = []; const args = [];
@@ -313,7 +321,8 @@ export function register(r, app, ctx) {
 
   // ---------- when you started, beat, completed (100%) and dropped a game ----------
   r.patch('/api/v1/games/:id/dates', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
+    checkSelectedGame(db, id, c.body?.expected_game);
     const cur = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
     if (!cur) throw new HttpError(404, 'Game not found');
     const b = c.body || {};
@@ -386,7 +395,10 @@ export function register(r, app, ctx) {
   }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still suggested that status (with no status, or in the Backlog / On hold for Playing) gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
 
   r.delete('/api/v1/games/:id', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
+    if (c.query.if_version !== undefined && c.query.if_version !== deleteVersion(id)) {
+      throw new HttpError(409, 'This game changed or was removed. Pick it again before deleting.');
+    }
     const synced = db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ? AND account_id IS NOT NULL').get(id).n;
     if (synced && c.query.force !== 'true' && !dry(c)) throw new HttpError(409, 'This game comes from a synced account and would re-appear on the next sync. Hide it instead, or pass ?force=true.');
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
@@ -395,13 +407,21 @@ export function register(r, app, ctx) {
       db.prepare('DELETE FROM games WHERE id = ?').run(id);
       return { ok: true, synced: !!synced };
     });
-  }, { summary: 'Delete a game (manual/imported games; synced ones need ?force=true)', query: { force: 'true: a synced game too (it comes back on the next sync)', ...FIX_Q }, returns: `{ ok, synced }.${FIX_RET}` });
+  }, { summary: 'Delete a game (manual/imported games; synced ones need ?force=true)', query: { if_version: 'delete_version from the game detail page', force: 'true: a synced game too (it comes back on the next sync)', ...FIX_Q }, returns: `{ ok, synced }.${FIX_RET}` });
 
   r.post('/api/v1/games/:id/merge', (c) => {
-    const target = toInt(c.params.id);
-    const ids = arr(c.body.source_ids || c.body.ids, 'source_ids').map(Number).filter(Boolean);
+    const target = routeId(c.params.id);
+    const ids = arr(c.body.source_ids || c.body.ids, 'source_ids').map(recordId);
     if (!ids.length) throw new HttpError(400, 'source_ids is required');
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(target)) throw new HttpError(404, 'Game not found');
+    const exists = db.prepare('SELECT 1 FROM games WHERE id = ?');
+    if (ids.some(id => !exists.get(id))) throw new HttpError(404, 'A selected game could not be found. Refresh the list and select again.');
+    checkSelectedGame(db, target, c.body.expected_game);
+    const sources = c.body.expected_sources;
+    if (sources !== undefined) {
+      if (!Array.isArray(sources) || sources.length !== ids.length) throw new HttpError(400, 'Select the games to merge again.');
+      ids.forEach((id, i) => checkSelectedGame(db, id, sources[i]));
+    }
     const names = ids.map(gameTitle);
     return fix(c, { kind: 'merge', label: `Merged ${names.join(', ')} into ${gameTitle(target)}`, scope: { games: [target, ...ids] } }, () => { mergeGames(db, target, ids); return getGame(target); });
   }, { summary: 'Merge other games into this one (duplicate tracking)', body: '{ source_ids: number[] }', query: FIX_Q, returns: `the game.${FIX_RET}` });

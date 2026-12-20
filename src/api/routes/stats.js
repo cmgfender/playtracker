@@ -10,7 +10,7 @@ import { trophyCase } from '../../services/trophies.js';
 import { franchiseList, franchiseDetail } from '../../services/franchises.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
 import { findings } from '../../services/findings.js';
-import { HttpError, toInt } from '../../util.js';
+import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
 import { BRAND } from '../../brand.js';
 
@@ -119,7 +119,7 @@ export function register(r, app, ctx) {
       + 'variety: months without a clear lead (game_id / title null, minutes = all play); break: months without play (minutes 0)), '
       + 'era_range: { from, to (YYYY-MM), months } (every calendar month of the range, for a time axis) }',
   });
-  r.get('/api/v1/games/:id/stats', (c) => gameCurve(db, toInt(c.params.id), { group: groupParam(c.query.group) || 'month', estimates: estimatesParam(c.query, settings), weekStartsOn: settings.get('week_starts_on') }), {
+  r.get('/api/v1/games/:id/stats', (c) => gameCurve(db, routeId(c.params.id), { group: groupParam(c.query.group) || 'month', estimates: estimatesParam(c.query, settings), weekStartsOn: settings.get('week_starts_on') }), {
     summary: 'A game over time: cumulative minutes (tracked and estimated apart), sessions and achievement unlocks per period, first / last played',
     tag: 'stats',
     query: { group: 'day|week|month|year (default month)', estimates: EST_Q },
@@ -278,10 +278,10 @@ export function register(r, app, ctx) {
     returns: '{ id, name, from, to, note }',
   });
   r.post('/api/v1/legends/eras/suggestions/dismiss', (c) => dismissEra(settings, c.body?.key), { summary: 'Set a suggested era aside (its key, from GET /legends): it is not suggested again', tag: 'stats', body: '{ key }', returns: '{ ok }' });
-  r.patch('/api/v1/legends/eras/:id', (c) => updateEra(settings, toInt(c.params.id), c.body), { summary: 'Change an era of your own (any of name, from, to, note)', tag: 'stats', returns: '{ id, name, from, to, note }' });
-  r.delete('/api/v1/legends/eras/:id', (c) => removeEra(settings, toInt(c.params.id)), { summary: 'Remove an era of your own (your play is untouched)', tag: 'stats', returns: '{ ok }' });
+  r.patch('/api/v1/legends/eras/:id', (c) => updateEra(settings, routeId(c.params.id), c.body), { summary: 'Change an era of your own (any of name, from, to, note)', tag: 'stats', returns: '{ id, name, from, to, note }' });
+  r.delete('/api/v1/legends/eras/:id', (c) => removeEra(settings, routeId(c.params.id)), { summary: 'Remove an era of your own (your play is untouched)', tag: 'stats', returns: '{ ok }' });
   r.get('/api/v1/games/:id/forecast', (c) => {
-    const f = finishForecast(db, toInt(c.params.id));
+    const f = finishForecast(db, routeId(c.params.id));
     if (!f) throw new HttpError(404, 'Game not found');
     return f;
   }, {

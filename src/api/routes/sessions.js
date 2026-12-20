@@ -15,7 +15,7 @@ import { earliestLaunch, knownLaunch, copyPlatform } from '../../services/releas
 import { dayOf, compareDates, stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
-import { HttpError, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
+import { HttpError, recordId, routeId, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
 function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
@@ -32,7 +32,7 @@ function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
 // checks. The caller owns the correction, its preview and its transaction.
 export function prepareSession(ctx, b, now = Date.now()) {
   const { db } = ctx;
-  const gameId = toInt(b.game_id);
+  const gameId = recordId(b.game_id);
   const minutes = toInt(b.minutes) ?? (b.hours ? Math.round(Number(b.hours) * 60) : null);
   checkSelectedGame(db, gameId, b.expected_game);
   if (!gameId || !db.prepare('SELECT id FROM games WHERE id = ?').get(gameId)) throw new HttpError(400, 'Valid game_id is required');
@@ -85,9 +85,10 @@ export function register(r, app, ctx) {
 
   // ---------- entries ----------
   r.patch('/api/v1/entries/:id', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    checkSelectedGame(db, e.game_id, c.body?.expected_game);
     if ('kept_playing' in c.body) {
       if (typeof c.body.kept_playing !== 'boolean' || Object.keys(c.body).length!==1)
         throw new HttpError(400,'Change this memory separately from hours or dates.');
@@ -165,18 +166,21 @@ export function register(r, app, ctx) {
   }, { summary: 'Exclude/include an entry from totals (mirrored duplicates), or name the console of a play you added yourself', body: '{ playtime_min: corrected lifetime minutes } or { excluded: boolean } or { played_on: "PS2" } (a playthrough or play logged by hand only)', query: FIX_Q, returns: `the game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/split', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    checkSelectedGame(db, e.game_id, c.body?.expected_game);
     return fix(c, { kind: 'split', label: `Made ${entryLabel(e)} of ${gameTitle(e.game_id)} its own game`, scope: { games: [e.game_id] } }, () => getGame(splitEntry(db, id)));
   }, { summary: 'Detach an entry into its own game (undo a wrong merge)', query: FIX_Q, returns: `the new game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/move', (c) => {
-    const id = toInt(c.params.id);
-    const target = toInt(c.body.game_id);
+    const id = routeId(c.params.id);
+    const target = recordId(c.body.game_id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    checkSelectedGame(db, e.game_id, c.body?.expected_game);
     if (!db.prepare('SELECT id FROM games WHERE id = ?').get(target)) throw new HttpError(404, 'Target game not found');
+    checkSelectedGame(db, target, c.body.expected_target);
     return fix(c, { kind: 'move', label: `Moved ${entryLabel(e)} of ${gameTitle(e.game_id)} to ${gameTitle(target)}`, scope: { games: [e.game_id, target] } }, () => {
       db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(target, id); pruneEmptyGames(db);
       return getGame(target);
@@ -184,9 +188,10 @@ export function register(r, app, ctx) {
   }, { summary: 'Move an entry to another game', body: '{ game_id }', query: FIX_Q, returns: `the game it moved to.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/playtime', async (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
+    checkSelectedGame(db, e.game_id, c.body?.expected_game);
     const total = toInt(c.body.playtime_minutes);
     if (total == null || total < 0) throw new HttpError(400, 'playtime_minutes (lifetime total) is required');
     const note = textField(c.body, 'note', MAX_NOTE);
@@ -298,7 +303,7 @@ export function register(r, app, ctx) {
     return { ...(daily && { steam_days:daily.lump }), ...withSessionAchievements(db, [sessionRow(s)], { limit: null })[0], version: version(s) };
   };
 
-  r.get('/api/v1/sessions/:id', (c) => sessionOut(toInt(c.params.id)),
+  r.get('/api/v1/sessions/:id', (c) => sessionOut(routeId(c.params.id)),
     { summary: 'Get one session', returns: `session: ${SESSION_DOC} plus version for editing or removing it. Eligible Steam sessions include steam_days with a versioned key and two dates for POST /which-days. day_confirmed means a saved date with no clock time. items holds every unlock of the session in unlock order.` });
 
   r.post('/api/v1/sessions', (c) => {
@@ -405,7 +410,7 @@ export function register(r, app, ctx) {
     return `the ${fmtMins(s.minutes)} session of ${gameTitle(s.game_id)}`;
   };
   r.patch('/api/v1/sessions/:id', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     checkVersion(c, id);
     const name = sessionName(id);
     const k = c.body.kind;
@@ -414,14 +419,14 @@ export function register(r, app, ctx) {
   }, { summary: 'Edit a session (note, times, kind; minutes for manual sessions)', body: '{ note?, started_at?, ended_at?, kind?, minutes? }', query: sessionQuery, returns: `the session, as GET /sessions/{id} (its unlocks follow its new times).${FIX_RET}` });
 
   r.delete('/api/v1/sessions/:id', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     checkVersion(c, id);
     const name = sessionName(id);
     return fix(c, { kind: 'delete_session', label: (res) => (res === 'baseline' ? `Took ${name} out of charts` : `Deleted ${name}`), scope: { sessions: [id] } }, () => removeSession(id));
   }, { summary: 'Delete a manual session, or drop a synced one from stats (becomes baseline)', query: sessionQuery, returns: `{ ok, result: deleted | baseline }.${FIX_RET}` });
 
   r.post('/api/v1/sessions/bulk', (c) => {
-    const ids = [...new Set(arr(c.body.ids, 'ids').map(Number).filter(Boolean))]; // a repeated id acts once
+    const ids = [...new Set(arr(c.body.ids, 'ids').map(recordId))]; // a repeated id acts once
     if (c.body.versions !== undefined) {
       const read = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`);
       for (const id of ids) {
