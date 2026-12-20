@@ -33,6 +33,7 @@ export const copyKey = 'icloud_sign_in_copy';
 
 // Only use this in a library still waiting for a bound Keychain handoff.
 // A rejected or expired sign-in is different from one that hasn't arrived.
+/** @param {{platform: string, config?: Record<string, unknown>, state?: Record<string, unknown>}} account */
 export function missingSignIn({ platform, config = {}, state = {} }) {
   switch (platform) {
     case 'steam':

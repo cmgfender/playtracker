@@ -428,11 +428,12 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           if (!st && !en) return { minutes, error: 'Enter when you started or last played it, or choose "Not sure"', at: f.s, missing: true };
           return { minutes, start: st, end: en };
         }
+        const copy = selectedCopy();
+        const release = copy ? new Date((copy.release_on || copy.year + '-01-01') + 'T00:00:00').getTime() : picked?.release_date;
         if (mode === 'era') {
           const era = eras.find((x) => String(x.id) === eraSel.value);
           if (!era) return { minutes, error: 'Pick one of your eras, or choose "Not sure"', at: eraSel, missing: true };
           let [st, en] = eraSpan(era);
-          const release = picked?.release_date;
           if (release && en < release) return { minutes, error: `${era.name} ended before this came out. Pick another era or a year.`, at: eraSel };
           if (release && st < release) st = release;
           return { minutes, start: st, end: en, coarse: true, era };
@@ -440,9 +441,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         const per = readPeriod(when);
         if (!per) return { minutes, error: 'Pick the year you played it, roughly, or choose "Not sure"', at: when.querySelector('[name=y]'), missing: true };
         let [st, en] = per;
-        const copy=selectedCopy();
         const chosen=Number(when.querySelector('[name=y]').value);
-        const release=copy ? new Date((copy.release_on || copy.year+'-01-01')+'T00:00:00').getTime() : picked?.release_date;
         if (release && en<release) return {minutes,error:'That period is before this release. Check the year or the system.',at:when.querySelector('[name=y]')};
         if (release && st<release) st=release;
         if (copy && copy.year===chosen && when.querySelector('[name=p]').value==='year' && !when.querySelector('[name=span]').checked)

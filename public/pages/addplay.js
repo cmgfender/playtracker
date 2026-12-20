@@ -53,7 +53,11 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
       ${onType ? '<p class="ap-alt"><button type="button" class="link linkbtn" data-type-it>Or type it in your own words</button></p>' : ''}`;
   }
   // your eras that weren't over before this release came out, newest first
-  const fit = () => { const y = relYear(); return eras.filter((e) => !y || !e.to || Number(e.to.slice(0, 4)) >= y).reverse(); };
+  const releaseDay = () => {
+    const rel = st.rel === 'original' ? orel : trel;
+    return rel?.release_days?.[st.platform] || rel?.release_on || (relYear() ? relYear() + '-01-01' : '');
+  };
+  const fit = () => eras.filter((e) => !e.to || e.to >= releaseDay()).reverse();
   function when() {
     const y = relYear();
     const now = thisYear();
@@ -87,7 +91,12 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
     if (st.when === 'release') { if (st.rel === 'original' || !opt.has_release_date) b.year = relYear(); else b.at_release = true; }
     if (st.when === 'later') { const y = relYear(); b.first_played_at = `${y + 1}-01-01`; b.last_played_at = y+2>=thisYear() ? Date.now() : `${y+2}-12-31`; b.coarse = true; }
     if (st.when === 'year') b.year = st.year;
-    if (st.when === 'era') { const y = relYear(); const from = y && Number(st.era.from.slice(0, 4)) < y ? `${y}-01-01` : st.era.from; b.first_played_at = from; b.last_played_at = st.era.to && st.era.to < new Date().toISOString().slice(0, 10) ? st.era.to : Date.now(); b.coarse = true; }
+    if (st.when === 'era') {
+      const day = releaseDay();
+      b.first_played_at = st.era.from < day ? day : st.era.from;
+      b.last_played_at = st.era.to && st.era.to < new Date().toISOString().slice(0, 10) ? st.era.to : Date.now();
+      b.coarse = true;
+    }
     if (st.minutes) b.minutes = st.minutes;
     if (st.finished === 'yes' || st.finished === 'more') b.status = 'beaten';
     if (st.finished === 'more') b.kept_playing = true;

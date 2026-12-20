@@ -450,6 +450,28 @@ describe('Vestigo web UI, polish on a one-game library', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('Add a game: a typed GameCube copy only uses the part of an era after launch', async () => {
+    const era = await T.ok('/legends/eras', { method: 'POST', body: { name: 'Holidays', from: '2001-01', to: '2002-02' } });
+    const h = await visit(T, '/library');
+    const { page } = h;
+    try {
+      await page.locator('#lib-add').click();
+      await modalReady(page);
+      await page.locator('.modal [name=title]').fill('Super Smash Bros. Melee');
+      await page.locator('.modal [name=played_on]').fill('GameCube');
+      await page.locator('.modal [name=hours]').fill('30');
+      await page.locator('.modal [data-mode=era]').click();
+      await page.locator('.modal #ag-era-s').selectOption(String(era.id));
+      await page.locator('.modal [data-mode=dates]').click();
+      assert.equal(await page.locator('.modal [name=s]').inputValue(), '2001-12-03');
+      assert.equal(await page.locator('.modal [name=e]').inputValue(), '2002-02-28');
+      clean(h);
+    } finally {
+      await h.close();
+      await T.ok(`/legends/eras/${era.id}`, { method: 'DELETE' });
+    }
+  });
+
   test('Add a game: one of your eras is a fourth way to say when, its hours spread over the era', async () => {
     const era = await T.ok('/legends/eras', { method: 'POST', body: { name: 'College', from: '2010-09', to: '2014-05' } });
     const h = await visit(T, '/library');

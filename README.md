@@ -10,7 +10,7 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
   <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
 </p>
 
-**On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. It is free with your own server, or runs the same engine on the phone with no server. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
+**On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Connecting to your server is free on iPhone and iPad. Using an on-device library or watching on Apple TV requires a subscription. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
 
@@ -430,7 +430,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **Is there an iPhone or Apple TV app?**
-Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) for iPhone, iPad and Apple TV connects to your server for free.
+Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription.
 
 **Is it free?**
 Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.
