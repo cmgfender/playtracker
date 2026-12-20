@@ -27,9 +27,9 @@ export class ProviderError extends Error {
 /**
  * @param {string} url
  * @param {RequestInit & { raw?: boolean }} [opts]
- * @param {{ retries?: number, timeoutMs?: number, onResult?: (r: object) => void, maxRetryWaitS?: number }} [how]
+ * @param {{ retries?: number, timeoutMs?: number, onResult?: (r: object) => void, maxRetryWaitS?: number, bodyStatus?: (data: unknown) => number }} [how]
  */
-export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30 } = {}) {
+export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30, bodyStatus } = {}) {
   let lastErr;
   const host = new URL(url).host;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -38,34 +38,45 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
     const t0 = Date.now();
     try {
       const res = await fetch(url, { ...opts, signal: ctrl.signal, redirect: opts.redirect || 'follow' });
-      const rateLimited = res.status === 429;
+      let rateLimited = res.status === 429;
       const rate = rateHeaders(res.headers);
       if (opts.raw) {
         onResult?.({ url, host, status: res.status, ms: Date.now() - t0, ok: res.status < 400, rateLimited, rate });
         return res;
       }
       const text = await readText(res, host);
+      // Some providers return a successful HTTP response with a failed operation
+      // inside it. Count it once and use the normal retry, quota and sign-in paths.
+      let status = res.status;
+      let data;
+      if (res.ok) {
+        try { data = text ? JSON.parse(text) : null; } catch { /* reported after accounting below */ }
+        if (bodyStatus && data !== undefined) {
+          const code = bodyStatus(data);
+          if (code >= 400 && code <= 599) status = code;
+          rateLimited = status === 429;
+        }
+      }
       // some APIs (OpenXBL) put the quota reset in the 429 body instead of a header
       const header = retryAfterSeconds(res.headers.get('retry-after'));
       if (rateLimited && !rate.resetAt) rate.resetAt = bodyResetAt(text) || (header ? Date.now() + header * 1000 : null);
-      onResult?.({ url, host, status: res.status, ms: Date.now() - t0, ok: res.ok, rateLimited, rate });
-      if (rateLimited || res.status >= 500) {
+      onResult?.({ url, host, status, ms: Date.now() - t0, ok: res.ok && status < 400, rateLimited, rate });
+      if (rateLimited || status >= 500) {
         const retryAfter = header || (rateLimited && rate.resetAt ? Math.ceil((rate.resetAt - Date.now()) / 1000) : 0) || 2 ** attempt * 2;
         // what a failing server says for itself ("Maintenance", a gateway's page title) is the first thing worth knowing
         const said = rateLimited ? '' : readableBody(text, res.headers.get('content-type'), 100);
-        lastErr = new ProviderError(`${host} responded ${res.status}${rateLimited ? ' (rate limited)' : ''}${said ? `: ${said}` : ''}`, { status: res.status, rateLimited, retryAfter, resetAt: rate.resetAt });
+        lastErr = new ProviderError(`${host} responded ${status}${rateLimited ? ' (rate limited)' : ''}${said ? `: ${said}` : ''}`, { status, rateLimited, retryAfter, resetAt: rate.resetAt });
         // a 429 without a short Retry-After means a quota is used up: retrying now only burns more of it
         if (rateLimited && !header) { lastErr.final = true; throw lastErr; }
         if (attempt < retries && retryAfter <= maxRetryWaitS) { await sleep(retryAfter * 1000); continue; }
         lastErr.final = true; // waited enough, or told to wait longer than we will: stop here
         throw lastErr;
       }
-      if (!res.ok) throw httpError(host, res.status, text, res.headers.get('content-type'));
-      try {
-        return text ? JSON.parse(text) : null;
-      } catch {
-        throw new ProviderError(`${host} returned invalid JSON: ${readableBody(text, res.headers.get('content-type'), 120)}`, { status: res.status });
+      if (!res.ok || status >= 400) throw httpError(host, status, text, res.headers.get('content-type'));
+      if (data === undefined) {
+        throw new ProviderError(`${host} returned invalid JSON: ${readableBody(text, res.headers.get('content-type'), 120)}`, { status });
       }
+      return data;
     } catch (err) {
       if (err instanceof ProviderError && (err.final || !(err.rateLimited || err.status >= 500))) throw err;
       if (err.name === 'AbortError') {
@@ -176,7 +187,8 @@ export function retryAfterSeconds(v, now = Date.now()) {
 /** Reset time from a JSON rate-limit body: { resetAt: ISO | epoch } or { retryAfter: seconds }. */
 export function bodyResetAt(text, now = Date.now()) {
   try {
-    const b = JSON.parse(text);
+    const body = JSON.parse(text);
+    const b = Number(body?.code) === 429 && body?.content && typeof body.content === 'object' ? { ...body, ...body.content } : body;
     const r = b?.resetAt ?? b?.reset_at ?? b?.error?.resetAt;
     if (r != null) {
       const t = typeof r === 'number' ? (r > 1e12 ? r : r * 1000) : Date.parse(r);
