@@ -459,6 +459,25 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
   return env.stats;
 }
 
+// Only an exact normalized title on the same game can suppress a PC import.
+// null means no active listing. Zero means a listing without a known launch.
+function steamLaunches(db) {
+  const titles = new Map();
+  const rows = db.prepare(`SELECT e.title, e.game_id, e.last_played_at FROM entries e JOIN accounts a ON a.id = e.account_id
+    WHERE a.platform = 'steam' AND e.excluded = 0 AND e.missing_since IS NULL`).all();
+  for (const row of rows) {
+    const key = normalizeTitle(row.title);
+    if (!key) continue;
+    if (!titles.has(key)) titles.set(key, new Map());
+    const dates = titles.get(key);
+    // On first import only the title is known. Index that case under null.
+    for (const id of [row.game_id, null]) {
+      dates.set(id, Math.max(dates.get(id) || 0, row.last_played_at || 0));
+    }
+  }
+  return (title, gameId) => titles.get(normalizeTitle(String(title || '')))?.get(gameId ?? null) ?? null;
+}
+
 export class SyncService {
   constructor({ db, settings, log, onDevice = false }) {
     this.onDevice = onDevice;
@@ -632,22 +651,9 @@ export class SyncService {
       background: () => this.presencePaused,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
-      // Only an exact normalized Steam listing can suppress a PC import. A related title
-      // (e.g. a sequel) or a copy the user keeps on another game is not the same game.
       onSteam: (title, gameId) => {
-        const norm = normalizeTitle(String(title || ''));
-        if (!norm) return false;
-        if (!steamTitles) {
-          steamTitles = new Map();
-          const rows = this.db.prepare(`SELECT e.title, e.game_id FROM entries e JOIN accounts a ON a.id = e.account_id
-            WHERE a.platform = 'steam' AND e.account_id != ? AND e.excluded = 0 AND e.missing_since IS NULL`).all(account.id);
-          for (const row of rows) {
-            const key = normalizeTitle(row.title);
-            if (!steamTitles.has(key)) steamTitles.set(key, new Set());
-            steamTitles.get(key).add(row.game_id);
-          }
-        }
-        return gameId == null ? steamTitles.has(norm) : steamTitles.get(norm)?.has(gameId) === true;
+        steamTitles ??= steamLaunches(this.db);
+        return steamTitles(title, gameId) != null;
       },
       // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
       keepState: (fields) => {
@@ -691,7 +697,7 @@ export class SyncService {
       let info = null;
       let complete = !pushedItems;
       let capped = false;
-      let retire = []; let retired = 0;
+      let steamEchoes = []; let retired = 0;
       if (!items) {
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
         items = res.items;
@@ -699,7 +705,7 @@ export class SyncService {
         info = res.info || null;
         if (res.complete === false) complete = false;
         capped = !!res.capped;
-        retire = Array.isArray(res.retire) ? res.retire.map(String) : [];
+        steamEchoes = res.steamEchoes || [];
         if (res.warning) warnings.push(res.warning);
         if (!items) throw new Error('This account receives data through the API (POST /api/v1/accounts/:id/report)');
       }
@@ -709,16 +715,38 @@ export class SyncService {
         if (!live()) throw new Error('Account not found');
         // a list cut off at the platform's cap: titles it no longer shows were not removed
         if (capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
-        // Steam may have been unlinked or the games split during the network request.
-        // Recheck ownership in this transaction. Only discard an empty Xbox copy when
-        // Steam still backs the very same game. Never delete the game or its edits here.
+        // Either account may have changed while the provider was waiting on the network.
+        // Compare the incoming launch with fresh dates inside this write transaction.
+        const retire = [];
+        if (steamEchoes.length) {
+          const steamAt = steamLaunches(db);
+          const lookup = db.prepare('SELECT game_id, last_played_at FROM entries WHERE account_id = ? AND ext_id = ?');
+          for (const item of steamEchoes) {
+            const existing = lookup.get(account.id, item.extId);
+            const latest = Math.max(existing?.last_played_at || 0, item.lastPlayedAt || 0);
+            const covered = steamAt(item.title, existing?.game_id);
+            if (covered != null && covered >= latest) {
+              retire.push(item.extId);
+            } else {
+              // Keep or recover an Xbox-only launch. No minutes reading, estimated
+              // session or takeover of a separately imported copy belongs to it.
+              items.push({ ...item, lastPlayedAt: latest || null, noAdopt: true });
+            }
+          }
+        }
         if (retire.length) {
+          // Zero today does not mean empty. Keep corrections, historical readings
+          // and every entry with its own play or achievement evidence.
           retired = db.prepare(`DELETE FROM entries WHERE account_id = ? AND platform = 'xbox'
             AND playtime_min = 0 AND baseline_min = 0 AND excluded = 0
-            AND json_extract(hist, '$.manual') IS NULL AND NOT EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id)
+            AND first_played_at IS NULL AND COALESCE(play_count, 0) = 0 AND last_session_at IS NULL
+            AND hist = '{}'
+            AND NOT EXISTS (SELECT 1 FROM snapshots WHERE entry_id = entries.id AND playtime_min <> 0)
+            AND NOT EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id)
             AND NOT EXISTS (SELECT 1 FROM achievements WHERE entry_id = entries.id)
             AND EXISTS (SELECT 1 FROM entries s JOIN accounts a ON a.id = s.account_id
-              WHERE s.game_id = entries.game_id AND a.platform = 'steam' AND s.excluded = 0 AND s.missing_since IS NULL)
+              WHERE s.game_id = entries.game_id AND a.platform = 'steam' AND s.excluded = 0 AND s.missing_since IS NULL
+                AND (entries.last_played_at IS NULL OR s.last_played_at >= entries.last_played_at))
             AND ext_id IN (SELECT value FROM json_each(?))`).run(account.id, JSON.stringify(retire)).changes;
           db.prepare('UPDATE entries SET missing_since = COALESCE(missing_since, ?) WHERE account_id = ? AND playtime_min = 0 AND ext_id IN (SELECT value FROM json_each(?))').run(now, account.id, JSON.stringify(retire));
         }

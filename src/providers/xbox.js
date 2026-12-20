@@ -410,7 +410,7 @@ export const xbox = {
     const deferredIds = [];
     let missing = 0;
     let programs = 0; // PC programs the Xbox app saw (no stat to ask for)
-    const echoes = []; // ... that the library already tracks on Steam: not this account's games
+    const echoes = []; // potential Steam duplicates, checked again when saving
     // Titles at 0 minutes settled by an echoed batch reply (1.0.1 to 1.0.3) may have the stat
     // after all: once, every title without minutes is read again one at a time, past the weekly
     // cap (the hour's budget still bounds it; the rest wait as deferred titles)
@@ -574,10 +574,10 @@ export const xbox = {
       const changed = !(existing && existing.last_played_at && lastPlayedAt && lastPlayedAt <= existing.last_played_at);
       // a PC program, not an Xbox title: no stat to spend a request on (a real library had 88 of
       // its 114 most recent titles answer without one, each a request out of the hour's 150).
-      // One the library tracks on Steam is Steam's play seen by the Xbox app: nothing of this
-      // account's; otherwise it is tracked from live presence, as before
       if (pcProgram(t)) {
-        if (ctx.onSteam?.(t.name, existing?.game_id)) { echoes.push(extId); continue; }
+        // The launch can be the only evidence of play. Pass the whole observation
+        // through so the write can compare it with both accounts' latest dates.
+        if (ctx.onSteam?.(t.name, existing?.game_id)) { echoes.push(base); continue; }
         programs++;
         unmetered[extId] = 1;
         items.push({ ...base, playtimeMin: existing?.playtime_min ?? 0, ...(existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {}) });
@@ -804,7 +804,7 @@ export const xbox = {
     const warning = retrying
       ? `Xbox could not confirm playtime. ${deferred} ${deferred === 1 ? 'title' : 'titles'} deferred until the next sync.`
       : deferred ? `${deferred} titles deferred to stay within the OpenXBL hourly limit - fetched by hourly back-fill syncs` : null;
-    return { items, state, warning, complete: deferred === 0 && !capped, capped, retire: echoes, info: { titles: titles.length, missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
+    return { items, state, warning, complete: deferred === 0 && !capped, capped, steamEchoes: echoes, info: { titles: titles.length, missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },
 
   async presence(account, ctx) {
