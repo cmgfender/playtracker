@@ -96,3 +96,96 @@ test('Xbox: PC programs cost no stat request; one the library has on Steam is no
     assert.equal(info.steam_echoes, 3);
   } finally { await h.close(); }
 });
+
+async function addSteam(h, title) {
+  const r = await h.post('/accounts', { platform: 'steam', name: 'Steam', sync: false, config: { api_key: 's'.repeat(32), steam_id: '76561198000000000' } });
+  assert.equal(r.status, 200, r.text);
+  const report = await h.post('/accounts/' + r.body.id + '/report', { games: [{ id: '888', title, playtime_minutes: 90 }] });
+  assert.equal(report.status, 200, report.text);
+  return h.entry(r.body.id, '888');
+}
+
+for (const [title, steam, separate] of [
+  ['Risk of Rain', 'Risk of Rain 2', false],
+  ['Red Dead Redemption 2', 'Red Dead Redemption', false],
+  ['Tetris Effect', 'Tetris Effect: Connected', false],
+  ['Prey', 'Prey', true],
+]) {
+  test(`Xbox PC sync keeps a separate ${title} and its edits when Steam adds ${steam}`, async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      x.title('444', program(title, T0 - DAY));
+      const a = await h.link(x);
+      await h.sync(a.id);
+      const { id, game_id } = h.entry(a.id, '444');
+      const path = '/games/' + game_id;
+      const edits = { notes: 'First playthrough', favorite: true, rating: 9, status: 'completed', completed_on: '2025-01' };
+      assert.equal((await h.patch(path, edits)).status, 200);
+      const before = await h.get(path);
+      assert.equal(before.notes, edits.notes);
+      if (separate) assert.equal((await h.call('PUT', '/settings', { auto_merge_titles: false })).status, 200);
+      const other = await addSteam(h, steam);
+      assert.notEqual(other.game_id, game_id);
+      for (let pass = 0; pass < 2; pass++) {
+        clock.advance(DAY);
+        assert.equal((await h.sync(a.id)).status, 200);
+        const after = await h.call('GET', path);
+        assert.equal(after.status, 200, 'sync must never delete the separate game');
+        for (const key of Object.keys(edits)) assert.deepEqual(after.body[key], before[key], key);
+        const entry = h.entry(a.id, '444');
+        assert.equal(entry.id, id);
+        assert.equal(entry.game_id, game_id);
+        assert.equal(entry.missing_since, null);
+      }
+    } finally { await h.close(); }
+  });
+}
+
+test('Xbox first import keeps a PC game even if Steam already has its sequel', async () => {
+  const h = await setup();
+  try {
+    const other = await addSteam(h, 'Risk of Rain 2');
+    const x = new FakeXbl();
+    x.title('444', program('Risk of Rain', T0 - DAY));
+    const a = await h.link(x);
+    assert.equal((await h.sync(a.id)).status, 200);
+    const entry = h.entry(a.id, '444');
+    assert.ok(entry, 'the original is not a Steam echo');
+    assert.notEqual(entry.game_id, other.game_id);
+  } finally { await h.close(); }
+});
+
+for (const scenario of ['Steam copy removed mid-sync', 'Xbox achievement saved']) {
+  test(`Xbox PC cleanup rechecks before deleting a shared copy: ${scenario}`, async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      x.title('444', program('Balatro', T0 - DAY));
+      const a = await h.link(x);
+      await h.sync(a.id);
+      const entry = h.entry(a.id, '444');
+      const steam = await addSteam(h, 'Balatro');
+      assert.equal(steam.game_id, entry.game_id);
+      if (scenario === 'Steam copy removed mid-sync') {
+        // The next title's stat read yields after Balatro was identified as a duplicate.
+        x.title('555', { name: 'Pentiment', lastPlayed: T0 - 10 * DAY, minutes: 50 });
+        x.on.stats = () => { h.db.prepare('DELETE FROM entries WHERE id = ?').run(steam.id); };
+      } else {
+        h.db.prepare(`INSERT INTO achievements (entry_id, ach_id, unlocked, first_seen_at, updated_at)
+          VALUES (?, 'a1', 1, ?, ?)`).run(entry.id, T0, T0);
+      }
+      clock.advance(DAY);
+      assert.equal((await h.sync(a.id)).status, 200);
+      const info = JSON.parse(h.lastSync(a.id).details).info;
+      assert.equal(info.steam_echoes, 1, 'the provider identified a duplicate');
+      assert.equal(info.steam_echoes_removed, undefined);
+      assert.equal(h.entry(a.id, '444').id, entry.id);
+      if (scenario === 'Steam copy removed mid-sync') {
+        assert.equal(h.entry(steam.account_id, steam.ext_id), undefined);
+      } else {
+        assert.equal(h.db.prepare('SELECT unlocked FROM achievements WHERE entry_id = ?').get(entry.id).unlocked, 1);
+      }
+    } finally { await h.close(); }
+  });
+}
