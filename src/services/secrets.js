@@ -29,7 +29,21 @@ function configSecret(platform, key) {
 
 const parse = (s) => { try { const v = JSON.parse(s || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
 const empty = (v) => v == null || v === '';
-const copyKey = 'icloud_sign_in_copy';
+export const copyKey = 'icloud_sign_in_copy';
+
+// Only use this in a library still waiting for a bound Keychain handoff.
+// A rejected or expired sign-in is different from one that hasn't arrived.
+/** @param {{platform: string, config?: Record<string, unknown>, state?: Record<string, unknown>}} account */
+export function missingSignIn({ platform, config = {}, state = {} }) {
+  switch (platform) {
+    case 'steam':
+    case 'xbox': return !config.api_key;
+    case 'psn': return !config.npsso && !state.access_token && !state.refresh_token;
+    case 'nintendo': return !config.sign_in_link && !config.session_token && !state.session_token;
+    default: return false;
+  }
+}
+
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 // SQLite can reuse the last deleted account ID. Bind to the account and
@@ -50,17 +64,29 @@ function destinations(db) {
   };
 }
 
+// A tolerant parse is fine for display, but would silently ship the
+// original secret bytes or overwrite an unreadable account with {}.
+function copyValue(raw, requireObject = false) {
+  try {
+    const value = JSON.parse(raw);
+    if (!requireObject || (value && typeof value === 'object' && !Array.isArray(value))) return value;
+  } catch { /* never include the input or a parser excerpt in an error */ }
+  throw new Error('Could not verify sign-in data. Your library is unchanged. Check your accounts before sharing or saving to iCloud.');
+}
+
 /**
  * Take the sign-ins out of `db` (a copy about to be uploaded: never the library itself) and return
- * them. Every other value stays as it was. A copy with none is left unwritten.
+ * them. A portable copy also drops private handoff markers.
  */
-export function takeSecrets(db) {
+export function takeSecrets(db, { sharing = false } = {}) {
   const out = { v: 2, copy: randomUUID(), destinations: destinations(db), accounts: {}, settings: {} };
   const accounts = db.prepare('SELECT id, platform, config, state, created_at FROM accounts').all();
   const settings = db.prepare(`SELECT key, value FROM settings WHERE key IN (${SECRET_SETTINGS.map(() => '?').join(', ')})`).all(...SECRET_SETTINGS);
   const writes = [];
+  let missing = false;
   for (const a of accounts) {
-    const config = parse(a.config); const state = parse(a.state);
+    const config = copyValue(a.config, true); const state = copyValue(a.state, true);
+    missing ||= missingSignIn({ platform: a.platform, config, state });
     const took = { config: {}, state: {} };
     for (const k of Object.keys(config)) if (configSecret(a.platform, k) && !empty(config[k])) { took.config[k] = config[k]; delete config[k]; }
     for (const k of SECRET_STATE) if (!empty(state[k])) { took.state[k] = state[k]; delete state[k]; }
@@ -70,13 +96,23 @@ export function takeSecrets(db) {
     }
   }
   for (const s of settings) {
-    const v = parse(`{"v":${s.value}}`).v;
+    const v = copyValue(s.value);
     if (empty(v) || (typeof v === 'object' && !Object.keys(v).length)) continue;
     out.settings[s.key] = v;
     writes.push(['DELETE FROM settings WHERE key = ?', s.key]);
   }
-  if (writes.length) {
-    writes.push(['INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)', copyKey, JSON.stringify(out.copy)]);
+  if (writes.length || sharing) {
+    // A copy without new secrets retains its existing marker. If we
+    // rotated it for just one new sign-in, the others would be stranded.
+    if (!sharing && missing && db.prepare('SELECT 1 FROM settings WHERE key=?').get(copyKey)) {
+      throw new Error('Waiting for iCloud Keychain. Your changes are on this iPhone. Try saving again later or sign in again in Accounts.');
+    }
+    if (sharing) {
+      // A portable copy has no matching Keychain item. Never claim one.
+      writes.push(['DELETE FROM settings WHERE key IN (?,?)', copyKey, 'icloud_accounts_revision']);
+    } else {
+      writes.push(['INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)', copyKey, JSON.stringify(out.copy)]);
+    }
     // (secure_delete: the old text is overwritten, not left in a free page of the file sent out)
     db.exec('PRAGMA secure_delete = ON');
     db.exec('BEGIN');

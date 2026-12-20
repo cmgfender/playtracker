@@ -121,7 +121,12 @@ function compareGames(db, source, fingerprint) {
 }
 
 function replace(db, source) {
-  // An old change may refer to an ID that means something else after a restore.
+  // Other tabs may still have an Undo button from the previous library.
+  // Keep the highest retired id even across two restores without an edit.
+  db.exec(`INSERT INTO settings(key,value)
+    SELECT 'retired_change_id', CAST(MAX(id) AS TEXT) FROM changes HAVING MAX(id) IS NOT NULL
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    WHERE CAST(settings.value AS INTEGER) < CAST(excluded.value AS INTEGER)`);
   db.exec('DELETE FROM changes; DELETE FROM presence; DELETE FROM entries; DELETE FROM games; DELETE FROM dismissed_duplicates;');
   for (const table of tables) {
     const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name);

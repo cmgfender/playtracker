@@ -5,7 +5,7 @@ import {
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
 import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
-import { accountModal, signInNote } from './accounts.js';
+import { accountModal, signInNote, pendingSignIn } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet } from './fix.js';
 import { BRAND } from '../brand.js';
 
@@ -41,6 +41,8 @@ function trackingHealth(accounts) {
   if (failing.length) return { level: 'bad', text: `${failing[0].name} sync failed${failing.length > 1 ? ` (+${failing.length - 1} more)` : ''}`, action: 'Fix' };
   const warning = on.find(a => a.last_status === 'warning' && !a.syncing && importing(a.last_error) == null);
   if (warning && state.runtime === 'ios') return { level: 'warn', text: `${warning.name} needs attention`, action: 'Accounts' };
+  const waiting = on.find(a => a.sign_in?.waiting);
+  if (waiting) return { level: 'warn', text: `${waiting.name} is waiting for iCloud Keychain`, action: 'Accounts' };
   const paused = accounts.length - on.length;
   if (paused) return { level: 'warn', text: `${plural(paused, 'account')} paused`, action: 'Resume' };
   if (on.some((a) => a.syncing)) return { level: 'good', text: 'Syncing now' };
@@ -49,9 +51,13 @@ function trackingHealth(accounts) {
     .filter(({ a, every }) => every && a.last_sync_at && Date.now() - a.last_sync_at > 1.5 * every[0])
     .sort((x, y) => x.a.last_sync_at - y.a.last_sync_at);
   if (state.runtime === 'ios' && pulled.length) {
+    const pending = pulled.find(a => a.last_status === 'pending');
+    if (pending) return { level:'warn', text:`${pending.name} sign-in hasn’t been checked yet` };
     const waiting = pulled.find(a => !a.last_sync_at);
     if (waiting) return { level:'warn', text:`${waiting.name} hasn’t synced yet` };
     if (late.length) return { level:'warn', text:`${late[0].a.name} last synced ${ago(late[0].a.last_sync_at)}` };
+    const partial = pulled.find(a => a.last_status === 'warning' && importing(a.last_error) != null);
+    if (partial) return { level: 'good', text: `${partial.name} importing · ${plural(importing(partial.last_error), 'title')} left` };
     // One recently updated account cannot vouch for every other service.
     const oldest = pulled.reduce((a,b) => a.last_sync_at < b.last_sync_at ? a : b);
     return { level:'good', text:pulled.length === 1 ? 'Last sync ' + ago(oldest.last_sync_at) : oldest.name + ' checked ' + ago(oldest.last_sync_at) };
@@ -97,12 +103,15 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
   const connected = accounts.length > 0;
   // A person can build a full library by hand or from a file.
   const manual = hasData && !connected;
+  const pendingImport = state.runtime === 'ios' && accounts.some(a => a.enabled && !a.push &&
+    (!a.last_sync_at || a.last_status === 'pending' || (a.last_status === 'warning' && importing(a.last_error) != null)));
   const status = (a) => {
     const s = syncs.find((x) => x.account_id === a.id);
     if (a.syncing || s?.status === 'running') return ['pulse', a.push ? 'Waiting for a report…' : 'Importing your library…'];
     if (state.runtime === 'ios' && !a.enabled) return ['', 'Paused'];
+    if (a.last_status === 'pending') return ['', pendingSignIn(a)];
     if (a.last_status === 'error') return ['bad', `Failed: ${syncMessage(a.last_error) || 'see Accounts'}`];
-    if (state.runtime === 'ios' && a.last_status === 'warning') return ['warn', syncMessage(a.last_error) || 'Check Accounts'];
+    if (state.runtime === 'ios' && a.last_status === 'warning') return [importing(a.last_error) == null ? 'warn' : '', syncMessage(a.last_error, a) || 'Check Accounts'];
     if (s) return ['good', `${plural(s.games_seen || 0, 'game')} ${a.push ? 'reported' : 'imported'}`];
     return ['', a.push ? 'Waiting for the first report' : 'Waiting for the first sync'];
   };
@@ -115,7 +124,7 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
     ...(manual ? [] : [{ title: 'Connect an account', done: connected,
       text: connected ? esc(accounts.map((a) => a.name).join(', ')) : `${esc(platList(platNames) || 'Your game platforms')}. Each takes a minute or two, and Connect shows you how.`,
       act: `<button class="btn sm primary" data-ck="connect">${icon('plus')}Connect an account</button>` },
-    { title: 'First import', done: connected && hasData,
+    { title: 'First import', done: connected && hasData && !pendingImport,
       text: connected ? `<ul class="ck-acc">${accounts.map((a) => { const [cls, t] = status(a); return `<li class="${cls}">${platDot(a.platform)}<b>${esc(a.name)}</b><span>${esc(t)}</span></li>`; }).join('')}</ul>` : 'Your library and lifetime hours arrive with the first sync, dated as history.' }]),
     { title: 'Review duplicates', done: hasData && !!dupes && !nd,
       text: !hasData ? 'Editions and copies on several platforms, looked for after the import.' : !dupes ? 'Couldn’t check for duplicates.' : nd ? `${plural(nd, 'possible duplicate')} found` : 'No possible duplicates found',
@@ -295,8 +304,9 @@ export async function dashboard(view, stale) {
     accounts: () => `<div class="card"><div class="card-h"><h2>Accounts</h2><a href="/accounts" data-link>Manage${arrow()}</a></div>
         <div class="list">${d.accounts.map((a) => `<div class="item">${platIcon(a.platform)}
           <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : state.runtime === 'ios' && !a.enabled ? 'Automatic checks off'
+            : a.last_status === 'pending' ? esc(pendingSignIn(a))
             : a.last_status === 'error' ? `<span style="color:var(--bad)">Error · ${esc(syncMessage(a.last_error) || '')}</span>`
-            : state.runtime === 'ios' && a.last_status === 'warning' ? `<span style="color:var(--warn)">${esc(syncMessage(a.last_error) || 'Check Accounts')}</span>`
+            : state.runtime === 'ios' && a.last_status === 'warning' ? `<span style="color:${importing(a.last_error) == null ? 'var(--warn)' : 'var(--muted)'}">${esc(syncMessage(a.last_error, a) || 'Check Accounts')}</span>`
             : a.push ? (a.last_sync_at ? `Last report ${ago(a.last_sync_at)}` : 'No reports yet') : a.last_sync_at ? `Synced ${ago(a.last_sync_at)}` : 'Not synced yet'}</div></div>
           ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? (state.runtime === 'ios' ? 'Automatic' : `next ${soon(a.next_sync_at)}`) : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
         </div>

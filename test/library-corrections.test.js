@@ -613,3 +613,25 @@ test('restore compares changed metadata, tags and per-copy history without shari
   for (const name of ['game_meta','game_tags','entries']) assert.ok(p.games.examples[0].fields.includes(name),name);
   assert.doesNotMatch(JSON.stringify(p),/private description|private tag/);
 });
+
+test('restoring twice never lets stale Undo requests target a newer change, even after restart', async t => {
+  const restart = start(t);
+  const add = title => call('POST', '/games', { title });
+  const first = await add('Baseline');
+  const point = await call('POST', '/backups', {});
+  const restore = '/backups/' + point.name + '/restore';
+  const stale = [first.change.id];
+  for (const title of ['After restore', 'After another restore']) {
+    const preview = await call('POST', restore + '?dry_run=true', {});
+    await call('POST', restore, { token: preview.token });
+    restart();
+    assert.deepEqual((await call('GET','/changes')).items, []);
+    const next = await add(title);
+    for (const id of stale) {
+      await assert.rejects(call('POST', '/changes/' + id + '/undo'), /no longer on record/);
+    }
+    assert.equal((await call('GET', '/games/' + next.id)).title, title);
+    assert.ok(next.change.id > Math.max(...stale));
+    stale.push(next.change.id);
+  }
+});

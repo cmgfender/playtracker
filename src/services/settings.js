@@ -117,6 +117,7 @@ export class Settings {
     delete s.weekly_summary_sent; // the last week summarized
     delete s.title_rules; // bookkeeping (db.js titleRules)
     delete s.last_account_id;
+    delete s.retired_change_id;
     delete s.accounts_folded; // bookkeeping (accountmerge.js)
     delete s.weekly_summary_sent_at;
     s.igdb_secret_set = !!s.igdb_client_secret;
@@ -127,6 +128,7 @@ export class Settings {
     delete s.yamtrack_salt;
     delete s.igdb_token;
     delete s.icloud_sign_in_copy;
+    delete s.icloud_accounts_revision;
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
     delete s.igdb_match_v;
     delete s.igdb_tags_v;

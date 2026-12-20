@@ -9,7 +9,7 @@ import { arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityTex
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { addPlaySteps } from './addplay.js';
-import { editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
+import { expectedGame, editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
 
@@ -375,8 +375,8 @@ export async function game(view, id, stale) {
   const undoable = async (key, value, show, msg) => {
     const was = g[key];
     g[key] = value; show(value);
-    try { await api(`/games/${id}`, { method: 'PATCH', body: { [key]: value } }); } catch (e) { g[key] = was; show(was); return fail(e); }
-    undoToast(msg, async () => { await api(`/games/${id}`, { method: 'PATCH', body: { [key]: was } }); g[key] = was; show(was); });
+    try { await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: value } }); } catch (e) { g[key] = was; show(was); return fail(e); }
+    undoToast(msg, async () => { await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: was } }); g[key] = was; show(was); });
   };
   const statusSel = $('#g-status-sel');
   const showStatus = (st) => { statusSel.value = st; };
@@ -402,7 +402,7 @@ export async function game(view, id, stale) {
     const before = Object.fromEntries(DATE_ROWS.map((r) => [r.col, g.dates?.[r.kind]?.on ?? null]));
     showStatus(st);
     let res;
-    try { res = await api(`/games/${id}`, { method: 'PATCH', body: { status: st } }); } catch (e) { showStatus(was); return fail(e); }
+    try { res = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), status: st } }); } catch (e) { showStatus(was); return fail(e); }
     redrawDates(res);
     const row = DATE_ROWS.find((r) => r.col === res.stamped);
     const msg = row ? `${STATUSES[st]?.label || st}, on ${dateWords(res.dates[row.kind].on)} (your last play)` : `Status: ${STATUSES[st]?.label || st}`;
@@ -410,7 +410,7 @@ export async function game(view, id, stale) {
       // (the date the new status gave taken back, and the old status's own date sent as it was, so
       // going back to Beaten, Completed or Dropped is not stamped with a play it never had)
       const oldCol = ['beaten', 'completed', 'dropped'].includes(was) ? `${was}_on` : null;
-      const back = await api(`/games/${id}`, { method: 'PATCH', body: { status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) } });
+      const back = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) } });
       showStatus(was); redrawDates(back);
     });
     // moved down from Completed (not a replay): its 100% date still counts (Year in review, Legends),
@@ -422,7 +422,7 @@ export async function game(view, id, stale) {
           label: 'Clear the 100% date',
           run: async () => {
             try {
-              const r = await api(`/games/${id}/dates`, { method: 'PATCH', body: { completed_on: null } });
+              const r = await api(`/games/${id}/dates`, { method: 'PATCH', body: { expected_game: expectedGame(g), completed_on: null } });
               redrawDates({ status: g.status, dates: r.dates });
               changeToast(r.change, async () => redrawDates(await api(`/games/${id}`)), '100% date cleared');
             } catch (e) { fail(e); }
@@ -471,7 +471,7 @@ export async function game(view, id, stale) {
   $('#g-notes').addEventListener('input', (e) => { $('#g-notes-st').textContent = 'Saving…'; clearTimeout(nt); nt = setTimeout(async () => {
     // "Saved" only when it was: a failed save says so, and the next keystroke tries again
     let ok = true;
-    try { await api(`/games/${id}`, { method: 'PATCH', body: { notes: e.target.value } }); } catch (err) { ok = false; fail(err); }
+    try { await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), notes: e.target.value } }); } catch (err) { ok = false; fail(err); }
     const st = $('#g-notes-st'); if (st) st.textContent = ok ? 'Saved' : 'Not saved';
   }, 600); });
   $('#g-fill-hours')?.addEventListener('click', () => editPlayHours(g, singleMemory));
@@ -507,7 +507,7 @@ export async function game(view, id, stale) {
       // quick toggles: made at once, and their toast takes them back
       const flip = (key, msg) => async (ev) => {
         const b = ev.currentTarget; const v = !g[key];
-        try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { [key]: v } }); g[key] = v; b.setAttribute('aria-checked', String(v)); changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
+        try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; b.setAttribute('aria-checked', String(v)); changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
       };
       on('#g-hidden', flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')));
       on('#g-lock', flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')));
@@ -527,7 +527,7 @@ export async function game(view, id, stale) {
         if (!f.title.value.trim()) return toast('Enter a title', { bad: true });
         // a save that fails leaves the dialog open, with what was typed
         let r;
-        try { r = await api(`/games/${id}`, { method: 'PATCH', body: { title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) { return fail(e); }
+        try { r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) { return fail(e); }
         close(); changeToast(r.change, rerender, f.title.value.trim() !== g.title ? `Renamed to ${f.title.value.trim()}` : 'Saved'); rerender();
       });
     },
@@ -872,17 +872,17 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     const assumed = kind === 'assumed';
     const choices = [
       { id: 'count', label: assumed ? 'Count the guess' : 'Count it', desc: assumed ? 'Keep these assumed hours in this game and your totals.' : 'These hours are their own play. They count toward this game and your totals.',
-        current: !en.excluded, cta: 'Count it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { excluded: false } }) },
+        current: !en.excluded, cta: 'Count it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), excluded: false } }) },
       { id: 'nocount', label: assumed ? 'Don’t count the guess' : 'Don’t count it', desc: assumed ? 'Leave the guessed hours out. If you know the real hours, log them by hand.' : 'It is the same play as another copy (a mirror, an old import). Its hours leave your totals; nothing is deleted.',
-        current: !!en.excluded, cta: 'Stop counting it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { excluded: true } }) },
+        current: !!en.excluded, cta: 'Stop counting it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), excluded: true } }) },
     ];
     if (!assumed && many) {
-      choices.push({ id: 'split', label: 'It’s a different game', desc: 'Make it a game of its own, with its hours and sessions.', cta: 'Make it its own game', request: fixCall(`/entries/${en.id}/split`) });
+      choices.push({ id: 'split', label: 'It’s a different game', desc: 'Make it a game of its own, with its hours and sessions.', cta: 'Make it its own game', request: fixCall(`/entries/${en.id}/split`, { body: { expected_game: expectedGame(g) } }) });
     }
     if (!assumed) {
       const pick = gamePickInput('mv', { exclude: [g.id] });
       choices.push({ id: 'move', label: 'It belongs to another game', desc: 'Move it, with its hours, into a game you pick.', cta: 'Move it', waiting: 'Pick the game it belongs to.', ...pick,
-        request: (dry, el) => fixCall(`/entries/${en.id}/move`, { body: { game_id: pick.picked(el) } })(dry) });
+        request: (dry, el) => fixCall(`/entries/${en.id}/move`, { body: { game_id: pick.picked(el), expected_game: expectedGame(g), expected_target: pick.expected() } })(dry) });
     }
     const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${en.achievements.total} achievements` : ''].filter(Boolean).join(' · ');
     const m = fixSheet({
@@ -921,7 +921,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     if (memory && en.year_options && !h.manual && !h.window) return editPlayYear(g,en);
     if (memory && !h.manual && !h.window) return whenDialog(en.id, {entry:en,game:g,onDone:rerender});
     const warn = h.conflicts?.length && !h.acknowledged && h.mode !== 'undated';
-    const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body });
+    const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body: { ...body, expected_game: expectedGame(g) } });
     const choices = [];
     if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The guess is right', desc: `Keep these dates. ${BRAND.name} stops re-guessing them.`, cta: 'Keep these dates', request: call({ confirm: true }) });
     choices.push({ id: 'set', label: 'I know when I played it', desc: 'Say when you started and stopped, or split it into stretches (100 hours in 2024, then 1 in 2026). The clues are right beside you.', cta: 'Set the dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
@@ -945,7 +945,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     return fixSheet({
       title: `Same game as ${esc(g.title)}?`,
       lead: 'Pick the entry that is really this game: another edition, the PS4 and PS5 versions, Steam and Game Pass. Its copies, hours and sessions move here.',
-      choices: [{ id: 'merge', label: 'Merge into this game', cta: 'Merge', waiting: 'Pick the game to merge in.', ...pick, request: (dry, el) => fixCall(`/games/${g.id}/merge`, { body: { source_ids: [pick.picked(el)] } })(dry) }],
+      choices: [{ id: 'merge', label: 'Merge into this game', cta: 'Merge', waiting: 'Pick the game to merge in.', ...pick, request: (dry, el) => fixCall(`/games/${g.id}/merge`, { body: { source_ids: [pick.picked(el)], expected_game: expectedGame(g), expected_sources: [pick.expected()] } })(dry) }],
     });
   }
   if (kind === 'remove') {
@@ -955,12 +955,12 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
       pick,
       choices: [
         g.hidden
-          ? { id: 'show', label: 'Show it in the library', desc: 'Put it back on your shelves.', cta: 'Show it', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { hidden: false } }) }
-          : { id: 'hide', label: 'Hide it from the library', desc: 'Its hours still count. For tools, demos and things that aren’t really games.', cta: 'Hide it', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { hidden: true } }) },
+          ? { id: 'show', label: 'Show it in the library', desc: 'Put it back on your shelves.', cta: 'Show it', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), hidden: false } }) }
+          : { id: 'hide', label: 'Hide it from the library', desc: 'Its hours still count. For tools, demos and things that aren’t really games.', cta: 'Hide it', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), hidden: true } }) },
         { id: 'apart', label: g.merge_locked ? 'Let new copies join it' : 'Keep new copies apart', desc: g.merge_locked ? 'A new copy with this title joins this game again.' : 'A new copy with this title (another platform, an import) becomes a game of its own instead of joining this one.',
-          cta: g.merge_locked ? 'Let them join' : 'Keep them apart', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { merge_locked: !g.merge_locked } }) },
+          cta: g.merge_locked ? 'Let them join' : 'Keep them apart', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), merge_locked: !g.merge_locked } }) },
         { id: 'delete', label: 'Delete it', danger: true, desc: synced ? 'Removes it with its sessions and hours. It comes from a synced account, so the next sync brings it back: hiding it is usually what you want.' : 'Removes it with its sessions and hours.',
-          cta: 'Delete game', request: async (dry) => { const r = await fixCall(`/games/${g.id}${synced ? '?force=true' : ''}`, { method: 'DELETE' })(dry); return dry && synced ? { ...r, warn: 'The next sync brings it back.' } : r; }, done: () => navigate('/library', { replace: true }) },
+          cta: 'Delete game', request: async (dry) => { const r = await fixCall(`/games/${g.id}?if_version=${encodeURIComponent(g.delete_version)}${synced ? '&force=true' : ''}`, { method: 'DELETE' })(dry); return dry && synced ? { ...r, warn: 'The next sync brings it back.' } : r; }, done: () => navigate('/library', { replace: true }) },
       ],
     });
   }

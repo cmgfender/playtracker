@@ -9,7 +9,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
 import { SCHEMA_VERSION } from '../src/db.js';
-import { Backups, backupBeforeUpgrade, listBackups } from '../src/services/backup.js';
+import { Backups, backupBeforeUpgrade, listBackups, snapshotAsync, isBackupName } from '../src/services/backup.js';
 import { weeklySummary, summaryText, summaryDue, WeeklySummary } from '../src/services/digest.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { httpError, readableBody } from '../src/providers/http.js';
@@ -57,7 +57,7 @@ describe('backups', () => {
       a.backups.run(); a.backups.run();
       const names = fs.readdirSync(path.join(dir, 'backups'));
       for (const f of ['my-copy.db', 'vestigo.db', 'vestigo-2020-01-01.db', 'notes.txt']) assert.ok(names.includes(f), f);
-      assert.equal(names.filter((n) => /^vestigo-\d{4}-\d\d-\d\d-\d{6}\.db$/.test(n)).length, 1);
+      assert.equal(names.filter((n) => /^vestigo-\d{4}-\d\d-\d\d-\d{6}(?:_\d{6})?\.db$/.test(n)).length, 1);
     } finally { close(); }
   });
 
@@ -401,4 +401,71 @@ test('same-second iCloud conflicts and restore safety copies are all discoverabl
     try { assert.equal(copy.prepare('PRAGMA quick_check').get().quick_check,'ok'); }
     finally { copy.close(); }
   }
+});
+
+for (const mode of ['run', 'runAsync', 'before-upgrade']) {
+  test('same-second ' + mode + ' backups preserve both points in time and rotate separately', async t => {
+    const { a, close, dir } = app();
+    t.after(() => { close(); fs.rmSync(dir, { recursive:true, force:true }); });
+    t.mock.method(Date, 'now', () => local(2026, 12, 20, 18, 30));
+    const file = path.join(dir, 'vestigo.db');
+    const save = async () => mode === 'before-upgrade'
+      ? backupBeforeUpgrade(file, SCHEMA_VERSION + 1, quiet)
+      : (await a.backups[mode]()).name;
+    a.settings.set({ backup_keep:2 });
+    a.db.exec('CREATE TABLE counter (n INTEGER); INSERT INTO counter VALUES (1)');
+    const first = await save();
+    a.db.exec('UPDATE counter SET n=2');
+    const second = await save();
+    assert.ok(first && second);
+    assert.notEqual(first, second);
+    const sameTime = new Date(fs.statSync(path.join(dir, 'backups', first)).mtimeMs - 10000);
+    for (const name of [first, second]) {
+      assert.ok(isBackupName(name));
+      fs.utimesSync(path.join(dir, 'backups', name), sameTime, sameTime);
+    }
+    const read = name => {
+      const db = new DatabaseSync(path.join(dir, 'backups', name), { readOnly:true });
+      try { return db.prepare('SELECT n FROM counter').get().n; } finally { db.close(); }
+    };
+    assert.equal(read(first), 1);
+    assert.equal(read(second), 2);
+    const saved = () => listBackups(path.join(dir, 'backups')).map(x => x.name);
+    assert.deepEqual(saved(), [second, first]);
+    if (mode !== 'before-upgrade') {
+      a.db.exec('UPDATE counter SET n=3');
+      const third = await save();
+      assert.deepEqual(saved(), [third, second]);
+      assert.equal(read(second), 2);
+      assert.equal(read(third), 3);
+    }
+  });
+}
+
+for (const links of [true, false]) {
+  test('backup publication refuses a destination taken while the worker runs, links=' + links, async t => {
+    const { a, close, dir } = app();
+    t.after(() => { close(); fs.rmSync(dir, { recursive:true, force:true }); });
+    if (!links) t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('No links'), {code:'ENOTSUP'}); });
+    const first = await a.backups.runAsync();
+    const dest = path.join(dir, 'backups', first.name);
+    const bytes = fs.readFileSync(dest);
+    a.db.exec('CREATE TABLE later (n INTEGER)');
+    await assert.rejects(snapshotAsync({ dbFile: path.join(dir, 'vestigo.db'), dest }), /exist/i);
+    assert.deepEqual(fs.readFileSync(dest), bytes);
+    assert.deepEqual(fs.readdirSync(path.dirname(dest)), [first.name]);
+  });
+}
+
+test('rotation keeps the just-completed backup when an older file has a future timestamp', async t => {
+  const { a, close, dir } = app();
+  t.after(() => { close(); fs.rmSync(dir, { recursive:true, force:true }); });
+  a.settings.set({ backup_keep: 1 });
+  const old = a.backups.run();
+  const future = new Date(Date.now() + 3600000);
+  fs.utimesSync(path.join(dir, 'backups', old.name), future, future);
+  const fresh = await a.backups.runAsync();
+  assert.notEqual(fresh.name, old.name);
+  assert.deepEqual(fresh.removed, [old.name]);
+  assert.deepEqual(listBackups(path.join(dir, 'backups')).map(b => b.name), [fresh.name]);
 });

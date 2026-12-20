@@ -477,10 +477,59 @@ test('psn presence reports whether you are online', async () => {
   const run = async (p) => {
     const orig = psn.presence;
     // presence fetches a token first: give it one through the account state
-    return orig.call(psn, { config: { npsso: 'x' }, state: { access_token: 't', expires_at: Date.now() + 3600_000, refresh_token: 'r', refresh_expires_at: Date.now() + 86400_000, account_id: '1' } }, { http: async () => reply(p) });
+    const state = { access_token: 't', access_expires_at: Date.now() + 3600_000, refresh_token: 'r', refresh_expires_at: Date.now() + 86400_000, account_id: '1' };
+    const calls = [];
+    const result = await orig.call(psn, { config: { npsso: 'x' }, state }, {
+      http: async (url, options) => {
+        calls.push(new URL(url).pathname);
+        assert.equal(options.headers.Authorization, 'Bearer t');
+        return reply(p);
+      },
+    });
+    assert.deepEqual(calls, ['/api/userProfile/v1/internal/users/1/basicPresences']);
+    return result;
   };
   assert.equal((await run({ primaryPlatformInfo: { onlineStatus: 'online' }, gameTitleInfoList: [{ npTitleId: 'PPSA1', titleName: 'Astro Bot', launchPlatform: 'PS5' }] })).online, 'Online');
   assert.equal((await run({ primaryPlatformInfo: { onlineStatus: 'offline' } })).online, 'Offline');
   assert.equal((await run({ availability: 'availableToPlay' })).online, 'Online');
   assert.equal((await run({})).online, null);
+});
+
+test('psn presence renews an expired access token before reading the live badge', async () => {
+  const state = { access_token: 'old', access_expires_at: Date.now() - 1000, refresh_token: 'renew', refresh_expires_at: Date.now() + 86400_000, account_id: '1' };
+  const calls = [];
+  let saved;
+  const result = await providers.psn.presence({ config: {}, state }, {
+    keepState: s => { saved = s; },
+    http: async (url, options) => {
+      calls.push(new URL(url).pathname);
+      if (url.endsWith('/token')) {
+        assert.equal(new URLSearchParams(options.body).get('refresh_token'), 'renew');
+        return { access_token: 'fresh', expires_in: 3600 };
+      }
+      assert.equal(saved?.access_token, 'fresh');
+      assert.equal(options.headers.Authorization, 'Bearer fresh');
+      return { basicPresence: { primaryPlatformInfo: { onlineStatus: 'offline' } } };
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /\/token$/);
+  assert.match(calls[1], /\/basicPresences$/);
+  assert.equal(result.online, 'Offline');
+  assert.equal(result.state.refresh_token, 'renew');
+  assert.equal(result.state.access_token, 'fresh');
+});
+
+test('psn malformed token response cannot overwrite a working refresh token', async () => {
+  const state = { access_token: 'old', access_expires_at: Date.now() - 1000, refresh_token: 'renew', refresh_expires_at: Date.now() + 86400_000 };
+  for (const reply of [{ basicPresence: {} }, { access_token: 'fresh' }, { access_token: '  ', expires_in: 3600 }]) {
+    let calls = 0;
+    const before = { ...state };
+    await assert.rejects(providers.psn.presence({ config: {}, state }, {
+      keepState: () => assert.fail('invalid renewal was stored'),
+      http: async url => { calls++; assert.match(url, /\/token$/); return reply; },
+    }), /could not renew/);
+    assert.equal(calls, 1);
+    assert.deepEqual(state, before);
+  }
 });

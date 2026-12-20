@@ -26,7 +26,11 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.9 (2026-12-20)&#xD;
+  <Changes>### 1.0.10 (2026-12-20)&#xD;
+- Protect account changes and Xbox sync progress when imports are interrupted.&#xD;
+- Use your eras when adding games and plays, with estimates starting no earlier than the known release of your copy.&#xD;
+&#xD;
+### 1.0.9 (2026-12-20)&#xD;
 - Xbox sync keeps the latest PC launch when Steam has no date or an older one. It can recover a missing date if Xbox still reports it. Cleanup keeps play history and Librarian corrections. Queued playtime checks now take priority over cached readings.&#xD;
 &#xD;
 ### 1.0.8 (2026-12-20)&#xD;

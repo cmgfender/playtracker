@@ -11,7 +11,7 @@ import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
-import { HttpError, toInt, toTime, background } from '../../util.js';
+import { HttpError, routeId, toInt, toTime, background } from '../../util.js';
 import { publicAccount, requireFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -21,6 +21,14 @@ export function register(r, app, ctx) {
   // ---------- accounts & syncs ----------
   // Private per-library salt. A newer key with the same visible ending must
   // invalidate the sheet. Never send the key or a stable fingerprint of it.
+  // Record explicit changes to the linked accounts separately from
+  // library edits. The opaque revision contains no credentials or IDs.
+  const accountChange = () => {
+    if (!sync.onDevice) return;
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
+      .run('icloud_accounts_revision', JSON.stringify(randomBytes(16).toString('hex')));
+    settings.cache = null;
+  };
   const salt = randomBytes(32);
   const stamp = fields => createHash('sha256').update(salt).update(JSON.stringify(fields)).digest('hex');
   const version = a => stamp([a.id, a.platform, a.created_at, a.name, a.enabled, a.schedule, a.config]);
@@ -105,14 +113,15 @@ export function register(r, app, ctx) {
       db.prepare('INSERT INTO accounts(id, platform, name, config, enabled, schedule, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(next,platform,name,JSON.stringify(config),enabled,schedule,Date.now());
       reserveAccountId(db,next);
+      accountChange();
       return next;
     });
     if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
     return read(sync.account(id));
   }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
 
-  r.patch('/api/v1/accounts/:id', (c) => {
-    const a = sync.account(toInt(c.params.id));
+  r.patch('/api/v1/accounts/:id', async (c) => {
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
     guard(c, a);
     const b = c.body;
@@ -145,7 +154,13 @@ export function register(r, app, ctx) {
     let state = a.state;
     // credentials changed -> drop cached tokens (other settings, e.g. presence, keep what the account learned)
     const creds = (cfg) => JSON.stringify((providers[a.platform]?.fields || []).filter((f) => f.required || f.type === 'password').map((f) => cfg[f.key] ?? null));
-    if (b.config && creds(config) !== creds(a.config)) state = {};
+    const replaced = b.config && creds(config) !== creds(a.config);
+    // The delayed handoff is bound to the exact remaining configuration.
+    // Keep that binding intact until the sign-in arrives or is replaced.
+    if (changed.size && !replaced && sync.waitingForSignIn(a)) {
+      throw new HttpError(409, 'Wait for iCloud Keychain before changing connection settings, or enter a new sign-in now. You can still rename or pause this account.');
+    }
+    if (replaced) state = {};
     // a newly declared last-played meaning starts its calibration over (learned votes would override it)
     else if (b.config && (config.last_played_meaning || null) !== (a.config.last_played_meaning || null)) { const { calibration, ...rest } = state || {}; state = rest; }
     let schedule = a.schedule;
@@ -156,9 +171,50 @@ export function register(r, app, ctx) {
         schedule = v.values;
       } else schedule = null;
     }
-    db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
-      .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
-    if (!enabled || config.presence !== a.config.presence || creds(config) !== creds(a.config)) sync.resetPresence(a.id);
+    if (replaced && a.platform === 'xbox' && (a.state.xuid || a.state.verify_xuid || a.state.deferred_titles?.length || Object.keys(a.state.unconfirmed_since || {}).length ||
+        db.prepare('SELECT 1 FROM entries WHERE account_id=? LIMIT 1').get(a.id))) {
+      // A key can change without the player changing. Verify the owner before
+      // writing anything, even if a client skipped the optional Test button.
+      let expected = a.state.verify_xuid || a.state.xuid;
+      let owner;
+      try {
+        if (!expected) {
+          if (!a.config.api_key) {
+            throw new HttpError(409, 'Wait for the original Xbox sign-in from iCloud Keychain or connect a separate account. Your saved games are unchanged.');
+          }
+          expected = await providers.xbox.owner(a, httpJson);
+        }
+        owner = await providers.xbox.owner({ config }, httpJson);
+      } catch (e) {
+        if (!(e instanceof ProviderError)) throw e;
+        throw new HttpError(422, expected
+          ? 'Couldn’t verify the Xbox profile. Check the key and try again. Your saved account is unchanged.'
+          : 'Couldn’t verify the original Xbox profile. Retry with the original sign-in or connect a separate account to keep the libraries apart.');
+      }
+      const current = sync.account(a.id);
+      if (!current || version(current) !== version(a)) {
+        throw new HttpError(409, 'This account changed. Open Accounts again before replacing the key.');
+      }
+      if ([expected, current.state.xuid, current.state.verify_xuid].some(x => x && String(x) !== owner)) {
+        throw new HttpError(409, 'This key belongs to a different Xbox profile. Connect it as a new account to keep both libraries separate.');
+      }
+      // Keep the latest import progress, including reads completed during
+      // verification. Only the replaced key's rate-limit pause can be dropped.
+      state = { ...current.state, xuid: owner };
+      delete state.rate_limited_until;
+      // A key can be rebound between Save and the first sync. Before
+      // importing a history page without a player ID, confirm the owner again.
+      state.verify_xuid = owner;
+    }
+    const save = () => {
+      db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
+        .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
+    };
+    if (sync.onDevice && (replaced || !!enabled !== !!a.enabled)) {
+      tx(db, () => { save(); accountChange(); });
+    } else save();
+    if (replaced) sync.credentialsChanged(a.id, a.platform);
+    else if (!enabled || config.presence !== a.config.presence) sync.resetPresence(a.id);
     sync.refreshNext(a.id);
     return read(sync.account(a.id));
   }, { query: versionQuery, summary: 'Update an account (name, credentials, enabled, schedule override)', body: '{ name?, config?, enabled?, schedule?: { schedule_mode, schedule_every, schedule_time, … } | null }' });
@@ -178,7 +234,7 @@ export function register(r, app, ctx) {
   });
 
   r.delete('/api/v1/accounts/:id', (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     const account = parseAccount(db.prepare(accountRows + ' WHERE a.id = ?').get(id));
     if (!account) throw new HttpError(404, 'Account not found');
     guard(c, account, true);
@@ -187,8 +243,8 @@ export function register(r, app, ctx) {
       // a game only this account held, that you gave a status, a date, a rating, notes or a heart,
       // stays in the library with all of that (a copy added by hand, no hours): unlinking a service
       // never deletes your own record of a game. The account's hours, sessions and achievements go.
-      const mine = db.prepare(`SELECT g.id, g.title, MIN(e.platform) platform, MIN(e.title) original,
-          json_group_array(e.ext_id) ids, COUNT(*) copies,
+      const mine = db.prepare(`SELECT g.id, g.title, MIN(e.platform) platform, json_group_array(e.title) originals,
+          json_group_array(e.ext_id) ids,
           EXISTS (SELECT 1 FROM entries x WHERE x.game_id=g.id AND x.account_id IS NULL AND x.platform='manual' AND x.excluded=0) manual,
           EXISTS (SELECT 1 FROM entries x WHERE x.game_id=g.id AND (x.account_id IS NULL OR x.account_id<>e.account_id)) survives,
           (g.status <> 'unset' OR g.rating IS NOT NULL OR COALESCE(g.notes, '') <> '' OR g.favorite = 1
@@ -200,7 +256,9 @@ export function register(r, app, ctx) {
       for (const g of mine) {
         const played = { steam:'Steam', xbox:'Xbox', psn:'PlayStation Network', nintendo:'Nintendo Switch family' }[g.platform];
         if (g.survives && !(g.manual && played)) continue;
-        if (!g.survives && !g.marked && !(g.copies === 1 && cleanTitle(g.original) !== g.title)) continue;
+        // A grouped game can have several original names. Preserve a custom
+        // title even when all the copies leave with the same account.
+        if (!g.survives && !g.marked && JSON.parse(g.originals).some(title => cleanTitle(title) === g.title)) continue;
         const e = manualEntry(db, g.id, now);
         // Only public catalog IDs belong to the retained game. No user IDs,
         // access keys, provider state, history or custom report identifiers.
@@ -217,6 +275,7 @@ export function register(r, app, ctx) {
       }
       reserveAccountId(db,accountWatermark(db));
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+      accountChange();
       // ids are reused: an account linked later must not inherit this one's API usage
       db.prepare('DELETE FROM api_usage WHERE account_id = ?').run(id);
       pruneEmptyGames(db);
@@ -226,15 +285,17 @@ export function register(r, app, ctx) {
   }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Check the displayed game count and playtime.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
-    const id = toInt(c.params.id);
-    if (!sync.account(id)) throw new HttpError(404, 'Account not found');
+    const id = routeId(c.params.id);
+    const account = sync.account(id);
+    if (!account) throw new HttpError(404, 'Account not found');
+    if (sync.waitingForSignIn(account)) throw new HttpError(409, 'Waiting for iCloud Keychain. Try Sync now again later or edit this account to sign in here.');
     if (c.query.wait === 'true' || c.body.wait) return sync.sync(id, 'manual');
     background(sync.sync(id, 'manual'), app.log, 'Sync');
     return { ok: true, started: true };
   }, { summary: 'Sync now (?wait=true to wait for the result)', query: { wait: 'true' } });
 
   r.post('/api/v1/accounts/:id/report', async (c) => {
-    const id = toInt(c.params.id);
+    const id = routeId(c.params.id);
     if (!sync.account(id)) throw new HttpError(404, 'Account not found');
     const games = c.body.games || c.body.items;
     if (!Array.isArray(games)) throw new HttpError(400, 'games must be an array');
@@ -273,15 +334,16 @@ export function register(r, app, ctx) {
   }, { summary: 'Push lifetime totals for an account; deltas become sessions. Optional dates/play counts are used to date history on the first report.', body: '{ games: [{ id, title, playtime_minutes, last_played_at?, first_played_at?, date_added?, play_count?, recent_minutes?, recent_days?, device?, cover_url?, backfill? }] }', bigBody: true });
 
   r.post('/api/v1/accounts/:id/presence', (c) => {
-    const a = sync.account(toInt(c.params.id));
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
     const playing = arr(c.body.playing, 'playing').filter((p) => p && typeof p === 'object' && (p.id ?? p.ext_id ?? p.title) != null).map((p) => ({ extId: String(p.id ?? p.ext_id ?? p.title), title: textOr(p.title), device: textOr(p.device) }));
     return sync.applyPresence(a, playing, { intervalSec: toInt(c.body.interval_sec, 120) });
   }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times', body: '{ playing: [{ id, title? }], interval_sec? }' });
 
   r.post('/api/v1/accounts/:id/enrich', async (c) => {
-    const a = sync.account(toInt(c.params.id));
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
+    if (sync.waitingForSignIn(a)) throw new HttpError(409, 'Waiting for iCloud Keychain. Try again later or sign in again in Accounts.');
     if (c.body.reset) db.prepare('UPDATE entries SET enriched_at = NULL WHERE account_id = ?').run(a.id);
     const p = sync.enrich(a.id);
     if (c.query.wait === 'true') return (await p) || { updated: 0 };
@@ -294,7 +356,7 @@ export function register(r, app, ctx) {
   });
 
   r.post('/api/v1/accounts/:id/licenses', (c) => {
-    const a = sync.account(toInt(c.params.id));
+    const a = sync.account(routeId(c.params.id));
     if (!a) throw new HttpError(404, 'Account not found');
     const text = c.rawType === 'csv' ? c.rawBody : c.body.text;
     if (!text || typeof text !== 'string') throw new HttpError(400, 'Send { text } with the table copied from store.steampowered.com/account/licenses');
@@ -308,9 +370,11 @@ export function register(r, app, ctx) {
   r.get('/api/v1/now-playing', () => sync.nowPlaying(), { summary: 'Games currently being played (from presence)' });
 
   r.post('/api/v1/sync', () => {
-    const ids = db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1').all().filter((a) => !providers[a.platform]?.push).map((a) => a.id);
+    const enabled = db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1').all().filter(a => !providers[a.platform]?.push);
+    const ids = enabled.map(a => a.id).filter(id => !sync.onDevice || !sync.waitingForSignIn(sync.account(id)));
+    const waiting = enabled.length - ids.length;
     for (const id of ids) background(sync.sync(id, 'manual'), app.log, 'Sync');
-    return { ok: true, started: ids.length };
+    return { ok: true, started: ids.length, ...(waiting ? { waiting } : {}) };
   }, { summary: 'Sync all enabled accounts now' });
 
   r.get('/api/v1/syncs', (c) => {

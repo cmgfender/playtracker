@@ -58,6 +58,25 @@ export function readPeriod(root) {
 }
 
 // ---------------------------------------------------------------------
+// Your eras ("College", "After the wedding") as a time to pick: GET /legends/eras
+// ---------------------------------------------------------------------
+/** Your own eras, oldest first ([] when there are none or they can't be read). */
+export const myEras = () => api('/legends/eras').then((r) => r.items || []).catch(() => []);
+
+/** An era as [start, end] times: its first day at noon to its last at 8 pm (still going, or ending later: now). */
+export function eraSpan(era) {
+  const start = new Date(`${era.from}T12:00:00`).getTime();
+  const end = era.to ? Math.min(Date.now(), new Date(`${era.to}T20:00:00`).getTime()) : Date.now();
+  return [start, Math.max(start, end)];
+}
+
+/** "2012 – 2016", "2019 – now", "2021". */
+export function eraYears(era) {
+  const a = era.from.slice(0, 4); const b = era.to ? era.to.slice(0, 4) : 'now';
+  return a === b ? a : `${a} – ${b}`;
+}
+
+// ---------------------------------------------------------------------
 // The evidence: a strip of unlocks by month (or year) with the dates on it, and the list
 // ---------------------------------------------------------------------
 const STRIP_MARKS = ['release', 'release_igdb', 'added', 'first_played', 'last_played', 'first_tracked'];
@@ -357,6 +376,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           <div class="seg" id="ag-mode" role="group" aria-labelledby="ag-when-l">
             <button type="button" data-mode="period" class="on" aria-pressed="true">A year or period</button><button type="button" data-mode="dates" aria-pressed="false">Exact dates</button><button type="button" data-mode="none" aria-pressed="false">Not sure</button></div>
           <div class="row wrap" id="ag-when" data-period style="gap:6px">${periodPicker({ hi: thisYear, lo: 1970, guess: null, label: 'Played in' })}</div>
+          <div class="row wrap" id="ag-era" style="gap:6px" hidden><label class="small" for="ag-era-s">Played during</label><select class="input sm" id="ag-era-s" style="width:auto"></select></div>
           <div class="grid grid-2" id="ag-dates" hidden>
             <div class="field"><label for="ag-s">Started playing</label><input class="input" id="ag-s" type="date" name="s" max="${dateValue(Date.now())}"></div>
             <div class="field"><label for="ag-e">Last played</label><input class="input" id="ag-e" type="date" name="e" max="${dateValue(Date.now())}"></div></div>
@@ -380,6 +400,9 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       };
       // when the hours were played: a year or period (spread evenly), exact dates, or not known
       const dates = el.querySelector('#ag-dates');
+      const eraBox = el.querySelector('#ag-era');
+      const eraSel = el.querySelector('#ag-era-s');
+      let eras = [];
       const rel = el.querySelector('#ag-rel');
       const sum = el.querySelector('#ag-sum');
       let mode = 'period';
@@ -405,12 +428,20 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           if (!st && !en) return { minutes, error: 'Enter when you started or last played it, or choose "Not sure"', at: f.s, missing: true };
           return { minutes, start: st, end: en };
         }
+        const copy = selectedCopy();
+        const release = copy ? new Date((copy.release_on || copy.year + '-01-01') + 'T00:00:00').getTime() : picked?.release_date;
+        if (mode === 'era') {
+          const era = eras.find((x) => String(x.id) === eraSel.value);
+          if (!era) return { minutes, error: 'Pick one of your eras, or choose "Not sure"', at: eraSel, missing: true };
+          let [st, en] = eraSpan(era);
+          if (release && en < release) return { minutes, error: `${era.name} ended before this came out. Pick another era or a year.`, at: eraSel };
+          if (release && st < release) st = release;
+          return { minutes, start: st, end: en, coarse: true, era };
+        }
         const per = readPeriod(when);
         if (!per) return { minutes, error: 'Pick the year you played it, roughly, or choose "Not sure"', at: when.querySelector('[name=y]'), missing: true };
         let [st, en] = per;
-        const copy=selectedCopy();
         const chosen=Number(when.querySelector('[name=y]').value);
-        const release=copy ? new Date((copy.release_on || copy.year+'-01-01')+'T00:00:00').getTime() : picked?.release_date;
         if (release && en<release) return {minutes,error:'That period is before this release. Check the year or the system.',at:when.querySelector('[name=y]')};
         if (release && st<release) st=release;
         if (copy && copy.year===chosen && when.querySelector('[name=p]').value==='year' && !when.querySelector('[name=span]').checked)
@@ -424,10 +455,10 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         let line; let warn = false;
         if (r.error && !r.missing) { line = r.error; warn = true; }
         else if (!h) line = mode === 'none' ? 'Nothing is added without hours.' : 'Enter the hours above: these dates say when you played them.';
-        else if (r.missing) line = mode === 'dates' ? 'Enter when you started, when you last played, or both.' : 'Pick the year, roughly.';
+        else if (r.missing) line = mode === 'dates' ? 'Enter when you started, when you last played, or both.' : mode === 'era' ? 'Pick the era you played it in.' : 'Pick the year, roughly.';
         else if (mode === 'none') line = `${h} count in your totals, but in no year and on no chart until you date them.`;
         else if (r.unknownDay) line = `Played in ${r.year}. ${h} count toward your total. We don’t know the release day, so they stay off the chart.`;
-        else if (r.coarse) { const n = months(r.start, r.end); line = `${h} spread evenly from ${fmtDate(r.start, MONF)} to ${fmtDate(r.end, MONF)}${n > 1 ? `: about ${fmtMin(Math.round(r.minutes / n))} a month` : ''}.`; }
+        else if (r.coarse) { const n = months(r.start, r.end); line = `${r.era ? `During ${r.era.name}: ` : ''}${h} spread evenly from ${fmtDate(r.start, MONF)} to ${fmtDate(r.end, MONF)}${n > 1 ? `: about ${fmtMin(Math.round(r.minutes / n))} a month` : ''}.`; }
         else if (r.start && r.end) line = `${h} between ${day(r.start)} and ${day(r.end)}.`;
         else line = r.start ? `${h} from ${day(r.start)}. Add the last day you played to spread them to it.` : `${h} up to ${day(r.end)}. Add the day you started to spread them from it.`;
         if (!warn && picked?.release_date && mode === 'dates' && r.start && r.start < picked.release_date - 86_400_000) { line += ` That starts before it came out (${day(picked.release_date)}).`; warn = true; }
@@ -437,10 +468,11 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       };
       const setMode = (m) => {
         // exact dates start from the period already picked
-        if (m === 'dates' && mode === 'period' && !f.s.value && !f.e.value) { const r = read(); if (r.coarse) { f.s.value = dateValue(r.start); f.e.value = dateValue(r.end); } }
+        if (m === 'dates' && (mode === 'period' || mode === 'era') && !f.s.value && !f.e.value) { const r = read(); if (r.coarse) { f.s.value = dateValue(r.start); f.e.value = dateValue(r.end); } }
         mode = m;
         for (const b of el.querySelectorAll('#ag-mode button')) { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', String(b.dataset.mode === m)); }
         when.hidden = m !== 'period';
+        eraBox.hidden = m !== 'era';
         dates.hidden = m !== 'dates';
         showRelease();
         tell();
@@ -463,6 +495,14 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       }).catch(()=>{});
       when.addEventListener('change', (e) => { periodChange(e); touched = true; tell(); });
       dates.addEventListener('input', () => { touched = true; tell(); });
+      eraSel.addEventListener('change', () => { touched = true; tell(); });
+      // your eras, when you have made some: a fourth way to say when
+      myEras().then((list) => {
+        if (!el.isConnected || !list.length) return;
+        eras = list;
+        eraSel.innerHTML = `<option value="">Era…</option>${[...list].reverse().map((x) => `<option value="${x.id}">${esc(x.name)} (${eraYears(x)})</option>`).join('')}`;
+        el.querySelector('#ag-mode [data-mode=period]').insertAdjacentHTML('afterend', '<button type="button" data-mode="era" aria-pressed="false">One of your eras</button>');
+      });
       tell();
       const showPicked = () => {
         const p = picked;

@@ -1,6 +1,6 @@
 // "Add a play": a time you played a game that Vestigo didn't see, one question at a time. Where
 // (the consoles it was on, the likely one first), when (when it came out, a year or two later, a
-// year you pick, or you don't remember), about how long (its typical times) and whether you
+// year you pick, one of your eras, or you don't remember), about how long (its typical times) and whether you
 // finished it, then what your library will show, then Save, with Undo. Nothing is typed unless you
 // choose to.
 //
@@ -11,6 +11,7 @@ import { esc, fmtMin, icon, api, modal, rerender } from '../app.js';
 import { consoleIndex, consoleOf, LAUNCH } from '../playtext.js';
 import { changeToast } from './fix.js';
 import { BRAND } from '../brand.js';
+import { myEras, eraYears } from './when.js';
 
 const thisYear = () => new Date().getFullYear();
 
@@ -24,7 +25,7 @@ const yearsOf = (a, b) => { const x = a ? new Date(a).getFullYear() : null; cons
  */
 export async function addPlaySteps(g, { release = null, onDone = rerender, onSame = null, onType = null } = {}) {
   // what to offer: worked out by the server (the iPhone runs the same), IGDB's consoles where it is set up
-  const [opt, plats] = await Promise.all([api(`/games/${g.id}/play-options`), api('/playthroughs/platforms').catch(() => ({ items: [] }))]);
+  const [opt, plats, eras] = await Promise.all([api(`/games/${g.id}/play-options`), api('/playthroughs/platforms').catch(() => ({ items: [] })), myEras()]);
   const idx = consoleIndex(plats.items);
   const orel = opt.releases.find((r) => r.release === 'original') || null;
   const trel = opt.releases.find((r) => r.release === 'this');
@@ -32,7 +33,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
   const vYear = trel?.year || null;
   const vName = o ? (trel.kind === 'remake' ? `the ${vYear} remake` : trel.kind === 'remaster' ? `the ${vYear} remaster` : `the ${vYear} version`) : '';
   const ttb = opt.typical;
-  const st = { step: 'where', on: null, rel: release === 'original' && o ? 'original' : null, when: null, year: null, minutes: null, finished: null, separate: false };
+  const st = { step: 'where', on: null, rel: release === 'original' && o ? 'original' : null, when: null, year: null, era: null, minutes: null, finished: null, separate: false };
   const origOn = orel?.consoles || []; const thisOn = trel?.consoles || [];
   const relYear = () => (st.rel === 'original' ? o.year : vYear);
   const option = (attrs, label, small = '', pick = false) => `<button type="button" class="ap-opt${pick ? ' pick' : ''}" ${attrs}><span class="ap-l">${label}</span>${small ? `<small>${small}</small>` : ''}</button>`;
@@ -51,6 +52,12 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
       <div class="ap-other" hidden><input class="input" list="ap-cons" placeholder="Nintendo 64, PS2, a friend’s Xbox…" aria-label="Console"><datalist id="ap-cons">${plats.items.map((p) => `<option value="${esc(p.label)}">`).join('')}</datalist><button type="button" class="btn primary" data-on-typed>Next</button></div>
       ${onType ? '<p class="ap-alt"><button type="button" class="link linkbtn" data-type-it>Or type it in your own words</button></p>' : ''}`;
   }
+  // your eras that weren't over before this release came out, newest first
+  const releaseDay = () => {
+    const rel = st.rel === 'original' ? orel : trel;
+    return rel?.release_days?.[st.platform] || rel?.release_on || (relYear() ? relYear() + '-01-01' : '');
+  };
+  const fit = () => eras.filter((e) => !e.to || e.to >= releaseDay()).reverse();
   function when() {
     const y = relYear();
     const now = thisYear();
@@ -61,6 +68,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
     return `${head(2, `When did you play it on ${esc(st.label)}?`)}
       ${opts.join('')}
       <div class="ap-opt ap-year"><span class="ap-l">Pick a year</span><select class="input" aria-label="Year" data-year><option value="">Year</option>${years.map((x) => `<option>${x}</option>`).join('')}</select></div>
+      ${fit().length ? `<div class="ap-opt ap-year"><span class="ap-l">One of your eras</span><select class="input" aria-label="Era" data-era><option value="">Era</option>${fit().map((e) => `<option value="${e.id}">${esc(e.name)} (${eraYears(e)})</option>`).join('')}</select></div>` : ''}
       ${option('data-when="none"', 'I don’t remember')}`;
   }
   function long() {
@@ -83,12 +91,18 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
     if (st.when === 'release') { if (st.rel === 'original' || !opt.has_release_date) b.year = relYear(); else b.at_release = true; }
     if (st.when === 'later') { const y = relYear(); b.first_played_at = `${y + 1}-01-01`; b.last_played_at = y+2>=thisYear() ? Date.now() : `${y+2}-12-31`; b.coarse = true; }
     if (st.when === 'year') b.year = st.year;
+    if (st.when === 'era') {
+      const day = releaseDay();
+      b.first_played_at = st.era.from < day ? day : st.era.from;
+      b.last_played_at = st.era.to && st.era.to < new Date().toISOString().slice(0, 10) ? st.era.to : Date.now();
+      b.coarse = true;
+    }
     if (st.minutes) b.minutes = st.minutes;
     if (st.finished === 'yes' || st.finished === 'more') b.status = 'beaten';
     if (st.finished === 'more') b.kept_playing = true;
     return b;
   }
-  const playLine = () => [st.label, st.when === 'release' ? relYear() : st.when === 'later' ? `${relYear() + 1}${relYear() + 2 <= thisYear() ? ` – ${relYear() + 2}` : ''}` : st.when === 'year' ? st.year : 'no date', st.finished === 'more' ? 'beat it and kept playing' : st.finished === 'yes' ? 'finished' : ''].filter(Boolean).join(' · ');
+  const playLine = () => [st.label, st.when === 'release' ? relYear() : st.when === 'later' ? `${relYear() + 1}${relYear() + 2 <= thisYear() ? ` – ${relYear() + 2}` : ''}` : st.when === 'year' ? st.year : st.when === 'era' ? `${st.era.name} (${eraYears(st.era)})` : 'no date', st.finished === 'more' ? 'beat it and kept playing' : st.finished === 'yes' ? 'finished' : ''].filter(Boolean).join(' · ');
   function check(p) {
     // the original is in your library: the play goes on its page, not this one
     if (st.rel === 'original' && o.game_id) {
@@ -167,7 +181,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
           st.rel = o && (LAUNCH[c?.platform] ?? 0) <= o.year + 1 && !['pc', 'mac', 'steam'].includes(c?.platform) ? 'original' : null;
           setOn(c?.platform || v, c?.label || v); return;
         }
-        if (b.dataset.when) { st.when = b.dataset.when; go('long'); return; }
+        if (b.dataset.when) { st.when = b.dataset.when; st.era = null; go('long'); return; }
         if (b.dataset.fin) { st.finished = b.dataset.fin; go('check'); return; }
         if (b.dataset.min === 'typed') { const box = out.querySelector('[data-hours]'); box.hidden = false; box.querySelector('input').focus(); return; }
         const next = () => go(askFin() ? 'fin' : 'check');
@@ -176,7 +190,10 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
         if (b.dataset.same === 'no') { st.separate = true; go('check', false); return; }
         if (b.dataset.same === 'yes') { close(); onSame?.(st.sameEntry); }
       });
-      out.addEventListener('change', (ev) => { if (ev.target.matches('[data-year]') && ev.target.value) { st.when = 'year'; st.year = Number(ev.target.value); go('long'); } });
+      out.addEventListener('change', (ev) => {
+        if (ev.target.matches('[data-year]') && ev.target.value) { st.when = 'year'; st.year = Number(ev.target.value); st.era = null; go('long'); }
+        if (ev.target.matches('[data-era]') && ev.target.value) { st.when = 'era'; st.era = eras.find((e) => String(e.id) === ev.target.value); go('long'); }
+      });
       out.addEventListener('keydown', (ev) => {
         if (ev.key !== 'Enter') return;
         if (ev.target.closest('[data-hours]')) out.querySelector('[data-hours-go]').click();
@@ -188,7 +205,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
           const r = await api(`/games/${g.id}/playthroughs`, { method: 'POST', body: body() });
           close();
           onDone();
-          changeToast(r.change, onDone, `Added your ${st.label} play${st.when !== 'none' ? ` (${st.when === 'year' ? st.year : relYear()})` : ''}${r.added_to ? ` to ${r.added_to.title}` : ''}`);
+          changeToast(r.change, onDone, `Added your ${st.label} play${st.when !== 'none' ? ` (${st.when === 'year' ? st.year : st.when === 'era' ? st.era.name : relYear()})` : ''}${r.added_to ? ` to ${r.added_to.title}` : ''}`);
         } catch (e) { out.innerHTML = problem(e); save.hidden = true; }
       });
       go('where', false);

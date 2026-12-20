@@ -38,8 +38,8 @@ export function editPlayHours(g, e, move = false) {
   const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" inputmode="numeric" min="0" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : Math.floor(value / 60)}"></label>
     <label>Minutes<input class="input" id="lr-min" type="number" inputmode="numeric" min="0" max="59" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : value % 60}"></label></div>
     ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
-  const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected: e.playtime_min, minutes: minutes(el),
-    ...(move ? { target: pick.picked(el), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
+  const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected_game: expectedGame(g), expected: e.playtime_min, minutes: minutes(el),
+    ...(move ? { target: pick.picked(el), expected_target: pick.expected(), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
   fixSheet({ title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
     lead: `<b>${esc(g.title)} · ${playSource(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
       unknown ? (e.meta?.kept_playing ? 'Include time after the ending.' : 'An estimate is fine.') + ' This updates the play you saved. No new session or date.' :
@@ -950,7 +950,9 @@ export const fixCall = (path, { method = 'POST', body } = {}) => (dry) => api(`$
 
 /** A game picker inside a choice (move a copy, merge with): search, then one game picked. */
 export function gamePickInput(id, { exclude = [], q = '' } = {}) {
+  let selection = null;
   return {
+    expected: () => selection,
     input: `<div class="search">${icon('search')}<input class="input" data-gp="${id}" aria-label="Search your games" placeholder="Search your games" value="${esc(q)}" autocomplete="off"></div><div class="list fx-picks" data-gp-list="${id}" role="radiogroup" aria-label="Games"></div>`,
     ready: (el) => !!el.querySelector(`[data-gp-list="${id}"]`)?.dataset.picked,
     picked: (el) => Number(el.querySelector(`[data-gp-list="${id}"]`).dataset.picked),
@@ -958,6 +960,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
       const input = el.querySelector(`[data-gp="${id}"]`);
       const list = el.querySelector(`[data-gp-list="${id}"]`);
       let t; let s = 0;
+      let shown = new Map();
       const search = async () => {
         const my = ++s;
         const r = await api(`/games?q=${encodeURIComponent(input.value)}&limit=12&hidden=all`).catch(() => ({ items: [] }));
@@ -971,10 +974,12 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
           items = rec.items.filter((x) => !exclude.includes(x.id));
           note = `<p class="small muted" style="margin:4px 0">No other game is called “${esc(input.value.trim())}”. Played lately:</p>`;
         }
+        shown = new Map(items.map(x => [x.id, expectedGame(x)]));
         list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${(x.platforms || []).map(platDot).join('')} ${exactPlaytime(x.minutes)}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
       };
       input.addEventListener('input', () => {
         s++;
+        selection = null;
         delete list.dataset.picked;
         list.replaceChildren();
         refresh();
@@ -983,6 +988,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
       });
       list.addEventListener('click', (e) => {
         const b = e.target.closest('[data-pick]'); if (!b) return;
+        selection = shown.get(Number(b.dataset.pick));
         list.dataset.picked = b.dataset.pick;
         list.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
         refresh();

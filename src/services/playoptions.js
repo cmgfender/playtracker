@@ -3,7 +3,8 @@
 // remake, remaster or re-release that came out years before, or this one), the consoles each was on
 // (IGDB's where it is set up, else the consoles that had games that year), the typical times to
 // offer as hours, and whether to ask if you finished it.
-import { playedOn } from './playedon.js';
+import { playedOn, PLAYED_ON } from './playedon.js';
+import { launchDay, shelfGame } from './release-catalog.js';
 import { originalOf, originalBefore as originalFor, versionYear } from './originals.js';
 
 // launch years and the last year with new games (kept equal to public/playtext.js: a test holds it)
@@ -76,6 +77,22 @@ export function playOptions(db, gameId, { hits = null, now = Date.now() } = {}) 
   // (this version's own consoles: IGDB's for its year; without IGDB, the consoles of its year)
   const mine = hits?.self ? consolesFromIgdb(hits.self, g.title, vy) : [];
   releases.push({ release: 'this', title: g.title, year: vy, kind: raw?.version?.kind || null, consoles: mine.length ? mine : consolesOfYear(vy) });
+  // A typed system can be outside the suggested consoles. Resolve each copy
+  // separately and never use the remaster's metadata for the original.
+  for (const rel of releases) {
+    const meta = rel.release === 'this' ? m : o?.game_id && o.game_id !== gameId
+      ? db.prepare('SELECT release_date FROM game_meta WHERE game_id = ?').get(o.game_id) : null;
+    const stamp = new Date(meta?.release_date || NaN);
+    if (stamp.getUTCFullYear() === rel.year) rel.release_on = stamp.toISOString().slice(0, 10);
+    const dates = {};
+    for (const platform of Object.keys(PLAYED_ON)) {
+      const copy = shelfGame(platform, rel.title);
+      const day = launchDay(platform, rel.title) || copy?.release_on;
+      if (day) dates[platform] = day;
+      else if (copy && copy.year !== rel.year) dates[platform] = copy.year + '-01-01';
+    }
+    if (Object.keys(dates).length) rel.release_days = dates;
+  }
   const typical = m.ttb_main || m.ttb_extra || m.ttb_complete ? { main: m.ttb_main || null, extra: m.ttb_extra || null, complete: m.ttb_complete || null } : null;
   return { game_id: g.id, original: o ? { title: yearless(o.title), year: o.year, game_id: o.game_id && o.game_id !== gameId ? o.game_id : null } : null, releases, typical, has_release_date: !!m.release_date, ask_finished: !['beaten', 'completed'].includes(g.status) };
 }

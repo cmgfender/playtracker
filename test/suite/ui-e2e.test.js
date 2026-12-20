@@ -3144,6 +3144,26 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a game’s recent sessions keep their height when scrolled into view on a narrow phone', async () => {
+    const h = await openPage(browser, S.origin, { viewport: { width: 320, height: 844 } });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/game/${first.id}`);
+      await waitView(page);
+      await h.settle();
+      await page.evaluate(() => document.fonts.ready);
+      const list = page.locator('#g-sessions');
+      assert.equal(await list.locator('.item').count(), 10);
+      const height = () => list.evaluate(el => el.getBoundingClientRect().height);
+      const before = await height();
+      await list.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const after = await height();
+      assert.ok(Math.abs(after - before) <= 1, `session list shifted from ${before}px to ${after}px`);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
   // The page's height on a phone is what the session list would run away with (150 rows are 9,600px).
   // These 20 "Long Game N" are a series, so the page also carries its series card (about 180px with
   // its gap): about 3,130px on the CI machine, 3,230px with a Mac's fonts.

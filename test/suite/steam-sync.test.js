@@ -1022,6 +1022,25 @@ describe('cover art', () => {
       assert.equal(await coverOf(h, 2000003), `${STORE}steam/apps/2000003/77aa/library_600x900.jpg`);
     }));
 
+  test('stopping before the first cover request preserves the cache and leaves every title retryable', () => scenario({ library: art, link: false }, async ({ h, fake }) => {
+    const acc = await h.link();
+    await waitFor(() => h.sync.account(acc.id).state.cover_checked?.length === 4, 3000, 'initial covers');
+    const state = h.sync.account(acc.id).state;
+    state.cover_checked = [];
+    h.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(state), acc.id);
+    const changes = () => h.db.prepare('SELECT total_changes() AS n').get().n;
+    const before = changes();
+    h.sync.stopping = true;
+    try {
+      await h.sync.resolveCovers(acc.id);
+      assert.equal(fake.count('items'), 1);
+      assert.equal(changes(), before, 'cancelled before any lookup, no writes');
+    } finally { h.sync.stopping = false; }
+    await h.sync.resolveCovers(acc.id);
+    assert.equal(fake.count('items'), 2);
+    assert.equal(h.sync.account(acc.id).state.cover_checked.length, 4);
+  }));
+
   test('a failing cover lookup never fails the sync', () => scenario({ library: art, link: false }, async ({ h, fake }) => {
     fake.failNext('items', { status: 400, body: { error: 'bad' } });
     const acc = await h.link();

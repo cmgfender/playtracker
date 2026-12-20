@@ -1,6 +1,6 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, modal, confirmBox,
-  rerender, state, watchSync, syncStarted, syncMessage, busy, plural,
+  rerender, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
 } from '../app.js';
 import { WD, emptyState, clockWords } from './shared.js';
 
@@ -21,7 +21,7 @@ const DAY_MS = 86_400_000;
  * about two months after the token was pasted). { level: 'bad' | 'warn', text (plain), act }.
  */
 export function signInNote(a, now = Date.now()) {
-  if (!a?.enabled) return null;
+  if (!a?.enabled || a.sign_in?.waiting) return null;
   const what = a.platform === 'psn' ? 'paste a new NPSSO token' : a.platform === 'steam' ? 'check the Web API key' : 'sign in again';
   const todo = `${what.charAt(0).toUpperCase()}${what.slice(1)} to keep syncing`;
   if (a.sign_in?.problem) {
@@ -86,6 +86,7 @@ export async function accountModal(platforms, existing = null) {
       body: `<form class="stack" id="acc-f" autocomplete="off">
         ${info.about ? `<p class="small" style="margin:0"><b>What ${BRAND.name} reads:</b> ${esc(info.about)}</p>` : `<p class="small muted" style="margin:0">${esc(info.notes)}</p>`}
         ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.charAt(0).toLowerCase() + info.need.slice(1))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
+        ${a.sign_in?.waiting ? '<p class="small">Waiting for iCloud Keychain. You can rename this account now. To change connection settings, wait for your sign-in or enter a new one below.</p>' : ''}
         <div class="field"><label for="acc-name">Display name</label><input class="input" id="acc-name" name="name" value="${esc(a.name)}"></div>
         ${info.fields.map((f) => `<div class="field"><label for="acc-field-${f.key}">${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
           ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
@@ -218,7 +219,7 @@ export async function accountModal(platforms, existing = null) {
               lock(true);
               const result = await api(accountPath(existing), { method: 'PATCH', body });
               if (result?.id !== existing.id || result.platform !== p) return review();
-              toast('Account saved');
+              toast(result.last_status === 'pending' ? pendingSignIn(result) : 'Account saved');
             } else {
               // WEB-7: wrong details are caught before the account is made, and the sheet keeps what you typed.
               // (Not for a sign-in link: a one-time code would be spent by the check. Connect anyway skips it.)
@@ -311,6 +312,26 @@ function pausedWords(accs) {
   return `${clockWords(scheduleWords(state.settings?.schedule_label))}, except ${off} paused`;
 }
 
+export function pendingSignIn(a) {
+  if (!a.enabled) return 'Sign-in saved. Resume this account to check it.';
+  return a.schedule_label === 'Manual only'
+    ? 'Sign-in saved. Tap Sync now to check it.'
+    : 'Sign-in saved. Vestigo will check it on the next sync.';
+}
+
+function accountBadge(a) {
+  if (a.syncing) return '<span class="badge accent pulse">Syncing</span>';
+  if (!a.enabled) return '<span class="badge">Paused</span>';
+  if (a.sign_in?.waiting) return '<span class="badge accent">Waiting for Keychain</span>';
+  if (a.last_status === 'pending') return '<span class="badge accent">Not checked yet</span>';
+  if (a.last_status === 'error') return '<span class="badge bad">Error</span>';
+  if (a.last_status === 'warning') {
+    if (state.runtime === 'ios' && importing(a.last_error) != null) return '<span class="badge accent">Import pending</span>';
+    return '<span class="badge warn">Warning</span>';
+  }
+  return a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>';
+}
+
 export async function accounts(view, stale) {
   const [accs, platforms, historyRows] = await Promise.all([
     api('/accounts'), api('/platforms'), api('/syncs?limit=40', { opening: state.runtime === 'ios' }).catch(() => null),
@@ -330,8 +351,10 @@ export async function accounts(view, stale) {
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
         <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'not checked while paused' : esc(clockWords(a.schedule_label))}${a.schedule && a.enabled ? ' <span class="badge">custom</span>' : ''}</div></div>
-        ${a.syncing ? '<span class="badge accent pulse">Syncing</span>' : !a.enabled ? '<span class="badge">Paused</span>' : a.last_status === 'error' ? '<span class="badge bad">Error</span>' : a.last_status === 'warning' ? '<span class="badge warn">Warning</span>' : a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>'}</div>
-      ${a.last_error && (a.enabled || state.runtime !== 'ios') ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : 'var(--warn)'}">${esc(syncMessage(a.last_error))}</div>` : ''}
+        ${accountBadge(a)}</div>
+      ${a.enabled && a.sign_in?.waiting ? '<div class="small">Your library is here. This sign-in is still coming from iCloud Keychain. Tap <b>Sync now</b> to check again, or edit this account to sign in here.</div>' : ''}
+      ${!a.syncing && a.last_status === 'pending' ? `<div class="small muted">${esc(pendingSignIn(a))}</div>` : ''}
+      ${a.last_error && (a.enabled || state.runtime !== 'ios') ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : state.runtime === 'ios' && importing(a.last_error) != null ? 'var(--muted)' : 'var(--warn)'}">${esc(syncMessage(a.last_error, a))}</div>` : ''}
       ${(() => {
         const n = signInNote(a);
         if (!n) return '';
@@ -357,7 +380,7 @@ export async function accounts(view, stale) {
       <div class="scroll-x"><table class="tbl stack sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
       ${syncs.map((s) => `<tr${quiet(s) ? ' class="sh-q"' : ''}><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>
         <td class="nowrap">${platDot(s.platform || 'custom')} ${esc(s.account_name || '—')}</td>
-        <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(syncMessage(s.error))}</div>` : ''}</td>
+        <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : state.runtime === 'ios' && s.status === 'warning' && importing(s.error) != null ? '<span class="badge accent">partial</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(syncMessage(s.error))}</div>` : ''}</td>
         <td>${s.games_seen}${s.games_new ? ` <span class="tiny muted">(+${s.games_new})</span>` : ''}${s.details?.api ? `<div class="tiny dim">${plural(s.details.api.calls, 'call')}${s.details.api.rate_limited ? ` · ${s.details.api.rate_limited} rate-limited` : ''} · ${((s.duration_ms || 0) / 1000).toFixed(1)}s</div>` : ''}</td><td>${s.sessions_created ? `<a href="/sessions" data-link class="link">${s.sessions_created}</a>` : 0}</td><td>${fmtMin(s.minutes_added)}</td><td class="muted">${s.baseline_minutes ? fmtMin(s.baseline_minutes, { short: true }) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No syncs yet.</td></tr>'}
       </tbody></table></div>
       ${nQuiet && nQuiet < syncs.length ? `<button type="button" class="btn sm ghost" id="sh-more" aria-expanded="false" style="margin-top:8px">${plural(nQuiet, 'check')} found nothing new · Show</button>` : ''}</div>`;

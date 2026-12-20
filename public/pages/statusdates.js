@@ -1,5 +1,5 @@
 import { esc, icon, api, modal, fail } from '../app.js';
-import { fixSheet, fixCall } from './fix.js';
+import { expectedGame, fixSheet, fixCall } from './fix.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -109,7 +109,7 @@ export function datesSheet(g, focus = null) {
       input: `<div class="sd-edits">${edits}</div><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}Beaten, Completed, 100%: what’s the difference?</button>`,
       ready: (el) => { const b = changes(el); return !!b && Object.keys(b).length > 0; },
       waiting: 'Change a date above to see what it does.',
-      request: (dry, el) => fixCall(`/games/${g.id}/dates`, { method: 'PATCH', body: changes(el) })(dry),
+      request: (dry, el) => fixCall(`/games/${g.id}/dates`, { method: 'PATCH', body: { ...changes(el), expected_game: expectedGame(g) } })(dry),
       preview: datesEffectHtml,
       mount(el, refresh) {
         el.querySelectorAll('[data-status-guide]').forEach((b) => b.addEventListener('click', statusGuide));

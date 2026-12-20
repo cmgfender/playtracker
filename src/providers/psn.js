@@ -32,18 +32,25 @@ function jwtClaims(token) {
   try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; }
 }
 
-async function tokenRequest(ctx, body) {
+async function tokenRequest(ctx, body, prior) {
   const data = await ctx.http(`${AUTH_BASE}/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${BASIC}` },
     body: new URLSearchParams(body).toString(),
   }, { retries: 1 });
+  if (typeof data?.access_token !== 'string' || !data.access_token.trim() ||
+      !Number.isFinite(Number(data.expires_in)) || Number(data.expires_in) <= 0) {
+    throw new ProviderError('PlayStation could not renew the sign-in this time. Try syncing again later.');
+  }
   const now = Date.now();
+  // A renewal can extend access without rotating the refresh token. Do
+  // not delete the old one or invent a later expiry for it in that case.
+  const rotated = typeof data.refresh_token === 'string' && !!data.refresh_token.trim();
   return {
     access_token: data.access_token,
     access_expires_at: now + (data.expires_in - 60) * 1000,
-    refresh_token: data.refresh_token,
-    refresh_expires_at: now + ((data.refresh_token_expires_in || 5_184_000) - 60) * 1000,
+    refresh_token: rotated ? data.refresh_token : prior?.refresh_token,
+    refresh_expires_at: rotated ? now + ((data.refresh_token_expires_in || 5_184_000) - 60) * 1000 : prior?.refresh_expires_at,
   };
 }
 
@@ -62,13 +69,18 @@ async function getToken(account, ctx) {
   // the token fields only: callers return them as the account's new state, and the rest of it may
   // have changed meanwhile (a long enrichment) - handing the whole old state back would undo that
   if (s.access_token && s.access_expires_at > now) return { access_token: s.access_token, access_expires_at: s.access_expires_at, refresh_token: s.refresh_token, refresh_expires_at: s.refresh_expires_at };
+  const renew = () => renewToken(account, ctx, s, now);
+  return ctx.renewSignIn ? ctx.renewSignIn(renew) : renew();
+}
+
+async function renewToken(account, ctx, s, now) {
   // a renewed token is stored at once: Sony issues a new refresh token with it, and a sync that
   // fails after renewing (a game list answering 500) must not lose it - once the NPSSO has
   // expired too, it is the only way back in
   const keep = (tok) => { ctx.keepState?.(tok); return tok; };
   if (s.refresh_token && s.refresh_expires_at > now) {
     try {
-      return keep(await tokenRequest(ctx, { refresh_token: s.refresh_token, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE }));
+      return keep(await tokenRequest(ctx, { refresh_token: s.refresh_token, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE }, s));
     } catch (err) {
       // only a refused refresh (400 invalid_grant, 401) is a reason to sign in with the pasted token
       // again: an outage or a network error is tried again on the next sync. Falling back then
@@ -185,11 +197,26 @@ export const psn = {
     const claims = jwtClaims(tok.access_token);
     const state = { ...account.state, ...tok, account_id: account.state.account_id || claims.sub || claims.account_id || null };
     const items = [];
-    let offset = 0;
+    const seen = new Set();
+    const incomplete = () => new ProviderError('PlayStation returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
+    let expected, offset = 0;
     for (let page = 0; page < 1000; page++) {
       const data = await ctx.http(`${M}/gamelist/v2/users/me/titles?categories=ps4_game,ps5_native_game,pspc_game&limit=200&offset=${offset}`,
         { headers: { Authorization: `Bearer ${tok.access_token}`, 'Accept-Language': 'en-US' } });
-      for (const t of data?.titles || []) {
+      if (!Array.isArray(data?.titles)) throw incomplete();
+      if (data.totalItemCount != null) {
+        if (!/^[0-9]+$/.test(String(data.totalItemCount))) throw incomplete();
+        const count = Number(data.totalItemCount);
+        if (expected != null && count !== expected) throw incomplete();
+        expected = count;
+      }
+      const before = seen.size;
+      for (const t of data.titles) {
+        if (typeof t?.titleId !== 'string' || !t.titleId.trim()) throw incomplete();
+        // A title can move between requests. An overlapping page may
+        // still provide every title, but no title can be counted twice.
+        if (seen.has(t.titleId)) continue;
+        seen.add(t.titleId);
         items.push({
           extId: t.titleId,
           title: t.name || t.concept?.name || t.titleId,
@@ -203,10 +230,16 @@ export const psn = {
           meta: { category: t.category, conceptId: t.concept?.id, ...psnArt(t.concept?.media?.images) },
         });
       }
-      if (data?.nextOffset == null || !(data.titles || []).length) break;
-      offset = data.nextOffset;
+      if (offset && seen.size === before && data.titles.length) throw incomplete();
+      if (data.nextOffset == null) {
+        if (expected != null && expected !== items.length) throw incomplete();
+        return { items, state };
+      }
+      const next = Number(data.nextOffset);
+      if (!data.titles.length || !Number.isSafeInteger(next) || next <= offset) throw incomplete();
+      offset = next;
     }
-    return { items, state };
+    throw incomplete();
   },
 
   /**
@@ -224,7 +257,9 @@ export const psn = {
     let calls = 0;
     // trophy lists (names, icons) are read once per set, capped on their own per run
     const details = { calls: 0, max: maxCalls };
-    for (let i = 0; i < entries.length && calls < maxCalls; i += 5) {
+    // A phone lock during a pacing delay must not start another request.
+    // Return only finished titles so the interrupted one stays due.
+    batches: for (let i = 0; i < entries.length && calls < maxCalls; i += 5) {
       if (ctx.stopped?.()) break;
       const batch = entries.slice(i, i + 5);
       let titles;
@@ -232,7 +267,9 @@ export const psn = {
       const mapped = knownSets ? batch.map((e) => ctx.cache?.get(`psn:sets:${e.ext_id}`)) : [];
       if (knownSets && mapped.every(Boolean)) titles = new Map(batch.map((e, k) => [e.ext_id, mapped[k].value]));
       else {
-        await gap(); calls++;
+        await gap();
+        if (ctx.stopped?.()) break;
+        calls++;
         try {
           const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${batch.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
           titles = new Map((r?.titles || []).map((t) => [t.npTitleId, t.trophyTitles || []]));
@@ -249,8 +286,11 @@ export const psn = {
         const u = { entryId: e.id, anchors: [], done: true };
         const items = [];
         for (const [k, set] of sets.slice(0, 2).entries()) {
-          if (calls >= maxCalls || ctx.stopped?.()) { u.done = false; break; }
-          await gap(); calls++;
+          if (ctx.stopped?.()) break batches;
+          if (calls >= maxCalls) { u.done = false; break; }
+          await gap();
+          if (ctx.stopped?.()) break batches;
+          calls++;
           const svc = set.npServiceName || (JSON.parse(e.meta || '{}').category === 'ps5_native_game' ? 'trophy2' : 'trophy');
           let r = null;
           try {
@@ -262,6 +302,7 @@ export const psn = {
           }
           if (r) {
             const x = await this.trophyList(e, set.npCommunicationId, svc, r, ctx, { headers, gap, budget: details, order: k * 10_000 });
+            if (ctx.stopped?.() && x.partial) break batches;
             items.push(...x.items);
             if (x.partial) u.partial = true;
           }
@@ -288,7 +329,9 @@ export const psn = {
     let partial = false;
     if (need && (budget.calls >= budget.max || ctx.stopped?.())) partial = true;
     else if (need) {
-      await gap(); budget.calls++;
+      await gap();
+      if (ctx.stopped?.()) return { items: parsePsnTrophies(earned, null, comm, order), partial: true };
+      budget.calls++;
       try {
         list = await ctx.http(`${M}/trophy/v1/npCommunicationIds/${encodeURIComponent(comm)}/trophyGroups/all/trophies?npServiceName=${svc}`, { headers }, { retries: 1 });
       } catch (err) {

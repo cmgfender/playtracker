@@ -1,4 +1,5 @@
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
+import { checkSelectedGame } from './common.js';
 import { launchRepair, checkKey } from '../../services/librarian.js';
 import { copyRelease } from '../../services/release-evidence.js';
 import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
@@ -207,6 +208,9 @@ export function register(r, app, ctx) {
         if (games.has(id)) throw new HttpError(409, 'Review changes involving the same game one at a time.');
         games.add(id);
       }
+      checkSelectedGame(db, a.game, a.expected_game);
+      if (a.type === 'merge') checkSelectedGame(db, a.source, a.expected_source);
+      if (a.type === 'transfer') checkSelectedGame(db, a.target, a.expected_target);
     }
     const describe = () => createHash('sha256').update(JSON.stringify([actions, settings.get('stats_estimates'),
       db.prepare('SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE excluded=0').get().m,

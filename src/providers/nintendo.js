@@ -96,6 +96,10 @@ async function sessionToken(account, ctx) {
 
 async function accessToken(account, ctx) {
   const { token, fresh } = await sessionToken(account, ctx);
+  // The one-use link has been spent. Keep its durable result on this saved
+  // account even if the next request fails or iOS suspends the app. Preview
+  // requests have no keepState and still rely on the pending sign-in.
+  if (fresh) ctx.keepState?.({ session_token: token });
   const r = await ctx.http(`${ACCOUNTS}/api/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
@@ -251,11 +255,16 @@ export const nintendo = {
       else throw refused(err);
     }
     if (!Array.isArray(data?.playHistories)) throw new ProviderError(`Nintendo's play history came back in an unexpected shape (keys: ${Object.keys(data || {}).join(', ') || 'none'})`);
+    if (data.playHistories.some(t => typeof t?.titleId !== 'string' || !t.titleId.trim())) {
+      throw new ProviderError('Nintendo returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
+    }
     const state = { ...(tok.session ? { session_token: tok.session } : {}) };
+    const items = parsePlayHistory(data);
+    if (ctx.onDevice?.() && ctx.background?.()) return { items, state };
     try {
       const me = await get(ME, tok.access);
       if (me?.nickname) Object.assign(state, { persona: me.nickname, avatar: me.mii?.imageUriTemplate ? String(me.mii.imageUriTemplate).replace('{}', 'png?type=face&width=140') : null });
     } catch (err) { ctx.warn?.(`Nintendo profile: ${err.message}`); }
-    return { items: parsePlayHistory(data), state };
+    return { items, state };
   },
 };
