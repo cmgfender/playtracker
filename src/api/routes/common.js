@@ -21,6 +21,7 @@ export function mask(v) {
 }
 
 export function publicAccount(a, sync) {
+  const waiting = !!sync.waitingForSignIn?.(a);
   const p = providers[a.platform];
   const config = {};
   for (const [k, v] of Object.entries(a.config)) {
@@ -30,7 +31,8 @@ export function publicAccount(a, sync) {
   return {
     id: a.id, platform: a.platform, name: a.name, enabled: a.enabled, config,
     schedule: a.schedule, schedule_label: describeSchedule(sync.scheduleFor(a)),
-    last_sync_at: a.last_sync_at, next_sync_at: a.next_sync_at, last_status: a.last_status, last_error: a.last_error,
+    last_sync_at: a.last_sync_at, next_sync_at: waiting ? null : a.next_sync_at,
+    last_status: waiting ? 'waiting' : a.last_status, last_error: waiting ? null : a.last_error,
     syncing: sync.isRunning(a.id), push: !!p?.push, created_at: a.created_at,
     games: a.games ?? undefined, minutes: a.minutes ?? undefined,
     presence: p?.presence || p?.push ? { enabled: sync.presenceEnabled(a), interval_sec: p.profile?.presence?.interval_sec || null, ...(sync.presenceInfo(a.id) || {}) } : null,
@@ -45,7 +47,7 @@ export function publicAccount(a, sync) {
     // problem: the platform turned the saved sign-in or key down (the last sync failed on it: sign in
     // again in the account's form); expires_at: when a sign-in Vestigo keeps renewing runs out for
     // good (PlayStation's, about two months after the token was pasted), so it can be renewed before
-    sign_in: { problem: a.last_status === 'error' && !!sync.signInProblem?.(a.id), expires_at: signInEnds(a) },
+    sign_in: { ...(waiting ? { waiting: true } : {}), problem: !waiting && a.last_status === 'error' && !!sync.signInProblem?.(a.id), expires_at: signInEnds(a) },
   };
 }
 

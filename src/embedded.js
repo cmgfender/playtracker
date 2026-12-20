@@ -7,7 +7,7 @@ import { createApp } from './server.js';
 import { SCHEMA_VERSION } from './db.js';
 import { snapshot as snapshotDb } from './services/backup.js';
 import { DatabaseSync } from 'node:sqlite';
-import { takeSecrets, putSecrets } from './services/secrets.js';
+import { takeSecrets, putSecrets, copyKey } from './services/secrets.js';
 
 let instance = null;
 
@@ -153,8 +153,14 @@ export function takeCopySecrets(file) {
 export function restoreSecrets(json) {
   if (!instance || readOnly) return 0;
   const n = putSecrets(instance.app.db, String(json || ''));
-  if (n) instance.app.settings.cache = null;
+  // A matching handoff consumes the marker even if every account
+  // was removed or signed in locally before the item arrived.
+  instance.app.settings.cache = null;
   return n;
+}
+
+export function awaitingSignIns() {
+  return !!instance && !readOnly && !!instance.app.settings.get(copyKey);
 }
 
 /** Seed a demo library (App Store screenshots, a first look without accounts). */

@@ -130,7 +130,7 @@ export const steam = {
       state.steam_id_input = cfg.steam_id;
     }
     // Account creation date bounds all inferred history; refresh profile weekly.
-    if (!state.profile_at || Date.now() - state.profile_at > 7 * 86_400_000) {
+    if (!(ctx.onDevice?.() && ctx.background?.()) && (!state.profile_at || Date.now() - state.profile_at > 7 * 86_400_000)) {
       try {
         const p = await this.summary(account, ctx, state.steamid64);
         if (p) {
@@ -145,14 +145,26 @@ export const steam = {
     const url = `${API}/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(cfg.api_key)}&steamid=${state.steamid64}&include_appinfo=1&include_played_free_games=1&skip_unvetted_apps=0&format=json`;
     const data = await ctx.http(url);
     const games = data?.response?.games;
+    // A partial snapshot would mark titles missing and advance the phone's
+    // last successful check. Steam sometimes omits the array for a zero count.
+    const count = data?.response?.game_count;
+    const incomplete = () => new ProviderError('Steam returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
+    if (count !== undefined && !/^[0-9]+$/.test(String(count))) throw incomplete();
     if (!Array.isArray(games)) {
       // an account with no games answers { game_count: 0 }: an empty library, not an error
-      if (Number(data?.response?.game_count) === 0) return { items: [], state };
+      if (Number(count) === 0 && games == null) return { items: [], state };
       // a public profile that lists nothing is Steam having a moment (it sometimes answers an empty
       // reply), not a privacy setting; a private one is the privacy setting (the key and id were accepted)
       if (state.public === true) throw new ProviderError('Steam listed no games this time, though your profile is public. If your library is not empty, check that "Game details" privacy is Public too; it is tried again on the next sync.');
       throw new ProviderError('Steam returned no games. Make sure your profile and "Game details" privacy are set to Public.');
     }
+    const ids = new Set();
+    for (const g of games) {
+      const id = String(g?.appid ?? '');
+      if (!/^[1-9][0-9]*$/.test(id) || ids.has(id)) throw incomplete();
+      ids.add(id);
+    }
+    if (count !== undefined && Number(count) !== games.length) throw incomplete();
     const items = games.map((g) => ({
       extId: String(g.appid),
       title: g.name || `App ${g.appid}`,
@@ -197,6 +209,7 @@ export const steam = {
     const out = {};
     const checked = [];
     for (let i = 0; i < appids.length && i / 100 < maxCalls; i += 100) {
+      if (ctx.stopped?.()) break;
       const ids = appids.slice(i, i + 100);
       const input = { ids: ids.map((appid) => ({ appid: Number(appid) })), context: { language: 'english', country_code: 'US' }, data_request: { include_assets: true } };
       let r;
@@ -242,7 +255,9 @@ export const steam = {
       const meta = JSON.parse(e.meta || '{}');
       if (meta.has_stats === false) u.achievements = null; // no stats, no achievements
       if (meta.has_stats !== false && steamid && calls < 400) {
-        await apiGap(); calls++;
+        await apiGap();
+        if (ctx.stopped?.()) break;
+        calls++;
         let r = null;
         try {
           r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
@@ -256,7 +271,9 @@ export const steam = {
         if (r) u.achievements = await this.achievementDetails(account, e, r, ctx, apiGap, details);
       }
       if (calls < 400) {
+        if (ctx.stopped?.()) break;
         await storeGap();
+        if (ctx.stopped?.()) break;
         try {
           const r = await ctx.http(`${STORE}/appdetails?appids=${e.ext_id}&filters=release_date`, {}, { retries: 1 });
           const rd = r?.[e.ext_id]?.data?.release_date;
@@ -282,7 +299,9 @@ export const steam = {
     const appid = encodeURIComponent(e.ext_id);
     const lookup = async (url) => {
       if (budget.calls >= budget.max || ctx.stopped?.()) throw Object.assign(new Error('no budget left in this run'), { skipped: true });
-      await gap(); budget.calls++;
+      await gap();
+      if (ctx.stopped?.()) throw Object.assign(new Error('lookup paused'), { skipped: true });
+      budget.calls++;
       return ctx.http(url, {}, { retries: 0 });
     };
     const known = new Map((ctx.knownAchievements?.(e.id) || []).map((k) => [k.ach_id, k]));
@@ -313,7 +332,9 @@ export const steam = {
       // a title takes up to 3 requests: never start one the budget can't finish
       if (ctx.stopped?.() || calls + details.calls + 3 > maxCalls) break;
       if (JSON.parse(e.meta || '{}').has_stats === false) { updates.push({ entryId: e.id, achievements: null, done: true }); continue; }
-      await gap(); calls++;
+      await gap();
+      if (ctx.stopped?.()) break;
+      calls++;
       let r;
       try {
         r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
@@ -324,7 +345,9 @@ export const steam = {
         continue;
       }
       details.max = maxCalls - calls;
-      updates.push({ entryId: e.id, achievements: await this.achievementDetails(account, e, r, ctx, gap, details), done: true });
+      const achievements = await this.achievementDetails(account, e, r, ctx, gap, details);
+      if (ctx.stopped?.()) break;
+      updates.push({ entryId: e.id, achievements, done: true });
     }
     return { updates };
   },

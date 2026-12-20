@@ -470,6 +470,9 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .item .sub { font-size: 0.7812rem; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* long lists: rows off screen skip layout and paint; the inline padding keeps focus rings inside the row's paint box */
 .list > .item { content-visibility: auto; contain-intrinsic-block-size: auto 48px; padding-inline: 4px; margin-inline: -4px; }
+/* A game shows at most ten recent sessions. Lay them out immediately so
+   wrapped dates and badges don't move the content below when scrolling. */
+#g-sessions > .item { content-visibility: visible; }
 .sess .when-c { display: none; }
 .sess .sub .badge .sm { display: none; text-transform: none; }
 @media (max-width: 600px) { .sess .sub .badge .sm { display: inline; } }

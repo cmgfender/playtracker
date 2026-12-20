@@ -127,6 +127,7 @@ export class Settings {
     delete s.yamtrack_salt;
     delete s.igdb_token;
     delete s.icloud_sign_in_copy;
+    delete s.icloud_accounts_revision;
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
     delete s.igdb_match_v;
     delete s.igdb_tags_v;

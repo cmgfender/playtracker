@@ -227,10 +227,9 @@ export async function startApp({ backgroundEnrichment = false, scheduler = false
   await new Promise((r) => inst.server.listen(0, '127.0.0.1', r));
   const port = inst.server.address().port;
   const sync = inst.app.sync;
-  // Background enrichment spaces store calls 1.6 s apart in real time and re-dates history while
-  // a test is looking at it. Unless a test is about enrichment it is kept from running (the
-  // service's own "stopping" switch only affects enrichment loops and cover-lookup continuation).
-  if (!backgroundEnrichment) sync.stopping = true;
+  // Isolate the history enrichment job without stopping cover lookups or
+  // simulating an app shutdown during every other Steam scenario.
+  if (!backgroundEnrichment) sync.enrich = async () => null;
   const api = client(port);
   const h = {
     inst, app: inst.app, db: inst.app.db, sync, api, logs, port,

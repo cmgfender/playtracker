@@ -1725,17 +1725,26 @@ function endSyncProgress() {
 }
 
 /**
- * A first import bigger than the platform's hourly allowance (Xbox through OpenXBL: 150 requests an
- * hour) waits for the next hours on purpose. Its note is progress, not a problem: never
- * "needs attention" in red. The number of titles still to come, or null.
+ * Recognize a short iPhone pass and a quota pause, including existing saved
+ * messages. A separate warning in the same result still needs attention.
  */
 export function importing(detail) {
-  const m = /^(\d+) titles deferred to stay within the OpenXBL hourly limit/.exec(detail || '');
+  const m = /^(\d+) (?:titles? left in this iPhone import\.|titles deferred to stay within the OpenXBL hourly limit)/.exec(detail || '');
   return m && !detail.includes(';') ? Number(m[1]) : null;
 }
 
-export function syncMessage(detail) {
+export function syncMessage(detail, account) {
   if (state.runtime !== 'ios' || !detail) return detail;
+  const remaining = importing(detail);
+  if (remaining != null) {
+    const left = `${plural(remaining, 'title')} left.`;
+    if (!account) return left; // historical result, not a current instruction
+    const manual = account.schedule_label === 'Manual only';
+    if (detail.includes('left in this iPhone import.')) {
+      return left + (manual ? ' Tap Sync now again to continue.' : ' Keep Vestigo open to continue or come back later.');
+    }
+    return left + (manual ? ' Tap Sync now after the Xbox hourly limit resets.' : ' Import resumes after the Xbox hourly limit resets.');
+  }
   if (/^(Network error talking to |Request to .+ timed out after )/i.test(detail)) {
     return 'Couldn’t reach the service. Check your internet connection and try again.';
   }
@@ -1749,7 +1758,7 @@ async function syncDone(accounts, refresh) {
   const expected = phoneChecks, batch = phoneBatch;
   let incomplete = false;
   if (batch) {
-    const enabled = accounts.filter(a => a.enabled && !a.push);
+    const enabled = accounts.filter(a => a.enabled && !a.push && !a.sign_in?.waiting);
     incomplete = enabled.length !== batch.count;
     for (const a of enabled) expectCheck(a.id, batch.since);
   }
@@ -1776,7 +1785,9 @@ async function syncDone(accounts, refresh) {
   } else runs = recent.filter(s => s.started_at >= since);
   const inPlace = safeToRefreshStatus();
   const failed = runs.find(s => s.status === 'error');
-  const warning = runs.find(s => s.status === 'warning');
+  // A routine Xbox import can finish in the same group as a warning that needs attention.
+  const warnings = runs.filter(s => s.status === 'warning');
+  const warning = warnings.find(s => importing(s.error) == null) ?? warnings[0];
   const review = { label: 'Accounts', run: () => navigate('/accounts') };
   if (failed) {
     const a = accounts.find(x => x.id === failed.account_id);
@@ -1785,11 +1796,12 @@ async function syncDone(accounts, refresh) {
     toast('Couldn’t confirm the sync. Check the latest result in Accounts.', { bad: true, action: review });
   } else if (local && warning && importing(warning.error) != null) {
     const a = accounts.find(x => x.id === warning.account_id);
-    const left = importing(warning.error);
-    toast(`${a?.name || 'Xbox'} is still importing · ${plural(left, 'title')} ${left === 1 ? 'comes' : 'come'} in over the next hours, within OpenXBL’s hourly limit`);
+    toast(`${a?.name || 'Xbox'} · ${syncMessage(warning.error, a)}`);
   } else if (local && warning) {
     const a = accounts.find(x => x.id === warning.account_id);
     toast(`${a.name} needs attention. ${syncMessage(warning.error) || 'Check the warning in Accounts.'}`, { bad: true, action: review });
+  } else if (local && batch && accounts.some(a => a.enabled && a.sign_in?.waiting)) {
+    toast('Finished checking the available accounts. Other sign-ins are waiting for iCloud Keychain.', { action: review });
   } else {
     const n = runs.reduce((t, s) => t + (s.sessions_created || 0), 0);
     const min = runs.reduce((t, s) => t + (s.minutes_added || 0), 0);
@@ -1806,6 +1818,10 @@ async function syncAll() {
   const since = Date.now();
   try {
     const r = await api('/sync', { method: 'POST' });
+    if (!r.started && r.waiting) {
+      toast('Waiting for iCloud Keychain. Try Sync now again later or sign in again in Accounts.', { action: { label: 'Accounts', run: () => navigate('/accounts') } });
+      return;
+    }
     if (!r.started) {
       // paused accounts aren't missing: say they are paused (only push accounts, or none: offer to connect one)
       const accts = await api('/accounts').catch(() => []);
@@ -1814,7 +1830,7 @@ async function syncAll() {
       else toast('No accounts to sync — connect one first', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } });
       return;
     }
-    toast(`Syncing ${plural(r.started, 'account')}…`);
+    toast(`Syncing ${plural(r.started, 'account')}…` + (r.waiting ? ` ${plural(r.waiting, 'account')} waiting for iCloud Keychain.` : ''));
     syncStarted(null, since, r.started);
     setTimeout(() => watchSync(), 800);
   } catch (e) {

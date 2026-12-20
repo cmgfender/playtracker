@@ -1,14 +1,15 @@
 // Xbox services on a PC report games started from Steam too, and can keep reporting one for hours
 // after it closes, or report it again later with nothing running ("Playing now: OFF, for 9h" while
 // nothing ran). A run of Xbox PC sightings of a game during which Steam's presence saw that game
-// played is that echo: never "playing now", never a session, never where a sync's minutes go; the
-// sessions an earlier version made from one are removed. Without that evidence (the Game Pass copy
+// played is that echo: never "playing now", never a session, never where a sync's minutes go; a
+// recorded session survives unless another account actually counted it. Without that evidence (the Game Pass copy
 // of a game also on Steam, play on a console, no Steam presence) nothing changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, tx } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
-import { applyItems, closeLapsedSpans, parseAccount, SyncService } from '../src/services/sync.js';
+import { undoChange } from '../src/services/changes.js';
+import { applyItems, closeLapsedSpans, dropDoubledPresence, parseAccount, SyncService } from '../src/services/sync.js';
 
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -141,7 +142,7 @@ test("a sync's minutes for a title never land on its echo", () => {
   assert.deepEqual(s.sums(), []);
 });
 
-test('on start, sessions an earlier version made from an echo are removed, open echoes hidden; other play is kept', () => {
+test('on start, unconfirmed history survives even if earlier polls saw Steam', () => {
   const s = setup();
   const t0 = Date.now() - 20 * HOUR;
   const span = (ext, device, start, end, session = null) => s.db.prepare('INSERT INTO presence(account_id, ext_id, title, started_at, last_seen_at, ended_at, device, session_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -164,12 +165,13 @@ test('on start, sessions an earlier version made from an echo are removed, open 
   span('555', 'WindowsOneCore', t0 + 2 * HOUR, t0 + 3 * HOUR, session(s.halo, t0 + 2 * HOUR, 60, 'WindowsOneCore'));
   session(s.off, t0 - 20 * DAY, 95, 'WindowsOneCore');
   assert.deepEqual(s.svc.nowPlaying().map((p) => p.title), ['OFF']);
-  assert.equal(s.svc.dropSteamEchoes(), 1);
-  assert.equal(s.minutes(s.off), 30 + 95);
+  s.svc.hideSteamEchoes();
+  assert.equal(dropDoubledPresence(s.db), 0);
+  assert.equal(s.minutes(s.off), 30 + 95 + 276);
   assert.equal(s.minutes(s.halo), 60);
-  assert.deepEqual(s.svc.nowPlaying(), []);
+  assert.deepEqual(s.svc.nowPlaying().map(p => p.title), ['OFF'], 'a recorded sitting breaks the earlier echo chain');
   assert.deepEqual(s.sums(), []);
-  assert.equal(s.svc.dropSteamEchoes(), 0, 'nothing more on the next start');
+  assert.equal(dropDoubledPresence(s.db), 0, 'nothing more on the next start');
 });
 
 test('diagnostics name the echo among the titles Xbox reported', async () => {
@@ -241,4 +243,122 @@ test('an echo Xbox keeps dropping and reporting again stays one run, however man
   assert.ok(s.db.prepare('SELECT COUNT(*) n FROM presence WHERE account_id = ?').get(s.xb).n > 80);
   assert.equal(s.minutes(s.off), 0);
   assert.deepEqual(s.playing(), []);
+});
+
+function safetyPair({ merged = true, steamTitle = 'OFF', xboxTitle = 'OFF' } = {}) {
+  const s = setup({ merged });
+  const t = Date.now() - 8 * HOUR;
+  const steamEntry = s.db.prepare('SELECT * FROM entries WHERE account_id=?').get(s.steam);
+  s.db.prepare('UPDATE games SET title=?, norm_title=? WHERE id=?').run(steamTitle, steamTitle.toLowerCase(), steamEntry.game_id);
+  s.db.prepare('UPDATE entries SET title=? WHERE id=?').run(steamTitle, steamEntry.id);
+  s.db.prepare('UPDATE entries SET title=? WHERE id=?').run(xboxTitle, s.off);
+  const addSteam = (start, length, confidence = 'exact') => {
+    s.db.prepare(`INSERT INTO sessions(entry_id,source,kind,minutes,window_start,window_end,started_at,ended_at,confidence,created_at)
+      VALUES (?,'sync','play',?,?,?,?,?,?,?)`).run(steamEntry.id, length, start, start + length * MIN, start, start + length * MIN, confidence, t);
+    s.db.prepare('UPDATE entries SET playtime_min=playtime_min+? WHERE id=?').run(length, steamEntry.id);
+  };
+  const span = start => s.db.prepare(`INSERT INTO presence(account_id,ext_id,title,started_at,last_seen_at,ended_at,device)
+    VALUES (?,'1817966081',?,?,?,?,'WindowsOneCore')`).run(s.xb, xboxTitle, start, start + 90 * MIN, start + 90 * MIN);
+  const record = (start = t) => {
+    span(start);
+    s.svc.presenceSessions(s.xb);
+    return s.db.prepare('SELECT * FROM sessions WHERE entry_id=?').get(s.off);
+  };
+  return { ...s, t, addSteam, record };
+}
+
+for (const steamTitle of ['Risk of Rain 2', 'Risk of Rain Returns', 'Risk of Rain II']) {
+  test('Xbox PC keeps the original when Steam plays ' + steamTitle, () => {
+    const s = safetyPair({ merged: false, steamTitle, xboxTitle: 'Risk of Rain' });
+    s.steamPoll(s.t, true);
+    s.steamPoll(s.t + 2 * MIN, true);
+    assert.equal(s.record()?.minutes, 90);
+    assert.equal(s.record(s.t + 4 * HOUR)?.minutes, 90);
+    s.svc.hideSteamEchoes();
+    assert.equal(s.minutes(s.off), 180);
+    s.db.close();
+  });
+}
+
+test('a separately named or locked copy is not an echo across stores', () => {
+  const s = safetyPair({ merged: false });
+  s.db.prepare('UPDATE games SET merge_locked=1').run();
+  s.steamPoll(s.t, true);
+  s.steamPoll(s.t + 5 * MIN, true);
+  assert.equal(s.record()?.minutes, 90);
+  s.db.close();
+});
+
+test('a brief Steam sighting cannot erase an already finished Xbox session', () => {
+  const s = safetyPair();
+  s.steamPoll(s.t, true);
+  s.steamPoll(s.t + 2 * MIN, false);
+  s.record();
+  assert.equal(s.minutes(s.off), 90);
+  s.svc.hideSteamEchoes();
+  assert.equal(dropDoubledPresence(s.db), 0);
+  assert.equal(s.minutes(s.off), 90);
+  s.db.close();
+});
+
+test('a new PC sitting four hours after Steam is independent even for one game', () => {
+  const s = safetyPair();
+  s.steamPoll(s.t, true);
+  s.xboxPoll(s.t + MIN, [['1817966081', 'WindowsOneCore']]);
+  s.steamPoll(s.t + 2 * MIN, true);
+  s.steamPoll(s.t + 5 * MIN, false);
+  s.xboxPoll(s.t + 6 * MIN, []);
+  s.record(s.t + 4 * HOUR);
+  assert.equal(s.minutes(s.off), 90);
+  s.svc.hideSteamEchoes();
+  s.db.close();
+});
+
+for (const [scenario, offset, duration, confidence] of [
+  ['one minute at the end', 89, 15, 'exact'], ['one minute at the start', -14, 15, 'exact'],
+  ['an inferred clock', 0, 90, 'pinned'], ['one minute inside', 15, 1, 'exact']
+]) {
+  for (const order of ['Steam first', 'Xbox first']) {
+    test('overlap preserves play with ' + scenario + ', ' + order, () => {
+      const s = safetyPair();
+      if (order === 'Steam first') s.addSteam(s.t + offset * MIN, duration, confidence);
+      s.record();
+      if (order === 'Xbox first') s.addSteam(s.t + offset * MIN, duration, confidence);
+      assert.equal(dropDoubledPresence(s.db), 0);
+      assert.equal(s.minutes(s.off), 90);
+      assert.deepEqual(s.sums(), []);
+      s.db.close();
+    });
+  }
+}
+
+for (const edit of ['note', 'clock', 'metered', 'excluded']) {
+  test('exact overlap keeps a protected Xbox record with ' + edit, () => {
+    const s = safetyPair();
+    const play = s.record();
+    if (edit === 'note') s.db.prepare('UPDATE sessions SET note=? WHERE id=?').run('Beat the final boss!', play.id);
+    if (edit === 'clock') s.db.prepare('UPDATE sessions SET started_at=started_at-1000 WHERE id=?').run(play.id);
+    if (edit === 'metered') s.db.prepare("UPDATE accounts SET state='{}' WHERE id=?").run(s.xb);
+    if (edit === 'excluded') s.db.prepare('UPDATE entries SET excluded=1 WHERE id=?').run(s.off);
+    s.addSteam(s.t - MIN, 92);
+    assert.equal(dropDoubledPresence(s.db), 0);
+    assert.equal(s.minutes(s.off), 90);
+    assert.deepEqual(s.sums(), []);
+    s.db.close();
+  });
+}
+
+test('an exact, unedited double count can be undone without the next sync deleting it again', () => {
+  const s = safetyPair();
+  s.record();
+  s.addSteam(s.t, 90);
+  assert.equal(dropDoubledPresence(s.db), 1);
+  assert.equal(s.minutes(s.off), 0);
+  const fix = s.db.prepare('SELECT id FROM changes ORDER BY id DESC LIMIT 1').get();
+  assert.ok(fix);
+  undoChange(s.db, fix.id);
+  assert.equal(s.minutes(s.off), 90);
+  assert.equal(dropDoubledPresence(s.db), 0);
+  assert.deepEqual(s.sums(), []);
+  s.db.close();
 });

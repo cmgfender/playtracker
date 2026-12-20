@@ -396,7 +396,7 @@ describe('playtime in batches (player/stats): a big library in a few requests', 
       assert.equal(first, DEVICE_BATCH_READS, `the phone's batch allowance (${first})`);
       assert.equal(h.entries(acc.id).length, 10 * first, 'every batched title imported, the rest deferred');
       assert.equal(statsCalls(x), 0, 'the rest wait for the next batch, not one-by-one reads at ten times the cost');
-      assert.match(h.lastSync(acc.id).error || '', /deferred/);
+      assert.match(h.lastSync(acc.id).error || '', /205 titles left in this iPhone import/);
       assert.equal(h.svc.account(acc.id).state.deferred_by, 'device');
       assert.equal(x.count('screenshots') + x.count('gameclips') + x.count('achievements'), 0, 'achievements wait until the import is in: the hour\'s requests go to the titles');
       let a = await h.account(acc.id);
@@ -2075,11 +2075,11 @@ describe('more edge cases', () => {
       assert.equal(p1.status, 200);
       clock.advance(HOUR);
       assert.equal((await h.sync(acc.id)).status, 200, 'still syncing with the stored key');
-      // a real key change
+      // The replacement key must already belong to this player at Save.
+      x.key = 'new-key-0002';
       const p2 = await h.patch(`/accounts/${acc.id}`, { config: { api_key: 'new-key-0002' } });
       assert.equal(p2.status, 200);
       assert.ok(!JSON.stringify(p2.body).includes('new-key-0002'), 'the key is never echoed');
-      x.key = 'new-key-0002';
       clock.advance(HOUR);
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);

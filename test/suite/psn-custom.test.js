@@ -350,7 +350,7 @@ describe('PSN gamelist v2: paging, durations, titles', () => {
     assertHealthy(t);
   });
 
-  test('paging stops on an explicit null nextOffset, and on an empty page that still claims more', async (tc) => {
+  test('paging ends at a null nextOffset and rejects an empty page that promises more', async (tc) => {
     const t = await fresh(tc);
     const psn = fakePsn(psnTitle({ id: 'PPSA21000_00', name: 'Only Page', minutes: 50, first: T0 - 9 * DAY, last: T0 - DAY, count: 2 }));
     psn.endStyle = 'null';
@@ -363,8 +363,10 @@ describe('PSN gamelist v2: paging, durations, titles', () => {
       : undefined);
     clock.advance(HOUR);
     const r = await t.syncNow(acc.id);
-    assert.equal(r.status, 200, r.text);
+    assert.equal(r.status, 502, r.text);
+    assert.match(r.text, /incomplete game list/);
     assert.equal(psn.count('gamelist'), 2, 'an empty page ends paging');
+    assert.equal(t.entry(acc.id, 'PPSA21000_00').missing_since, null);
     assert.equal(t.entry(acc.id, 'PPSA21000_00').playtime_min, 50, 'nothing lost');
   });
 

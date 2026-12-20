@@ -1,5 +1,7 @@
 // Import, export, Yamtrack, backups and the brief.
 import { tx } from '../../db.js';
+import { DatabaseSync } from 'node:sqlite';
+import { takeSecrets } from '../../services/secrets.js';
 import { restoreHandler } from '../../services/restore.js';
 import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
@@ -162,23 +164,44 @@ export function register(r, app, ctx) {
       + '(achievements only on entries that have them; importing ignores them - they come back from the platform). CSV: unchanged columns.',
   });
 
-  r.get('/api/v1/backup', async (c) => {
-    if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
+  // Share only an independent snapshot on the phone. Local recovery
+  // backups must stay usable, including their original account sign-ins.
+  async function download(c, source, filename) {
     // Each download owns its snapshot and .partial, even across simultaneous server instances.
     const tmp = path.join(os.tmpdir(), `${BRAND.backupStem}-backup-${randomUUID()}.db`);
     // a read-only connection of its own: SQLite refuses VACUUM while a statement is running on the
     // app's connection (an export still downloading); either way it copies one consistent snapshot.
     // Made in a worker thread and streamed from disk: the server neither waits nor holds the copy in memory.
     // the copy is removed however the download ends, even when it is cancelled while being made
-    const drop = () => fs.unlink(tmp, () => {});
+    const drop = () => {
+      for (const suffix of ['', '-wal', '-shm']) fs.unlink(tmp + suffix, () => {});
+    };
     let gone = false;
     c.res.on('close', () => { gone = true; });
     let bytes;
-    try { bytes = await snapshotAsync({ db, dbFile: app.dbFile, dest: tmp }); } catch (err) { drop(); throw err; }
+    try {
+      bytes = await snapshotAsync({ db, dbFile: source, dest: tmp });
+      if (app.runtime === 'ios') {
+        const copy = new DatabaseSync(tmp, /** @type {any} */ ({ uncounted: true }));
+        try {
+          takeSecrets(copy, { sharing: true });
+          copy.exec('VACUUM');
+          copy.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        } finally { copy.close(); }
+        bytes = fs.statSync(tmp).size;
+      }
+    } catch (err) { drop(); throw err; }
     if (gone || c.res.destroyed) { drop(); return undefined; }
-    c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${BRAND.backupStem}-${new Date().toISOString().slice(0, 10)}.db"`, 'Content-Length': bytes });
+    c.stream(200, 'application/vnd.sqlite3', {
+      ...(app.runtime === 'ios' ? { 'X-Vestigo-Sign-Ins': 'removed' } : {}),
+      'Content-Disposition': `attachment; filename="${filename}"`, 'Content-Length': bytes,
+    });
     pipeline(fs.createReadStream(tmp), c.res, drop);
     return undefined;
+  }
+  r.get('/api/v1/backup', (c) => {
+    if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
+    return download(c, app.dbFile, `${BRAND.backupStem}-${new Date().toISOString().slice(0, 10)}.db`);
   }, { summary: 'Download a consistent SQLite backup' });
 
   // automatic backups kept on the server (see services/backup.js)
@@ -207,6 +230,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/backups/:name', (c) => {
     if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
     const file = backupFile(c.params.name);
+    if (app.runtime === 'ios') return download(c, file, c.params.name);
     c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': fs.statSync(file).size });
     fs.createReadStream(file).on('error', () => c.res.destroy()).pipe(c.res);
     return undefined;
