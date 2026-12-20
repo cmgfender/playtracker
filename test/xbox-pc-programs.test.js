@@ -97,10 +97,10 @@ test('Xbox: PC programs cost no stat request; one the library has on Steam is no
   } finally { await h.close(); }
 });
 
-async function addSteam(h, title) {
+async function addSteam(h, title, minutes = 90) {
   const r = await h.post('/accounts', { platform: 'steam', name: 'Steam', sync: false, config: { api_key: 's'.repeat(32), steam_id: '76561198000000000' } });
   assert.equal(r.status, 200, r.text);
-  const report = await h.post('/accounts/' + r.body.id + '/report', { games: [{ id: '888', title, playtime_minutes: 90 }] });
+  const report = await h.post('/accounts/' + r.body.id + '/report', { games: [{ id: '888', title, playtime_minutes: minutes }] });
   assert.equal(report.status, 200, report.text);
   return h.entry(r.body.id, '888');
 }
@@ -156,7 +156,93 @@ test('Xbox first import keeps a PC game even if Steam already has its sequel', a
   } finally { await h.close(); }
 });
 
-for (const scenario of ['Steam copy removed mid-sync', 'Xbox achievement saved']) {
+for (const [description, steamDate, nextXboxDate] of [
+  ['Steam never reported a launch', null, T0 - DAY],
+  ['Steam has an older launch', T0 - 2 * DAY, T0 - DAY],
+  ['Xbox replies with an older time', T0 - 2 * DAY, T0 - 3 * DAY],
+  ['Xbox omits its time', T0 - 2 * DAY, null],
+]) {
+  test(`Xbox PC keeps the latest launch without adding time when ${description}`, async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      x.title('444', program('Glass Harbor', T0 - DAY));
+      const a = await h.link(x);
+      await h.sync(a.id);
+      const original = h.entry(a.id, '444');
+      const steam = await addSteam(h, 'Glass Harbor', 0);
+      assert.equal(steam.game_id, original.game_id);
+      h.db.prepare('UPDATE entries SET last_played_at = ? WHERE id = ?').run(steamDate, steam.id);
+      x.title('444', { lastPlayed: nextXboxDate });
+      for (let pass = 0; pass < 2; pass++) {
+        clock.advance(DAY);
+        assert.equal((await h.sync(a.id)).status, 200);
+        const kept = h.entry(a.id, '444');
+        assert.equal(kept?.id, original.id, 'the Xbox launch is the only evidence of the last play');
+        assert.equal(kept.last_played_at, T0 - DAY);
+        assert.equal(kept.missing_since, null);
+        assert.equal(kept.playtime_min, 0);
+        assert.equal(h.entry(steam.account_id, '888').last_played_at, steamDate);
+      }
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
+    } finally { await h.close(); }
+  });
+}
+
+test('Xbox PC recovers a missing launch, never estimates Steam minutes and retires the copy only after Steam catches up', async () => {
+  const h = await setup();
+  try {
+    const steam = await addSteam(h, 'Glass Harbor', 0);
+    const x = new FakeXbl();
+    x.title('444', program('Glass Harbor', T0 - DAY));
+    const a = await h.link(x);
+    for (const lastPlayed of [T0 - DAY, T0 + DAY, T0 + DAY]) {
+      clock.advance(DAY);
+      x.title('444', { lastPlayed });
+      assert.equal((await h.sync(a.id)).status, 200);
+      const entry = h.entry(a.id, '444');
+      assert.equal(entry?.game_id, steam.game_id);
+      assert.equal(entry.last_played_at, lastPlayed);
+      assert.equal(entry.playtime_min, 0);
+      assert.equal(entry.missing_since, null);
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
+    }
+    h.db.prepare('UPDATE entries SET last_played_at = ? WHERE id = ?').run(T0 + DAY, steam.id);
+    clock.advance(DAY);
+    await h.sync(a.id);
+    assert.equal(h.entry(a.id, '444'), undefined);
+    assert.equal(h.entry(steam.account_id, '888').last_played_at, T0 + DAY);
+    assert.equal(x.calls.filter(c => c.ep === 'stats').length, 0);
+  } finally { await h.close(); }
+});
+
+for (const update of ['Steam date cleared', 'later Xbox launch recorded']) {
+  test(`Xbox PC keeps the freshest timestamp when a request is in flight: ${update}`, async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      x.title('444', program('Glass Harbor', T0 - 2 * DAY));
+      const a = await h.link(x);
+      await h.sync(a.id);
+      const entry = h.entry(a.id, '444');
+      const steam = await addSteam(h, 'Glass Harbor', 0);
+      const cleared = update === 'Steam date cleared';
+      const stamp = h.db.prepare('UPDATE entries SET last_played_at = ? WHERE id = ?');
+      stamp.run(cleared ? T0 - DAY : null, steam.id);
+      x.title('444', { lastPlayed: T0 - DAY });
+      x.title('555', { name: 'Second title', lastPlayed: T0 - 10 * DAY, minutes: 50 });
+      x.on.stats = () => { stamp.run(cleared ? null : T0, cleared ? steam.id : entry.id); };
+      clock.advance(DAY);
+      assert.equal((await h.sync(a.id)).status, 200);
+      const kept = h.entry(a.id, '444');
+      assert.equal(kept?.last_played_at, cleared ? T0 - DAY : T0);
+      assert.equal(kept.missing_since, null);
+      assert.equal(kept.playtime_min, 0);
+    } finally { await h.close(); }
+  });
+}
+
+for (const scenario of ['Steam copy removed mid-sync', 'Steam date cleared mid-sync', 'Xbox achievement saved']) {
   test(`Xbox PC cleanup rechecks before deleting a shared copy: ${scenario}`, async () => {
     const h = await setup();
     try {
@@ -167,10 +253,14 @@ for (const scenario of ['Steam copy removed mid-sync', 'Xbox achievement saved']
       const entry = h.entry(a.id, '444');
       const steam = await addSteam(h, 'Balatro');
       assert.equal(steam.game_id, entry.game_id);
-      if (scenario === 'Steam copy removed mid-sync') {
+      h.db.prepare('UPDATE entries SET last_played_at = ? WHERE id = ?').run(T0 - DAY, steam.id);
+      if (scenario !== 'Xbox achievement saved') {
         // The next title's stat read yields after Balatro was identified as a duplicate.
         x.title('555', { name: 'Pentiment', lastPlayed: T0 - 10 * DAY, minutes: 50 });
-        x.on.stats = () => { h.db.prepare('DELETE FROM entries WHERE id = ?').run(steam.id); };
+        x.on.stats = () => {
+          const sql = scenario === 'Steam copy removed mid-sync' ? 'DELETE FROM entries WHERE id = ?' : 'UPDATE entries SET last_played_at = NULL WHERE id = ?';
+          h.db.prepare(sql).run(steam.id);
+        };
       } else {
         h.db.prepare(`INSERT INTO achievements (entry_id, ach_id, unlocked, first_seen_at, updated_at)
           VALUES (?, 'a1', 1, ?, ?)`).run(entry.id, T0, T0);
@@ -183,8 +273,44 @@ for (const scenario of ['Steam copy removed mid-sync', 'Xbox achievement saved']
       assert.equal(h.entry(a.id, '444').id, entry.id);
       if (scenario === 'Steam copy removed mid-sync') {
         assert.equal(h.entry(steam.account_id, steam.ext_id), undefined);
+      } else if (scenario === 'Steam date cleared mid-sync') {
+        assert.equal(h.entry(steam.account_id, steam.ext_id).last_played_at, null);
+        assert.equal(h.entry(a.id, '444').last_played_at, T0 - DAY);
       } else {
         assert.equal(h.db.prepare('SELECT unlocked FROM achievements WHERE entry_id = ?').get(entry.id).unlocked, 1);
+      }
+    } finally { await h.close(); }
+  });
+}
+
+for (const [name, change, value] of [
+  ['a known first play', 'first_played_at', T0 - 10 * DAY],
+  ['a play count', 'play_count', 1],
+  ['a session date', 'last_session_at', T0 - DAY],
+  ['a Librarian correction to zero', 'hist', JSON.stringify({ library_adjustment: -60 })],
+  ['a previous nonzero reading', 'snapshots', 60],
+]) {
+  test(`Xbox PC cleanup protects ${name} even when Steam covers the latest launch`, async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      x.title('444', program('Glass Harbor', T0 - DAY));
+      const a = await h.link(x);
+      await h.sync(a.id);
+      const original = h.entry(a.id, '444');
+      const steam = await addSteam(h, 'Glass Harbor');
+      h.db.prepare('UPDATE entries SET last_played_at = ? WHERE id = ?').run(T0, steam.id);
+      const snapshot = change === 'snapshots';
+      const sql = snapshot ? 'UPDATE snapshots SET playtime_min = ? WHERE entry_id = ?' : `UPDATE entries SET ${change} = ? WHERE id = ?`;
+      assert.equal(h.db.prepare(sql).run(value, original.id).changes, 1);
+      clock.advance(DAY);
+      assert.equal((await h.sync(a.id)).status, 200);
+      const kept = h.entry(a.id, '444');
+      assert.equal(kept?.id, original.id);
+      if (snapshot) {
+        assert.equal(h.db.prepare('SELECT MAX(playtime_min) n FROM snapshots WHERE entry_id = ?').get(kept.id).n, value);
+      } else {
+        assert.equal(kept[change], value);
       }
     } finally { await h.close(); }
   });
