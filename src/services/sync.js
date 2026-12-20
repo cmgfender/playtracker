@@ -632,13 +632,22 @@ export class SyncService {
       background: () => this.presencePaused,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
-      // a title the library tracks on a Steam account (the Xbox app on a PC lists Steam's launches too)
-      onSteam: (title) => {
+      // Only an exact normalized Steam listing can suppress a PC import. A related title
+      // (e.g. a sequel) or a copy the user keeps on another game is not the same game.
+      onSteam: (title, gameId) => {
         const norm = normalizeTitle(String(title || ''));
         if (!norm) return false;
-        steamTitles ??= this.db.prepare(`SELECT DISTINCT g.norm_title n FROM entries e JOIN accounts a ON a.id = e.account_id AND a.platform = 'steam'
-          JOIN games g ON g.id = e.game_id WHERE e.account_id != ? AND e.excluded = 0`).all(account.id).map((r) => r.n).filter(Boolean);
-        return steamTitles.some((n) => sameTitleFamily(norm, n));
+        if (!steamTitles) {
+          steamTitles = new Map();
+          const rows = this.db.prepare(`SELECT e.title, e.game_id FROM entries e JOIN accounts a ON a.id = e.account_id
+            WHERE a.platform = 'steam' AND e.account_id != ? AND e.excluded = 0 AND e.missing_since IS NULL`).all(account.id);
+          for (const row of rows) {
+            const key = normalizeTitle(row.title);
+            if (!steamTitles.has(key)) steamTitles.set(key, new Set());
+            steamTitles.get(key).add(row.game_id);
+          }
+        }
+        return gameId == null ? steamTitles.has(norm) : steamTitles.get(norm)?.has(gameId) === true;
       },
       // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
       keepState: (fields) => {
@@ -700,19 +709,17 @@ export class SyncService {
         if (!live()) throw new Error('Account not found');
         // a list cut off at the platform's cap: titles it no longer shows were not removed
         if (capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
-        // titles the provider now says are not this account's games (Steam's play seen by the Xbox
-        // app): an earlier import's copy with nothing of its own (no hours, no plays, no history you
-        // set) is removed, as a fresh import would never have made it; one that holds something is
-        // listed as gone, like a title that left the library, so the Librarian can clear it
+        // Steam may have been unlinked or the games split during the network request.
+        // Recheck ownership in this transaction. Only discard an empty Xbox copy when
+        // Steam still backs the very same game. Never delete the game or its edits here.
         if (retire.length) {
-          const gone = db.prepare(`SELECT id, game_id FROM entries WHERE account_id = ? AND playtime_min = 0 AND baseline_min = 0 AND excluded = 0
+          retired = db.prepare(`DELETE FROM entries WHERE account_id = ? AND platform = 'xbox'
+            AND playtime_min = 0 AND baseline_min = 0 AND excluded = 0
             AND json_extract(hist, '$.manual') IS NULL AND NOT EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id)
-            AND ext_id IN (SELECT value FROM json_each(?))`).all(account.id, JSON.stringify(retire));
-          for (const e of gone) {
-            db.prepare('DELETE FROM entries WHERE id = ?').run(e.id);
-            db.prepare('DELETE FROM games WHERE id = ? AND NOT EXISTS (SELECT 1 FROM entries WHERE game_id = ?)').run(e.game_id, e.game_id);
-          }
-          if (gone.length) retired = gone.length;
+            AND NOT EXISTS (SELECT 1 FROM achievements WHERE entry_id = entries.id)
+            AND EXISTS (SELECT 1 FROM entries s JOIN accounts a ON a.id = s.account_id
+              WHERE s.game_id = entries.game_id AND a.platform = 'steam' AND s.excluded = 0 AND s.missing_since IS NULL)
+            AND ext_id IN (SELECT value FROM json_each(?))`).run(account.id, JSON.stringify(retire)).changes;
           db.prepare('UPDATE entries SET missing_since = COALESCE(missing_since, ?) WHERE account_id = ? AND playtime_min = 0 AND ext_id IN (SELECT value FROM json_each(?))').run(now, account.id, JSON.stringify(retire));
         }
         // with the state fetched in this sync (e.g. the account creation date that bounds history)

@@ -556,7 +556,7 @@ export const xbox = {
       // One the library tracks on Steam is Steam's play seen by the Xbox app: nothing of this
       // account's; otherwise it is tracked from live presence, as before
       if (pcProgram(t)) {
-        if (ctx.onSteam?.(t.name)) { echoes.push(extId); continue; }
+        if (ctx.onSteam?.(t.name, existing?.game_id)) { echoes.push(extId); continue; }
         programs++;
         unmetered[extId] = 1;
         items.push({ ...base, playtimeMin: existing?.playtime_min ?? 0, ...(existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {}) });
