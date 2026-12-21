@@ -72,19 +72,19 @@ export async function tools(id, issue, stale = () => false) {
     return fixSheet({ title: 'Merge into ' + esc(g.title) + '?', lead: 'Choose another game to move its copies, hours and sessions here.',
       choices: [correction(el => [{ type: 'merge', game: id, expected_game: expectedGame(g), source: pick.picked(el), expected_source: pick.expected() }], 'Merge games', pick)] });
   };
-  const split = e => () => fixSheet({ title: 'Separate this release?', lead: esc(e.title) + ' · ' + source(e),
-    choices: [correction(() => [{ type: 'split', game: id, expected_game: expectedGame(g), entry: e.id }], 'Separate release')] });
-  const platform = e => () => fixSheet({ title: 'Correct platform', lead: source(e), choices: [{ id: 'platform', cta: 'Set platform',
+  const split = e => () => fixSheet({ onRefresh:rerender, title: 'Separate this release?', lead: esc(e.title) + ' · ' + source(e),
+    choices: [correction(() => [{ type: 'split', game: id, expected_game: expectedGame(g), expected_copy:e.copy_version, entry: e.id }], 'Separate release')] });
+  const platform = e => () => fixSheet({ onRefresh:rerender, title: 'Correct platform', lead: source(e), choices: [{ id: 'platform', cta: 'Set platform',
     input: '<label>Played on<input class="input" placeholder="PS2" id="lr-console"></label>',
     ready: el => !!el.querySelector('#lr-console').value.trim(),
-    request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { expected_game: expectedGame(g), played_on: el.querySelector('#lr-console').value } })(dry) }] });
+    request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { expected_game: expectedGame(g), expected_copy:e.copy_version, played_on: el.querySelector('#lr-console').value } })(dry) }] });
   const afterEnding = e => () => {
     const kept = !!e.meta?.kept_playing;
     const action = kept ? 'Remove this detail' : 'Save this detail';
-    return fixSheet({title:kept ? 'Remove “kept playing”?' : 'Played after the ending?',
+    return fixSheet({onRefresh:rerender,title:kept ? 'Remove “kept playing”?' : 'Played after the ending?',
       lead:esc(g.title)+' · '+source(e),
       choices:[{id:'after',cta:action,preview:()=>`<p>${kept?'Remove the note about playing after the ending.':'Remember that you beat it and kept playing.'} Your finish date, status and hours stay the same.</p>`,
-        request:fixCall('/entries/'+e.id,{method:'PATCH',body:{kept_playing:!kept}})}]});
+        request:fixCall('/entries/'+e.id,{method:'PATCH',body:{expected_game:expectedGame(g), expected_copy:e.copy_version, kept_playing:!kept}})}]});
   };
   const manualPlays=g.entries.filter(e=>e.kind==='playthrough' && !e.excluded);
   const noTime = !ledger.total && manualPlays.length;

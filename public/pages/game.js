@@ -1002,20 +1002,21 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     const assumed = kind === 'assumed';
     const choices = [
       { id: 'count', label: assumed ? 'Count the guess' : 'Count it', desc: assumed ? 'Keep these assumed hours in this game and your totals.' : 'These hours are their own play. They count toward this game and your totals.',
-        current: !en.excluded, cta: 'Count it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), excluded: false } }) },
+        current: !en.excluded, cta: 'Count it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), expected_copy: en.copy_version, excluded: false } }) },
       { id: 'nocount', label: assumed ? 'Don’t count the guess' : 'Don’t count it', desc: assumed ? 'Leave the guessed hours out. If you know the real hours, log them by hand.' : 'It is the same play as another copy (a mirror, an old import). Its hours leave your totals; nothing is deleted.',
-        current: !!en.excluded, cta: 'Stop counting it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), excluded: true } }) },
+        current: !!en.excluded, cta: 'Stop counting it', request: fixCall(`/entries/${en.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), expected_copy: en.copy_version, excluded: true } }) },
     ];
     if (!assumed && many) {
-      choices.push({ id: 'split', label: 'It’s a different game', desc: 'Make it a game of its own, with its hours and sessions.', cta: 'Make it its own game', request: fixCall(`/entries/${en.id}/split`, { body: { expected_game: expectedGame(g) } }) });
+      choices.push({ id: 'split', label: 'It’s a different game', desc: 'Make it a game of its own, with its hours and sessions.', cta: 'Make it its own game', request: fixCall(`/entries/${en.id}/split`, { body: { expected_game: expectedGame(g), expected_copy: en.copy_version } }) });
     }
     if (!assumed) {
       const pick = gamePickInput('mv', { exclude: [g.id] });
       choices.push({ id: 'move', label: 'It belongs to another game', desc: 'Move it, with its hours, into a game you pick.', cta: 'Move it', waiting: 'Pick the game it belongs to.', ...pick,
-        request: (dry, el) => fixCall(`/entries/${en.id}/move`, { body: { game_id: pick.picked(el), expected_game: expectedGame(g), expected_target: pick.expected() } })(dry) });
+        request: (dry, el) => fixCall(`/entries/${en.id}/move`, { body: { game_id: pick.picked(el), expected_game: expectedGame(g), expected_copy: en.copy_version, expected_target: pick.expected() } })(dry) });
     }
     const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${en.achievements.total} achievements` : ''].filter(Boolean).join(' · ');
     const m = fixSheet({
+      onRefresh: rerender,
       title: assumed ? `Are the ${hrs(en.playtime_min)} assumed for ${esc(plat(en.platform).label)} right?` : en.kind==='playthrough' ? 'Move or count this play' : 'What is this copy?',
       lead: assumed ? `${esc(plat(en.platform).label)} reports no playtime for it, so its hours are a guess from its achievements.`
         : `${platDot(en.platform)}<b>${esc(entryName(en))}</b>${en.title !== g.title ? ` · ${esc(en.title)}` : ''} · <b>${en.kind==='playthrough' && !en.playtime_min ? 'Hours unknown' : exactPlaytime(en.playtime_min)}</b>${facts ? ` · ${facts}` : ''}`,
@@ -1056,7 +1057,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
     if (memory && en.year_options && !h.manual && !h.window) return editPlayYear(g,en);
     if (memory && !h.manual && !h.window) return whenDialog(en.id, {entry:en,game:g,onDone:rerender});
     const warn = h.conflicts?.length && !h.acknowledged && h.mode !== 'undated';
-    const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body: { ...body, expected_game: expectedGame(g) } });
+    const call = (body) => fixCall(`/entries/${en.id}/history`, { method: 'PATCH', body: { ...body, expected_game: expectedGame(g), expected_copy: en.copy_version } });
     const choices = [];
     if (h.window && !h.manual && h.mode !== 'undated' && !h.enrich_pending) choices.push({ id: 'confirm', label: 'The guess is right', desc: `Keep these dates. ${BRAND.name} stops re-guessing them.`, cta: 'Keep these dates', request: call({ confirm: true }) });
     choices.push({ id: 'set', label: 'I know when I played it', desc: 'Say when you started and stopped, or split it into stretches (100 hours in 2024, then 1 in 2026). The clues are right beside you.', cta: 'Set the dates…', open: () => whenDialog(en.id, { entry: en, game: g, onDone: rerender }) });
@@ -1066,6 +1067,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
       : { id: 'undated', label: 'Leave it out of charts', desc: 'The hours still count toward the game and your lifetime total, just not on any day or month.', cta: 'Leave out of charts', request: call({ mode: 'undated' }) });
     if (!memory && ((h.manual && !byHandEntry(en)) || h.mode === 'undated')) choices.push({ id: 'reset', label: `Go back to ${BRAND.name}’s guess`, desc: `Forget your dates. ${BRAND.name} dates the hours from the clues again.`, cta: `Use ${BRAND.name}’s guess`, request: call({ reset: true }) });
     return fixSheet({
+      onRefresh: rerender,
       title: `When did you play these ${memory ? exactPlaytime(h.minutes) : hrs(h.minutes)}?`,
       lead: memory ? `<span class="hx-why">${esc(entryName(en))}. These dates tell ${BRAND.name} where to show your hours in charts. Your total stays the same.</span><span class="hx-now">${datedLine(en)}</span>${warn ? conflictList(h.conflicts) : ''}` :
         `<span class="hx-why">${platDot(en.platform)}${esc(entryName(en))} reports ${hrs(h.minutes)} played before ${BRAND.name} started watching, but not when. The hours are real and always count; the dates only decide which days, months and years they show up in.</span>

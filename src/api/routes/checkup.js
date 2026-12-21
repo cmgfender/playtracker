@@ -92,14 +92,33 @@ export function register(r, app, ctx) {
     if (!Array.isArray(c.body?.game_ids)) throw new HttpError(400, 'Choose one or more games.');
     const ids = readPicks(c.body.game_ids.map((g) => ({ game_id: g })), { values: false });
     if (!ids?.length) throw new HttpError(400, 'game_ids must name at least one game');
-    const keys = ids.map((x) => checkKey(id, x.game_id));
-    const label = `Marked ${plural(keys.length, 'game')} as right (Checkup)`;
+    let keys = ids.map(x => checkKey(id,x.game_id));
+    const copies = c.body.copies;
+    if (id === 'gone' && copies !== undefined) {
+      const selected = new Set(ids.map(x => x.game_id));
+      if (!Array.isArray(copies) || !copies.length || copies.length > 200)
+        throw new HttpError(400, 'Choose between 1 and 200 missing copies.');
+      // Validate the entire selection before writing even the first answer.
+      const open = new Map(findingItems(db,id).map(x=>[x.why.entry_id,x]));
+      keys = copies.map(copy => {
+        const current = open.get(copy?.entry_id);
+        if (!current || !selected.has(current.game_id) || copy.game_id !== current.game_id ||
+            copy.copy_version !== current.why.copy_version)
+          throw new HttpError(409, 'The missing copies changed. Nothing was marked. Review the current list.');
+        open.delete(copy.entry_id);
+        return checkKey(id,copy.game_id,copy.copy_version);
+      });
+      if (new Set(copies.map(x=>x.game_id)).size !== selected.size)
+        throw new HttpError(400, 'Select the missing copies for each game.');
+    }
+    const what = id === 'gone' && copies !== undefined ? (keys.length===1 ? '1 copy' : keys.length+' copies') : plural(keys.length,'game');
+    const label = `Marked ${what} as right (Checkup)`;
     return fix(c, { kind: 'dismiss', label, scope: { keys } }, () => {
       const keep = db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING');
       for (const k of keys) keep.run(k, Date.now());
       return { ok: true, count: keys.length };
     });
-  }, { summary: '"This is right": the games are left out of the check from now on. A fix, undoable', body: '{ game_ids: [id] }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
+  }, { summary: '"This is right": the games are left out of the check from now on. A fix, undoable', body: '{ game_ids: [id], copies?: [{game_id,entry_id,copy_version}] for missing copies }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
 
   r.get('/api/v1/games/:id/checkup', (c) => {
     const out = gameCheckup(db, routeId(c.params.id));

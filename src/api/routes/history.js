@@ -1,3 +1,4 @@
+import { checkSelectedCopy } from '../../services/copy-review.js';
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
 import { samePlayReview } from '../../services/platforms.js';
 import { prepareSession } from './sessions.js';
@@ -338,6 +339,7 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     const b = c.body || {};
     if (!('memory_year' in b)) checkSelectedGame(db, e.game_id, b.expected_game);
+    checkSelectedCopy(e, b.expected_copy);
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
     const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let ${BRAND.name} date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
@@ -525,7 +527,7 @@ export function register(r, app, ctx) {
             AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''} ORDER BY e.baseline_min DESC`).all(...args)
         .map((r) => ({ r, ctx: historyContext(db, r.id) })).filter((x) => x.ctx?.conflicts.length)
         .map(({ r, ctx }) => ({
-          entry_id: r.id, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: ctx.account_name, minutes: ctx.minutes,
+          entry_id: r.id, copy_version: ctx.copy_version, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: ctx.account_name, minutes: ctx.minutes,
           manual: ctx.manual, window: ctx.window, conflicts: ctx.conflicts, marks: ctx.marks, unlocks: { before_tracking: ctx.unlocks.before_tracking, by_month: ctx.unlocks.by_month },
         }));
       return {
@@ -536,7 +538,7 @@ export function register(r, app, ctx) {
           const h = JSON.parse(r.hist || '{}');
           const ctx = historyContext(db, r.id);
           return {
-            entry_id: r.id, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: r.account_name,
+            entry_id: r.id, copy_version: ctx.copy_version, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: r.account_name,
             minutes: r.baseline_min, uncertain_minutes: Math.round(r.unc), confidence: h.inference?.confidence || null, window: h.inference?.window || null,
             undated: h.inference?.undated || 0, reasons: h.inference?.reasons || [],
             evidence: { first_played_at: h.first_played_at || null, last_played_at: h.last_played_at || null, date_added: h.date_added || null, release_at: h.release_at || null, tracking_start: h.tracking_start || null },

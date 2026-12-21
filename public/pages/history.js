@@ -35,7 +35,7 @@ export async function historyPage(view, stale) {
   };
   const row = (it) => {
     const ev = evidenceLine(it);
-    return `<div class="item hist-row" data-entry="${it.entry_id}" data-period style="align-items:flex-start;padding:14px 4px">
+    return `<div class="item hist-row" data-entry="${it.entry_id}" data-copy="${esc(it.copy_version || '')}" data-period style="align-items:flex-start;padding:14px 4px">
       ${cover({ title: it.title, cover_url: it.cover_url }, 'sm')}
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
@@ -55,7 +55,7 @@ export async function historyPage(view, stale) {
       </div></div>`;
   };
   // your dates (or estimates you confirmed) that the evidence disagrees with
-  const checkRow = (it) => `<div class="item hist-check" data-entry="${it.entry_id}" style="align-items:flex-start;padding:14px 4px">
+  const checkRow = (it) => `<div class="item hist-check" data-entry="${it.entry_id}" data-copy="${esc(it.copy_version || '')}" style="align-items:flex-start;padding:14px 4px">
       ${cover({ title: it.title, cover_url: it.cover_url }, 'sm')}
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
@@ -110,7 +110,11 @@ export async function historyPage(view, stale) {
   const done = (el, msg, r) => {
     if (el.matches('.hist-row') && !el.dataset.done) { el.dataset.done = '1'; offset--; }
     el.style.opacity = '.45'; el.querySelectorAll('button,select,input').forEach((x) => { x.disabled = true; }); if (msg) changeToast(r?.change, rerender, msg); };
-  const patch = (entry, body) => api(`/entries/${entry}/history`, { method: 'PATCH', body });
+  const patch = (row, body) => {
+    const id = row.dataset?.entry ?? row.entry_id;
+    const expected_copy = row.dataset?.copy || row.copy_version;
+    return api(`/entries/${id}/history`, { method:'PATCH', body:{ ...body, expected_copy } });
+  };
   let revision = 0;
   const invalidateSteam = () => { ++revision; view.querySelector('#lic-res').textContent = ''; };
   view.querySelector('#lic-text')?.addEventListener('input',invalidateSteam);
@@ -118,13 +122,13 @@ export async function historyPage(view, stale) {
   view.addEventListener('change', periodChange);
   view.addEventListener('click', async (e) => {
     const ck = e.target.closest('.hist-check');
-    if (ck && e.target.closest('[data-exact]')) return whenDialog(Number(ck.dataset.entry), { onDone: rerender });
+    if (ck && e.target.closest('[data-exact]')) return whenDialog(Number(ck.dataset.entry), { expectedCopy:ck.dataset.copy, onDone: rerender });
     if (ck && e.target.closest('[data-auto]')) {
-      try { done(ck, `Back to ${BRAND.name}’s guess`, await patch(ck.dataset.entry, { reset: true })); } catch (err) { fail(err); }
+      try { done(ck, `Back to ${BRAND.name}’s guess`, await patch(ck, { reset: true })); } catch (err) { fail(err); }
       return undefined;
     }
     if (ck && e.target.closest('[data-keep]')) {
-      try { done(ck, 'Your dates are kept', await patch(ck.dataset.entry, { acknowledge: true })); } catch (err) { fail(err); }
+      try { done(ck, 'Your dates are kept', await patch(ck, { acknowledge: true })); } catch (err) { fail(err); }
       return undefined;
     }
     const el = e.target.closest('.hist-row');
@@ -135,26 +139,26 @@ export async function historyPage(view, stale) {
       const y = Number(chip.dataset.year);
       const start = new Date(y, 0, 1, 12).getTime(); const end = Math.min(Date.now(), new Date(y, 11, 31, 20).getTime());
       try {
-        const r = await patch(el.dataset.entry, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
+        const r = await patch(el, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Dated to ${y}`, r);
       } catch (err) { fail(err); }
       return undefined;
     }
     if (el && e.target.closest('[data-skip]')) { el.remove(); return undefined; }
-    if (el && e.target.closest('[data-exact]')) return whenDialog(Number(el.dataset.entry), { onDone: () => done(el) });
+    if (el && e.target.closest('[data-exact]')) return whenDialog(Number(el.dataset.entry), { expectedCopy:el.dataset.copy, onDone: () => done(el) });
     if (el && e.target.closest('[data-confirm]')) {
-      try { done(el, `Kept ${BRAND.name}’s guess`, await patch(el.dataset.entry, { confirm: true })); } catch (err) { fail(err); }
+      try { done(el, `Kept ${BRAND.name}’s guess`, await patch(el, { confirm: true })); } catch (err) { fail(err); }
       return;
     }
     if (el && e.target.closest('[data-undated]')) {
-      try { done(el, 'Left out of charts. Its hours still count', await patch(el.dataset.entry, { mode: 'undated' })); } catch (err) { fail(err); }
+      try { done(el, 'Left out of charts. Its hours still count', await patch(el, { mode: 'undated' })); } catch (err) { fail(err); }
       return;
     }
     if (el && e.target.closest('[data-answer]')) {
       // a period: spread evenly over it (coarse), not front-loaded on its first day
       const [start, end] = readPeriod(el);
       try {
-        const r = await patch(el.dataset.entry, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
+        const r = await patch(el, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Re-dated to ${fmtDate(start, { year: 'numeric', month: 'short' })} – ${fmtDate(end, { year: 'numeric', month: 'short' })}`, r);
       } catch (err) { fail(err); }
       return undefined;
@@ -163,7 +167,7 @@ export async function historyPage(view, stale) {
       const btn = e.target.closest('#hist-keep-good'); btn.disabled = true;
       const made = [];
       try {
-        for (const it of good) made.push((await patch(it.entry_id, { confirm: true })).change);
+        for (const it of good) made.push((await patch(it, { confirm: true })).change);
         changesToast(made, `Kept ${made.length} guesses`);
         rerender();
       } catch (err) { fail(err); changesToast(made, `Kept ${made.length} guesses before an error`); btn.disabled = false; }

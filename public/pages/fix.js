@@ -38,9 +38,9 @@ export function editPlayHours(g, e, move = false) {
   const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" inputmode="numeric" min="0" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : Math.floor(value / 60)}"></label>
     <label>Minutes<input class="input" id="lr-min" type="number" inputmode="numeric" min="0" max="59" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : value % 60}"></label></div>
     ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
-  const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected_game: expectedGame(g), expected: e.playtime_min, minutes: minutes(el),
+  const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected_game: expectedGame(g), expected_copy: e.copy_version, expected: e.playtime_min, minutes: minutes(el),
     ...(move ? { target: pick.picked(el), expected_target: pick.expected(), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
-  fixSheet({ title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
+  fixSheet({ onRefresh:rerender, title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
     lead: `<b>${esc(g.title)} · ${playSource(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
       unknown ? (e.meta?.kept_playing ? 'Include time after the ending.' : 'An estimate is fine.') + ' This updates the play you saved. No new session or date.' :
       e.kind==='playthrough' ? 'Enter the total for this play, including any time after the ending. Other plays stay the same.' :

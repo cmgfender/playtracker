@@ -1,3 +1,4 @@
+import { copyVersion } from '../services/copy-review.js';
 // Every API route. registerRoutes builds what the route files share (the context below), then has each
 // file in ./routes register its routes, in the order they have always been registered (the first match wins).
 import { tx } from '../db.js';
@@ -98,7 +99,7 @@ function context(app) {
         const ctx = e.baseline_min > 0 ? historyContext(db, e.id) : null;
         const review = !e.excluded && h.same_play && !h.same_play.answered ? samePlayReview(db, e, h) : null;
         return {
-          id: e.id, account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,
+          id: e.id, copy_version: copyVersion(e), account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,
           adjustment_min: h.library_adjustment || 0, baseline_min: e.baseline_min, playtime_min: e.playtime_min, last_played_at: e.last_played_at, first_played_at: e.first_played_at, play_count: e.play_count,
           first_seen_at: e.first_seen_at, last_synced_at: e.last_synced_at, excluded: !!e.excluded, meta: JSON.parse(e.meta || '{}'),
           missing_since: e.missing_since || null, group_key: e.group_key || null,
