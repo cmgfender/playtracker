@@ -110,3 +110,38 @@ test('Xbox wrapped batch quota stops per-title calls and resumes after reset', a
     assert.equal(h.entry(a.id, '19').playtime_min, 19);
   } finally { await h.close(); }
 });
+
+test('ambiguous batch minutes fall back to a per-title read without dropping good neighbors', () => {
+  for (const values of [[-1], [true], [[720]], [9e10], ['bad'], [5400, 360], [360, 5400, 360]]) {
+    const reply = group('111', [...values.map(n => stat('111', n)), stat('111', '30', '445'), stat('111', 30, '445')]);
+    const result = batchMinutes(reply, ['444', '445'], '111');
+    assert.deepEqual([...result], [['445', 30]]);
+    assert.throws(() => findMinutesPlayed(reply, '111', '444'), /invalid or conflicting/);
+  }
+});
+
+for (const values of [[5400, 360], [-1], ['unavailable']]) {
+  test('an invalid single-game reply ' + JSON.stringify(values) + ' keeps the last confirmed Xbox reading until retry', async t => {
+    const h = await setup();
+    t.after(() => h.close());
+    const x = new FakeXbl();
+    x.title('444', { name: 'Evening', minutes: 600, lastPlayed: T0 - 5 * DAY });
+    const a = await h.link(x);
+    await h.sync(a.id);
+    const entry = () => h.entry(a.id, '444');
+    const last = entry().last_played_at;
+    clock.advance(DAY);
+    x.play('444', { end: clock.now() - 2 * HOUR, minutes: 30 });
+    x.on.stats = () => Response.json({ stats: values.map(v => stat(x.xuid, v)) });
+    await h.sync(a.id);
+    const state = JSON.parse(h.db.prepare('SELECT state FROM accounts WHERE id=?').get(a.id).state);
+    assert.deepEqual(state.deferred_titles, ['444']);
+    assert.equal(entry().playtime_min, 600);
+    assert.equal(entry().last_played_at, last);
+    delete x.on.stats;
+    clock.advance(2 * HOUR);
+    assert.equal((await h.sync(a.id)).status, 200);
+    assert.equal(entry().playtime_min, 630);
+    assert.equal(h.sumKind(entry().id, 'play'), 30);
+  });
+}

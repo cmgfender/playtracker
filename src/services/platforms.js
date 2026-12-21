@@ -44,16 +44,67 @@ export const NO_PLATFORM = new Set(['', 'import', 'csv', 'json', 'unknown', 'oth
  * the most either says until you answer "Same play?" (hist.same_play: { imported_min, platform_min,
  * from, at }). Nothing is decided for you: the question stays until you answer it.
  */
-export function markSamePlay(db, entryId, { importedMin, platformMin, from = null, at = Date.now() }) {
+export function markSamePlay(db, entryId, { importedMin, platformMin, from = null, at = Date.now(), fileAdjustment = 0 }) {
   const a = Math.round(importedMin || 0); const b = Math.round(platformMin || 0);
   if (a <= 0 || b < 0 || Math.abs(a - b) <= Math.max(30, 0.05 * Math.max(a, b))) return false;
   const row = db.prepare('SELECT hist FROM entries WHERE id = ?').get(entryId);
   if (!row) return false;
   const h = JSON.parse(row.hist || '{}');
   if (h.same_play?.answered) return false;
-  h.same_play = { imported_min: a, platform_min: b, ...(from ? { from } : {}), at };
+  const edit = fileAdjustment || h.same_play?.file_adjustment;
+  h.same_play = { imported_min: a, platform_min: b, ...(from ? { from } : {}), ...(edit ? { file_adjustment: edit } : {}), at };
   db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), entryId);
   return true;
+}
+
+// Older releases kept the decision on the account, which can disappear
+// on unlink. Recover the precise copy created by that answer while its
+// change is still available. Restoring a backup leaves its journal behind.
+// Look up each saved decision by primary key. A library can have tens
+// of thousands of imports, most of which never had this question.
+export function rememberSeparatePlays(db, source = db) {
+  const changes = source.prepare("SELECT data FROM changes WHERE kind = 'same_play'");
+  const find = db.prepare('SELECT hist FROM entries WHERE id = ? AND account_id IS NULL AND platform = ? AND ext_id = ? AND first_seen_at = ?');
+  const mark = db.prepare('UPDATE entries SET hist = ? WHERE id = ? AND hist = ?');
+  for (const { data } of changes.iterate()) {
+    let saved;
+    try { saved = JSON.parse(data)?.entries; } catch { continue; }
+    if (!Array.isArray(saved?.before) || !Array.isArray(saved.after)) continue;
+    // Require both the explicit answer and a newly created import. Ignore
+    // incomplete records rather than inferring a choice from a shared name.
+    const answered = saved.after.some(e => {
+      try { return JSON.parse(e?.hist)?.same_play?.answered === 'separate'; } catch { return false; }
+    });
+    if (!answered) continue;
+    for (const row of saved.after) {
+      if (row?.account_id !== null || typeof row.ext_id !== 'string' || !row.ext_id.startsWith('import:')
+          || typeof row.platform !== 'string' || !Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.first_seen_at)
+          || saved.before.some(old => old?.id === row.id)) continue;
+      const entry = find.get(row.id, row.platform, row.ext_id, row.first_seen_at);
+      if (!entry) continue;
+      let h;
+      try { h = JSON.parse(entry.hist); } catch { continue; }
+      if (!h || typeof h !== 'object' || Array.isArray(h) || Object.hasOwn(h, 'separate_play')) continue;
+      h.separate_play = true;
+      mark.run(JSON.stringify(h), row.id, entry.hist);
+    }
+  }
+}
+
+// Both the game page and the write use the same totals. A correction
+// stays with its original copy if the file and account are separated.
+export function samePlayReview(db, entry, hist) {
+  const sp = hist.same_play;
+  const snapshot = db.prepare('SELECT playtime_min FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC, id DESC LIMIT 1').get(entry.id);
+  const platform = Math.max(sp.platform_min || 0, snapshot?.playtime_min || 0);
+  const fileEdit = sp.file_adjustment || 0;
+  const accountEdit = (hist.library_adjustment || 0) - fileEdit;
+  const recorded = entry.playtime_min - entry.baseline_min;
+  const account = Math.max(recorded, fileEdit ? platform + accountEdit : Math.min(entry.playtime_min, platform + accountEdit));
+  const file = Math.max(0, sp.imported_min + fileEdit);
+  const version = JSON.stringify([entry.game_id, entry.id, entry.account_id, entry.platform, entry.excluded,
+    entry.playtime_min, recorded, platform, sp.imported_min, sp.from, fileEdit, accountEdit, sp.at]);
+  return { version, platform_min: platform, account_min: account, file_min: file, keep_min: entry.playtime_min };
 }
 
 /**

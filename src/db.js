@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
-import { canonicalPlatform } from './services/platforms.js';
+import { canonicalPlatform, rememberSeparatePlays } from './services/platforms.js';
 import { BRAND } from './brand.js';
 import { env } from './env.js';
 
@@ -591,6 +591,7 @@ export function openDb(file) {
   // keeping the size a big import or index rebuild once grew it to
   db.exec('PRAGMA cache_size = -8192; PRAGMA journal_size_limit = 33554432;');
   migrate(db);
+  rememberSeparatePlays(db);
   titleRules(db);
   plannerStats(db);
   return db;
@@ -669,6 +670,17 @@ export function migrate(db) {
       throw err;
     }
   }
+}
+
+// The same connection and row ids can outlive a complete library restore.
+// Unlike a data version, this only changes when the whole library is replaced.
+const libraries = new WeakMap();
+export function libraryLease(db) {
+  const original = libraries.get(db);
+  return () => libraries.get(db) === original;
+}
+export function libraryReplaced(db) {
+  libraries.set(db, {});
 }
 
 /** Inside a transaction? (db.isTransaction from Node 22.16; tx()'s own depth before that) */

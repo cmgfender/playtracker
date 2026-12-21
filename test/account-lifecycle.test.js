@@ -517,6 +517,7 @@ for (const platform of ['xbox', 'steam', 'psn', 'custom']) {
 }
 
 test('A game note or another account’s update does not expire an unrelated unlink', async t => {
+  provider(t, 'steam', async () => { throw new Error('No network in a push test'); });
   const db = library(t);
   const a = await link('custom');
   await report(a, 20);
@@ -554,3 +555,69 @@ test('Unlink checks notes beyond the first page of copies, including edits of eq
   await call('/accounts/' + a.id + '?if_removal=' + seen.removal_version, null, 409, 'DELETE');
   assert.equal(total(db), 257 * 15);
 });
+
+for (const work of ['library', 'covers', 'history', 'achievements']) {
+  for (const close of [false, true]) {
+    test('Stopping sync retires an in-flight ' + work + ' reply ' + (close ? 'after close' : 'before closing SQLite'), async t => {
+      const db = openDb(':memory:');
+      const errors = [];
+      const service = new SyncService({ db, settings: new Settings(db), log: {
+        info() {}, warn(m) { errors.push(m); }, error(m) { errors.push(m); },
+      } });
+      t.after(() => { service.stop(); if (db.isOpen) db.close(); });
+      db.exec(`INSERT INTO accounts(id,platform,name,created_at) VALUES (1,'steam','Shared',1);
+        INSERT INTO games(id,title,norm_title,created_at,updated_at) VALUES (1,'Pines','pines',1,1);
+        INSERT INTO entries(id,account_id,game_id,platform,ext_id,title,playtime_min,baseline_min,first_seen_at)
+          VALUES (1,1,1,'steam','42','Pines',600,600,1)`);
+      if (work === 'achievements') db.exec('UPDATE entries SET enriched_at=1');
+      const { promise, resolve } = Promise.withResolvers();
+      let started = false;
+      const delayed = async value => { started = true; await promise; return value; };
+      provider(t, 'steam', () => delayed(result(900,'Pines')));
+      providers.steam.enrich = () => delayed({ updates: [], state: { history: true } });
+      providers.steam.achievements = () => delayed({ updates: [], state: { achievements: true } });
+      providers.steam.resolveCovers = () => delayed({ covers: {}, checked: [42] });
+      const task = work === 'library' ? service.sync(1) : work === 'covers' ? service.resolveCovers(1)
+        : work === 'history' ? service.enrich(1) : service.refreshAchievements(service.account(1));
+      assert.ok(started, 'the reply must really be in flight');
+      const context = service.ctxFor(service.account(1));
+      service.stop();
+      if (close) db.close();
+      resolve();
+      if (work === 'library') await assert.rejects(task, err => err.status === 503 && err.superseded);
+      else assert.equal(await task, null);
+      assert.equal(context.remainingBudget(100), 0);
+      assert.equal(context.getEntry('42'), undefined);
+      assert.deepEqual(context.knownAchievements(1), []);
+      assert.equal(context.onSteam('Pines'), false);
+      context.keepState({ retired: true });
+      if (!close) {
+        assert.deepEqual(service.account(1).state, {});
+        assert.equal(db.prepare('SELECT playtime_min FROM entries').get().playtime_min, 600);
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
+}
+
+for (const reason of ['shutdown', 'changed account']) {
+  test('A delayed cover retry is cancelled on ' + reason, async t => {
+    const db = openDb(':memory:');
+    const service = new SyncService({ db, settings: new Settings(db), log:{info(){},warn(){},error(){}} });
+    t.after(() => { service.stop(); db.close(); });
+    t.mock.timers.enable({apis:['setTimeout']});
+    db.exec(`INSERT INTO accounts(id,platform,name,created_at) VALUES (1,'steam','My Steam',1);
+      INSERT INTO games(id,title,norm_title,created_at,updated_at) VALUES (1,'Pines','pines',1,1);
+      INSERT INTO entries(account_id,game_id,platform,ext_id,title,first_seen_at)
+        VALUES (1,1,'steam','42','Pines',1), (1,1,'steam','43','Pines',2)`);
+    let requests = 0;
+    provider(t, 'steam', async () => result(0));
+    providers.steam.resolveCovers = async () => { requests++; return { covers: {}, checked: [42] }; };
+    assert.equal((await service.resolveCovers(1)).remaining, 1);
+    if (reason === 'shutdown') service.stop();
+    else service.credentialsChanged(1, 'steam');
+    t.mock.timers.tick(60001);
+    await Promise.resolve();
+    assert.equal(requests, 1);
+  });
+}

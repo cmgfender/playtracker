@@ -319,11 +319,16 @@ export async function sessions(view, stale) {
     const n = plural(ids.length, 'session');
     const done = () => { toggleSelect(false); load(); };
     if (action === 'delete') {
-      // a preview first: deleted sessions leave your totals; synced ones only leave the charts
-      const synced = picked.filter((x) => x.source === 'sync' || x.source === 'inferred').length;
+      const synced = picked.filter(x => x.source === 'sync' || (x.source === 'inferred' && x.account_id != null)).length;
+      const linked = picked.filter(x => x.source === 'import' && x.account_id != null).length;
+      const independent = picked.length - synced - linked;
       fixSheet({
         title: `Delete ${n}?`,
-        lead: synced ? 'Sessions from a platform only leave the charts: the platform still reports their hours, so they stay in your lifetime total. Sessions you logged or imported leave your totals.' : 'Their minutes leave their games and your totals.',
+        lead: [
+          synced ? `${plural(synced, 'platform session')} will leave the charts. Your lifetime total stays the same for this play.` : '',
+          linked ? `${plural(linked, 'imported session')} and any notes will be deleted. Your account still counts those minutes as play history.` : '',
+          independent ? `${plural(independent, 'session')} will be deleted and the minutes removed from your totals.` : '',
+        ].filter(Boolean).join(' '),
         choices: [{ id: 'del', danger: true, label: '', cta: `Delete ${n}`, request: fixCall('/sessions/bulk', { body: { ids, action, versions } }) }],
         onDone: done,
       });

@@ -15,6 +15,7 @@ import { tx, inTx } from '../db.js';
 import { flushRollups } from './rollup.js';
 import { reinferMany } from './inference.js';
 import { DATE_FIELDS, datesInOrder, restampStatusDates } from './statusdates.js';
+import { rememberSeparatePlays } from './platforms.js';
 import { fulfilWishes } from './status.js';
 const DATE_SET = new Set(DATE_FIELDS.map((c) => `"${c}" = ?`));
 
@@ -163,11 +164,13 @@ function diff(db, before, after, maxIds, scope, trustNew = false) {
     for (const [k, row] of B || []) {
       if (derived(t, row)) continue;
       const now = A?.get(k);
-      if (!now) b.push(row);
+      if (!now || derived(t, now)) b.push(row);
       else if (!sameRow(row, now, cols, t)) { b.push(row); a.push(now); }
     }
     for (const [k, row] of A || []) {
-      if (B?.has(k) || derived(t, row)) continue;
+      // A real session restored over an estimate with the same ID is a
+      // new row for Redo. Estimates themselves never enter the journal.
+      if (derived(t, row) || (B?.has(k) && !derived(t, B.get(k)))) continue;
       // a row that was there before but outside what was read (a copy moved in from a game the fix
       // did not name) is not the fix's to remove: only rows made by it are
       // (an undo puts back rows with their old ids: every new row of it is its own)
@@ -320,6 +323,15 @@ export function undoChange(db, id, { settings = null } = {}) {
   if (c.undone_at) throw Object.assign(new Error('That fix was already undone'), { status: 409 });
   const data = JSON.parse(c.data);
   const gameIds = JSON.parse(c.game_ids);
+  // A sync may have adopted an imported session since the edit. Include
+  // its current game in both snapshots so Redo can find the edit too.
+  const moved = db.prepare("SELECT entry_id FROM sessions WHERE id=? AND source='import' AND created_at=? AND entry_id!=?");
+  const entriesHere = new Set();
+  for (const s of data.sessions?.after || []) {
+    if (s.source !== 'import') continue;
+    const live = moved.get(s.id, s.created_at, s.entry_id);
+    if (live) entriesHere.add(live.entry_id);
+  }
   // the rows put back may belong to games the fix removed: they are read (and their hours told) too
   const keys = (data.dismissed_duplicates?.before || []).concat(data.dismissed_duplicates?.after || []).map((r) => r.key);
   const deep = !!(data.achievements || data.snapshots);
@@ -328,7 +340,7 @@ export function undoChange(db, id, { settings = null } = {}) {
   // Reversals keep the journal kind 'undo'. A redo restores the
   // original label. The next reversal is an Undo again.
   const label = isReversal(c) ? c.label.slice('Undid: '.length) : `Undid: ${c.label}`;
-  const out = correction(db, { kind: 'undo', label, scope: { games: gameIds, keys, deep, accounts }, extraGames: () => gameIds }, () => {
+  const out = correction(db, { kind: 'undo', label, scope: { games: gameIds, entries: entriesHere, keys, deep, accounts }, extraGames: () => gameIds }, () => {
     const tables = TABLES.filter((t) => data[t.name]);
     // (fixes kept before dated history was left out of the journal still carry its rows: never put back)
     const maps = new Map(tables.map((t) => [t.name, {
@@ -371,6 +383,7 @@ export function undoChange(db, id, { settings = null } = {}) {
       }
       for (const [k,row] of entries.b) if (!entries.a.has(k) && lookup.get(row.id)) conflict();
     }
+    const adopted = new Set();
     const touchedEntries = new Set(); // copies whose sessions the undo changed, wherever they are now
     // the copies whose history is dated again at the end: every copy the fix touched
     const redate = new Set();
@@ -389,7 +402,19 @@ export function undoChange(db, id, { settings = null } = {}) {
       for (const [k, row] of b) {
         if (a.has(k)) continue;
         if (isBlocked(t, row)) { kept++; if (t.name === 'entries') blocked.entries.add(row.id); continue; }
-        const now = cur(t, row);
+        let now = cur(t, row);
+        if (t.name === 'sessions') {
+          const parent = entries?.b.get(JSON.stringify([row.entry_id]));
+          const live = parent && db.prepare('SELECT * FROM entries WHERE id=?').get(row.entry_id);
+          if (parent && !sameThing({ name: 'entries' }, parent, live)) { kept++; continue; }
+          // Rebuilding estimates after deletion can reuse this exact ID.
+          // Reclaim only a derived row on the same verified copy. Its
+          // history will be calculated again below, inside this transaction.
+          if (parent && now?.source === 'inferred' && now.entry_id === row.entry_id) {
+            db.prepare("DELETE FROM sessions WHERE id=? AND source='inferred' AND entry_id=?").run(now.id, row.entry_id);
+            now = null;
+          }
+        }
         if (now) {
           if (t.name === 'entries' && (now.game_id !== row.game_id || now.first_seen_at !== row.first_seen_at || now.account_id !== row.account_id || now.ext_id !== row.ext_id)) { blocked.entries.add(row.id); redate.delete(row.id); kept++; }
           if (t.name === 'games' && now.created_at !== row.created_at) { blocked.games.add(row.id); kept++; }
@@ -411,6 +436,10 @@ export function undoChange(db, id, { settings = null } = {}) {
         const now = cur(t, was);
         if (!now) { kept++; continue; }
         if (isBlocked(t, was) || !sameThing(t, made, now)) { kept++; continue; }
+        if (t.name === 'sessions' && now.source === 'import' && now.entry_id !== made.entry_id && made.entry_id === was.entry_id) {
+          adopted.add(now.entry_id);
+          redate.add(now.entry_id);
+        }
         if (t.name === 'entries' && now.platform === 'xbox' && was.baseline_min !== made.baseline_min) {
           const covered = JSON.parse(now.hist).xbox_first_history;
           if (covered && histInputs(was.hist).library_adjustment !== histInputs(made.hist).library_adjustment) {
@@ -501,6 +530,11 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (t.name === 'games' && db.prepare('SELECT 1 FROM entries WHERE game_id = ?').get(row.id)) { kept++; continue; }
         // Inside the correction transaction so a conflict also rolls back
         // any children already removed from this game or another in the batch.
+        // An older separation acquired its marker on open. Compare all
+        // user edits against the same representation without changing the journal.
+        if (c.kind === 'same_play' && t.name === 'entries' && JSON.parse(now.hist || '{}').separate_play) {
+          row.hist = JSON.stringify({ ...JSON.parse(row.hist || '{}'), separate_play: true });
+        }
         protectEdits(t, row, now);
         touchedGames.add(t.name === 'games' ? now.id : now.game_id);
         if (t.name !== 'entries' && now.entry_id != null) touchedEntries.add(now.entry_id);
@@ -530,9 +564,16 @@ export function undoChange(db, id, { settings = null } = {}) {
       if (!e) continue;
       const gap = (e.playtime_min || 0) - (e.m + (e.baseline_min || 0));
       if (!gap) continue;
-      if (gap < 0) db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(gap, id);
-      else if (e.account_id != null) db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?').run(gap, id);
-      else db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(gap, id);
+      // The platform total already includes this session. Undo changes
+      // how much is dated, never the total reported by the account.
+      if (adopted.has(id) && e.account_id != null) {
+        if (e.m > e.playtime_min) throw Object.assign(new Error('Those session minutes no longer fit the account total. Review the session before trying Undo again.'), { status: 409 });
+        db.prepare('UPDATE entries SET baseline_min = ? WHERE id = ?').run(e.playtime_min - e.m, id);
+      } else if (gap < 0) db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(gap, id);
+      else if (e.account_id != null) {
+        db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?').run(gap, id);
+        redate.add(id);
+      } else db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(gap, id);
     }
     // a game the undo left with no copy at all (its copy was moved or deleted since) is gone too:
     // a game is its copies
@@ -541,6 +582,13 @@ export function undoChange(db, id, { settings = null } = {}) {
     // (a copy with no history and no dated rows has nothing to date)
     const still = [...redate].filter((e) => e != null && db.prepare("SELECT 1 FROM entries WHERE id = ? AND (baseline_min > 0 OR EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id AND source = 'inferred'))").get(e));
     if (still.length) reinferMany(db, still, { settings });
+    // Redo may itself come from a version that didn't save the marker.
+    if (data.entries) {
+      const { b, a } = maps.get('entries');
+      for (const [k, row] of b) {
+        if (!a.has(k) && row.account_id == null && row.ext_id?.startsWith('import:')) { rememberSeparatePlays(db); break; }
+      }
+    }
     if (transfer) {
       const { before, after } = JSON.parse(c.effect).total;
       if (counted() - initial !== before - after) conflict();

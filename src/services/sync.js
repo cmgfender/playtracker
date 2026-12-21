@@ -1,6 +1,6 @@
-import { background } from '../util.js';
+import { background, minutesValue } from '../util.js';
 import { correction } from './changes.js';
-import { tx } from '../db.js';
+import { tx, libraryLease } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
@@ -27,8 +27,6 @@ export const MIN = 60_000;
 export const HOUR = 60 * MIN;
 /** Steam titles per enrichment run on the phone (a run is saved only when it ends). */
 export const DEVICE_STEAM_ENRICH = 20;
-// a lifetime total above a hundred years is a bad reading (a value in seconds or ms), not play
-const MAX_READING_MIN = 100 * 366 * 1440;
 const CLOCK_AHEAD = 2 * 3_600_000; // a last played time this far ahead of ours is a fast clock: it is now
 const CRUMB_MIN = 2; // a remainder this small after a recorded sitting is its rounding, not other play
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
@@ -220,17 +218,16 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     const extId = String(it.extId);
     // A cached total is already adjusted and may predate an edit made
     // during the provider request. Use the current row below in that case.
-    const reported = it.cachedPlaytime ? undefined : it.playtimeMin;
-    const reading = Number(reported);
-    // Unreadable or impossible totals are not measurements.
-    const readable = Number.isFinite(reading) && reading <= MAX_READING_MIN;
+    let entry = getEntry.get(account.id, extId);
+    const reported = it.cachedPlaytime || (entry && it.incompletePlaytime) ? undefined : it.playtimeMin;
+    const reading = minutesValue(reported);
+    const readable = Number.isFinite(reading);
     if (!readable && reported != null) stats.bad_readings = (stats.bad_readings || 0) + 1;
-    let playtime = readable ? Math.max(0, Math.floor(reading || 0)) : null;
+    let playtime = readable ? reading : null;
     const lastPlayedAt = it.lastPlayedAt || null;
     const meta = { ...(it.meta || {}), ...(it.devices ? { devices: it.devices } : {}) };
     const metaJson = JSON.stringify(meta);
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
-    let entry = getEntry.get(account.id, extId);
     if (playtime == null) playtime = entry?.playtime_min || 0;
 
     if (!entry) {
@@ -332,17 +329,46 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         insSnap.run(entry.id, syncId, now, sourceTotal);
       }
     }
-    if (adjustment) playtime = Math.max(0, playtime + adjustment);
-    let offset = eh?.platform_offset > 0 ? eh.platform_offset : 0;
+    // Compare provider readings in their original units. A library edit can
+    // happen between any two reads, even while a reset is being confirmed.
+    // Clamping an edited total to zero here would hide growth after a reset.
+    let offset = measured?.platform_offset > 0 ? measured.platform_offset : 0;
+    const priorTotal = entry.playtime_min - adjustment;
+    const newLaunch = lastPlayedAt && lastPlayedAt > entry.last_played_at;
+    let legacyZero = false;
     if (offset) {
-      // (back: in one report it reached the number it stood at before it dropped, by a jump as big
-      // as the drop - play since then would climb there step by step)
-      const back = eh.platform_high != null && playtime >= eh.platform_high && eh.platform_raw != null && playtime - eh.platform_raw >= 0.9 * offset;
-      if (back) { offset = 0; setHist(entry.id, { platform_offset: null, platform_raw: null, platform_high: null }); }
-      else { if (eh.platform_raw !== playtime) setHist(entry.id, { platform_raw: playtime }); playtime += offset; }
+      // Older libraries stored adjusted readings. On upgrade, use the last
+      // counted total to recover the counter independently of later edits.
+      const previous = measured.platform_counter ?? {
+        high: Math.min(priorTotal, measured.platform_high ?? priorTotal),
+        last: Math.max(0, priorTotal - offset),
+      };
+      // Previous releases could confirm a zero on repeated reads of an
+      // idle Xbox game. A partial return without another launch is still
+      // old history. Preserve the saved total and wait for new evidence.
+      legacyZero = account.platform === 'xbox' && !measured.platform_counter && previous.last === 0 && !newLaunch;
+      const back = legacyZero || (sourceTotal >= previous.high && sourceTotal - previous.last >= 0.9 * offset);
+      if (back || !measured.platform_counter || previous.last !== sourceTotal) {
+        setHist(entry.id, {
+          platform_counter: back ? null : { high: previous.high, last: sourceTotal },
+          ...(back ? { platform_offset: null } : {}),
+          ...(!measured.platform_counter ? { platform_raw: null, platform_high: null } : {}),
+        });
+      }
+      if (back) offset = 0;
     }
+    playtime = sourceTotal + offset + adjustment;
     let delta = playtime - entry.playtime_min;
-    if (eh && delta >= 0 && eh.platform_low) setHist(entry.id, { platform_low: null });
+    // A file may hold the higher total while the user decides whether
+    // it overlaps the account. Keep the account side current even when
+    // its new credit is already covered by the file.
+    const overlap = measured?.same_play;
+    const accountMinutes = sourceTotal + offset;
+    if (overlap && (!overlap.answered || overlap.answered === 'most') && accountMinutes > overlap.platform_min) {
+      setHist(entry.id, { same_play: { ...overlap, platform_min: accountMinutes } });
+      if (delta <= 0) insSnap.run(entry.id, syncId, now, sourceTotal);
+    }
+    if (delta >= 0 && measured?.platform_low) setHist(entry.id, { platform_low: null });
     // Steam can advance its launch stamp before crediting the previous exit.
     // Keep only the preceding launch for this copy, through the next report.
     // A rolling pair lets a later conflicting credit recover a real start.
@@ -366,7 +392,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       refreshMetadata();
       if (delta === 0) {
         keepEntry.run(it.playCount ?? null, metaJson, entry.id, it.playCount ?? null, metaJson);
-        unmemoized(db, checkedEntry.run(now, entry.id));
+        // An unknown reading tells us nothing about the time of the next
+        // credit. Keep the window open from the last successful check.
+        if (readable || it.cachedPlaytime) unmemoized(db, checkedEntry.run(now, entry.id));
         if (eh?.crumb) setHist(entry.id, { crumb: null });
       } else if (eh) {
         // The crumb was played before the read that first showed it. A read that finds it
@@ -393,29 +421,46 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // (not while "Same play?" waits: our total is then an imported copy's, above the platform's by
       // design - the answer settles it, and a rebase would put the hours back after it)
       if (!eh || (eh.same_play && !eh.same_play.answered)) continue;
-      const raw = playtime - offset;
-      const low = { since: eh.platform_low?.since ?? now, n: (eh.platform_low?.n || 0) + 1, raw0: eh.platform_low?.raw0 ?? raw };
+      // “Keep the most” can leave the library above the account by design.
+      // Repeated lower reports must not turn that gap into extra play.
+      if (eh.same_play?.answered === 'most' && priorTotal <= eh.same_play.imported_min) continue;
+      // Older raw0 values may include an unknown correction. Confirm the
+      // drop again if the original reading can't be recovered safely.
+      const prior = eh.platform_low;
+      const first = prior?.first ?? (adjustment ? null : prior?.raw0);
+      const low = first == null ? { since: now, n: 1, first: sourceTotal }
+        : { since: prior.since, n: prior.n + 1, first };
       // A temporary zero can carry a newer Steam launch. Retain the
       // last valid report's start alongside this low reading until the
       // counter recovers. Never replace it with a second zero's stamp.
-      if (account.platform === 'steam' && source === 'sync' && raw === 0 && low.raw0 === 0) {
+      if (account.platform === 'steam' && source === 'sync' && sourceTotal === 0 && low.first === 0) {
         if (low.n === 1 && entry.last_played_at) low.steam_start = entry.last_played_at;
         else if (eh.platform_low?.steam_start) low.steam_start = eh.platform_low.steam_start;
       }
+      // Weekly retries of the same Xbox launch are not new evidence of
+      // play. A zero may recover in stages. Keep the most recent counter
+      // as the starting point if play really does resume below the old high.
+      const zeroRecovery = legacyZero || prior?.zeroRecovery || low.first === 0;
+      if (account.platform === 'xbox' && (sourceTotal === 0 || (zeroRecovery && !newLaunch))) {
+        low.first = sourceTotal;
+        low.zeroRecovery = true;
+        setHist(entry.id, { platform_low: low });
+        continue;
+      }
       if (!(low.n >= LOW_SYNCS && now - low.since >= DAY)) { setHist(entry.id, { platform_low: low }); continue; }
       // counted from the first lower reading: what was played while it stayed lower is play too
-      const high = entry.playtime_min - offset;
-      offset = entry.playtime_min - Math.min(low.raw0, raw);
-      setHist(entry.id, { platform_low: null, platform_offset: offset, platform_raw: raw, platform_high: high });
+      const high = priorTotal - offset;
+      offset = priorTotal - Math.min(low.first, sourceTotal);
+      setHist(entry.id, { platform_low: null, platform_offset: offset, platform_counter: { high, last: sourceTotal } });
       stats.rebased = (stats.rebased || 0) + 1;
-      playtime = raw + offset;
+      playtime = sourceTotal + offset + adjustment;
       delta = playtime - entry.playtime_min;
       if (delta <= 0 || delta < minSession) continue;
     }
 
     const prevMeta = safeJson(entry.meta, {});
     updEntry.run(String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, playtime, lastPlayedAt, it.firstPlayedAt || null, it.playCount ?? null, now, metaJson, entry.id);
-    insSnap.run(entry.id, syncId, now, adjustment ? sourceTotal : playtime);
+    insSnap.run(entry.id, syncId, now, sourceTotal);
     if (it.backfill) {
       // a total that only now became available (a title tracked by presence whose platform starts
       // reporting playtime): what we tracked is part of it, the rest is history from before
@@ -620,9 +665,26 @@ export class SyncService {
 
   /** True until the account is deleted or reconnected: any work already running then
    *  stops calling the API and writes nothing (not even API usage) under the id. */
-  lease(id) {
+  accountLease(id) {
     const gen = this.generation.get(id) || 0;
-    return () => (this.generation.get(id) || 0) === gen;
+    return () => !this.closed && (this.generation.get(id) || 0) === gen;
+  }
+
+  lease(id, current = this.accountLease(id)) {
+    const sameLibrary = libraryLease(this.db);
+    return () => current() && sameLibrary();
+  }
+
+  libraryRestored() {
+    // A new request can start immediately. Keep sign-in renewal, hourly
+    // spending and server-imposed rate limits with the unchanged accounts.
+    this.enriching.clear();
+    this.enrichTries.clear();
+    this.achTries.clear();
+    this.soon.clear();
+    this.presencePolls.clear();
+    this.presenceState.clear();
+    this.confirmedPresence?.clear();
   }
 
   // ---------- API usage accounting ----------
@@ -675,19 +737,22 @@ export class SyncService {
   ctxFor(account, { counters, warnings, optional = false } = {}) {
     const getEntry = this.db.prepare('SELECT * FROM entries WHERE account_id = ? AND ext_id = ?');
     let steamTitles = null;
-    const live = this.lease(account.id);
+    const current = this.accountLease(account.id);
+    const live = this.lease(account.id, current);
     return {
       http: async (url, opts, cfg = {}) => {
         if (!live()) throw new Error('Account changed during sync');
-        const result = await httpJson(url, opts, { ...cfg, onResult: (r) => { if (live()) this.recordCall(account.id, r, counters); } });
-        if (!live()) throw new Error('Account changed during sync');
+        // A request already sent still counts, and a rotating sign-in
+        // must finish even if the library was restored during the request.
+        const result = await httpJson(url, opts, { ...cfg, onResult: (r) => { if (current()) this.recordCall(account.id, r, counters); } });
+        if (!current()) throw new Error('Account changed during sync');
         return result;
       },
-      getEntry: (ext) => getEntry.get(account.id, String(ext)),
+      getEntry: (ext) => live() ? getEntry.get(account.id, String(ext)) : undefined,
       // our own count for this hour, tightened by what the API itself reports (it also counts
       // calls made elsewhere with the same key)
       remainingBudget: (limit) => {
-        if (this.blockedUntil(account.id) > Date.now()) return 0;
+        if (!live() || this.blockedUntil(account.id) > Date.now()) return 0;
         const own = limit - this.usage(account.id).calls;
         const q = this.quota.get(account.id);
         // a reported count is trusted until its reset (or, when the API names none, for the clock
@@ -702,6 +767,7 @@ export class SyncService {
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
       onSteam: (title, gameId) => {
+        if (!live()) return false;
         steamTitles ??= steamLaunches(this.db);
         return steamTitles(title, gameId) != null;
       },
@@ -719,14 +785,14 @@ export class SyncService {
       },
       // fields stored right away, whatever happens to the rest of the run (renewed sign-in tokens)
       keepState: (fields) => {
-        if (!live() || !fields || typeof fields !== 'object') return;
+        if (!current() || !fields || typeof fields !== 'object') return;
         try { this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify(fields), account.id); } catch (e) { this.log.warn(`Could not store renewed sign-in for ${account.platform}/${account.name}: ${e.message}`); }
       },
       // achievements already stored for an entry (providers skip details they have)
-      knownAchievements: (entryId) => knownAchievements(this.db, entryId),
+      knownAchievements: (entryId) => live() ? knownAchievements(this.db, entryId) : [],
       cache: this.platformCache,
       // sign-in links handed out (Nintendo's verifier), kept in private settings past a restart
-      signIns: { get: () => this.settings.get('nintendo_sign_ins') || {}, set: (v) => { if (live()) this.settings.set({ nintendo_sign_ins: v }); } },
+      signIns: { get: () => live() ? this.settings.get('nintendo_sign_ins') || {} : {}, set: (v) => { if (live()) this.settings.set({ nintendo_sign_ins: v }); } },
     };
   }
 
@@ -741,6 +807,8 @@ export class SyncService {
   }
 
   async _sync(accountId, trigger, pushedItems = null) {
+    const stopped = () => Object.assign(new Error('Sync stopped during shutdown'), { status: 503, superseded: true });
+    if (this.closed) throw stopped();
     const account = this.account(accountId);
     if (!account) throw Object.assign(new Error('Account not found'), { status: 404 });
     const provider = providers[account.platform];
@@ -764,6 +832,7 @@ export class SyncService {
       let steamEchoes = []; let retired = 0;
       if (!items) {
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
+        if (this.closed) throw stopped();
         items = res.items;
         state = res.state ?? state;
         info = res.info || null;
@@ -863,6 +932,7 @@ export class SyncService {
       if (provider.resolveCovers) this.resolveCovers(account.id).catch((e) => this.log.warn(`Cover lookup failed for ${label}: ${e.message}`));
       return result;
     } catch (err) {
+      if (this.closed) throw stopped();
       // the account was deleted while this sync ran: nothing of it is recorded (its ids may be
       // in use again)
       if (!live()) {
@@ -924,6 +994,7 @@ export class SyncService {
   }
 
   async _enrich(accountId, { limit } = {}) {
+    if (this.closed) return null;
     const account = this.account(accountId);
     const provider = providers[account?.platform];
     if (!account || !provider?.enrich || this.holdExtras(account)) return null;
@@ -980,6 +1051,7 @@ export class SyncService {
         try {
           out.achievements = await this.refreshAchievements(account, { backfill: !out.remaining });
         } catch (err) {
+          if (!live()) return null;
           this.log.warn(`Reading achievements of ${account.platform}/${account.name} failed: ${err.message}`, { account_id: accountId });
         }
         if (!live()) return null;
@@ -995,6 +1067,7 @@ export class SyncService {
       }, delay).unref?.();
       return out;
     } catch (err) {
+      if (!live()) return null;
       this.log.error(`Enrichment of ${account.platform}/${account.name} failed: ${err.message}`, err);
       throw err;
     }
@@ -1048,6 +1121,7 @@ export class SyncService {
    * Paced by ACH_PACE; returns progress and, when more is left, retry_in (ms).
    */
   async refreshAchievements(account, { backfill = true } = {}) {
+    if (this.closed) return null;
     const provider = providers[account.platform];
     if (!provider?.achievements) return null;
     const db = this.db;
@@ -1153,6 +1227,7 @@ export class SyncService {
 
   /** Fix cover art for titles whose art isn't at the platform's classic path (Steam). */
   async resolveCovers(accountId) {
+    if (this.closed) return null;
     const account = this.account(accountId);
     const provider = providers[account?.platform];
     if (!provider?.resolveCovers || this.holdExtras(account)) return null;
@@ -1180,7 +1255,9 @@ export class SyncService {
       }
     });
     if (updated) this.log.info(`Found cover art for ${updated} ${account.platform} titles`);
-    if (todo.length > checked.length && checked.length && !this.stopping) setTimeout(() => background(this.resolveCovers(accountId), this.log, 'Cover lookup'), 60_000).unref?.();
+    if (todo.length > checked.length && checked.length && !this.stopping) setTimeout(() => {
+      if (!this.stopping && live()) background(this.resolveCovers(accountId), this.log, 'Cover lookup');
+    }, 60_000).unref?.();
     return { updated, remaining: todo.length - checked.length };
   }
 

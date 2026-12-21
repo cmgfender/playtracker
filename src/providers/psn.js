@@ -12,9 +12,9 @@ const M = 'https://m.np.playstation.com/api';
 const DAY = 86_400_000;
 
 /** Parse ISO-8601 durations like "PT228H56M33S" / "P1DT2H" into whole minutes. */
-export function parseDuration(iso) {
+export function parseDuration(iso, fallback = 0) {
   const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(String(iso || ''));
-  if (!m) return 0;
+  if (!m || !m.slice(1).some(Boolean)) return fallback;
   const [, d = 0, h = 0, min = 0, s = 0] = m;
   return Math.floor(Number(d) * 1440 + Number(h) * 60 + Number(min) + Number(s) / 60);
 }
@@ -220,7 +220,7 @@ export const psn = {
         items.push({
           extId: t.titleId,
           title: t.name || t.concept?.name || t.titleId,
-          playtimeMin: parseDuration(t.playDuration),
+          playtimeMin: parseDuration(t.playDuration, null),
           lastPlayedAt: t.lastPlayedDateTime ? Date.parse(t.lastPlayedDateTime) : null,
           firstPlayedAt: t.firstPlayedDateTime ? Date.parse(t.firstPlayedDateTime) : null,
           playCount: Number.isFinite(t.playCount) ? t.playCount : null,

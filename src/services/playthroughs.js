@@ -163,25 +163,36 @@ const answersOf = (p) => JSON.parse(p.hist || '{}').same_play_answers || {};
 export function playthroughQuestions(db, { gameId = null } = {}) {
   const pts = db.prepare(`SELECT e.*, g.title game_title FROM entries e JOIN games g ON g.id = e.game_id
       WHERE e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%' AND e.excluded = 0 AND e.playtime_min > 0 ${gameId ? 'AND e.game_id = ?' : ''} ORDER BY g.title, e.id`).all(...(gameId ? [gameId] : []));
-  const accs = db.prepare('SELECT e.id, e.platform, e.baseline_min, a.name account_name FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.excluded = 0 AND e.baseline_min > 0');
+  const accs = db.prepare('SELECT e.id, e.account_id, e.platform, e.baseline_min, e.playtime_min, a.name account_name FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.excluded = 0 AND e.baseline_min > 0');
   const out = [];
   for (const p of pts) {
     const answered = answersOf(p);
     for (const a of accs.all(p.game_id)) {
       if (familyOf(a.platform) !== familyOf(p.platform) || answered[a.id]) continue;
       out.push({ playthrough_id: p.id, entry_id: a.id, game_id: p.game_id, title: p.game_title, played_on: JSON.parse(p.meta || '{}').played_on || p.platform,
-        account_name: a.account_name, typed_minutes: p.playtime_min, reported_minutes: a.baseline_min });
+        account_name: a.account_name, typed_minutes: p.playtime_min, reported_minutes: a.baseline_min,
+        version: JSON.stringify([p.game_id, p.id, p.platform, p.playtime_min, JSON.parse(p.hist || '{}').manual,
+          a.id, a.account_id, a.platform, a.playtime_min, a.baseline_min]) });
     }
   }
   return out;
 }
 
 /** Answer one: same (the account counts it) or not. Returns { left_over_minutes } for "same". */
-export function answerPlaythrough(db, ptId, entryId, same, { settings } = {}) {
+export function answerPlaythrough(db, ptId, entryId, same, { settings, expected } = {}) {
   const p = db.prepare('SELECT * FROM entries WHERE id = ?').get(ptId);
   const a = db.prepare('SELECT * FROM entries WHERE id = ?').get(entryId);
   if (!isPlaythrough(p)) throw new HttpError(404, 'Playthrough not found');
   if (!a || a.account_id == null || a.game_id !== p.game_id) throw new HttpError(404, 'That account copy is not this game\'s');
+  // Another device may already have answered, or the copies may no longer
+  // overlap. Apply the same eligibility rules as the list, inside the write.
+  const question = playthroughQuestions(db, { gameId: p.game_id }).find(q => q.playthrough_id === ptId && q.entry_id === entryId);
+  if (question && expected !== undefined && expected !== question.version) {
+    throw new HttpError(409, 'The plays changed. Check the current hours and dates before choosing.');
+  }
+  if (!question) {
+    throw new HttpError(409, 'These plays no longer need a decision. Refresh the game to see its current hours.');
+  }
   const ph = JSON.parse(p.hist || '{}');
   ph.same_play_answers = { ...(ph.same_play_answers || {}), [a.id]: same ? 'same' : 'separate' };
   if (!same) {

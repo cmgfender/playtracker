@@ -189,7 +189,7 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
         // longer gives for older titles (Witcher 3: 173 h there, 0 here): the game's Xbox titles
         // rise to it, the rest being history from before tracking - as a sync that finally reads
         // the total would do
-        if (minutes > 0) raise.push({ entry: x.match, minutes });
+        if (x.sure && minutes > 0) raise.push({ entry: x.match, minutes });
         continue;
       }
       // 2) a copy another file made of it (one only): it keeps its hours and gains the list
@@ -246,32 +246,46 @@ export function importTrueAchievements(db, doc, { settings = null, now = Date.no
  * total; a game whose Xbox titles already hold that much gains nothing.
  */
 function raiseHours(db, raise, res, { settings, now }) {
-  const gameXbox = db.prepare("SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE game_id = ? AND platform = 'xbox' AND account_id IS NOT NULL AND excluded = 0");
+  // Compare Xbox's counters in their original units. A saved hours edit is
+  // already applied by the sync engine when it sees the imported reading.
+  const copies = db.prepare(`SELECT playtime_min, hist FROM entries
+    WHERE game_id = ? AND platform = 'xbox' AND account_id IS NOT NULL AND excluded = 0`);
+  const counter = e => {
+    const h = JSON.parse(e.hist || '{}');
+    return Math.max(0, e.playtime_min - (h.library_adjustment || 0) - (h.platform_offset || 0));
+  };
+  const counted = rows => rows.reduce((sum, row) => sum + row.playtime_min, 0);
   const entry = db.prepare('SELECT * FROM entries WHERE id = ?');
   const account = db.prepare('SELECT * FROM accounts WHERE id = ?');
   const byAccount = new Map();
-  const seen = new Set();
+  const before = new Map();
   for (const { entry: m, minutes } of raise) {
     const e = entry.get(m.id);
-    if (!e || e.excluded || seen.has(e.game_id)) continue;
-    const have = gameXbox.get(e.game_id).m;
+    if (!e || e.excluded || before.has(e.game_id)) continue;
+    const rows = copies.all(e.game_id);
+    const have = rows.reduce((sum, row) => sum + counter(row), 0);
     // (a few minutes either way is rounding between the two counts)
     if (minutes - have < Math.max(10, have * 0.02)) continue;
-    seen.add(e.game_id);
+    before.set(e.game_id, { title: e.title, from: counted(rows) });
     let meta = {};
     try { meta = JSON.parse(e.meta || '{}') || {}; } catch { /* none */ }
     if (!byAccount.has(e.account_id)) byAccount.set(e.account_id, []);
     byAccount.get(e.account_id).push({
-      extId: e.ext_id, title: e.title, playtimeMin: e.playtime_min + (minutes - have), lastPlayedAt: e.last_played_at,
+      extId: e.ext_id, title: e.title, playtimeMin: counter(e) + (minutes - have), lastPlayedAt: e.last_played_at,
       iconUrl: e.icon_url, coverUrl: e.cover_url, meta, backfill: true,
     });
-    res.hours_raised = (res.hours_raised || 0) + 1;
-    res.history_minutes += minutes - have;
-    if (!res.raised_titles) res.raised_titles = [];
-    if (res.raised_titles.length < 200) res.raised_titles.push({ title: e.title, from: have, to: minutes });
   }
   for (const [accountId, items] of byAccount) {
     const acc = account.get(accountId);
     if (acc) applyItems(db, parseAccount(acc), items, { settings: settings || {}, now, source: 'trueachievements', complete: false });
+  }
+  // Use the same before/after values for previews, saves and repeat imports.
+  for (const [game, { title, from }] of before) {
+    const to = counted(copies.all(game));
+    if (to <= from) continue;
+    res.hours_raised = (res.hours_raised || 0) + 1;
+    res.history_minutes += to - from;
+    if (!res.raised_titles) res.raised_titles = [];
+    if (res.raised_titles.length < 200) res.raised_titles.push({ title, from, to });
   }
 }

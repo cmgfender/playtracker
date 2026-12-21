@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { exactPlaytime } from '../public/playtext.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -26,11 +27,13 @@ function settings(send = async path => path.includes('?') ? preview() : report()
     calls.push({path, body:options.body});
     return send(path, options);
   };
-  const bind = new Function('$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon',code);
-  bind($, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '');
+  let sheet, destination;
+  const bind = new Function('$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon','exactPlaytime','fixSheet','correction','navigate',code);
+  bind($, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '',
+    exactPlaytime, config => { sheet = config; }, (build, cta, fields) => ({build, cta, ...fields}), path => { destination = path; });
   const edit = text => { $('#imp-text').value = text; $('#imp-text').fire('input'); };
   return {
-    $, calls, edit, expire() { expired = true; },
+    $, calls, edit, sheet: () => sheet, destination: () => destination, expire() { expired = true; },
     html: () => $('#imp-r').innerHTML,
     paste(text) { edit(text); return $('#imp-go').fire('click'); },
     file(name, text) { $('#imp-file').files = [{ name, text }]; return $('#imp-file').fire('change'); },
@@ -175,4 +178,75 @@ test('cancelling and session expiry both retire the last confirmation', async ()
     await ui.apply();
     assert.equal(ui.calls.length,1);
   }
+});
+
+test('an increase from a file never promises unchanged account hours', async () => {
+  const ui = settings(async () => ({ ...preview(), entries_created:0, merged_synced:1, raised_synced:1, unchanged:1 }));
+  await ui.paste(csv('Higher'));
+  assert.match(ui.html(), /More time counted for 1 game/);
+  assert.doesNotMatch(ui.html(), /their totals stay|hours stay the same|Nothing new/);
+});
+
+test('a file correction is visible in preview and only offered for review after import', async () => {
+  const action = {type:'hours', entry:7, game:3, minutes:2399, expected:3000};
+  const ui = settings(async path => ({
+    ...(path.includes('?') ? preview() : report()), entries_created:0, unchanged:1,
+    file_corrections:[{title:'Sky', account:'Console', before:3000, after:2399, action}],
+  }));
+  await ui.paste(csv('Sky'));
+  assert.match(ui.html(), /Here 50h · File 39h 59m/);
+  assert.doesNotMatch(ui.html(), /Nothing new|imp-review-0/);
+  await ui.apply();
+  assert.match(ui.html(), /imp-review-0/);
+  ui.$('#imp-review-0').fire('click');
+  assert.deepEqual(ui.sheet().choices[0].build(), [action]);
+  assert.equal(ui.calls.length, 2, 'opening the choice must not commit a correction');
+  ui.sheet().onRefresh();
+  assert.equal(ui.destination(), '/game/3');
+  const first = ui.sheet();
+  ui.edit(csv('Next'));
+  ui.$('#imp-review-0').fire('click');
+  assert.equal(ui.sheet(), first, 'the old button is retired once the file changes');
+});
+
+test('a correction that no longer fits is explained in preview and receipt', async () => {
+  const ui = settings(async path => ({
+    ...(path.includes('?') ? preview() : report()), entries_created:0, unchanged:1,
+    kept_hours:1, kept_hour_titles:['Sky'],
+  }));
+  await ui.paste(csv('Sky'));
+  assert.match(ui.html(), /hours stay in place for Sky/);
+  await ui.apply();
+  assert.match(ui.html(), /hours stay in place for Sky/);
+  assert.doesNotMatch(ui.html(), /Nothing new|imp-review-0/);
+});
+
+for (const cases of [
+  { merged_synced:1, text:'Its hours stay the same.' },
+  { merged_synced:2, text:'Their hours stay the same.' },
+]) {
+  test('an unchanged account total is clear with ' + cases.merged_synced + ' linked game(s) and one skipped row', async () => {
+    const ui = settings(async path => ({
+      ...(path.includes('?') ? preview(3) : report(3)), entries_created:0, unchanged:3, skipped:1, merged_synced:cases.merged_synced,
+    }));
+    await ui.paste(csv('Spruce'));
+    assert.ok(ui.html().includes(cases.text));
+    assert.match(ui.html(), /1 row skipped/);
+    assert.match(ui.html(), /All 3 readable rows are already in your library/);
+    assert.doesNotMatch(ui.html(), /everything in this file|No hours were added/);
+    await ui.apply();
+    assert.match(ui.html(), /All 3 readable rows are already in your library. No hours were added/);
+    assert.match(ui.html(), /1 row skipped/);
+  });
+}
+
+test('a partial repeat with increased hours never claims every readable row is unchanged', async () => {
+  const ui = settings(async path => ({
+    ...(path.includes('?') ? preview(3) : report(3)), entries_created:0, unchanged:2, skipped:1, merged_synced:2, raised_synced:1, synced_updated:1,
+  }));
+  await ui.paste(csv('Spruce'));
+  assert.doesNotMatch(ui.html(), /hours stay the same|Nothing new|readable rows are already/);
+  await ui.apply();
+  assert.match(ui.html(), /More time counted for 1 game/);
+  assert.doesNotMatch(ui.html(), /hours stay the same|Nothing new|No hours were added/);
 });

@@ -164,6 +164,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     lock: db.prepare('UPDATE games SET merge_locked = 1 WHERE id = ?'),
   };
   const toInfer = new Set();
+  // A transfer into an existing library may include a correction made
+  // elsewhere. Never silently replace a local total, even on an exact match.
+  const corrections = new Map();
   const lock = new Set(); // games to lock against auto-merging once every row has joined them
   // Existing entries, so a file that overlaps what is already here joins it instead of adding a
   // second copy: by platform + account name + title (our own exports; an imported copy also by
@@ -559,6 +562,31 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
       // 1) one of your synced accounts already tracks this game: the platform's total stands; the
       //    file only adds evidence (dates, details) and exact past sessions in place of estimates
+      const separate = flag(row.separate_play);
+      // A Vestigo transfer carries the displayed total. Keep the source
+      // reading too, so replaying a correction cannot apply it twice.
+      const fromVestigo = ownExport || (Object.hasOwn(row, 'vestigo_group') && Object.hasOwn(row, 'tracked_from'));
+      const original = row.vestigo_source_minutes;
+      const reading = typeof original === 'number' || (typeof original === 'string' && /^\d+$/.test(original)) ? Number(original) : NaN;
+      const hasReading = duration != null && Number.isSafeInteger(reading) && reading >= 0 && reading <= MAX_ROW_MINUTES
+        && Math.abs(reported - reading) <= 10_000_000;
+      const sourceMinutes = (entry, edit) => {
+        if (hasReading) {
+          // A new copy carries the adjustment. For existing copies, only
+          // compare unedited readings and keep the destination's choice.
+          if (edit || reading === entry.playtime_min) return reading;
+          return Math.min(reported, reading);
+        }
+        // Older exports had only the displayed value. An exact replay
+        // should be a no-op. Ordinary spreadsheets still report raw hours.
+        return fromVestigo && edit && reported === entry.playtime_min ? reported - edit : reported;
+      };
+      const reviewCorrection = (entry) => {
+        if (!hasReading || reading === reported) return;
+        const prior = corrections.get(entry.id);
+        if (prior && (prior.minutes !== reported || prior.reading !== reading)) prior.ambiguous = true;
+        else if (!prior) corrections.set(entry.id, { minutes: reported, reading });
+      };
       let extId = acc ? `import:${acc}:${norm}` : `import:${norm}`;
       const label = platform === 'manual' ? str(row.played_on).trim().slice(0,60) : '';
       const system = label ? playedOn(label).platform : null;
@@ -587,16 +615,38 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (entry && usedHere.has(entry.id) && !samePlatform(entry.platform, platform) && reported > 0) {
         markSame(db, entry.id, { importedMin: reported, platformMin: entry.playtime_min, from: platform, at: now });
       }
-      const indexedEntry = entry || system ? null : indexed().get(`${platform}|${acc}|${norm}`);
+      const indexedEntry = entry || system || separate ? null : indexed().get(`${platform}|${acc}|${norm}`);
       const same = indexedEntry && belongs(key, indexedEntry.game_id) ? indexedEntry : null;
-      const syncedEntry = !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : key ? null : syncedFor(platform, acc, norm, reported)) : null;
+      const syncedEntry = !separate && !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : key ? null : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
         let se = st.getEntry.get(syncedEntry.id);
         bind(key, se.game_id);
         // the same play, counted once: the most either says (until you answer "Same play?"). The
         // platform's total stands; hours the file has beyond it are history from before tracking
-        const surplus = wholeGame.has(norm) || !beyondRounding(Math.round(reported || 0), se.playtime_min) ? 0 : Math.round(reported) - se.playtime_min;
-        if (reported > 0 && !wholeGame.has(norm)) markSame(db, se.id, { importedMin: reported, platformMin: se.playtime_min, from: platform, at: now });
+        // A previous file may already have raised the counted hours. Compare
+        // a new file with the account for rounding, then add only the part
+        // above the counted total. Keep both sides of an open question intact.
+        const history = JSON.parse(se.hist || '{}');
+        const overlap = history.same_play;
+        const keepMost = overlap?.answered === 'most';
+        // Compare unedited figures. An edit belongs to the copy and must
+        // survive a replay or an increase from either source exactly once.
+        const counted = se.playtime_min - (history.library_adjustment || 0);
+        const accountMinutes = overlap && (!overlap.answered || keepMost) ? overlap.platform_min : counted;
+        reviewCorrection(se);
+        const fileMinutes = sourceMinutes(se, history.library_adjustment);
+        // An earlier snapshot of this very account is not competing
+        // evidence of a second play. A spreadsheet may still be one.
+        const older = fromVestigo && acc && syncedEntry.acc === acc && se.platform === platform && fileMinutes <= counted;
+        const acceptsFile = !older && !wholeGame.has(norm) && !['account', 'separate'].includes(overlap?.answered);
+        const surplus = acceptsFile && beyondRounding(fileMinutes, accountMinutes) ? fileMinutes - counted : 0;
+        if (keepMost && surplus > 0 && !se.excluded && fileMinutes > overlap.imported_min) {
+          // Keep the choice and raise the floor for later syncs as well.
+          history.same_play = { ...overlap, imported_min: fileMinutes };
+          st.setHist.run(JSON.stringify(history), se.id);
+        } else if (acceptsFile && !keepMost && fileMinutes > (overlap?.imported_min || 0)) {
+          markSame(db, se.id, { importedMin: fileMinutes, platformMin: accountMinutes, from: platform, at: now });
+        }
         if (surplus > 0 && !se.excluded) {
           st.raiseTotal.run(surplus, surplus, se.id);
           toInfer.add(se.id);
@@ -610,28 +660,38 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const trackedFrom = h.tracking_start || se.first_seen_at;
         let room = se.baseline_min;
         let restored = 0;
-        const have = new Set(st.existing.all(se.id).map((x) => `${x.started_at}:${x.minutes}`));
+        const existing = sessions.length ? st.existing.all(se.id) : [];
+        const replay = sessions.length ? sessionReplay(h, existing, sessions) : null;
+        const have = new Set(existing.map((x) => `${x.started_at}:${x.minutes}`));
         for (const s of sessions) {
           const minutes = Math.round(Number(s.minutes) || 0);
           const start = toTime(s.started_at || s.date || s.start);
           if (minutes <= 0 || !start || minutes > room) continue;
           const end = endOf(s, start, minutes);
           if (end > trackedFrom || have.has(`${start}:${minutes}`) || st.overlaps.get(se.id, end, start)) continue;
+          if (replay?.conflict(s, start, minutes)) {
+            res.kept_sessions = (res.kept_sessions || 0) + 1;
+            const titles = res.kept_session_titles ||= [];
+            if (titles.length < 5 && !titles.includes(title)) titles.push(title);
+            continue;
+          }
           st.insPlay.run(se.id, minutes, start, end, start, end, str(s.note) || null, now);
           have.add(`${start}:${minutes}`);
           room -= minutes; restored += minutes; res.sessions_restored++;
         }
+        if (replay?.changed) db.prepare("UPDATE entries SET hist=json_set(hist,'$.session_revisions',json(?)) WHERE id=?")
+          .run(JSON.stringify(h.session_revisions), se.id);
         if (restored) { st.addHistory.run(-restored, se.id); res.tracked_minutes += restored; }
         if (restored || filled) toInfer.add(se.id);
         const chose = fillChoice(se.id, row);
         res.merged_synced++;
-        if (restored || filled || details || chose) res.synced_updated++; else res.unchanged++;
+        if (restored || filled || details || chose || (surplus > 0 && !se.excluded)) res.synced_updated++; else res.unchanged++;
         continue;
       }
 
       // 2) a manual / imported entry for this game is already here: join it
       let hand = null;
-      if (!entry && !same && !key) {
+      if (!separate && !entry && !same && !key) {
         const spans = sessions.map((s) => { const m = Math.round(Number(s?.minutes)) || 0; const t = toTime(s?.started_at || s?.date || s?.start); return m > 0 && t ? [t, endOf(s, t, m), m] : null; }).filter(Boolean);
         hand = handLoggedFor(platform, acc, norm, reported || spans.reduce((a, x) => a + x[2], 0), lastPlayed, fileHand.has(norm), spans);
       }
@@ -646,10 +706,14 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (!entry && same) entry = st.getEntry.get(same.id);
       const details = fillGame(gameId, row);
       const existed = !!entry;
-      if (entry) usedHere.add(entry.id);
+      if (entry) { usedHere.add(entry.id); reviewCorrection(entry); }
       if (!entry) {
         const r = st.insEntry.run(gameId, platform, extId, title, lastPlayed, now, now);
         if (label) st.setConsole.run(label,r.lastInsertRowid);
+        if (separate || hasReading) {
+          const history = { ...(separate ? { separate_play: true } : {}), ...(hasReading && reported !== reading ? { library_adjustment: reported - reading } : {}) };
+          st.setHist.run(JSON.stringify(history), r.lastInsertRowid);
+        }
         entry = st.getEntry.get(r.lastInsertRowid);
         usedHere.add(entry.id);
         indexed().set(`${platform}|${acc}|${norm}`, { id: entry.id, game_id: gameId, account_id: null });
@@ -701,9 +765,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (replay?.changed) st.setHist.run(JSON.stringify(history),entry.id);
       if (latestNew && !lastPlayed && lp) lastPlayed = latestNew;
       const adjustment = history.library_adjustment || 0;
-      const adjusted = reported > 0 ? Math.max(0, reported - (replay?.adjustment || 0) + adjustment) : reported;
+      const raw = sourceMinutes(entry, adjustment);
+      const adjusted = reported > 0 ? Math.max(0, raw - (replay?.adjustment || 0) + adjustment) : reported;
       const newTotal = adjusted >= tracked ? Math.max(adjusted, entry.playtime_min) : entry.playtime_min + sessionMinutes;
-      if (adjustment && reported > 0 && reported !== entry.playtime_min) {
+      if (adjustment && !hasReading && reported > 0 && reported !== entry.playtime_min) {
         (res.protected_hours ||= []).push({ entry_id: entry.id, title, reported, counted: newTotal });
       }
       const baseline = newTotal - tracked - entry.baseline_min; // change of the history
@@ -748,6 +813,28 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (r) { res.estimated_minutes += r.chunks.reduce((a, c) => a + c.minutes, 0); res.undated_minutes += r.undated; }
     }
     flushRollups(db);
+    if (corrections.size) {
+      const read = db.prepare(`SELECT e.*, g.title AS game_title, g.created_at AS game_created, a.name AS account
+        FROM entries e JOIN games g ON g.id=e.game_id LEFT JOIN accounts a ON a.id=e.account_id WHERE e.id=?`);
+      for (const [id, { minutes, reading, ambiguous }] of corrections) {
+        const e = read.get(id);
+        if (!e || (!ambiguous && e.playtime_min === minutes)) continue;
+        const h = JSON.parse(e.hist || '{}');
+        const ready = !ambiguous && !e.excluded && !h.library_adjustment && !h.same_play
+          && e.playtime_min === reading && minutes >= e.playtime_min - e.baseline_min && minutes <= 10_000_000;
+        if (!ready) {
+          res.kept_hours = (res.kept_hours || 0) + 1;
+          const titles = res.kept_hour_titles ||= [];
+          if (titles.length < 5) titles.push(e.game_title);
+          continue;
+        }
+        (res.file_corrections ||= []).push({
+          title: e.game_title, platform: e.platform, account: e.account, before: reading, after: minutes,
+          action: { type: 'hours', game: e.game_id, entry: id, expected: reading, minutes,
+            expected_game: { title: e.game_title, created_at: e.game_created }, expected_first_seen: e.first_seen_at },
+        });
+      }
+    }
     return res;
   });
 }
@@ -766,7 +853,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes'];
 /** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
@@ -818,7 +905,10 @@ export function* exportChunks(db, format = 'json') {
         : null;
     // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
     // history from the same evidence, never into weeks Vestigo was already watching)
-    return { first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
+    return {
+      ...(r.account_id == null && r.ext_id?.startsWith('import:') && h.separate_play === true ? { separate_play: true } : {}),
+      ...(h.library_adjustment ? { vestigo_source_minutes: r.playtime_min - h.library_adjustment } : {}),
+      first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
@@ -850,7 +940,7 @@ export function* exportChunks(db, format = 'json') {
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
       const hx = historyOf(r);
-      Object.assign(rec, { first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
+      Object.assign(rec, { separate_play: hx.separate_play, vestigo_source_minutes: hx.vestigo_source_minutes, first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
       if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });

@@ -1,10 +1,12 @@
 import {
-  $, $$, esc, fmtMin, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, state, applyTheme, paintAccent, plat, plural,
+  $, $$, esc, fmtMin, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
+import { correction, fixSheet } from './fix.js';
+import { exactPlaytime } from '../playtext.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -551,8 +553,20 @@ export async function settings(view, stale) {
   layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Today page'), 400); });
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
+  const repeatSummary = r => {
+    if (!r.unchanged || r.unchanged !== r.games || r.file_corrections?.length || r.kept_hours || r.protected_hours?.length
+      || r.raised_synced || r.kept_sessions || r.kept_plays || r.invalid_playtimes || r.entries_created || r.entries_updated
+      || r.synced_updated || r.details_filled || r.sessions || r.sessions_restored || r.warnings?.length) return '';
+    if (!r.skipped) return '<li>Nothing new — everything in this file is already here.</li>';
+    const readable = r.unchanged === 1 ? 'The readable row is' : 'All ' + r.unchanged + ' readable rows are';
+    return '<li>' + readable + ' already in your library.' + (r.dry_run ? '' : ' No hours were added.') + '</li>';
+  };
   const fileSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
-      ${li(r.merged_synced, `${r.merged_synced} game${r.merged_synced === 1 ? '' : 's'} your synced accounts already track: their totals stay${r.synced_updated ? `, the file adds dates and details${r.sessions_restored ? ` and ${r.sessions_restored} exact past sessions (replacing estimates)` : ''}` : ''}`)}
+      ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
+      ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Librarian.`)}
+      ${li(r.sessions_restored, `${plural(r.sessions_restored, 'recorded session')} replace estimates.`)}
+      ${li(r.kept_hours, `<span style="color:var(--warn)">Some corrections don’t match your current library. Your hours stay in place for ${(r.kept_hour_titles || []).map(esc).join(', ')}${r.kept_hours > 5 ? ' and others' : ''}. Open each game to review its hours.</span>`)}
+      ${li(r.file_corrections?.length, 'The file includes different totals. Your hours stay in place unless you choose to change them after import.')}
       ${li(r.entries_created, `${r.entries_created} new game entr${r.entries_created === 1 ? 'y' : 'ies'}`)}
       ${li(r.entries_updated, `${r.entries_updated} existing manual or imported entr${r.entries_updated === 1 ? 'y' : 'ies'} joined (totals only grow, never shrink)`)}
       ${li(r.sessions, `${r.sessions} session${r.sessions === 1 ? '' : 's'} (${fmtMin(r.tracked_minutes)})`)}
@@ -563,7 +577,7 @@ export async function settings(view, stale) {
       ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} new details such as dates, ratings or favorites. Your existing details are kept.`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
       ${(r.warnings || []).slice(0, 5).map((w) => `<li style="color:var(--warn)">${esc(w)}</li>`).join('')}
-      ${r.unchanged && !r.kept_sessions && !r.kept_plays && !r.skipped && !r.invalid_playtimes && !r.entries_created && !r.entries_updated && !r.synced_updated ? '<li>Nothing new — everything in this file is already here.</li>' : ''}
+      ${repeatSummary(r)}
     </ul>`;
   const gameTrackSummary = (r) => {
     const i = r.import || {};
@@ -594,6 +608,12 @@ export async function settings(view, stale) {
   // before reading a file or waiting for the preview to return.
   const current = id => id === selection && !stale() && signedIn();
   const importError = message => `<div class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(message)}</div>`;
+  const correctionList = (r, preview) => !r.file_corrections?.length ? '' :
+    `<details open><summary>Review hours from this file (${r.file_corrections.length})</summary>
+      ${r.file_corrections.map((x, i) => `<div class="row wrap" style="margin-top:8px">
+        <div class="grow"><b>${esc(x.title)} · ${esc(x.account || plat(x.platform).label)}</b>
+        <div class="small">Here ${exactPlaytime(x.before)} · File ${exactPlaytime(x.after)}</div></div>
+        ${preview ? '' : `<button type="button" class="btn sm" id="imp-review-${i}">Review hours</button>`}</div>`).join('')}</details>`;
   const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created' }) => {
     const id = selection;
     const valid = (r, preview) => [count, detail].every(key => Number.isSafeInteger(r?.[key]) && r[key] >= 0)
@@ -610,8 +630,8 @@ export async function settings(view, stale) {
         out.innerHTML = `<div class="card"><b>No games to import</b>${summary(p)}<p>Check that the file contains games and each game has a title, then preview again.</p></div>`;
         return;
       }
-      out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${summary(p)}
-        ${p.protected_hours?.length ? `<p>Keep these Librarian corrections? Import preserves the adjustment on each copy. Cancel to review them first.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${fmtMin(x.reported)} reported, ${fmtMin(x.counted)} counted</div>`).join('')}` : ''}
+      out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${summary(p)}${correctionList(p, true)}
+        ${p.protected_hours?.length ? `<p>Your Librarian corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${fmtMin(x.reported)} reported, ${fmtMin(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports fill gaps and add history. Your existing details stay in place.</div>
         <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
       $('#imp-cancel').addEventListener('click', () => {
@@ -630,7 +650,21 @@ export async function settings(view, stale) {
           const r = await send(false);
           if (!current(write)) return;
           if (!valid(r, false) || r[count] !== p[count]) throw new Error('Missing import receipt');
-          out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Imported ${esc(label)}</b>${summary(r)}<div class="muted small" style="margin-top:6px">Importing the same file again changes nothing.</div><a class="btn sm" style="margin-top:10px" href="/library" data-link>View library</a></div>`;
+          out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Imported ${esc(label)}</b>${summary(r)}${correctionList(r, false)}<a class="btn sm" style="margin-top:10px" href="/library" data-link>View library</a></div>`;
+          for (const [i, x] of (r.file_corrections || []).entries()) {
+            const button = $('#imp-review-' + i);
+            button.addEventListener('click', () => {
+              if (!current(write) || button.disabled) return;
+              fixSheet({
+                title: 'Use the hours from the file?',
+                onRefresh: () => { if (current(write)) navigate('/game/' + x.action.game); },
+                lead: `<b>${esc(x.title)} · ${esc(x.account || plat(x.platform).label)}</b><br>Change ${exactPlaytime(x.before)} to ${exactPlaytime(x.after)}. Recorded sessions stay in place.`,
+                choices: [correction(() => [x.action], 'Use ' + exactPlaytime(x.after), {
+                  done() { button.disabled = true; button.textContent = 'Saved'; },
+                })],
+              });
+            });
+          }
         } catch (e) {
           if (current(write)) out.innerHTML = importError(e.status >= 400 && e.status < 500
             ? e.message : 'Couldn’t confirm the import. Check your library before previewing this file again.');

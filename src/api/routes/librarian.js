@@ -247,6 +247,7 @@ export function register(r, app, ctx) {
         if (!Number.isSafeInteger(a.entry)) conflict();
         const e = db.prepare('SELECT * FROM entries WHERE id=? AND game_id=?').get(a.entry, a.game);
         if (!e || (a.expected != null && e.playtime_min !== a.expected)) conflict();
+        if (a.expected_first_seen != null && (e.first_seen_at !== a.expected_first_seen || e.excluded)) conflict();
         if (a.type === 'exclude') {
           if (e.excluded || !db.prepare('SELECT 1 FROM entries WHERE game_id=? AND excluded=0 AND id!=?').get(a.game,e.id)) conflict();
           db.prepare('UPDATE entries SET excluded=1 WHERE id=?').run(e.id);

@@ -7,7 +7,7 @@ const stamp = (start, minutes) => createHash('sha256').update(start + ':' + minu
 const valid = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 
 export function rememberSessionEdit(db, previous, current) {
-  if (previous.account_id != null || !['manual','import','api'].includes(previous.source)) return;
+  if (previous.source !== 'import' && (previous.account_id != null || !['manual','api'].includes(previous.source))) return;
   const start = previous.started_at || previous.window_start || previous.window_end;
   if (!start) return;
   const before = stamp(start,previous.minutes);
