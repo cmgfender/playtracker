@@ -792,7 +792,7 @@ export const xbox = {
     if (capped && budget > 0 && !(beyondAt > Date.now() - ACH_TITLES_EVERY)) {
       // Two lists: achievements (on OpenXBL, titlehub's - it too stops at the 1000 most recent) and
       // achievements/player/{xuid} (the player's achievement title list). The second is asked only
-      // when the first brings nothing past titleHistory. Each is walked from where it stopped.
+      // when the first adds no new games. Each is walked from where it stopped.
       const xuid = xuidNow;
       const sources = [['achievements', `${API}/achievements`], ...(xuid ? [['player', `${API}/achievements/player/${encodeURIComponent(xuid)}`]] : [])];
       const readList = async (key, url) => {
@@ -808,7 +808,7 @@ export const xbox = {
           budget--; pages++;
           let r;
           try {
-            r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 1 });
+            r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 1, bodyStatus: envelopeCode });
           } catch (err) {
             // (titleHistory was just read with this key: a refusal here is about this list only)
             failure = err;
@@ -835,8 +835,8 @@ export const xbox = {
         return { found, pages, failure, refused, shape };
       };
       const tries = {};
-      let read = false;
-      let failedOnly = true;
+      const seen = new Set();
+      let retrySoon = false;
       for (const [key, url] of sources) {
         if (budget <= 0) break;
         const r = await readList(key, url);
@@ -844,19 +844,23 @@ export const xbox = {
         for (const f of r.found) {
           if (listed.has(f.id) || HOME_TITLE_IDS.has(f.id) || !(f.earned > 0 || f.gamerscore > 0)) continue;
           if (account.config.include_apps !== 'on' && String(f.type || '').toLowerCase() === 'app') continue;
+          // The fallback can repeat a game with older unlock information.
+          // Keep the first accepted record for each ID in this pass.
+          if (seen.has(f.id)) continue;
+          seen.add(f.id);
           if (!beyond[f.id]) added++;
           beyond[f.id] = { name: f.name, last: f.last, devices: f.devices, earned: f.earned, gamerscore: f.gamerscore, max_gamerscore: f.max_gamerscore, total: f.total };
         }
         tries[key] = { pages: r.pages, titles: r.found.length, added, ...(r.shape ? { shape: r.shape } : {}), ...(r.failure ? { error: String(r.failure.message || r.failure).slice(0, 200) } : {}) };
-        // (the day's wait follows the first list: one that failed at once is asked again in an hour)
-        if (key === 'achievements') { if (!r.failure || r.found.length) { read = true; failedOnly = false; } else if (r.refused) failedOnly = false; }
-        // something past titleHistory came from this list: the other is not needed today
-        if (added || r.found.some((f) => !listed.has(f.id))) break;
+        // A filtered row or a previously recovered title must not hide
+        // older games available only on the player's list. Both lists
+        // share the same quota, even when a refusal comes inside HTTP 200.
+        if (r.failure && !r.refused) retrySoon = true;
+        if (r.failure?.rateLimited || added) break;
       }
-      // read (in part or whole): again in a day. Failed at once: a refusal (4xx) waits a day too,
-      // anything else (5xx, network, the hourly limit) an hour - never every sync
-      if (read || !failedOnly) beyondAt = Date.now();
-      else beyondAt = Date.now() - ACH_TITLES_EVERY + 3_600_000;
+      // A transient failure on either list leaves its next page eligible
+      // on a later sync after an hour. A permanent refusal waits a day.
+      beyondAt = retrySoon ? Date.now() - ACH_TITLES_EVERY + 3_600_000 : Date.now();
       const first = tries.achievements || {};
       beyondInfo = { pages: first.pages ?? 0, titles: first.titles ?? 0, added: Object.values(tries).reduce((a, x) => a + x.added, 0), ...(first.error ? { error: first.error } : {}), sources: tries };
     }
