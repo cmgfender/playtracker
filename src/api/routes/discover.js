@@ -1,8 +1,7 @@
 // Game details from IGDB, records, what to play next, and duplicates.
 import { findDuplicates } from '../../services/duplicates.js';
 import { records } from '../../services/insights.js';
-import { gameMeta } from '../../services/igdb.js';
-import { correctionAsync } from '../../services/changes.js';
+import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../../services/suggest.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
@@ -48,18 +47,33 @@ export function register(r, app, ctx) {
     return playOptions(db, id, { hits });
   }, { summary: 'What "Add a play" offers for a game: the releases a play can be of (the original of a remake or remaster that came out years before, then this one), the consoles each was on (IGDB, else the consoles of its year), typical hours and whether to ask if you finished it',
     returns: '{ game_id, original: { title, year } | null, releases: [{ release: "original" | "this", title, year, kind?, consoles: [{ platform, label }] }], typical: { main, extra, complete } (minutes) | null, has_release_date, ask_finished }' });
-  r.put('/api/v1/games/:id/meta', (c) => {
+  const matchQuery = { ...FIX_Q, if_version: 'meta_version from game detail. Reject a stale edition with 409.' };
+  const checkMatch = (id, expected) => {
+    const current = matchVersion(db, id);
+    if (expected !== undefined && current !== expected) throw new HttpError(409, 'This game or its match changed. Reopen the game and choose the edition again.');
+    if (!current) throw new HttpError(404, 'Game not found');
+    return current;
+  };
+  r.put('/api/v1/games/:id/meta', async (c) => {
     const id = routeId(c.params.id);
-    if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
+    const version = checkMatch(id, c.query.if_version);
     const v = c.body.igdb_id;
-    if (v !== null && !(Number.isInteger(v) && v > 0)) throw new HttpError(400, 'igdb_id must be an IGDB game id, or null for "no match"');
-    return igdbCall(async () => {
-      const out = await correctionAsync(db, { kind: 'match', label: (rec) => (rec ? `Matched ${gameTitle(id)} to ${rec.name || 'a game'} on IGDB` : `Marked ${gameTitle(id)} as not on IGDB`), scope: { games: [id] } }, () => igdb().setMatch(id, v));
-      return { ...gameMeta(db, id), change: out.change };
+    if (v !== null && !(Number.isSafeInteger(v) && v > 0)) throw new HttpError(400, 'igdb_id must be an IGDB game id, or null for "no match"');
+    // Finish the network read before capturing Undo. Otherwise a concurrent
+    // note edit becomes part of this correction and disappears on Undo.
+    const provider = igdb();
+    const rec = v === null ? null : (await igdbCall(() => provider.details([v]))).get(v);
+    checkMatch(id, version);
+    if (v !== null && !rec) throw new HttpError(404, `IGDB has no game ${v}`);
+    const label = rec ? `Matched ${gameTitle(id)} to ${rec.name || 'a game'} on IGDB` : `Marked ${gameTitle(id)} as not on IGDB`;
+    return fix(c, { kind: 'match', label, scope: { games: [id] } }, () => {
+      provider.store(id, rec, 'manual', { locked: true });
+      return gameMeta(db, id);
     });
-  }, { summary: 'Match a game to an IGDB game by hand (kept: never matched again on its own), or null: it has none', body: '{ igdb_id: number | null }' });
+  }, { summary: 'Match a game to an IGDB game by hand, or null for no match', query: matchQuery, body: '{ igdb_id: number | null }' });
   r.delete('/api/v1/games/:id/meta', (c) => {
     const id = routeId(c.params.id);
+    checkMatch(id, c.query.if_version);
     const out = fix(c, { kind: 'unmatch', label: `Let ${BRAND.name} find ${gameTitle(id)} on IGDB again`, scope: { games: [id] } }, () => {
       db.prepare('DELETE FROM game_meta WHERE game_id = ?').run(id);
       db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(id);
@@ -67,7 +81,7 @@ export function register(r, app, ctx) {
     });
     if (!out.dry_run) app.igdb?.kick?.();
     return out;
-  }, { summary: 'Forget a game\'s metadata: it is matched again automatically', query: FIX_Q, returns: `{ ok }.${FIX_RET}` });
+  }, { summary: 'Forget a game\'s metadata: it is matched again automatically', query: matchQuery, returns: `{ ok }.${FIX_RET}` });
 
   r.get('/api/v1/stats/records', (c) => records(db, { range: c.query.range || 'all', group: groupParam(c.query.group, ['month', 'year']), estimates: estimatesParam(c.query, settings), ...insightOpts(c) }), {
     summary: 'Records and highlights: longest session, biggest day, best week / month, longest streak, most played game per period, first tracked session',

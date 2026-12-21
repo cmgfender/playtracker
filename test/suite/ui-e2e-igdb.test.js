@@ -140,3 +140,36 @@ describe('IGDB metadata in the UI', UI, () => {
     }
   });
 });
+
+for (const [name, selector, method] of [
+  ['choose another match', '[data-pick="103"]', 'PUT'],
+  ['clear the match', '#mm-none', 'PUT'],
+  ['turn automatic matching back on', '#mm-auto', 'DELETE'],
+]) test('A stale IGDB chooser cannot ' + name, UI, async t => {
+  const guard = installFetchGuard();
+  t.after(() => guard.restore());
+  const server = await startApp();
+  t.after(() => server.close());
+  const g = await server.ok('/games', {method:'POST', body:{title:'One game', played_on:'PS2'}});
+  const igdb = server.app.igdb;
+  igdb.lookup = async () => [{id:103, name:'One game', year:1999, main:true}];
+  igdb.details = async () => new Map([[103, G(103, 'One game', ['Sports'])]]);
+  igdb.store(g.id, G(101, 'One game', ['Puzzle']), 'manual', {locked:true});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const h = await openPage(browser, server.origin, {viewport:PHONE_SMALL, reducedMotion:'reduce'});
+  const {page} = h;
+  page.setDefaultTimeout(6500);
+  await page.goto(server.origin + '/game/' + g.id);
+  await page.locator('#g-meta-fix').click();
+  await page.locator('#mm-r [data-pick]').waitFor();
+  igdb.store(g.id, G(102, 'One game remastered', ['Adventure']), 'manual', {locked:true});
+  const response = page.waitForResponse(r => r.request().method() === method && r.url().includes('/meta'));
+  await page.locator(selector).click();
+  assert.equal((await response).status(), 409);
+  await page.getByRole('button', {name:'Reopen the game'}).click();
+  await page.locator('#g-about', {hasText:'One game remastered'}).waitFor();
+  assert.equal((await server.ok('/games/' + g.id)).meta.igdb_id, 102);
+  assert.deepEqual(h.rec.pageErrors, []);
+  assert.deepEqual(guard.external, []);
+});

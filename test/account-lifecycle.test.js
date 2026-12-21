@@ -491,3 +491,66 @@ test('Open account sheet • same masked ending, different saved key',async t=>{
   await call('/accounts/'+a.id+'?if_version='+a.version,{config:{api_key:'third-1234'}},409,'PATCH');
   assert.notEqual(change.version,a.version);
 });
+
+for (const platform of ['xbox', 'steam', 'psn', 'custom']) {
+  test(platform + ' • unlink confirmation expires when another device annotates a session without changing hours', async t => {
+    const db = library(t);
+    provider(t, platform, async () => { throw new Error('no network in a push test'); });
+    t.mock.timers.enable({apis:['Date'], now:Date.UTC(2026, 4, 4, 12)});
+    const account = await link(platform);
+    await report(account, 40);
+    t.mock.timers.tick(45 * 60000);
+    await report(account, 75);
+    const [seen] = await connected();
+    const unlink = a => '/accounts/' + a.id + '?if_version=' + a.version + '&if_removal=' + a.removal_version;
+    const row = db.prepare("SELECT id FROM sessions WHERE kind='play' ORDER BY id DESC").get();
+    assert.ok(row, JSON.stringify(db.prepare('SELECT source, kind, minutes FROM sessions').all()));
+    await call('/sessions/' + row.id, {note:'Our last co-op game'}, 200, 'PATCH');
+    const [updated] = await connected();
+    assert.equal(updated.minutes, seen.minutes);
+    assert.equal(updated.games, seen.games);
+    await call(unlink(seen), null, 409, 'DELETE');
+    assert.equal(db.prepare('SELECT note FROM sessions WHERE id=?').get(row.id).note, 'Our last co-op game');
+    await call(unlink(updated), null, 200, 'DELETE');
+    assert.deepEqual(await connected(), []);
+  });
+}
+
+test('A game note or another account’s update does not expire an unrelated unlink', async t => {
+  const db = library(t);
+  const a = await link('custom');
+  await report(a, 20);
+  const [seen] = await connected();
+  const gid = db.prepare('SELECT game_id FROM entries WHERE account_id=?').get(a.id).game_id;
+  await call('/games/' + gid, {notes:'Keep this game'}, 200, 'PATCH');
+  const b = await link('steam');
+  await report(b, 45, 'Another game');
+  const current = (await connected()).find(x => x.id === a.id);
+  assert.equal(current.removal_version, seen.removal_version);
+  await call('/accounts/' + a.id + '?if_version=' + seen.version + '&if_removal=' + seen.removal_version, null, 200, 'DELETE');
+  assert.equal((await call('/games/' + gid)).notes, 'Keep this game');
+  assert.deepEqual((await connected()).map(x => x.id), [b.id]);
+});
+
+test('Unlink checks notes beyond the first page of copies, including edits of equal length', async t => {
+  const db = library(t);
+  const a = await link('custom');
+  const title = db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 1, 1)');
+  const entry = db.prepare("INSERT INTO entries(game_id, account_id, title, ext_id, platform, playtime_min, first_seen_at) VALUES (?, ?, ?, ?, 'custom', 15, 1)");
+  const session = db.prepare("INSERT INTO sessions(entry_id, source, minutes, created_at, note) VALUES (?, 'api', 15, 1, 'Start')");
+  db.exec('BEGIN');
+  let last;
+  for (let i = 0; i < 257; i++) {
+    const name = 'Game ' + i;
+    const g = title.run(name, name.toLowerCase()).lastInsertRowid;
+    const e = entry.run(g, a.id, name, String(i)).lastInsertRowid;
+    last = session.run(e).lastInsertRowid;
+  }
+  db.exec('COMMIT');
+  const [seen] = await connected();
+  db.prepare("UPDATE sessions SET note='Final' WHERE id=?").run(last);
+  const [changed] = await connected();
+  assert.notEqual(changed.removal_version, seen.removal_version);
+  await call('/accounts/' + a.id + '?if_removal=' + seen.removal_version, null, 409, 'DELETE');
+  assert.equal(total(db), 257 * 15);
+});

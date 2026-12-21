@@ -16,6 +16,7 @@ import { background } from '../util.js';
 // Field lists use `*` plus expansions of long-standing fields, so a field IGDB renames later
 // does not turn every request into a 400.
 
+import { createHash } from 'node:crypto';
 import { env } from '../env.js';
 import { tx } from '../db.js';
 import { normalizeTitle } from './titles.js';
@@ -184,6 +185,21 @@ export function matchTitle(title, candidates, platforms = []) {
   return pickMatch(st.title, candidates, platforms, { year: st.year }) || (spaced !== st.title ? pickMatch(spaced, candidates, platforms, { year: st.year }) : null);
 }
 
+// Only facts that determine the edition belong here. Time played, ratings
+// and personal notes can change independently during a network request.
+const MATCH_FIELDS = `g.id, g.title, g.created_at, m.igdb_id, m.matched_by, m.locked,
+  (SELECT json_group_array(json_array(id, account_id, platform, ext_id, first_seen_at, system))
+    FROM (SELECT id, account_id, platform, ext_id, first_seen_at,
+      CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END AS system
+      FROM entries WHERE game_id = g.id ORDER BY id)) AS copies`;
+const matchKey = g => JSON.stringify([g.id, g.title, g.created_at, g.igdb_id, g.matched_by, g.locked, g.copies]);
+const MATCH_SELECT = `SELECT ${MATCH_FIELDS} FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?`;
+
+export function matchVersion(db, id) {
+  const row = db.prepare(MATCH_SELECT).get(id);
+  return row ? createHash('sha256').update(matchKey(row)).digest('hex') : null;
+}
+
 export class Igdb {
   /** opts.api / opts.tokenUrl: other endpoints (tests); opts.spacing: ms between requests. */
   constructor({ db, settings, log, api = API, tokenUrl = TOKEN_URL, spacing = 320 } = {}) {
@@ -346,7 +362,7 @@ export class Igdb {
 
   /** Games to look at now, most played first. */
   candidates(limit, now = Date.now()) {
-    return this.db.prepare(`SELECT g.id, g.title, m.igdb_id, m.matched_by, m.locked, m.fetched_at,
+    return this.db.prepare(`SELECT ${MATCH_FIELDS}, m.fetched_at,
         (SELECT GROUP_CONCAT(platform) FROM entries e WHERE e.game_id = g.id) platforms,
         (SELECT MIN(CAST(ext_id AS INTEGER)) FROM entries e WHERE e.game_id = g.id AND e.platform = 'steam' AND ext_id GLOB '[0-9]*') steam_appid,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
@@ -396,6 +412,14 @@ export class Igdb {
     Object.assign(this.state, { running: true, phase: 'matching', done: 0, total: list.length, started_at: Date.now(), last_error: null });
     const counts = { looked: list.length, matched: 0, by_steam: 0, by_title: 0, none: 0, refreshed: 0 };
     try {
+      // A manual correction, merge or replacement can land during any await.
+      // Recheck before a miss as well as a hit, since a miss clears tags.
+      const original = new Map(list.map(g => [g.id, matchKey(g)]));
+      const read = this.db.prepare(MATCH_SELECT);
+      const current = id => {
+        const row = read.get(id);
+        return row && original.get(id) === matchKey(row);
+      };
       const ids = new Map(); // game id -> [igdb id, how]
       const refresh = list.filter((g) => g.igdb_id != null);
       const refreshing = new Set(refresh.map((g) => g.id));
@@ -412,6 +436,7 @@ export class Igdb {
       for (const part of chunks(rest, SEARCH_BATCH)) {
         const found = await this.search(part.map((g) => ({ key: g.id, title: g.title })));
         for (const g of part) {
+          if (!current(g.id)) continue;
           const cands = found.get(g.id) || [];
           if (cands.length) answered++;
           const m = matchTitle(g.title, cands, String(g.platforms || '').split(','));
@@ -428,6 +453,7 @@ export class Igdb {
       const want = [...new Set([...ids.values()].map(([id]) => id))];
       const recs = want.length ? await this.details(want) : new Map();
       for (const [gameId, [igdbId, how]] of ids) {
+        if (!current(gameId)) continue;
         const rec = recs.get(igdbId);
         if (!rec && refreshing.has(gameId)) {
           // a refresh IGDB did not answer for (an id it merged, a partial reply): keep the match as it is
@@ -463,15 +489,6 @@ export class Igdb {
     } finally {
       Object.assign(this.state, { running: false, phase: null, last_run_at: Date.now() });
     }
-  }
-
-  /** Match one game by hand (an IGDB id), or say it has none (null). Locked against later matching. */
-  async setMatch(gameId, igdbId) {
-    if (igdbId == null) { this.store(gameId, null, 'manual', { locked: true }); return null; }
-    const rec = (await this.details([igdbId])).get(igdbId);
-    if (!rec) throw new ProviderError(`IGDB has no game ${igdbId}`, { status: 404 });
-    this.store(gameId, rec, 'manual', { locked: true });
-    return rec;
   }
 
   /** Candidates for a title (the Wrong game? and Add a game dialogs): [{ id, name, year, release_date, platforms, cover_url, thumb_url, main, url }]. */

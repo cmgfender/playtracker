@@ -199,12 +199,27 @@ export function register(r, app, ctx) {
     returns: `{ ok, kept (values left as they are now: they changed after the fix), change: ${CHANGE_DOC} }`,
   });
 
-  // DELETE has no request body. Bind both the preview and the final tap
-  // to the game and copies that were visible when the detail page opened.
-  const deleteVersion = id => createHash('sha256').update(JSON.stringify([
-    db.prepare('SELECT * FROM games WHERE id = ?').get(id),
-    db.prepare('SELECT * FROM entries WHERE game_id = ? ORDER BY id').all(id),
-  ])).digest('hex');
+  // Include sessions outside the detail page's 300-row window. A note or
+  // time edit can change a session without changing its parent entry.
+  const deleteVersion = id => {
+    const entries = db.prepare('SELECT * FROM entries WHERE game_id = ? ORDER BY id').all(id);
+    const hash = createHash('sha256').update(JSON.stringify([
+      db.prepare('SELECT * FROM games WHERE id = ?').get(id), entries,
+      db.prepare('SELECT igdb_id, locked FROM game_meta WHERE game_id = ?').get(id),
+    ]));
+    // Bound memory on the embedded bridge, which materializes iterators.
+    const sessions = db.prepare('SELECT * FROM sessions WHERE entry_id = ? AND id > ? ORDER BY id LIMIT 250');
+    for (const entry of entries) {
+      let cursor = Number.MIN_SAFE_INTEGER;
+      for (;;) {
+        const rows = sessions.all(entry.id, cursor);
+        if (rows.length) hash.update(JSON.stringify(rows));
+        if (rows.length < 250) break;
+        cursor = rows.at(-1).id;
+      }
+    }
+    return hash.digest('hex');
+  };
 
   r.get('/api/v1/games/:id', (c) => {
     const game = getGame(routeId(c.params.id));
@@ -246,7 +261,8 @@ export function register(r, app, ctx) {
   r.patch('/api/v1/games/:id', (c) => {
     const id = routeId(c.params.id);
     checkSelectedGame(db, id, c.body?.expected_game);
-    if (!db.prepare('SELECT id FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
+    const cur = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
+    if (!cur) throw new HttpError(404, 'Game not found');
     const b = c.body;
     const sets = []; const args = [];
     if ('title' in b) {
@@ -269,12 +285,20 @@ export function register(r, app, ctx) {
     }
     if ('notes' in b) {
       if (b.notes != null && typeof b.notes !== 'string') throw new HttpError(400, 'notes must be a string');
-      sets.push('notes = ?'); args.push(b.notes ? b.notes.slice(0, 10000) : null);
+      if (b.notes?.length > 10000) throw new HttpError(400, 'Shorten your notes to 10,000 characters before saving.');
+      // Only compare the text. A simultaneous play or star rating is independent.
+      // A retry after a lost response may already have saved this exact draft.
+      if ('expected_notes' in b) {
+        if (b.expected_notes !== null && typeof b.expected_notes !== 'string') throw new HttpError(400, 'expected_notes must be text or null');
+        if ((cur.notes || '') !== (b.expected_notes || '') && (cur.notes || '') !== (b.notes || '')) {
+          throw new HttpError(409, 'Your notes changed elsewhere. Compare the two versions before saving.', { code: 'notes_changed' });
+        }
+      }
+      sets.push('notes = ?'); args.push(b.notes || null);
     }
     for (const f of ['favorite', 'hidden', 'merge_locked']) if (f in b) { sets.push(`${f} = ?`); args.push(flag(b[f])); }
     // dates sent with a status (the status toast's Undo takes back the date the status gave):
     // checked like any change of dates (PATCH /games/{id}/dates is the fix that keeps them undoable)
-    const cur = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
     const dated = DATE_FIELDS.filter((f) => f in b);
     if (dated.length) {
       const { set } = dateHttp(() => checkDates(cur, Object.fromEntries(dated.map((f) => [f, b[f]]))));
@@ -297,7 +321,11 @@ export function register(r, app, ctx) {
     if (!fixed.length) {
       // (a preview changes nothing: measured and rolled back like any fix's)
       if (dry(c)) return fix(c, { kind: 'edit_game', label: `Changed ${gameTitle(id)}`, scope: { games: [id] } }, () => { run(); return getGame(id); });
-      const stamped = run(); return { ...getGame(id), stamped };
+      // Advance a detail page's delete token only across its own edit.
+      // An unrelated successful save must not bless an unseen session change.
+      const current = b.delete_version && b.delete_version === deleteVersion(id);
+      const stamped = run();
+      return { ...getGame(id), stamped, ...(current ? { delete_version: deleteVersion(id) } : {}) };
     }
     const was = gameTitle(id);
     const label = 'title' in b && cleanTitle(b.title) !== was ? `Renamed ${was} to ${cleanTitle(b.title)}`
@@ -306,7 +334,7 @@ export function register(r, app, ctx) {
           : `Changed the cover of ${was}`;
     return fix(c, { kind: 'edit_game', label, scope: { games: [id] } }, () => { run(); return getGame(id); });
   }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover',
-    body: '{ status?, rating?, notes?, favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
+    body: '{ status?, rating?, notes? (up to 10,000 UTF-16 units), expected_notes? (previous text or null, 409 on conflict), delete_version? (renew after an in-place edit only if current), favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
     query: FIX_Q,
     returns: `the game, and stamped: the date column a new status filled (status beaten / completed / dropped with play in the last ${STAMP_DAYS} days and no date yet: the day of that play) | null. A change of title, cover_url, hidden or merge_locked is a fix:${FIX_RET}` });
 

@@ -26,7 +26,13 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.10 (2026-12-20)&#xD;
+  <Changes>### 1.0.11 (2026-12-20)&#xD;
+- If two devices edit the same game notes, compare both versions and choose what to keep. Long notes now show a warning before saving.&#xD;
+- Keep your chosen game edition when a late IGDB search finishes. Undo a match without losing edits made during the search.&#xD;
+- Review changes before deleting a game, unlinking an account or removing a backup if the details have changed.&#xD;
+- Keep scheduled backups running after a clock change.&#xD;
+&#xD;
+### 1.0.10 (2026-12-20)&#xD;
 - Protect account changes and Xbox sync progress when imports are interrupted.&#xD;
 - Use your eras when adding games and plays, with estimates starting no earlier than the known release of your copy.&#xD;
 &#xD;

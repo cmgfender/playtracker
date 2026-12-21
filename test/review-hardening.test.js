@@ -172,10 +172,12 @@ test('without a password, backups are kept but only downloadable from this machi
   }
 });
 
-test('a write by another connection (sqlite3, a restored copy) drops cached answers too', async () => {
+test('a write by another connection (sqlite3, a restored copy) drops cached answers too', async t => {
   const { memo, dataVersion } = await import('../src/services/stats.js');
   const { DatabaseSync } = await import('node:sqlite');
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vg-dv-')), 'v.db');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-dv-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v.db');
   const db = openDb(file);
   db.exec('CREATE TABLE IF NOT EXISTS t (v INTEGER)');
   let calls = 0;

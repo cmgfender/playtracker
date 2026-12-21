@@ -202,6 +202,15 @@ async function apiResponse(e, url) {
       saving.then(() => savingGames.delete(saving));
     }
     e.waitUntil(saving);
+    // A player can close the browser as soon as the library appears.
+    // Give the first page a chance to finish saving before returning it.
+    // A stalled cache must not hold a working server response indefinitely.
+    if (url.pathname === '/api/v1/games' && url.searchParams.get('offset') === '0') {
+      let timer;
+      try {
+        await Promise.race([saving, new Promise(resolve => { timer = setTimeout(resolve, 250); })]);
+      } finally { clearTimeout(timer); }
+    }
   }
   return res;
 }
