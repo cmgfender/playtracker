@@ -6,7 +6,7 @@ import { providers } from '../../providers/index.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { copyPlatform } from '../../services/release-evidence.js';
-import { dataVersion } from '../../services/stats.js';
+import { memo } from '../../services/stats.js';
 import { validateSettings } from '../../services/settings.js';
 import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -33,10 +33,25 @@ export function register(r, app, ctx) {
   const salt = randomBytes(32);
   const stamp = fields => createHash('sha256').update(salt).update(JSON.stringify(fields)).digest('hex');
   const version = a => stamp([a.id, a.platform, a.created_at, a.name, a.enabled, a.schedule, a.config]);
-  // Unlink drops sessions, including personal annotations. The hours and
-  // count alone miss edits. Use the library revision only for deletion so
-  // Accounts stays cheap and a sync never blocks a rename or pause.
-  const removal = a => stamp([version(a), a.minutes, a.games, dataVersion(db)]);
+  // Only data unlink would remove belongs in its confirmation. A session
+  // note can change without affecting totals. A game note survives unlinking.
+  // Group in SQLite to avoid sending one JS object per session over the
+  // embedded bridge. Keep only the digest between library writes.
+  const removal = a => memo(db, 'unlink:' + a.id, () => {
+    let token = stamp([version(a), a.minutes, a.games]);
+    const read = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.playtime_min, e.excluded,
+      (SELECT COUNT(*) FROM achievements WHERE entry_id = e.id AND unlocked = 1) AS unlocked,
+      (SELECT json_group_array(json_array(s.id, s.kind, s.minutes, s.started_at, s.ended_at,
+        s.window_start, s.window_end, s.note)) FROM sessions s WHERE s.entry_id = e.id) AS history
+      FROM entries e WHERE e.account_id = ? AND e.id > ? ORDER BY e.id LIMIT 128`);
+    let cursor = Number.MIN_SAFE_INTEGER;
+    for (;;) {
+      const rows = read.all(a.id, cursor);
+      if (rows.length) token = stamp([token, rows]);
+      if (rows.length < 128) return token;
+      cursor = rows.at(-1).id;
+    }
+  });
   const read = a => ({ ...publicAccount(a, sync), version: version(a) });
   const accountRows = `SELECT a.*, (SELECT COUNT(*) FROM entries e WHERE e.account_id = a.id) games,
       (SELECT COALESCE(SUM(playtime_min),0) FROM entries e WHERE e.account_id = a.id AND e.excluded = 0) minutes FROM accounts a`;
@@ -288,7 +303,7 @@ export function register(r, app, ctx) {
     });
     sync.forget(id);
     return { ok: true, kept_games: kept };
-  }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Reject a stale library revision before deleting account history.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
+  }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Reject stale account history before unlinking.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
 
   r.post('/api/v1/accounts/:id/sync', async (c) => {
     const id = routeId(c.params.id);

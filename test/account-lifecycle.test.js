@@ -515,3 +515,42 @@ for (const platform of ['xbox', 'steam', 'psn', 'custom']) {
     assert.deepEqual(await connected(), []);
   });
 }
+
+test('A game note or another account’s update does not expire an unrelated unlink', async t => {
+  const db = library(t);
+  const a = await link('custom');
+  await report(a, 20);
+  const [seen] = await connected();
+  const gid = db.prepare('SELECT game_id FROM entries WHERE account_id=?').get(a.id).game_id;
+  await call('/games/' + gid, {notes:'Keep this game'}, 200, 'PATCH');
+  const b = await link('steam');
+  await report(b, 45, 'Another game');
+  const current = (await connected()).find(x => x.id === a.id);
+  assert.equal(current.removal_version, seen.removal_version);
+  await call('/accounts/' + a.id + '?if_version=' + seen.version + '&if_removal=' + seen.removal_version, null, 200, 'DELETE');
+  assert.equal((await call('/games/' + gid)).notes, 'Keep this game');
+  assert.deepEqual((await connected()).map(x => x.id), [b.id]);
+});
+
+test('Unlink checks notes beyond the first page of copies, including edits of equal length', async t => {
+  const db = library(t);
+  const a = await link('custom');
+  const title = db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 1, 1)');
+  const entry = db.prepare("INSERT INTO entries(game_id, account_id, title, ext_id, platform, playtime_min, first_seen_at) VALUES (?, ?, ?, ?, 'custom', 15, 1)");
+  const session = db.prepare("INSERT INTO sessions(entry_id, source, minutes, created_at, note) VALUES (?, 'api', 15, 1, 'Start')");
+  db.exec('BEGIN');
+  let last;
+  for (let i = 0; i < 257; i++) {
+    const name = 'Game ' + i;
+    const g = title.run(name, name.toLowerCase()).lastInsertRowid;
+    const e = entry.run(g, a.id, name, String(i)).lastInsertRowid;
+    last = session.run(e).lastInsertRowid;
+  }
+  db.exec('COMMIT');
+  const [seen] = await connected();
+  db.prepare("UPDATE sessions SET note='Final' WHERE id=?").run(last);
+  const [changed] = await connected();
+  assert.notEqual(changed.removal_version, seen.removal_version);
+  await call('/accounts/' + a.id + '?if_removal=' + seen.removal_version, null, 409, 'DELETE');
+  assert.equal(total(db), 257 * 15);
+});
