@@ -317,8 +317,21 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // the adjusted total into accounting, retaining the original reading for snapshots.
     // A genuine total that returns after an outage still needs the saved
     // correction, even though its increase belongs to earlier history.
-    const adjustment = measured?.library_adjustment || 0;
+    let adjustment = measured?.library_adjustment || 0;
     const sourceTotal = playtime;
+    // With no Xbox counter, an entered total already covers earlier
+    // play. Anchor it to the first real counter, keeping tracked sessions.
+    // An outage after a known reading must keep the original correction.
+    if (account.platform === 'xbox' && it.backfill && adjustment > 0 &&
+        entry.baseline_min === adjustment && !measured.xbox_first_history &&
+        !db.prepare('SELECT 1 FROM snapshots WHERE entry_id=? AND playtime_min>0 LIMIT 1').get(entry.id)) {
+      const covered = playtime - (entry.playtime_min - adjustment);
+      if (covered > 0) {
+        adjustment -= covered;
+        setHist(entry.id, { library_adjustment: adjustment || null, xbox_first_history: covered });
+        insSnap.run(entry.id, syncId, now, sourceTotal);
+      }
+    }
     if (adjustment) playtime = Math.max(0, playtime + adjustment);
     let offset = eh?.platform_offset > 0 ? eh.platform_offset : 0;
     if (offset) {

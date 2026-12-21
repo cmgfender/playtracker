@@ -8,6 +8,8 @@ A library with 600 Xbox minutes was corrected to 720. On 1.0.11, four unchanged 
 
 Xbox now marks values taken from local storage. While saving, the sync uses the latest stored row for these values. Only fresh readings can receive the signed correction or count as a change to the Xbox counter. In the same example the total stays at 720 across all four syncs. Thirty new minutes bring it to 750, with the original Xbox reading of 630 in the snapshot. An outage followed by the return of real readings also retains the correction.
 
+When someone sets a total before Xbox ever supplies a counter, the first reading can cover that same play. Vestigo now keeps the chosen total and uses the first counter as the starting point for future increases. A manual 600 followed by a first reading of 600 stays at 600. With 30 minutes of new play it becomes 630. Undo interprets the earlier edit against that first reading and keeps subsequent sessions. A game with an earlier positive counter retains its existing signed correction across an outage.
+
 This prevents new errors. The change does not subtract time from existing libraries. Real sessions and past corrections would need to be compared before changing any previously affected game.
 
 ## Older games and missed playtime
@@ -23,6 +25,6 @@ This prevents new errors. The change does not subtract time from existing librar
 
 Twelve of thirteen older-game and missing-time cases failed on 1.0.11. All thirteen passed after the change, including a full 1,000-title page, a 999-title page, a limited budget, a missing player ID, a mid-list interruption and a 20-game weekly backlog that cleared in groups of 15 and 5. The thirteen also passed in a broader group of 230 Xbox and achievement tests with the server request handler running in process. These tests use simulated responses. They cannot establish what a particular live Xbox profile has played.
 
-Ten of fourteen correction cases failed on 1.0.11. All fourteen passed with the change in the server and embedded iPhone runtimes. The cases cover increases, reductions, zero, unchanged syncs, new play, edits during an empty reply with and without a new launch, a returning counter, Undo and Redo. All 279 Xbox, achievement and Librarian checks passed together with the request handler running in process.
+Eighteen of 22 correction cases failed on 1.0.11. All 22 passed with the change in the server and embedded iPhone runtimes. The cases cover increases, reductions, zero, unchanged syncs, new play, edits during an empty reply with and without a new launch, a returning counter, first readings below, equal to and above the chosen total, Undo and Redo. All 287 Xbox, achievement and Librarian checks passed together with the request handler running in process. A separate 771 tests for Librarian, sessions and transfers also passed.
 
 Run the three focused files with `node --test test/xbox-older-games.test.js test/suite/xbox-sync.test.js test/suite/xbox-corrections.test.js`.

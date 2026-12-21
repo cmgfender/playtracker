@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, FakeXbl, T0, DAY, HOUR, clock, unbalanced, badRollups, unexpectedHosts } from './helpers/xbox-sync-harness.js';
 
-async function fixture(t, runtime) {
+async function fixture(t, runtime, minutes = 600) {
   const h = await setup({ runtime });
   t.after(() => h.close());
   const x = new FakeXbl();
   const id = '18722';
-  x.title(id, { name: 'Corrected title', minutes: 600, lastPlayed: T0 - 5 * DAY });
+  x.title(id, { name: 'Corrected title', minutes, lastPlayed: T0 - 5 * DAY });
   const a = await h.link(x);
   const sync = async () => {
     const result = await h.sync(a.id);
@@ -108,5 +108,57 @@ for (const runtime of ['server', 'ios']) {
     clock.advance(DAY);
     await sync();
     assert.equal(entry().playtime_min, 720);
+  });
+}
+
+for (const runtime of ['server', 'ios']) {
+  for (const target of [480, 600, 720]) {
+    test(runtime + ' counts a manual total of ' + target + ' only once when Xbox supplies its first total', async t => {
+      const { h, x, id, entry, sync, set } = await fixture(t, runtime, 'absent');
+      await set(target);
+      clock.advance(8 * DAY);
+      x.title(id, { minutes: 600 });
+      await sync();
+      assert.equal(entry().playtime_min, target);
+      assert.equal(entry().baseline_min, target);
+      assert.equal(JSON.parse(entry().hist).library_adjustment ?? 0, target - 600);
+      clock.advance(3 * HOUR);
+      x.play(id, { end: clock.now() - HOUR, minutes: 30 });
+      await sync();
+      assert.equal(entry().playtime_min, target + 30);
+      assert.equal(h.sumKind(entry().id, 'play'), 30);
+      clock.advance(DAY);
+      await sync();
+      assert.equal(entry().playtime_min, target + 30);
+    });
+  }
+
+  test(runtime + ' Undo before the first Xbox report restores the Xbox total and preserves later play', async t => {
+    const { h, x, id, entry, sync, set } = await fixture(t, runtime, 'absent');
+    const first = await set(480);
+    const second = await set(720);
+    clock.advance(8 * DAY);
+    x.title(id, { minutes: 600 });
+    await sync();
+    clock.advance(3 * HOUR);
+    x.play(id, { end: clock.now() - HOUR, minutes: 30 });
+    await sync();
+    const undo = async change => {
+      const r = await h.post('/changes/' + change.id + '/undo');
+      assert.equal(r.status, 200);
+      return r.body.change;
+    };
+    assert.equal((await h.post('/changes/' + first.id + '/undo')).status, 409);
+    await undo(second);
+    assert.equal(entry().playtime_min, 510);
+    const undone = await undo(first);
+    assert.equal(entry().playtime_min, 630);
+    assert.equal(h.sumKind(entry().id, 'play'), 30);
+    await undo(undone);
+    assert.equal(entry().playtime_min, 510);
+    clock.advance(3 * HOUR);
+    x.play(id, { end: clock.now() - HOUR, minutes: 30 });
+    await sync();
+    assert.equal(entry().playtime_min, 540);
   });
 }
