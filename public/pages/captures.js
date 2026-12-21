@@ -9,12 +9,6 @@ const systems = g => g.systems.map(s => s === 'psn' ? 'PlayStation Network (PSN)
   : s === 'PlayStation' ? CONSOLE_NAMES.ps1 : plat(s).label || s).join(' · ');
 const searchKey = text => text.replace(/[\u3000\uff01-\uffef]+/gu,part=>part.normalize('NFKC')).normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu,'$1').normalize('NFC')
   .replace(/['’\u2122\u00ae\u00a9]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
-const nicknames = new Map(Object.entries(CONSOLE_NAMES).map(([id,title])=>[searchKey(title),id]));
-nicknames.set('playstation','ps1');
-function gameTerms(game) {
-  const names = game.systems.map(s => nicknames.get(searchKey(s)) || '');
-  return searchKey([game.title,...(game.aliases||[]),systems(game),...game.systems,...names].join(' '));
-}
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
 const setup = `<div class="card capture-setup"><h2>Connect a server folder</h2>
   <p>Choose a folder containing only screenshots and clips. Anyone who can open this library can see them.</p>
@@ -27,6 +21,14 @@ const setup = `<div class="card capture-setup"><h2>Connect a server folder</h2>
 
 export async function captures(view, stale) {
   if (state.runtime === 'ios') return;
+  // app.js loads the page registry before it initializes the console list.
+  // Build the search index only when the user opens this page.
+  const nicknames = new Map(Object.entries(CONSOLE_NAMES).map(([id,title])=>[searchKey(title),id]));
+  nicknames.set('playstation','ps1');
+  function gameTerms(game) {
+    const names = game.systems.map(s => nicknames.get(searchKey(s)) || '');
+    return searchKey([game.title,...(game.aliases||[]),systems(game),...game.systems,...names].join(' '));
+  }
   // The native album and the server mount are independent. Opening the
   // chooser must not list files or load thumbnails from the server.
   const phone = window.vestigoApp?.mode === 'server' && window.vestigoApp?.captureAlbum === true;
