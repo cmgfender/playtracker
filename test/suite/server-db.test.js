@@ -747,7 +747,11 @@ describe('packaging: existing containers keep updating with no change', () => {
     assert.equal(tag(neu, 'TemplateURL'), 'https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml');
     assert.deepEqual(config(old).map(([n, t]) => [n, t.replace(/^PLAYTRACKER_/, 'VESTIGO_')]), config(neu), 'same fields, new variable names');
     assert.deepEqual(config(old).filter(([, t]) => /_/.test(t) && !/^LOG_LEVEL$/.test(t)).map(([, t]) => t).sort(),
-      ['PLAYTRACKER_CORS_ORIGIN', 'PLAYTRACKER_LOG_FILE', 'PLAYTRACKER_PASSWORD', 'PLAYTRACKER_SECURE_COOKIE']);
+      ['PLAYTRACKER_CAPTURES_DIR', 'PLAYTRACKER_CORS_ORIGIN', 'PLAYTRACKER_LOG_FILE', 'PLAYTRACKER_PASSWORD', 'PLAYTRACKER_SECURE_COOKIE']);
+    for (const xml of [old, neu]) {
+      assert.match(xml, /<Config Name="Game captures" Target="\/captures" Default="" Mode="ro" [^>]*Type="Path" [^>]*Required="false"/);
+      assert.match(xml, /<Config Name="Captures folder" Target="(?:VESTIGO|PLAYTRACKER)_CAPTURES_DIR" Default="" [^>]*Type="Variable" [^>]*Required="false"/);
+    }
   });
 
   test('Community Apps: a ca_profile.xml at the root and a Vestigo template CA accepts', () => {

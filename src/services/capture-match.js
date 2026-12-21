@@ -5,13 +5,15 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
   const games = new Map();
   const params = gameID===null ? [] : [gameID];
   const selectGames = 'SELECT id,title,created_at AS created FROM games WHERE hidden=0' + (params.length ? ' AND id=?' : '');
-  for (const g of db.prepare(selectGames).iterate(...params)) {
-    games.set(g.id, { ...g, systems: [], aliases: [], steamIDs: [] });
+  // A native SQLite iterator crashed during a large album refresh on Node 23.
+  // Read each result synchronously and reuse rows to avoid a second full copy.
+  for (const g of db.prepare(selectGames).all(...params)) {
+    games.set(g.id, Object.assign(g, { systems: [], aliases: [], steamIDs: [] }));
   }
   const columns = identitiesOnly ? '' : 'title,ext_id,';
   const selectEntries = "SELECT game_id,platform," + columns + "CASE WHEN json_valid(meta) THEN json_extract(meta,'$.played_on') END played FROM entries WHERE excluded=0" +
     (params.length ? ' AND game_id=?' : '');
-  for (const e of db.prepare(selectEntries).iterate(...params)) {
+  for (const e of db.prepare(selectEntries).all(...params)) {
     const g = games.get(e.game_id);
     if (!g) continue;
     // The older /games endpoint gives phones the display name for a typed
@@ -28,13 +30,10 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
   // A private album checks every visible identity in one read. No selected
   // title, game ID, file or choice has to be sent back to the server.
   if (identitiesOnly) return {games:[...games.values()],sessions:[],partial:false};
-  const sessions = [];
-  const rows = db.prepare("SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC LIMIT 50001");
-  let partial = false;
-  for (const {basis,...s} of rows.iterate()) {
-    if (sessions.length === 50000) { partial = true; break; }
-    sessions.push({ ...s, day: basis === 'steam-day' && !s.start });
-  }
+  const sessions = db.prepare("SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis AS day FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC LIMIT 50001").all();
+  const partial = sessions.length > 50000;
+  if (partial) sessions.pop();
+  for (const s of sessions) s.day = s.day === 'steam-day' && !s.start;
   return { games: [...games.values()], sessions, partial };
 }
 

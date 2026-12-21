@@ -11,6 +11,13 @@ The original checks below used a 1.0.11 server base with synthetic libraries. Th
 - Verify the album without a folder first, then with a missing mount and a populated folder. Compare playtime and shared assignments before and after each check.
 - Ship the server first when scheduled. The matching iPhone changes and hardware checks are tracked separately.
 
+## Review on the 1.0.13 base
+
+- The initial compatibility checks found that the PlayTracker Unraid template lacked the optional Captures fields. Both templates now offer an empty, read-only mount and an optional folder variable. A temporary two-folder test verifies the old variable works and an explicit Vestigo path wins.
+- The web UI check found four literal symbols. Search still ignores trademark, copyright and registered marks. Video cards use the existing play icon and an **Open clip** label. The browser requests the clip when its review opens.
+- The local phone-to-server check crashed in the native SQLite iterator on Node 23.9. Catalog reads now use `all()` and reuse session rows. A regression checks the 50,000-session boundary, the partial history indicator, daily estimates and game-only reads.
+- 27 Captures tests and 114 paired script checks passed on Node 26.15 and in three repeat runs on Node 23.9. Five focused web design and packaging checks also passed on Node 26. Both Unraid XML files parsed. All libraries and folder contents were synthetic.
+
 ## Changes during capture review
 
 - The iPhone had checked the sign-in without rechecking the chosen release. It now compares the visible ID, title, creation time and set of platforms immediately before saving. Album membership and the active review are checked again after the read. A stale selection preserves the entire batch. The current server returns the visible game list without session history, and 1.0.11 uses paged reads. Neither path sends the selected ID or a capture to the server.
