@@ -1584,6 +1584,34 @@ describe('titles without a MinutesPlayed stat (PC / Game Pass): presence-tracked
     } finally { await h.close(); }
   });
 
+  test('weekly Xbox recheck fills in history even if the last launch never changes', async () => {
+    const h = await setup();
+    try {
+      const { x, acc, entry } = await unmetered(h);
+      await h.presenceSpan(x, acc.id, pc(), at(20), at(20, 45));
+      const tracked = entry().playtime_min;
+      assert.ok(tracked > 0);
+      const calls = statsCalls(x, '71');
+      x.title('71', { minutes: 600 });
+      clock.set(at(20, 0, 6));
+      await h.sync(acc.id);
+      assert.equal(statsCalls(x, '71'), calls);
+      assert.equal(entry().playtime_min, tracked);
+
+      clock.set(at(20, 0, 8));
+      const r = await h.sync(acc.id);
+      assert.equal(entry().playtime_min, 600);
+      assert.equal(h.sumKind(entry().id, 'play'), tracked);
+      assert.equal(entry().baseline_min, 600 - tracked);
+      assert.equal(r.body.sessions_created, 0);
+      clock.advance(DAY);
+      await h.sync(acc.id);
+      assert.equal(statsCalls(x, '71'), calls + 1);
+      assert.equal(entry().playtime_min, 600);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('the stat appears on the weekly recheck: its first value is history minus what presence tracked - nothing counted twice, no new play', async () => {
     const h = await setup();
     try {
@@ -2180,6 +2208,60 @@ describe('scheduler (real tick)', () => {
 
 // =====================================================================================
 describe('weekly rechecks of titles without playtime', () => {
+  test('weekly Xbox recheck batches games with saved hours and no new launch within the usual cap', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      const ids = library(x, 20);
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      clock.advance(DAY);
+      for (const id of ids) x.title(id, { minutes: 'absent', lastPlayed: clock.now() - 2 * HOUR });
+      await h.sync(acc.id);
+      assert.ok(ids.every(id => h.svc.account(acc.id).state.unmetered[id] && h.entry(acc.id, id).playtime_min > 0));
+      for (const id of ids) x.title(id, { minutes: 700 });
+      clock.advance(8 * DAY);
+      const before = x.calls.length;
+      await h.sync(acc.id);
+      const asked = x.callsSince(before).filter(c => c.ep === 'batch').flatMap(c => c.asked);
+      assert.equal(asked.length, 15);
+      assert.equal(ids.filter(id => h.entry(acc.id, id).playtime_min === 700).length, 15);
+      assert.equal(x.callsSince(before).filter(c => c.ep === 'stats').length, 0);
+      clock.advance(HOUR);
+      await h.sync(acc.id);
+      assert.ok(ids.every(id => h.entry(acc.id, id).playtime_min === 700));
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('weekly Xbox recheck recovers zeroes after a clock correction without bypassing the next cooldown', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl({ batch: true });
+      const ids = library(x, 8, { base: 0 });
+      for (const id of ids) x.title(id, { minutes: 0 });
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      const future = clock.now() + 90 * DAY;
+      const state = h.svc.account(acc.id).state;
+      state.zero_checked = Object.fromEntries(ids.map(id => [id, future]));
+      state.stats_batch = { refused_at: future, status: 404 };
+      h.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(state), acc.id);
+      for (const id of ids.slice(1)) x.title(id, { minutes: 360 });
+      clock.advance(HOUR);
+      const before = x.calls.length;
+      await h.sync(acc.id);
+      assert.equal(h.entry(acc.id, ids[0]).playtime_min, 0);
+      assert.ok(ids.slice(1).every(id => h.entry(acc.id, id).playtime_min === 360));
+      assert.equal(x.callsSince(before).filter(c => c.ep === 'batch').length, 1);
+      clock.advance(DAY);
+      const after = x.calls.length;
+      await h.sync(acc.id);
+      assert.deepEqual(x.callsSince(after).filter(c => c.ep === 'batch' || c.ep === 'stats'), []);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('titles that come due together are rechecked a few per sync: nothing deferred, the hour not spent, every title kept', async () => {
     const h = await setup();
     try {

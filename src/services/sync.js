@@ -218,10 +218,13 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
-    // an unreadable or impossible total (Infinity, a value in the wrong unit) is no reading
-    const reading = Number(it.playtimeMin);
+    // A cached total is already adjusted and may predate an edit made
+    // during the provider request. Use the current row below in that case.
+    const reported = it.cachedPlaytime ? undefined : it.playtimeMin;
+    const reading = Number(reported);
+    // Unreadable or impossible totals are not measurements.
     const readable = Number.isFinite(reading) && reading <= MAX_READING_MIN;
-    if (!readable && it.playtimeMin != null) stats.bad_readings = (stats.bad_readings || 0) + 1;
+    if (!readable && reported != null) stats.bad_readings = (stats.bad_readings || 0) + 1;
     let playtime = readable ? Math.max(0, Math.floor(reading || 0)) : null;
     const lastPlayedAt = it.lastPlayedAt || null;
     const meta = { ...(it.meta || {}), ...(it.devices ? { devices: it.devices } : {}) };
@@ -308,11 +311,27 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // A platform that lowered a total for good (see LOW_SYNCS): its readings are counted from where
     // our total stood when it did, so play after it is new play again - until the platform's own
     // number comes back (a jump no play could make), when its readings are taken as they are.
-    const eh = readable && !unmetered && !it.backfill ? safeJson(entry.hist, {}) : null;
+    const measured = readable && (!unmetered || it.backfill) ? safeJson(entry.hist, {}) : null;
+    const eh = it.backfill ? null : measured;
     // The source counter stays independent of the viewer's correction. Feed only
     // the adjusted total into accounting, retaining the original reading for snapshots.
-    const adjustment = eh?.library_adjustment || 0;
+    // A genuine total that returns after an outage still needs the saved
+    // correction, even though its increase belongs to earlier history.
+    let adjustment = measured?.library_adjustment || 0;
     const sourceTotal = playtime;
+    // With no Xbox counter, an entered total already covers earlier
+    // play. Anchor it to the first real counter, keeping tracked sessions.
+    // An outage after a known reading must keep the original correction.
+    if (account.platform === 'xbox' && it.backfill && adjustment > 0 &&
+        entry.baseline_min === adjustment && !measured.xbox_first_history &&
+        !db.prepare('SELECT 1 FROM snapshots WHERE entry_id=? AND playtime_min>0 LIMIT 1').get(entry.id)) {
+      const covered = playtime - (entry.playtime_min - adjustment);
+      if (covered > 0) {
+        adjustment -= covered;
+        setHist(entry.id, { library_adjustment: adjustment || null, xbox_first_history: covered });
+        insSnap.run(entry.id, syncId, now, sourceTotal);
+      }
+    }
     if (adjustment) playtime = Math.max(0, playtime + adjustment);
     let offset = eh?.platform_offset > 0 ? eh.platform_offset : 0;
     if (offset) {

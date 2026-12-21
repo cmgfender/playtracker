@@ -130,6 +130,20 @@ function histInputs(json) {
   if (h.manual) { const { chunks, undated, ...m } = h.manual; h.manual = m; }
   return h;
 }
+// Interpret old hours edits relative to the first Xbox counter that
+// arrived later. Work on copies so Undo never rewrites the saved journal.
+function withXboxHistory(row, covered) {
+  const hist = JSON.parse(row.hist);
+  if (hist.xbox_first_history) return row;
+  hist.xbox_first_history = covered;
+  if (hist.library_adjustment) {
+    hist.library_adjustment -= covered;
+    if (!hist.library_adjustment) delete hist.library_adjustment;
+  } else {
+    row = { ...row, playtime_min: row.playtime_min + covered, baseline_min: row.baseline_min + covered };
+  }
+  return { ...row, hist: JSON.stringify(hist) };
+}
 const sameCol = (t, col, x, y) => {
   if (x === y) return true;
   if (t.name === 'entries' && col === 'hist') return JSON.stringify(histInputs(x)) === JSON.stringify(histInputs(y));
@@ -390,12 +404,20 @@ export function undoChange(db, id, { settings = null } = {}) {
     for (const t of tables) {
       const { b, a } = maps.get(t.name);
       const cols = columns(db, t.name);
-      for (const [k, was] of b) {
-        const made = a.get(k);
+      for (const [k, original] of b) {
+        let was = original;
+        let made = a.get(k);
         if (!made) continue;
         const now = cur(t, was);
         if (!now) { kept++; continue; }
         if (isBlocked(t, was) || !sameThing(t, made, now)) { kept++; continue; }
+        if (t.name === 'entries' && now.platform === 'xbox' && was.baseline_min !== made.baseline_min) {
+          const covered = JSON.parse(now.hist).xbox_first_history;
+          if (covered && histInputs(was.hist).library_adjustment !== histInputs(made.hist).library_adjustment) {
+            was = withXboxHistory(was, covered);
+            made = withXboxHistory(made, covered);
+          }
+        }
         touchedGames.add(t.name === 'games' ? now.id : now.game_id);
         if (t.name !== 'entries' && now.entry_id != null) touchedEntries.add(now.entry_id);
         const sets = []; const args = [];
