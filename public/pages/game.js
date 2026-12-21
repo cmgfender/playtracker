@@ -257,6 +257,19 @@ function bindNotes(view, game) {
       }
       if (!draft.current()) return;
       show('Not saved');
+      // Reveal all three choices above the fixed tabs if the draft can stay
+      // visible too. A late response must not move someone who left the editor.
+      if (draft.other !== undefined && document.activeElement === input) {
+        const vv = window.visualViewport;
+        const top = Math.max(vv?.offsetTop || 0, $('.topbar')?.getBoundingClientRect().bottom || 0);
+        const bottom = Math.min(vv ? vv.offsetTop + vv.height : innerHeight,
+          $('.tabbar')?.getBoundingClientRect().top || innerHeight);
+        const shift = Math.ceil(panel.getBoundingClientRect().bottom + 8 - bottom);
+        const fieldTop = input.getBoundingClientRect().top;
+        if (shift > 0 && fieldTop < bottom && fieldTop - shift >= top + 8) {
+          window.scrollBy({ top: shift, behavior: 'instant' });
+        }
+      }
       if (draft.other === undefined || !input.isConnected) fail(err);
       return;
     } finally {

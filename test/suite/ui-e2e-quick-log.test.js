@@ -502,3 +502,40 @@ test('Game notes • backgrounding flushes the draft before the typing timer run
   await page.locator('#g-notes-st', {hasText:/^Saved$/}).waitFor();
   assert.equal((await app.ok('/games/' + g.id)).notes, 'Next stop');
 });
+
+test('Game notes • every conflict choice clears the bottom tabs on a short phone', UI, async t => {
+  const {app, page} = await launch(t, 'server');
+  await page.setViewportSize({width:320, height:640});
+  const game = await app.ok('/games', {method:'POST', body:{title:'Cloudbound', played_on:'GameCube'}});
+  const path = '/games/' + game.id;
+  await page.goto(app.origin + '/game/' + game.id);
+  const editor = page.locator('#g-notes');
+  await editor.waitFor();
+  await app.ok(path, {method:'PATCH', body:{notes:'I found the key near the blue door. Try it at the top of the tower.'}});
+  await editor.fill('My checkpoint');
+  await editor.evaluate(el => {
+    window.scrollBy(0, el.getBoundingClientRect().top - 296);
+    el.setSelectionRange(3, 7);
+  });
+  const compare = page.locator('#g-notes-compare');
+  await compare.waitFor();
+  // Playwright click() scrolls automatically and would hide an obstructed action.
+  const visible = await compare.locator('button').evaluateAll(buttons => buttons.map(button => {
+    const {x,y,width,height} = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }));
+  assert.deepEqual(visible, [true, true, true]);
+  assert.deepEqual(await editor.evaluate(el => [
+    document.activeElement === el, el.selectionStart, el.selectionEnd,
+    el.getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom,
+  ]), [true, 3, 7, true]);
+  await compare.getByRole('button', {name:'Use saved notes'}).click();
+  assert.equal(await editor.inputValue(), (await app.ok(path)).notes);
+
+  // A slow reply should not scroll the page back down if the player moved on.
+  await app.ok(path, {method:'PATCH', body:{notes:'Second save elsewhere'}});
+  await editor.fill('Another chapter');
+  await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
+  await compare.waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+});
