@@ -1,7 +1,7 @@
 // Automatic backups (schedule, pruning, the copy before a schema upgrade, the API) and the weekly
 // summary (numbers, text, when it is due, sending it once). Times are local wall-clock times, so
 // the file passes in any timezone.
-import { test, describe } from 'node:test';
+import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +17,10 @@ import { httpError, readableBody } from '../src/providers/http.js';
 const MIN = 60_000;
 const local = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
-const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vg-backup-'));
+// Clean up this file’s fixtures even when a test assertion fails.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-backup-digest-'));
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+const tmpDir = (name = 'backup') => fs.mkdtempSync(path.join(root, name + '-'));
 
 function app(dir = tmpDir()) {
   const { app: a, close } = createApp({ dbFile: path.join(dir, 'vestigo.db'), password: '', scheduler: false, log: quiet });
@@ -355,7 +358,7 @@ describe('readable platform errors', () => {
 });
 
 test('a full disk says what to do; lowering Keep makes room before the next copy, which runs without waiting hours', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-full-'));
+  const dir = tmpDir('full');
   const { app: a, close } = createApp({ dbFile: path.join(dir, 'vestigo.db'), password: '', scheduler: false, log: quiet });
   try {
     const b = a.backups;
