@@ -171,9 +171,12 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'weekly', { message: 'saved' });
       await page.locator('[data-seg=backup_mode] [data-v=daily]').click();
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'daily', { message: 'saved back' });
-      // delete
+      // Delete the exact file selected when the list opened.
+      const token = (await S.ok('/backups')).files.find(f => f.name === name).version;
+      const deleted = page.waitForRequest(r => r.method() === 'DELETE' && r.url().includes('/backups/'));
       await rows.first().locator('[data-bk-del]').click();
       await page.locator('.modal button', { hasText: 'Delete' }).click();
+      assert.equal(new URL((await deleted).url()).searchParams.get('if_version'), token);
       await waitUntil(() => !fs.existsSync(path.join(dir, 'backups', name)), { message: 'deleted' });
       // preview the summary (in Notifications, the next section)
       await page.locator('.set-row[data-open="notifications"]').click();

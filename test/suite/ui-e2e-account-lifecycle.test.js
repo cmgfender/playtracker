@@ -328,3 +328,32 @@ for (const runtime of ['server','ios']) for (const platform of ['steam','xbox','
     assert.deepEqual(h.rec.pageErrors,[]);
   });
 }
+
+for (const runtime of ['server','ios']) test('Unlink • ' + runtime + ' • a session note during confirmation can be reviewed first', {skip:skipReason||false}, async t => {
+  const s = await startApp({runtime});
+  t.after(() => s.close());
+  const h = await openPage(browser, s.origin, {viewport:PHONE, reducedMotion:'reduce'});
+  t.after(() => h.close());
+  const p = h.page;
+  p.setDefaultTimeout(9000);
+  const a = await s.ok('/accounts', {method:'POST', body:{platform:'steam', name:'Our library',
+    config:{steam_id:'76561198000000001', api_key:'a'.repeat(32)}, sync:false}});
+  const report = minutes => s.ok('/accounts/' + a.id + '/report', {method:'POST',
+    body:{games:[{id:'101', title:'A shared game', playtime_minutes:minutes}]}});
+  await report(10);
+  await report(32);
+  const session = s.db.prepare('SELECT id FROM sessions ORDER BY id DESC').get();
+  await p.goto(s.origin + '/accounts');
+  await waitView(p);
+  await p.locator('[data-edit="' + a.id + '"]').click();
+  await p.locator('#acc-del').click();
+  await p.locator('.modal [data-ok]').waitFor();
+  await s.ok('/sessions/' + session.id, {method:'PATCH', body:{note:'First time together'}});
+  await p.locator('.modal [data-ok]').click();
+  await p.getByText(/Your library changed/).first().waitFor();
+  assert.ok(await p.locator('#acc-del').isDisabled());
+  await p.getByRole('button',{name:'Reload accounts'}).click();
+  await p.locator('.acct',{hasText:'Our library'}).first().waitFor();
+  assert.equal(s.db.prepare('SELECT note FROM sessions WHERE id=?').get(session.id).note, 'First time together');
+  assert.deepEqual(h.rec.pageErrors, []);
+});

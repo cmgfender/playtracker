@@ -469,3 +469,68 @@ test('rotation keeps the just-completed backup when an older file has a future t
   assert.deepEqual(fresh.removed, [old.name]);
   assert.deepEqual(listBackups(path.join(dir, 'backups')).map(b => b.name), [fresh.name]);
 });
+
+test('a backup copied from a future clock cannot postpone scheduled protection or displace newer recovery points', t => {
+  const {a, close, dir} = app();
+  t.after(() => { close(); fs.rmSync(dir, {recursive:true, force:true}); });
+  a.settings.set({backup_mode:'daily', backup_time:'03:30', backup_keep:2});
+  const old = a.backups.run();
+  const future = new Date(Date.now() + 365 * 86400e3);
+  fs.utimesSync(path.join(dir, 'backups', old.name), future, future);
+  const now = Date.now();
+  assert.equal(a.backups.nextAt(now), now);
+  const first = a.backups.run();
+  assert.equal(a.backups.status().last.name, first.name);
+  assert.ok(a.backups.nextAt() <= now + 26 * 3600e3);
+  const next = a.backups.run();
+  assert.deepEqual(next.removed, [old.name]);
+  assert.deepEqual(new Set(a.backups.status().files.map(f => f.name)), new Set([first.name, next.name]));
+});
+
+test('a stale delete cannot remove a replacement backup with the same name, size and timestamp', async t => {
+  const dir = tmpDir();
+  const {server, app: a, close} = createApp({dbFile:path.join(dir, 'vestigo.db'), password:'', scheduler:false, log:quiet});
+  t.after(async () => { await close(); fs.rmSync(dir,{recursive:true, force:true}); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1/backups';
+  const {name} = a.backups.run();
+  const file = path.join(dir, 'backups', name);
+  const at = new Date(1700000000000);
+  fs.utimesSync(file, at, at);
+  const list = async () => (await (await fetch(api)).json()).files;
+  const [old] = await list();
+  fs.renameSync(file, file + '.previous');
+  fs.copyFileSync(file + '.previous', file);
+  fs.utimesSync(file, at, at);
+  const [fresh] = await list();
+  const remove = b => fetch(api + '/' + b.name + '?if_version=' + b.version, {method:'DELETE'});
+  assert.equal(old.at, fresh.at);
+  assert.equal(old.bytes, fresh.bytes);
+  assert.equal((await remove(old)).status, 409);
+  assert.ok(fs.existsSync(file));
+  assert.equal((await remove(fresh)).status, 200);
+  assert.ok(!fs.existsSync(file));
+});
+
+test('a clock rollback after a failed backup still permits retry', async t => {
+  const {a, close, dir} = app();
+  t.after(async () => { await close(); fs.rmSync(dir,{recursive:true, force:true}); });
+  const now = Date.now();
+  a.backups.lastError = {at:now + 365 * 86400e3, message:'Old machine time'};
+  assert.equal(a.backups.nextAt(now), now);
+  a.backups.lastError.at = now;
+  assert.equal(a.backups.nextAt(now), now + 6 * 3600e3);
+});
+
+test('a fast backup disk does not trigger repeated copies every minute', async t => {
+  const {a, close, dir} = app();
+  t.after(async () => { await close(); fs.rmSync(dir,{recursive:true, force:true}); });
+  const now = Date.now();
+  const saved = a.backups.run();
+  const fast = new Date(now + 3 * 86400e3);
+  fs.utimesSync(path.join(dir,'backups',saved.name), fast, fast);
+  a.backups.saved({name:saved.name, t0:now}, saved.bytes, 'schedule');
+  assert.equal(a.backups.status().last.name, saved.name);
+  assert.ok(a.backups.nextAt(now) > now);
+  assert.ok(a.backups.nextAt(now) < now + 26 * 3600e3);
+});

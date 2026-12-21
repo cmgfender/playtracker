@@ -16,7 +16,7 @@ import { readZip, isZip } from '../../services/zip.js';
 import { gameTrackTables, importGameTrack } from '../../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../services/yamtrack.js';
 import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
-import { snapshotAsync, isBackupName } from '../../services/backup.js';
+import { backupVersion, snapshotAsync, isBackupName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
 import { HttpError } from '../../util.js';
 import { fulfilWishes } from '../../services/status.js';
@@ -219,7 +219,7 @@ export function register(r, app, ctx) {
   });
   r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
-    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|icloud, at, bytes }] }',
+    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|before-restore|icloud, at, bytes, version }] }',
   });
   r.post('/api/v1/backups', () => {
     const b = backups();
@@ -235,7 +235,14 @@ export function register(r, app, ctx) {
     fs.createReadStream(file).on('error', () => c.res.destroy()).pipe(c.res);
     return undefined;
   }, { summary: 'Download one kept backup' });
-  r.delete('/api/v1/backups/:name', (c) => { fs.unlinkSync(backupFile(c.params.name)); return { ok: true }; }, { summary: 'Delete one kept backup' });
+  r.delete('/api/v1/backups/:name', (c) => {
+    const file = backupFile(c.params.name);
+    if (c.query.if_version !== undefined && c.query.if_version !== backupVersion(c.params.name, fs.statSync(file))) {
+      throw new HttpError(409, 'This backup was replaced. Check the updated list before deleting.');
+    }
+    fs.unlinkSync(file);
+    return { ok: true };
+  }, { summary: 'Delete one kept backup', query: { if_version: 'File version from the backup list' } });
 
   r.get('/api/v1/summary/brief', () => brief(db) || { minutes: 0, parts: [], text: null }, {
     summary: "Home's opening line: the last 7 days (today included) set against your usual week, in words, with the games behind it (tracked play only)",
