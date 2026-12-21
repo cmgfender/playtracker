@@ -225,3 +225,67 @@ for (const runtime of ['server', 'ios']) {
     });
   }
 }
+
+for (const runtime of ['server', 'ios']) {
+  test(runtime + ' • a competing notes edit never overwrites new text, even in a combined edit', async t => {
+    const app = await library(t, runtime);
+    const g = await app.add('Double save');
+    const save = (body, suffix = '') => app.api('/games/' + g.id + suffix,
+      { method: 'PATCH', body: { expected_game: selection(g), ...body } });
+    const text = 'Defeated the boss 🎮';
+    assert.equal((await save({notes: text, expected_notes: null})).status, 200);
+    for (const suffix of ['?dry_run=true', '']) {
+      const stale = await save({notes: 'Earlier', favorite: true, expected_notes: ''}, suffix);
+      assert.equal(stale.status, 409);
+      assert.equal(stale.body.details.code, 'notes_changed');
+      assert.ok(!JSON.stringify(stale.body).includes(text));
+    }
+    assert.equal((await app.get(g.id)).favorite, false);
+    assert.equal((await app.get(g.id)).notes, text);
+    assert.equal((await save({notes: text, expected_notes: null})).status, 200, 'retry a lost response');
+    assert.equal((await save({notes: 'wrong type', expected_notes: 5})).status, 400);
+    await save({favorite: true});
+    assert.equal((await save({notes: '', expected_notes: text})).status, 200);
+    assert.equal((await app.get(g.id)).notes, null);
+    assert.equal((await save({notes: 'Legacy save'})).status, 200);
+    assert.equal((await app.get(g.id)).notes, 'Legacy save');
+  });
+
+  test(runtime + ' • a long review is never silently cut off in the middle of an emoji', async t => {
+    const app = await library(t, runtime);
+    const g = await app.add('Review');
+    const save = notes => app.api('/games/' + g.id, { method: 'PATCH', body: {notes} });
+    const limit = 'a'.repeat(9998) + '🎮';
+    assert.equal((await save(limit)).status, 200);
+    assert.equal((await save('x' + limit)).status, 400);
+    assert.equal((await app.get(g.id)).notes, limit);
+  });
+
+  test(runtime + ' • a new session note after a delete preview protects the whole game', async t => {
+    const app = await library(t, runtime);
+    const g = await app.add('Keep my log');
+    const s = await app.post('/sessions', {game_id: g.id, minutes: 25});
+    const version = (await app.get(g.id)).delete_version;
+    const path = '/games/' + g.id + '?if_version=' + version;
+    await app.ok(path + '&dry_run=true', {method: 'DELETE'});
+    await app.ok('/sessions/' + s.id, {method: 'PATCH', body: {note: 'New save point'}});
+    assert.equal((await app.api(path, {method: 'DELETE'})).status, 409);
+    assert.equal((await app.get(g.id)).sessions[0].note, 'New save point');
+  });
+}
+
+test('Renewing a delete preview only follows edits made on the same version', async t => {
+  const app = await library(t, 'server');
+  const g = await app.add('My notes');
+  const path = '/games/' + g.id;
+  const save = body => app.ok(path, {method:'PATCH', body});
+  const before = (await app.get(g.id)).delete_version;
+  const own = await save({notes:'On the bus', delete_version:before});
+  assert.notEqual(own.delete_version, before);
+  assert.equal(own.delete_version, (await app.get(g.id)).delete_version);
+  await save({rating:9});
+  const stale = await save({favorite:true, delete_version:own.delete_version});
+  assert.equal(stale.delete_version, undefined);
+  assert.equal((await app.api(path + '?if_version=' + own.delete_version, {method:'DELETE'})).status, 409);
+  assert.equal((await app.get(g.id)).rating, 9);
+});

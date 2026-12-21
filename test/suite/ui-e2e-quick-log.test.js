@@ -379,3 +379,126 @@ for (const runtime of ['server', 'ios']) {
     assert.equal((await app.ok('/games')).total, 0);
   });
 }
+
+for (const runtime of ['server', 'ios']) {
+  test('Game notes • compare both drafts, recheck a third edit and keep both • ' + runtime, UI, async t => {
+    const {app, page, rec} = await launch(t, runtime);
+    const g = await app.ok('/games', {method:'POST', body:{title:'One journey', played_on:'PS2'}});
+    const path = '/games/' + g.id;
+    const elsewhere = notes => app.ok(path, {method:'PATCH', body:{notes}});
+    await page.goto(app.origin + '/game/' + g.id);
+    const editor = page.locator('#g-notes');
+    await editor.waitFor();
+    const first = '🌲 <forest> & 🏠';
+    await elsewhere(first);
+    await editor.fill('My checkpoint');
+    const conflict = page.locator('#g-notes-compare');
+    await conflict.waitFor();
+    assert.ok((await conflict.textContent()).includes(first));
+    assert.equal(await editor.inputValue(), 'My checkpoint');
+    assert.equal((await app.ok(path)).notes, first);
+    await elsewhere('Mushroom cave');
+    await conflict.getByRole('button',{name:'Save my draft'}).click();
+    await conflict.getByText('Mushroom cave', {exact:true}).waitFor();
+    assert.equal((await app.ok(path)).notes, 'Mushroom cave');
+    await conflict.getByRole('button',{name:'Keep both'}).click();
+    await page.locator('#g-notes-st', {hasText:/^Saved$/}).waitFor();
+    assert.equal((await app.ok(path)).notes, 'Mushroom cave\n\nMy checkpoint');
+    assert.equal(await editor.inputValue(), 'Mushroom cave\n\nMy checkpoint');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.deepEqual(rec.pageErrors, []);
+  });
+
+  test('Game notes • a slow first save cannot mark later typing saved or overwrite it • ' + runtime, UI, async t => {
+    const {app, page} = await launch(t, runtime);
+    const g = await app.ok('/games', {method:'POST', body:{title:'Fast fingers', played_on:'PS2'}});
+    const path = '/games/' + g.id;
+    await page.goto(app.origin + '/game/' + g.id);
+    const editor = page.locator('#g-notes');
+    const started = Promise.withResolvers();
+    const unblock = Promise.withResolvers();
+    let saves = 0;
+    await page.route('**/api/v1' + path, async route => {
+      if (route.request().method() === 'PATCH' && ++saves === 1) {
+        started.resolve();
+        await unblock.promise;
+      }
+      await route.continue();
+    });
+    await editor.fill('Act one');
+    await started.promise;
+    try {
+      await editor.fill('Act two');
+      await editor.blur();
+      await page.waitForTimeout(750);
+      assert.equal(saves, 1);
+      assert.equal(await page.locator('#g-notes-st').textContent(), 'Saving…');
+    } finally { unblock.resolve(); }
+    await page.locator('#g-notes-st', {hasText:/^Saved$/}).waitFor();
+    assert.equal((await app.ok(path)).notes, 'Act two');
+    assert.equal(saves, 2);
+  });
+}
+
+test('Game notes • long drafts survive navigation, stay on their game and recover after shortening', UI, async t => {
+  const {app, page} = await launch(t, 'server');
+  const add = title => app.ok('/games', {method:'POST', body:{title, played_on:'PS2'}});
+  const a = await add('A long review');
+  const b = await add('Leave this alone');
+  await page.goto(app.origin + '/game/' + a.id);
+  const text = 'a'.repeat(9999) + '🎮';
+  const editor = page.locator('#g-notes');
+  await editor.fill(text);
+  await page.locator('#g-notes-help', {hasText:'Shorten'}).waitFor();
+  const go = id => page.evaluate(async id => (await import('/app.js')).navigate('/game/' + id), id);
+  await go(b.id);
+  await page.locator('#g-notes-st:empty').waitFor({state:'attached'});
+  assert.equal(await editor.inputValue(), '');
+  await go(a.id);
+  await page.locator('#g-notes-help', {hasText:'Shorten'}).waitFor();
+  assert.equal(await editor.inputValue(), text);
+  assert.equal((await app.ok('/games/' + a.id)).notes, null);
+  await editor.fill('🎮');
+  await editor.blur();
+  await page.locator('#g-notes-st', {hasText:/^Saved$/}).waitFor();
+  assert.equal((await app.ok('/games/' + a.id)).notes, '🎮');
+  assert.equal((await app.ok('/games/' + b.id)).notes, null);
+});
+
+test('Game notes • a confirmed save still lets the same person open a fresh delete preview', UI, async t => {
+  const {app, page} = await launch(t, 'server');
+  const g = await app.ok('/games', {method:'POST', body:{title:'Edit this game', played_on:'PS2'}});
+  await page.goto(app.origin + '/game/' + g.id);
+  await page.locator('#g-notes').fill('I beat it');
+  await page.locator('#g-notes-st', {hasText:/^Saved$/}).waitFor();
+  await page.locator('#g-more').click();
+  const preview = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('dry_run'));
+  await page.locator('#g-del').click();
+  assert.equal((await preview).status(), 200);
+  assert.equal((await app.ok('/games/' + g.id)).notes, 'I beat it');
+});
+
+test('Game notes • backgrounding flushes the draft before the typing timer runs', UI, async t => {
+  const {app, page} = await launch(t, 'server');
+  const g = await app.ok('/games', {method:'POST', body:{title:'On the bus', played_on:'PS2'}});
+  await page.goto(app.origin + '/game/' + g.id);
+  await page.locator('#g-notes').waitFor();
+  const calls = await page.evaluate(() => {
+    const real = window.fetch;
+    const writes = [];
+    window.fetch = (url, opts) => {
+      if (opts?.method === 'PATCH') writes.push(JSON.parse(opts.body).notes);
+      return real(url, opts);
+    };
+    const editor = document.querySelector('#g-notes');
+    editor.value = 'Next stop';
+    editor.dispatchEvent(new Event('input', {bubbles:true}));
+    Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    return writes;
+  });
+  assert.deepEqual(calls, ['Next stop']);
+  await page.locator('#g-notes-st', {hasText:/^Saved$/}).waitFor();
+  assert.equal((await app.ok('/games/' + g.id)).notes, 'Next stop');
+});

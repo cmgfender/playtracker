@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, modal, navigate, rerender, state, plural, setTitle, coverHue, tagHref, sized, imgSrc,
+  undoToast, fail, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc,
 } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
@@ -165,6 +165,118 @@ function bindAch(root, ach) {
     const host = e.target.querySelector('[data-locked]');
     if (e.target.open && !host.childElementCount) host.innerHTML = ach.items.filter((x) => !x.unlocked).map((x) => achRow(x)).join('');
   });
+}
+
+async function patchDetail(game, changes) {
+  const result = await api(`/games/${game.id}`, { method: 'PATCH', body: {
+    expected_game: expectedGame(game), delete_version: game.delete_version, ...changes,
+  } });
+  if (result?.delete_version) game.delete_version = result.delete_version;
+  return result;
+}
+
+// A pending write belongs to this game and login, even if navigation
+// replaces the editor. Keep unfinished drafts in this tab's memory only.
+function bindNotes(view, game) {
+  const input = $('#g-notes', view);
+  const status = $('#g-notes-st', view);
+  const panel = $('#g-notes-help', view);
+  const key = JSON.stringify([game.id, game.created_at, game.title]);
+  const drafts = state.noteDrafts ||= new Map();
+  const draft = drafts.get(key) || {
+    text: game.notes || '', saved: game.notes || '', current: sessionGuard(),
+  };
+  const path = '/games/' + game.id;
+  input.value = draft.text;
+  const paint = () => {
+    status.textContent = draft.status || '';
+    panel.onclick = null;
+    panel.replaceChildren();
+    if (draft.other !== undefined) {
+      panel.innerHTML = `<div id="g-notes-compare">
+        <p class="small">These notes changed elsewhere. Your draft is above. Here’s what’s saved now.</p>
+        <p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto" tabindex="0"></p>
+        <div class="row wrap">
+          <button class="btn sm primary" data-both>Keep both</button>
+          <button class="btn sm" data-mine>Save my draft</button>
+          <button class="btn sm ghost" data-saved>Use saved notes</button>
+        </div></div>`;
+      $('p + p', panel).textContent = draft.other || '(Notes cleared)';
+      $('[data-both]', panel).hidden = !draft.other || !draft.text;
+      panel.onclick = e => {
+        const button = e.target.closest('button');
+        if (!button || !draft.current() || draft.other === undefined) return;
+        const saved = draft.other;
+        delete draft.other;
+        if (button.hasAttribute('data-saved')) {
+          draft.saved = draft.text = input.value = saved;
+          drafts.delete(key);
+          show('Saved');
+          return;
+        }
+        if (button.hasAttribute('data-both')) draft.text = input.value = saved + '\n\n' + draft.text;
+        draft.saved = saved;
+        save();
+      };
+    } else if (draft.text.length > 10000) {
+      panel.textContent = 'Shorten your notes to save them. ' + draft.text.length.toLocaleString() + ' / 10,000';
+    } else if (draft.status === 'Not saved') {
+      panel.innerHTML = '<button class="btn sm">Try again</button>';
+      $('button', panel).onclick = save;
+    }
+  };
+  // Only the current editor may display the result of a pending save.
+  draft.paint = paint;
+  draft.flush = save;
+  function show(message) {
+    draft.status = message;
+    draft.paint();
+  }
+  async function save() {
+    clearTimeout(draft.timer);
+    if (draft.busy || draft.other !== undefined || !draft.current() || drafts.get(key) !== draft) return;
+    const text = draft.text;
+    if (text.length > 10000) return show('Not saved');
+    draft.busy = true;
+    show('Saving…');
+    try {
+      const result = await patchDetail(game, { expected_notes: draft.saved, notes: text });
+      if (result?.id !== game.id || (result.notes || '') !== text) throw new Error('Couldn’t confirm the save. Try again.');
+      draft.saved = text;
+      if (draft.text === text) {
+        drafts.delete(key);
+        show('Saved');
+      }
+    } catch (err) {
+      if (!draft.current()) return;
+      if (err.data?.details?.code === 'notes_changed') {
+        try {
+          const latest = await api(path + '?sessions=0', { live: true, opening: true });
+          if (latest.title === game.title && latest.created_at === game.created_at) draft.other = latest.notes || '';
+        } catch { /* keep the draft and offer a retry */ }
+      }
+      if (!draft.current()) return;
+      show('Not saved');
+      if (draft.other === undefined || !input.isConnected) fail(err);
+      return;
+    } finally {
+      draft.busy = false;
+    }
+    if (draft.text !== text) save();
+  }
+  input.addEventListener('input', () => {
+    if (!draft.current() || draft.paint !== paint) return;
+    draft.text = input.value;
+    drafts.set(key, draft);
+    clearTimeout(draft.timer);
+    if (draft.other !== undefined || draft.text.length > 10000) return show('Not saved');
+    show('Saving…');
+    draft.timer = setTimeout(save, 600);
+  });
+  input.addEventListener('blur', () => {
+    if (draft.status === 'Saving…') save();
+  });
+  paint();
 }
 
 export async function game(view, id, stale) {
@@ -350,7 +462,7 @@ export async function game(view, id, stale) {
           ${story.chapters.map((c, i) => `<div class="lg-ch${i >= 3 ? ' later' : ''}" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('')}
           ${story.chapters.length > 3 ? `<button class="btn sm ghost" id="g-story-more" aria-expanded="false">The rest of the story${icon('arrowR', 'ic-inline')}</button>` : ''}</div>` : '';
     const notesCard = `<div class="card" data-either><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
-          <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="What you thought of it, where you left off…">${esc(g.notes || '')}</textarea></div>`;
+          <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="What you thought of it, where you left off…"></textarea><div id="g-notes-help" aria-live="polite"></div></div>`;
     const about = aboutCard(g) || igdbSetupCard(g, ig);
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
@@ -375,8 +487,8 @@ export async function game(view, id, stale) {
   const undoable = async (key, value, show, msg) => {
     const was = g[key];
     g[key] = value; show(value);
-    try { await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: value } }); } catch (e) { g[key] = was; show(was); return fail(e); }
-    undoToast(msg, async () => { await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: was } }); g[key] = was; show(was); });
+    try { await patchDetail(g, { [key]: value }); } catch (e) { g[key] = was; show(was); return fail(e); }
+    undoToast(msg, async () => { await patchDetail(g, { [key]: was }); g[key] = was; show(was); });
   };
   const statusSel = $('#g-status-sel');
   const showStatus = (st) => { statusSel.value = st; };
@@ -402,7 +514,7 @@ export async function game(view, id, stale) {
     const before = Object.fromEntries(DATE_ROWS.map((r) => [r.col, g.dates?.[r.kind]?.on ?? null]));
     showStatus(st);
     let res;
-    try { res = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), status: st } }); } catch (e) { showStatus(was); return fail(e); }
+    try { res = await patchDetail(g, { status: st }); } catch (e) { showStatus(was); return fail(e); }
     redrawDates(res);
     const row = DATE_ROWS.find((r) => r.col === res.stamped);
     const msg = row ? `${STATUSES[st]?.label || st}, on ${dateWords(res.dates[row.kind].on)} (your last play)` : `Status: ${STATUSES[st]?.label || st}`;
@@ -410,7 +522,7 @@ export async function game(view, id, stale) {
       // (the date the new status gave taken back, and the old status's own date sent as it was, so
       // going back to Beaten, Completed or Dropped is not stamped with a play it never had)
       const oldCol = ['beaten', 'completed', 'dropped'].includes(was) ? `${was}_on` : null;
-      const back = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) } });
+      const back = await patchDetail(g, { status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) });
       showStatus(was); redrawDates(back);
     });
     // moved down from Completed (not a replay): its 100% date still counts (Year in review, Legends),
@@ -454,7 +566,6 @@ export async function game(view, id, stale) {
     if (lines.length) cards.push(`<div class="card" id="g-patterns"><div class="card-h"><h2>How you play it</h2><span class="tiny muted">tracked play</span></div><ul class="hl">${lines.map((x) => `<li>${x}</li>`).join('')}</ul></div>`);
     if (cards.length) notes.insertAdjacentHTML('afterend', cards.join(''));
   }).catch(() => { /* the page stands without them */ });
-  let nt;
   view.querySelector('[data-igdb-later]')?.addEventListener('click', (e) => {
     try { localStorage.setItem(IGDB_LATER, String(Date.now())); } catch { /* private mode */ }
     e.target.closest('.card')?.remove();
@@ -468,12 +579,7 @@ export async function game(view, id, stale) {
     t.closest('.card').scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
     t.focus({ preventScroll: true });
   });
-  $('#g-notes').addEventListener('input', (e) => { $('#g-notes-st').textContent = 'Saving…'; clearTimeout(nt); nt = setTimeout(async () => {
-    // "Saved" only when it was: a failed save says so, and the next keystroke tries again
-    let ok = true;
-    try { await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), notes: e.target.value } }); } catch (err) { ok = false; fail(err); }
-    const st = $('#g-notes-st'); if (st) st.textContent = ok ? 'Saved' : 'Not saved';
-  }, 600); });
+  bindNotes(view, g);
   $('#g-fill-hours')?.addEventListener('click', () => editPlayHours(g, singleMemory));
   $('#g-log').addEventListener('click', () => addPlaySheet(g));
   // "Add a play": a time you played it that Vestigo didn't see, one question at a time; the
@@ -950,6 +1056,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   }
   if (kind === 'remove') {
     const synced = g.entries.some((e) => e.account_id);
+    const version = g.delete_version;
     return fixSheet({
       title: `Hide or delete ${esc(g.title)}?`,
       pick,
@@ -960,7 +1067,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
         { id: 'apart', label: g.merge_locked ? 'Let new copies join it' : 'Keep new copies apart', desc: g.merge_locked ? 'A new copy with this title joins this game again.' : 'A new copy with this title (another platform, an import) becomes a game of its own instead of joining this one.',
           cta: g.merge_locked ? 'Let them join' : 'Keep them apart', request: fixCall(`/games/${g.id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), merge_locked: !g.merge_locked } }) },
         { id: 'delete', label: 'Delete it', danger: true, desc: synced ? 'Removes it with its sessions and hours. It comes from a synced account, so the next sync brings it back: hiding it is usually what you want.' : 'Removes it with its sessions and hours.',
-          cta: 'Delete game', request: async (dry) => { const r = await fixCall(`/games/${g.id}?if_version=${encodeURIComponent(g.delete_version)}${synced ? '&force=true' : ''}`, { method: 'DELETE' })(dry); return dry && synced ? { ...r, warn: 'The next sync brings it back.' } : r; }, done: () => navigate('/library', { replace: true }) },
+          cta: 'Delete game', request: async (dry) => { const r = await fixCall(`/games/${g.id}?if_version=${encodeURIComponent(version)}${synced ? '&force=true' : ''}`, { method: 'DELETE' })(dry); return dry && synced ? { ...r, warn: 'The next sync brings it back.' } : r; }, done: () => navigate('/library', { replace: true }) },
       ],
     });
   }

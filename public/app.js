@@ -485,6 +485,7 @@ let tabStacks = {};
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 function clearTabTrail(resumeSettings = false) {
   delete state.memoryDraft;
+  delete state.noteDrafts;
   if (!window.vestigoApp) return;
   tabStacks = {};
   try { sessionStorage.removeItem('vestigo-tabs'); } catch { /* private mode */ }
@@ -1604,7 +1605,16 @@ async function probeServer() {
   // a view that can't be reloaded now (typing, Remember) keeps the bar: ask again later
   if (state.offline) scheduleReconnect();
 }
+// Mobile browsers can suspend timers as soon as the app is backgrounded.
+window.addEventListener('beforeunload', e => {
+  if (state.noteDrafts?.size) { e.preventDefault(); e.returnValue = true; }
+});
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    for (const draft of state.noteDrafts?.values() || []) {
+      if (draft.status === 'Saving…') draft.flush();
+    }
+  }
   if (!document.hidden && state.offline) { scheduleReconnect(true); probeServer(); }
 });
 window.addEventListener('online', () => reconnect());
