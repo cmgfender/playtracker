@@ -553,8 +553,16 @@ export async function settings(view, stale) {
   layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Today page'), 400); });
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
+  const repeatSummary = r => {
+    if (!r.unchanged || r.unchanged !== r.games || r.file_corrections?.length || r.kept_hours || r.protected_hours?.length
+      || r.raised_synced || r.kept_sessions || r.kept_plays || r.invalid_playtimes || r.entries_created || r.entries_updated
+      || r.synced_updated || r.details_filled || r.sessions || r.sessions_restored || r.warnings?.length) return '';
+    if (!r.skipped) return '<li>Nothing new — everything in this file is already here.</li>';
+    const readable = r.unchanged === 1 ? 'The readable row is' : 'All ' + r.unchanged + ' readable rows are';
+    return '<li>' + readable + ' already in your library.' + (r.dry_run ? '' : ' No hours were added.') + '</li>';
+  };
   const fileSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
-      ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.`)}
+      ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
       ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Librarian.`)}
       ${li(r.sessions_restored, `${plural(r.sessions_restored, 'recorded session')} replace estimates.`)}
       ${li(r.kept_hours, `<span style="color:var(--warn)">Some corrections don’t match your current library. Your hours stay in place for ${(r.kept_hour_titles || []).map(esc).join(', ')}${r.kept_hours > 5 ? ' and others' : ''}. Open each game to review its hours.</span>`)}
@@ -569,7 +577,7 @@ export async function settings(view, stale) {
       ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} new details such as dates, ratings or favorites. Your existing details are kept.`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
       ${(r.warnings || []).slice(0, 5).map((w) => `<li style="color:var(--warn)">${esc(w)}</li>`).join('')}
-      ${r.unchanged && !r.file_corrections?.length && !r.kept_hours && !r.protected_hours?.length && !r.raised_synced && !r.kept_sessions && !r.kept_plays && !r.skipped && !r.invalid_playtimes && !r.entries_created && !r.entries_updated && !r.synced_updated ? '<li>Nothing new — everything in this file is already here.</li>' : ''}
+      ${repeatSummary(r)}
     </ul>`;
   const gameTrackSummary = (r) => {
     const i = r.import || {};

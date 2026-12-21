@@ -184,7 +184,7 @@ test('an increase from a file never promises unchanged account hours', async () 
   const ui = settings(async () => ({ ...preview(), entries_created:0, merged_synced:1, raised_synced:1, unchanged:1 }));
   await ui.paste(csv('Higher'));
   assert.match(ui.html(), /More time counted for 1 game/);
-  assert.doesNotMatch(ui.html(), /their totals stay|Nothing new/);
+  assert.doesNotMatch(ui.html(), /their totals stay|hours stay the same|Nothing new/);
 });
 
 test('a file correction is visible in preview and only offered for review after import', async () => {
@@ -219,4 +219,34 @@ test('a correction that no longer fits is explained in preview and receipt', asy
   await ui.apply();
   assert.match(ui.html(), /hours stay in place for Sky/);
   assert.doesNotMatch(ui.html(), /Nothing new|imp-review-0/);
+});
+
+for (const cases of [
+  { merged_synced:1, text:'Its hours stay the same.' },
+  { merged_synced:2, text:'Their hours stay the same.' },
+]) {
+  test('an unchanged account total is clear with ' + cases.merged_synced + ' linked game(s) and one skipped row', async () => {
+    const ui = settings(async path => ({
+      ...(path.includes('?') ? preview(3) : report(3)), entries_created:0, unchanged:3, skipped:1, merged_synced:cases.merged_synced,
+    }));
+    await ui.paste(csv('Spruce'));
+    assert.ok(ui.html().includes(cases.text));
+    assert.match(ui.html(), /1 row skipped/);
+    assert.match(ui.html(), /All 3 readable rows are already in your library/);
+    assert.doesNotMatch(ui.html(), /everything in this file|No hours were added/);
+    await ui.apply();
+    assert.match(ui.html(), /All 3 readable rows are already in your library. No hours were added/);
+    assert.match(ui.html(), /1 row skipped/);
+  });
+}
+
+test('a partial repeat with increased hours never claims every readable row is unchanged', async () => {
+  const ui = settings(async path => ({
+    ...(path.includes('?') ? preview(3) : report(3)), entries_created:0, unchanged:2, skipped:1, merged_synced:2, raised_synced:1, synced_updated:1,
+  }));
+  await ui.paste(csv('Spruce'));
+  assert.doesNotMatch(ui.html(), /hours stay the same|Nothing new|readable rows are already/);
+  await ui.apply();
+  assert.match(ui.html(), /More time counted for 1 game/);
+  assert.doesNotMatch(ui.html(), /hours stay the same|Nothing new|No hours were added/);
 });

@@ -28,3 +28,9 @@ node --test --test-concurrency=1 test/suite/restore-sync.test.js test/igdb-races
 ```
 
 The release workflow runs the full suite with Chromium on Linux. Earlier local browser limitations are recorded in the linked test notes. Upgrading cannot reconstruct previously lost records. Keep existing backups.
+
+## Browser follow-up
+
+The first Linux Chromium run caught a missing confirmation for linked accounts in the import preview. Replaying its CSV with three readable rows and a blank title also exposed an incomplete repeat receipt. The preview now confirms unchanged linked hours only when no linked total increases. A complete repeat with a skipped row reports how many readable rows were already present and keeps the skipped row visible. A partial repeat that adds time still reports the increase.
+
+Two new Settings tests failed before the change. All 114 focused import and review checks passed locally after the correction. The browser test still verifies the actual game totals, notes, ratings, duplicate count and a second import with no library changes.

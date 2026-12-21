@@ -1995,7 +1995,8 @@ describe('Vestigo web UI (no password)', UI, () => {
       await paste(csv);
       const preview = await out.innerText();
       assert.match(preview, /Nothing has changed yet/);
-      assert.match(preview, /1 game your synced accounts already track: their totals stay/);
+      assert.match(preview, /1 game already tracked by a linked account\. Its hours stay the same\./);
+      assert.doesNotMatch(preview, /More time counted|No hours were added/);
       assert.match(preview, /1 row skipped/);
       await h.settle();
       assert.deepEqual(await snapshot(), s0, 'a preview changes nothing');
@@ -2032,7 +2033,10 @@ describe('Vestigo web UI (no password)', UI, () => {
       await paste(csv);
       await out.locator('#imp-apply').click();
       await out.locator('b', { hasText: '✓ Imported pasted data' }).waitFor();
-      assert.match(await out.innerText(), /Importing the same file again changes nothing/);
+      const receipt = await out.innerText();
+      assert.match(receipt, /All 3 readable rows are already in your library\. No hours were added\./);
+      assert.match(receipt, /1 row skipped/);
+      assert.doesNotMatch(receipt, /everything in this file is already here/);
       assert.deepEqual(await snapshot(), s1, 're-importing the same file is idempotent');
       clean(h);
     } finally { await h.close(); }
