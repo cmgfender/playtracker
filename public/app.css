@@ -2480,8 +2480,15 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .memory-time { display:block; font-size:.875rem; margin-top:4px; }
 .play-row .memory-year { min-height:44px; padding-block:6px; font-size:.875rem; }
 html.read-only :is(.memory-time, .memory-year) { display:none; }
+.hero-play { display:contents; }
 @media (max-width:600px) {
-  .hero-act #g-fill-hours, .hero-act #g-fill-hours + #g-log { flex:1 1 114px; padding-inline:8px; }
+  .hero-act #g-fill-hours, .hero-act #g-fill-hours + .hero-play #g-log { flex:1 1 114px; padding-inline:8px; }
+  .hero-act .hero-play:has(a[href^="/captures"], [data-open-album]) {
+    display:flex; flex:1 1 100%; flex-wrap:wrap; gap:8px; min-width:0;
+  }
+  .hero-act .hero-play:has(a[href^="/captures"], [data-open-album]) > :is(#g-log, .btn) {
+    flex:1 1 114px; padding-inline:8px; white-space:normal; text-align:center;
+  }
 }
 .play-row:hover { background: var(--bg2); }
 .play-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
