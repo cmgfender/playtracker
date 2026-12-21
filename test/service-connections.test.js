@@ -149,14 +149,18 @@ test('Xbox in the iOS background: a few playtime reads per sync, the rest deferr
 
   // the scheduler: held back by the background, due 2 minutes after the sync; by the budget, an hour
   const db = openDb(':memory:');
-  // (no daily run in the way: at 03:00-04:00 the default 04:00 run came before the hour's wait and the test failed)
+  // Keep automatic sync enabled with the next ordinary run after both retry windows.
   const settings = new Settings(db);
-  settings.set({ schedule_mode: 'off' });
+  settings.set({ schedule_mode: 'hours', schedule_every: 6 });
   const svc = new SyncService({ db, settings, log: quiet });
   const at = Date.now() - 5 * 60_000;
   const next = (st) => svc.computeNext({ id: 9, platform: 'xbox', enabled: 1, last_sync_at: at, state: { deferred_titles: ['1'], ...st } });
   assert.ok(next({ deferred_by: 'background' }) <= at + 2 * 60_000 + 1000);
-  assert.ok(next({ deferred_by: null }) >= at + 60 * 60_000);
+  assert.equal(next({ deferred_by: null }), at + 62 * 60_000);
+  settings.set({ schedule_mode: 'off' });
+  assert.equal(next({ deferred_by: null }), null);
+  assert.equal(next({ deferred_by: 'background' }), null);
+  db.close();
 });
 
 test('Xbox in the iOS background with batched playtime: six requests of ten read 60 titles, nothing deferred', async () => {

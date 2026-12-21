@@ -25,6 +25,7 @@ import { deltaRecorder } from './sync/delta.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
+const MAX_RATE_PAUSE = HOUR + MIN;
 /** Steam titles per enrichment run on the phone (a run is saved only when it ends). */
 export const DEVICE_STEAM_ENRICH = 20;
 // a lifetime total above a hundred years is a bad reading (a value in seconds or ms), not play
@@ -129,13 +130,15 @@ export const retryDelay = (failures) => (failures > 0 ? Math.min(6 * HOUR, 30 * 
 const INTERRUPTED = 'Interrupted by a restart';
 
 /** The account's failed syncs in a row, newest first: { failures, last (started_at of the newest) }. */
-export function failureStreak(db, accountId) {
+export function failureStreak(db, accountId, now = Date.now()) {
   let failures = 0;
   let last = null;
   let network = true;
   for (const s of db.prepare("SELECT started_at, status, error FROM syncs WHERE account_id = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 12").all(accountId)) {
     if (s.status === 'error' && s.error === INTERRUPTED) continue;
-    if (s.status !== 'error') break;
+    // A corrected clock starts a fresh retry window. Errors dated months in
+    // the future must neither block a retry nor double the next real delay.
+    if (s.status !== 'error' || s.started_at > now + CLOCK_AHEAD) break;
     failures++;
     last ??= s.started_at;
     if (!NETWORK_ERROR.test(s.error || '')) network = false;
@@ -499,7 +502,10 @@ export class SyncService {
     this.soon = new Map();
     this.quota = new Map(); // accountId -> { limit, remaining, resetAt, blockedUntil } from API headers
     for (const a of db.prepare("SELECT id, json_extract(state, '$.rate_limited_until') u FROM accounts").all()) {
-      if (a.u > Date.now()) this.quota.set(a.id, { remaining: 0, blockedUntil: a.u });
+      if (a.u > Date.now()) {
+        this.quota.set(a.id, { remaining: 0, blockedUntil: a.u });
+        this.blockedUntil(a.id);
+      }
     }
     this.presencePolls = new Map();
     this.confirmedPresence = null; // only a phone requires a new confirmation on each return
@@ -519,10 +525,11 @@ export class SyncService {
     return account.schedule ? { ...s, ...account.schedule } : s;
   }
 
-  // On This iPhone promises "only when you ask" for Manual only.
+  // Manual only promises "only when you ask" on both the server and the phone.
   // This includes live polling, session-end imports and upgrade backfills.
-  manualOnPhone(account) {
-    return this.onDevice && this.scheduleFor(account).schedule_mode === 'off';
+  manualOnly(account) {
+    if (providers[account.platform]?.push) return false;
+    return (account.schedule?.schedule_mode ?? this.settings.all().schedule_mode) === 'off';
   }
 
   waitingForSignIn(account) {
@@ -531,10 +538,12 @@ export class SyncService {
 
   computeNext(account, now = Date.now()) {
     if (this.waitingForSignIn(account)) return null;
-    if (!account.enabled || providers[account.platform]?.push || this.manualOnPhone(account)) return null;
-    // A new sign-in needs its own first check. Keep the previous successful
-    // timestamp for playtime accounting, and still respect pause and quota.
-    let scheduled = this.onDevice && account.last_status === 'pending' ? now
+    if (!account.enabled || providers[account.platform]?.push || this.manualOnly(account)) return null;
+    // A new sign-in or a corrected system clock needs a fresh check.
+    // A success dated months from now must not freeze the schedule. Leave
+    // the recorded playtime window alone and still respect pause and quota.
+    const clockReset = account.last_sync_at > now + CLOCK_AHEAD;
+    let scheduled = clockReset || (this.onDevice && account.last_status === 'pending') ? now
       : nextRun(this.scheduleFor(account), account.last_sync_at, now);
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
@@ -559,13 +568,14 @@ export class SyncService {
     if (soon == null) return null;
     const interval = (providers[account.platform]?.profile?.presence?.interval_sec || 120) * 1000;
     // (Steam's play echoed by Xbox is not a game played on this account)
-    const playing = this.db.prepare('SELECT 1 FROM presence WHERE account_id = ? AND ended_at IS NULL AND last_seen_at > ? AND (session_id IS NULL OR session_id != 0) LIMIT 1').get(account.id, now - 3 * interval);
-    return playing ? null : soon;
+    const playing = this.db.prepare('SELECT 1 FROM presence WHERE account_id = ? AND ended_at IS NULL AND last_seen_at > ? AND last_seen_at <= ? AND (session_id IS NULL OR session_id != 0) LIMIT 1').get(account.id, now - 3 * interval, now + interval);
+    if (playing) return null;
+    return soon > now + CLOCK_AHEAD ? now : soon;
   }
 
   refreshNext(accountId) {
     const a = this.account(accountId);
-    if (a && this.manualOnPhone(a)) {
+    if (a && (!a.enabled || this.manualOnly(a))) {
       this.resetPresence(a.id);
       this.soon.delete(a.id);
     }
@@ -621,7 +631,17 @@ export class SyncService {
 
   /** Until when an account's API quota is exhausted (0 when it isn't). */
   blockedUntil(accountId) {
-    return this.quota.get(accountId)?.blockedUntil || 0;
+    const q = this.quota.get(accountId);
+    if (!q?.blockedUntil) return 0;
+    const now = Date.now();
+    // recordCall never imposes more than one full budget window. After
+    // the clock moves back, keep that whole wait once, including on restart.
+    if (q.blockedUntil <= now + MAX_RATE_PAUSE) return q.blockedUntil;
+    const until = now + MAX_RATE_PAUSE;
+    this.quota.set(accountId, { ...q, at: now, remaining: 0, resetAt: until, blockedUntil: until });
+    this.db.prepare("UPDATE accounts SET state = json_set(state, '$.rate_limited_until', ?) WHERE id = ? AND json_extract(state, '$.rate_limited_until') = ?")
+      .run(until, accountId, q.blockedUntil);
+    return until;
   }
 
   recordCall(accountId, r, counters) {
@@ -634,7 +654,7 @@ export class SyncService {
       // pause this account's calls (syncs, presence, enrichment) until the quota resets
       const q = this.quota.get(accountId) || {};
       const reset = r.rate?.resetAt || (q.resetAt && q.at > Date.now() - MIN ? q.resetAt : null);
-      const until = Math.max(Date.now() + MIN, Math.min(Date.now() + HOUR + MIN, reset ? reset + 5000 : Date.now() + 15 * MIN));
+      const until = Math.max(Date.now() + MIN, Math.min(Date.now() + MAX_RATE_PAUSE, reset ? reset + 5000 : Date.now() + 15 * MIN));
       this.quota.set(accountId, { ...q, remaining: 0, blockedUntil: until });
       try { this.db.prepare("UPDATE accounts SET state = json_set(COALESCE(state, '{}'), '$.rate_limited_until', ?) WHERE id = ?").run(until, accountId); } catch { /* best effort */ }
     }
@@ -971,7 +991,7 @@ export class SyncService {
       if (delay != null && !this.stopping) setTimeout(() => {
         if (this.stopping || !live()) return;
         const current = this.account(accountId);
-        if (!current?.enabled || this.manualOnPhone(current)) return;
+        if (!current?.enabled || this.manualOnly(current)) return;
         this.enrich(accountId).catch((e) => this.log.error('Enrichment failed', e));
       }, delay).unref?.();
       return out;
@@ -1124,9 +1144,9 @@ export class SyncService {
 
   /** Start reading achievements where some are due (after a restart: the back-fill of an upgrade). */
   kickAchievements() {
-    for (const a of this.db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
+    for (const a of this.db.prepare('SELECT id, platform, schedule FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
       if (!providers[a.platform]?.achievements || this.blockedUntil(a.id) > Date.now()) continue;
-      if (this.onDevice && this.manualOnPhone(this.account(a.id))) continue;
+      if (this.manualOnly(parseAccount(a))) continue;
       const due = this.db.prepare(`SELECT 1 FROM entries WHERE account_id = ? AND ${PLAYED_SQL} AND (ach_v < ? OR ${PLAYED_SINCE_SQL}) LIMIT 1`).get(a.id, ACH_VERSION);
       if (due) this.enrich(a.id).catch((e) => this.log.warn(`Reading achievements failed: ${e.message}`));
     }
@@ -1161,14 +1181,19 @@ export class SyncService {
       }
     });
     if (updated) this.log.info(`Found cover art for ${updated} ${account.platform} titles`);
-    if (todo.length > checked.length && checked.length && !this.stopping) setTimeout(() => background(this.resolveCovers(accountId), this.log, 'Cover lookup'), 60_000).unref?.();
+    if (todo.length > checked.length && checked.length && !this.stopping) setTimeout(() => {
+      if (this.stopping || !live()) return;
+      const current = this.account(accountId);
+      if (!current?.enabled || this.manualOnly(current)) return;
+      background(this.resolveCovers(accountId), this.log, 'Cover lookup');
+    }, 60_000).unref?.();
     return { updated, remaining: todo.length - checked.length };
   }
 
   // ---------- presence ("currently playing") ----------
   presenceEnabled(account) {
     const p = providers[account.platform];
-    return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnPhone(account);
+    return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account);
   }
 
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
@@ -1182,7 +1207,7 @@ export class SyncService {
     // a span not seen for hours (a restart, an outage, polls paused for the API budget) ends where
     // it was last seen: what happened in the gap is unknown, so it is not claimed
     const gap = lapseAfter(intervalSec);
-    const lapsed = new Set(open.filter((s) => now - s.last_seen_at > gap).map((s) => s.id));
+    const lapsed = new Set(open.filter((s) => s.started_at > now || now - s.last_seen_at > gap).map((s) => s.id));
     // how soon after leaving a title can be rejoined (0: never - the platform writes its total when
     // the game closes, so leaving and coming back are two plays there)
     const rejoin = modelFor(providers[account.platform], account).countsInProgress() ? Math.max(REJOIN_MIN, 3 * intervalSec * 1000) : 0;
@@ -1201,14 +1226,14 @@ export class SyncService {
         // platform whose counter runs while the game does, it was never put down. The span goes on
         // as one sitting instead of a second session beside a hole of five minutes - unless another
         // game was played in between, or the title has no counter (its span is its session already).
-        const back = rejoin ? db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1').get(account.id, String(p.extId)) : null;
+        const back = rejoin ? db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at <= ? ORDER BY ended_at DESC LIMIT 1').get(account.id, String(p.extId), now) : null;
         if (back && back.session_id !== 0 && !lapsed.has(back.id) && now - back.ended_at <= rejoin && !account.state?.unmetered?.[back.ext_id]
           && !db.prepare('SELECT 1 FROM presence WHERE account_id = ? AND ext_id != ? AND COALESCE(ended_at, last_seen_at) > ? LIMIT 1').get(account.id, back.ext_id, back.ended_at)) {
           db.prepare('UPDATE presence SET ended_at = NULL, last_seen_at = ? WHERE id = ?').run(now, back.id);
           this.plog.info(`${account.platform}/${account.name} is back in ${p.title || p.extId}: the same session goes on`);
           continue;
         }
-        const start = prev.lastPoll && now - prev.lastPoll < intervalSec * 3000 ? Math.round((prev.lastPoll + now) / 2) : now;
+        const start = prev.lastPoll && prev.lastPoll <= now && now - prev.lastPoll < intervalSec * 3000 ? Math.round((prev.lastPoll + now) / 2) : now;
         db.prepare('INSERT INTO presence(account_id, ext_id, title, started_at, last_seen_at, device) VALUES (?, ?, ?, ?, ?, ?)').run(account.id, String(p.extId), p.title || null, start, now, p.device || null);
         this.plog.info(`${account.platform}/${account.name} started playing ${p.title || p.extId}`);
       }
@@ -1410,14 +1435,17 @@ export class SyncService {
 
   nowPlaying() {
     if (this.presencePaused) return [];
-    const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name,
+    const now = Date.now();
+    const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name, a.schedule,
         e.game_id, g.title, g.cover_url
       FROM presence p JOIN accounts a ON a.id = p.account_id
       LEFT JOIN entries e ON e.account_id = p.account_id AND e.ext_id = p.ext_id LEFT JOIN games g ON g.id = e.game_id
       WHERE a.enabled=1 AND COALESCE(json_extract(a.config, '$.presence'), '') <> 'off'
-        AND p.ended_at IS NULL AND p.last_seen_at > ? AND (p.session_id IS NULL OR p.session_id != 0)`).all(Date.now() - 20 * MIN)
+        AND p.ended_at IS NULL AND p.started_at <= p.last_seen_at AND p.last_seen_at > ? AND p.last_seen_at <= ?
+        AND (p.session_id IS NULL OR p.session_id != 0)`).all(now - 20 * MIN, now + MIN)
       .filter(r=>!this.confirmedPresence || this.confirmedPresence.has(r.account_id))
-      .map((r) => ({ ...r, title: r.title || r.presence_title || r.ext_id, minutes: Math.round((r.last_seen_at - r.started_at) / MIN) }));
+      .flatMap(({ schedule, ...r }) => this.manualOnly({ platform: r.platform, schedule: safeJson(schedule, null) }) ? [] :
+        [{ ...r, title: r.title || r.presence_title || r.ext_id, minutes: Math.round((r.last_seen_at - r.started_at) / MIN) }]);
     // Steam's play Xbox reported from the PC before its next poll marks it an echo
     const steam = rows.filter((r) => r.platform === 'steam');
     const onSteam = (r) => steam.some((x) => (x.game_id != null && x.game_id === r.game_id) || normalizeTitle(x.title) === normalizeTitle(r.title));
@@ -1489,9 +1517,9 @@ export class SyncService {
         if (a.next_sync_at !== next) unmemoized(this.db, this.db.prepare('UPDATE accounts SET next_sync_at = ? WHERE id = ?').run(next, a.id));
         if (next != null && next <= now && !this.running.has(a.id)) {
           // back off after failed attempts: longer with each one in a row (see retryDelay)
-          const streak = failureStreak(this.db, a.id);
-          if ((this.onDevice && a.last_status === 'pending') ||
-              !(streak.failures && now - streak.last < retryDelay(streak.failures)) || (returning && streak.network)) {
+          const streak = failureStreak(this.db, a.id, now);
+          const waiting = streak.failures && now - streak.last < retryDelay(streak.failures);
+          if ((this.onDevice && a.last_status === 'pending') || !waiting || (returning && streak.network)) {
             const soon = this.soonFor(a, now);
             const trigger = soon != null && soon <= now ? 'session-end' : a.state?.deferred_titles?.length ? 'backfill' : 'schedule';
             const job = this.sync(a.id, trigger);
@@ -1502,7 +1530,8 @@ export class SyncService {
         if (!this.presencePaused && provider?.presence && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {
           const st = this.presenceState.get(a.id) || {};
           const backoff = Math.min(10, 2 ** Math.max(0, (st.failures || 0) - 1));
-          if (!st.lastPoll || now - st.lastPoll >= provider.profile.presence.interval_sec * 1000 * backoff) await this.pollPresence(a);
+          const interval = provider.profile.presence.interval_sec * 1000;
+          if (!st.lastPoll || st.lastPoll > now + interval || now - st.lastPoll >= interval * backoff) await this.pollPresence(a);
         }
       }
     };
@@ -1514,8 +1543,8 @@ export class SyncService {
         this.deferredMaintenance = maintenance;
         return;
       }
-      for (const a of this.db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
-        if (this.onDevice && this.manualOnPhone(this.account(a.id))) continue;
+      for (const a of this.db.prepare('SELECT id, platform, schedule FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
+        if (this.manualOnly(parseAccount(a))) continue;
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }
