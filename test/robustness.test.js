@@ -1,7 +1,7 @@
 // Robustness of the small parts around the tracker: unfinished backup files, log lines whose
 // context cannot be written as JSON, ZIP uploads that are cut short or encrypted, and the
 // schedule's label for "every 1".
-import { test, describe } from 'node:test';
+import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,7 +19,10 @@ import { clip, sendSummary } from '../src/services/webhook.js';
 
 const HOUR = 3600_000;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
-const tmpDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `vg-${name}-`));
+// Clean up this file’s fixtures even when a test assertion fails.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-robustness-'));
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+const tmpDir = (name) => fs.mkdtempSync(path.join(root, name + '-'));
 
 /** A file in `dir` last written `ageMs` ago. */
 function aged(dir, name, ageMs, body = 'x') {
@@ -332,7 +335,7 @@ describe('webhook: a message too long for Discord', () => {
 
 test('migration 12: a stored rarity of 0 becomes unknown; a played game is no wish; real rarities and wishes stay', async () => {
   const { openDb, SCHEMA_VERSION } = await import('../src/db.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-mig12-'));
+  const dir = tmpDir('mig12');
   const file = path.join(dir, 'vestigo.db');
   const db = openDb(file);
   db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('X', 'x', 0, 0)").run();
@@ -355,7 +358,7 @@ test('migration 12: a stored rarity of 0 becomes unknown; a played game is no wi
 
 test('migration 13: a GameTrack import\'s "Wanted" on a game an account holds is taken back; other wishes stay', async () => {
   const { openDb, SCHEMA_VERSION } = await import('../src/db.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-mig13-'));
+  const dir = tmpDir('mig13');
   const file = path.join(dir, 'vestigo.db');
   const db = openDb(file);
   const IMPORT = 1_795_620_466_221;
