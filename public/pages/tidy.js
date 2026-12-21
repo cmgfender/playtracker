@@ -129,6 +129,18 @@ function bindSearch(view) {
 // ---------------------------------------------------------------------
 // One check: a fill (ticked list, What changes, one button) or a finding (each game with its fix)
 // ---------------------------------------------------------------------
+function reviewSelection(id, rows) {
+  const game_ids = [...new Set(rows.map(x=>x.game_id))];
+  if (id !== 'gone' || rows.some(x=>!x.why.copy_version)) return { game_ids };
+  return { game_ids, copies:rows.map(x=>({
+    game_id:x.game_id, entry_id:x.why.entry_id, copy_version:x.why.copy_version,
+  })) };
+}
+
+const findingName = (id,x) => id === 'gone'
+  ? x.title + ' · ' + (x.why.account_name || plat(x.why.platform).label) + ' · ' + fmtMin(x.why.minutes)
+  : x.title;
+
 export async function checkPage(view, id, stale) {
   const r = await api('/librarian/checks/'+encodeURIComponent(id));
   if (stale()) return;
@@ -193,7 +205,7 @@ export async function checkPage(view, id, stale) {
     const badge = fill && x.from==='file' && x.sure ? 'From file' : label(x);
     const controls = finding ? `<div class="check-buttons">${findingActs(id,x).map(([l,a],i)=>`<button type="button" class="btn sm${i?' ghost':' primary'}" data-act="${a}">${esc(l)}</button>`).join('')}<button type="button" class="btn sm ghost" data-act="right">This is right</button></div>` : '';
     return `<div class="item check-row ${finding?'tidy-finding':'tidy-pick'}" data-g="${x.game_id}" data-idx="${index}">
-      <label class="check-select" ${single && finding?'hidden':''}><input type="checkbox" aria-label="Select ${title}" data-g="${x.game_id}" ${choices.has(x)?'checked':''}></label>
+      <label class="check-select" ${single && finding?'hidden':''}><input type="checkbox" aria-label="Select ${esc(findingName(id,x))}" data-g="${x.game_id}" ${choices.has(x)?'checked':''}></label>
       ${cover({title:x.title,cover_url:x.cover_url,id:x.game_id})}
       <div class="grow"><a class="ttl" href="/librarian/checkup/game/${x.game_id}" data-link>${title}</a>
         <div class="check-meta">${devices}${badge?` <span class="badge${x.sure?' good':''}">${esc(badge)}</span>`:''}</div>
@@ -222,7 +234,7 @@ export async function checkPage(view, id, stale) {
     q('.check-active').hidden = !active.length;
     q('.check-active span').textContent = active.join(' · ');
     const term = fold(search.value);
-    filtered = items.filter(x=>(!term || fold(x.title).includes(term)) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!origin || source(x)===origin) && (!facet || label(x)===facet));
+    filtered = items.filter(x=>(!term || fold(findingName(id,x)).includes(term)) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!origin || source(x)===origin) && (!facet || label(x)===facet));
     if (sort==='az' || sort==='za') filtered.sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true})*(sort==='az'?1:-1));
     if (sort==='recent' || sort==='early') filtered.sort((a,b)=>!date(a)-!date(b) || date(a).localeCompare(date(b))*(sort==='early'?1:-1));
     offset = Math.min(offset,Math.max(0,Math.floor((filtered.length-1)/size)*size));
@@ -295,9 +307,10 @@ export async function checkPage(view, id, stale) {
       if (kind==='still') return stillPlayingSheet(picked);
       if (kind==='statuses') return statusSuggestSheet({items:picked},{selected:true});
       if (finding) {
-        return fixSheet({title:'Mark '+plural(picked.length,'game')+' as right?',lead:'These games will leave this check. No play history will change.',
-          intro:'<ul>'+picked.map(x=>'<li>'+esc(x.title)+'</li>').join('')+'</ul>',
-          choices:[{id:'keep',label:'',cta:'Mark reviewed',request:fixCall('/librarian/checks/'+id+'/dismiss',{body:{game_ids:[...new Set(picked.map(x=>x.game_id))]}})}]});
+        const count = id === 'gone' ? (picked.length === 1 ? '1 copy' : picked.length + ' copies') : plural(picked.length,'game');
+        return fixSheet({onRefresh:rerender,title:'Mark '+count+' as right?',lead:id === 'gone' ? 'Only these missing copies will leave this check. Their hours will still count.' : 'These games will leave this check. No play history will change.',
+          intro:'<ul>'+picked.map(x=>'<li>'+esc(findingName(id,x))+'</li>').join('')+'</ul>',
+          choices:[{id:'keep',label:'',cta:'Mark reviewed',request:fixCall('/librarian/checks/'+id+'/dismiss',{body:reviewSelection(id,picked)})}]});
       }
       busy=true;desk.inert=true;say();
       const res=await api('/librarian/checks/'+id+'/apply',{method:'POST',body:{items:picked.map(x=>({game_id:x.game_id,value:x.value}))}});
@@ -344,8 +357,8 @@ async function findingAct(id, act, x, gid) {
     fixSheet({ title:'Start at release?', lead:`${title} · Move only this play into the months it was available.`,
       choices:[{id:'repair',label:'',preview,cta:'Move start to release',request:fixCall('/librarian/repair-launch',{body:{game_id:gid,entry_id:w.entry_id,released:w.released,end:w.end,minutes:w.minutes}})}] });
   } else if (act === 'right') {
-    const res = await api(`/librarian/checks/${id}/dismiss`, { method: 'POST', body: { game_ids: [gid] } });
-    changeToast(res.change, rerender, `${x.title}: marked as right`);
+    const res = await api(`/librarian/checks/${id}/dismiss`, { method: 'POST', body: reviewSelection(id,[x]) });
+    changeToast(res.change, rerender, `${findingName(id,x)}: marked as right`);
     rerender();
   } else if (act === 'tools') {
     navigate('/librarian/review?game='+gid);
@@ -355,8 +368,8 @@ async function findingAct(id, act, x, gid) {
     fixSheet({ title: `Start ${title} ${x.why.value.length === 10 ? 'on' : 'in'} ${esc(dateWords(x.why.value))}?`, lead: `You set ${esc(dateWords(x.why.started_on))}, but you were playing it by ${esc(dateWords(x.why.first_play))}.`,
       choices: [{ id: 'use', label: '', cta: `Use ${esc(dateWords(x.why.value))}`, request: fixCall(`/games/${gid}/dates`, { method: 'PATCH', body: { started_on: x.why.value } }) }] });
   } else if (act === 'stop-count') {
-    fixSheet({ title: `Stop counting the copy that is gone?`, lead: `${title}: ${esc(x.why.account_name || plat(x.why.platform).label)} no longer lists it. Its ${fmtMin(x.why.minutes)} leave your totals; nothing is deleted.`,
-      choices: [{ id: 'stop', label: '', cta: 'Stop counting it', request: fixCall(`/entries/${x.why.entry_id}`, { method: 'PATCH', body: { excluded: true } }) }] });
+    fixSheet({ onRefresh:rerender, title: `Stop counting the copy that is gone?`, lead: `${title}: ${esc(x.why.account_name || plat(x.why.platform).label)} no longer lists it. Its ${fmtMin(x.why.minutes)} leave your totals; nothing is deleted.`,
+      choices: [{ id: 'stop', label: '', cta: 'Stop counting it', request: fixCall(`/entries/${x.why.entry_id}`, { method: 'PATCH', body: { excluded: true, expected_copy:x.why.copy_version } }) }] });
   } else if (act === 'add-play') {
     playthroughSheet(await api(`/games/${gid}`));
   }
@@ -378,7 +391,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   const todo = [];
   const sug = (sev, t, why, acts) => todo.push(`<div class="item tidy-todo" style="align-items:flex-start"><span class="badge ${sev === 'warn' ? 'warn' : 'accent'}">${sev === 'warn' ? 'Check' : 'Suggestion'}</span>
       <div class="grow"><div class="ttl">${t}</div><div class="small muted" style="margin:2px 0 8px">${why}</div><div class="row wrap" style="gap:8px">${acts.map(([l, a, extra = ''], i) => `<button class="btn sm${i ? ' ghost' : ' primary'}" data-act="${a}" ${extra}>${esc(l)}</button>`).join('')}</div></div></div>`);
-  for (const f of s.findings) sug('warn', FINDINGS[f.id].title, findingWhy(f.id, f), [...findingActs(f.id, f).map(([l, a]) => [l, a, `data-finding="${f.id}"`]), ['This is right', 'right', `data-finding="${f.id}"`]]);
+  for (const [index,f] of s.findings.entries()) sug('warn', FINDINGS[f.id].title, findingWhy(f.id, f), [...findingActs(f.id, f).map(([l, a]) => [l, a, `data-finding="${f.id}" data-finding-index="${index}"`]), ['This is right', 'right', `data-finding="${f.id}" data-finding-index="${index}"`]]);
   for (const f of s.fills) {
     const v = esc(dateWords(f.value));
     sug('accent', `Add a ${FILLS[f.id].what}: ${v}?`, `${esc(fromWords(f))}.${f.sure ? '' : ' Only the month is used: you may have started a little earlier.'}`, [[`Use ${dateWords(f.value)}`, 'fill', `data-fill="${f.id}"`], ['Not this', 'skip-fill', `data-fill="${f.id}"`]]);
@@ -429,7 +442,7 @@ export async function gameCheckupPage(view, idStr, stale) {
     if (!b) return;
     const act = b.dataset.act;
     try {
-      if (b.dataset.finding) { const f = s.findings.find((x) => x.id === b.dataset.finding); return findingAct(f.id, act, f, id); }
+      if (b.dataset.finding) { const f = s.findings[Number(b.dataset.findingIndex)]; return findingAct(f.id, act, f, id); }
       if (act === 'fill' || act === 'skip-fill') {
         const f = s.fills.find((x) => x.id === b.dataset.fill);
         const body = act === 'fill' ? { items: [{ game_id: id, value: f.value }] } : { items: [], skip: [{ game_id: id }] };
@@ -443,8 +456,9 @@ export async function gameCheckupPage(view, idStr, stale) {
         changeToast(res.change, rerender); return rerender();
       }
       if (act === 'still') return stillPlayingSheet([s.still_playing]);
-      if (act === 'when') return whenDialog(Number(b.dataset.entry), { onDone: rerender });
-      if (act === 'confirm') { const res = await api(`/entries/${b.dataset.entry}/history`, { method: 'PATCH', body: { confirm: true } }); changeToast(res.change, rerender, `Kept ${BRAND.name}’s guess`); return rerender(); }
+      const roughCopy = rough.find(e => e.id === Number(b.dataset.entry));
+      if (act === 'when') return whenDialog(roughCopy.id, { entry:roughCopy, game:g, onDone:rerender });
+      if (act === 'confirm') { const res = await api(`/entries/${b.dataset.entry}/history`, { method: 'PATCH', body: { confirm:true, expected_copy:roughCopy.copy_version } }); changeToast(res.change, rerender, `Kept ${BRAND.name}’s guess`); return rerender(); }
       if (act === 'dupes') return navigate('/librarian/duplicates');
     } catch (err) { fail(err); }
     return undefined;

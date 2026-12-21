@@ -175,7 +175,7 @@ export const conflictList = (list) => (list?.length ? `<ul class="hconf">${list.
  * Set when an entry's history was played, with its evidence beside the fields.
  * `entry` (from GET /games/:id) and `game` fill in for an entry with no history yet (a game added by hand).
  */
-export async function whenDialog(entryId, { entry = null, game = null, onDone = rerender } = {}) {
+export async function whenDialog(entryId, { entry = null, game = null, expectedCopy = entry?.copy_version, onDone = rerender } = {}) {
   const byHand = entry ? entry.account_id == null && entry.platform === 'manual' : false;
   let ctx;
   try {
@@ -186,6 +186,11 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
     const rel = igdbDay(game?.meta?.release_date);
     ctx = { entry_id: entryId, platform: 'manual', minutes: 0, tracking_start: entry.first_seen_at, mode: 'auto', window: null, manual: null, marks: [...(rel ? [{ key: 'release_igdb', label: 'Released', at: rel, source: 'IGDB', use: 'start' }] : []), { key: 'tracking', label: `Added to ${BRAND.name}`, at: entry.first_seen_at }], unlocks: { times: [], by_month: [], before_tracking: 0 }, others: [], conflicts: [] };
   }
+  if (expectedCopy && ctx.copy_version && expectedCopy !== ctx.copy_version) {
+    toast('This copy changed. Check the current hours and try again.', { bad:true });
+    return rerender();
+  }
+  const expected_copy = expectedCopy || ctx.copy_version;
   const manual = ctx.manual;
   const cur = manual ? [manual.start, manual.end] : ctx.window || [null, null];
   const span = evidenceSpan(ctx);
@@ -274,14 +279,14 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       };
       // "What changes": the server's preview of these dates (dry_run), as the fix sheets show it
       const split = () => !!el.querySelector('#h-strs') && !el.querySelector('#h-strs').hidden;
-      const strBody = () => ({ stretches: [...el.querySelectorAll('[data-str]')].map((r) => {
+      const strBody = () => ({ expected_copy, stretches: [...el.querySelectorAll('[data-str]')].map((r) => {
         const h = r.querySelector('[data-h]').value;
         return { first_played_at: apiTime(r.querySelector('[data-s]').value), last_played_at: apiTime(r.querySelector('[data-e]').value, true), minutes: h === '' ? null : Math.round(Number(h) * 60) };
       }) });
       const strReady = () => [...el.querySelectorAll('[data-str]')].every((r) => r.querySelector('[data-s]').value && r.querySelector('[data-e]').value);
       const body = () => {
         if (split()) return strBody();
-        const b = { first_played_at: apiTime(s.value), last_played_at: apiTime(e.value, true), mode: 'auto' };
+        const b = { expected_copy, first_played_at: apiTime(s.value), last_played_at: apiTime(e.value, true), mode: 'auto' };
         if (byHand) { const h = Number(el.querySelector('[name=hours]').value || 0); if (h >= 0) b.minutes = Math.round(h * 60); }
         return b;
       };
@@ -321,7 +326,7 @@ export async function whenDialog(entryId, { entry = null, game = null, onDone = 
       el.querySelector('#h-fit')?.addEventListener('click', () => { s.value = dateValue(span[0]); e.value = dateValue(span[1]); check(); });
       el.querySelector('#h-reset')?.addEventListener('click', async () => {
         let r;
-        try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body: { reset: true } }); } catch (err) { return fail(err); }
+        try { r = await api(`/entries/${entryId}/history`, { method: 'PATCH', body: { reset:true, expected_copy } }); } catch (err) { return fail(err); }
         close(); changeToast(r.change, onDone, `Back to ${BRAND.name}’s guess`); onDone();
       });
       let saving = false;

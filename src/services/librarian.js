@@ -1,3 +1,4 @@
+import { copyVersion } from './copy-review.js';
 // =====================================================================
 // The Checkup (Tidy up): what is missing or looks wrong across the whole library, and what can be
 // filled in from what Vestigo already knows for sure.
@@ -25,7 +26,8 @@ import { findDuplicates } from './duplicates.js';
 import { filePeriod, knownLaunch, copyRelease, originalPlay, copyPlatform, launchDay, localDay } from './release-evidence.js';
 const DAY = 86_400_000;
 /** The key that keeps a game you said is right out of a check. */
-export const checkKey = (check, gameId) => `check:${check}:${gameId}`;
+export const checkKey = (check, gameId, version) =>
+  `check:${check}:${gameId}` + (check === 'gone' && version ? ':' + version : '');
 /** Bulk fills: each fills one date column. */
 export const FILLS = {
   'start-dates': { col: 'started_on' },
@@ -258,10 +260,16 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
       }
     }
   } else if (check === 'gone') {
-    for (const r of db.prepare(`SELECT g.id, g.title, g.cover_url, e.id entry_id, e.platform, e.playtime_min, e.missing_since, a.name account_name
+    for (const r of db.prepare(`SELECT e.*, g.title game_title, g.cover_url game_cover, a.name account_name
         FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
         WHERE e.missing_since IS NOT NULL AND e.excluded = 0 AND g.hidden = 0${one} ORDER BY e.missing_since DESC`).all(...args)) {
-      push(r, { entry_id: r.entry_id, platform: r.platform, account_name: r.account_name, minutes: r.playtime_min, since: r.missing_since });
+      const version = copyVersion(r);
+      // New decisions are about one absence. Preserve earlier game-wide answers.
+      if (dismissed.has(checkKey(check,r.game_id,version))) continue;
+      push({ id:r.game_id, title:r.game_title, cover_url:r.game_cover }, {
+        entry_id:r.id, copy_version:version, platform:r.platform, account_name:r.account_name,
+        minutes:r.playtime_min, since:r.missing_since,
+      });
     }
   } else if (check === 'too-long') {
     for (const g of db.prepare(`SELECT g.id, g.title, g.cover_url, MAX(COALESCE(m.ttb_complete, 0), COALESCE(m.ttb_extra, 0), COALESCE(m.ttb_main, 0)) ttb,
@@ -321,7 +329,7 @@ export function gameCheckup(db, gameId, { now = Date.now() } = {}) {
   if (!g) return null;
   const dismissed = dismissedSet(db);
   const fills = Object.keys(FILLS).map((id) => ({ id, item: fillItems(db, id, { gameId, now, dismissed })[0] || null })).filter((x) => x.item);
-  const findings = FINDINGS.map((id) => ({ id, item: findingItems(db, id, { gameId, now, dismissed })[0] || null })).filter((x) => x.item);
+  const findings = FINDINGS.flatMap(id => findingItems(db, id, { gameId, now, dismissed }).map(item => ({ id, item })));
   const sug = statusSuggestions(db, { now }).items.find((x) => x.game_id === gameId) || null;
   const still = g.status === 'playing' ? stillPlaying(db, { now, gameId })[0] ?? null : null;
   const f = firstPlays(db, { gameId }).get(gameId) || null;

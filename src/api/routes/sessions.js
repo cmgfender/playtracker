@@ -1,3 +1,4 @@
+import { checkSelectedCopy } from '../../services/copy-review.js';
 // Entries (a game on one account) and sessions.
 import { createHash } from 'node:crypto';
 import { reinferMany } from '../../services/inference.js';
@@ -90,8 +91,9 @@ export function register(r, app, ctx) {
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     checkSelectedGame(db, e.game_id, c.body?.expected_game);
+    checkSelectedCopy(e, c.body?.expected_copy);
     if ('kept_playing' in c.body) {
-      if (typeof c.body.kept_playing !== 'boolean' || Object.keys(c.body).length!==1)
+      if (typeof c.body.kept_playing !== 'boolean' || Object.keys(c.body).some(k=>!['kept_playing','expected_game','expected_copy'].includes(k)))
         throw new HttpError(400,'Change this memory separately from hours or dates.');
       if (e.account_id != null || !e.ext_id?.startsWith('playthrough:') || e.excluded)
         throw new HttpError(400,'Choose a play you added yourself.');
@@ -171,6 +173,7 @@ export function register(r, app, ctx) {
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     checkSelectedGame(db, e.game_id, c.body?.expected_game);
+    checkSelectedCopy(e, c.body?.expected_copy);
     return fix(c, { kind: 'split', label: `Made ${entryLabel(e)} of ${gameTitle(e.game_id)} its own game`, scope: { games: [e.game_id] } }, () => getGame(splitEntry(db, id)));
   }, { summary: 'Detach an entry into its own game (undo a wrong merge)', query: FIX_Q, returns: `the new game.${FIX_RET}` });
 
@@ -180,6 +183,7 @@ export function register(r, app, ctx) {
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     checkSelectedGame(db, e.game_id, c.body?.expected_game);
+    checkSelectedCopy(e, c.body?.expected_copy);
     if (!db.prepare('SELECT id FROM games WHERE id = ?').get(target)) throw new HttpError(404, 'Target game not found');
     checkSelectedGame(db, target, c.body.expected_target);
     return fix(c, { kind: 'move', label: `Moved ${entryLabel(e)} of ${gameTitle(e.game_id)} to ${gameTitle(target)}`, scope: { games: [e.game_id, target] } }, () => {
@@ -193,6 +197,7 @@ export function register(r, app, ctx) {
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     checkSelectedGame(db, e.game_id, c.body?.expected_game);
+    checkSelectedCopy(e, c.body?.expected_copy);
     const total = toInt(c.body.playtime_minutes);
     if (total == null || total < 0) throw new HttpError(400, 'playtime_minutes (lifetime total) is required');
     const note = textField(c.body, 'note', MAX_NOTE);

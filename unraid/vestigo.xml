@@ -26,7 +26,12 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.13 (2026-12-21)&#xD;
+  <Changes>### 1.0.14 (2026-12-21)&#xD;
+- An edit left open while you reconnect an account now asks you to review the current copy before changing its hours or history.&#xD;
+- Checkup shows missing copies by account and prevents an old warning from hiding a game that has returned.&#xD;
+- Resetting duplicate suggestions keeps your Checkup decisions.&#xD;
+&#xD;
+### 1.0.13 (2026-12-21)&#xD;
 - Keep corrected hours and edited sessions when you sync, reconnect an account, import an older file or undo a change.&#xD;
 - Review conflicting hours before applying a file. If another edit changes the totals, Vestigo asks you to review the current numbers.&#xD;
 - Keep separate copies of a game on different accounts. Retry missing playtime without treating an incomplete reading as zero.&#xD;

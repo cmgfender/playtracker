@@ -1,3 +1,4 @@
+import { copyVersion } from './copy-review.js';
 // What is known about when an entry's pre-tracking history was played, for the people answering
 // "when did you play this?": every date the platforms, IGDB and tracking report (release, added to
 // the library, first and last played, the first and last achievement, the first tracked session),
@@ -99,7 +100,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
 
   const manual = h.manual && (h.manual.start || h.manual.end) ? h.manual : null;
   const ctx = {
-    entry_id: e.id, game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
+    entry_id: e.id, copy_version: copyVersion(e), game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
     manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: manual.stretches || null } : null,
     // achievement times are still to be read: an estimate made now may move once they are
