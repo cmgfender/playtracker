@@ -26,7 +26,13 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.11 (2026-12-20)&#xD;
+  <Changes>### 1.0.12 (2026-12-21)&#xD;
+- Xbox sync keeps the hours you corrected in Librarian, including totals entered before Xbox reported any time. New play still adds to your total.&#xD;
+- Xbox checks again for missing playtime even when you have not launched the game recently.&#xD;
+- Find older games with achievements beyond the 1,000 most recent Xbox titles. Resume interrupted checks and respect request limits.&#xD;
+- Previously saved sessions remain in your library. Review any totals that already look too high.&#xD;
+&#xD;
+### 1.0.11 (2026-12-20)&#xD;
 - If two devices edit the same game notes, compare both versions and choose what to keep. Long notes now show a warning before saving.&#xD;
 - Keep your chosen game edition when a late IGDB search finishes. Undo a match without losing edits made during the search.&#xD;
 - Review changes before deleting a game, unlinking an account or removing a backup if the details have changed.&#xD;
