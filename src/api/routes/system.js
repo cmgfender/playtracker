@@ -1,7 +1,7 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dataVersion, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
@@ -86,7 +86,18 @@ export function register(r, app, ctx) {
       + 'refresh_due (played since last read: read after the next sync), achievements, unlocked, last_read_at, version }',
   });
 
-  r.get('/api/v1/showcase', () => {
+  // A first TV request after a sync can otherwise monopolize the server for
+  // the entire history calculation. Let pending requests run between stages.
+  // If the library changes meanwhile, discard the partial view and take one
+  // uninterrupted pass. This bounds retries even with a continuous writer.
+  let readyVersion = null;
+  async function showcase(allowBreaks) {
+    const version = app.runtime === 'server' ? dataVersion(db) : null;
+    const cold = allowBreaks && version !== readyVersion;
+    const changed = async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      return dataVersion(db) !== version;
+    };
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
     const year = now.getFullYear();
@@ -99,20 +110,25 @@ export function register(r, app, ctx) {
     const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
     const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
+    if (cold && await changed()) return showcase(false);
     const ms = milestones(db, { limit: 5 });
-    const playing = sync.nowPlaying();
+    if (cold && await changed()) return showcase(false);
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
     const todaysFacts = facts(db, { weekStartsOn, limit: 6 });
     // an ordinary day on this date in earlier years, for the TV's On this day frame on a day with no anniversary
     const playedToday = playedOnThisDay(db);
+    if (cold && await changed()) return showcase(false);
+    const legends = legendsShowcase(db, settings);
+    if (cold && await changed()) return showcase(false);
+    const playing = sync.nowPlaying();
     // On this day names games from earlier years, often in none of the lists above: the TV's
     // On this day frame is a print of the game's art and has nothing to show without it.
     const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
       tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id,
       ...todaysFacts.on_this_day.map((f) => f.game_id), ...todaysFacts.facts.map((f) => f.game_id), ...playedToday.map((f) => f.game_id)];
-    return {
+    const result = {
       generated_at: now.getTime(), year,
       reporting_day: dayKey(now.getTime()), reporting_hour: now.getHours(),
       reporting_zone: zone, reporting_offset: -now.getTimezoneOffset(),
@@ -131,10 +147,13 @@ export function register(r, app, ctx) {
       milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
       ...extras,
       lookback: lookback(db),
-      ...legendsShowcase(db, settings),
+      ...legends,
       art: gameArt(db, artFor),
     };
-  }, {
+    readyVersion = version;
+    return result;
+  }
+  r.get('/api/v1/showcase', () => showcase(true), {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
       + 'achievements of the last 30 days, facts for today, recent and coming milestones',
     tag: 'stats',

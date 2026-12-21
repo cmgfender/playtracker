@@ -15,8 +15,17 @@ const PLAYING_DAYS = 30;
 export function libraryGames(db, now) {
   // the library's rows, read once per data version: the series pages, Legends, milestones and the
   // TV's showcase each ask for them, often within one request; every call still gets its own objects
-  const { games, meta, store, ids, days, ownFirst, sets, tags, entriesOf } = memo(db, 'library-games', () => readLibrary(db));
   const recent = dayKey(now - PLAYING_DAYS * DAY);
+  const games = memo(db, `library-games:${recent}`, () => readLibrary(db, recent));
+  return games.map((g) => ({
+    ...g, platforms: [...g.platforms], franchises: [...g.franchises], ids: [...g.ids],
+    ...(g.entries ? { entries: g.entries.map((e) => ({ ...e })) } : {}),
+  }));
+}
+
+function readLibrary(db, recent) {
+  // Retain only the game summaries, not the intermediate tables.
+  const { games, meta, store, ids, days, ownFirst, sets, tags, entriesOf } = libraryRows(db);
   return games.map((g) => {
     const m = meta.get(g.id);
     // IGDB's release is a calendar day at midnight UTC
@@ -35,13 +44,13 @@ export function libraryGames(db, now) {
     return {
       id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, minutes: g.minutes, platforms: (g.platforms || '').split(',').filter(Boolean),
       first_day: d?.first || null, own_first_day: ownFirst.get(g.id) || null, last_day: lastDay, release_at: release || null, release_year: release ? new Date(release).getFullYear() : null,
-      igdb_name: m?.name || null, franchises: [...(tags.get(g.id) || [])], complete, state, ids: [...(ids.get(g.id) || [])],
-      ...(entriesOf.has(g.id) ? { entries: entriesOf.get(g.id).map((e) => ({ ...e })) } : {}),
+      igdb_name: m?.name || null, franchises: tags.get(g.id) || [], complete, state, ids: ids.get(g.id) || [],
+      ...(entriesOf.has(g.id) ? { entries: entriesOf.get(g.id) } : {}),
     };
   });
 }
 
-function readLibrary(db) {
+function libraryRows(db) {
   const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on, COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT e.platform) platforms, MAX(e.last_played_at) last_played
     FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id`).all();
@@ -50,11 +59,26 @@ function readLibrary(db) {
   for (const r of db.prepare("SELECT game_id, MIN(json_extract(hist, '$.release_at')) t FROM entries WHERE json_extract(hist, '$.release_at') > 31536000000 GROUP BY game_id").all()) store.set(r.game_id, r.t);
   const ids = new Map();
   for (const r of db.prepare('SELECT game_id, platform, ext_id FROM entries').all()) { if (!ids.has(r.game_id)) ids.set(r.game_id, []); ids.get(r.game_id).push(`${r.platform}:${r.ext_id}`); }
-  const days = new Map(db.prepare('SELECT game_id, MIN(day) first, MAX(day) last FROM play_days WHERE excluded = 0 GROUP BY game_id').all().map((r) => [r.game_id, r]));
-  // the first day of a game's own release: a play you added of its original (MGS4 on PS3 in 2008, on
-  // the Master Collection's page) is not when this release came out
-  const ownFirst = new Map(db.prepare(`SELECT d.game_id, MIN(d.day) first FROM play_days d JOIN entries e ON e.id = d.entry_id
-    WHERE d.excluded = 0 AND json_extract(e.meta, '$.release') IS NULL GROUP BY d.game_id`).all().map((r) => [r.game_id, r.first]));
+  // Read the day index once per copy. Checking the release on each entry after
+  // grouping avoids decoding the same metadata for every day a game was played.
+  const days = new Map();
+  const ownFirst = new Map();
+  const entryDays = new Map();
+  for (const r of db.prepare(`SELECT d.*, e.game_id, json_extract(e.meta, '$.release') IS NULL own
+    FROM (SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
+      FROM play_days INDEXED BY play_days_entry WHERE excluded = 0 GROUP BY entry_id) d
+    JOIN entries e ON e.id = d.entry_id`).all()) {
+    const id = r.game_id;
+    entryDays.set(r.entry_id, r);
+    const span = days.get(id);
+    if (!span) days.set(id, { first: r.f, last: r.l });
+    else {
+      if (r.f < span.first) span.first = r.f;
+      if (r.l > span.last) span.last = r.l;
+    }
+    // An older edition entered on this page does not date the page's own release.
+    if (r.own && (!ownFirst.has(id) || r.f < ownFirst.get(id))) ownFirst.set(id, r.f);
+  }
   const sets = new Map(db.prepare(`SELECT e.game_id, COUNT(*) total, SUM(a.unlocked) unlocked, MAX(CASE WHEN a.unlocked = 1 AND a.grade = 'platinum' THEN 1 ELSE 0 END) plat
     FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 GROUP BY e.game_id`).all().map((r) => [r.game_id, r]));
   const tags = new Map();
@@ -62,8 +86,6 @@ function readLibrary(db) {
   // the entries of games that have more than one: what each says of its hardware and its first play
   const entriesOf = new Map();
   const multi = `SELECT game_id FROM entries WHERE excluded = 0 GROUP BY game_id HAVING COUNT(*) > 1`;
-  const entryDays = new Map(db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf FROM play_days
-    WHERE excluded = 0 AND game_id IN (${multi}) GROUP BY entry_id`).all().map((r) => [r.entry_id, r]));
   for (const e of db.prepare(`SELECT id, game_id, platform, ext_id, title, playtime_min, last_played_at lp, json_extract(meta, '$.device') device, json_extract(meta, '$.played_on') played_on,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = entries.id AND a.unlocked = 1) unlocked,
       json_extract(hist, '$.first_played_at') fp, json_extract(hist, '$.manual.start') ms FROM entries WHERE excluded = 0 AND game_id IN (${multi}) ORDER BY id`).all()) {

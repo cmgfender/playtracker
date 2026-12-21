@@ -168,3 +168,21 @@ test('the connection has an 8 MB page cache, and the WAL shrinks back to 32 MB a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a cold showcase gives other requests a turn and restarts cleanly after an intervening edit', async () => {
+  const { app, db, close } = fixture();
+  try {
+    const view = app.router.match('GET', '/api/v1/showcase').route.handler;
+    let done = false;
+    const pending = Promise.resolve(view({})).then(value => { done = true; return value; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done, false);
+    db.prepare("UPDATE games SET title = 'Corrected title'").run();
+    const first = await pending;
+    assert.equal(first.recent_games[0].title, 'Corrected title');
+    const again = await view({});
+    assert.deepEqual(first.recent_games, again.recent_games);
+    assert.deepEqual(first.milestones, again.milestones);
+    assert.deepEqual(first.year_stats, again.year_stats);
+  } finally { close(); }
+});

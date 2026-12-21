@@ -2,7 +2,7 @@
 // each a legend of what you played in it. Kept in settings (key legend_eras), so they travel with
 // backups and need no schema of their own.
 
-import { HttpError } from '../../util.js';
+import { HttpError, scanRows } from '../../util.js';
 import { GENS } from './catalog.js';
 import { keyGeneration, consoleLaunch } from './consoles.js';
 import { segmentEras } from '../insights.js';
@@ -115,11 +115,18 @@ export function dismissEra(settings, key) {
  * [{ key, name, from (YYYY-MM-DD), to (YYYY-MM-DD | null: still going), minutes, why, game?: { id, title, cover_url } }]
  */
 export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, consoleEnds = null, limit = 4 } = {}) {
-  const months = new Map(); // ym -> { total, games: Map id -> minutes, est: Map id -> estimated minutes, plats: Map }
-  for (const r of db.prepare(`SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform`).all(today)) {
-    if (!months.has(r.k)) months.set(r.k, { total: 0, games: new Map(), est: new Map(), plats: new Map() });
+  // Adjacent rows are the same game on different platforms. Add them
+  // directly to its month without keeping a second copy of the result.
+  const months = new Map();
+  for (const r of scanRows(db, `SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e
+      FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform ORDER BY k, game_id, platform`, today)) {
+    if (!months.has(r.k)) months.set(r.k, { total: 0, games: [], plats: new Map() });
     const x = months.get(r.k);
-    x.total += r.m; x.games.set(r.game_id, (x.games.get(r.game_id) || 0) + r.m); x.est.set(r.game_id, (x.est.get(r.game_id) || 0) + r.e); x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);
+    const last = x.games.at(-1);
+    if (last?.game_id === r.game_id) { last.m += r.m; last.e += r.e; }
+    else x.games.push({ game_id: r.game_id, m: r.m, e: r.e });
+    x.total += r.m;
+    if (!places) x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);
   }
   if (!months.size) return [];
   const nowYm = ym(today.slice(0, 7));
@@ -130,7 +137,7 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
   const span = [];
   for (let n = ym(keys[0]); n <= ym(keys.at(-1)); n++) {
     const k = ymKey(n); const x = months.get(k);
-    span.push({ month: k, games: x ? [...x.games].map(([game_id, m]) => ({ game_id, m, e: x.est.get(game_id) || 0 })) : [] });
+    span.push({ month: k, games: x?.games || [] });
   }
   const title = db.prepare('SELECT id, title, cover_url FROM games WHERE id = ?');
   // a game's chapters a short pause apart (a month off, a month of this and that) are one era of it

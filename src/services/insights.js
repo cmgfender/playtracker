@@ -51,9 +51,16 @@ const perGameSql = (f, p) => (p.span > 365 ? f.sql.replace('FROM play_days p ', 
 // Sections drawn side by side ask the same question of the same range (the timeline and the
 // records; genres, franchises and developers): the rows are read once and kept until the next write.
 const cachedRows = (db, sql, args) => memo(db, `rows:${sql}:${JSON.stringify(args)}`, () => db.prepare(sql).all(...args));
-/** Play per (game, month) of a filter - or per (game, year) with chars = 4. Read only: the rows are shared. */
-const gamePeriods = (db, f, p, chars = 7) => cachedRows(db, `SELECT p.game_id, substr(p.day, 1, ${chars}) k, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e, MIN(p.day) first, MAX(p.day) last
-  ${perGameSql(f, p)} GROUP BY p.game_id, k`, f.args);
+// Keep the totals, leaders and finished eras. The underlying rows can number
+// in the hundreds of thousands, even for a timeline with just one lane.
+function gamePeriods(db, f, p, chars = 7) {
+  const sql = `SELECT p.game_id, substr(p.day, 1, ${chars}) k, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e, MIN(p.day) first, MAX(p.day) last
+    ${perGameSql(f, p)} GROUP BY p.game_id, k`;
+  return memo(db, `periods:${sql}:${JSON.stringify(f.args)}`, () => {
+    const span = chars === 7 ? monthSpan(groupKey(p.from, 'month'), groupKey(p.to, 'month')) : [];
+    return summarizePeriods(scanRows(db, sql, ...f.args), span);
+  });
+}
 /**
  * Minutes per (day, game) of a filter, in the order the query gives them (day, then game), as
  * columns: { days, day (index into days), game, minutes }. Over all time that is one row per day
@@ -112,30 +119,27 @@ function gameYears(db, p, { platform, estimates }) {
   return rows.sort((x, z) => x.game_id - z.game_id || (x.k < z.k ? -1 : 1));
 }
 
-/** Per period: the most played game (ties: lower id) and the period's total, from (k, game_id, m, e) rows. */
-function leaders(rows) {
-  const by = new Map();
+/** One pass over the query in its original order, preserving ties and fractional minutes. */
+function summarizePeriods(rows, span = []) {
+  const months = new Map(span.map((k) => [k, { month: k, games: [] }]));
+  const periods = new Map();
+  const byGame = new Map();
   for (const x of rows) {
-    let b = by.get(x.k);
-    if (!b) by.set(x.k, b = { k: x.k, total: 0, best: null });
+    months.get(x.k)?.games.push({ game_id: x.game_id, m: x.m, e: x.e });
+    let b = periods.get(x.k);
+    if (!b) periods.set(x.k, b = { k: x.k, total: 0, best: null });
     b.total += x.m;
     if (!b.best || x.m > b.best.m || (x.m === b.best.m && x.game_id < b.best.game_id)) b.best = x;
-  }
-  return [...by.values()].filter((b) => b.best.m >= 0.5).sort((a, b) => (a.k < b.k ? -1 : 1))
-    .map((b) => ({ k: b.k, game_id: b.best.game_id, m: b.best.m, e: b.best.e, total: b.total }));
-}
-
-/** Per game totals (most played first, ties: lower id) from (game_id, m, e, ...) rows. */
-function perGame(rows) {
-  const by = new Map();
-  for (const x of rows) {
-    let g = by.get(x.game_id);
-    if (!g) by.set(x.game_id, g = { game_id: x.game_id, m: 0, e: 0, first: x.first, last: x.last });
+    let g = byGame.get(x.game_id);
+    if (!g) byGame.set(x.game_id, g = { game_id: x.game_id, m: 0, e: 0, first: x.first, last: x.last });
     g.m += x.m; g.e += x.e;
     if (x.first < g.first) g.first = x.first;
     if (x.last > g.last) g.last = x.last;
   }
-  return [...by.values()].sort((a, b) => b.m - a.m || a.game_id - b.game_id);
+  const leaders = [...periods.values()].filter((b) => b.best.m >= 0.5).sort((a, b) => (a.k < b.k ? -1 : 1))
+    .map((b) => ({ k: b.k, game_id: b.best.game_id, m: b.best.m, e: b.best.e, total: b.total }));
+  const games = [...byGame.values()].sort((a, b) => b.m - a.m || a.game_id - b.game_id);
+  return { games, leaders, span, segments: segmentEras([...months.values()]) };
 }
 const share = (m, total) => (total ? Math.round((m / total) * 1000) / 1000 : 0);
 
@@ -371,8 +375,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     const key = keyer(g, weekStartsOn);
     const f = filter('p', { fromDay: p.fromDay, toDay: p.toDay, platform, estimates });
     // one pass per (game, calendar month): the top games, how many were played, and each month's leader
-    const gm = gamePeriods(db, f, p);
-    const games = perGame(gm);
+    const { games, leaders: months, span, segments: segs } = gamePeriods(db, f, p);
     const top = games.slice(0, limit);
     const ids = top.map((t) => t.game_id);
     const lanes = new Map(top.map((t) => [t.game_id, { tracked: zeros(keys.length), estimated: zeros(keys.length) }]));
@@ -393,14 +396,8 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     for (const l of lanes.values()) for (const part of ['tracked', 'estimated']) l[part].forEach((m, i) => { others[part][i] -= m; });
 
     // the leader of each calendar month in the range
-    const months = leaders(gm);
     const info = gameInfo(db, [...new Set([...ids, ...months.map((x) => x.game_id)])]);
     const monthRows = months.map((x) => ({ month: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), month_minutes: r(x.total), share: share(x.m, x.total) }));
-    // eras: every calendar month of the range with what was played in it, segmented
-    const span = monthSpan(groupKey(p.from, 'month'), groupKey(p.to, 'month'));
-    const per = new Map(span.map((k) => [k, { month: k, games: [] }]));
-    for (const x of gm) per.get(x.k)?.games.push({ game_id: x.game_id, m: x.m, e: x.e });
-    const segs = segmentEras([...per.values()]);
     const more = new Set(segs.flatMap((e) => [e.game_id, ...e.alongside.map((g) => g.game_id), ...e.games.map((g) => g.game_id)]).filter((id) => id != null && !info.has(id)));
     for (const [id, g] of gameInfo(db, [...more])) info.set(id, g);
     const named = (g) => ({ game_id: g.game_id, ...info.get(g.game_id), ...g });
@@ -852,12 +849,10 @@ export function records(db, { range = 'all', group, gameId = null, platform = nu
     // most played (estimates as asked): overall and per month / year, from one (game, period) pass
     const f = filter('p', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates });
     const g = group === 'month' || group === 'year' ? group : (p.span > 400 ? 'year' : 'month');
-    const rows = (g === 'year' && !gameId && p.span > 365 && gameYears(db, p, { platform, estimates }))
-      || gamePeriods(db, f, p, g === 'year' ? 4 : 7);
-    const games = perGame(rows);
+    const years = g === 'year' && !gameId && p.span > 365 && gameYears(db, p, { platform, estimates });
+    const { games, leaders: per } = years ? summarizePeriods(years) : gamePeriods(db, f, p, g === 'year' ? 4 : 7);
     const topRow = games[0];
     const totals = { m: games.reduce((a, x) => a + x.m, 0), e: games.reduce((a, x) => a + x.e, 0), games: games.length };
-    const per = leaders(rows);
     const info = gameInfo(db, [...new Set([topRow?.game_id, ...per.map((x) => x.game_id)].filter(Boolean))]);
 
     const out = {

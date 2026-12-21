@@ -244,21 +244,30 @@ export function streakDays(db, { gameId, platform } = {}) {
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     // A platform predicate can make SQLite rescan the entire date index per sitting.
     // Probe by session on the sessions-first path, keeping the game index for single games.
-    const rows = scanRows(db, `SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end, s.basis = 'gap' gap
+    const rows = scanRows(db, `SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end
       ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
         -- (+kind: a scan of the table beats the kind index, which would look up every play row)
-        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`, ...f.args); // (read as it goes: a big library has 100k+)
-    const top = new Map(); // window sitting -> [day, its share there, all its minutes]
+        AND +s.kind = 'play' AND s.basis IS NOT 'gap' AND (s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY s.id, p.day`, ...f.args); // (read as it goes: a big library has 100k+)
+    // Gaps retain their daily shares. For other windows, the rows of each
+    // session are adjacent. Only the winning day of this session is needed.
+    // Apply the corrections after all subtractions, in session order, so
+    // fractional minutes at a streak boundary keep the same rounding.
+    const corrections = [];
+    let sid;
+    let best;
+    let keepBoth;
     for (const r of rows) {
-      // a gap's spread stands: it goes by what the platform says about those days (sync.js step
-      // G) and is asked about when long. Leaving it out broke the streak of everyone who opens the
-      // iPhone app every other day
-      if (r.gap || needsBothDates(r)) continue;
+      if (r.sid !== sid) {
+        sid = r.sid;
+        best = null;
+        keepBoth = needsBothDates(r);
+      }
+      if (keepBoth) continue;
       out.set(r.day, (out.get(r.day) || 0) - r.minutes);
-      const t = top.get(r.sid);
-      if (!t || r.minutes > t[1]) top.set(r.sid, [r.day, r.minutes, r.total]);
+      if (!best) corrections.push(best = { day: r.day, share: r.minutes, total: r.total });
+      else if (r.minutes > best.share) { best.day = r.day; best.share = r.minutes; }
     }
-    for (const [day, , total] of top.values()) out.set(day, (out.get(day) || 0) + total);
+    for (const { day, total } of corrections) out.set(day, (out.get(day) || 0) + total);
     for (const [d, m] of out) if (m < 1e-6) out.delete(d);
     return out;
   });
