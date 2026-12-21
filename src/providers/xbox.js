@@ -486,11 +486,19 @@ export const xbox = {
     const alreadyRead = (id, entry, playedAt) => catchingUp && entry && !(id in deferredSince)
       && !statFailures[id] && (!playedAt || (entry.last_played_at && playedAt <= entry.last_played_at));
     const unmetered = { ...(account.state.unmetered || {}) }; // (kept through the repair: a stat found is history, as on a weekly recheck)
+    // Use one instant for the batch plan and the individual reads. After
+    // a clock correction a check dated far ahead cannot suppress real work.
+    const checkedAt = Date.now();
+    const recent = (at, interval) => at > checkedAt - interval && at <= checkedAt + 2 * 3_600_000;
+    const dueForCheck = id => !recent(zeroChecked[id], 7 * 86_400_000);
+    // Locally tracked minutes are not evidence that Xbox has returned a
+    // total. Keep checking those games even without another launch.
+    const needsTotal = (id, entry, due, lag) => unmetered[id] ? due : !entry.playtime_min && (due || lag);
     // titles a batch reply echoed (no stat, nothing known) in the last week: the batch cannot
     // answer them, so they are not asked again in a batch but read one at a time (a phone's
     // back-fill that re-batched its 178 deferred echoes each pass spent 18 requests a pass on
     // replies that said nothing, Dec 19 2026)
-    const echoedAt = Object.fromEntries(Object.entries(account.state.echoed || {}).filter(([, t]) => t > Date.now() - 7 * 86_400_000));
+    const echoedAt = Object.fromEntries(Object.entries(account.state.echoed || {}).filter(([, t]) => recent(t, 7 * 86_400_000)));
     const samples = [];
     // weekly rechecks of titles without playtime, at most this many per sync (the rest wait for the next)
     const recheckCap = Math.max(5, Math.floor(this.hourlyLimit(account) * 0.1));
@@ -522,7 +530,7 @@ export const xbox = {
     let batchUnanswered = 0;
     const xuidNow = player || account.state.xuid;
     let batchState = account.state.stats_batch ?? null;
-    const batchOff = batchState?.refused_at > Date.now() - BATCH_RETRY;
+    const batchOff = recent(batchState?.refused_at, BATCH_RETRY);
     if (xuidNow && !batchOff && budget > 0) {
       // Exactly the titles the loop below will read, by its own rules (same order, same weekly
       // recheck cap): a stored total stands unless the title was played since, a stat read right
@@ -541,13 +549,13 @@ export const xbox = {
         const lp = t.titleHistory?.lastTimePlayed ? Date.parse(t.titleHistory.lastTimePlayed) : null;
         if (alreadyRead(id, e, lp)) continue;
         const ch = !(e.last_played_at && lp && lp <= e.last_played_at);
-        const due = !(zeroChecked[id] > Date.now() - 7 * 86_400_000);
+        const due = dueForCheck(id);
         const zl = zeroChecked[id] && lp && zeroChecked[id] - lp < 3_600_000;
         const lag = readSoon[id] && lp && readSoon[id] - lp < 3_600_000;
         const recheck = !ch && !lag && !zl && (unmetered[id] || !e.playtime_min);
         if (recheck && due && planned >= recheckCap && !repair) continue;
         if (unmetered[id] && !due) continue;
-        if (!ch && !lag && !(!e.playtime_min && (due || zl))) continue;
+        if (!ch && !lag && !needsTotal(id, e, due, zl)) continue;
         if (recheck) planned++;
         want.push(id);
       }
@@ -673,7 +681,7 @@ export const xbox = {
       }
       // titles without a playtime stat are asked again once a week (the stat may appear, and a
       // failed or odd response must not stick forever)
-      const recheckDue = !(zeroChecked[extId] > Date.now() - 7 * 86_400_000);
+      const recheckDue = dueForCheck(extId);
       const wasUnmetered = !!unmetered[extId];
       // a title asked again only because its weekly recheck is due (not played since): a few per
       // sync. Titles first checked together come due together, and asking them all at once spent
@@ -701,7 +709,7 @@ export const xbox = {
       }
       // unchanged since last time: reuse the stored minutes (titles stuck at 0 are rechecked
       // weekly, or on the next sync when the 0 was read right after a session: the stat lags it)
-      if (!promised && existing && !changed && !lagged && !(!existing.playtime_min && (recheckDue || zeroLag))) {
+      if (!promised && existing && !changed && !lagged && !needsTotal(extId, existing, recheckDue, zeroLag)) {
         items.push({ ...base, playtimeMin: existing.playtime_min });
         continue;
       }
@@ -789,7 +797,7 @@ export const xbox = {
     if (account.state.beyond_cap_token && !('achievements' in beyondTokens)) beyondTokens.achievements = account.state.beyond_cap_token;
     let beyondInfo = null;
     pauseForLock();
-    if (capped && budget > 0 && !(beyondAt > Date.now() - ACH_TITLES_EVERY)) {
+    if (capped && budget > 0 && !recent(beyondAt, ACH_TITLES_EVERY)) {
       // Two lists: achievements (on OpenXBL, titlehub's - it too stops at the 1000 most recent) and
       // achievements/player/{xuid} (the player's achievement title list). The second is asked only
       // when the first adds no new games. Each is walked from where it stopped.

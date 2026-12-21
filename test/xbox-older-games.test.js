@@ -101,3 +101,14 @@ test('Xbox keeps the first list’s current game details when the second also re
   assert.ok(result.state.beyond_cap['4200']);
   assert.equal(result.items.filter(i => i.extId === '4101').length, 1);
 });
+
+test('Xbox resumes the saved older page after a clock correction without repeating a recent read', async () => {
+  const first = { titles: [recent] };
+  const future = Date.now() + 90 * 86400000;
+  const state = { beyond_cap_at: future, beyond_cap_tokens: { player: 'resume' } };
+  const next = await read({ first, state });
+  assert.deepEqual(next.calls, [['first', null], ['second', 'resume']]);
+  assert.ok(next.result.state.beyond_cap['4101']);
+  assert.deepEqual((await read({ first, state: next.result.state })).calls, []);
+  assert.deepEqual((await read({ first, state: { ...state, beyond_cap_at: Date.now() + 60000 } })).calls, []);
+});
