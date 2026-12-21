@@ -340,3 +340,40 @@ test('an immediate edit updates Favorites before the next offline launch', async
   assert.deepEqual(list.items, [saved]);
   assert.equal(list.total_minutes, 37);
 });
+
+const firstPage = '/games?limit=120&offset=0&sort=recent';
+
+test('closing the browser when the library opens keeps the first page for offline restart', async () => {
+  const cache = new Map(), run = worker(cache, false);
+  await run('/auth/status', ok);
+  const list = { items: [{ id: 1, title: 'Lantern Lake' }], total: 1 };
+  const live = Response.json(list);
+  const copy = live.clone();
+  live.clone = () => ({
+    async text() {
+      await new Promise(resolve => setImmediate(resolve));
+      return copy.text();
+    },
+  });
+  const response = await run(firstPage, () => live);
+  // Restart with only the data committed when the page received its response.
+  const reopened = worker(new Map(cache));
+  assert.deepEqual(await response.json(), list);
+  const saved = await reopened(firstPage, disconnected);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), list);
+});
+
+test('a stalled offline copy cannot hold the live library open indefinitely', {timeout:5000}, async () => {
+  const run = worker(new Map(), false);
+  await run('/auth/status', ok);
+  const live = Response.json({items:[], total:0});
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  live.clone = () => ({ text: () => blocked });
+  try {
+    assert.equal(await run(firstPage, () => live), live);
+  } finally {
+    release('{"items":[],"total":0}');
+  }
+});
