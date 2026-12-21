@@ -1212,7 +1212,34 @@ function metaModal(g) {
           out.innerHTML = r.length ? r.map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.main ? '' : ' · DLC, bundle or other edition'}${x.id === g.meta?.igdb_id ? ' · matched now' : ''}</div></div><button class="btn sm" data-pick="${x.id}">Use this</button></div>`).join('') : '<p class="small muted">Nothing found: try another spelling.</p>';
         } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>`; }
       };
-      const set = async (body, msg) => { try { const r = await api(`/games/${g.id}/meta`, body); m.close(); changeToast(r.change, rerender, msg); rerender(); } catch (e) { fail(e); } };
+      const path = `/games/${g.id}/meta${g.meta_version ? '?if_version=' + encodeURIComponent(g.meta_version) : ''}`;
+      let saving = false;
+      const set = async (body, msg) => {
+        if (saving) return;
+        saving = true;
+        const controls = el.querySelectorAll('#mm-f input, #mm-f button, [data-pick], #mm-none, #mm-auto');
+        controls.forEach(b => { b.disabled = true; });
+        try {
+          const r = await api(path, body);
+          if (!el.isConnected) return;
+          m.close();
+          changeToast(r.change, rerender, msg);
+          rerender();
+        } catch (e) {
+          if (!el.isConnected) return;
+          if (e.status === 409) {
+            seq++;
+            out.innerHTML = '<p class="small">This game changed while you were choosing. Your selection wasn’t applied.</p><button class="btn primary">Reopen the game</button>';
+            const reopen = out.querySelector('button');
+            reopen.onclick = () => { m.close(); rerender(); };
+            reopen.focus();
+            return;
+          }
+          saving = false;
+          controls.forEach(b => { b.disabled = false; });
+          fail(e);
+        }
+      };
       el.querySelector('#mm-f').addEventListener('submit', (e) => { e.preventDefault(); search(); });
       out.addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) set({ method: 'PUT', body: { igdb_id: Number(b.dataset.pick) } }, 'Matched'); });
       el.querySelector('#mm-none').addEventListener('click', () => set({ method: 'PUT', body: { igdb_id: null } }, 'Marked as not on IGDB'));
