@@ -439,6 +439,9 @@ export const xbox = {
     const quotaReached = () => { budget = 0; backgroundCap = false; };
     pauseForLock();
     const items = [];
+    // An entry already includes any Librarian correction. A saved total
+    // is useful to callers but must never stand in for a new Xbox reading.
+    const keepTime = entry => ({ playtimeMin: entry?.playtime_min ?? 0, cachedPlaytime: true });
     const deferredIds = [];
     // Repeated outages and titles absent from this page still need a result,
     // but must not keep the fast import scheduler running indefinitely.
@@ -520,7 +523,7 @@ export const xbox = {
     const keepUnconfirmed = (id, existing, base) => {
       unconfirmed.add(id);
       // A failed read cannot advance last play or erase existing hours.
-      if (existing) items.push({ ...base, lastPlayedAt: existing.last_played_at ?? null, playtimeMin: existing.playtime_min });
+      if (existing) items.push({ ...base, lastPlayedAt: existing.last_played_at ?? null, ...keepTime(existing) });
     };
     // Playtime in batches: one player/stats request answers BATCH_TITLES titles, where a per-title
     // read costs a request each - a first import of 1,000 titles fits in ~100 requests, not seven
@@ -672,11 +675,11 @@ export const xbox = {
         if (ctx.onSteam?.(t.name, existing?.game_id)) { echoes.push(base); continue; }
         programs++;
         unmetered[extId] = 1;
-        items.push({ ...base, playtimeMin: existing?.playtime_min ?? 0, ...(existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {}) });
+        items.push({ ...base, ...keepTime(existing), ...(existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {}) });
         continue;
       }
       if (alreadyRead(extId, existing, lastPlayedAt)) {
-        items.push({ ...base, playtimeMin: existing.playtime_min });
+        items.push({ ...base, ...keepTime(existing) });
         continue;
       }
       // titles without a playtime stat are asked again once a week (the stat may appear, and a
@@ -694,7 +697,7 @@ export const xbox = {
       // and reported nothing deferred, Dec 19 2026)
       const carried = extId in deferredSince;
       if (recheckOnly && recheckDue && rechecks >= recheckCap && !repair && !carried && !statFailures[extId]) {
-        items.push({ ...base, playtimeMin: existing.playtime_min });
+        items.push({ ...base, ...keepTime(existing) });
         continue;
       }
       // played since last time, but the platform reports no playtime: tracked by presence, with
@@ -704,13 +707,13 @@ export const xbox = {
       // Match the batch planner instead of losing the work on a cold start.
       const promised = carried || !!statFailures[extId];
       if (!promised && existing && wasUnmetered && !recheckDue) {
-        items.push({ ...base, playtimeMin: existing.playtime_min, ...fallback });
+        items.push({ ...base, ...keepTime(existing), ...fallback });
         continue;
       }
       // unchanged since last time: reuse the stored minutes (titles stuck at 0 are rechecked
       // weekly, or on the next sync when the 0 was read right after a session: the stat lags it)
       if (!promised && existing && !changed && !lagged && !needsTotal(extId, existing, recheckDue, zeroLag)) {
-        items.push({ ...base, playtimeMin: existing.playtime_min });
+        items.push({ ...base, ...keepTime(existing) });
         continue;
       }
       // a batch that answered a title without the stat never takes minutes the title already
@@ -772,7 +775,7 @@ export const xbox = {
         !existing.last_played_at && carried && deferredSince[extId] === null;
       items.push({
         ...base,
-        playtimeMin: minutes ?? existing?.playtime_min ?? 0,
+        ...(minutes == null ? keepTime(existing) : { playtimeMin: minutes }),
         // the first real total of a title so far tracked by presence includes what presence
         // already recorded; the rest is history, never new play
         // (so is the first total of a title known only from the achievement list, past the cap,
@@ -891,7 +894,7 @@ export const xbox = {
         },
         // (it takes over an imported copy of the title - GameTrack's, TrueAchievements' - like any
         // title: the copy's hours are kept, see adopt in sync.js)
-        playtimeMin: existing?.playtime_min ?? 0,
+        ...keepTime(existing),
       });
     }
     const state = { ...account.state, xuid: xuidNow, stats_batch: batchState };
