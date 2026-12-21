@@ -19,7 +19,7 @@ async function finishGameCopies() {
 }
 const VERSION = 'vestigo-v2';
 const SHELL = ['/', '/brand.css', '/app.css', '/brand.js', '/app.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
-  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js'];
+  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/captures.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js'];
 // at most this many API answers are kept; only what the offline pages need is cached at all
 const API_MAX = 60;
 
@@ -232,6 +232,7 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
+  if (url.pathname.startsWith('/api/v1/captures')) return;
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) {
     if (/\/(export|backup)/.test(url.pathname) && !restoresLibrary(e.request, url)) return;

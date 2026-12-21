@@ -15,6 +15,7 @@ import { accounts } from './pages/accounts.js';
 import { settings, SETTINGS_INDEX } from './pages/settings.js';
 import { apidocs, system } from './pages/system.js';
 import { historyPage } from './pages/history.js';
+import { captures } from './pages/captures.js';
 import { more } from './pages/more.js';
 import { milestonesPage } from './pages/milestones.js';
 import { achievementsPage } from './pages/achievements.js';
@@ -26,7 +27,7 @@ import { tidyPage, checkPage, gameCheckupPage } from './pages/tidy.js';
 
 export { hourLabel, seriesLabel, seriesName, kpi, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal, addPlaySheet } from './pages/shared.js';
 export { layoutModal } from './pages/dashboard.js';
-export const pages = { dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
+export const pages = { captures, dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
   tidy: tidyPage, tidycheck: checkPage, tidygame: gameCheckupPage,
   // (before Legends a series had a page of its own: it is its legend now)
   franchise: (view, key, stale) => legendPage(view, 'series', key, stale) };

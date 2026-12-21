@@ -161,6 +161,7 @@ export function register(r, app, ctx) {
       + 'today: { minutes, title | null }, streak: { current, longest }, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
       + 'playing: { game_id, title, live (being played now), platform?, minutes_now?, cover, week_minutes, forecast: { state, percent, remaining_minutes, weeks, text } | null } | null '
       + '(being played now, else the most played of the last 7 days), up_next: { game_id, title, reason, cover } | null (the suggestion, when it is not the game in hand), '
+      + 'on_this_day: [{ game_id, title, day, event, minutes?, unlocks?, cover }], saved_memories: { YYYY-MM-DD: tracked play memory for the next week }, '
       + 'lookback: { last_year: { game_id, title, minutes, estimated, cover } | null (this week last year), month, years: [{ year, years_ago, minutes, games, top: { game_id, title, minutes, cover } }] (this month in years before, 3) }, '
       + 'year: { year, minutes, games, finished, best_week: { from, minutes } | null, days: { YYYY-MM-DD: minutes } (tracked play), top: [{ game_id, title, minutes, cover }] (3) }, '
       + 'lifetime: { minutes, games }, games: [{ game_id, title, minutes (last 90 days), last_day, total_minutes, status, achievements: { unlocked, total } | null, forecast (as playing) | null, cover }] (played in the last 90 days, newest first, 12) }. Covers are widget-sized https URLs or null',

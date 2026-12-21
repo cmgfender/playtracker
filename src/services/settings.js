@@ -112,6 +112,7 @@ export class Settings {
   // Settings safe to send to the browser (no secrets).
   public() {
     const s = this.all();
+    delete s.capture_links_v1;
     delete s.password_hash;
     delete s.history_style; // learned data, not a setting
     delete s.weekly_summary_sent; // the last week summarized

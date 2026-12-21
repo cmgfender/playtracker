@@ -23,6 +23,7 @@ import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
+import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
 import { HttpError } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
@@ -309,6 +310,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
   if (rolled > 1000) log.scoped('rollup').info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
   registerRoutes(router, app);
+  registerCaptures(router, app);
   router.get('/api/openapi.json', () => router.openapi({ title: `${BRAND.name} API`, version: pkg.version, description: `${BRAND.fullName} — ${BRAND.about}` }), { summary: 'OpenAPI document', public: true, hidden: true });
   const serveStatic = staticServer(PUBLIC_DIR, { dev });
   const trustProxy = env('SECURE_COOKIE') === 'true';

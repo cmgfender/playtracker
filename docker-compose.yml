@@ -10,10 +10,13 @@ services:
       - "7720:7720"
     volumes:
       - ./data:/data
+      # To show screenshots and clips, enable this mount and VESTIGO_CAPTURES_DIR below.
+      # - /path/to/game-captures:/captures:ro
     environment:
       TZ: America/New_York          # used for daily buckets and sync times
       PUID: 1000
       PGID: 1000
+      # VESTIGO_CAPTURES_DIR: /captures
       # VESTIGO_PASSWORD: change-me      # optional UI/API password (or set it in Settings)
       # VESTIGO_SECURE_COOKIE: "true"    # when served over HTTPS via a reverse proxy
       # LOG_LEVEL: debug                 # debug | info | warn | error

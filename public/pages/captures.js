@@ -1,0 +1,253 @@
+import { api, esc, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard } from '../app.js';
+
+const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'Session overlap',
+  estimate:'Estimated playtime', day:'Played that day' };
+const when = ms => new Date(ms).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'});
+const media = item => '/api/v1/captures/media/' + encodeURIComponent(item.id);
+// The original console and a network import can have identical game titles.
+const systems = g => g.systems.map(s => s === 'psn' ? 'PlayStation Network (PSN)'
+  : s === 'PlayStation' ? CONSOLE_NAMES.ps1 : plat(s).label || s).join(' · ');
+const searchKey = text => text.replace(/[\u3000\uff01-\uffef]+/gu,part=>part.normalize('NFKC')).normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu,'$1').normalize('NFC')
+  .replace(/['’™®©]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
+const nicknames = new Map(Object.entries(CONSOLE_NAMES).map(([id,title])=>[searchKey(title),id]));
+nicknames.set('playstation','ps1');
+function gameTerms(game) {
+  const names = game.systems.map(s => nicknames.get(searchKey(s)) || '');
+  return searchKey([game.title,...(game.aliases||[]),systems(game),...game.systems,...names].join(' '));
+}
+const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
+const setup = `<div class="card capture-setup"><h2>Connect a server folder</h2>
+  <p>Choose a folder containing only screenshots and clips. Anyone who can open this library can see them.</p>
+  <ol><li>In Unraid or Docker, mount that folder read-only at <code>/captures</code>.</li>
+  <li>Set <code>VESTIGO_CAPTURES_DIR</code> to <code>/captures</code>. Running Node directly? Use the full path to your folder instead.</li>
+  <li>Restart Vestigo, then refresh here. Your originals stay where they are.</li></ol>
+  <p>Keep Steam’s remote folder structure for the best matches. Xbox filenames with the game name work too.</p>
+  <button class="btn" data-refresh>Refresh folder</button></div>`;
+
+export async function captures(view, stale) {
+  if (state.runtime === 'ios') return;
+  // The native album and the server mount are independent. Opening the
+  // chooser must not list files or load thumbnails from the server.
+  const phone = window.vestigoApp?.mode === 'server' && window.vestigoApp?.captureAlbum === true;
+  const queryGame = Number(new URLSearchParams(location.search).get('game'));
+  const activeSession = sessionGuard();
+  const picks = new Set();
+  let revision = 0;
+  const closeButton = phone ? '<button type="button" class="btn ghost" data-folder-close>Close server folder</button>' : '';
+  let data, games, filter = queryGame ? 'game' : 'all', limit = 60, busy = false;
+  view.innerHTML = `<div class="page-h"><h1>Captures</h1></div>
+    ${phone ? `<section class="card capture-setup"><h2>This iPhone</h2>
+      <p>Keep your games on the server and use a Photos album on this iPhone. Included with a subscription. No folder setup or uploads.</p>
+      <div data-capture-source></div></section>` : ''}
+    <section class="capture-server">
+    <div class="capture-bar"><h2>Server folder</h2><span data-count role="status"></span></div>
+    <div data-folder aria-live="polite"></div></section>`;
+  const folder = view.querySelector('[data-folder]');
+  const count = view.querySelector('[data-count]');
+  // The native album and server files have distinct privacy boundaries.
+  // Forget pending selections, metadata and late replies when leaving the folder.
+  function hideFolder() {
+    ++revision;
+    data = games = undefined;
+    picks.clear();
+    filter = queryGame ? 'game' : 'all';
+    busy = false;
+    count.textContent = '';
+    folder.innerHTML = `<p>Free with your server. Files here are shared with anyone who can open your library. This is separate from your iPhone album.</p>
+      <button class="btn ghost" data-folder-open>Open server folder</button>`;
+  }
+  async function load(refresh) {
+    const ticket = ++revision;
+    picks.clear();
+    limit = 60;
+    count.textContent = '';
+    data = games = undefined;
+    folder.innerHTML = closeButton + '<p>Checking the server folder…</p>';
+    try {
+      const response = await api('/captures' + (refresh ? '?refresh=1' : ''), {live:true,opening:true});
+      if (ticket !== revision || stale() || !activeSession()) return;
+      if (response?.configured === false) {
+        folder.innerHTML = phone ? closeButton + `<p>No server folder is connected. For a private phone album, choose <b>Open iPhone captures</b> above.</p>
+          <details><summary>Set up a shared server folder</summary>${setup}</details>` : setup;
+        return;
+      }
+      if (!response?.configured || !Array.isArray(response.games) || !Array.isArray(response.items)) {
+        throw new Error('Couldn’t read your server folder. Try again.');
+      }
+      data = response;
+      games = new Map(data.games.map(g => [g.id,g]));
+      if (!games.has(queryGame) && filter === 'game') filter = 'all';
+      draw();
+    } catch (e) {
+      if (ticket !== revision || stale() || !activeSession()) return;
+      folder.innerHTML = closeButton + `<p role="alert">${esc(e.message)}</p><button class="btn" data-refresh>Try again</button>`;
+    }
+  }
+  function draw() {
+    const review = data.items.filter(f => !f.assigned && !f.dismissed);
+    const list = filter === 'game' ? data.items.filter(f => f.assigned === queryGame ||
+      (!f.assigned && !f.dismissed && f.suggestions.some(s => s.id === queryGame))) : filter === 'review' ? review : data.items;
+    count.textContent = `${data.items.length} total · ${review.length} to review`;
+    const tab = (key,text) => `<button class="btn ${key === filter ? 'primary':'ghost'}" aria-pressed="${key === filter}" data-filter="${key}">${esc(text)}</button>`;
+    folder.innerHTML = closeButton + `<p>Unique game names and Steam IDs match automatically. Confirm time suggestions yourself. Your choices won’t change playtime or files.</p>
+      ${data.partial || data.skipped ? '<p role="status">Some files were skipped. Check access or choose a smaller folder.</p>':''}
+      ${data.historyPartial ? '<p>Time suggestions use the latest 50,000 play records.</p>':''}
+      <div class="capture-bar">${tab('all','All')}${tab('review','Review ('+review.length+')')}
+      ${games.has(queryGame) ? tab('game',[games.get(queryGame).title,systems(games.get(queryGame))].filter(Boolean).join(' · ')):''}
+      <button class="btn ghost" data-refresh>Refresh</button></div>
+      <div class="capture-bar capture-batch" hidden><button class="btn primary" data-batch></button>
+      <button class="btn" data-clear>Clear</button></div>
+      ${!data.games.length ? '<p>Add or sync a game before matching your captures.</p>':''}
+      <div class="capture-grid">${list.slice(0,limit).map(f => {
+        const game = games.get(f.assigned);
+        return `<article class="card"><button type="button" data-open="${f.id}">
+          ${f.video ? `<span class="capture-video">▶ Play clip</span>` : `<img loading="lazy" alt="" src="${media(f)}">`}
+          <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>
+          ${game?.systems.length ? `<small>${esc(systems(game))}</small>` : ''}<small>${esc(f.name)}</small></button>
+          <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>
+        </article>`;
+      }).join('')}</div>
+      ${!list.length ? `<p>${!data.items.length ? 'No supported files here yet. Add JPG, PNG, WebP, MP4, MOV, M4V or WebM files to the folder and refresh.' :
+        filter === 'review' ? 'All caught up. Open any capture to change its game.' : 'No matches yet. Open All to assign a capture to this game.'}</p>`:''}
+      ${limit < list.length ? '<button class="btn" data-more>Show more</button>':''}`;
+    updateSelection();
+  }
+  function updateSelection() {
+    folder.querySelector('.capture-batch').hidden = picks.size === 0;
+    folder.querySelector('[data-batch]').textContent = 'Assign ' + picks.size + ' selected';
+  }
+  function open(items) {
+    if (!items.length || !activeSession()) return;
+    const ticket = revision;
+    const currentReview = () => ticket === revision && !stale() && activeSession();
+    const one = items.length === 1 ? items[0] : null;
+    const current = games.get(one?.assigned);
+    const choice = (game, detail) => `<button class="item capture-choice" data-game="${game.id}">
+      <strong>${label(game)}</strong><span>${esc(detail)}</span></button>`;
+    const hints = one?.suggestions.filter(s => games.has(s.id) && s.id !== current?.id) || [];
+    modal({title:one ? 'Review capture' : 'Assign '+items.length+' captures',wide:true,
+      body:`<div class="capture-detail">${one ? `${one.video ?
+        `<video controls playsinline preload="metadata" src="${media(one)}"></video>` :
+        `<img alt="${esc(one.name)}" src="${media(one)}">`}
+        <strong>${esc(one.name)}</strong>
+        <p>${one.timeSource === 'filename' ? 'Filename' : 'File modified · may differ from capture time'} · ${esc(when(one.time))}</p>
+        ${current ? `<p>${one.manual ? 'You chose' : 'Matched automatically'} · <a href="/game/${current.id}" data-link>${label(current)}</a></p>` : ''}
+        ${hints.length ? '<h3>Is this the game?</h3>' : ''}
+        ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] +
+          (s.start && s.reason !== 'day' ? ' · '+when(s.start)+' – '+when(s.end) : ''))).join('')}` :
+          '<p>This changes the game for every selected item, including previous matches.</p>'}
+        <label>Choose a game<input type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
+        <div data-results></div>
+        <div class="capture-bar"><button class="btn ghost" data-unlink>Leave unassigned</button>
+        ${items.some(f => f.manual) ? '<button class="btn ghost" data-reset>Restore automatic matching</button>' : ''}</div>
+        <p role="alert" data-error></p>
+        <button type="button" class="btn primary" data-reload-review hidden>Refresh folder</button></div>`,
+      onMount(el,close) {
+        const input = el.querySelector('[data-search]');
+        const results = el.querySelector('[data-results]');
+        const index = [...data.games].sort((a,b) => Number(b.id===queryGame)-Number(a.id===queryGame)
+          || a.title.localeCompare(b.title) || a.id-b.id).map(game=>({game,terms:gameTerms(game)}));
+        const reload = el.querySelector('[data-reload-review]');
+        let needsRefresh = false;
+        let shown = 25;
+        function search() {
+          const words = searchKey(input.value).split(' ');
+          const found = index.filter(row=>words.every(word=>row.terms.includes(word)));
+          results.innerHTML = found.slice(0,shown).map(row => choice(row.game,'Assign')).join('') ||
+            '<p>No games found. Try another title or platform.</p>';
+          if (found.length>shown) results.insertAdjacentHTML('beforeend',
+            `<button class="btn ghost" type="button" data-more-games>Show more games (${shown} of ${found.length})</button>`);
+        }
+        input.addEventListener('input',()=>{ shown=25; search(); });
+        search();
+        el.addEventListener('click',async e=>{
+          if (!currentReview()) { close(); return; }
+          if (needsRefresh) {
+            if (e.target.closest('[data-reload-review]')) { close(); await load(true); }
+            return;
+          }
+          if (e.target.closest('[data-more-games]')) { shown+=25; search(); return; }
+          if (e.target.closest('a[data-link]')) { close(); return; }
+          const btn = e.target.closest('[data-game],[data-unlink],[data-reset]');
+          if (!btn || busy || stale()) return;
+          const game = games.get(Number(btn.dataset.game));
+          if ('game' in btn.dataset && !game) {
+            el.querySelector('[data-error]').textContent = 'This game is unavailable. Refresh the folder to update your games.';
+            return;
+          }
+          const reset = btn.hasAttribute('data-reset');
+          busy = true;
+          const previousCount = count.textContent;
+          count.textContent = 'Saving the shared match… Closing the folder won’t cancel this save.';
+          el.querySelector('[data-error]').textContent = 'Saving to the server…';
+          try {
+            const saved = await api('/captures/assign',{method:'POST',opening:true,body:{
+              ids:items.map(f=>f.id), versions:items.map(f=>f.version), game:game || null, reset,
+            }});
+            if (!currentReview()) return;
+            if (!saved?.ok || !Array.isArray(saved.versions) || saved.versions.length!==items.length) {
+              throw new Error('Couldn’t confirm the save. Close this review and refresh before trying again.');
+            }
+            for (const [i,f] of items.entries()) {
+              f.version = saved.versions[i];
+              f.manual = !reset;
+              f.dismissed = !reset && !game;
+              f.assigned = reset ? f.automatic : game?.id || null;
+            }
+            picks.clear(); close(); draw();
+            toast(game ? 'Assigned to '+game.title : reset ? 'Restored automatic matching' : 'Left unassigned');
+          } catch (err) {
+            if (currentReview()) {
+              count.textContent = previousCount;
+              const message = err.offline ? 'Couldn’t confirm the save. Reconnect and refresh the folder before trying again.' : err.message;
+              if (el.isConnected === false || el.closest?.('.overlay.closing')) toast(message,{bad:true});
+              else {
+                el.querySelector('[data-error]').textContent = message;
+                if (err.status===409 || err.status===404) {
+                  needsRefresh = true;
+                  input.disabled = true;
+                  el.querySelectorAll?.('[data-game],[data-reset],[data-unlink],[data-more-games]').forEach(b=>{ b.disabled=true; });
+                  reload.hidden = false;
+                  reload.focus?.();
+                }
+              }
+            }
+          } finally { if (ticket === revision) busy = false; }
+        });
+      },
+    });
+  }
+  folder.addEventListener('change',e=>{
+    const id = e.target.dataset.pick;
+    if (!id || !data || stale() || !activeSession()) return;
+    if (busy) { e.target.checked = picks.has(id); return; }
+    if (e.target.checked && picks.size >= 500) { e.target.checked = false; toast('Assign up to 500 at a time.'); return; }
+    if (e.target.checked) picks.add(id); else picks.delete(id);
+    updateSelection();
+  });
+  folder.addEventListener('click',e=>{
+    const btn = e.target.closest('button');
+    if (!btn || stale() || !activeSession()) return;
+    const attr = btn.dataset;
+    if (phone && 'folderClose' in attr) { hideFolder(); return; }
+    if (busy) return;
+    if ('folderOpen' in attr) return load(false);
+    if ('refresh' in attr) return load(true);
+    if (!data) return;
+    if (attr.open) return open(data.items.filter(f=>f.id === attr.open));
+    if ('batch' in attr) return open(data.items.filter(f=>picks.has(f.id)));
+    if (attr.filter) { filter = attr.filter; limit = 60; picks.clear(); }
+    else if ('clear' in attr) picks.clear();
+    else if ('more' in attr) limit += 60;
+    else return;
+    draw();
+  });
+  if (phone) {
+    hideFolder();
+    view.querySelector('[data-capture-source]').addEventListener('click',e=>{
+      if (e.target.closest('[data-open-album]')) hideFolder();
+    });
+    return;
+  }
+  await load(false);
+}

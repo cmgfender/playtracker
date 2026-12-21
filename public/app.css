@@ -3173,3 +3173,29 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 
 .sd-message:not(:empty) { color:var(--bad); font-size:.88rem; line-height:1.45; margin-top:8px }
 .sd-edit input[aria-invalid=true] { border-color:var(--bad) }
+
+/* Captures */
+.capture-server, .capture-detail { display:grid; gap:14px; min-width:0; overflow-wrap:anywhere }
+.capture-server p, .capture-detail p, .capture-setup li { color:var(--muted); line-height:1.55; margin:6px 0 }
+.capture-setup { padding:clamp(16px,4vw,32px); max-width:740px }
+.capture-setup ol { padding-inline-start:22px; margin-block:14px }
+.capture-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.capture-bar .btn { white-space:normal; height:auto; min-height:42px }
+.capture-bar [data-count] { color:var(--muted); margin-inline-start:auto }
+.capture-batch:not([hidden]) { position:sticky; top:72px; z-index:2; padding:10px; background:var(--panel); border-radius:16px; box-shadow:0 5px 24px #0002 }
+.capture-batch[hidden] {display:none}
+.capture-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,155px),1fr)); gap:12px }
+.capture-grid article { padding:0; overflow:hidden; min-width:0 }
+.capture-grid button { width:100%; text-align:start; display:grid; gap:4px; background:none; color:inherit; border:0; padding:0; cursor:pointer }
+.capture-grid button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
+.capture-grid img, .capture-video { width:100%; aspect-ratio:16/10; object-fit:cover; background:var(--panel2); display:grid; place-items:center; margin-bottom:6px }
+.capture-grid strong, .capture-grid small { padding:0 10px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.capture-grid label { padding:10px; min-height:44px; display:flex; gap:8px; align-items:center; cursor:pointer }
+.capture-grid small, .capture-detail small, .capture-choice span { color:var(--muted); font-weight:400 }
+.capture-detail video, .capture-detail img { width:100%; max-height:42vh; object-fit:contain; background:#111; border-radius:10px }
+.capture-choice { width:100%; background:none; border:none; text-align:start; color:inherit; cursor:pointer; flex-wrap:wrap; min-height:46px; justify-content:space-between }
+.capture-choice:hover, .capture-choice:focus-visible { background:var(--panel2) }
+.capture-detail input { width:100%; margin-top:6px }
+.capture-detail [data-results] { max-height:32vh; overflow:auto }
+[data-capture-source]:not(:empty) { margin-block:0 22px }
+[data-capture-source] button { min-height:48px; width:100%; white-space:normal }

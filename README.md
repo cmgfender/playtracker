@@ -226,6 +226,41 @@ sync N-1: Hades = 6 000 min      sync N: Hades = 6 090 min
 
 Synced sessions can be moved to history: delete them, or untick "count in stats". Lifetime totals always come from the platform, so they never change. Manual and imported sessions can be fully edited or deleted.
 
+## Screenshots and clips
+
+Open **More → Captures**, or choose **Captures** on a game. The server folder is optional.
+Everyone who can open the library can view the media in that folder. Use a dedicated folder
+and set a library password before enabling it on a shared network.
+
+* In Unraid, map **Game captures** to your folder read-only, then set **Captures folder** to `/captures`.
+  For an older template, add a read-only path to `/captures` and a variable `VESTIGO_CAPTURES_DIR=/captures`.
+* In Compose, uncomment the two capture lines and set your host path. For Node, set
+  `VESTIGO_CAPTURES_DIR` to an absolute folder path. Restart the server and select **Refresh**.
+* Subscribers using the iPhone app can also choose an album on **This iPhone** in either library
+  mode. The app reads the game catalog when you use an album. No capture folder is needed.
+  Photos, filenames, timestamps and match choices stay on the phone. Vestigo keeps references
+  to Photos items and never copies the media. Previews require a locally available item.
+  The iPhone checks the current server game list and platforms before assigning a match.
+  No selection is sent. If a title or platform changed, check the updated entry and choose again. **Open server folder** is a separate choice.
+  Use **Close server folder** to clear the selection and return to **Open iPhone captures**.
+  A shared change already submitted can still finish. If the connection drops, refresh
+  the folder and check the result before trying to save it again.
+
+Use JPG, PNG, WebP, MP4, M4V, MOV or WebM. Playback depends on the browser and codec. Preserve the
+Steam `remote/<app id>/screenshots` structure when copying files. Vestigo also recognizes game titles
+in filenames. Check **Review** for ambiguous releases and timing suggestions. A modified date can
+change when you copy a file. Time alone never assigns a game. Choose **Select** on several items
+to assign them together. **Leave unassigned** keeps the item in **All** and removes it from
+**Review** until you restore automatic matching. Search by title and platform together,
+such as **GoldenEye N64**. If someone changes one of your selected matches, refresh the
+folder and review the selection again. A changed game or platform also stops the entire batch. Use **Refresh folder** to see the latest entries.
+
+The server scans when you open the server folder and caches its index for five minutes. It skips symlinks,
+hard links, dotfiles and thumbnail folders. It stops at 10,000 files, 30,000 entries or 10 levels
+of folders. Time suggestions use up to 50,000 recent records. Files stay on disk. Only corrections
+are saved in the library database. Moving or replacing a file can require a new match. Clear the
+variable and restart to disable folder access.
+
 ## Importing history
 
 Go to **Settings → Import** and upload a CSV or JSON file (or `POST /api/v1/import`).
