@@ -1,3 +1,4 @@
+import { minutesValue } from '../util.js';
 import { ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
@@ -36,24 +37,26 @@ function otherPlayer(obj, xuid) {
 /** Find the requested player's minutes, distinguishing a mismatched reply from a missing stat. */
 export function findMinutesPlayed(obj, xuid = null, titleId = null) {
   let mismatch = false;
+  let minutes = null;
   const read = (o, depth) => {
-    if (!o || typeof o !== 'object' || depth > 16) return null;
+    if (!o || typeof o !== 'object' || depth > 16) return;
     const id = o.titleid ?? o.titleId ?? o.TitleId;
     if (otherPlayer(o, xuid) || (titleId != null && id != null && String(id) !== String(titleId))) {
       mismatch = true;
-      return null;
+      return;
     }
     if (String(o.name ?? o.Name ?? '').toLowerCase() === 'minutesplayed') {
-      const raw = o.value ?? o.Value;
-      if (raw != null && String(raw).trim() && Number.isFinite(Number(raw))) return Math.floor(Number(raw));
+      const value = minutesValue(o.value ?? o.Value);
+      if (value == null) return;
+      if (!Number.isFinite(value) || (minutes != null && value !== minutes)) {
+        throw new ProviderError('Xbox returned invalid or conflicting playtime for this game');
+      }
+      minutes = value;
+      return;
     }
-    for (const v of Object.values(o)) {
-      const minutes = read(v, depth + 1);
-      if (minutes != null) return minutes;
-    }
-    return null;
+    for (const v of Object.values(o)) read(v, depth + 1);
   };
-  const minutes = read(obj, 0);
+  read(obj, 0);
   if (minutes == null && mismatch) throw new ProviderError('Xbox returned stats for a different player or game');
   return minutes;
 }
@@ -115,13 +118,16 @@ export function batchMinutes(reply, ids, xuid = null) {
     // live Dec 18 2026), so an echoed title is left for the one-title read.
     if (id != null && asked.has(String(id)) && name === 'hero') echoed.add(String(id));
     if (id != null && asked.has(String(id)) && name === 'minutesplayed') {
-      const raw = o.value ?? o.Value;
-      const n = raw == null || String(raw).trim() === '' ? NaN : Number(raw);
-      if (Number.isFinite(n)) found.set(String(id), Math.floor(n));
+      const value = minutesValue(o.value ?? o.Value);
+      const key = String(id);
+      if (value != null) found.set(key, found.has(key) && found.get(key) !== value ? NaN : value);
+      return;
     }
     for (const v of Object.values(o)) walk(v, d + 1);
   };
   walk(reply);
+  // Resolve just the affected titles with the single-game endpoint.
+  for (const [id, minutes] of found) if (!Number.isFinite(minutes)) found.delete(id);
   const echo = [...asked].every((id) => echoed.has(id));
   if (!found.size && !arranged && !echo) return null;
   // only the titles the reply carries a stat with a value for
@@ -212,6 +218,15 @@ export function pagingOf(payload) {
 // pages of one title's achievements read at most (a read stopped by the budget goes on from
 // where it stopped; past this the list is taken as read - its total still shows it is not all)
 export const ACH_PAGES = 10;
+
+// A positive reply can still be partway back from a zero. Check against
+// the provider's last known total, excluding edits and earlier resets.
+function lastCounter(entry) {
+  if (!entry) return 0;
+  let hist;
+  try { hist = JSON.parse(entry.hist || '{}'); } catch { return entry.playtime_min; }
+  return entry.playtime_min - (hist?.library_adjustment || 0) - (hist?.platform_offset || 0);
+}
 
 /** An entry's stored meta (JSON text in a row, or an object), {} when unreadable. */
 function metaOf(e) {
@@ -496,7 +511,11 @@ export const xbox = {
     const dueForCheck = id => !recent(zeroChecked[id], 7 * 86_400_000);
     // Locally tracked minutes are not evidence that Xbox has returned a
     // total. Keep checking those games even without another launch.
-    const needsTotal = (id, entry, due, lag) => unmetered[id] ? due : !entry.playtime_min && (due || lag);
+    // Xbox can temporarily return an explicit zero for a game with hours.
+    // Its last answer, even when we kept the higher local total, needs the
+    // same bounded recheck in both request paths.
+    const zero = (id, entry) => zeroChecked[id] != null || !entry.playtime_min;
+    const needsTotal = (id, entry, due, lag) => unmetered[id] ? due : zero(id, entry) && (due || lag);
     // titles a batch reply echoed (no stat, nothing known) in the last week: the batch cannot
     // answer them, so they are not asked again in a batch but read one at a time (a phone's
     // back-fill that re-batched its 178 deferred echoes each pass spent 18 requests a pass on
@@ -555,7 +574,7 @@ export const xbox = {
         const due = dueForCheck(id);
         const zl = zeroChecked[id] && lp && zeroChecked[id] - lp < 3_600_000;
         const lag = readSoon[id] && lp && readSoon[id] - lp < 3_600_000;
-        const recheck = !ch && !lag && !zl && (unmetered[id] || !e.playtime_min);
+        const recheck = !ch && !lag && !zl && (unmetered[id] || zero(id, e));
         if (recheck && due && planned >= recheckCap && !repair) continue;
         if (unmetered[id] && !due) continue;
         if (!ch && !lag && !needsTotal(id, e, due, zl)) continue;
@@ -691,7 +710,7 @@ export const xbox = {
       // more than the hourly limit, deferred titles and held presence for an hour or two each week
       const zeroLag = zeroChecked[extId] && lastPlayedAt && zeroChecked[extId] - lastPlayedAt < 3_600_000;
       const lagged = readSoon[extId] && lastPlayedAt && readSoon[extId] - lastPlayedAt < 3_600_000;
-      const recheckOnly = existing && !changed && !lagged && !zeroLag && (wasUnmetered || !existing.playtime_min);
+      const recheckOnly = existing && !changed && !lagged && !zeroLag && (wasUnmetered || zero(extId, existing));
       // a title deferred by an earlier sync was promised to the back-fill: it is read, or deferred
       // again, never left out by the weekly cap (a phone's back-fill read 12 of 178 deferred titles
       // and reported nothing deferred, Dec 19 2026)
@@ -762,7 +781,9 @@ export const xbox = {
         // the class with no stat to give; launch check DIAG-5)
         if (samples.length < 6) samples.push({ title_id: extId, title: t.name, at: new Date().toISOString(), devices: Array.isArray(t.devices) ? t.devices.map(String).slice(0, 6) : [], pfn: !!t.pfn, achievements: Number(t.achievement?.totalAchievements) || 0, ...(inBatch ? { from: 'batch' } : outline(stats)) });
       } else {
-        if (minutes === 0) zeroChecked[extId] = Date.now(); else delete zeroChecked[extId];
+        if (minutes === 0 || (zeroChecked[extId] != null && minutes < lastCounter(existing))) {
+          zeroChecked[extId] = Date.now();
+        } else delete zeroChecked[extId];
         delete unmetered[extId];
         if (lastPlayedAt && Date.now() - lastPlayedAt < 3_600_000) readSoon[extId] = Date.now(); else delete readSoon[extId];
       }

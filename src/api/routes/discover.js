@@ -1,6 +1,7 @@
 // Game details from IGDB, records, what to play next, and duplicates.
 import { findDuplicates } from '../../services/duplicates.js';
 import { records } from '../../services/insights.js';
+import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../../services/suggest.js';
 import { HttpError, routeId, toInt } from '../../util.js';
@@ -40,8 +41,11 @@ export function register(r, app, ctx) {
     // (IGDB is asked only where it is set up; an answer it can't give leaves the consoles of the year)
     let hits = null;
     if (app.igdb?.configured?.()) {
+      const sameLibrary = libraryLease(db);
+      const version = matchVersion(db, id);
       const t = playLookupTitles(db, id);
       const [original, self] = await Promise.all([t.original ? app.igdb.lookup(t.original).catch(() => null) : null, app.igdb.lookup(t.self).catch(() => null)]);
+      if (!sameLibrary() || version !== matchVersion(db, id)) throw new HttpError(409, 'This game changed. Reopen it to see the current editions.');
       hits = { original, self };
     }
     return playOptions(db, id, { hits });
@@ -61,8 +65,10 @@ export function register(r, app, ctx) {
     if (v !== null && !(Number.isSafeInteger(v) && v > 0)) throw new HttpError(400, 'igdb_id must be an IGDB game id, or null for "no match"');
     // Finish the network read before capturing Undo. Otherwise a concurrent
     // note edit becomes part of this correction and disappears on Undo.
+    const sameLibrary = libraryLease(db);
     const provider = igdb();
     const rec = v === null ? null : (await igdbCall(() => provider.details([v]))).get(v);
+    if (!sameLibrary()) throw new HttpError(409, 'The library was restored. Reopen the game and choose the edition again.');
     checkMatch(id, version);
     if (v !== null && !rec) throw new HttpError(404, `IGDB has no game ${v}`);
     const label = rec ? `Matched ${gameTitle(id)} to ${rec.name || 'a game'} on IGDB` : `Marked ${gameTitle(id)} as not on IGDB`;

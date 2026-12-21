@@ -206,7 +206,7 @@ export function changesToast(changes, msg, after = rerender) {
  *  extra     html under the choices (a link to a related fix)
  *  onDone    after a fix is made (default: re-render the page)
  */
-export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, extra = '', intro = '', autofocus = false }) {
+export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, onRefresh = null, extra = '', intro = '', autofocus = false }) {
   const live = choices.filter((c) => !c.current);
   const single = live.length === 1 && choices.length === 1;
   let sel = live.find((c) => c.id === pick) || (single ? live[0] : null);
@@ -230,6 +230,14 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       const out = el.querySelector('.fx-body');
       let pending;
       let saving = false;
+      const stale = (e) => {
+        if (!onRefresh || ![404, 409].includes(e.status)) return false;
+        go.disabled = true;
+        out.style.minHeight = '';
+        out.innerHTML = `<p class="fx-warn">${esc(e.message)}</p><button type="button" class="btn sm" data-refresh-play>Review latest hours</button>`;
+        out.querySelector('[data-refresh-play]').addEventListener('click', () => { close(); onRefresh(); });
+        return true;
+      };
       const show = async () => {
         clearTimeout(pending);
         if (saving || !el.isConnected) return;
@@ -253,7 +261,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
           out.style.minHeight = '';
           go.disabled = false;
         } catch (e) {
-          if (my !== seq || !el.isConnected) return;
+          if (my !== seq || !el.isConnected || stale(e)) return;
           out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p><button type="button" class="btn sm" data-retry>Retry preview</button>`;
           out.style.minHeight = '';
           out.querySelector('[data-retry]').addEventListener('click', show);
@@ -303,6 +311,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
           }
           saving = false;
           el.querySelector('.mb').inert = false;
+          if (stale(e)) return;
           fail(e);
           show();
         } finally { go.removeAttribute('aria-busy'); }

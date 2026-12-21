@@ -66,6 +66,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
         // import made after the sync would join it - the order they arrive in changes nothing)
         const generic = NO_PLATFORM.has(String(e.platform || '').toLowerCase());
         if (!generic && familyOf(e.platform) !== fam) continue;
+        if (safeJson(e.hist, {})?.separate_play === true) continue;
         const named = importedAccount(e.ext_id, e.title);
         // GameTrack and TrueAchievements name no account of yours: they are where the copy came from
         const ta = /^trueachievements(?: 360)?$/.test(named);
@@ -109,10 +110,21 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     db.prepare('DELETE FROM entries WHERE id = ?').run(old.id);
     // the same play, counted once: the most the platform or the copy says (until you answer
     // "Same play?"); your recorded play is part of it, the rest is history
-    const total = Math.max(playtime, playMin, beyondRounding(old.playtime_min || 0, playtime) ? old.playtime_min : 0);
+    // Carry an edit when linking a file to its account. Compare the
+    // original sources first so the edit cannot create a false conflict.
+    const adjustment = h.library_adjustment || 0;
+    const fileMinutes = old.playtime_min - adjustment;
+    const higher = beyondRounding(fileMinutes, playtime) ? fileMinutes : playtime;
+    const total = Math.max(playMin, higher + adjustment);
+    if (adjustment) setHist(entry.id, { library_adjustment: adjustment });
+    // A later copy of the same file must respect edits and deletions
+    // even after the local entry has become part of a linked account.
+    if (h.session_revisions) setHist(entry.id, { session_revisions: h.session_revisions });
     // (a title known only from its achievements, past the cap, reports no time: 0 is "unknown",
     // not a different count, so there is no "Same play?" to ask)
-    if (old.playtime_min > 0 && !(unknown && !playtime)) markSamePlay(db, entry.id, { importedMin: old.playtime_min, platformMin: playtime, from: old.platform, at: now });
+    if (fileMinutes > 0 && !(unknown && !playtime)) {
+      markSamePlay(db, entry.id, { importedMin: fileMinutes, platformMin: playtime, from: old.platform, at: now, fileAdjustment: adjustment });
+    }
     if (total !== playtime) db.prepare('UPDATE entries SET playtime_min = ? WHERE id = ?').run(total, entry.id);
     stats.adopted = (stats.adopted || 0) + 1;
     return { playMin, rest: total - playMin, firstPlay };
@@ -135,6 +147,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const endedSpans = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at IS NOT NULL AND ended_at > ? AND ended_at < ? ORDER BY ended_at DESC');
   // when an entry's total first reached a value
   const reachedAt = db.prepare('SELECT MIN(taken_at) t FROM snapshots WHERE entry_id = ? AND playtime_min >= ?');
+  const lastCredit = db.prepare('SELECT MAX(taken_at) t FROM snapshots WHERE entry_id = ?');
   // a recorded session claims any live-presence span it covers, so a span is never used twice
   const claimSpans = db.prepare(`UPDATE presence SET session_id = ? WHERE account_id = ? AND ext_id = ? AND session_id IS NULL
     AND started_at < ? AND COALESCE(ended_at, last_seen_at) > ?`);
@@ -219,8 +232,13 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
         && !(sp.session_id && sp.ended_at != null && spanLen(sp) - spanUsed(sp) <= 0));
     // Zero is also a known total. A first session may have ended before
     // several unchanged readings. Never look back before this title was seen.
-    const firstCredit = entry.playtime_min === 0;
-    const reached = firstCredit ? entry.first_seen_at : reachedAt.get(entry.id, entry.playtime_min ?? null)?.t;
+    // Snapshots record the source, not the library correction. After a reset
+    // older, higher readings belong to a different run of the counter.
+    const hist = safeJson(entry.hist, {});
+    const counter = entry.playtime_min - (hist.library_adjustment || 0);
+    const firstCredit = counter === 0;
+    const reached = firstCredit ? entry.first_seen_at : hist.platform_offset
+      ? lastCredit.get(entry.id)?.t : reachedAt.get(entry.id, counter)?.t;
     const pending = reached && reached < ws
       ? endedSpans.all(account.id, extId, Math.max(reached, now - 7 * DAY), we)
         .filter((sp) => (!firstCredit || (sp.started_at >= reached && sp.session_id == null)) &&

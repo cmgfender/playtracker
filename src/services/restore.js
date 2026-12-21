@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { tx, migrate, titleRules } from '../db.js';
+import { tx, migrate, titleRules, libraryReplaced } from '../db.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
+import { rememberSeparatePlays } from './platforms.js';
 import { BRAND } from '../brand.js';
 
 const tables = ['games','entries','sessions','snapshots','achievements','game_meta','game_tags','suggest_feedback','dismissed_duplicates'];
@@ -152,6 +153,7 @@ function replace(db, source) {
       cursor = rows.at(-1).cursor_id;
     }
   }
+  rememberSeparatePlays(db, source);
   flushRollups(db);
   if (db.prepare('PRAGMA foreign_key_check').get() || JSON.stringify(summary(db)) !== JSON.stringify(summary(source)))
     refuse('The restored library could not be verified. No changes made.');
@@ -212,6 +214,10 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
   return async c => {
     if (!canDownload(c)) throw new HttpError(403, 'Restore from this device or sign in first.');
     if (app.sync?.running?.size || backups?.running) refuse('Wait for the current sync or backup to finish.');
+    const checkSend = () => {
+      if (app.yamtrack?.busy) refuse('Wait for the Yamtrack export to finish, then preview this backup again.');
+    };
+    checkSend();
     const name = c.params.name;
     const file = backupFile(name);
     const stat = fs.lstatSync(file);
@@ -237,11 +243,16 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       // offline games after this response, even if the backup disk is full.
       const safety = await backups.beforeRestore().catch(() => null);
       if (!safety) refuse('Could not save a safety copy. Your library is unchanged. Check free space and write access in the backup folder, then preview again.');
-      return tx(db, () => {
+      const result = tx(db, () => {
+        checkSend();
         if (expected.version !== version() || app.sync?.running?.size) stale();
         replace(db,source);
         return { ok:true, safety, after };
       });
+      // Never retire current work on preview, failed safety copy or rollback.
+      libraryReplaced(db);
+      app.sync?.libraryRestored?.();
+      return result;
     } finally { close(); }
   };
 }

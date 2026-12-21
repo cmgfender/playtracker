@@ -117,3 +117,12 @@ export function background(promise, log, what) {
   });
   return promise;
 }
+
+// Missing totals, invalid replies and explicit zeroes have different meanings
+// for retries and for detecting resets. Never coerce a list or flag to minutes.
+export function minutesValue(raw) {
+  if (raw == null || (typeof raw === 'string' && !raw.trim())) return null;
+  if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()))) return NaN;
+  const value = Number(raw);
+  return value >= 0 && value <= 100 * 366 * 1440 ? Math.floor(value) : NaN;
+}

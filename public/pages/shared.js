@@ -919,6 +919,7 @@ async function editSessionModal(id, onDone = rerender) {
   const path = `/sessions/${s.id}` + (s.version ? '?if_version=' + encodeURIComponent(s.version) : '');
   // the history of a synced game is like a synced session: it can only leave the charts
   const local = s.source !== 'sync' && !(s.source === 'inferred' && s.account_id);
+  const linkedImport = s.source === 'import' && s.account_id != null;
   // pre-tracking history keeps its minutes and is never counted as tracked play
   const inferred = s.source === 'inferred';
   const counts = (v, label, desc) => `<label class="fx-choice"><input type="radio" class="sr-only" name="count" value="${v}" ${s.kind === v || (v === 'play' && s.kind !== 'baseline') ? 'checked' : ''}><span class="fx-radio" aria-hidden="true"></span><span class="grow"><span class="fx-label">${label}</span><span class="fx-desc">${desc}</span></span></label>`;
@@ -937,6 +938,7 @@ async function editSessionModal(id, onDone = rerender) {
         <button type="button" class="btn" id="s-days">Choose days without times</button>
         <p class="small muted" id="s-dirty" hidden>Save or cancel your edits before choosing days.</p></div>` : ''}
       ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>' : ''}
+      ${linkedImport ? '<p class="small muted">Your account already counts this play. Editing the session changes when those minutes appear, while your lifetime total stays the same.</p>' : ''}
       ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
         <div class="field"><label for="session-started">Started</label><input id="session-started" class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
@@ -1047,7 +1049,8 @@ async function editSessionModal(id, onDone = rerender) {
         close();
         fixSheet({
           title: local ? `Delete this ${fmtMin(s.minutes)} session?` : `Take this ${fmtMin(s.minutes)} out of charts?`,
-          lead: local ? `${esc(s.title)}, ${esc(sessionWhen(s))}. Its minutes leave the game and your totals.`
+          lead: linkedImport ? `${esc(s.title)}, ${esc(sessionWhen(s))}. This deletes the imported session and its note. Your account still counts these minutes. They return to the game’s play history.`
+            : local ? `${esc(s.title)}, ${esc(sessionWhen(s))}. Its minutes leave the game and your totals.`
             : `${esc(s.title)}, ${esc(sessionWhen(s))}. ${esc(plat(s.platform).label)} still reports these hours, so they stay in your lifetime total; they come off days, weeks and streaks.`,
           choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(path, { method: 'DELETE' }) }],
           onDone,

@@ -330,11 +330,12 @@ export function register(r, app, ctx) {
       // and every report would make another game of it
       if (!['string', 'number'].includes(typeof ext) || !String(ext).trim()) throw new HttpError(400, `games[${i}].id must be text or a number`);
       for (const k of ['playtime_minutes', 'playtime_hours']) {
-        if (g[k] != null && !(Number.isFinite(Number(g[k])) && Number(g[k]) >= 0)) throw new HttpError(400, `games[${i}].${k} must be a non-negative number`);
+        const numeric = typeof g[k] === 'number' || (typeof g[k] === 'string' && g[k].trim() !== '');
+        if (g[k] != null && !(numeric && Number.isFinite(Number(g[k])) && Number(g[k]) >= 0)) throw new HttpError(400, `games[${i}].${k} must be a non-negative number`);
         const max = k === 'playtime_hours' ? MAX_PLAYTIME_MIN / 60 : MAX_PLAYTIME_MIN;
         if (g[k] != null && Number(g[k]) > max) throw new HttpError(400, `games[${i}].${k} cannot be more than ${max} (a hundred years)`);
       }
-      const playtimeMin = g.playtime_minutes != null ? Number(g.playtime_minutes) : g.playtime_hours != null ? Math.round(Number(g.playtime_hours) * 60) : 0;
+      const playtimeMin = g.playtime_minutes != null ? Number(g.playtime_minutes) : g.playtime_hours != null ? Math.round(Number(g.playtime_hours) * 60) : null;
       items.push({
         extId: String(ext),
         title: textOr(g.title) || textOr(g.name) || String(ext),
@@ -345,7 +346,7 @@ export function register(r, app, ctx) {
         playCount: g.play_count != null ? toInt(g.play_count) : null,
         recentMin: g.recent_minutes != null ? toInt(g.recent_minutes) : null, // absent = unknown, not zero
         recentWindowDays: clamp(g.recent_days, 14, 1, 365),
-        devices: g.device ? { [String(g.device)]: playtimeMin } : undefined,
+        devices: g.device && playtimeMin != null ? { [String(g.device)]: playtimeMin } : undefined,
         coverUrl: textOr(g.cover_url),
         iconUrl: textOr(g.icon_url),
         backfill: !!g.backfill,

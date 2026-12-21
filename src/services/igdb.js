@@ -18,7 +18,7 @@ import { background } from '../util.js';
 
 import { createHash } from 'node:crypto';
 import { env } from '../env.js';
-import { tx } from '../db.js';
+import { tx, libraryLease } from '../db.js';
 import { normalizeTitle } from './titles.js';
 import { reconcileAssumed } from './assumed.js';
 import { httpJson, spacer, ProviderError } from '../providers/http.js';
@@ -393,7 +393,9 @@ export class Igdb {
    * follows while there is more. Returns the counts.
    */
   async run({ limit = 300, now = Date.now() } = {}) {
-    if (!this.configured() || this.state.running) return null;
+    if (this.stopped || !this.configured() || this.state.running) return null;
+    const sameLibrary = libraryLease(this.db);
+    const retired = () => this.stopped || !sameLibrary();
     // a better matcher looks again at the games the last one found nothing for
     const matchV = this.settings.get('igdb_match_v') || 1;
     if (matchV < MATCH_VERSION) {
@@ -429,12 +431,14 @@ export class Igdb {
       const steam = fresh.filter((g) => g.steam_appid);
       if (steam.length) {
         const found = await this.bySteam(steam.map((g) => String(g.steam_appid)));
+        if (retired()) return null;
         for (const g of steam) { const id = found.get(String(g.steam_appid)); if (id) ids.set(g.id, [id, 'steam']); }
       }
       const rest = fresh.filter((g) => !ids.has(g.id));
       let answered = 0;
       for (const part of chunks(rest, SEARCH_BATCH)) {
         const found = await this.search(part.map((g) => ({ key: g.id, title: g.title })));
+        if (retired()) return null;
         for (const g of part) {
           if (!current(g.id)) continue;
           const cands = found.get(g.id) || [];
@@ -452,6 +456,7 @@ export class Igdb {
       this.state.phase = 'details';
       const want = [...new Set([...ids.values()].map(([id]) => id))];
       const recs = want.length ? await this.details(want) : new Map();
+      if (retired()) return null;
       for (const [gameId, [igdbId, how]] of ids) {
         if (!current(gameId)) continue;
         const rec = recs.get(igdbId);
@@ -483,6 +488,7 @@ export class Igdb {
       if (counts.matched || counts.none) this.log?.info(`IGDB: ${counts.matched} games matched (${counts.by_steam} by Steam id, ${counts.by_title} by title), ${counts.none} without a match${counts.refreshed ? `, ${counts.refreshed} refreshed` : ''}`);
       return counts;
     } catch (err) {
+      if (retired()) return null;
       this.state.last_error = { at: Date.now(), message: err.message };
       this.log?.warn(`IGDB lookup failed: ${err.message}`);
       throw err;
@@ -510,7 +516,7 @@ export class Igdb {
   start() {
     const go = async () => {
       // a pass at a time, and passes back to back while a big library is being matched
-      for (let i = 0; i < 50 && this.configured() && !this.stopped; i++) {
+      for (let i = 0; i < 50 && !this.stopped && this.configured(); i++) {
         let c;
         try { c = await this.run(); } catch { return; }
         if (!c || !c.looked) return;

@@ -97,3 +97,20 @@ test('First import • a lost confirmation after commit never triggers another w
   assert.deepEqual(titles(),[['Orchard',42]]);
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+test('Import • a correction in a file needs its own review before replacing existing hours', UI, async t => {
+  const {page,rec,paste,titles,server} = await open(t);
+  await server.ok('/import', { method:'POST', body:{ games:[{ title:'Lighthouse', platform:'PC', playtime_minutes:3000 }] } });
+  await paste('title,platform,playtime_minutes,vestigo_source_minutes\nLighthouse,PC,2399,3000');
+  const result = page.locator('#imp-r');
+  assert.match(await result.innerText(), /50h.*39h 59m/);
+  assert.equal(await page.locator('#imp-review-0').count(), 0);
+  await page.locator('#imp-apply').click();
+  await page.locator('#imp-review-0').click();
+  assert.deepEqual(titles(), [['Lighthouse',3000]]);
+  await page.locator('#fx-go').click();
+  await page.locator('#imp-review-0').filter({hasText:'Saved'}).waitFor();
+  assert.deepEqual(titles(), [['Lighthouse',2399]]);
+  assert.deepEqual(invariantViolations(server.db), []);
+  assert.deepEqual(rec.pageErrors, []);
+});

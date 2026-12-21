@@ -1,3 +1,4 @@
+import { minutesValue } from '../util.js';
 import crypto from 'node:crypto';
 import { ProviderError } from './http.js';
 import { BRAND } from '../brand.js';
@@ -155,16 +156,21 @@ export function parsePlayHistory(data, now = Date.now()) {
   for (const t of data?.playHistories || []) {
     const id = key(t);
     if (!id || hidden.has(id)) continue;
-    const minutes = Math.max(0, Math.floor(Number(t.totalPlayedMinutes) || 0));
+    const value = minutesValue(t.totalPlayedMinutes);
+    const complete = Number.isFinite(value);
+    const minutes = complete ? value : 0;
     const first = time(t.firstPlayedAt); const last = time(t.lastPlayedAt);
     const device = t.platform || t.deviceType || null;
     const days = Number.isFinite(t.totalPlayedDays) ? t.totalPlayedDays : null;
     const it = out.get(id);
     if (!it) {
-      out.set(id, { extId: id, title: t.titleName || id, playtimeMin: minutes, recentMin: recent.get(id) || 0, firstPlayedAt: first, lastPlayedAt: last,
+      out.set(id, { extId: id, title: t.titleName || id, playtimeMin: minutes, ...(!complete ? { incompletePlaytime: true } : {}), recentMin: recent.get(id) || 0, firstPlayedAt: first, lastPlayedAt: last,
         iconUrl: t.imageUrl || null, coverUrl: t.imageUrl || null, meta: { device, played_days: days } });
       continue;
     }
+    // A game may have rows for both Switch generations. A subtotal is
+    // useful for the first import but cannot establish a counter reset.
+    if (!complete) it.incompletePlaytime = true;
     it.playtimeMin += minutes;
     if (first && (!it.firstPlayedAt || first < it.firstPlayedAt)) it.firstPlayedAt = first;
     if (last && (!it.lastPlayedAt || last > it.lastPlayedAt)) it.lastPlayedAt = last;

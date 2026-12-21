@@ -879,8 +879,8 @@ function fixPanel(g) {
   const same = g.entries.filter((x) => x.same_play);
   if (same.length) {
     groups.unshift(['Same play?', same.map((e) => row(`same:${e.id}`, icon('merge'),
-      `${esc(entryName(e))}: ${fmtMin(e.same_play.platform_min)}, your file: ${fmtMin(e.same_play.imported_min)}`,
-      `Counting ${fmtMin(e.playtime_min)}, the most either says, until you answer`, { warn: true }))]);
+      `${esc(entryName(e))} reports ${exactPlaytime(e.same_play.platform_min)} · Your file reports ${exactPlaytime(e.same_play.imported_min)}`,
+      `Currently counting ${exactPlaytime(e.playtime_min)}${e.adjustment_min ? ' with your correction' : ''}`, { warn: true }))]);
   }
   // a playthrough you typed that an account may count too
   if (g.same_play_questions?.length) {
@@ -972,13 +972,24 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   if (kind === 'days') return whichDaysSheet(g.which_days[Number(idStr)]);
   if (kind === 'addpt') return playthroughSheet(g);
   if (kind === 'dates') return datesSheet(g);
+  const refreshPlay = async () => {
+    try {
+      const latest = await api(`/games/${g.id}`, { live: true });
+      const pending = kind === 'same'
+        ? latest.entries.some(e => e.id === en.id && e.same_play)
+        : latest.same_play_questions?.some(q => `samept:${q.playthrough_id}:${q.entry_id}` === what);
+      if (pending) return openFix(latest, what);
+      toast('This question has already been resolved.');
+      rerender();
+    } catch (e) { fail(e); }
+  };
   if (kind === 'samept') {
     const [, pid, eid] = what.split(':').map(Number);
     const q = g.same_play_questions.find((x) => x.playthrough_id === pid && x.entry_id === eid);
-    const call = (same) => fixCall('/same-play', { body: { playthrough_id: pid, entry_id: eid, same } });
+    const call = (same) => fixCall('/same-play', { body: { playthrough_id: pid, entry_id: eid, same, expected: q.version } });
     const acct = esc(q.account_name);
     return fixSheet({
-      title: 'Same play, or two?',
+      title: 'Same play, or two?', onRefresh: refreshPlay,
       lead: `You added <b>${fmtMin(q.typed_minutes)}</b> on ${esc(q.played_on)}. <b>${acct}</b> counts <b>${fmtMin(q.reported_minutes)}</b> from before ${BRAND.name} was tracking it, and that may be the same play. Both count until you say.`,
       choices: [
         { id: 'same', label: `Same play: ${acct} already counts it`, desc: `Count ${acct}’s ${fmtMin(q.reported_minutes)}. Your dates hold ${fmtMin(Math.min(q.typed_minutes, q.reported_minutes))} of them.`, cta: 'Count it once', request: call(true) },
@@ -1021,15 +1032,20 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   }
   if (kind === 'same') {
     const sp = en.same_play;
-    const call = (answer) => fixCall('/same-play', { body: { entry_id: en.id, answer } });
+    const review = en.same_play_review;
+    const call = (answer) => fixCall('/same-play', { body: { entry_id: en.id, answer, expected: review?.version } });
     const acct = esc(entryName(en));
+    const account = review?.account_min ?? sp.platform_min;
+    const file = review?.file_min ?? sp.imported_min;
+    const keep = review?.keep_min ?? en.playtime_min;
+    const note = en.adjustment_min ? ' The choices below include your saved hours correction where it applies.' : '';
     return fixSheet({
-      title: 'Same play, or two?',
-      lead: `${platDot(en.platform)}<b>${acct}</b> says <b>${fmtMin(sp.platform_min)}</b>. A file you imported${sp.from ? ` (${esc(plat(sp.from).label)})` : ''} says <b>${fmtMin(sp.imported_min)}</b>. ${BRAND.name} counts the most, ${fmtMin(Math.max(sp.platform_min, sp.imported_min))}, until you say which is true.`,
+      title: 'Same play, or two?', onRefresh: refreshPlay,
+      lead: `${platDot(en.platform)}<b>${acct}</b> reported <b>${exactPlaytime(sp.platform_min)}</b>. Your file${sp.from ? ` (${esc(plat(sp.from).label)})` : ''} reported <b>${exactPlaytime(sp.imported_min)}</b>. You currently count <b>${exactPlaytime(keep)}</b>.${note}`,
       choices: [
-        { id: 'account', label: `Same play: ${acct} is right`, desc: `Count ${fmtMin(sp.platform_min)}. The file’s extra hours were a mistake or rounding.`, cta: `Count ${fmtMin(sp.platform_min)}`, request: call('account') },
-        { id: 'most', label: 'Same play: the file is right', desc: `Keep counting ${fmtMin(Math.max(sp.platform_min, sp.imported_min))}. The account missed some of it.`, cta: 'Keep the most', request: call('most') },
-        { id: 'separate', label: 'Two different plays', desc: `Count both: ${fmtMin(sp.platform_min)} here and ${fmtMin(sp.imported_min)} as a copy of its own (another console, another account).`, cta: 'Count both', request: call('separate') },
+        { id: 'account', label: `Use ${acct}’s hours`, desc: `Count ${exactPlaytime(account)}. Leave out the file’s extra hours.`, cta: `Count ${exactPlaytime(account)}`, request: call('account') },
+        { id: 'most', label: 'Keep my current total', desc: `Keep ${exactPlaytime(keep)}. These sources describe the same play.`, cta: `Keep ${exactPlaytime(keep)}`, request: call('most') },
+        { id: 'separate', label: 'Two different plays', desc: `Count ${exactPlaytime(account + file)} in total. Keep ${exactPlaytime(account)} here and ${exactPlaytime(file)} on a separate copy.`, cta: `Count ${exactPlaytime(account + file)}`, request: call('separate') },
       ],
     });
   }

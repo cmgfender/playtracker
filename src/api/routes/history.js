@@ -1,4 +1,5 @@
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
+import { samePlayReview } from '../../services/platforms.js';
 import { prepareSession } from './sessions.js';
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
@@ -62,16 +63,17 @@ export function register(r, app, ctx) {
   HISTORY_DOC.query = FIX_Q;
  HISTORY_DOC.returns = `the game.${FIX_RET}`;
   // ---------- "Same play?": a file and an account gave different hours for one copy ----------
-  const lastReported = (id) => db.prepare('SELECT playtime_min m FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC, id DESC LIMIT 1').get(id)?.m;
   r.get('/api/v1/same-play', () => {
     const rows = db.prepare(`SELECT e.*, a.name account_name, g.title game_title FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
-      WHERE json_extract(e.hist, '$.same_play') IS NOT NULL AND json_extract(e.hist, '$.same_play.answered') IS NULL ORDER BY g.title`).all();
+      WHERE e.excluded = 0 AND json_extract(e.hist, '$.same_play') IS NOT NULL AND json_extract(e.hist, '$.same_play.answered') IS NULL ORDER BY g.title`).all();
     return { items: rows.map((e) => {
-      const sp = JSON.parse(e.hist).same_play;
+      const h = JSON.parse(e.hist);
+      const sp = h.same_play;
+      const review = samePlayReview(db, e, h);
       return { entry_id: e.id, game_id: e.game_id, title: e.game_title, platform: e.platform, account_name: e.account_name, from: sp.from ?? null,
-        imported_min: sp.imported_min, platform_min: Math.max(sp.platform_min, lastReported(e.id) ?? 0), counted_min: e.playtime_min, at: sp.at ?? null };
+        imported_min: sp.imported_min, platform_min: review.platform_min, review, counted_min: e.playtime_min, at: sp.at ?? null };
     }).concat(playthroughQuestions(db)) };
-  }, { summary: '"Same play?" questions: copies where a file and the account gave different hours (the most is counted until you answer)', returns: '{ items: [{ entry_id, game_id, title, platform, account_name, from, imported_min, platform_min, counted_min, at }] }' });
+  }, { summary: '"Same play?" questions: copies where a file and the account gave different hours (the most is counted until you answer)', returns: '{ items: [{ entry_id, game_id, title, platform, account_name, from, imported_min, platform_min, counted_min, at, review }] }' });
 
   r.post('/api/v1/same-play', (c) => {
     if (c.body.playthrough_id != null) {
@@ -83,7 +85,7 @@ export function register(r, app, ctx) {
       const acct = db.prepare('SELECT a.name FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.id = ?').get(en)?.name || 'the account';
       const on = JSON.parse(p.meta || '{}').played_on || 'that platform';
       const label = c.body.same ? `Same play: ${acct} already counts the ${on} play of ${gameTitle(p.game_id)}` : `Two different plays of ${gameTitle(p.game_id)}: ${on} and ${acct}`;
-      return fix(c, { kind: 'same_play', label, scope: { games: [p.game_id] } }, () => tx(db, () => answerPlaythrough(db, pt, en, c.body.same, { settings: settings.all() })));
+      return fix(c, { kind: 'same_play', label, scope: { games: [p.game_id] } }, () => tx(db, () => answerPlaythrough(db, pt, en, c.body.same, { settings: settings.all(), expected: c.body.expected })));
     }
     const id = recordId(c.body.entry_id);
     const answer = String(c.body.answer || '');
@@ -91,35 +93,49 @@ export function register(r, app, ctx) {
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
     const h = JSON.parse(e.hist || '{}');
+    if (e.excluded) throw new HttpError(409, 'This copy is excluded. Include it again before reviewing its hours.');
     if (!h.same_play) throw new HttpError(409, 'There is no "Same play?" question for this copy');
-    const account = Math.max(h.same_play.platform_min || 0, lastReported(id) ?? 0);
+    if (h.same_play.answered) throw new HttpError(409, 'This question was already answered. Refresh the game or undo the earlier choice.');
+    const review = samePlayReview(db, e, h);
+    if (c.body.expected !== undefined && c.body.expected !== review.version) {
+      throw new HttpError(409, 'The hours changed. Review the latest totals before choosing.');
+    }
     const label = answer === 'most' ? `Kept the most hours for ${entryLabel(e)} of ${gameTitle(e.game_id)}`
       : answer === 'account' ? `Counted ${entryLabel(e)}'s own hours for ${gameTitle(e.game_id)}`
         : `Counted the imported hours of ${gameTitle(e.game_id)} as play of their own`;
     return fix(c, { kind: 'same_play', label, scope: { games: [e.game_id] } }, () => {
       let made = null;
-      // (the account's own number: only hours above it are taken off, and only from the history)
-      const drop = answer === 'most' ? 0 : Math.max(0, Math.min(e.playtime_min - account, e.baseline_min));
-      if (drop > 0) db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = baseline_min - ? WHERE id = ?').run(drop, drop, id);
+      // The edit follows the copy it was made on. If the user separates
+      // the file, move its edit with it. Never remove recorded sessions.
+      const fileEdit = h.same_play.file_adjustment || 0;
+      const accountEdit = (h.library_adjustment || 0) - fileEdit;
+      const drop = answer === 'most' ? 0 : e.playtime_min - review.account_min;
+      if (drop) db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = baseline_min - ? WHERE id = ?').run(drop, drop, id);
       if (answer === 'separate') {
         // the file's hours were other play: a copy of their own, beside the account's
         const now = Date.now();
         const plat = String(h.same_play.from || 'import').toLowerCase();
         const ext = `import:${normalizeTitle(e.title)}${db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?').get(plat, `import:${normalizeTitle(e.title)}`) ? `:${now}` : ''}`;
+        const fileTotal = review.file_min;
         made = Number(db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(e.game_id, plat, ext, e.title, h.same_play.imported_min, h.same_play.imported_min, now, now).lastInsertRowid);
-        db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.tracking_start', ?) WHERE id = ?").run(JSON.parse(e.hist || '{}').tracking_start || e.first_seen_at, made);
+          .run(e.game_id, plat, ext, e.title, fileTotal, fileTotal, now, now).lastInsertRowid);
+        const fileHistory = { separate_play: true, tracking_start: h.tracking_start || e.first_seen_at, ...(fileEdit ? { library_adjustment: fileEdit } : {}) };
+        db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(fileHistory), made);
       }
       h.same_play = { ...h.same_play, answered: answer, answered_at: Date.now() };
       const cur = JSON.parse(db.prepare('SELECT hist FROM entries WHERE id = ?').get(id).hist || '{}');
       // the answer sets the total: the platform's readings count from it again, with no offset kept
       // from before it (one left would put the hours taken off back on the next sync)
-      const { platform_offset: _o, platform_raw: _r, platform_high: _h, platform_low: _l, ...rest } = cur;
+      const { platform_offset: _o, platform_counter: _c, platform_raw: _r, platform_high: _h, platform_low: _l, ...rest } = cur;
+      if (fileEdit && answer !== 'most') {
+        if (accountEdit) rest.library_adjustment = accountEdit;
+        else delete rest.library_adjustment;
+      }
       db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...rest, same_play: h.same_play }), id);
       reinferMany(db, [id, ...(made ? [made] : [])], { settings: settings.all() });
       return { entry_id: id, answer, ...(made ? { new_entry_id: made } : {}) };
     });
-  }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
+  }, { query: FIX_Q, summary: 'Answer "Same play?" for a copy: most (keep the most hours), account (the account\'s own hours are right), separate (the file\'s hours were other play: a copy of their own)', body: '{ entry_id, answer: most | account | separate, expected?: review.version (use the same version for preview and save) }', returns: `{ entry_id, answer, new_entry_id? }.${FIX_RET}` });
 
   // ---------- playthroughs: a time you played a game, typed ----------
   // a play can be of the original of a version you have (MGS4 on PS3 in 2008, on the Master

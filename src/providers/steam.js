@@ -1,3 +1,4 @@
+import { minutesValue } from '../util.js';
 import { ProviderError, spacer } from './http.js';
 import { text, percent, cached } from '../services/achievements.js';
 
@@ -168,7 +169,7 @@ export const steam = {
     const items = games.map((g) => ({
       extId: String(g.appid),
       title: g.name || `App ${g.appid}`,
-      playtimeMin: Number(g.playtime_forever) || 0,
+      playtimeMin: minutesValue(g.playtime_forever),
       recentMin: Number(g.playtime_2weeks) || 0,
       recentWindowDays: 14,
       // games last played before Steam kept the date report 1 Jan 1970 + a day: no date

@@ -1,5 +1,6 @@
 // Entries (a game on one account) and sessions.
 import { createHash } from 'node:crypto';
+import { reinferMany } from '../../services/inference.js';
 import { rememberSessionEdit } from '../../services/session-revisions.js';
 import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
@@ -325,6 +326,22 @@ export function register(r, app, ctx) {
     )`).run(s.entry_id, s.ended_at ?? s.window_end, s.id);
   }
 
+  // Imported sessions attached to an account explain part of its total.
+  // A shorter session leaves more undated time. A longer one can only
+  // use the time still available. Keep independent manual logs additive.
+  function changeDuration(s, delta, pending = null) {
+    if (!delta) return;
+    if (s.account_id == null || s.source !== 'import') {
+      db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(delta, s.entry_id);
+      return;
+    }
+    const result = db.prepare('UPDATE entries SET baseline_min = baseline_min - ? WHERE id = ? AND baseline_min >= ?')
+      .run(delta, s.entry_id, delta);
+    if (!result.changes) throw new HttpError(409, 'That session would exceed the account total. Review the game’s hours first.');
+    if (pending) pending.add(s.entry_id);
+    else reinferMany(db, [s.entry_id], { settings: ctx.settings.all() });
+  }
+
   function changeSession(id, patch) {
     const s = db.prepare('SELECT s.*, e.platform, e.game_id, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
     if (!s) throw new HttpError(404, 'Session not found');
@@ -365,7 +382,7 @@ export function register(r, app, ctx) {
       if (st && en && !times && m !== s.minutes && (en - st === s.minutes * MIN || m * MIN > en - st)) { st = en - m * MIN; times = true; }
       else if (st && en && times && m * MIN > en - st) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
       sets.push('minutes = ?'); args.push(m);
-      db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min + ?) WHERE id = ?').run(m - s.minutes, s.entry_id);
+      changeDuration(s, m - s.minutes);
     }
     // A play from an import or linked account is subject to the same release
     // floor as a new manual session. Also recheck starts moved by a duration edit.
@@ -387,7 +404,7 @@ export function register(r, app, ctx) {
     if (times) updateManualLastPlayed(s);
   }
 
-  function removeSession(id) {
+  function removeSession(id, pending = null) {
     const s = db.prepare('SELECT s.*, e.account_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?').get(id);
     if (!s) throw new HttpError(404, 'Session not found');
     if (s.source === 'sync' || (s.source === 'inferred' && s.account_id != null)) {
@@ -399,7 +416,7 @@ export function register(r, app, ctx) {
     }
     rememberSessionEdit(db,s,null);
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
-    db.prepare('UPDATE entries SET playtime_min = MAX(0, playtime_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
+    changeDuration(s, -s.minutes, pending);
     updateManualLastPlayed(s);
     return 'deleted';
   }
@@ -440,6 +457,11 @@ export function register(r, app, ctx) {
     if (!['baseline', 'play', 'delete'].includes(action)) throw new HttpError(400, 'action must be baseline, play or delete');
     const n = `${ids.length} session${ids.length === 1 ? '' : 's'}`;
     const label = action === 'delete' ? `Deleted or took ${n} out of charts` : action === 'baseline' ? `Counted ${n} in the lifetime total only` : `Counted ${n} in charts again`;
-    return fix(c, { kind: 'bulk_sessions', label, scope: { sessions: ids } }, () => { for (const id of ids) action === 'delete' ? removeSession(id) : changeSession(id, { kind: action }); return { ok: true, count: ids.length }; });
+    return fix(c, { kind: 'bulk_sessions', label, scope: { sessions: ids } }, () => {
+      const pending = new Set();
+      for (const id of ids) action === 'delete' ? removeSession(id, pending) : changeSession(id, { kind: action });
+      if (pending.size) reinferMany(db, pending, { settings: ctx.settings.all() });
+      return { ok: true, count: ids.length };
+    });
   }, { summary: 'Bulk convert sessions to baseline/play or delete', body: '{ ids: number[], versions?: { [id]: version }, action: "baseline"|"play"|"delete" }', query: FIX_Q, returns: `{ ok, count }.${FIX_RET}` });
 }

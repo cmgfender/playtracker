@@ -2,6 +2,7 @@
 // file in ./routes register its routes, in the order they have always been registered (the first match wins).
 import { tx } from '../db.js';
 import { earliestLaunch } from '../services/release-evidence.js';
+import { samePlayReview } from '../services/platforms.js';
 import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta, matchVersion } from '../services/igdb.js';
@@ -95,6 +96,7 @@ function context(app) {
         const h = JSON.parse(e.hist || '{}');
         // the dates it can be told from, and where your dates disagree with them
         const ctx = e.baseline_min > 0 ? historyContext(db, e.id) : null;
+        const review = !e.excluded && h.same_play && !h.same_play.answered ? samePlayReview(db, e, h) : null;
         return {
           id: e.id, account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,
           adjustment_min: h.library_adjustment || 0, baseline_min: e.baseline_min, playtime_min: e.playtime_min, last_played_at: e.last_played_at, first_played_at: e.first_played_at, play_count: e.play_count,
@@ -106,7 +108,8 @@ function context(app) {
           platform_label: isPlaythrough(e) ? (JSON.parse(e.meta || '{}').played_on || PLAYED_ON[e.platform] || e.platform) : null,
           played_on: JSON.parse(e.meta || '{}').played_on || null,
           // a file and the account gave different hours: the most counts until you answer
-          same_play: h.same_play && !h.same_play.answered ? { imported_min: h.same_play.imported_min, platform_min: h.same_play.platform_min, from: h.same_play.from ?? null } : null,
+          same_play: review ? { imported_min: h.same_play.imported_min, platform_min: review.platform_min, from: h.same_play.from ?? null } : null,
+          ...(review ? { same_play_review: review } : {}),
           history: e.baseline_min > 0 ? {
             minutes: e.baseline_min,
             tracking_start: h.tracking_start || e.first_seen_at,

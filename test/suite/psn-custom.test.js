@@ -1495,6 +1495,24 @@ describe('Custom accounts: pushed reports', () => {
     }
   });
 
+  test('metadata updates without hours never confirm a reset of the custom counter', async tc => {
+    const t = await fresh(tc);
+    const acc = await linkCustom(t);
+    const totals = [];
+    for (const value of [600, null, undefined, undefined, 480, 630]) {
+      clock.set(T0 + totals.length * DAY);
+      const r = await t.report(acc.id, [{ id: 'a', title: 'Long Weekend', playtime_minutes: value }]);
+      assert.equal(r.status, 200);
+      totals.push(t.entry(acc.id, 'a').playtime_min);
+    }
+    assert.deepEqual(totals, [600, 600, 600, 600, 600, 630]);
+    for (const value of [false, true, [], [420], '   ']) {
+      const r = await t.api('POST', `/accounts/${acc.id}/report`, { games: [{ id: 'a', playtime_minutes: value }] });
+      assert.equal(r.status, 400);
+    }
+    assertHealthy(t);
+  });
+
   test('invalid playtime values never damage stored totals', async (tc) => {
     const t = await fresh(tc);
     const acc = await linkCustom(t);
