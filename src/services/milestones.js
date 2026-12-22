@@ -138,7 +138,7 @@ export const CATEGORIES = ['playtime', 'library', 'genres', 'series', 'achieveme
 // kinds counted per year, platform, game, genre or series
 const PER_SUBJECT = new Set(['year_hours', 'platform_hours', 'game_hours', 'genre_hours', 'genre_games', 'series_hours', 'series_games', 'series_years']);
 
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const platformName = (p) => PLATFORM[p] || PLAYED_ON[p] || (p ? p.replace(/^\w/, (c) => c.toUpperCase()) : p);
 const n = (x) => x.toLocaleString('en-US');
 const ordinal = (x) => { const t = x % 100; return `${n(x)}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][x % 10] || 'th'}`; };

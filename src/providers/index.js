@@ -2,6 +2,8 @@ import { steam } from './steam.js';
 import { xbox } from './xbox.js';
 import { psn } from './psn.js';
 import { nintendo } from './nintendo.js';
+import { retroachievements } from './retroachievements.js';
+import { romm } from './romm.js';
 import { modelFor } from '../services/model.js';
 
 // 'custom' accounts have no remote API: playtime is pushed to
@@ -46,7 +48,7 @@ const custom = {
 };
 
 // (looked up by names a request sends: nothing but these)
-export const providers = { __proto__: null, steam, xbox, psn, nintendo, custom };
+export const providers = { __proto__: null, steam, xbox, psn, nintendo, retroachievements, romm, custom };
 
 /** Every platform, or only those in `only` (the iPhone app can offer a subset; custom is always there). */
 export function providerInfo(only = null) {

@@ -22,6 +22,22 @@ export function familyOf(platform) {
   return s;
 }
 
+/** Accounts that hold games of many consoles, each copy naming its own (meta.device). */
+export const MANY_CONSOLES = new Set(['retroachievements', 'romm']);
+/** SQL: a copy's meta when its platform is one of those (elsewhere it can be large and says nothing here). */
+export const CONSOLE_META = `CASE WHEN e.platform IN (${[...MANY_CONSOLES].map((p) => `'${p}'`).join(', ')}) THEN e.meta END meta`;
+
+/**
+ * The family of a copy. RetroAchievements and RomM are services for many consoles: their SNES game
+ * is the same play as a file's SNES row, so a copy of theirs goes by the console it names.
+ */
+export function copyFamily(platform, meta) {
+  if (!MANY_CONSOLES.has(platform)) return familyOf(platform);
+  let m = meta;
+  if (typeof m === 'string') { try { m = JSON.parse(m); } catch { m = null; } }
+  return m?.device ? familyOf(playedOn(m.device).platform) : platform;
+}
+
 /**
  * A platform name from a file as one key (ENGINE-4): "Xbox 360", "X360" and "xbox360" are all x360,
  * "PS4" and "PlayStation 4" are ps4, so one console is one console in Legends and Lifetime. Only a

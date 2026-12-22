@@ -37,7 +37,9 @@ export const copyKey = 'icloud_sign_in_copy';
 export function missingSignIn({ platform, config = {}, state = {} }) {
   switch (platform) {
     case 'steam':
+    case 'retroachievements':
     case 'xbox': return !config.api_key;
+    case 'romm': return !config.token;
     case 'psn': return !config.npsso && !state.access_token && !state.refresh_token;
     case 'nintendo': return !config.sign_in_link && !config.session_token && !state.session_token;
     default: return false;
@@ -52,7 +54,7 @@ function accountBinding(a, config, state) {
   // Remember which empty token fields were already present. A later
   // explicit clear changes the binding just like a new sign-in does.
   const placeholders = SECRET_STATE.filter(key => Object.hasOwn(state, key));
-  return digest([a.created_at, config, state.account_id, state.steamid64, state.xuid, state.nsa_id, placeholders]);
+  return digest([a.created_at, config, state.account_id, state.steamid64, state.xuid, state.nsa_id, ...(state.ulid ? [state.ulid] : []), ...(state.romm_user ? [state.romm_user] : []), placeholders]);
 }
 
 function destinations(db) {
