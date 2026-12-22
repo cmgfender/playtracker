@@ -12,6 +12,7 @@ import { addPlaySteps } from './addplay.js';
 import { expectedGame, editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
+import { thumb, watchThumbs } from './capture-thumbs.js';
 
 // =====================================================================
 // Game detail
@@ -508,7 +509,8 @@ export async function game(view, id, stale) {
       box.innerHTML = `<div class="card capture-shelf"><div class="card-h"><h2>Captures</h2><a class="btn ghost sm" href="/captures?game=${g.id}" data-link>See all ${r.total}</a></div>
         <div class="capture-strip">${r.items.map((f) => `<a href="/captures?game=${g.id}&open=${f.id}" data-link aria-label="${esc(`Open ${f.name}`)}"><span class="capture-shot">${f.video
           ? `<video muted playsinline preload="metadata" tabindex="-1" src="${src(f)}#t=0.1"></video><span class="capture-video">${icon('play')} Clip</span>`
-          : `<img loading="lazy" decoding="async" alt="" src="${src(f)}">`}</span></a>`).join('')}</div></div>`;
+          : thumb(f.id)}</span></a>`).join('')}</div></div>`;
+      watchThumbs(box);
       // A capture that has left the folder since it was listed drops out; the card goes with the last one.
       for (const el of box.querySelectorAll('img, video')) {
         el.addEventListener('error', () => { el.closest('a').hidden = true; if (!box.querySelector('.capture-strip a:not([hidden])')) box.hidden = true; }, { once: true });

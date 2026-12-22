@@ -54,9 +54,11 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     if (inApp) await page.addInitScript(() => { window.vestigoApp = { mode: 'server', captureAlbum: true }; });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    const asked = [];
+    page.on('request', (r) => { const m = /\/captures\/(media|thumb)\//.exec(r.url()); if (m) asked.push(m[1] + ' ' + r.url().split('/').pop()); });
     page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`); });
     await page.goto(origin + url);
-    return { page, errors, ctx, done: () => ctx.close() };
+    return { page, errors, ctx, asked, done: () => ctx.close() };
   }
 
   test('the timeline has a heading a month, newest first, and what needs a game says so', async () => {
@@ -69,6 +71,26 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     assert.ok(months.length >= 3);
     assert.equal(await page.locator('.capture-grid article', { hasText: 'Needs review' }).count(), 2);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('tiles ask for small pictures as they come into view, never for the files themselves', async () => {
+    const { page, errors, asked, done } = await open('/captures', 390);
+    await page.waitForSelector('.capture-grid img[data-thumb][src]');
+    await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid img[data-thumb]')].filter((i) => i.naturalWidth).length >= 2);
+    assert.ok(asked.length > 0 && asked.every((what) => what.startsWith('thumb ')), asked.join());
+    assert.match(await page.locator('.capture-grid img[data-thumb][src]').first().getAttribute('src'), /^blob:/);
+    // a tab away and back draws them again without asking again
+    await page.locator('[data-filter="games"]').click();
+    await page.locator('[data-filter="all"]').click();
+    await page.waitForSelector('.capture-grid img[data-thumb][src]');
+    await page.waitForTimeout(300);
+    assert.equal(new Set(asked).size, asked.length, 'no picture was asked for twice');
+    // the viewer shows the file itself
+    await page.locator('.capture-grid article', { hasText: 'Hades' }).first().locator('[data-open]').click();
+    await page.waitForSelector('.capture-stage img');
+    assert.match(await page.locator('.capture-stage img').getAttribute('src'), /\/captures\/media\//);
     assert.deepEqual(errors, []);
     await done();
   });
