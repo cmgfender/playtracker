@@ -96,6 +96,31 @@ describe('Vestigo web UI: On this iPhone talks like a phone, not a server', UI, 
   });
 });
 
+describe('Vestigo web UI: the TrueAchievements script is a server feature', UI, () => {
+  for (const [name, runtime, offered] of [['on this iPhone it is not mentioned or found', 'ios', false], ['on a server it is offered and found', 'server', true]]) {
+    test(name, async () => {
+      const S = await startApp({ runtime });
+      const h = runtime === 'ios' ? await onDevice(S, '/settings#import') : await openPage(browser, S.origin, { viewport: DESKTOP, colorScheme: 'light' });
+      const { page } = h;
+      try {
+        if (offered) { await page.goto(`${S.origin}/settings#import`); await waitView(page); await h.settle(); }
+        const card = page.locator('#import');
+        await card.waitFor();
+        const t = await card.innerText();
+        assert.match(t, /GameTrack: in GameTrack/);
+        assert.match(t, /Yamtrack: in Yamtrack/);
+        assert.equal(/TrueAchievements/.test(t), offered);
+        assert.equal(await page.locator('a[href*="trueachievements"]').count(), offered ? 1 : 0);
+        await page.goto(`${S.origin}/settings`);
+        await waitView(page);
+        await page.locator('#set-q').fill('trueachievements');
+        await page.locator(offered ? '#set-hits .set-hit' : '#set-hits .set-none').first().waitFor();
+        clean(h);
+      } finally { await h.close(); S.close(); }
+    });
+  }
+});
+
 describe('Vestigo web UI: the first minutes with an empty library', UI, () => {
   let S;
   before(async () => { S = await startApp({ runtime: 'ios' }); });
