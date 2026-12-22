@@ -57,6 +57,31 @@ describe('the iPhone app feels native', UI, () => {
     } finally { await close(); }
   });
 
+  test('Back brings the library\'s covers with it, not their placeholders', async () => {
+    S.app.db.prepare("UPDATE games SET cover_url = '/icon-192.png'").run();
+    const { page, close } = await inApp('/library');
+    try {
+      await page.waitForFunction(() => document.querySelector('#lib-items img.ok'));
+      await page.locator('#lib-items a[href^="/game/"]').first().tap();
+      await page.waitForURL('**/game/*');
+      await still(page);
+      // what is drawn of the covers in sight at the moment the page starts to slide
+      await page.evaluate(() => {
+        const start = document.startViewTransition;
+        document.startViewTransition = (f) => start(() => f().then(() => {
+          const seen = [...document.querySelectorAll('#view img[data-fade]')].filter((i) => { const r = i.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; });
+          window.covers = { seen: seen.length, drawn: seen.filter((i) => getComputedStyle(i).opacity === '1').length };
+        }));
+      });
+      await page.locator('.top-back').tap();
+      await page.waitForURL('**/library');
+      await still(page);
+      const { seen, drawn } = await page.evaluate(() => window.covers);
+      assert.ok(seen > 2, 'covers are in sight');
+      assert.equal(drawn, seen);
+    } finally { S.app.db.prepare('UPDATE games SET cover_url = NULL').run(); await close(); }
+  });
+
   test('a tab switches at once, and Reduce Motion never slides', async () => {
     let h = await inApp('/');
     try {
