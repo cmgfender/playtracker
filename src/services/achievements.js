@@ -15,7 +15,7 @@
 //   3. else none
 
 import { scanRows } from '../util.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
+import { memo, listMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
 export const ACH_SLACK = 10 * 60_000;
@@ -212,6 +212,8 @@ export function importAchievements(db, entryId, items, { now = Date.now(), sourc
 
 // ---------------------------------------------------------------- summaries
 const pct = (n, total) => (total ? Math.floor((n * 1000) / total) / 10 : 0);
+/** More copies than this asked for at once are most of a library. */
+const MANY = 200;
 const SUMMARY = `SELECT a.entry_id, COUNT(*) total, SUM(a.unlocked) unlocked,
     SUM(a.points) points_total, SUM(CASE WHEN a.unlocked = 1 THEN a.points ELSE 0 END) points,
     MAX(CASE WHEN a.unlocked = 1 THEN a.unlocked_at END) last_unlocked_at,
@@ -256,7 +258,10 @@ export function summaryOf(r, fetchedAt = null, reported = null) {
 export function entrySummaries(db, entries) {
   const list = [...entries];
   if (!list.length) return new Map();
-  const rows = new Map(db.prepare(`${SUMMARY} WHERE a.entry_id IN (SELECT value FROM json_each(?)) GROUP BY a.entry_id`).all(JSON.stringify(list.map((e) => e.id))).map((r) => [r.entry_id, r]));
+  const read = (where, ...args) => new Map(db.prepare(`${SUMMARY} ${where} GROUP BY a.entry_id`).all(...args).map((r) => [r.entry_id, r]));
+  // a library's worth at once is counted for every copy, and kept until a list changes
+  const rows = list.length > MANY ? listMemo(db, 'ach-summaries', () => read(''))
+    : read('WHERE a.entry_id IN (SELECT value FROM json_each(?))', JSON.stringify(list.map((e) => e.id)));
   return new Map(list.map((e) => [e.id, rows.has(e.id) || (e.ach_v > 0 && !reportsUnlocks(e)) ? summaryOf(rows.get(e.id), e.ach_at ?? null, e.ach_total ?? null) : null]));
 }
 

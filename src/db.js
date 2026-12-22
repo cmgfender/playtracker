@@ -609,7 +609,7 @@ export function openDb(file) {
 export const LIBRARY_READS = {
   titles: { table: 'games', columns: ['id', 'title'] },
   shelf: { table: 'games', columns: ['cover_url', 'status', 'hidden', 'created_at', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'] },
-  owned: { table: 'entries', columns: ['id', 'account_id', 'game_id', 'platform', 'ext_id', 'title', 'playtime_min', 'last_played_at', 'first_played_at', 'last_session_at', 'first_seen_at', 'baseline_min', 'ach_total', 'excluded', 'meta', 'hist'] },
+  owned: { table: 'entries', columns: ['id', 'account_id', 'game_id', 'platform', 'ext_id', 'title', 'playtime_min', 'last_played_at', 'first_played_at', 'last_session_at', 'first_seen_at', 'baseline_min', 'ach_total', 'ach_v', 'excluded', 'meta', 'hist'] },
   facts: { table: 'game_meta', columns: ['game_id', 'igdb_id', 'name', 'release_date', 'ttb_main', 'ttb_extra', 'ttb_complete', 'cover_image'] },
   tags: { table: 'game_tags', columns: ['game_id', 'kind', 'name'] },
   sittings: { table: 'sessions', columns: ['id', 'entry_id', 'sync_id', 'source', 'kind', 'minutes', 'window_start', 'window_end', 'started_at', 'ended_at', 'note', 'created_at', 'confidence', 'device', 'basis'] },

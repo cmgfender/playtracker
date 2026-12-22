@@ -136,6 +136,8 @@ export const unlockMemo = (db, key, fn) => keptWhile(db, 'unlocks', key, fn);
 export const sittingMemo = (db, key, fn) => keptWhile(db, 'sittings', key, fn);
 /** The same for achievements' own columns alone, whatever copy they are in. */
 export const listMemo = (db, key, fn) => keptWhile(db, 'lists', key, fn);
+/** The same for sessions' own columns alone, those of no minutes too. */
+export const sessionMemo = (db, key, fn) => keptWhile(db, 'sessions', key, fn);
 /** The same for games' titles and their tags. */
 export const titleMemo = (db, key, fn) => keptWhile(db, 'titles', key, fn);
 /** The same for copies, their play and their unlocks: nothing of the games they are of. */
@@ -188,7 +190,7 @@ function keptWhile(db, part, key, fn) {
   return v;
 }
 const PARTS = { play: (r) => r.play, past: (r) => r.past, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
-  lists: (r) => r.unlocks, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
+  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
   library: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}` };
 function partOf(db, part) {
   const c = cacheOf(db);
