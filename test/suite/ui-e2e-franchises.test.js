@@ -191,6 +191,47 @@ describe('Vestigo web UI: legends and series', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('your life with a series: when you played each game, and your hours as covers, filling their box', async () => {
+    const game = async (title, year, minutes, daysAgo) => {
+      const g = (await S.ok('/games', { method: 'POST', body: { title } })).id;
+      S.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)").run(g, 7000 + g, title, Date.UTC(year, 5, 1));
+      await S.ok('/sessions', { method: 'POST', body: { game_id: g, minutes, ended_at: ago(daysAgo) } });
+      return g;
+    };
+    const re5 = await game('Resident Evil 5', 2009, 400, 30);
+    await game('Resident Evil 6', 2012, 200, 20);
+    await game('Resident Evil Village', 2021, 100, 10);
+    for (const viewport of [PHONE_SMALL, DESKTOP]) {
+      const h = await openPage(browser, S.origin, { viewport });
+      const { page } = h;
+      try {
+        await page.goto(`${S.origin}/legend/series/resident-evil`);
+        await waitView(page);
+        assert.match(await page.locator('.sp-there').innerText(), /You came to each of them later\. (Resident Evil )?5 waited longest: \d+ years\./);
+        assert.equal(await page.locator('.chart.there .ln').count(), 3);
+        assert.match(await page.locator('.chart.there .ln[data-href="/game/' + re5 + '"]').getAttribute('data-tip'), /years after it came out/);
+        const share = await page.locator('.sp-mosaic').evaluate((el) => {
+          const area = (e) => { const r = e.getBoundingClientRect(); return r.width * r.height; };
+          return [...el.children].map((li) => Math.round((area(li) / area(el)) * 100));
+        });
+        assert.deepEqual(share, [57, 29, 14], 'each box its share of the hours, and no gap');
+        const o = await overflow(page, viewport.width);
+        assert.ok(o.doc <= o.client, JSON.stringify(o));
+        assert.deepEqual(await labelViolations(page), []);
+        await page.locator('.sp-mosaic a').first().click();
+        await page.waitForURL(`**/game/${re5}`);
+        clean(h);
+      } finally { await h.close(); }
+    }
+    // two games of Halo are too few for a picture
+    const h = await openPage(browser, S.origin, { viewport: DESKTOP });
+    try {
+      await h.page.goto(`${S.origin}/legend/series/halo`);
+      await waitView(h.page);
+      assert.equal(await h.page.locator('.sp-you').count(), 0);
+    } finally { await h.close(); }
+  });
+
   test('the game page: its place in the series and the main games either side', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });
     try {

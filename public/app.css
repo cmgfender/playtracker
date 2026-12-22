@@ -2710,6 +2710,43 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .sp-pick p { margin: 0; line-height: 1.4; }
 .sp-pick .btn { margin-top: 8px; }
 
+/* your life with it: when you played each, and where the hours went */
+.sp-you { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
+.sp-you.one { grid-template-columns: 1fr; }
+.sp-you > .card { margin: 0 !important; display: flex; flex-direction: column; }
+.chart.there { height: 290px; flex: 1 1 auto; }
+.chart.there text { fill: var(--muted); font-size: 11px; }
+.chart.there .nm { fill: var(--text); font-weight: 600; }
+.chart.there .rail { font-weight: 700; }
+.chart.there .gl { stroke: var(--line); stroke-dasharray: 2 4; }
+.chart.there .rl { stroke: var(--line); stroke-width: 2; }
+.chart.there .ln { cursor: pointer; }
+.chart.there .hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }
+.chart.there .cv { fill: none; stroke: color-mix(in oklab, var(--sp-mark) 45%, var(--muted)); stroke-width: 2; opacity: .6; transition: opacity .15s; }
+.chart.there circle { fill: color-mix(in oklab, var(--sp-mark) 45%, var(--muted)); stroke: var(--panel); stroke-width: 1.5; }
+.chart.there .new .cv { stroke: var(--sp-mark); stroke-width: 3; opacity: 1; }
+.chart.there .new circle { fill: var(--sp-mark); }
+.chart.there svg:has(.ln:hover, .ln.kf) .ln:not(:hover, .kf) { opacity: .25; }
+.chart.there :is(.ln:hover, .ln.kf) .cv { stroke-width: 4; opacity: 1; }
+.sp-there-k { margin: 8px 0 0; }
+.sp-mosaic { position: relative; list-style: none; margin: 0; padding: 0; aspect-ratio: 16 / 10; flex: 1 1 auto; border-radius: 12px; overflow: hidden; }
+.sp-mosaic > li { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); padding: 1.5px; container-type: size; }
+.sp-mosaic :is(a, .bx) { position: absolute; inset: 1.5px; overflow: hidden; border-radius: 5px; color: #fff; text-decoration: none; background: linear-gradient(150deg, color-mix(in oklab, var(--sp-a) 88%, #fff 4%), color-mix(in oklab, var(--sp-a) 62%, #05070d)); }
+.sp-mosaic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; transition: transform .35s; }
+.sp-mosaic a:hover img { transform: scale(1.05); }
+.sp-mosaic a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 1; }
+.sp-mosaic .t { position: absolute; inset: auto 0 0; display: grid; padding: 22px 7px 7px; font-size: 0.75rem; line-height: 1.2; background: linear-gradient(transparent, rgba(5, 7, 13, .86)); }
+.sp-mosaic .t b { font-size: max(0.625rem, min(1.25rem, max(0.75rem, 9cqi), calc((100cqi - 17px) * 1.55 / var(--w, 9)))); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; hyphens: auto; }
+.sp-mosaic .bx { background: color-mix(in oklab, var(--sp-a) 30%, #1a2030); }
+@container (max-width: 66px) or (max-height: 44px) { .sp-mosaic .t { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .sp-mosaic img, .chart.there .cv { transition: none; } .sp-mosaic a:hover img { transform: none; } }
+@media (max-width: 900px) { .sp-you { grid-template-columns: 1fr; } }
+@media (max-width: 600px) {
+  .chart.there { height: 250px; }
+  .sp-mosaic { aspect-ratio: 1; }
+  .sp-mosaic > li { left: var(--tx); top: var(--ty); width: var(--tw); height: var(--th); }
+}
+
 .sp-two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .sp-two.one { grid-template-columns: 1fr; }
 .sp-side { display: grid; gap: 16px; min-width: 0; }

@@ -1,11 +1,12 @@
 // A series' page (/legend/series/:id), made of what makes that series itself: its colours and your
 // covers at the top with every main game as a step, the map of how its games really relate (Zelda's
 // timeline that splits in three, who lived through which Resident Evil), what to play next and why,
-// your story in it, and all of its games (franchises.js).
+// your life with it in two pictures (series-you.js), your story in it, and all of its games (franchises.js).
 import { esc, fmtMin, fmtDate, icon, plural, imgSrc } from '../app.js';
 import { prose } from './shared.js';
 import { addGameModal } from './when.js';
 import { BRAND } from '../brand.js';
+import { youCards } from './series-you.js';
 import { franchiseBody, paceWords, youWords, shortTitle, seriesTile, nameIn, lookVars, stateWords } from './franchises.js';
 
 const PLAYED = new Set(['finished', 'playing', 'played', 'dropped']);
@@ -135,7 +136,7 @@ function storyCards(l, f, chart) {
 /** The whole page. `parts`: what the legend pages share (its standing among your series, the hours by year). */
 export function seriesPage(view, l, { back, standing, chart, mount }) {
   const f = l.series_detail;
-  view.innerHTML = `${back}${hero(l, f, standing)}${mapCard(f)}${picksCard(f)}<div style="${lookVars(f)}">${storyCards(l, f, chart)}</div><div id="lg-series" style="${lookVars(f)}"></div>`;
+  view.innerHTML = `${back}${hero(l, f, standing)}${mapCard(f)}${picksCard(f)}<div style="${lookVars(f)}">${youCards(f)}${storyCards(l, f, chart)}</div><div id="lg-series" style="${lookVars(f)}"></div>`;
   mount(view);
   franchiseBody(view.querySelector('#lg-series'), f);
   view.addEventListener('click', (e) => {
