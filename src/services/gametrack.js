@@ -12,17 +12,21 @@
 //    IGDB does ("Metroid Prime 4: Beyond"), the platform as it sells it ("... - Nintendo Switch 2
 //    Edition"), and owned_platform can be wrong, so the ids decide
 //  - the diary's play sessions are dated evidence too, for the platform they came from
-//  - status, rating and cover fill in only where Vestigo has none; wish-listed games are added
+//  - every game comes in, played or not, once per platform it is on: hours GameTrack has for two
+//    platforms are two copies, and a game owned and never played is a copy without time
+//  - two games that share a title (a remake and its original) are told apart by their release years
+//  - status, rating and cover fill in only where Vestigo has none
 //  - the achievements / trophies themselves join the platforms' lists (see gameTrackAchievements)
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
 import { importedStatus } from './status.js';
 import { tx } from '../db.js';
 import { normalizeTitle } from './titles.js';
-import { findOrCreateGame } from './library.js';
 import { parseCsv, importRows } from './importer.js';
 import { mergeEvidence, reinferMany, relearnStyle } from './inference.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements, nameKey, ACH_VERSION } from './achievements.js';
+import { familyOf, markSamePlay, beyondRounding, NO_PLATFORM } from './platforms.js';
+import { playedOn, PLAYED_ON } from './playedon.js';
 import { HttpError } from '../util.js';
 
 const STATUS = [
@@ -34,6 +38,11 @@ const STATUS = [
   [/paused|on hold|shelved/i, 'paused'],
   [/wanted|wish/i, 'wishlist'],
 ];
+// games.csv's game_state, where the export has it (GameTrack 7): the status the app shows. The
+// "status" text beside it is an older version's, blank or out of date for many games.
+const STATE = { 1: 'paused', 2: 'playing', 4: 'beaten', 5: 'dropped', 6: 'wishlist' };
+const STATE_OWNED = '3'; // in the collection: no status, unless it is up next
+const ALL_ACHIEVED = '3'; // completion_state: 1 the story, 2 the extras too, 3 everything
 // owned_platform -> platform family used for imported entries
 const PLATFORM = [
   [/switch|nintendo/i, 'switch'],
@@ -41,7 +50,60 @@ const PLATFORM = [
   [/xbox|xone|x360|series x|xsx|xss/i, 'xbox'],
   [/^pc$|windows|steam deck|mac|linux/i, 'pc'],
 ];
-const SYNCED_FAMILY = { pc: ['steam', 'xbox'], xbox: ['xbox'], psn: ['psn'], steam: ['steam'], switch: ['nintendo'] };
+const SYNCED_FAMILY = { pc: ['steam', 'xbox'], xbox: ['xbox'], psn: ['psn'], steam: ['steam'], switch: ['nintendo'], import: ['steam', 'xbox', 'psn', 'nintendo'] };
+const ACCOUNT = 'GameTrack';
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const ROUNDING = 2; // minutes GameTrack's own figures for the same play differ by
+
+/** The platform an owned game's copy is on: a family an account can track, an older console, or null (GameTrack doesn't say). */
+function ownedPlatform(text) {
+  const said = String(text || '').trim();
+  const key = playedOn(said).platform;
+  // ("Nintendo" and "PlayStation" alone are the services, not the NES and the first PlayStation)
+  const console_ = key !== 'other' && PLAYED_ON[key] && !/^(nintendo|playstation)$/i.test(said);
+  if (console_ && !['pc', 'xbox', 'nintendo', 'psn'].includes(familyOf(key)) && !['mac', 'psp'].includes(key)) return key;
+  return PLATFORM.find(([re]) => re.test(said))?.[1] || null;
+}
+
+/** The status GameTrack shows for a game, and whether it is the current one (not an older version's text). */
+function statusOf(g) {
+  const text = STATUS.find(([re]) => re.test(g.status || ''))?.[1] || null;
+  const state = String(g.game_state ?? '').trim();
+  if (state === STATE_OWNED) return { status: Number(g.completion_state) > 0 ? finished(g) : text === 'backlog' ? text : null, current: true };
+  if (!STATE[state]) return { status: text, current: false };
+  return { status: STATE[state] === 'beaten' ? finished(g) : STATE[state], current: true };
+}
+const finished = (g) => (String(g.completion_state ?? '').trim() === ALL_ACHIEVED ? 'completed' : 'beaten');
+
+/** The release year, when the export knows it (it writes 1970 and 4001 for "not known"). */
+function releaseYear(g) {
+  const y = Number(String(g.release_date || '').slice(0, 4));
+  return y > 1970 && y <= 2100 ? y : null;
+}
+
+/**
+ * The diary's sessions of one platform as sessions of a copy. Most name only a day (midnight, or a
+ * whole hour that was midnight where the phone was): those are kept as play some time that day.
+ */
+function diarySessions(diary, now) {
+  const byStart = new Map();
+  for (const d of diary) {
+    const at = t(d.date);
+    const minutes = Math.round(Number(d.hours_played) * 60);
+    if (!at || !(minutes > 0)) continue;
+    let s = { started_at: at, ended_at: at + minutes * MIN };
+    if (at % HOUR === 0) {
+      const day = new Date(at + (new Date(at).getUTCHours() > 12 ? 12 * HOUR : 0));
+      const [y, m, n] = [day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()];
+      s = { day_only: true, started_at: new Date(y, m, n).getTime(), ended_at: Math.min(now, new Date(y, m, n + 1).getTime() - 1000) };
+    }
+    if (s.started_at >= now) continue;
+    const had = byStart.get(s.started_at);
+    if (had) { had.minutes += minutes; if (!had.day_only) had.ended_at += minutes * MIN; } else byStart.set(s.started_at, { ...s, minutes });
+  }
+  return [...byStart.values()].sort((a, b) => b.started_at - a.started_at);
+}
 
 const t = (v) => {
   if (!v) return null;
@@ -162,12 +224,24 @@ function mergeAchievements(db, work, res, now) {
   res.achievement_entries = entries.size;
 }
 
+const tableName = (k) => ({ playStationGames: 'playstation_games', diaryEntries: 'diary' }[k] || k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`));
+
 /** Find GameTrack's CSV tables in an unzipped export (any folder depth). */
 export function gameTrackTables(files) {
   const tables = {};
+  let counts = {};
   for (const [name, buf] of files) {
     const m = /(?:^|\/)([a-z_]+)\.csv$/i.exec(name);
-    if (m) tables[m[1].toLowerCase()] = parseCsv(buf.toString('utf8'), { commaOnly: true });
+    if (m) tables[m[1].toLowerCase()] = parseCsv(buf.toString('utf8'), { commaOnly: true, rejoin: true });
+    else if (/(?:^|\/)manifest\.json$/i.test(name)) {
+      try { counts = JSON.parse(buf.toString('utf8')).counts || {}; } catch { /* the tables are what is read */ }
+    }
+  }
+  if (tables.games) {
+    // GameTrack says how many rows it wrote: a table read short is told, never passed over
+    const unread = Object.entries(counts).map(([k, n]) => [tableName(k), Number(n)])
+      .filter(([k, n]) => tables[k] && Number.isSafeInteger(n) && n !== tables[k].length).map(([table, wrote]) => ({ table, wrote, read: tables[table].length }));
+    Object.defineProperty(tables, 'unread', { value: unread });
   }
   if (!tables.games) throw new HttpError(400, 'No games.csv found - is this a GameTrack export?');
   return tables;
@@ -175,10 +249,21 @@ export function gameTrackTables(files) {
 
 export function importGameTrack(db, tables, { settings = null, now = Date.now() } = {}) {
   const res = {
-    gametrack_games: tables.games.length, anchored_entries: 0, anchors: 0, statuses: 0, dates: 0, ratings: 0, covers: 0,
-    wishlist_added: 0, imported_titles: 0, skipped_synced: 0, skipped_no_playtime: 0, hidden: 0,
+    gametrack_games: tables.games.length, anchored_entries: 0, anchors: 0, statuses: 0, dates: 0, ratings: 0, covers: 0, notes: 0,
+    wishlist_added: 0, imported_titles: 0, skipped_synced: 0, hidden: 0,
+    // games owned and never played (or with no hours known), added without time
+    unplayed_added: 0,
     // the games whose hours are added as history, for the preview to name (the part that adds time)
     hours_added: [], already_imported: 0,
+    // games an account here counts fewer hours of than GameTrack: raised to GameTrack's, "Same play?" asks
+    hours_raised: [],
+    // rows of one title taken as one game, and titles that are two games
+    joined_titles: [], separate_titles: [],
+    // start and finish dates GameTrack stamped on many games at once: no dates of play
+    dates_left_out: 0,
+    // tables with fewer or more rows than GameTrack says it wrote, and what Vestigo has no place for
+    unread: tables.unread || [],
+    not_carried: { lists: 0, list_games: 0, challenges: tables.challenges?.length || 0, events: tables.tracked_events?.length || 0 },
     // games given the IGDB entry GameTrack has for them (see takeMatch)
     matches: 0,
     // achievements / trophies: new rows, rows the entry had already (by id or name), of those the
@@ -205,6 +290,8 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   const hidden = new Set((tables.hidden_games || []).map((h) => normalizeTitle(h.name)));
   const wishLists = new Set((tables.lists || []).filter((l) => /wish/i.test(`${l.list_type} ${l.list_name}`)).map((l) => l.uuid));
   const wished = new Set((tables.game_lists || []).filter((g) => wishLists.has(g.list_uuid)).map((g) => g.game_uuid));
+  res.not_carried.lists = (tables.lists || []).length - wishLists.size;
+  res.not_carried.list_games = (tables.game_lists || []).filter((g) => !wishLists.has(g.list_uuid)).length;
 
   // dates GameTrack stamped on many games at once (its own first import) say nothing about play
   const stampCount = new Map();
@@ -213,11 +300,24 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     if (v) stampCount.set(v, (stampCount.get(v) || 0) + 1);
   }
   const real = (v) => (v && (stampCount.get(String(v).slice(0, 16)) || 0) <= 5 ? t(v) : null);
+  for (const g of tables.games) for (const k of ['start_date', 'finish_date']) if (t(g[k]) && !real(g[k])) res.dates_left_out++;
   // GameTrack's own start and finish dates: when you started it, and (by its status) beat, completed
   // or dropped it. Its stamped dates are no dates (real)
-  const datesOf = (g, status) => {
-    const start = real(g.start_date); const finish = real(g.finish_date);
-    const col = STATUS_DATE[status];
+  // The diary keeps the dates a game itself no longer shows (started, finished, abandoned): they
+  // fill in for a blank or stamped one, and say what a finish date was when the status doesn't
+  const eventsOf = by((tables.diary || []).filter((d) => /^(started|finished|abandoned)$/i.test(d.kind || '')), 'game_uuid');
+  const together = new Map();
+  for (const list of eventsOf.values()) {
+    for (const v of new Set(list.map((d) => String(d.date).slice(0, 16)))) together.set(v, (together.get(v) || 0) + 1);
+  }
+  const datesOf = (game, g, status) => {
+    const events = (kind) => (eventsOf.get(g.uuid) || []).filter((d) => d.kind.toLowerCase() === kind && together.get(String(d.date).slice(0, 16)) <= 5)
+      .map((d) => real(d.date)).filter(Boolean).sort((a, b) => a - b);
+    // (marked "playing" again, a game played for years was not started that day)
+    const started = events('started').find((at) => !game.played || at <= game.played + 24 * HOUR);
+    const start = real(g.start_date) ?? started;
+    const col = STATUS_DATE[status] ?? (status ? null : events('abandoned').length ? 'dropped_on' : events('finished').length ? 'beaten_on' : null);
+    const finish = real(g.finish_date) ?? events(col === 'dropped_on' ? 'abandoned' : 'finished').at(-1);
     return { started_on: start ? dayOf(start) : null, ...(col && finish ? { [col]: dayOf(finish) } : {}) };
   };
 
@@ -235,8 +335,9 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   const getGame = db.prepare(`SELECT g.id, g.status, g.rating, g.cover_url, (SELECT COALESCE(SUM(playtime_min), 0) FROM entries WHERE game_id = g.id AND excluded = 0) minutes,
       EXISTS (SELECT 1 FROM entries WHERE game_id = g.id AND account_id IS NOT NULL) held
     FROM games g WHERE g.id = ?`);
-  const setStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status = 'unset'");
+  const setStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist') AND status <> ?");
   const setRating = db.prepare('UPDATE games SET rating = ?, updated_at = ? WHERE id = ? AND rating IS NULL');
+  const setNotes = db.prepare("UPDATE games SET notes = ?, updated_at = ? WHERE id = ? AND COALESCE(notes, '') = ''");
   const setCover = db.prepare('UPDATE games SET cover_url = ? WHERE id = ? AND cover_url IS NULL');
   // GameTrack keeps each game's IGDB id. For a game this import brings it is the one you picked there
   // (a wish-listed "Fable" is the 2027 one, not the 2004 game its title alone finds); for a game an
@@ -259,53 +360,182 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     dropTags.run(gameId);
     res.matches++;
   };
-  // a wish-listed game gets a 0-minute entry, so the library lists it and keeps it like any game
-  const addWish = db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, last_synced_at)
-    SELECT NULL, ?, ?, ?, ?, 0, ?, ? WHERE NOT EXISTS (SELECT 1 FROM entries WHERE game_id = ?)`);
-  const localEntry = db.prepare('SELECT game_id FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
-  const importedBefore = db.prepare('SELECT playtime_min FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
+  // the copies earlier imports of a GameTrack file made of a game, by the name its copies are filed under
+  const importedCopies = db.prepare('SELECT id, game_id, platform, playtime_min, baseline_min, excluded FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id');
+  const copiesOf = (game) => importedCopies.all(`import:${game.account.toLowerCase()}:${game.norm}`);
+  const copyOn = (copies, platform) => copies.find((e) => e.platform === platform) ?? copies.find((e) => familyOf(e.platform) === familyOf(platform));
+  const setPlatform = db.prepare('UPDATE entries SET platform = ? WHERE id = ?');
+  const entriesOf = db.prepare('SELECT id, platform, account_id, playtime_min, excluded FROM entries WHERE game_id = ?');
+  const startsOf = db.prepare("SELECT COALESCE(started_at, window_start, window_end) t FROM sessions WHERE entry_id = ? AND kind = 'play'");
   // the PlayStation entry whose stored trophies carry a trophy set's id (a synced one first)
   const npEntry = new Map();
   if (achRows.get('psn').size) {
     for (const r of db.prepare(`SELECT DISTINCT e.id, e.account_id IS NULL local, substr(a.ach_id, 1, instr(a.ach_id, ':') - 1) np FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.platform = 'psn' AND instr(a.ach_id, ':') > 1 ORDER BY local, e.id`).all()) if (!npEntry.has(r.np)) npEntry.set(r.np, r.id);
   }
-  const achWork = []; // [{ entryId | null, platform, norm, items }]: the entry, else the title imported below
 
+  // ---- the games: one per title, except that two releases of a title years apart are two games
+  const titles = new Map();
+  for (const g of tables.games) {
+    const title = String(g.title || '').trim();
+    if (!title) continue;
+    const norm = normalizeTitle(title);
+    if (hidden.has(norm)) { res.hidden++; continue; }
+    if (!titles.has(norm)) titles.set(norm, []);
+    const same = titles.get(norm);
+    const year = releaseYear(g);
+    // (with title merging off, every row stays a game of its own)
+    let game = settings?.auto_merge_titles !== false && same.find((x) => year == null || x.year == null || Math.abs(x.year - year) <= 1);
+    if (!game) same.push(game = { title, norm, year, rows: [], account: ACCOUNT, second: false });
+    game.year ??= year;
+    game.rows.push(g);
+  }
+  const games = [];
+  for (const same of titles.values()) {
+    for (const game of same) {
+      const rowsOf = (m) => game.rows.flatMap((g) => m.get(g.uuid) || []);
+      const once = (rows, key) => [...new Map(rows.map((r) => [r[key] || r, r])).values()];
+      Object.assign(game, {
+        steam: once(rowsOf(steamOf), 'appid'), xbox: rowsOf(xboxOf), ps: once(rowsOf(psOf), 'np_communication_id'),
+        nin: rowsOf(ninOf), plays: rowsOf(playsOf), diary: rowsOf(diaryOf),
+      });
+      game.hours = Math.max(...game.rows.map((g) => Number(g.hours_played) || 0));
+      // the row played most speaks first where two disagree (a status, a rating)
+      game.rows.sort((a, b) => (Number(b.hours_played) || 0) - (Number(a.hours_played) || 0));
+      if (game.rows.length > 1) res.joined_titles.push([...new Set(game.rows.map((g) => String(g.title).trim()))].join(' + '));
+      games.push(game);
+    }
+    if (same.length > 1) {
+      // the first is filed under the title alone, as every import has done; the others also by their
+      // IGDB id, and keep that name in the next export, whichever was played most by then
+      res.separate_titles.push(same[0].title);
+      const named = (game) => `${ACCOUNT} ${Number(game.rows[0].igdb_id) || game.year || same.indexOf(game) + 1}`;
+      const free = same.filter((x) => !importedCopies.all(`import:${named(x).toLowerCase()}:${x.norm}`).length);
+      const first = (free.length ? free : same).reduce((a, x) => (x.hours > a.hours ? x : a));
+      for (const x of same) if (x !== first) { x.second = true; x.account = named(x); }
+      games.push(...games.splice(-same.length).sort((a, b) => a.second - b.second));
+    }
+  }
+  // (a synced copy a game of the file names by its id is that game's, not its namesake's)
+  const claimed = new Map();
+  for (const game of games) {
+    game.xboxIds = [...new Set(game.xbox.flatMap((x) => [x.title_id, x.modern_title_id]).filter(Boolean))];
+    for (const e of [...game.steam.map((s) => ext('steam', s.appid)), ...game.xboxIds.map((id) => ext('xbox', id)), ...game.ps.map((p) => ext('psn', p.title_id)), ...game.nin.map((n) => ext('nintendo', n.title_id))]) {
+      if (e && !claimed.has(e.id)) claimed.set(e.id, game);
+    }
+  }
+  const namesakes = (game) => (syncedByTitle.get(game.norm) || []).filter((e) => (claimed.get(e.id) ?? game) === game);
+
+  /** The copies of a game GameTrack knows, one per platform, each with its own minutes. */
+  const copiesIn = (game) => {
+    const { steam, xbox, ps, nin, plays, diary } = game;
+    const copies = new Map();
+    const add = (platform, minutes, more = {}) => {
+      const had = [...copies.values()].find((c) => familyOf(c.platform) === familyOf(platform));
+      if (had) had.minutes = Math.max(had.minutes, minutes);
+      else copies.set(platform, { platform, minutes, ...more });
+    };
+    const sum = (rows, minutes) => Math.round(rows.reduce((a, r) => a + (minutes(r) || 0), 0));
+    const times = (rows, key) => rows.map((r) => t(r[key])).filter(Boolean);
+    const least = (list) => (list.length ? Math.min(...list) : null);
+    const most = (list) => (list.length ? Math.max(...list) : null);
+    // what each platform told GameTrack: minutes, first and last played
+    if (nin.length) add('switch', sum(nin, (n) => Number(n.total_played_minutes)), { listed: true, first: least(times(nin, 'first_played_at')), last: most(times(nin, 'last_played')) });
+    if (ps.length) {
+      add('psn', sum(ps, (p) => Number(p.play_duration) * 60), { listed: true, first: least(times(ps, 'first_played')), last: most(times(ps, 'last_played')),
+        playCount: sum(ps, (p) => Number(p.play_count)) || undefined });
+    }
+    if (steam.length) add('steam', sum(steam, (s) => Number(s.playtime_forever)), { listed: true, first: null, last: most(times(steam, 'last_played')) });
+    if (xbox.length) add('xbox', 0, { listed: true, first: null, last: most(times(xbox, 'last_time_played')) });
+    // the game's own hours repeat one of those, or are hours only GameTrack has: Xbox's (it lists no
+    // minutes of its own), else what you typed for the platform you own it on
+    const typed = new Map();
+    for (const g of game.rows) {
+      const known = [...(ninOf.get(g.uuid) || []).map((n) => Number(n.total_played_minutes)), ...(psOf.get(g.uuid) || []).map((p) => Number(p.play_duration) * 60),
+        ...(steamOf.get(g.uuid) || []).map((s) => Number(s.playtime_forever)), ...[...copies.values()].map((c) => c.minutes)];
+      known.push([...copies.values()].reduce((a, c) => a + c.minutes, 0));
+      const own = playsOf.get(g.uuid) || [];
+      const minutes = Math.round(Math.max(Number(g.hours_played) || 0, own.reduce((a, p) => a + (Number(p.play_hours) || 0), 0)) * 60);
+      if (!(minutes > 0) || known.some((k) => k > 0 && Math.abs(k - minutes) <= ROUNDING)) continue;
+      const platform = (xboxOf.get(g.uuid) || []).length ? 'xbox' : ownedPlatform(g.owned_platform) ?? own.map((p) => ownedPlatform(p.platform)).find(Boolean)
+        ?? [...copies.keys()][0] ?? 'import';
+      if (!typed.has(platform)) typed.set(platform, []);
+      // (two rows of one game with the same hours are one play)
+      if (!typed.get(platform).some((m) => Math.abs(m - minutes) <= ROUNDING)) typed.get(platform).push(minutes);
+    }
+    for (const [platform, list] of typed) add(platform, list.reduce((a, m) => a + m, 0));
+    if (!copies.size) add(game.rows.map((g) => ownedPlatform(g.owned_platform)).find(Boolean) ?? 'import', 0);
+    const list = [...copies.values()];
+
+    const starts = [...game.rows.map((g) => real(g.start_date)), ...plays.map((p) => real(p.date_started))].filter(Boolean);
+    const ends = [...game.rows.map((g) => real(g.finish_date)), ...plays.map((p) => real(p.date_finished)), ...times(xbox, 'last_time_played')].filter(Boolean);
+    for (const c of list) {
+      const source = SYNCED_FAMILY[c.platform]?.length === 1 ? SYNCED_FAMILY[c.platform][0] : c.platform;
+      const mine = diary.filter((d) => { const s = String(d.source || '').toLowerCase(); return list.length === 1 || s === source || (source === 'psn' && s === 'playstation'); });
+      c.sessions = diarySessions(mine, now);
+      if (!c.minutes) c.minutes = c.sessions.reduce((a, s) => a + s.minutes, 0);
+      // the game's dates are this copy's when it is the only one played
+      if (list.length === 1 || (c.minutes > 0 && list.every((x) => x === c || !x.minutes))) {
+        c.first ??= least(starts);
+        c.last ??= most(ends);
+      }
+      c.last ??= c.sessions[0]?.ended_at ?? null;
+      if (c.first && c.last && c.last < c.first) c.first = null;
+    }
+    return list;
+  };
+
+  const achWork = []; // [{ entryId | null, platform, game, items }]: the entry, else the copy imported below
   const anchoredIds = new Set();
   const rows = [];
   const pendingAnchors = []; // for imported entries, applied after they exist
 
+  /** GameTrack has more hours of a game than the accounts and copies here count: raised, and asked about, as any import does. */
+  const raise = (game, copy, held, gameIds) => {
+    const families = new Set([...(SYNCED_FAMILY[copy.platform] || []), copy.platform].map(familyOf));
+    const counted = [...gameIds].flatMap((id) => entriesOf.all(id)).filter((e) => !e.excluded && (families.has(familyOf(e.platform)) || e.platform === 'manual' || NO_PLATFORM.has(e.platform)))
+      .reduce((a, e) => a + e.playtime_min, 0);
+    // (an account that reports no time at all has no figure of its own: any time GameTrack has is new)
+    if (counted && !beyondRounding(copy.minutes, counted)) return;
+    const e = held.map((x) => db.prepare('SELECT id, excluded, playtime_min, hist FROM entries WHERE id = ?').get(x.id)).reduce((a, x) => (x.playtime_min > a.playtime_min ? x : a));
+    const h = JSON.parse(e.hist || '{}');
+    // (a total you corrected, and a "Same play?" open or answered, stand)
+    if (e.excluded || h.same_play || h.library_adjustment) return;
+    const more = copy.minutes - counted;
+    if (e.playtime_min) {
+      if (!markSamePlay(db, e.id, { importedMin: e.playtime_min + more, platformMin: e.playtime_min, from: copy.platform, at: now })) return;
+    } else {
+      // nothing to ask: the account's next reads count from GameTrack's total, as after "keep the most"
+      h.same_play = { imported_min: more, platform_min: 0, from: copy.platform, at: now, answered: 'most', answered_at: now };
+      db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), e.id);
+    }
+    db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?').run(more, more, e.id);
+    anchoredIds.add(e.id);
+    res.hours_raised.push({ title: game.title, platform: copy.platform, minutes: more });
+  };
+
   const out = tx(db, () => {
-    for (const g of tables.games) {
-      const title = String(g.title || '').trim();
-      if (!title) continue;
-      const norm = normalizeTitle(title);
-      if (hidden.has(norm)) { res.hidden++; continue; }
-      const steam = steamOf.get(g.uuid) || [];
-      const xbox = xboxOf.get(g.uuid) || [];
-      const ps = psOf.get(g.uuid) || [];
-      const nin = (ninOf.get(g.uuid) || []).filter((n) => n.title_id || Number(n.total_played_minutes) > 0);
-      const plays = playsOf.get(g.uuid) || [];
-      const diary = diaryOf.get(g.uuid) || [];
+    for (const game of games) {
+      const { title, norm, steam, xbox, ps, nin, xboxIds, diary } = game;
       const diaryTimes = (source) => diary.filter((d) => !source || (d.source || '').toLowerCase() === source).map((d) => t(d.date)).filter(Boolean);
 
       // unlock times per platform
       const steamTimes = steam.flatMap((s) => (steamAch.get(s.appid) || []).map((a) => t(a.unlock_time))).filter(Boolean);
-      const xboxIds = [...new Set(xbox.flatMap((x) => [x.title_id, x.modern_title_id]).filter(Boolean))];
       const xboxTimes = xboxIds.flatMap((id) => (xboxAch.get(id) || []).map((a) => t(a.time_unlocked))).filter(Boolean);
       const psTimes = ps.flatMap((p) => (trophies.get(p.np_communication_id) || []).map((a) => t(a.earn_date))).filter(Boolean);
+      const timesOf = { steam: steamTimes, xbox: xboxTimes, psn: psTimes };
 
       // the synced entries this game corresponds to
       const matched = [];
+      const titled = (platform) => namesakes(game).find((x) => x.platform === platform);
       for (const s of steam) { const e = ext('steam', s.appid); if (e) matched.push([e, steamTimes]); }
       for (const id of xboxIds) { const e = ext('xbox', id); if (e && !matched.some(([m]) => m.id === e.id)) matched.push([e, xboxTimes]); }
       for (const p of ps) {
-        const e = ext('psn', p.title_id) || (syncedByTitle.get(norm) || []).find((x) => x.platform === 'psn');
+        const e = ext('psn', p.title_id) || titled('psn');
         if (e && !matched.some(([m]) => m.id === e.id)) matched.push([e, psTimes]);
       }
       for (const n of nin) {
-        const e = ext('nintendo', n.title_id) || (syncedByTitle.get(norm) || []).find((x) => x.platform === 'nintendo');
+        const e = ext('nintendo', n.title_id) || titled('nintendo');
         if (e && !matched.some(([m]) => m.id === e.id)) matched.push([e, []]);
       }
       // the diary's sessions date the entry of the platform they came from (all of them, with one)
@@ -314,18 +544,18 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
       // else the entry the import makes for a title no account here tracks
       for (const s of steam) {
         const items = achRows.get('steam').get(s.appid);
-        if (items) achWork.push({ entryId: ext('steam', s.appid)?.id ?? null, platform: 'steam', norm, items });
+        if (items) achWork.push({ entryId: ext('steam', s.appid)?.id ?? null, platform: 'steam', game, items });
       }
       for (const x of xbox) {
         const ids = [...new Set([x.title_id, x.modern_title_id].filter(Boolean))];
         const items = ids.flatMap((id) => achRows.get('xbox').get(id) || []);
-        if (items.length) achWork.push({ entryId: ids.map((id) => ext('xbox', id)).find(Boolean)?.id ?? null, platform: 'xbox', norm, items });
+        if (items.length) achWork.push({ entryId: ids.map((id) => ext('xbox', id)).find(Boolean)?.id ?? null, platform: 'xbox', game, items });
       }
       for (const p of ps) {
         const items = achRows.get('psn').get(p.np_communication_id);
         if (!items) continue;
-        const e = npEntry.get(p.np_communication_id) ?? (ext('psn', p.title_id) || (syncedByTitle.get(norm) || []).find((x) => x.platform === 'psn'))?.id;
-        achWork.push({ entryId: e ?? null, platform: 'psn', norm, items });
+        const e = npEntry.get(p.np_communication_id) ?? (ext('psn', p.title_id) || titled('psn'))?.id;
+        achWork.push({ entryId: e ?? null, platform: 'psn', game, items });
       }
       for (const [e, times] of matched) {
         if (!times.length) continue;
@@ -334,75 +564,82 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         res.anchors += times.length;
       }
 
-      // game details, only where Vestigo has none
-      const gameIds = new Set(matched.map(([e]) => e.game_id));
-      if (!gameIds.size && gameByTitle.has(norm)) gameIds.add(gameByTitle.get(norm));
-      const status = STATUS.find(([re]) => re.test(g.status || ''))?.[1] || (wished.has(g.uuid) ? 'wishlist' : null);
-      const rating = Number(g.user_rating) > 0 ? Math.min(10, Number(g.user_rating)) : null;
-      const cover = /^https?:\/\//.test(g.poster_url || '') ? g.poster_url : null;
+      // where this game is in the library already
+      game.gameIds = new Set(matched.map(([e]) => e.game_id));
+      const before = copiesOf(game);
+      for (const e of before) game.gameIds.add(e.game_id);
+      if (!game.gameIds.size && !game.second && gameByTitle.has(norm)) game.gameIds.add(gameByTitle.get(norm));
 
-      // hours that no account here tracks
-      const family = nin.length ? 'switch' : PLATFORM.find(([re]) => re.test(g.owned_platform || ''))?.[1] || (ps.length ? 'psn' : xbox.length ? 'xbox' : steam.length ? 'steam' : 'pc');
-      let minutes = 0; let platform = family; let playCount; let lastPlayed = null; let firstPlayed = null;
-      const psRow = ps.find((p) => Number(p.play_duration) > 0);
-      const ninMinutes = nin.reduce((a, n) => a + (Number(n.total_played_minutes) || 0), 0);
-      if (ninMinutes > 0) {
-        // Nintendo's own play history, as GameTrack read it: minutes, first and last played
-        minutes = Math.round(ninMinutes); platform = 'switch';
-        const firsts = nin.map((n) => t(n.first_played_at)).filter(Boolean); const lasts = nin.map((n) => t(n.last_played)).filter(Boolean);
-        if (firsts.length) firstPlayed = Math.min(...firsts);
-        if (lasts.length) lastPlayed = Math.max(...lasts);
-      } else if (psRow) {
-        minutes = Math.round(Number(psRow.play_duration) * 60); platform = 'psn';
-        playCount = Number(psRow.play_count) || undefined;
-        lastPlayed = t(psRow.last_played); firstPlayed = t(psRow.first_played);
-      } else if (steam.length && Number(steam[0].playtime_forever) > 0) {
-        minutes = steam.reduce((a, s) => a + (Number(s.playtime_forever) || 0), 0); platform = 'steam';
-      } else if (Number(g.hours_played) > 0) minutes = Math.round(Number(g.hours_played) * 60);
-      const starts = [real(g.start_date), ...plays.map((p) => real(p.date_started))].filter(Boolean);
-      const ends = [real(g.finish_date), ...plays.map((p) => real(p.date_finished)), ...xbox.map((x) => t(x.last_time_played))].filter(Boolean);
-      firstPlayed = firstPlayed ?? (starts.length ? Math.min(...starts) : null);
-      lastPlayed = lastPlayed ?? (ends.length ? Math.max(...ends) : null);
-      if (firstPlayed && lastPlayed && lastPlayed < firstPlayed) firstPlayed = null;
-      const families = [...(SYNCED_FAMILY[family] || []), ...(SYNCED_FAMILY[platform] || [])];
-      const syncedSame = (syncedByTitle.get(norm) || []).some((e) => families.includes(e.platform));
+      const says = game.rows.map(statusOf);
+      const stated = says.find((s) => s.status) ?? says[0];
+      // (a wish list can still hold a game a platform lists as yours: that is no wish)
+      const listed = steam.length || xbox.length || ps.length || nin.length;
+      game.status = stated.status || (!listed && game.rows.some((g) => wished.has(g.uuid)) ? 'wishlist' : null);
+      game.current = stated.current;
+      game.cover = game.rows.map((g) => g.poster_url).find((u) => /^https?:\/\//.test(u || '')) || null;
 
-      if (minutes > 0 && (matched.length || syncedSame)) {
-        // a synced account here already counts this game's time (by its id, else by its title);
-        // a Steam game the linked account does not have is another account's or since removed
-        res.skipped_synced++;
-      } else if (minutes > 0) {
-        rows.push({ title, platform, account: 'GameTrack', playtime_minutes: minutes, last_played: lastPlayed || undefined, first_played: firstPlayed || undefined, play_count: playCount });
-        // (an earlier import of this file brought it in already: nothing is added again)
-        const had = importedBefore.get(platform, `import:gametrack:${norm}`)?.playtime_min ?? null;
-        if (had != null && had >= minutes) res.already_imported++;
-        else res.hours_added.push({ title, platform, minutes: minutes - (had || 0) });
-        const times = [...steamTimes, ...xboxTimes, ...psTimes, ...diaryTimes(null)];
-        if (times.length) pendingAnchors.push({ platform, title, times });
-        if (!(had != null && had >= minutes)) res.imported_titles++;
-      } else if (!gameIds.size && (status === 'wishlist' || wished.has(g.uuid))) {
-        const id = findOrCreateGame(db, { title, coverUrl: cover }, { autoMerge: settings?.auto_merge_titles !== false, now });
-        let ext = `import:gametrack:${norm}`;
-        // the same title wish-listed twice and kept apart (title merging off): each its own entry
-        if ((localEntry.get(platform, ext)?.game_id ?? id) !== id) ext += ` #${id}`;
-        addWish.run(id, platform, ext, title, now, now, id);
-        gameIds.add(id);
-        res.wishlist_added++;
-      } else if (!gameIds.size) res.skipped_no_playtime++;
-
-      for (const id of gameIds) {
-        const cur = getGame.get(id);
-        if (!cur) continue;
-        // (GameTrack keeps "Wanted" on games bought and played since: a game with time here, or one an
-        // account of yours already holds - owned on Steam, played on Xbox - is no wish)
-        // (a "Now playing" from years ago is not playing now: taken only with play in the last 60 days)
-        const st = importedStatus(db, id, status, { now, lastPlayed });
-        if (st && cur.status === 'unset' && !(st === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(st, now, id).changes) res.statuses++;
-        if (rating && cur.rating == null && setRating.run(rating, now, id).changes) res.ratings++;
-        if (cover && !cur.cover_url && setCover.run(cover, id).changes) res.covers++;
-        res.dates += fillDates(db, id, datesOf(g, status), { now });
-        takeMatch(id, g.igdb_id);
+      const copies = copiesIn(game);
+      const total = copies.reduce((a, c) => a + c.minutes, 0);
+      // the first play known for certain
+      const playTimes = [...steamTimes, ...xboxTimes, ...psTimes, ...copies.flatMap((c) => c.sessions.map((s) => s.started_at)),
+        ...[...nin, ...ps].map((x) => t(x.first_played_at ?? x.first_played)), ...xbox.map((x) => t(x.last_time_played))].filter(Boolean);
+      game.played = playTimes.length ? playTimes.reduce((a, x) => Math.min(a, x)) : null;
+      const wish = !total && game.status === 'wishlist';
+      // an earlier import filed hours under the platform you own the game on, also when another
+      // platform had them: that copy is moved to the platform it is, never added a second time
+      for (const old of before) {
+        const same = copies.find((c) => familyOf(c.platform) === familyOf(old.platform));
+        if (same && same.minutes >= old.playtime_min - ROUNDING) continue;
+        const lacking = copies.filter((c) => !copyOn(before, c.platform));
+        const moved = lacking.find((c) => Math.abs(c.minutes - old.playtime_min) <= ROUNDING) ?? lacking.find((c) => c.minutes > old.playtime_min);
+        if (moved) {
+          setPlatform.run(moved.platform, old.id);
+          old.platform = moved.platform;
+        } else if (!same && lacking.length === 1) lacking[0].platform = old.platform;
       }
+
+      const here = [...game.gameIds].flatMap((id) => entriesOf.all(id));
+      let counted = false; let added = false; let known = false;
+      for (const c of copies) {
+        const families = SYNCED_FAMILY[c.platform] || [];
+        const old = copyOn(before, c.platform);
+        const held = [...matched.map(([e]) => e), ...namesakes(game)].filter((e) => families.includes(e.platform));
+        if (held.length) {
+          // a synced account here already counts this copy's time (by its id, else by its title);
+          // a Steam game the linked account does not have is another account's or since removed
+          if (c.minutes > 0) { counted = true; raise(game, c, held, game.gameIds); }
+          continue;
+        }
+        // a copy without time: one a platform lists, unless that family is here; else only for a game not here at all
+        if (!c.minutes && !old && (c.listed ? here.some((e) => familyOf(e.platform) === familyOf(c.platform)) : here.length)) continue;
+        // sessions here already stay as they are; the rest fill the hours the total has room for
+        const starts = new Set(old ? startsOf.all(old.id).map((s) => s.t) : []);
+        let room = Math.max(c.minutes, old?.playtime_min || 0) - (old ? old.playtime_min - old.baseline_min : 0);
+        const sessions = [];
+        for (const s of c.sessions) {
+          const minutes = Math.min(s.minutes, room);
+          if (minutes <= 0 || starts.has(s.started_at)) continue;
+          sessions.push({ ...s, minutes });
+          room -= minutes;
+        }
+        rows.push({
+          title, platform: c.platform, account: game.account, playtime_minutes: c.minutes, last_played: c.last || undefined, first_played: c.first || undefined,
+          play_count: c.playCount, sessions, cover_url: game.cover || undefined,
+          ...(game.second ? { vestigo_group: games.indexOf(game) + 1, merge_locked: true } : {}),
+        });
+        const times = [...(timesOf[c.platform] || []), ...(copies.length === 1 ? Object.entries(timesOf).filter(([p]) => p !== c.platform).flatMap(([, v]) => v) : []),
+          ...c.sessions.map((s) => s.started_at)];
+        if (times.length && c.minutes) pendingAnchors.push({ platform: c.platform, game, times });
+        if (c.minutes > (old?.playtime_min || 0)) {
+          // (an earlier import of this file brought the rest in already: nothing is added again)
+          res.hours_added.push({ title, platform: c.platform, minutes: c.minutes - (old?.playtime_min || 0) });
+          added = true;
+        } else if (c.minutes) known = true;
+      }
+      if (counted) res.skipped_synced++;
+      if (added) res.imported_titles++;
+      else if (known) res.already_imported++;
+      if (!here.length && !total && copies.length) res[wish ? 'wishlist_added' : 'unplayed_added']++;
     }
 
     flushRollups(db);
@@ -412,27 +649,35 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     // unlock times of the imported titles, then re-date them
     const imported = new Set();
     for (const p of pendingAnchors) {
-      const e = db.prepare('SELECT id FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?').get(p.platform, `import:gametrack:${normalizeTitle(p.title)}`);
+      const e = copyOn(copiesOf(p.game), p.platform);
       if (e) { mergeEvidence(db, e.id, { anchors: p.times }); imported.add(e.id); res.anchors += p.times.length; }
     }
     if (imported.size) reinferMany(db, imported, { settings });
     // achievements, now that the imported titles have entries
-    const importedEntry = db.prepare('SELECT id FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
-    for (const w of achWork) if (!w.entryId) w.entryId = importedEntry.get(w.platform, `import:gametrack:${w.norm}`)?.id ?? null;
+    for (const w of achWork) if (!w.entryId) w.entryId = copyOn(copiesOf(w.game), w.platform)?.id ?? null;
     mergeAchievements(db, achWork, res, now);
-    // set details on games created by the import
-    const importedTitles = new Set(rows.map((r) => normalizeTitle(r.title)));
-    for (const g of tables.games) {
-      const norm = normalizeTitle(String(g.title || ''));
-      if (!importedTitles.has(norm)) continue;
-      const id = db.prepare('SELECT game_id FROM entries WHERE account_id IS NULL AND ext_id = ?').get(`import:gametrack:${norm}`)?.game_id;
-      if (!id) continue;
-      const status = importedStatus(db, id, STATUS.find(([re]) => re.test(g.status || ''))?.[1], { now });
-      if (status && status !== 'wishlist' && setStatus.run(status, now, id).changes) res.statuses++; // (imported with time: no wish)
-      if (Number(g.user_rating) > 0 && setRating.run(Math.min(10, Number(g.user_rating)), now, id).changes) res.ratings++;
-      if (/^https?:\/\//.test(g.poster_url || '') && setCover.run(g.poster_url, id).changes) res.covers++;
-      res.dates += fillDates(db, id, datesOf(g, STATUS.find(([re]) => re.test(g.status || ''))?.[1]), { now });
-      takeMatch(id, g.igdb_id);
+
+    // game details, only where Vestigo has none
+    for (const game of games) {
+      for (const e of copiesOf(game)) game.gameIds.add(e.game_id);
+      const lastPlayed = Math.max(0, ...game.rows.map((g) => real(g.finish_date) || 0), ...game.xbox.map((x) => t(x.last_time_played) || 0));
+      for (const id of game.gameIds) {
+        const cur = getGame.get(id);
+        if (!cur) continue;
+        // (GameTrack can keep "Wanted" on games bought and played since: a game with time here, or one an
+        // account of yours already holds - owned on Steam, played on Xbox - is no wish)
+        // ("Now playing" in an older export's text can be years old: taken only with play in the last 60 days)
+        const st = game.current ? game.status : importedStatus(db, id, game.status, { now, lastPlayed: lastPlayed || null });
+        if (st && !(st === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(st, now, id, st).changes) res.statuses++;
+        for (const g of game.rows) {
+          if (Number(g.user_rating) > 0 && setRating.run(Math.min(10, Number(g.user_rating)), now, id).changes) res.ratings++;
+          res.dates += fillDates(db, id, datesOf(game, g, game.status), { now });
+          const words = [g.review, g.notes].map((x) => String(x || '').trim()).filter(Boolean).join('\n\n');
+          if (words && setNotes.run(words, now, id).changes) res.notes++;
+        }
+        if (game.cover && setCover.run(game.cover, id).changes) res.covers++;
+        takeMatch(id, (game.rows.find((g) => releaseYear(g) && Number(g.igdb_id) > 0) ?? game.rows[0]).igdb_id);
+      }
     }
     flushRollups(db);
     return res;

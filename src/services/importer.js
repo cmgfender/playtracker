@@ -59,12 +59,26 @@ function unitColumn(name) {
   return name;
 }
 
-export function parseCsv(text, { commaOnly = false } = {}) {
+// rejoin: a file whose writer leaves line breaks inside values unquoted (GameTrack's achievement
+// texts) splits one row over several lines: a short line and the next are one row when they fit
+export function parseCsv(text, { commaOnly = false, rejoin = false } = {}) {
   const src = String(text).replace(/^\uFEFF/, '');
   const sep = commaOnly ? ',' : delimiterOf(src);
   const rows = [];
   let head, row = [], cell = '', quoted = false, closed = false, line = 1, first = 1;
   const problem = message => { throw new HttpError(400, `CSV line ${first} · ${message}`); };
+  let short = null;
+  const keep = (cells) => {
+    // Remove the apostrophe csvEsc put before formula-like cells.
+    rows.push(Object.fromEntries(head.map((h, i) => [h, (cells[i] ?? '').replace(/^'(?=[=@+-])/, '')])));
+  };
+  const join = () => {
+    if (short && row.length < head.length && short.length + row.length - 1 <= head.length) {
+      row = [...short.slice(0, -1), `${short.at(-1)}\n${row[0]}`, ...row.slice(1)];
+    } else if (short) keep(short);
+    short = row.length < head.length ? row : null;
+    return !short;
+  };
   const endCell = () => {
     row.push(cell.trim());
     cell = '';
@@ -88,8 +102,7 @@ export function parseCsv(text, { commaOnly = false } = {}) {
           const kind = sep === ',' ? 'commas' : sep === '\t' ? 'tabs' : 'semicolons';
           problem(`Found ${row.length} fields under ${head.length} column headings. Put quotes around values containing ${kind} or check for an extra separator.`);
         }
-        // Remove the apostrophe csvEsc put before formula-like cells.
-        rows.push(Object.fromEntries(head.map((h, i) => [h, (row[i] ?? '').replace(/^'(?=[=@+-])/, '')])));
+        if (!rejoin || join()) keep(row);
       }
     }
     row = [];
@@ -114,6 +127,7 @@ export function parseCsv(text, { commaOnly = false } = {}) {
   }
   if (quoted) problem('Missing closing quote. Close the value before the next row.');
   if (cell || row.length || closed) endRow();
+  if (short) keep(short);
   return rows;
 }
 
@@ -931,7 +945,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           continue;
         }
         latestNew = Math.max(latestNew,end);
-        st.insPlay.run(entry.id, minutes, start, end, start, end, str(s.note) || null, now);
+        // (day_only: the file knows the day and not the hour, so no hour is claimed)
+        st.insPlay.run(entry.id, minutes, start, end, s.day_only === true ? null : start, s.day_only === true ? null : end, str(s.note) || null, now);
         sessionMinutes += minutes;
         earliestSession = Math.min(earliestSession, start);
         res.sessions++;

@@ -72,7 +72,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
         const named = source ? source.account : importedAccount(e.ext_id, e.title);
         // GameTrack and TrueAchievements name no account of yours: they are where the copy came from
         const ta = /^trueachievements(?: 360)?$/.test(named);
-        const acc = named === 'gametrack' || ta ? '' : named;
+        const acc = /^gametrack(?: \d+)?$/.test(named) || ta ? '' : named; // (a number: the second game of a title)
         if (acc) names.add(acc);
         const k = normalizeTitle(e.title);
         if (!importedCopies.has(k)) importedCopies.set(k, []);

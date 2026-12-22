@@ -609,21 +609,28 @@ Celeste,PC,1:30</pre>
       ${repeatSummary(r)}
     </ul>`;
   const gameTrackSummary = (r) => {
+    const names = (list) => (list.length <= 3 ? list.map(esc).join(', ') : `<details style="display:inline-block;vertical-align:top"><summary class="tiny muted" style="cursor:pointer">${plural(list.length, 'game')}</summary><div class="tiny">${list.map(esc).join(', ')}</div></details>`);
     const i = r.import || {};
     const added = r.hours_added || [];
     // the one part that adds time: named, so a game counted twice is seen before it happens
-    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${exactPlaytime(a.minutes)}, ${esc(a.platform === 'switch' ? 'Switch' : a.platform === 'psn' ? 'PlayStation' : a.platform === 'xbox' ? 'Xbox' : a.platform === 'steam' ? 'Steam' : 'PC')}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
+    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${exactPlaytime(a.minutes)}, ${esc(a.platform === 'import' ? 'platform not given' : plat(a.platform).label)}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
     return `<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(true, `${r.gametrack_games.toLocaleString()} GameTrack games read`)}
       ${li(r.skipped_synced, `${r.skipped_synced} game${r.skipped_synced === 1 ? '' : 's'} your accounts here already count: ${r.skipped_synced === 1 ? 'its hours are' : 'their hours are'} not added again`)}
-      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(i.baseline_minutes || 0)} added as history${named}`)}
+      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(added.reduce((n, a) => n + a.minutes, 0))} added${i.sessions ? `, ${plural(i.sessions, 'diary session')} on their days` : ''}${named}`)}
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
       ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${r.anchored_entries} games` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
       ${li(r.statuses || r.ratings || r.covers, `${r.statuses} statuses, ${r.ratings} ratings, ${r.covers} covers filled in where empty`)}
       ${li(r.matches, `${r.matches} game${r.matches === 1 ? '' : 's'} matched to the IGDB entry GameTrack has ${r.matches === 1 ? 'for it' : 'for them'} (details arrive with the next IGDB lookup)`)}
       ${li(r.wishlist_added, `${r.wishlist_added} wish-listed games added`)}
-      ${li(r.skipped_no_playtime, `<span class="muted">${r.skipped_no_playtime} games you own in GameTrack but never played, and that are not here, left out</span>`)}
+      ${li(r.unplayed_added, `${plural(r.unplayed_added, 'game')} you own with no playtime added`)}
+      ${li(r.hours_raised?.length, `${plural(r.hours_raised?.length, 'game')} with more hours in GameTrack than your accounts report. The higher total counts, and “Same play?” on the game lets you change that: ${names((r.hours_raised || []).map((a) => `${a.title} (+${exactPlaytime(a.minutes)})`))}`)}
+      ${li(r.separate_titles?.length, `Same name, different games, kept apart: ${names(r.separate_titles || [])}`)}
+      ${li(r.joined_titles?.length, `Listed more than once in GameTrack, added as one game: ${names(r.joined_titles || [])}`)}
+      ${li(r.dates_left_out, `<span class="muted">${plural(r.dates_left_out, 'start or finish date')} left out: GameTrack stamped the same moment on many games at once</span>`)}
+      ${li(r.unread?.length, `<span style="color:var(--warn)">Some rows couldn’t be read: ${(r.unread || []).map((u) => `${esc(u.table.replace(/_/g, ' '))} (${u.read.toLocaleString()} of ${u.wrote.toLocaleString()})`).join(', ')}</span>`)}
+      ${li(r.not_carried?.lists || r.not_carried?.challenges, `<span class="muted">Not brought over, because Vestigo has no place for them: ${[r.not_carried?.lists && plural(r.not_carried.lists, 'custom list'), r.not_carried?.challenges && plural(r.not_carried.challenges, 'challenge')].filter(Boolean).join(' and ')}</span>`)}
     </ul>${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below), and importing the same file again changes nothing.</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)} (Backups, below).</div>` : ''}`;
   };
   const out = $('#imp-r');
