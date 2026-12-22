@@ -6,13 +6,13 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 **Official site:** [charleschuckcharlie.com/vestigo](https://charleschuckcharlie.com/vestigo)
 
+**Have an Apple TV?** [Join the free beta on TestFlight](https://testflight.apple.com/join/KudQVe3r) and help test the app ([screenshots and how to join](#help-test-the-apple-tv-app))
+
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
 </p>
 
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Connecting to your server is free on iPhone and iPad. Using an on-device library or watching on Apple TV requires a subscription. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
-
-**Have an Apple TV? [Help test the app](#help-test-the-apple-tv-app)** before it reaches the App Store. The beta is free.
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
 
