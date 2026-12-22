@@ -264,6 +264,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       WHERE g.norm_title=? AND e.account_id IS NULL AND e.platform='manual' ORDER BY e.id`),
     setConsole: db.prepare("UPDATE entries SET meta=json_set(COALESCE(NULLIF(meta,''),'{}'),'$.played_on',?) WHERE id=?"),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
+    // the copies an export lists under this game's title, in the order it numbers them (exportChunks)
+    exportedAs: db.prepare(`SELECT e.* FROM games g JOIN entries e ON e.game_id = g.id
+      WHERE g.norm_title = ? AND e.account_id IS NULL AND e.platform = ? AND COALESCE(e.ext_id, '') NOT LIKE 'assumed:%'
+      ORDER BY (+g.title) COLLATE NOCASE, e.id`),
     linkedById: db.prepare('SELECT * FROM entries WHERE account_id = ? AND platform = ? AND ext_id = ?'),
     importedById: db.prepare(`SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id LIKE 'import:%'
       AND json_extract(hist, '$.source.id') = ? AND json_extract(hist, '$.source.account') = ? ORDER BY id`),
@@ -326,6 +330,15 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (platform !== 'manual') return own[0] ?? null;
     const copies = (own.length || !copy ? own : at('')).filter((e) => !(key || copy) || !usedHere.has(e.id));
     return copies.find((e) => e.title === title && !e.played_on) ?? copies.find((e) => !e.played_on) ?? copies[0] ?? null;
+  };
+  // An export names a copy by its game. The copy itself keeps the title it came with, so after a game
+  // was renamed or merged into another, a search by title missed it and its hours were added again.
+  const exportedCopy = (platform, system, norm, { key, copy, minutes, excluded }) => {
+    const all = st.exportedAs.all(norm, platform);
+    const free = all.filter((e) => !e.ext_id?.startsWith('playthrough:') && !usedHere.has(e.id) && belongs(key, e.game_id)
+      && (platform !== 'manual' || (JSON.parse(e.meta || '{}').played_on ? copyPlatform(e) : null) === system));
+    const nth = all[(copy || 1) - 1];
+    return free.find((e) => e.playtime_min === minutes && !!e.excluded === excluded) ?? free.find((e) => e.id === nth?.id) ?? free[0] ?? null;
   };
   // Vestigo's own export names each synced copy by its platform's title id, and the account by a
   // fingerprint of its player id: the same copy is recognised whatever the account is called here
@@ -798,6 +811,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           for (let i = 2; st.findEntry.get(platform, extId); i++) extId = `${base}:console:${system}:${i}`;
         }
       }
+      if (fromVestigo && !accName && !titleId) entry = exportedCopy(platform, system, norm, { key, copy, minutes: reported, excluded: flag(row.excluded) }) ?? entry;
       // (Vestigo's own export lists each copy once: a Steam row and a PC row there are two copies the
       // library counted apart - "Same play?" answered separate, games merged - and stay two, or a
       // restore loses the smaller one; found by the random-operations test, seed 34)

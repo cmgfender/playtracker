@@ -69,3 +69,59 @@ for (const [name, build] of Object.entries(LIBRARIES)) {
     });
   }
 }
+
+/** A game renamed, or merged into another, keeps its copies' own titles. The export names them by the game. */
+const EDITED = {
+  'an imported game, renamed': async ({ api }) => {
+    await api('/import', 'title,platform,hours\nHades,SNES,3\n');
+    const [g] = (await api('/games')).items;
+    await api(`/games/${g.id}`, { title: 'God of War' }, 'PATCH');
+  },
+  'a hand-logged game, renamed': async ({ api }) => {
+    const g = await api('/games', { title: 'Celest' });
+    await api('/sessions', { game_id: g.id, minutes: 71, started_at: at(3) });
+    await api(`/games/${g.id}`, { title: 'Celeste' }, 'PATCH');
+  },
+  'a hand-logged game with a console, renamed': async ({ api }) => {
+    const g = await api('/games', { title: 'Celest', played_on: 'Nintendo 64' });
+    await api('/sessions', { game_id: g.id, minutes: 71, started_at: at(3) });
+    await api(`/games/${g.id}`, { title: 'Celeste' }, 'PATCH');
+  },
+  'three imported games merged, on one console': async ({ api }) => {
+    await api('/import', 'title,platform,hours\nHades,SNES,3\nJourney,SNES,5\nGod of War,SNES,9\n');
+    const id = Object.fromEntries((await api('/games')).items.map((g) => [g.title, g.id]));
+    await api(`/games/${id['God of War']}/merge`, { source_ids: [id.Hades, id.Journey] });
+  },
+  'hand-logged games merged': async ({ api }) => {
+    const ids = [];
+    for (const [title, minutes] of [['Celest', 71], ['Celeste', 25]]) {
+      const g = await api('/games', { title }); ids.push(g.id);
+      await api('/sessions', { game_id: g.id, minutes, started_at: at(3 + ids.length) });
+    }
+    await api(`/games/${ids[1]}/merge`, { source_ids: [ids[0]] });
+  },
+};
+for (const [name, build] of Object.entries(EDITED)) {
+  for (const format of ['json', 'csv']) {
+    test(`own ${format} export after an edit adds nothing: ${name}`, async (t) => {
+      const lib = await library(t);
+      await build(lib);
+      const before = lib.copies();
+      const file = await lib.api(`/export?format=${format}`);
+      for (const time of ['once', 'twice']) {
+        await lib.api('/import', file);
+        assert.deepEqual(lib.copies(), before, time);
+      }
+    });
+    test(`an older ${format} export after more play adds nothing: ${name}`, async (t) => {
+      const lib = await library(t);
+      await build(lib);
+      const file = await lib.api(`/export?format=${format}`);
+      const g = (await lib.api('/games')).items.find((x) => x.minutes);
+      await lib.api('/sessions', { game_id: g.id, minutes: 30, started_at: at(20) });
+      const before = lib.copies();
+      await lib.api('/import', file);
+      assert.deepEqual(lib.copies(), before);
+    });
+  }
+}
