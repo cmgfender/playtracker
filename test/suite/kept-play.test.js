@@ -251,7 +251,7 @@ test('the years before stand while recent play changes: 120 changes on either si
     assert.equal(since, '2026-10-01');
     const line = new Date(2026, 9, 1).getTime();
     const past = () => db.prepare('SELECT past FROM temp.play_state').get().past;
-    const read = (d) => JSON.stringify([rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), playMonths(d).map((x) => ({ ...x, m: Math.round(x.m * 1000), e: Math.round(x.e * 1000) }))]);
+    const read = (d) => JSON.stringify([rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), [...playMonths(d)].map((x) => ({ ...x, m: Math.round(x.m * 1000), e: Math.round(x.e * 1000) }))]);
     const add = db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, kind, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'play', 'sync', ?)");
     const kept = { recent: 0, all: 0 };
     read(db);
