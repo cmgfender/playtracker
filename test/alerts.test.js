@@ -7,6 +7,7 @@ import { openDb } from '../src/db.js';
 import { Settings, validateSettings } from '../src/services/settings.js';
 import { Alerts, alertText, newsSince } from '../src/services/alerts.js';
 import { destination, sendAlerts, sendSummary, sendWebhook } from '../src/services/webhook.js';
+import { mergeGames } from '../src/services/library.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { putSecrets, takeSecrets } from '../src/services/secrets.js';
 
@@ -118,7 +119,7 @@ describe('alerts', () => {
     settings.set({ webhook_url: 'https://hooks.example.test/x', ...set });
     let n = 0;
     const game = (title, unlocks, { platform = 'steam', grade = null, total = unlocks.length } = {}) => {
-      const id = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(title, title.toLowerCase()).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, 0)').run(title, title.toLowerCase(), ++n).lastInsertRowid);
       const entry = Number(db.prepare('INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, first_seen_at, last_synced_at) VALUES (?, ?, ?, ?, 0, 0, 0)').run(id, platform, String(++n), title).lastInsertRowid);
       const ins = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, grade, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0)');
       for (let i = 0; i < total; i++) ins.run(entry, `a${i}`, `A${i}`, unlocks[i] ? 1 : 0, unlocks[i] ?? null, grade);
@@ -147,6 +148,26 @@ describe('alerts', () => {
     await w.alerts.tick(NOW + 120 * MIN);
     assert.equal(done(w).length, 1);
     assert.equal(w.sent[0].to, 'https://hooks.example.test/x');
+  });
+
+  test('merging the finished game into another record does not tell it again', async () => {
+    const w = world();
+    const keep = w.game('Hades (Steam)', [], { total: 0 });
+    const g = w.game('Hades', [NOW - DAY], { total: 3 });
+    await w.alerts.tick(NOW);
+    w.finish(g, NOW + 30 * MIN);
+    await w.alerts.tick(NOW + 60 * MIN);
+    mergeGames(w.db, keep.id, [g.id]);
+    await w.alerts.tick(NOW + 90 * MIN);
+    assert.equal(done(w).length, 1);
+    // another game finished after that is still news
+    const other = w.game('Celeste', [NOW - DAY], { total: 2 });
+    assert.equal(other.id, g.id, 'the number of the one merged away is used again');
+    w.finish(other, NOW + 100 * MIN);
+    await w.alerts.tick(NOW + 120 * MIN);
+    assert.equal(done(w).length, 2);
+    const first = w.sent.flatMap((s) => s.items).filter((x) => /first completed/.test(x.text));
+    assert.equal(first.length, 1, 'nor its milestone');
   });
 
   test('a message that fails is tried again later, and nothing is lost', async () => {

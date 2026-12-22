@@ -13,7 +13,7 @@ const MIN = 60_000;
 const DAY = 86_400_000;
 const FRESH = 7 * DAY; // how late news still is news (a server that was off, unlocks read a day later)
 const SIGN_IN_AHEAD = 7 * DAY;
-const KEEP = 500; // the news already told, newest last
+const KEEP = 1000; // the news already told, newest last
 const LINES = 8;
 
 /** When an account's sign-in can no longer be renewed (PlayStation's refresh token), or null. */
@@ -22,12 +22,16 @@ export function signInEnds(a) {
   return a.state?.refresh_token && Number.isFinite(t) && t > 0 ? t : null;
 }
 
-/** What there is to tell since `since`: [{ key, type: milestone|completed|sign_in, text, … }], oldest kind first. */
+/** What there is to tell since `since`: [{ key, also? (another name for the same news), type: milestone|completed|sign_in, text, … }], oldest kind first. */
 export function newsSince(db, since, now = Date.now()) {
   const from = Math.max(since, now - FRESH);
   const out = [];
   // (a game you hid is never named outside Vestigo)
-  const hidden = new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id));
+  const games = db.prepare('SELECT id, hidden, created_at FROM games').all();
+  const hidden = new Set(games.filter((g) => g.hidden).map((g) => g.id));
+  // (a game's number can go to another game once it was merged away or deleted: remembered with its date)
+  const added = new Map(games.map((g) => [g.id, g.created_at]));
+  const gameKey = (id) => `${id}@${added.get(id)}`;
   for (const row of db.prepare("SELECT id, platform, name, state FROM accounts WHERE enabled = 1 AND state LIKE '%refresh_expires_at%'").all()) {
     let state; try { state = JSON.parse(row.state); } catch { continue; }
     const ends = signInEnds({ state });
@@ -37,17 +41,24 @@ export function newsSince(db, since, now = Date.now()) {
   }
   for (const c of achievementOverview(db).completed) {
     if (!(c.completed_at >= from) || c.completed_at > now || hidden.has(c.game_id)) continue;
-    out.push({ key: `completed:${c.game_id}`, type: 'completed', game_id: c.game_id, title: c.title, platform: c.platform, completed_at: c.completed_at,
+    // (also: the same finish under another game, once two records are merged)
+    out.push({ key: `completed:${gameKey(c.game_id)}`, also: `finish:${c.platform}:${c.completed_at}:${c.total}`, type: 'completed', game_id: c.game_id, title: c.title, platform: c.platform, completed_at: c.completed_at,
       text: c.platinum ? `Platinum in ${c.title}` : `100% in ${c.title}: all ${c.total} achievement${c.total === 1 ? '' : 's'}` });
   }
   // (a milestone counts from the day it was reached on, so only one known to the day)
   const first = dayKey(from);
   for (const m of milestones(db, { now, limit: 5000 }).reached) {
     if (m.precision !== 'day' || m.basis === 'estimated' || m.day < first || hidden.has(m.game_id)) continue;
-    out.push({ key: `milestone:${m.id}`, type: 'milestone', text: `Milestone: ${m.text}`, day: m.day, grade: m.grade, ...(m.game_id ? { game_id: m.game_id } : {}) });
+    // (only hours in one game are told game by game; the rest are the library's, reached once whatever
+    // game is named after a merge or a correction)
+    const id = m.kind === 'game_hours' ? `${m.kind}:${m.value}:${gameKey(m.game_id)}` : m.game_id ? `${m.kind}:${m.value}` : m.id;
+    out.push({ key: `milestone:${id}`, type: 'milestone', text: `Milestone: ${m.text}`, day: m.day, grade: m.grade, ...(m.game_id ? { game_id: m.game_id } : {}) });
   }
   return out;
 }
+
+/** What a piece of news is remembered by. */
+const names = (x) => (x.also ? [x.key, x.also] : [x.key]);
 
 /** The setting that turns each kind on. */
 const SETTING = { milestone: 'alert_milestones', completed: 'alert_completed', sign_in: 'alert_sign_in' };
@@ -74,19 +85,19 @@ export class Alerts {
       const state = s.alerts_state;
       if (!state) {
         // turned on now: what today already reached is not news. A sign-in about to end still is
-        const told = newsSince(this.db, now, now).filter((x) => x.type !== 'sign_in').map((x) => x.key);
+        const told = newsSince(this.db, now, now).filter((x) => x.type !== 'sign_in').flatMap(names);
         this.settings.set({ alerts_state: { since: now, told } });
         return false;
       }
       const told = new Set(state.told);
-      const fresh = newsSince(this.db, state.since, now).filter((x) => !told.has(x.key));
+      const fresh = newsSince(this.db, state.since, now).filter((x) => !names(x).some((k) => told.has(k)));
       const send = fresh.filter((x) => s[SETTING[x.type]]);
       if (send.length) {
-        await this.send(to, send.map(({ key: _key, ...x }) => x), alertText(send));
+        await this.send(to, send.map(({ key: _key, also: _also, ...x }) => x), alertText(send));
         this.log?.info(`${send.length} alert${send.length === 1 ? '' : 's'} sent`);
       }
       // (a kind turned off is told all the same: turning it on later doesn't send last week's)
-      if (fresh.length) this.settings.set({ alerts_state: { since: state.since, told: [...told, ...fresh.map((x) => x.key)].slice(-KEEP) } });
+      if (fresh.length) this.settings.set({ alerts_state: { since: state.since, told: [...told, ...fresh.flatMap(names)].slice(-KEEP) } });
       this.failures = 0;
       this.seen = dataVersion(this.db); this.day = day;
       return send.length > 0;
