@@ -188,6 +188,7 @@ function bindNotes(view, game) {
   };
   const path = '/games/' + game.id;
   input.value = draft.text;
+  input.readOnly = !!window.vestigoApp?.readOnly;
   const paint = () => {
     status.textContent = draft.status || '';
     panel.onclick = null;

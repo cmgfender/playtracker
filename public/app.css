@@ -2632,8 +2632,13 @@ html.read-only :is(.memory-time, .memory-year) { display:none; }
    A library open read-only (the plan ran out, html.read-only): nothing that would change it shows */
 html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #st-log, [data-st-log],
   #checklist, .card.fixes, .btn[data-edit-session], #g-more, #g-note-go, #g-add-play, [data-add-original]) { display: none !important; }
-html.read-only .play-row { pointer-events: none; }
-html.read-only #g-status-sel { pointer-events: none; }
+html.read-only :is(a[href^="/librarian"], #g-fix, #g-fix-jump, #dash-custom3, #lo-dismiss, #acc-add, [data-sync], .acct [data-edit], .acct [data-toggle],
+  #sys-reinfer, #log-clear, #lg-edit, #lg-del, #lg-suggested, #lg-eras:has(> .lg-empty), [data-era-add], [data-add-game], .sg-act [data-sg-act]:not([data-sg-act="again"]),
+  .set-row:not([data-open="ios-app"], [data-open="export"], [data-open="help"])) { display: none !important; }
+html.read-only .card:has(> #g-notes:placeholder-shown) { display: none; }
+html.read-only .set-group:not(:has([data-open="ios-app"], [data-open="export"], [data-open="help"])) { display: none; }
+html.read-only .tabbar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+html.read-only :is(.play-row, #g-status-sel, #g-stars, #g-fav, .sd-row, .ach-gh-link[data-edit-session]) { pointer-events: none; }
 /* a sheet's top bar as iOS lays it out: close on the leading side, the title centred, its action trailing */
 html.in-app .modal:not(.palette) .mh { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 8px; }
 html.in-app .modal:not(.palette) .mh > [data-close] { grid-area: 1 / 1; justify-self: start; }
@@ -3460,7 +3465,7 @@ html.in-app .page-h:not(:has(h1)):has(.tidy-back) { display: none; }
   :is([data-status-guide].linkbtn, .ach-gh-link)::after { content: ""; position: absolute; inset: -10px -6px; }
 }
 /* the accessibility text sizes: names wrap instead of ending in dots, and narrow columns become rows */
-html.big-type #view .ellipsis { white-space: normal; overflow: visible; }
+html.big-type :is(#view, .palette) .ellipsis { white-space: normal; overflow: visible; }
 html.big-type .wr-top { flex-wrap: wrap; }
 html.big-type .wr-top > div:last-child { flex: 1 1 100%; }
 html.big-type .tidy-gh { flex-wrap: wrap; }
@@ -3472,6 +3477,7 @@ html.big-type .list > .sess .sub > * { display: inline; }
 html.big-type .list > .sess .sub > .badge { display: inline-flex; margin-left: 6px; }
 html.big-type .list > .sess .sub > .dot { display: inline-block; margin-right: 6px; }
 html.big-type .list > .sess .sub > .when, html.big-type .list > .sess .sub > .note { display: none; }
+html.big-type .set-pane .seg { flex-wrap: wrap; }
 html.big-type .donut-wrap { flex-direction: column; align-items: stretch; }
 html.big-type .donut-wrap svg { align-self: center; }
 html.big-type .donut-wrap > .col { flex: none; }

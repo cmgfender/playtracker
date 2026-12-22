@@ -361,6 +361,8 @@ export function sessionGuard() {
 }
 
 export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
+  // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
+  if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only. Subscribe to make changes.'), { status: 403 });
   let generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
   const view = loadingView;

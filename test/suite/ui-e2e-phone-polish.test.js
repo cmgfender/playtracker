@@ -21,10 +21,10 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
-async function inApp(path, { root = 0, viewport = SE } = {}) {
+async function inApp(path, { root = 0, viewport = SE, readOnly = false } = {}) {
   const h = await openPage(browser, S.origin, { viewport, colorScheme: 'light' });
-  await h.page.addInitScript((px) => {
-    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {} });
+  await h.page.addInitScript(({ px, readOnly }) => {
+    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, readOnly, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {} });
     if (!px) return;
     // Dynamic Type: the root size is known before app.js asks for it
     new MutationObserver((_, o) => {
@@ -32,7 +32,7 @@ async function inApp(path, { root = 0, viewport = SE } = {}) {
       o.disconnect();
       document.documentElement.style.setProperty('font-size', `${px}px`, 'important');
     }).observe(document, { childList: true });
-  }, root);
+  }, { px: root, readOnly });
   await h.page.goto(`${S.origin}${path}`);
   await waitView(h.page);
   await h.settle();
@@ -192,5 +192,58 @@ describe('phone polish', UI, () => {
       assert.equal(apart, 0);
       await noSideways(page);
     } finally { await close(); }
+  });
+
+  test('a library opened after its plan ended shows nothing that could only fail', async () => {
+    const WRITES = ['a[href^="/librarian"]', '#g-fix', '#g-add-play', '#acc-add', '[data-sync]', '.acct [data-edit]', '.acct [data-toggle]', '#sys-reinfer', '#log-clear',
+      '[data-era-add]', '[data-sug-add]', '[data-add-game]', '[data-sg-act=log]', '[data-sg-act=never]', '#dash-custom3', '[data-open=appearance]', '[data-open=import]'].join(',');
+    const { page, close } = await inApp('/', { readOnly: true });
+    try {
+      for (const path of ['/', '/library', `/game/${gameId}`, '/accounts', '/settings', '/system', '/legends', '/stats', '/you']) {
+        await page.goto(`${S.origin}${path}`);
+        await waitView(page);
+        const shown = await page.locator(WRITES).evaluateAll((l) => l.filter((e) => e.checkVisibility()).map((e) => e.outerHTML.slice(0, 90)));
+        assert.deepEqual(shown, [], path);
+      }
+      await page.goto(`${S.origin}/settings`);
+      await waitView(page);
+      assert.ok(await page.locator('[data-open=export]').isVisible(), 'Export stays');
+      assert.equal(await page.locator('.tabbar a:visible').count(), 5);
+      const said = await page.evaluate(async (id) => {
+        const { api } = await import('/app.js');
+        return api(`/games/${id}`, { method: 'PATCH', body: { rating: 1 } }).catch((e) => e.message);
+      }, gameId);
+      assert.match(said, /Subscribe to make changes/);
+      assert.notEqual(S.app.db.prepare('SELECT rating FROM games WHERE id = ?').get(gameId).rating, 1);
+    } finally { await close(); }
+  });
+
+  test('Add a game: how you know the dates is one choice, read as one', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.getByText('Add game').locator('visible=true').first().tap();
+      const modes = page.locator('#ag-mode button');
+      await modes.first().waitFor();
+      await modes.nth(1).tap();
+      const read = await modes.evaluateAll((l) => l.map((b) => [b.getAttribute('role'), b.getAttribute('aria-checked'), b.hasAttribute('aria-pressed')]));
+      assert.ok(read.every(([role, , pressed]) => role === 'radio' && !pressed), JSON.stringify(read));
+      assert.deepEqual(read.map((r) => r[1]).filter((v) => v === 'true').length, 1);
+    } finally { await close(); }
+  });
+
+  test('accessibility sizes: search shows whole titles, and every theme can be reached', async () => {
+    let h = await inApp('/settings', { root: 28 });
+    try {
+      await h.page.locator('[data-open=appearance]').tap();
+      const seg = h.page.locator('#appearance .seg').first();
+      await seg.waitFor();
+      assert.equal(await seg.evaluate((e) => e.scrollWidth > e.clientWidth + 1), false);
+    } finally { await h.close(); }
+    h = await inApp('/library', { root: 28 });
+    try {
+      await h.page.locator('.topbar [data-action=palette]').tap();
+      await h.page.locator('.palette .ttl.ellipsis').first().waitFor();
+      assert.equal(await h.page.locator('.palette .ellipsis').evaluateAll((l) => l.filter((e) => e.scrollWidth > e.clientWidth + 1).length), 0);
+    } finally { await h.close(); }
   });
 });
