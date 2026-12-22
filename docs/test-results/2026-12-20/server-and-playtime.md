@@ -2,6 +2,13 @@
 
 December 20, 2026 · Compared with Vestigo 1.0.11 · Synthetic libraries only
 
+## Merged with 1.0.16
+
+1.0.16 already answers other requests between the parts of a cold showcase, and puts the reply together in one go. That version is kept and the one described below was dropped. The memory, schedule and clock changes are unchanged.
+
+- 65 of 67 replies on a library with 2,500 games are identical to 1.0.16. `/system` and `/accounts` differ only in process figures and per-run account versions.
+- With 5,000 games and a 64 MiB old generation, 1.0.16 runs out of memory. This branch answers all 60 routes cold and warm, with a peak of 283 MiB resident.
+
 ## What broke and what changed
 
 - A first TV showcase could exhaust a 64 MiB old generation in a library with 5,000 games. Read history incrementally, group days by copy, retain compact totals and release monthly details as soon as their game is complete. The first date for an older edition stays separate from the first date for the release on the page.
