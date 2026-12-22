@@ -22,7 +22,7 @@ describe('the curated maps', () => {
     // (Grand Theft Auto 2 is set in Anywhere City, on no map of its three)
     const LEFT = { 'grand-theft-auto': ['Grand Theft Auto 2'] };
     const mapped = FRANCHISES.filter((f) => f.map);
-    assert.ok(mapped.length >= 78, `${mapped.length} maps`);
+    assert.ok(mapped.length >= 84, `${mapped.length} maps`);
     for (const { id } of mapped) {
       const f = by.get(id); const on = titles(f.map);
       assert.deepEqual(f.entries.filter((e) => (e[2] || 'main') === 'main' && !on.has(e[1])).map((e) => e[1]), LEFT[id] || [], `${id}: main games not on its map`);
@@ -112,4 +112,42 @@ test('picks: at most three, never one not out yet, and with everything played th
   const many = picksOf([1, 2, 3, 4, 5].map((i) => it(`g${i}`, 2000 + i, 'owned')), { lines: [], next: { title: 'g1', year: 2001 }, now });
   assert.ok(many.length <= 3);
   assert.equal(new Set(many.map((p) => p.key)).size, many.length);
+});
+
+test('picks: the newest not out yet does not end the suggestions: one after the last you played, else the closest before it', () => {
+  const now = local(2026, 3, 18, 15);
+  const main = (key, year, state) => ({ key, year, title: key, kind: 'main', state });
+  const why = (items, next) => picksOf(items, { next, now }).filter((p) => p.why === 'order').map((p) => p.key);
+  const soon = { title: 'Four', year: 2026 };
+  // everything after the last played is still to come: back to the closest one skipped
+  assert.deepEqual(why([main('One', 2001, 'missing'), main('Two', 2004, 'missing'), main('Three', 2006, 'played'), main('Four', 2026, 'missing')], soon), ['Two']);
+  // one left after the last played
+  assert.deepEqual(why([main('One', 2001, 'played'), main('Two', 2004, 'missing'), main('Three', 2006, 'missing'), main('Four', 2026, 'missing')], soon), ['Two']);
+  // the one named is out: it leads, as before
+  assert.deepEqual(why([main('One', 2001, 'played'), main('Two', 2003, 'missing'), main('Three', 2004, 'missing'), main('Four', 2026, 'missing')], { title: 'Two', year: 2003 }), ['Two']);
+});
+
+test("a series' standing counts the series the list shows, and its order played has a place for each release", async () => {
+  guardNetwork(); clock.install(NOW);
+  const h = await startApp();
+  try {
+    const add = async (title, year, hours, day) => {
+      const g = await addGame(h, title);
+      h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)").run(g, 9000 + g, title, Date.UTC(year, 5, 1));
+      for (let i = 0; i < hours; i += 5) await logSession(h, g, local(2025, 6, day, 8) + i * 86_400_000, 300);
+      return g;
+    };
+    await add('Halo 3', 2007, 10, 1);
+    await add('Halo: Reach', 2010, 5, 2);
+    await add('Fable II', 2008, 5, 3);
+    await add('Metro Exodus Demo', 2019, 20, 4);
+    const list = (await h.get('/franchises')).items.filter((f) => f.minutes > 0);
+    for (const [i, f] of list.entries()) {
+      const l = await h.get(`/legends/series/${f.id}`);
+      assert.deepEqual([l.standing.rank, l.standing.of], [i + 1, list.length], f.id);
+    }
+    const halo = await h.get('/franchises/halo');
+    assert.equal(halo.your_order.games.length, 2);
+    for (const o of halo.your_order.games) assert.equal(halo.items.find((it) => it.key === o.key).game.id, o.id);
+  } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
 });

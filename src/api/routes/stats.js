@@ -242,7 +242,7 @@ export function register(r, app, ctx) {
       + 'of: [{ key, title, year }] (what a version is a version of; what a collection holds), partial (a remake of part of it), versions: [{ key, title, year, kind, state, game_id }] (its remakes, remasters, re-releases and the collections holding it), '
       + 'via: { game_id, title, kind, year, key, played (a collection you played) } | null (the version it stands through), addons: [{ id, title, minutes, kind: test|bonus }] (betas and bonus content of it), note (of an app), '
       + 'state: finished|playing|played|dropped|owned|missing }] (release order), '
-      + 'your_order: { games: [{ id, title, first_day, year }], in_release_order, pairs }, story: [item keys] | null (the order of the story, where it differs), '
+      + 'your_order: { games: [{ id, key (of its item), title, first_day, year }], in_release_order, pairs }, story: [item keys] | null (the order of the story, where it differs), '
       + 'look: [colour, colour] | null, map: { kind: tree|lanes|rail|grid|numbers, title, note, cols?, rows: [{ name | number, note, role?, key?, cells: [{ key, label? }], played, total }] } | null (how its games fit together, by item keys), '
       + 'picks: [{ key, title, year, why: carry_on|line|yours|newest|recent|order|start|finish, state, game_id, via?, play_as?, line?, played?, total?, minutes? }] (what to play next, up to three)',
   });

@@ -260,7 +260,7 @@ export function franchiseBody(view, f) {
   const paint = () => {
     let list = f.items;
     if (st.order === 'story' && f.story) list = f.story.map((k) => byKey.get(k)).filter(Boolean);
-    if (st.order === 'yours') list = order.games.map((g) => f.items.find((it) => it.game?.id === g.id)).filter(Boolean);
+    if (st.order === 'yours') list = order.games.map((g) => byKey.get(g.key)).filter(Boolean); // (by its place: one game can hold two releases)
     if (st.order === 'hours') list = f.items.filter((it) => it.game?.minutes > 0).sort((a, b) => b.game.minutes - a.game.minutes);
     if (st.main) list = list.filter((it) => it.kind === 'main');
     // one line of the series (Black Ops): its games, and what you have of each

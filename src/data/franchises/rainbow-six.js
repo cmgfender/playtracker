@@ -6,6 +6,16 @@ export default {
     ["Tom Clancy's Rainbow Six: Lockdown", 'Console action', 'Faster action with cover: Lockdown and the two Vegas games'],
     ["Tom Clancy's Rainbow Six Siege", 'Siege', 'Five against five with walls to breach, and the Extraction spin-off'],
   ],
+  look: ['#27405e', '#e2b23c'],
+  map: {
+    kind: 'lanes', title: 'How the team works',
+    note: 'Extraction is a spin-off of Siege.',
+    rows: [
+      ['Plan, then go in', 'Every move drawn on the map first', ["Tom Clancy's Rainbow Six", "Tom Clancy's Rainbow Six: Rogue Spear", "Tom Clancy's Rainbow Six 3: Raven Shield"]],
+      ['Console action', 'Faster, with cover', ["Tom Clancy's Rainbow Six: Lockdown", "Tom Clancy's Rainbow Six: Vegas", "Tom Clancy's Rainbow Six: Vegas 2"]],
+      ['Siege', 'Five against five, and walls to breach', ["Tom Clancy's Rainbow Six Siege", "Tom Clancy's Rainbow Six Extraction"]],
+    ],
+  },
   entries: [
     [1998, "Tom Clancy's Rainbow Six", 'main', { aka: ['Rainbow Six'] }],
     [1999, "Tom Clancy's Rainbow Six: Rogue Spear", 'main', { aka: ['Rainbow Six: Rogue Spear'] }],

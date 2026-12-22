@@ -20,7 +20,9 @@ function hero(l, f, standing) {
   // the first of them you started, by the day (not by its release)
   const began = f.your_order?.games?.[0];
   const first = began && m?.played > 1 ? ` It began with <b>${esc(shortTitle(began.title, f.name))}</b> in ${began.first_day.slice(0, 4)}.` : '';
-  const line = m?.total
+  const line = m?.total === 1
+    ? m.played ? 'You have played <b>its only main game</b>.' : t.played ? `You have played ${plural(t.played, 'game')} of it, not its only main one yet.` : 'Its only main game is not played yet.'
+    : m?.total
     ? m.played ? `You have played <b>${m.played} of its ${plural(m.total, 'main game')}</b>${m.played === m.total ? ', every one of them' : ''}.${first}`
       : t.played ? `You have played ${plural(t.played, 'game')} of it, none of its ${m.total} main ones yet.` : `None of its ${plural(m.total, 'main game')} played yet.`
     : `${plural(t.games, 'game')} in your library, ${t.played === t.games ? 'all of them played' : `${t.played} played`}.`;

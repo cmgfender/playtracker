@@ -80,7 +80,11 @@ export function picksOf(items, { lines = [], next = null, now = Date.now() } = {
   add(mains.filter((it) => !done(it) && it.state === 'owned').sort((a, b) => (b.year ?? 0) - (a.year ?? 0)).find((it) => !picks.some((p) => p.key === it.key)), 'yours');
   const newest = [...mains].reverse().find(out);
   if (newest && open(newest)) add(newest, newest === mains.at(-1) ? 'newest' : 'recent');
-  if (next) { const it = mains.find((x) => x.title === next.title && x.year === next.year && open(x)); add(it, items.some(done) ? 'order' : 'start'); }
+  // next in release order; when that one is not out yet (or is played in another version), the first
+  // that is after the last you played, else the closest before it
+  const last = mains.reduce((a, it, i) => (done(it) ? i : a), -1);
+  const named = next && mains.find((x) => x.title === next.title && x.year === next.year && open(x));
+  add(named || (next && (mains.slice(last + 1).find(buy) || mains.slice(0, Math.max(last, 0)).reverse().find(buy))), items.some(done) ? 'order' : 'start');
   if (!picks.length) {
     const f = mains.filter((it) => done(it) && it.state !== 'finished' && it.state !== 'dropped' && it.game?.minutes > 0).sort((a, b) => b.game.minutes - a.game.minutes)[0];
     if (f) add(f, 'finish', { minutes: f.game.minutes });

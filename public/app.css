@@ -2622,11 +2622,11 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .sp-art { position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 10px; background: linear-gradient(155deg, color-mix(in oklab, var(--sp-a) 88%, #000) 0%, color-mix(in oklab, var(--sp-a) 45%, #0b0d12) 100%); overflow: hidden; container-type: inline-size; }
 .sp-art img, .sp-art .sp-ph { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sp-art .sp-ph { display: grid; place-items: center; color: #fff; font-weight: 800; }
-.sp-mark { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 8cqi; color: #fff; font-weight: 800; font-size: min(14.5cqi, calc(136cqi / var(--w, 9))); line-height: 1.08; letter-spacing: -.02em; overflow-wrap: anywhere; hyphens: auto; }
-.sp-mark.long { font-size: min(11.5cqi, calc(136cqi / var(--w, 9))); }
+.sp-mark { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 8cqi; color: #fff; font-weight: 800; font-size: min(14.5cqi, calc(120cqi / var(--w, 9))); line-height: 1.08; letter-spacing: -.02em; overflow-wrap: anywhere; hyphens: auto; }
+.sp-mark.long { font-size: min(11.5cqi, calc(120cqi / var(--w, 9))); }
 .sp-mark.num { align-items: center; justify-content: center; font-size: 40cqi; letter-spacing: -.04em; overflow-wrap: normal; }
 .sp-t:is(.s-missing, .s-wanted) .sp-art { background: color-mix(in oklab, var(--sp-a) 13%, var(--panel)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--sp-a) 45%, var(--line)); }
-.sp-t:is(.s-missing, .s-wanted) .sp-mark { color: var(--muted); }
+.sp-t:is(.s-missing, .s-wanted) .sp-mark { color: color-mix(in oklab, var(--muted) 78%, var(--text)); }
 .sp-t.s-owned .sp-art { background: color-mix(in oklab, var(--sp-a) 42%, var(--panel2)); }
 :root[data-theme="light"] .sp-t.s-owned .sp-mark { color: var(--text); }
 .sp-t.s-owned .sp-art img { opacity: .5; filter: saturate(.45); }
