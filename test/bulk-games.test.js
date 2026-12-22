@@ -66,7 +66,7 @@ test('a game removed or replaced since it was picked is left alone', async () =>
 test('refused in words: nothing picked, too many, no or several changes, bad values', async () => {
   const [a] = await make(1, 'Refused');
   for (const [games, set] of [[[], { favorite: true }], [Array.from({ length: 1001 }, (_, i) => i + 1), { favorite: true }], [[a.id], {}], [[a.id], { title: 'x' }], [[a.id], { status: 'backlog', rating: 3 }],
-    [[a.id], { status: 'nope' }], [[a.id], { rating: 11 }], [[a.id], { rating: 'x' }], [['x'], { favorite: true }], ['x', { favorite: true }]]) {
+    [[a.id], { status: 'nope' }], [[a.id], { rating: 11 }], [[a.id], { rating: 'x' }], [[a.id], { rating: true }], [[a.id], { rating: [] }], [['x'], { favorite: true }], ['x', { favorite: true }]]) {
     const r = await bulk(games, set);
     assert.equal(r.status, 400, JSON.stringify([set, r.data]));
   }
@@ -87,4 +87,13 @@ test('a thousand games with play change in one go, quickly', async () => {
   console.log(`# 1,000 games: ${took} ms, undo ${Date.now() - u} ms`);
   assert.ok(took < 5000, `${took} ms`);
   assert.equal(new Set(rows(ids).map((x) => x.status)).size, 1);
+});
+
+test('a blank rating clears it, never makes it 0', async () => {
+  const [a] = await make(1, 'Blank');
+  for (const rating of ['', '  ', null]) {
+    await t.patch(`/games/${a.id}`, { rating: 7 });
+    assert.equal((await bulk([a.id], { rating })).status, 200);
+    assert.equal(rows([a.id])[0].rating, null);
+  }
 });

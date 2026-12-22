@@ -513,7 +513,9 @@ export function register(r, app, ctx) {
       if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
       value = b.status;
     } else if (field === 'rating') {
-      value = b.rating == null ? null : Number(b.rating);
+      const typed = typeof b.rating === 'string' ? b.rating.trim() : b.rating;
+      // (blank clears it, as for one game; true or a list is no number)
+      value = typed == null || typed === '' ? null : typeof typed === 'object' || typeof typed === 'boolean' ? NaN : Number(typed);
       if (value !== null && !(value >= 0 && value <= 10)) throw new HttpError(400, 'rating must be a number from 0 to 10, or null');
     } else value = flag(b[field]);
     // gone since they were picked (merged, deleted, or the id is another game's now): left alone
