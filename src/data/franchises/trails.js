@@ -21,6 +21,19 @@ export default {
       ['Calvard', 'Van Arkride: Trails through Daybreak', ['The Legend of Heroes: Trails through Daybreak', 'The Legend of Heroes: Trails through Daybreak II', 'The Legend of Heroes: Trails beyond the Horizon']],
     ],
   },
+  look: ['#2a5f8f', '#c98b2f'],
+  map: {
+    kind: 'lanes', title: 'One continent, arc by arc',
+    note: 'Trails is one very long story, told a country at a time. Each arc is a place to begin; Sky is the first.',
+    rows: [
+      ['Liberl', 'Trails in the Sky', ['The Legend of Heroes: Trails in the Sky', 'The Legend of Heroes: Trails in the Sky SC', 'The Legend of Heroes: Trails in the Sky the 3rd']],
+      ['Crossbell', 'A city between two empires', ['The Legend of Heroes: Trails from Zero', 'The Legend of Heroes: Trails to Azure']],
+      ['Erebonia', 'Trails of Cold Steel', ['The Legend of Heroes: Trails of Cold Steel', 'The Legend of Heroes: Trails of Cold Steel II', 'The Legend of Heroes: Trails of Cold Steel III', 'The Legend of Heroes: Trails of Cold Steel IV']],
+      ['Three arcs meet', 'Crossbell and Erebonia together', ['The Legend of Heroes: Trails into Reverie']],
+      ['Calvard', 'Trails through Daybreak', ['The Legend of Heroes: Trails through Daybreak', 'The Legend of Heroes: Trails through Daybreak II', 'The Legend of Heroes: Trails beyond the Horizon']],
+      ['Before Trails', 'Other worlds', ['Dragon Slayer: The Legend of Heroes', 'The Legend of Heroes II: Prophecy of the Moonlight Witch', 'The Legend of Heroes: A Tear of Vermillion', 'The Legend of Heroes III: Song of the Ocean']],
+    ],
+  },
   entries: [
     [1989, 'Dragon Slayer: The Legend of Heroes'],
     [1994, 'The Legend of Heroes II: Prophecy of the Moonlight Witch'],

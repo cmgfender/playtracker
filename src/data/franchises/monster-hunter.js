@@ -13,6 +13,19 @@ export default {
       ['Stories', 'Turn-based RPGs where you raise monsters instead of hunting them', ['Monster Hunter Stories', 'Monster Hunter Stories 2: Wings of Ruin', 'Monster Hunter Stories 3: Twisted Reflection']],
     ],
   },
+  look: ['#7d5a26', '#5fae8a'],
+  map: {
+    kind: 'lanes', title: 'Generation by generation',
+    note: 'Hunters count by generation: new monsters and new ways to hunt with each. The expansions sit under their game.',
+    rows: [
+      ['First and second', 'PlayStation 2 and PSP', ['Monster Hunter', 'Monster Hunter 2']],
+      ['Third', 'Hunting underwater', ['Monster Hunter Tri']],
+      ['Fourth', 'Climbing, mounting and styles', ['Monster Hunter 4', 'Monster Hunter Generations']],
+      ['Fifth', 'Open maps, then wirebugs', ['Monster Hunter: World', 'Monster Hunter Rise']],
+      ['Sixth', 'Herds and living weather', ['Monster Hunter Wilds']],
+      ['Stories', 'Turn-based, and you ride the monsters', ['Monster Hunter Stories', 'Monster Hunter Stories 2: Wings of Ruin', 'Monster Hunter Stories 3: Twisted Reflection']],
+    ],
+  },
   entries: [
     [2004, 'Monster Hunter'],
     [2005, 'Monster Hunter Freedom', 'rerelease', { of: 'Monster Hunter' }],

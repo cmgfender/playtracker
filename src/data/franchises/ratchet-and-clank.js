@@ -6,6 +6,16 @@ export default {
     ['Ratchet & Clank Future: Tools of Destruction', 'The Future saga', "The PS3 games: Ratchet's search for the Lombaxes, and the spin-offs"],
     ['Ratchet & Clank (2016)', 'PS4 and PS5', 'The first game reimagined, then Rift Apart'],
   ],
+  look: ['#c77a1c', '#3f6fb0'],
+  map: {
+    kind: 'lanes', title: 'Galaxy by galaxy',
+    note: 'Rift Apart follows on from the Future games.',
+    rows: [
+      ['PlayStation 2', 'The first four', ['Ratchet & Clank', 'Ratchet & Clank: Going Commando', 'Ratchet & Clank: Up Your Arsenal', 'Ratchet: Deadlocked']],
+      ['Future', 'Where the Lombaxes went', ['Ratchet & Clank Future: Tools of Destruction', 'Ratchet & Clank Future: Quest for Booty', 'Ratchet & Clank Future: A Crack in Time', 'Ratchet & Clank: Into the Nexus', 'Ratchet & Clank: Rift Apart']],
+      ['On the side', 'Handhelds and co-op', ['Ratchet & Clank: Size Matters', 'Secret Agent Clank', 'Ratchet & Clank: All 4 One', 'Ratchet & Clank: Full Frontal Assault']],
+    ],
+  },
   entries: [
     [2002, 'Ratchet & Clank'],
     [2003, 'Ratchet & Clank: Going Commando', 'main', { aka: ['Ratchet & Clank 2: Locked and Loaded', 'Ratchet & Clank 2'] }],

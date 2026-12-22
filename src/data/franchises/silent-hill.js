@@ -13,6 +13,16 @@ export default {
       ['Team Silent', 'The four made by the original team', ['Silent Hill', 'Silent Hill 2', 'Silent Hill 3', 'Silent Hill 4: The Room']],
     ],
   },
+  look: ['#6b4a3a', '#b8b8ae'],
+  map: {
+    kind: 'lanes', title: 'Who lit the fog',
+    note: 'It has passed from studio to studio, and the feel changes with each.',
+    rows: [
+      ['Team Silent', 'The original four', ['Silent Hill', 'Silent Hill 2', 'Silent Hill 3', 'Silent Hill 4: The Room']],
+      ['The Western studios', '2007 to 2012', ['Silent Hill: Origins', 'Silent Hill: Homecoming', 'Silent Hill: Downpour', 'Silent Hill: Book of Memories']],
+      ['The return', 'A new studio each time', ['Silent Hill: The Short Message', 'Silent Hill f', 'Silent Hill: Townfall']],
+    ],
+  },
   entries: [
     [1999, 'Silent Hill'],
     [2001, 'Silent Hill 2'],

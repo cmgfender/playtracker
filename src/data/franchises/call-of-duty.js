@@ -23,6 +23,17 @@ export default {
       ['Free to play', 'Warzone, the battle royale, and Call of Duty: Mobile', ['Call of Duty: Mobile', 'Call of Duty: Warzone']],
     ],
   },
+  look: ['#4d5a3a', '#d8a23c'],
+  map: {
+    kind: 'grid', title: 'Three studios, taking turns',
+    note: 'Who led each main game. Other Activision studios help on all of them.',
+    cols: [['Call of Duty', '2003'], ['Call of Duty 2', '2005'], ['Call of Duty 3', '2006'], ['Call of Duty 4: Modern Warfare', '2007'], ['Call of Duty: World at War', '2008'], ['Call of Duty: Modern Warfare 2', '2009'], ['Call of Duty: Black Ops', '2010'], ['Call of Duty: Modern Warfare 3', '2011'], ['Call of Duty: Black Ops II', '2012'], ['Call of Duty: Ghosts', '2013'], ['Call of Duty: Advanced Warfare', '2014'], ['Call of Duty: Black Ops III', '2015'], ['Call of Duty: Infinite Warfare', '2016'], ['Call of Duty: WWII', '2017'], ['Call of Duty: Black Ops 4', '2018'], ['Call of Duty: Modern Warfare', '2019'], ['Call of Duty: Black Ops Cold War', '2020'], ['Call of Duty: Vanguard', '2021'], ['Call of Duty: Modern Warfare II', '2022'], ['Call of Duty: Modern Warfare III', '2023'], ['Call of Duty: Black Ops 6', '2024'], ['Call of Duty: Black Ops 7', '2025'], ['Call of Duty: Modern Warfare 4', '2026']],
+    rows: [
+      ['Infinity Ward', 'Modern Warfare', ['Call of Duty', 'Call of Duty 2', 'Call of Duty 4: Modern Warfare', 'Call of Duty: Modern Warfare 2', 'Call of Duty: Modern Warfare 3', 'Call of Duty: Ghosts', 'Call of Duty: Infinite Warfare', 'Call of Duty: Modern Warfare', 'Call of Duty: Modern Warfare II', 'Call of Duty: Modern Warfare 4']],
+      ['Treyarch', 'Black Ops and Zombies', ['Call of Duty 3', 'Call of Duty: World at War', 'Call of Duty: Black Ops', 'Call of Duty: Black Ops II', 'Call of Duty: Black Ops III', 'Call of Duty: Black Ops 4', 'Call of Duty: Black Ops Cold War', 'Call of Duty: Black Ops 6', 'Call of Duty: Black Ops 7']],
+      ['Sledgehammer Games', 'Advanced Warfare and WWII', ['Call of Duty: Modern Warfare 3', 'Call of Duty: Advanced Warfare', 'Call of Duty: WWII', 'Call of Duty: Vanguard', 'Call of Duty: Modern Warfare III']],
+    ],
+  },
   entries: [
     [2003, 'Call of Duty'],
     [2004, 'Call of Duty: Finest Hour', 'spinoff'],

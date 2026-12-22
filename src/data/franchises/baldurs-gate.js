@@ -6,6 +6,16 @@ export default {
     ["Baldur's Gate: Enhanced Edition", 'Beamdog', "Beamdog's Enhanced Editions of BioWare's games, and Siege of Dragonspear"],
     ["Baldur's Gate 3", 'Larian', "Larian's turn-based sequel, set over a century after the Bhaalspawn saga"],
   ],
+  look: ['#6b2a1c', '#c79a4b'],
+  map: {
+    kind: 'rail', title: "Bhaal's children",
+    note: 'The first games are one story with one hero. 3 picks up more than a century later.',
+    rows: [
+      ['The Bhaalspawn', 'One hero, start to end', [["Baldur's Gate", 'The Sword Coast'], ["Baldur's Gate: Tales of the Sword Coast", 'Its expansion'], ["Baldur's Gate: Siege of Dragonspear", 'Between I and II'], ["Baldur's Gate II: Shadows of Amn", 'Athkatla'], ["Baldur's Gate II: Throne of Bhaal", 'The end of it']]],
+      ['A century later', 'A new party', [["Baldur's Gate 3", 'The road to the city']]],
+      ['Dark Alliance', 'Action games on the side', [["Baldur's Gate: Dark Alliance", 'The city'], ["Baldur's Gate: Dark Alliance II", 'The Onyx Tower']]],
+    ],
+  },
   entries: [
     [1998, "Baldur's Gate"],
     [1999, "Baldur's Gate: Tales of the Sword Coast", 'spinoff'],

@@ -12,6 +12,15 @@ export default {
       ['Nathan Drake', 'Four adventures, from El Dorado to Libertalia', ["Uncharted: Drake's Fortune", 'Uncharted 2: Among Thieves', "Uncharted 3: Drake's Deception", "Uncharted 4: A Thief's End"]],
     ],
   },
+  look: ['#7a5a2f', '#6db3c9'],
+  map: {
+    kind: 'rail', title: 'What Drake is after',
+    note: 'In story order. The Lost Legacy is Chloe and Nadine, without him.',
+    rows: [
+      ['Nathan Drake', 'A lost city each time', [['Uncharted: Golden Abyss', 'Quivira'], ["Uncharted: Drake's Fortune", 'El Dorado'], ['Uncharted 2: Among Thieves', 'Shambhala'], ["Uncharted 3: Drake's Deception", 'Iram of the Pillars'], ["Uncharted 4: A Thief's End", 'Libertalia']]],
+      ['After Drake', 'Chloe Frazer', [['Uncharted: The Lost Legacy', 'The Tusk of Ganesh']]],
+    ],
+  },
   entries: [
     [2007, "Uncharted: Drake's Fortune"],
     [2009, 'Uncharted 2: Among Thieves'],

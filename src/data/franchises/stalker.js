@@ -5,6 +5,14 @@ export default {
     ['S.T.A.L.K.E.R.: Shadow of Chernobyl', 'The original trilogy', 'The X-Ray engine games of 2007 to 2009, later brought to consoles'],
     ['S.T.A.L.K.E.R. 2: Heart of Chornobyl', 'Heart of Chornobyl', 'The Unreal Engine 5 sequel'],
   ],
+  look: ['#4f5a2a', '#c08a2e'],
+  map: {
+    kind: 'rail', title: 'Into the Zone',
+    note: 'In story order: Clear Sky comes first.',
+    rows: [
+      ['The Zone', 'A new stalker each time', [['S.T.A.L.K.E.R.: Clear Sky', 'Scar'], ['S.T.A.L.K.E.R.: Shadow of Chernobyl', 'Strelok'], ['S.T.A.L.K.E.R.: Call of Pripyat', 'Alexander Degtyarev'], ['S.T.A.L.K.E.R. 2: Heart of Chornobyl', 'Skif, years later']]],
+    ],
+  },
   entries: [
     [2007, 'S.T.A.L.K.E.R.: Shadow of Chernobyl', 'main', { aka: ['S.T.A.L.K.E.R.: Shadow of Chornobyl', 'STALKER: Shadow of Chernobyl'] }],
     [2008, 'S.T.A.L.K.E.R.: Clear Sky', 'main', { aka: ['STALKER: Clear Sky'] }],

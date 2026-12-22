@@ -1,11 +1,11 @@
 // Vestigo web UI, end to end: Legends - the page, a series' legend (its story, then the series in
-// release order with the games you don't own too, its eras, versions linked to their originals, story
+// release order with the games you don't own too, its map and what to play next, its eras, versions linked to their originals, story
 // order), an era of your own added and removed, and the game page's card with its era and the main
 // games either side.
 // Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-franchises.test.js
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chromium, installFetchGuard, startApp, openPage, waitView, overflow, PHONE_SMALL, DESKTOP, skipReason } from './helpers/ui-e2e-harness.js';
+import { chromium, installFetchGuard, startApp, openPage, waitView, labelViolations, overflow, PHONE_SMALL, DESKTOP, skipReason } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
 const ago = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n - 1); return d.getTime(); };
@@ -50,6 +50,28 @@ describe('Vestigo web UI: legends and series', UI, () => {
         await page.waitForURL(/\/legend\/series\/halo$/);
         await waitView(page);
         assert.equal((await page.locator('#view h1').innerText()).trim(), 'Halo');
+        // the top: a step for each main game, two of them played
+        assert.equal(await page.locator('.sp-steps li').count(), 8);
+        assert.equal(await page.locator('.sp-steps li:is(.s-played, .s-playing, .s-finished)').count(), 2);
+        // its map: who is in which game, in the story's order
+        assert.equal((await page.locator('#sp-map h2').innerText()).trim(), 'Whose war you fought');
+        assert.match(await page.locator('#sp-map tbody tr').first().innerText(), /Master Chief[\s\S]*2 of 6/);
+        // its games as covers: a remaster is with its original, one tap from it
+        const wall = page.locator('.sp-wall .sp-t');
+        assert.equal(await wall.filter({ hasText: 'Combat Evolved Anniversary' }).count(), 0);
+        await page.locator('[data-versions]').first().click();
+        const vs = page.locator('.modal .fr-item');
+        assert.match((await vs.allInnerTexts()).join(' '), /Halo: Combat Evolved Anniversary[\s\S]*Halo: Campaign Evolved/);
+        await page.locator('.modal [data-add-game]').first().click();
+        const fromSheet = page.locator('.modal', { hasText: 'Add a game' });
+        await fromSheet.waitFor();
+        assert.match(await fromSheet.locator('#ag-title').inputValue(), /^Halo: Combat Evolved \(2001\)$/);
+        await page.keyboard.press('Escape');
+        await fromSheet.waitFor({ state: 'detached' });
+        assert.equal(await page.locator('.sp-wall a.sp-t[href="/game/' + id.h5 + '"]').count(), 1, 'a game you have opens its page');
+        // as a list: every entry on a row of its own
+        await page.locator('[data-view="list"]').click();
+        assert.match(page.url(), /view=list/);
         const rows = page.locator('#fr-items .fr-item');
         assert.deepEqual((await rows.locator('.fr-year').allInnerTexts()).slice(0, 3), ['2001', '2004', '2007']);
         assert.match(await rows.filter({ hasText: 'Halo 3:' }).first().innerText(), /Not in your library/, 'ODST: not owned');
@@ -63,12 +85,11 @@ describe('Vestigo web UI: legends and series', UI, () => {
         await ag.waitFor({ state: 'detached' });
         assert.equal(await rows.filter({ hasText: 'Halo 5: Guardians' }).locator('[data-add-game]').count(), 0, 'a game you own has no Add');
         assert.equal(await rows.filter({ hasText: 'Halo 5: Guardians' }).locator('a').getAttribute('href'), `/game/${id.h5}`);
-        assert.match(await page.locator('.fr-next').innerText(), /Halo Infinite/, 'after Halo 5: Infinite');
-        // eras: a card of them, and each one heading its games in release order
-        assert.deepEqual(await page.locator('.fr-era .nm').allInnerTexts(), ['Bungie', '343 Industries', 'Halo Studios']);
+        // what to play next, each with its reason: the line played most, whose newest game is Infinite
+        assert.match(await page.locator('#sp-next').innerText(), /Master Chief: 2 of 6 played[\s\S]*/);
+        assert.match(await page.locator('#sp-next').innerText(), /Halo Infinite/);
+        // eras: each one heading its games in release order
         assert.deepEqual(await page.locator('#fr-items .fr-era-h b').allInnerTexts(), ['Bungie', '343 Industries', 'Halo Studios']);
-        await page.locator('.fr-era', { hasText: '343 Industries' }).click();
-        await page.locator('#fr-era-1').waitFor();
         // a remaster says what it is a version of; the original lists its versions
         const row = (t) => rows.filter({ has: page.locator('.ttl', { hasText: new RegExp(`^${t}$`) }) });
         assert.match(await row('Halo: Combat Evolved Anniversary').innerText(), /Remaster of Halo: Combat Evolved \(2001\)/);
@@ -101,7 +122,7 @@ describe('Vestigo web UI: legends and series', UI, () => {
       assert.deepEqual(await page.locator('.lg-ch h3').allTextContents(), ['Where it began', 'The peak', 'What defined it', 'How far it went', 'Where you stand', 'Where it stands']);
       assert.match(await page.locator('.lg-ch[data-ch="began"] p').innerText(), /^The series began in 2001\. You arrived on .+ with Halo 3, \d+ years in\.$/);
       assert.equal(await page.locator('.lg-ch[data-ch="defined"] a').first().getAttribute('href'), `/game/${id.h3}`);
-      assert.equal(await page.locator('#lg-series #fr-items .fr-item').count() > 10, true, 'the series, game by game, under its story');
+      assert.equal(await page.locator('#lg-series .sp-wall .sp-t').count() > 8, true, 'the series, game by game, under its story');
       await page.goto(`${S.origin}/franchise/halo`);
       await waitView(page);
       assert.equal((await page.locator('#view h1').innerText()).trim(), 'Halo');
@@ -144,6 +165,28 @@ describe('Vestigo web UI: legends and series', UI, () => {
       await waitView(page);
       assert.equal(await page.locator('#lg-eras .fr-card').count(), 0);
       assert.deepEqual((await S.ok('/legends')).eras, []);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('every kind of map fits a phone and is drawn; a game page opens its line of the series', async () => {
+    const h = await openPage(browser, S.origin, { viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      for (const [series, mark] of [['zelda', '.sp-tree .r-branch'], ['super-mario', '.sp-lanes .sp-row'], ['final-fantasy', '.sp-num'], ['resident-evil', '.sp-grid tbody tr'], ['assassins-creed', '.k-rail .sp-row'], ['madden-nfl', '.sp-wall li']]) {
+        await page.goto(`${S.origin}/legend/series/${series}`);
+        await waitView(page);
+        assert.ok(await page.locator(mark).count() >= 3, `${series}: ${mark}`);
+        const o = await overflow(page, PHONE_SMALL.width);
+        assert.ok(o.doc <= o.client, `${series} fits a 360px phone: ${JSON.stringify(o)}`);
+        assert.deepEqual(await labelViolations(page), [], `${series}: every control is named`);
+      }
+      await page.goto(`${S.origin}/legend/series/halo?line=0`);
+      await waitView(page);
+      assert.match(await page.locator('.fr-line-on').innerText(), /^Master Chief only/);
+      assert.equal(await page.locator('.sp-wall .sp-t').count(), 6);
+      await page.locator('[data-line-off]').click();
+      assert.ok(await page.locator('.sp-wall .sp-t').count() > 6);
       clean(h);
     } finally { await h.close(); }
   });

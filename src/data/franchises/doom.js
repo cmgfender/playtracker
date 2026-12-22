@@ -14,6 +14,16 @@ export default {
       ['The modern saga', 'The Doom Slayer', ['Doom (2016)', 'Doom Eternal', 'Doom: The Dark Ages']],
     ],
   },
+  look: ['#a32a12', '#e6a13a'],
+  map: {
+    kind: 'lanes', title: 'Three times through hell',
+    note: 'The Dark Ages comes first in the modern story, though it came out last.',
+    rows: [
+      ['The originals', 'Run, find the key, get out', ['Doom (1993)', 'Doom II', 'Final Doom', 'Doom 64']],
+      ['Doom 3', 'Slow and in the dark', ['Doom 3']],
+      ['The modern Slayer', 'Fast again', ['Doom (2016)', 'Doom Eternal', 'Doom: The Dark Ages', 'Doom VFR']],
+    ],
+  },
   entries: [
     [1993, 'Doom (1993)', 'main', { aka: ['Doom', 'The Ultimate Doom'] }],
     [1994, 'Doom II', 'main', { aka: ['Doom II: Hell on Earth'] }],

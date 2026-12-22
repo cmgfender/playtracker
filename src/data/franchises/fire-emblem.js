@@ -18,6 +18,19 @@ export default {
       ['Tellius', 'Ike and the Greil Mercenaries', ['Fire Emblem: Path of Radiance', 'Fire Emblem: Radiant Dawn']],
     ],
   },
+  look: ['#28438f', '#d85a3a'],
+  map: {
+    kind: 'lanes', title: 'Continent by continent',
+    note: 'Games on the same continent share a history. The rest are worlds of their own.',
+    rows: [
+      ['Archanea, Valentia and Ylisse', 'Marth, and those who came after', ['Fire Emblem: Shadow Dragon and the Blade of Light', 'Fire Emblem Gaiden', 'Fire Emblem: Mystery of the Emblem', 'Fire Emblem Awakening']],
+      ['Jugdral', 'A war over two generations', ['Fire Emblem: Genealogy of the Holy War', 'Fire Emblem: Thracia 776']],
+      ['Elibe', 'Roy, and his father before him', ['Fire Emblem: The Binding Blade', 'Fire Emblem: The Blazing Blade']],
+      ['Tellius', 'Ike and the Greil Mercenaries', ['Fire Emblem: Path of Radiance', 'Fire Emblem: Radiant Dawn']],
+      ["Fódlan's world", 'Three Houses, and lands beyond', ['Fire Emblem: Three Houses', 'Fire Emblem Warriors: Three Hopes', "Fire Emblem: Fortune's Weave"]],
+      ['Worlds of their own', 'Start with any', ['Fire Emblem: The Sacred Stones', 'Fire Emblem Fates', 'Fire Emblem Engage']],
+    ],
+  },
   entries: [
     [1990, 'Fire Emblem: Shadow Dragon and the Blade of Light'],
     [1992, 'Fire Emblem Gaiden'],

@@ -16,6 +16,7 @@ export default {
       ['Air Ride', 'Racing on Warp Stars', ['Kirby Air Ride', 'Kirby Air Riders']],
     ],
   },
+  look: ['#d8578c', '#f6c945'],
   entries: [
     [1992, "Kirby's Dream Land"],
     [1993, "Kirby's Adventure"],

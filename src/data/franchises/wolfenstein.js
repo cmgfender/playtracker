@@ -7,6 +7,15 @@ export default {
     ['Return to Castle Wolfenstein', 'Activision years', 'Gray Matter, Splash Damage and Raven bring the series back'],
     ['Wolfenstein: The New Order', 'MachineGames', 'An alternate history in which the Nazis won the war'],
   ],
+  look: ['#7d1a1a', '#8a8f7a'],
+  map: {
+    kind: 'rail', title: 'A war that went wrong',
+    note: "In MachineGames' story the Nazis win, and B.J. wakes up in 1960.",
+    rows: [
+      ['The castle', 'The Second World War', [['Castle Wolfenstein', 'Sneaking out'], ['Beyond Castle Wolfenstein', 'Into the bunker'], ['Wolfenstein 3D', 'B.J. Blazkowicz'], ['Return to Castle Wolfenstein', '1943'], ['Wolfenstein (2009)', 'Isenstadt']]],
+      ['The war is lost', 'In story order', [['Wolfenstein: The Old Blood', '1946'], ['Wolfenstein: The New Order', '1946, then 1960'], ['Wolfenstein II: The New Colossus', '1961'], ['Wolfenstein: Youngblood', 'Paris, 1980']]],
+    ],
+  },
   entries: [
     [1981, 'Castle Wolfenstein'],
     [1984, 'Beyond Castle Wolfenstein'],

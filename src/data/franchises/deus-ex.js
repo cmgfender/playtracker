@@ -5,6 +5,15 @@ export default {
     ['Deus Ex', 'Ion Storm', "JC Denton's conspiracy and its sequel, made by Ion Storm"],
     ['Deus Ex: Human Revolution', 'Eidos-Montréal', "Adam Jensen's story, set decades before the first game"],
   ],
+  look: ['#8a6a1c', '#2c3a4a'],
+  map: {
+    kind: 'rail', title: 'The conspiracy, year by year',
+    note: "In story order: Adam Jensen's games come decades before the first.",
+    rows: [
+      ['Adam Jensen', 'The prequels', [['Deus Ex: Human Revolution', '2027'], ['Deus Ex: The Fall', '2027'], ['Deus Ex: Mankind Divided', '2029']]],
+      ['The Dentons', 'Where it began', [['Deus Ex', '2052'], ['Deus Ex: Invisible War', '2072']]],
+    ],
+  },
   entries: [
     [2000, 'Deus Ex'],
     [2002, 'Deus Ex: The Conspiracy', 'rerelease', { of: 'Deus Ex' }],

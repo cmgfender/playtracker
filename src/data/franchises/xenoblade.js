@@ -12,6 +12,15 @@ export default {
       ['The trilogy', 'Bionis, Alrest and Aionios', ['Xenoblade Chronicles', 'Xenoblade Chronicles 2', 'Xenoblade Chronicles 3']],
     ],
   },
+  look: ['#1f7a8c', '#d8483e'],
+  map: {
+    kind: 'rail', title: 'Worlds on the backs of giants',
+    note: 'The numbered games are linked, and 3 brings them together. X stands apart.',
+    rows: [
+      ['The numbered story', 'World by world', [['Xenoblade Chronicles', 'Bionis and Mechonis'], ['Xenoblade Chronicles 2: Torna – The Golden Country', 'Torna, before 2'], ['Xenoblade Chronicles 2', 'Alrest, a sea of clouds'], ['Xenoblade Chronicles 3', 'Aionios']]],
+      ['On its own', 'Another story', [['Xenoblade Chronicles X', 'The planet Mira']]],
+    ],
+  },
   entries: [
     [2010, 'Xenoblade Chronicles'],
     [2015, 'Xenoblade Chronicles 3D', 'rerelease', { of: 'Xenoblade Chronicles' }],

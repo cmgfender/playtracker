@@ -8,6 +8,15 @@ export default {
       ['The Dark Souls trilogy', 'Lordran, Drangleic and Lothric: one cycle of fire and dark', ['Dark Souls', 'Dark Souls II', 'Dark Souls III']],
     ],
   },
+  look: ['#5c4326', '#e08a3a'],
+  map: {
+    kind: 'rail', title: 'Kingdoms at their end',
+    note: "Demon's Souls came first and stands apart; the three Dark Souls share a world, ages apart.",
+    rows: [
+      ['Before it', 'Where the idea began', [["Demon's Souls", 'Boletaria']]],
+      ['The age of fire', 'Three kingdoms, ages apart', [['Dark Souls', 'Lordran'], ['Dark Souls II', 'Drangleic'], ['Dark Souls III', 'Lothric']]],
+    ],
+  },
   entries: [
     [2009, "Demon's Souls"],
     [2011, 'Dark Souls'],

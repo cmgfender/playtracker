@@ -6,6 +6,17 @@ export default {
     ['Hitman: Sniper Challenge', 'Absolution', 'A story-driven detour'],
     ['Hitman (2016)', 'World of Assassination', 'Sandbox levels around the world, gathered into one game'],
   ],
+  look: ['#8f1d1d', '#c9ccd1'],
+  map: {
+    kind: 'lanes', title: "Agent 47's contracts",
+    note: 'The last three are one long game: World of Assassination puts every mission in one place.',
+    rows: [
+      ['The first contracts', 'Where 47 comes from', ['Hitman: Codename 47', 'Hitman 2: Silent Assassin', 'Hitman: Contracts', 'Hitman: Blood Money']],
+      ['Absolution', 'A chase told as a story', ['Hitman: Absolution']],
+      ['World of Assassination', 'Big levels, played again and again', ['Hitman (2016)', 'Hitman 2', 'Hitman 3']],
+      ['Pocket contracts', 'Puzzles and long shots', ['Hitman: Sniper Challenge', 'Hitman Go', 'Hitman: Sniper']],
+    ],
+  },
   entries: [
     [2000, 'Hitman: Codename 47'],
     [2002, 'Hitman 2: Silent Assassin'],

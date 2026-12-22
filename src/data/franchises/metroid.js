@@ -14,6 +14,15 @@ export default {
       ['Prime', 'First-person exploration', ['Metroid Prime', 'Metroid Prime 2: Echoes', 'Metroid Prime 3: Corruption', 'Metroid Prime 4: Beyond']],
     ],
   },
+  look: ['#c1531f', '#4fd0a0'],
+  map: {
+    kind: 'rail', title: "Samus's hunt",
+    note: 'The side-on games are one story from Zebes to ZDR. The Prime games start after the first of them.',
+    rows: [
+      ['The main story', 'In the order it happens', [['Metroid', 'Zebes'], ['Metroid II: Return of Samus', 'SR388'], ['Super Metroid', 'Zebes again'], ['Metroid: Other M', 'The Bottle Ship'], ['Metroid Fusion', 'The BSL station'], ['Metroid Dread', 'ZDR']]],
+      ['Metroid Prime', 'Through the visor', [['Metroid Prime', 'Tallon IV'], ['Metroid Prime Hunters', 'The Alimbic Cluster'], ['Metroid Prime 2: Echoes', 'Aether'], ['Metroid Prime 3: Corruption', 'Planet by planet'], ['Metroid Prime: Federation Force', 'The Bermuda System'], ['Metroid Prime 4: Beyond', 'Viewros']]],
+    ],
+  },
   entries: [
     [1986, 'Metroid'],
     [1991, 'Metroid II: Return of Samus'],

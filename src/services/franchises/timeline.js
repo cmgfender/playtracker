@@ -2,6 +2,8 @@
 // collections each entry stands through, its eras, totals, what to play next and the order you
 // played it in. `r` is a record of franchiseIndex (src/services/franchises.js).
 
+import { mapOf, picksOf } from './map.js';
+
 const PLAYED = new Set(['played', 'playing', 'finished', 'dropped']);
 // which state speaks for an entry when several versions of it are yours
 const RANK = { finished: 5, playing: 4, played: 3, dropped: 2, owned: 1, wanted: 0.5, missing: 0 };
@@ -166,6 +168,9 @@ export function build(r, now) {
   const pa = playAs(nextItem);
   r.next = nextItem ? { title: nextItem.title, year: nextItem.year, kind: nextItem.kind, game_id: nextItem.game?.id ?? nextItem.via?.game_id ?? null, owned: HAVE(nextItem.state),
     via: nextItem.via?.title || null, ...(nextItem.via?.played ? { via_played: true } : {}), play_as: pa && !nextItem.via ? { title: pa.title, year: pa.year, kind: pa.kind } : null, earlier: !!before } : null;
+  // how the series fits together, and what to play in it next (map.js)
+  r.map = r.curated ? mapOf(r.def.map, byEntry) : null;
+  r.picks = r.curated ? picksOf(r.items, { lines: r.guide?.lines || [], next: r.next, now }) : [];
   r.your_order = { games: yours.map((g) => ({ id: g.id, title: g.title, first_day: g.first_day, year: rel.get(g.uid) === 9999 ? null : rel.get(g.uid) })), in_release_order: yours.length > 1 ? inOrder : null, pairs: Math.max(0, yours.length - 1) };
   r.story = r.def?.story ? r.def.story.map((t) => r.items.find((it) => it.curated && it.title === t)).filter(Boolean).map((it) => it.key) : null;
 }

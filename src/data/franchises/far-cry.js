@@ -14,6 +14,15 @@ export default {
       ['Instincts', 'The first game remade for Xbox and Wii', ['Far Cry Instincts', 'Far Cry Instincts: Evolution', 'Far Cry Vengeance']],
     ],
   },
+  look: ['#a83a1f', '#e3b23c'],
+  map: {
+    kind: 'rail', title: 'Lost somewhere new',
+    note: 'Most stand alone: a place cut off from the world, and whoever rules it.',
+    rows: [
+      ['The numbered games', 'A place, and who runs it', [['Far Cry', 'A Pacific archipelago'], ['Far Cry 2', 'Central Africa'], ['Far Cry 3', 'The Rook Islands, and Vaas'], ['Far Cry 4', 'Kyrat, and Pagan Min'], ['Far Cry 5', 'Hope County, and Joseph Seed'], ['Far Cry 6', 'Yara, and Antón Castillo']]],
+      ['Off the map', 'Between the numbers', [['Far Cry 3: Blood Dragon', 'A neon 2007'], ['Far Cry Primal', 'The Stone Age'], ['Far Cry New Dawn', 'Hope County, years after 5']]],
+    ],
+  },
   entries: [
     [2004, 'Far Cry'],
     [2005, 'Far Cry Instincts', 'spinoff'],

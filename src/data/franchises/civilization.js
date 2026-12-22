@@ -14,6 +14,20 @@ export default {
       ['Other worlds', 'Settling a new planet', ["Sid Meier's Alpha Centauri", "Sid Meier's Civilization: Beyond Earth"]],
     ],
   },
+  look: ['#24568f', '#d9b45a'],
+  map: {
+    kind: 'numbers', title: 'The numbered games, and what grew from them',
+    note: 'Each number rebuilds the rules; most of what came between is built from one of them.',
+    rows: [
+      ['I', "Sid Meier's Civilization", []],
+      ['II', "Sid Meier's Civilization II", ["Sid Meier's Alpha Centauri"]],
+      ['III', "Sid Meier's Civilization III", []],
+      ['IV', "Sid Meier's Civilization IV", ["Sid Meier's Civilization IV: Colonization"]],
+      ['V', "Sid Meier's Civilization V", ["Sid Meier's Civilization: Beyond Earth"]],
+      ['VI', "Sid Meier's Civilization VI", []],
+      ['VII', "Sid Meier's Civilization VII", []],
+    ],
+  },
   entries: [
     [1991, "Sid Meier's Civilization"],
     [1996, "Sid Meier's Civilization II"],

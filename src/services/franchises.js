@@ -94,7 +94,7 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
 const summary = (r) => {
   const covers = [...r.items].filter((it) => it.game?.cover_url).sort((a, b) => b.game.minutes - a.game.minutes).slice(0, 4).map((it) => it.game.cover_url);
   const era = r.your_era != null ? r.eras[r.your_era] : null;
-  return { id: r.id, name: r.name, curated: r.curated, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null };
+  return { id: r.id, name: r.name, curated: r.curated, look: r.def?.look || null, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null };
 };
 
 /** Every franchise with a game of yours, most played first. `q` filters by name. */
@@ -123,7 +123,7 @@ export function franchiseDetail(db, key, { now = Date.now() } = {}) {
   return detail(r);
 }
 
-const detail = (r) => ({ ...summary(r), eras: r.eras, items: r.items, your_order: r.your_order, story: r.story, guide: r.guide || null });
+const detail = (r) => ({ ...summary(r), eras: r.eras, items: r.items, your_order: r.your_order, story: r.story, guide: r.guide || null, map: r.map || null, picks: r.picks || [] });
 
 /** The releases a game told in parts holds, oldest first: [{ title, year, kind, minutes, state, entries, main }], or null. */
 function partsIn(r, gameId) {

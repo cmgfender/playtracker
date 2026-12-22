@@ -5,6 +5,15 @@ export default {
     ['Infamous', 'Cole MacGrath', "Cole's story in Empire City and New Marais, on PS3"],
     ['Infamous Second Son', 'Seattle', 'Delsin Rowe and Fetch in Seattle, on PS4'],
   ],
+  look: ['#1f5fa8', '#c23b2e'],
+  map: {
+    kind: 'rail', title: 'Hero or villain, city by city',
+    note: 'Second Son starts afresh with a new conduit.',
+    rows: [
+      ['Cole MacGrath', 'Lightning', [['Infamous', 'Empire City'], ['Infamous 2', 'New Marais'], ['Infamous: Festival of Blood', 'New Marais, with vampires']]],
+      ['Seattle', 'Smoke and neon', [['Infamous First Light', 'Fetch, before Second Son'], ['Infamous Second Son', 'Delsin Rowe']]],
+    ],
+  },
   entries: [
     [2009, 'Infamous'],
     [2011, 'Infamous 2'],

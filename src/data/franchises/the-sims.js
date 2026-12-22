@@ -16,6 +16,17 @@ export default {
       ['Stories', 'The Sims with a story, made for laptops', ['The Sims Life Stories', 'The Sims Pet Stories', 'The Sims Castaway Stories']],
     ],
   },
+  look: ['#2f8f3a', '#4fc3e0'],
+  map: {
+    kind: 'numbers', title: 'Four generations',
+    note: 'Each number starts over with new Sims; their expansions belong to them alone.',
+    rows: [
+      ['1', 'The Sims', ["The Sims Bustin' Out", 'The Sims Online']],
+      ['2', 'The Sims 2', ['The Sims Life Stories', 'The Sims Pet Stories', 'The Sims Castaway Stories']],
+      ['3', 'The Sims 3', ['The Sims Medieval']],
+      ['4', 'The Sims 4', []],
+    ],
+  },
   entries: [
     [2000, 'The Sims'],
     [2002, 'The Sims Online', 'spinoff', { play: 'online' }],

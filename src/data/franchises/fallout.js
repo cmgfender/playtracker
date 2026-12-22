@@ -13,6 +13,16 @@ export default {
       ['Open worlds', 'First person: Washington, the Mojave, Boston, Appalachia', ['Fallout 3', 'Fallout: New Vegas', 'Fallout 4', 'Fallout 76']],
     ],
   },
+  look: ['#2f6b52', '#f0d24a'],
+  map: {
+    kind: 'rail', title: 'Years after the bombs',
+    note: 'The bombs fell in 2077. In story order, 76 comes first.',
+    rows: [
+      ['The West', 'California and the Mojave', [['Fallout', 'Southern California, 2161'], ['Fallout 2', 'Northern California, 2241'], ['Fallout: New Vegas', 'The Mojave, 2281']]],
+      ['The East', 'Where Bethesda took it', [['Fallout 76', 'West Virginia, 2102'], ['Fallout 3', 'Washington, D.C., 2277'], ['Fallout 4', 'Boston, 2287']]],
+      ['Beside them', 'Other ways to play', [['Fallout Tactics: Brotherhood of Steel', 'The Midwest, 2197'], ['Fallout: Brotherhood of Steel', 'Texas, 2208'], ['Fallout Shelter', 'A vault of your own']]],
+    ],
+  },
   entries: [
     [1997, 'Fallout'],
     [1998, 'Fallout 2'],

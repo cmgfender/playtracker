@@ -13,6 +13,15 @@ export default {
       ['The next generation', 'JD Fenix and Kait Diaz against the Swarm', ['Gears of War 4', 'Gears 5']],
     ],
   },
+  look: ['#8c1414', '#b9b2a6'],
+  map: {
+    kind: 'rail', title: 'Years after Emergence Day',
+    note: 'In story order. Emergence Day is when the Locust came up from underground.',
+    rows: [
+      ['The Locust War', 'Marcus and Dom', [['Gears of War: E-Day', 'Emergence Day'], ['Gears of War: Judgment', 'The first months'], ['Gears Tactics', '1 year after'], ['Gears of War', '14 years after'], ['Gears of War 2', 'Months later'], ['Gears of War 3', '17 years after']]],
+      ['The next generation', 'JD, Kait and Del', [['Gears of War 4', '25 years after the war'], ['Gears 5', 'Months later']]],
+    ],
+  },
   entries: [
     [2006, 'Gears of War'],
     [2008, 'Gears of War 2'],

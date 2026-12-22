@@ -5,6 +5,15 @@ export default {
     ['Batman: Arkham Asylum', 'The Arkham games', "Rocksteady's trilogy and WB Montréal's prequel"],
     ['Batman: Arkham VR', 'After Arkham Knight', 'The remasters, virtual reality and the Suicide Squad'],
   ],
+  look: ['#1f2d44', '#c7a63a'],
+  map: {
+    kind: 'rail', title: 'Nights in Gotham',
+    note: 'In story order: Origins and Shadow come before Asylum.',
+    rows: [
+      ['Batman', 'In the order it happens', [['Batman: Arkham Origins', 'Christmas Eve, year two'], ['Batman: Arkham Origins Blackgate', 'Months after Origins'], ['Batman: Arkham Shadow', 'Before Asylum'], ['Batman: Arkham Asylum', 'One night on the island'], ['Batman: Arkham City', 'A prison in the city'], ['Batman: Arkham VR', 'Before Knight'], ['Batman: Arkham Knight', 'Halloween night']]],
+      ['After Batman', 'Metropolis', [['Suicide Squad: Kill the Justice League', 'Years after Knight']]],
+    ],
+  },
   entries: [
     [2009, 'Batman: Arkham Asylum'],
     [2011, 'Batman: Arkham City'],

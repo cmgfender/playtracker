@@ -5,6 +5,15 @@ export default {
     ['Drakengard', 'Drakengard and the first NieR', 'Dark fantasy on PS2 and PS3 from Cavia, then Drakengard 3 by Access Games'],
     ['NieR: Automata', 'Automata and after', 'PlatinumGames action in NieR: Automata and its later editions'],
   ],
+  look: ['#5c574c', '#c9c1a5'],
+  map: {
+    kind: 'tree', title: 'One ending, another world',
+    note: 'NieR grew out of a joke ending of Drakengard, the one that lands in modern Tokyo.',
+    rows: [
+      ['Drakengard', 'A world of dragons and pacts', ['Drakengard 3', 'Drakengard', 'Drakengard 2'], 'trunk'],
+      ['NieR', 'What came of that ending, far in our future', ['NieR', 'NieR: Automata'], 'branch'],
+    ],
+  },
   entries: [
     [2003, 'Drakengard', 'main', { aka: ['Drag-On Dragoon'] }],
     [2005, 'Drakengard 2', 'main', { aka: ['Drag-On Dragoon 2'] }],

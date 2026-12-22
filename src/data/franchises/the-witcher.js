@@ -8,6 +8,15 @@ export default {
       ['Geralt', "Geralt's three games", ['The Witcher', 'The Witcher 2: Assassins of Kings', 'The Witcher 3: Wild Hunt']],
     ],
   },
+  look: ['#7a1f22', '#c9cdd2'],
+  map: {
+    kind: 'rail', title: "Geralt's road",
+    note: 'The games carry on after the books end.',
+    rows: [
+      ['Geralt', 'One story in three games', [['The Witcher', 'Vizima'], ['The Witcher 2: Assassins of Kings', 'Flotsam and Vergen'], ['The Witcher 3: Wild Hunt', 'Velen, Novigrad and Skellige']]],
+      ['The card games', 'From the taverns', [['Gwent: The Witcher Card Game', 'Against other players'], ['Thronebreaker: The Witcher Tales', "Queen Meve's war, before the first game"]]],
+    ],
+  },
   entries: [
     [2007, 'The Witcher'],
     [2011, 'The Witcher 2: Assassins of Kings'],

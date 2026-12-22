@@ -7,6 +7,18 @@ export default {
     ['Donkey Konga', 'After Rare', 'Donkey Konga, Jungle Beat, the handheld spin-offs and Mario vs. Donkey Kong'],
     ['Donkey Kong Country Returns', 'Retro Studios and Bananza', "Retro's Returns and Tropical Freeze, then the 3D Bananza"],
   ],
+  look: ['#8a4b1f', '#f0b92d'],
+  map: {
+    kind: 'lanes', title: 'From the arcade to the jungle',
+    note: 'The ape at the top of the arcade screen is Cranky Kong today, or so he says.',
+    rows: [
+      ['The arcade', 'Ladders and barrels', ['Donkey Kong', 'Donkey Kong Jr.', 'Donkey Kong 3', 'Donkey Kong (1994)']],
+      ['Country', 'Side to side, by minecart and barrel', ['Donkey Kong Country', "Donkey Kong Country 2: Diddy's Kong Quest", "Donkey Kong Country 3: Dixie Kong's Double Trouble!", 'Donkey Kong Country Returns', 'Donkey Kong Country: Tropical Freeze']],
+      ['Land', 'Country on Game Boy', ['Donkey Kong Land', 'Donkey Kong Land 2', 'Donkey Kong Land III']],
+      ['Everything else', 'In 3D, or by drum', ['Donkey Kong 64', 'Donkey Kong Jungle Beat', 'Donkey Kong Bananza']],
+      ['Mario vs. Donkey Kong', 'Puzzles', ['Mario vs. Donkey Kong', 'Mario vs. Donkey Kong 2: March of the Minis', 'Mario vs. Donkey Kong: Mini-Land Mayhem!', 'Mario vs. Donkey Kong: Tipping Stars']],
+    ],
+  },
   entries: [
     [1981, 'Donkey Kong'],
     [1982, 'Donkey Kong Jr.'],

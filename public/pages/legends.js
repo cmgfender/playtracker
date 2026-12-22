@@ -4,7 +4,8 @@
 import { esc, fmtMin, fmtDate, plat, platDot, icon, api, plural, setTitle, cover, coverHue, monogram, navigate, modal, toast, fail, confirmBox, imgSrc } from '../app.js';
 import { barChart, mountCharts, BASIS_FILL } from '../charts.js';
 import { emptyState, prose, mainGamesWords } from './shared.js';
-import { franchiseBody } from './franchises.js';
+import { lookVars } from './franchises.js';
+import { seriesPage } from './series.js';
 
 const KIND = { series: 'Series', maker: 'Maker', generation: 'Console generation', trend: 'Trend', genre: 'Genre', platform: 'Platform', era: 'Your era', career: 'Career' };
 const KINDS = { series: 'series', maker: 'makers', generation: 'generations', trend: 'trends', genre: 'genres', platform: 'platforms' };
@@ -28,7 +29,7 @@ function card(c) {
   const art = covers.length ? `<div class="fr-covers n${covers.length}" data-h="${coverHue(c.name)}" data-mono="${esc(monogram(platName(c)))}">${covers.map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" data-fail="vg">`).join('')}</div>`
     : `<div class="fr-covers ph" style="--ph-h:${coverHue(c.name)}"><span>${esc(monogram(platName(c)))}</span></div>`;
   const when = c.kind === 'era' ? `${monthYear(c.from_day)} – ${c.to_day ? monthYear(c.to_day) : 'today'}` : c.tagline || '';
-  return `<a class="card fr-card lg-card" href="${href(c)}" data-link>
+  return `<a class="card fr-card lg-card" style="${lookVars(c)}" href="${href(c)}" data-link>
     ${art}
     <div class="fr-body">
       <div class="row between" style="gap:8px"><span class="ttl">${esc(platName(c))}</span><b class="nowrap">${c.minutes ? hours(c.minutes) : ''}</b></div>
@@ -134,7 +135,7 @@ function eraCompare(l) {
 }
 
 /** Hours by year (or by month, for a short era): estimated history hatched, the game that led in the tip. */
-function timeChart(l) {
+function timeChart(l, color = 'var(--accent-mark)') {
   const byMonth = !!l.months;
   const rows = byMonth ? l.months : l.years;
   if (!rows.some((r) => r.minutes > 0)) return '';
@@ -143,21 +144,17 @@ function timeChart(l) {
     const short = byMonth ? fmtDate(dayTime(`${r.key}-01`), { month: 'short' }) + (r.key.endsWith('-01') || r === rows[0] ? ` ’${r.key.slice(2, 4)}` : '') : String(r.year);
     const tracked = Math.max(0, r.minutes - r.estimated);
     return { label: short, name, value: r.minutes, tip: `${name}: ${fmtMin(r.minutes)}${r.estimated ? ` (${fmtMin(r.estimated)} dated from history)` : ''}${r.top ? ` · ${r.top.title} led` : ''}`,
-      stack: [{ key: 'tracked', value: tracked, color: 'var(--accent-mark)' }, { key: 'estimated', value: r.estimated, color: BASIS_FILL.estimated }] };
+      stack: [{ key: 'tracked', value: tracked, color }, { key: 'estimated', value: r.estimated, color: BASIS_FILL.estimated }] };
   });
   const title = `${l.name}, hours by ${byMonth ? 'month' : 'year'}`;
   return `<div class="card" style="margin-top:16px"><div class="card-h"><h2>${byMonth ? 'Month by month' : 'Year by year'}</h2><span class="tiny muted">${rows.some((r) => r.estimated) ? 'hatched: dated from history before tracking' : ''}</span></div>
     ${barChart(items, { size: 'page', title })}</div>`;
 }
 
-const VERSION_TAG = { remake: 'remake', remaster: 'remaster', rerelease: 're-release', collection: 'collection' };
-/** In a series: game id -> "2019 remake", for the games that are another release of an earlier one (their titles alone read as the original). */
-const versionTags = (detail) => new Map((detail?.items || []).filter((it) => it.game && VERSION_TAG[it.kind]).map((it) => [it.game.id, `${it.year ? `${it.year} ` : ''}${VERSION_TAG[it.kind]}`]));
-function gameRow(g, tags) {
+function gameRow(g) {
   const played = g.first_day ? span(g.first_day.slice(0, 4), g.last_day?.slice(0, 4)) : '';
-  const tag = tags?.get(g.id);
   return `<a class="item" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div>
-    <div class="sub">${tag ? `<span class="badge">${esc(tag)}</span> ` : ''}${(g.platforms || []).map(platDot).join('')}${played ? `played ${played}` : g.minutes ? 'not dated yet' : 'not played yet'}${g.release_year ? ` · released ${g.release_year}` : ''}</div></div>
+    <div class="sub">${(g.platforms || []).map(platDot).join('')}${played ? `played ${played}` : g.minutes ? 'not dated yet' : 'not played yet'}${g.release_year ? ` · released ${g.release_year}` : ''}</div></div>
     <div class="amt">${g.minutes ? hours(g.minutes) : ''}</div></a>`;
 }
 
@@ -174,7 +171,11 @@ export async function legendPage(view, kind, id, stale) {
   const SHOWN = 12;
   const what = kind === 'era' ? `${monthYear(l.window.from)} – ${era.to ? monthYear(l.window.to) : 'today'}`
     : kind === 'generation' ? l.generation.short : kind === 'trend' ? (l.peak.to ? `At its height ${l.peak.from}–${l.peak.to}` : `Since ${l.peak.from}`) : '';
-  const tags = versionTags(l.series_detail);
+  // a series has a page of its own
+  if (kind === 'series') {
+    seriesPage(view, l, { back: `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>`, standing: standingLine(l), chart: timeChart(l, 'var(--sp-mark)'), mount: mountCharts });
+    return;
+  }
   view.innerHTML = `<a href="${back[0]}" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}${back[1]}</a>
     <div class="page-h"><div><div class="eyebrow">${KIND[kind]}${what ? ` · ${esc(what)}` : ''}</div><h1>${esc(name)}</h1>${l.tagline ? `<p>${esc(l.tagline)}</p>` : ''}</div>
       ${kind === 'era' ? `<div class="row"><button class="btn sm" id="lg-edit">${icon('edit')}Edit</button><button class="btn sm ghost" id="lg-del">${icon('trash')}Remove</button></div>` : ''}</div>
@@ -193,15 +194,13 @@ export async function legendPage(view, kind, id, stale) {
     ${kind === 'era' && l.milestones?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Milestones reached in it</h2><a class="small" href="/milestones" data-link>All milestones${icon('arrowR', 'ic-inline')}</a></div>
       <div class="list two-col">${l.milestones.map((m) => `<div class="item"><span class="mi">${icon('trophy', 'ic-16')}</span><div class="grow"><div class="ttl">${esc(m.text)}</div><div class="sub">${esc(m.precision === 'day' ? fmtDate(dayTime(m.day), { year: 'numeric', month: 'short', day: 'numeric' }) : monthYear(m.day))}</div></div></div>`).join('')}</div></div>` : ''}
     ${l.games.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>${kind === 'era' ? 'What you played' : 'The games'}</h2><span class="tiny muted">most played first</span></div>
-      <div class="list" id="lg-games">${l.games.slice(0, SHOWN).map((g) => gameRow(g, tags)).join('')}</div>
+      <div class="list" id="lg-games">${l.games.slice(0, SHOWN).map((g) => gameRow(g)).join('')}</div>
       ${l.games.length > SHOWN ? `<button class="btn sm ghost" id="lg-more" style="margin-top:10px">Show all ${l.games.length}</button>` : ''}</div>` : ''}
-    ${kind !== 'series' && (l.series.length > 1 || l.platforms.length > 1) ? `<div class="grid grid-2" style="margin-top:16px">
+    ${(l.series.length > 1 || l.platforms.length > 1) ? `<div class="grid grid-2" style="margin-top:16px">
       ${l.series.length > 1 ? `<div class="card"><div class="card-h"><h2>The series in it</h2></div><div class="list">${l.series.slice(0, 8).map((s) => `<a class="item" href="/legend/series/${encodeURIComponent(s.id)}" data-link><div class="grow"><div class="ttl ellipsis">${esc(s.name)}</div><div class="sub">${plural(s.games, 'game')}</div></div><div class="amt">${hours(s.minutes)}</div></a>`).join('')}</div></div>` : ''}
-      ${l.platforms.length > 1 ? `<div class="card"><div class="card-h"><h2>Where you played it</h2></div><div class="list">${l.platforms.map((p) => `<a class="item" href="/legend/platform/${encodeURIComponent(p.platform)}" data-link>${platDot(p.platform)}<div class="grow"><div class="ttl">${esc(plat(p.platform).label)}</div><div class="sub">${plural(p.games, 'game')}</div></div><div class="amt">${p.minutes ? hours(p.minutes) : ''}</div></a>`).join('')}</div></div>` : ''}</div>` : ''}
-    ${kind === 'series' ? '<h2 class="lg-sub">The series, game by game</h2><div id="lg-series"></div>' : ''}`;
+      ${l.platforms.length > 1 ? `<div class="card"><div class="card-h"><h2>Where you played it</h2></div><div class="list">${l.platforms.map((p) => `<a class="item" href="/legend/platform/${encodeURIComponent(p.platform)}" data-link>${platDot(p.platform)}<div class="grow"><div class="ttl">${esc(plat(p.platform).label)}</div><div class="sub">${plural(p.games, 'game')}</div></div><div class="amt">${p.minutes ? hours(p.minutes) : ''}</div></a>`).join('')}</div></div>` : ''}</div>` : ''}`;
   mountCharts(view);
-  if (kind === 'series') franchiseBody(view.querySelector('#lg-series'), l.series_detail);
-  view.querySelector('#lg-more')?.addEventListener('click', (e) => { view.querySelector('#lg-games').innerHTML = l.games.map((g) => gameRow(g, tags)).join(''); e.target.remove(); });
+  view.querySelector('#lg-more')?.addEventListener('click', (e) => { view.querySelector('#lg-games').innerHTML = l.games.map((g) => gameRow(g)).join(''); e.target.remove(); });
   view.querySelector('#lg-edit')?.addEventListener('click', () => eraModal(era));
   view.querySelector('#lg-del')?.addEventListener('click', async () => {
     if (!await confirmBox('Only the era goes: your games and play stay as they are.', { ok: 'Remove', danger: true, title: `Remove the era "${era.name}"?` })) return;
