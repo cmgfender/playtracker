@@ -168,10 +168,10 @@ export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryM
  * and what it makes of the days since: [past, recent]. `where(alias)` is the condition on a play_days row;
  * `ofSittings(column)` (a sitting's id) the one that keeps a sitting whole, in the recent part when any of it is (its days
  * are always written together, so one that changes sides changes the past too). One part holding
- * everything when there is nothing to tell them apart by.
+ * everything when there is nothing to tell them apart by, or no room to hold the past beside the whole.
  */
 export function playParts(db, key, read) {
-  const past = partOf(db, 'past');
+  const past = SMALL ? null : partOf(db, 'past');
   if (!past) return [read(() => '1', () => '1')];
   const { since } = cacheOf(db).state.get();
   const late = `(SELECT session_id FROM play_days WHERE excluded IN (0, 1) AND estimated IN (0, 1) AND day >= '${since}')`;
@@ -187,7 +187,7 @@ export function playParts(db, key, read) {
  * they are of stay as they are), and of those since, given the first: [past, recent]. By sort_time: from <= it < to, either null.
  */
 export function sittingParts(db, key, read) {
-  if (!partOf(db, 'early')) return [read(null, null, null)];
+  if (SMALL || !partOf(db, 'early')) return [read(null, null, null)];
   const since = startOfDay(parseDay(cacheOf(db).state.get().since));
   const past = keptWhile(db, 'early', key, () => read(null, since, null));
   return [past, read(since, null, past)];
@@ -211,7 +211,7 @@ export function playRange(db, alias, opts, sql) {
 
 const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_(?!id\b)\w+|events)\b/i;
 /** More rows than this are read again rather than kept: a long list of them is most of what a small server has to hold. */
-const KEEP_ROWS = 2500;
+const KEEP_ROWS = SMALL ? 500 : 2500;
 /** The rows of a query of play_days or play_hours, kept until play changes (one that reads another table too, or gives a great many rows, is just run). */
 export function playRows(db, sql, ...args) {
   const read = () => db.prepare(sql).all(...args);

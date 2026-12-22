@@ -514,15 +514,17 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     }
     // unlocks with no time (an Xbox 360 played offline, a Steam game from before unlock times): they
     // count toward what is ahead, as the platform's own totals count them, and mark no day
-    const und = [...unlockMemo(db, 'unlocks-undated', () => db.prepare(`SELECT a.rarity, a.points, e.game_id FROM achievements a JOIN entries e ON e.id = a.entry_id
-      WHERE a.unlocked = 1 AND e.excluded = 0 AND (a.unlocked_at IS NULL OR a.unlocked_at < ?)`).all(Date.UTC(1971, 0, 1))), ...unlocksToCome].filter((u) => titles.has(u.game_id));
+    // (added up by game: { game_id, n, rare, ultra, points })
+    const undated = unlockMemo(db, 'unlocks-undated', () => db.prepare(`SELECT e.game_id, COUNT(*) n, SUM(COALESCE(a.rarity <= ${RARE_PERCENT}, 0)) rare, SUM(COALESCE(a.rarity <= ${ULTRA_PERCENT}, 0)) ultra, COALESCE(SUM(a.points), 0) points
+      FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE a.unlocked = 1 AND e.excluded = 0 AND (a.unlocked_at IS NULL OR a.unlocked_at < ?) GROUP BY e.game_id`).all(Date.UTC(1971, 0, 1)));
+    const und = [...undated, ...unlocksToCome.map((u) => ({ game_id: u.game_id, n: 1, rare: u.rarity != null && u.rarity <= RARE_PERCENT ? 1 : 0, ultra: u.rarity != null && u.rarity <= ULTRA_PERCENT ? 1 : 0, points: u.points }))].filter((u) => titles.has(u.game_id));
     const undGames = new Set(und.map((u) => u.game_id).filter((g) => !achGames.has(g)));
-    const undOf = (f) => und.reduce((a, u) => a + f(u), 0);
-    ahead('achievements', unlocked + und.length);
-    if (unlocked + und.length) ahead('ach_games', achGames.size + undGames.size);
-    if (rare) ahead('rare', rare + undOf((u) => (u.rarity != null && u.rarity <= RARE_PERCENT ? 1 : 0)));
-    if (ultra) ahead('ultra_rare', ultra + undOf((u) => (u.rarity != null && u.rarity <= ULTRA_PERCENT ? 1 : 0)));
-    if (score) ahead('gamerscore', score + undOf((u) => u.points || 0));
+    const undOf = (k) => und.reduce((a, u) => a + u[k], 0);
+    ahead('achievements', unlocked + undOf('n'));
+    if (unlocked + undOf('n')) ahead('ach_games', achGames.size + undGames.size);
+    if (rare) ahead('rare', rare + undOf('rare'));
+    if (ultra) ahead('ultra_rare', ultra + undOf('ultra'));
+    if (score) ahead('gamerscore', score + undOf('points'));
     // completions (every achievement, or the platinum) and platinums, once per game, by their day
     const sets = achievementTotals(db).filter((a) => !a.excluded);
     const firstOf = (pick) => {
