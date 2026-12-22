@@ -32,8 +32,8 @@ describe('Vestigo web UI, calendar link', { skip: skipReason || false }, () => {
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cal.png` });
       await page.locator('.modal .mf [data-close], .modal [data-close]').last().click();
       const row = page.locator('#tokens .item', { hasText: 'Calendar link' });
-      await row.waitFor();
-      assert.match(await row.innerText(), /your sessions, nothing else/);
+      // (the list is drawn again as the sheet closes: waited for, not read once)
+      await row.filter({ hasText: /your sessions, nothing else/ }).waitFor();
       await row.locator('[data-revoke]').click();
       await page.locator('.modal .btn.danger').click();
       await waitUntil(async () => (await page.request.get(url)).status() === 404, { message: 'the link is gone' });

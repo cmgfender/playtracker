@@ -94,7 +94,7 @@ test('a time is given only when it is known', async (t) => {
   assert.equal(new Set(ev.map((e) => e.UID)).size, 5);
 });
 
-test('titles are escaped, long lines folded by bytes, hidden copies and old play left out', async (t) => {
+test('titles are escaped, long lines folded by bytes, hidden copies, hidden games and old play left out', async (t) => {
   const s = await start(t);
   const title = `Ys; Memories, of \\ Celceta ${'ポケットモンスター🎮'.repeat(8)}`;
   const id = await s.game(title);
@@ -103,6 +103,9 @@ test('titles are escaped, long lines folded by bytes, hidden copies and old play
   const hidden = await s.game('Hidden');
   await s.ok('/api/v1/sessions', { game_id: hidden, started_at: Date.now() - 3 * DAY, minutes: 60 });
   s.db.prepare('UPDATE entries SET excluded = 1 WHERE game_id = ?').run(hidden);
+  const secret = await s.game('A game you hid');
+  await s.ok('/api/v1/sessions', { game_id: secret, started_at: Date.now() - 4 * DAY, minutes: 60 });
+  s.db.prepare('UPDATE games SET hidden = 1 WHERE id = ?').run(secret);
   const { path } = await s.link();
   const ics = await s.feed(path);
   assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0\r\n') && ics.endsWith('END:VCALENDAR\r\n'));

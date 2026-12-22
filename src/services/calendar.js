@@ -47,7 +47,7 @@ export function calendarFeed(db, now = Date.now()) {
   const since = new Date(now); since.setFullYear(since.getFullYear() - YEARS);
   const rows = db.prepare(`SELECT s.id, s.minutes, s.started_at, s.ended_at, s.window_start, s.window_end, s.basis, s.created_at, e.platform, g.title
     FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
-    WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0 AND s.sort_time >= ? ORDER BY s.sort_time DESC, s.id DESC LIMIT ?`).all(since.getTime(), MOST);
+    WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0 AND g.hidden = 0 AND s.sort_time >= ? ORDER BY s.sort_time DESC, s.id DESC LIMIT ?`).all(since.getTime(), MOST);
   const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:-//${BRAND.name}//Play sessions//EN`, 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     `X-WR-CALNAME:${BRAND.name}`, `NAME:${BRAND.name}`, 'REFRESH-INTERVAL;VALUE=DURATION:PT6H', 'X-PUBLISHED-TTL:PT6H'];
   for (const s of rows) {
