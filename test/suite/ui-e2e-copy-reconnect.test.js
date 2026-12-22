@@ -73,12 +73,25 @@ for (const runtime of ['server','ios']) {
     const page=view==='game'?'/librarian/checkup/game/'+id:'/librarian/checkup/check/gone';
     await visit(page);
     if (view==='game') {
-      const rows=p.locator('.tidy-todo').filter({hasText:'stopped listing'});
+      const rows=p.locator('.tidy-todo').filter({hasText:'Missing since'});
       assert.equal(await rows.count(),2);
       await rows.filter({hasText:'Downstairs'}).locator('[data-act=right]').click();
       await rows.filter({hasText:'Downstairs'}).waitFor({state:'detached'});
+      await waitView(p);
+      assert.equal(await rows.count(),1);
+      assert.equal(await rows.evaluate(el=>getComputedStyle(el).contentVisibility),'visible');
       assert.match(await rows.innerText(),/Upstairs/);
+      assert.ok(await rows.locator('[data-act=right]').isVisible());
     } else {
+      assert.match(await p.locator('.check-summary [role=status]').innerText(),/2 copies/);
+      assert.equal(await p.locator('[data-act=right]').first().innerText(),'Keep hours');
+      await p.locator('[data-filters]').click();
+      const account=p.getByRole('combobox',{name:'Account',exact:true});
+      await account.selectOption({label:'Upstairs'});
+      assert.equal(await p.locator('.check-row').count(),1);
+      assert.match(await p.locator('.check-row').innerText(),/Upstairs/);
+      await account.selectOption('');
+      await p.locator('[data-filters]').click();
       const find=p.getByRole('searchbox',{name:'Search these games'});
       await find.fill('downstairs');
       const target=p.getByRole('checkbox',{name:/Select Hades.*Downstairs/});

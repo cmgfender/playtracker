@@ -17,18 +17,19 @@ export function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-export function fmtMin(m, { short = false } = {}) {
+export function fmtMin(m, { short = false, precise = false } = {}) {
   m = Math.round(Number(m) || 0);
   if (m < 60) return `${m}m`;
   if (state.settings?.time_format === 'decimal') {
     const h = m / 60;
-    return short || h >= 100 ? `${Math.round(h).toLocaleString()}h` : `${h.toFixed(1).replace(/\.0$/, '')}h`;
+    return short || (!precise && h >= 100) ? `${Math.round(h).toLocaleString()}h` : `${h.toFixed(1).replace(/\.0$/, '')}h`;
   }
   const h = Math.floor(m / 60);
   const r = m % 60;
   // in whole hours: the nearest one (44h 56m is "45h", not "44h")
-  if (short || h >= 100) return `${Math.round(m / 60).toLocaleString()}h`;
-  return r ? `${h}h ${r}m` : `${h}h`;
+  if (short || (!precise && h >= 100)) return `${Math.round(m / 60).toLocaleString()}h`;
+  const hours = precise ? h.toLocaleString() : h;
+  return r ? `${hours}h ${r}m` : `${hours}h`;
 }
 
 /** "1 session", "3 sessions" (or a custom plural: plural(n, 'entry', 'entries')). */
@@ -100,6 +101,20 @@ export function plat(p) {
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
 export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
+// Shared plain text for read-only search and write destinations.
+export function releaseHint(g) {
+  const years=g.edition?.years || [];
+  if (!years.length) return '';
+  return years.join(' / ') + (g.edition.catalog ? ' (IGDB)' : ' release');
+}
+export function gameIdentity(g) {
+  const system=platformNames(g);
+  const accounts=(g.edition?.accounts || []).filter(a=>a.toLowerCase()!==system.toLowerCase());
+  const time=g.minutes ? fmtMin(g.minutes,{precise:true}) : g.excluded_minutes ? 'Excluded from totals'
+    : hasPlayed(g) ? 'Played · Hours unknown' : '0m recorded';
+  return [system,releaseHint(g),accounts.join(', '),time,g.hidden && 'Hidden',
+    g.status !== 'unset' && STATUSES[g.status]?.label].filter(Boolean).join(' · ');
+}
 export const platTag = (p) => `<span class="plat">${platDot(p)}${esc(plat(p).label)}</span>`;
 /** Account chip: the platform's letter on a tint of its colour, never white text on a solid fill. */
 export const platIcon = (p, size = 34) => `<span class="plat-ic" style="--pc:${plat(p).color};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px" title="${esc(plat(p).label)}" aria-hidden="true">${esc(plat(p).short)}</span>`;
@@ -1759,8 +1774,9 @@ export function importing(detail) {
 }
 
 export function syncMessage(detail, account) {
-  if (state.runtime !== 'ios' || !detail) return detail;
+  if (!detail) return detail;
   const remaining = importing(detail);
+  if (state.runtime !== 'ios' && remaining == null) return detail;
   if (remaining != null) {
     const left = `${plural(remaining, 'title')} left.`;
     if (!account) return left; // historical result, not a current instruction
@@ -2102,6 +2118,7 @@ const ACTIONS = () => [
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
+  ...(state.runtime === 'ios' ? [] : [{ label: 'Release notes', icon: 'book', href: '/system?release-notes', sub: 'System', kw: 'server version updates changelog changes what’s new' }]),
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
@@ -2141,7 +2158,7 @@ export function palette() {
         list.innerHTML = groups.filter((g) => g.items.length).map((g) => `<div role="group" aria-labelledby="pal-g-${g.id}"><div class="pal-gh" id="pal-g-${g.id}">${g.title}</div>${g.items.map((o) => option(o, i++)).join('')}</div>`).join('')
           || `<div class="pal-none">No games, series, pages or actions match “${esc(input.value.trim())}”</div>`;
         setActive(0);
-        const n = (k) => groups.find((g) => g.id === k)?.items.length || 0;
+        const n = (k) => groups.find((g) => g.id === k)?.items.filter(o => k !== 'games' || o.game).length || 0;
         el.querySelector('#pal-live').textContent = opts.length ? [n('games') && plural(n('games'), 'game'), n('series') && plural(n('series'), 'series', 'series'), n('pages') && plural(n('pages'), 'page'), n('actions') && plural(n('actions'), 'action')].filter(Boolean).join(', ') : 'No results';
       };
       const setActive = (i) => {
@@ -2160,16 +2177,21 @@ export function palette() {
         const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
         if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
           sub:`Passwords and TV pairing are managed on your ${BRAND.name} server. Open Help.`});
-        const gameItem = (g) => ({ game: g, label: g.title, sub: `${esc(platformNames(g))} · ${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
+        const gameItem = (g) => ({ game:g, label:g.title, sub:esc(gameIdentity(g)) });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all' } : { played: 'true' }), limit: '6', sort: 'recent' })}`), series]).then(([r, fr]) => {
+        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all' } : { played: 'true' }), limit: '6', identify:'true', sort: q ? 'match' : 'recent' })}`), series]).then(([r, fr]) => {
           if (my !== seq || !el.isConnected) return;
           // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
           const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
-          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Not in your library: add it, played or not', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
-          draw([{ id: 'games', title: q ? 'Games' : 'Played games', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
+          const games = r.items.map(gameItem);
+          if (q && r.total > games.length) games.push({
+            label: `See all ${plural(r.total, 'match', 'matches')}`, icon: 'library', sub: 'Open in Library',
+            href: '/library?' + new URLSearchParams({ q, hidden:'all' }),
+          });
+          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
+          draw([{ id: 'games', title: q ? 'Games' : 'Played games', items: games }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
         }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
         return pending;
       };

@@ -166,7 +166,7 @@ export function register(r, app, ctx) {
 
   // Share only an independent snapshot on the phone. Local recovery
   // backups must stay usable, including their original account sign-ins.
-  async function download(c, source, filename) {
+  async function download(c, source, filename, checkSource = () => {}) {
     // Each download owns its snapshot and .partial, even across simultaneous server instances.
     const tmp = path.join(os.tmpdir(), `${BRAND.backupStem}-backup-${randomUUID()}.db`);
     // a read-only connection of its own: SQLite refuses VACUUM while a statement is running on the
@@ -181,6 +181,7 @@ export function register(r, app, ctx) {
     let bytes;
     try {
       bytes = await snapshotAsync({ db, dbFile: source, dest: tmp });
+      checkSource();
       if (app.runtime === 'ios') {
         const copy = new DatabaseSync(tmp, /** @type {any} */ ({ uncounted: true }));
         try {
@@ -215,11 +216,11 @@ export function register(r, app, ctx) {
   };
   r.post('/api/v1/backups/:name/restore', restoreHandler(app, backupFile, canDownload, ctx.dry), {
     summary: 'Preview a saved library first, then replace game records with the preview token. Keeps linked accounts and settings.',
-    query: { dry_run:'true for preview' }, body:'{ token?: string }',
+    query: { dry_run:'true for preview', if_version:'read_version from the backup list' }, body:'{ token?: string }',
   });
   r.get('/api/v1/backups', (c) => ({ ...backups().status(), can_download: canDownload(c) }), {
     summary: 'Automatic backups: schedule, folder and the files kept',
-    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|before-restore|icloud, at, bytes, version }] }',
+    returns: '{ enabled, mode, time, keep, dir, count, total_bytes, last, next_at, can_download (false without a password, away from this machine), last_error: { at, message } | null, files: [{ name, kind: scheduled|before-upgrade|before-import|before-restore|icloud, at, bytes, version (delete), read_version (download and restore) }] }',
   });
   r.post('/api/v1/backups', () => {
     const b = backups();
@@ -230,15 +231,29 @@ export function register(r, app, ctx) {
   r.get('/api/v1/backups/:name', (c) => {
     if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
     const file = backupFile(c.params.name);
-    if (app.runtime === 'ios') return download(c, file, c.params.name);
-    c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': fs.statSync(file).size });
-    fs.createReadStream(file).on('error', () => c.res.destroy()).pipe(c.res);
+    const check = st => {
+      if (!st || (c.query.if_version !== undefined && c.query.if_version !== backupVersion(c.params.name,st,true)))
+        throw new HttpError(409, 'This backup changed. Choose a copy from the updated list.');
+    };
+    if (app.runtime === 'ios') {
+      const checkSource = () => check(fs.statSync(file,{throwIfNoEntry:false}));
+      checkSource();
+      return download(c,file,c.params.name,checkSource);
+    }
+    // Verify and stream the same open file, even if rotation reuses the name.
+    const fd = fs.openSync(file,'r');
+    try {
+      const st = fs.fstatSync(fd);
+      check(st);
+      c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': st.size });
+      pipeline(fs.createReadStream(file,{fd}),c.res,() => {});
+    } catch (err) { fs.closeSync(fd); throw err; }
     return undefined;
-  }, { summary: 'Download one kept backup' });
+  }, { summary: 'Download one kept backup', query:{ if_version:'read_version from the backup list' } });
   r.delete('/api/v1/backups/:name', (c) => {
     const file = backupFile(c.params.name);
     if (c.query.if_version !== undefined && c.query.if_version !== backupVersion(c.params.name, fs.statSync(file))) {
-      throw new HttpError(409, 'This backup was replaced. Check the updated list before deleting.');
+      throw new HttpError(409, 'This backup changed. Nothing was deleted. Check the updated list before trying again.');
     }
     fs.unlinkSync(file);
     return { ok: true };

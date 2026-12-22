@@ -5,6 +5,7 @@ import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
+import { unlinkCopyDecisions } from '../../services/copy-review.js';
 import { copyPlatform } from '../../services/release-evidence.js';
 import { memo } from '../../services/stats.js';
 import { validateSettings } from '../../services/settings.js';
@@ -295,6 +296,7 @@ export function register(r, app, ctx) {
         if (!g.survives) kept++;
       }
       reserveAccountId(db,accountWatermark(db));
+      unlinkCopyDecisions(db,id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
       accountChange();
       // ids are reused: an account linked later must not inherit this one's API usage

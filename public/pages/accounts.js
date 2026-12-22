@@ -326,7 +326,7 @@ function accountBadge(a) {
   if (a.last_status === 'pending') return '<span class="badge accent">Not checked yet</span>';
   if (a.last_status === 'error') return '<span class="badge bad">Error</span>';
   if (a.last_status === 'warning') {
-    if (state.runtime === 'ios' && importing(a.last_error) != null) return '<span class="badge accent">Import pending</span>';
+    if (importing(a.last_error) != null) return '<span class="badge accent">Import pending</span>';
     return '<span class="badge warn">Warning</span>';
   }
   return a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>';
@@ -354,7 +354,7 @@ export async function accounts(view, stale) {
         ${accountBadge(a)}</div>
       ${a.enabled && a.sign_in?.waiting ? '<div class="small">Your library is here. This sign-in is still coming from iCloud Keychain. Tap <b>Sync now</b> to check again, or edit this account to sign in here.</div>' : ''}
       ${!a.syncing && a.last_status === 'pending' ? `<div class="small muted">${esc(pendingSignIn(a))}</div>` : ''}
-      ${a.last_error && (a.enabled || state.runtime !== 'ios') ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : state.runtime === 'ios' && importing(a.last_error) != null ? 'var(--muted)' : 'var(--warn)'}">${esc(syncMessage(a.last_error, a))}</div>` : ''}
+      ${a.last_error && (a.enabled || state.runtime !== 'ios') ? `<div class="small" style="color:${a.last_status === 'error' ? 'var(--bad)' : importing(a.last_error) != null ? 'var(--muted)' : 'var(--warn)'}">${esc(syncMessage(a.last_error, a))}</div>` : ''}
       ${(() => {
         const n = signInNote(a);
         if (!n) return '';
@@ -380,7 +380,7 @@ export async function accounts(view, stale) {
       <div class="scroll-x"><table class="tbl stack sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
       ${syncs.map((s) => `<tr${quiet(s) ? ' class="sh-q"' : ''}><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>
         <td class="nowrap">${platDot(s.platform || 'custom')} ${esc(s.account_name || '—')}</td>
-        <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : state.runtime === 'ios' && s.status === 'warning' && importing(s.error) != null ? '<span class="badge accent">partial</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(syncMessage(s.error))}</div>` : ''}</td>
+        <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : s.status === 'warning' && importing(s.error) != null ? '<span class="badge accent">partial</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(syncMessage(s.error))}</div>` : ''}</td>
         <td>${s.games_seen}${s.games_new ? ` <span class="tiny muted">(+${s.games_new})</span>` : ''}${s.details?.api ? `<div class="tiny dim">${plural(s.details.api.calls, 'call')}${s.details.api.rate_limited ? ` · ${s.details.api.rate_limited} rate-limited` : ''} · ${((s.duration_ms || 0) / 1000).toFixed(1)}s</div>` : ''}</td><td>${s.sessions_created ? `<a href="/sessions" data-link class="link">${s.sessions_created}</a>` : 0}</td><td>${fmtMin(s.minutes_added)}</td><td class="muted">${s.baseline_minutes ? fmtMin(s.baseline_minutes, { short: true }) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No syncs yet.</td></tr>'}
       </tbody></table></div>
       ${nQuiet && nQuiet < syncs.length ? `<button type="button" class="btn sm ghost" id="sh-more" aria-expanded="false" style="margin-top:8px">${plural(nQuiet, 'check')} found nothing new · Show</button>` : ''}</div>`;

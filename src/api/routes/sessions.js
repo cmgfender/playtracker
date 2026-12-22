@@ -3,6 +3,7 @@ import { checkSelectedCopy } from '../../services/copy-review.js';
 import { createHash } from 'node:crypto';
 import { reinferMany } from '../../services/inference.js';
 import { rememberSessionEdit } from '../../services/session-revisions.js';
+import { checkDuplicate } from '../../services/duplicates.js';
 import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
@@ -166,6 +167,10 @@ export function register(r, app, ctx) {
     const ex = flag(c.body.excluded);
     const label = `${ex ? 'Stopped counting' : 'Counted'} ${entryLabel(e)} of ${gameTitle(e.game_id)}${ex ? '' : ' again'}`;
     return fix(c, { kind: ex ? 'exclude' : 'include', label, scope: { games: [e.game_id] } }, () => {
+      if (c.body.review !== undefined) {
+        checkDuplicate(db,c.body.review,x => ex && x.suggest_exclude === id && x.game.id === e.game_id &&
+          x.entries[0].imported !== x.entries[1].imported && x.entries[0].playtime_min === x.entries[1].playtime_min);
+      }
       db.prepare('UPDATE entries SET excluded = ? WHERE id = ?').run(ex, id);
       return getGame(e.game_id);
     });
@@ -177,7 +182,12 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     checkSelectedGame(db, e.game_id, c.body?.expected_game);
     checkSelectedCopy(e, c.body?.expected_copy);
-    return fix(c, { kind: 'split', label: `Made ${entryLabel(e)} of ${gameTitle(e.game_id)} its own game`, scope: { games: [e.game_id] } }, () => getGame(splitEntry(db, id)));
+    return fix(c, { kind: 'split', label: `Made ${entryLabel(e)} of ${gameTitle(e.game_id)} its own game`, scope: { games: [e.game_id] } }, () => {
+      if (c.body?.review !== undefined) {
+        checkDuplicate(db,c.body.review,x => x.game?.id === e.game_id && x.copies?.some(copy => copy.id === id));
+      }
+      return getGame(splitEntry(db,id));
+    });
   }, { summary: 'Detach an entry into its own game (undo a wrong merge)', query: FIX_Q, returns: `the new game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/move', (c) => {

@@ -1,3 +1,4 @@
+import { catalogConflicts } from './catalog-conflicts.js';
 // "What should I play?": a few picks from the library, scored with signals that can be explained
 // in plain words, each reason built from the player's own numbers.
 //
@@ -108,7 +109,11 @@ function libraryRows(db, now) {
     const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
     const overall = median([...all].sort((a, b) => a[0] - b[0]));
     const played = playedGameIds(db);
-    for (const row of rows) row.is_played = played.has(row.id);
+    const conflicts=catalogConflicts(db);
+    for (const row of rows) {
+      row.is_played = played.has(row.id);
+      if (conflicts.has(row.id)) row.ttb_main = null;
+    }
     return { rows, lengths, overall };
   });
 }
@@ -215,7 +220,7 @@ function signals(g, ctx) {
     const age = Math.max(0, (now - since) / DAY);
     s.fresh = (g.minutes === 0 ? 1 : 0.75) * (0.8 + 0.2 * clamp01(age / 365));
     const where = g.status === 'backlog' ? 'backlog' : 'library';
-    const played = g.minutes === 0 ? 'Never played' : `Only ${fmt(g.minutes)} played`;
+    const played = g.minutes === 0 ? 'No play recorded' : `Only ${fmt(g.minutes)} played`;
     why.fresh = { text: age < 1 ? `${played}, added to your ${where} today` : `${played}, in your ${where} for ${span(age)}`, value: g.minutes };
   }
 

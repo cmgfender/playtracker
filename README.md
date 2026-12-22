@@ -291,6 +291,7 @@ Main endpoints:
 
 - **Console output:** stdout/stderr, which is what `docker logs` and Unraid's log viewer show. Timestamped, levelled and tagged by source (`sync`, `presence`, `api`, `rollup`).
 - **Error log:** warnings and errors are also stored in the database for 30 days. Browse, filter and expand stack traces on the **System** page, or call `GET /api/v1/logs`. The sidebar badge shows errors from the last 24 hours, and the dashboard warns about them.
+- **Release notes** are in **System**, also linked from **Settings → Help & contact → Version**. The installed notes come from the Unraid changelog and work offline. Choose **Check for updates** to read the latest published notes from GitHub. Checks are manual, shared across tabs and cached for five minutes. Update through your usual server host.
 - **System page / `GET /api/v1/system`:** health at a glance.
   - **Per account:** last sync and its duration, failures in the last 7 days, and API calls this hour and in the last 24 hours, against the rate limit.
   - **Presence:** status of the live "currently playing" checks.

@@ -1,12 +1,52 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
-  esc, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
+  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 import { BRAND } from '../brand.js';
+
+// Explain the numbers already on screen. Opening this sheet is read-only and
+// needs no second request, so all values refer to the same library snapshot.
+export function showHours(life, { title, copies } = {}) {
+  const time = exactPlaytime;
+  const total = life.total_minutes;
+  const tracked = life.tracked_minutes || 0;
+  const dated = life.estimated_minutes || 0;
+  const undated = life.baseline_minutes || 0;
+  const rows = copies || life.platforms.map(p => ({ ...p, label:plat(p.platform).label }));
+  const counted = rows.filter(x => !x.excluded && (copies || x.minutes));
+  const outside = rows.filter(x => x.excluded);
+  const line = (name, minutes, mark='') => `<li><span>${mark}${esc(name)}</span><strong>${time(minutes)}</strong></li>`;
+  const bySource = list => list.map(x => line(x.label, x.minutes, platDot(x.platform))).join('');
+  const parts = [['Tracked sessions', tracked], ['Earlier play with dates', dated], ['Play without dates', undated]];
+  const balanced = tracked + dated + undated === total;
+  modal({ title: 'How hours add up', cls:'hours-sheet', body:`
+    <div class="hours-total"><span>${title ? esc(title) : 'Lifetime play'}</span><b>${time(total)}</b></div>
+    ${counted.length ? `<h3>${copies ? 'Copies that count' : 'By platform'}</h3>
+      ${total ? `<div class="hours-bar" aria-hidden="true">${counted.filter(x => x.minutes).map(x => `<i style="flex:${x.minutes};background:${plat(x.platform).color}"></i>`).join('')}</div>` : ''}
+      <ul>${bySource(counted)}</ul>` : ''}
+    ${life.assumed_minutes ? `<p>Includes ${time(life.assumed_minutes)} of estimated playtime.</p>` : ''}
+    ${life.hidden_games ? `<p>${plural(life.hidden_games, 'hidden game')} ${life.hidden_games === 1 ? 'accounts' : 'account'} for ${time(life.hidden_minutes)} of this total. Hiding a game keeps its hours.</p><a class="link hours-link" href="/library?hidden=only" data-show-hidden>View hidden games ${icon('chevR','ic-14')}</a>` : ''}
+    ${outside.length ? `<h3>Excluded from the total</h3><ul>${bySource(outside)}</ul>`
+       : life.excluded_minutes ? `<p>Excluded copies add nothing to this total. They have ${time(life.excluded_minutes)} of play.</p>` : ''}
+    ${total || !balanced ? `<h3>How this total appears in charts</h3>
+      <ul>${parts.filter(([,m]) => m).map(([label,m]) => line(label,m)).join('')}</ul>
+      ${undated ? '<p>Hours without dates count toward lifetime play. They stay off the calendar until they have dates.</p>' : ''}
+      ${dated ? `<p>${state.settings?.stats_estimates === 'exclude' ? 'Your chart settings hide earlier play with dates.' : 'Charts can include earlier play when it has dates.'}</p>` : ''}
+      <p>The weekly total on Today only includes tracked sessions.</p>
+      ${!balanced ? '<p role="alert">These records don’t add up to the lifetime total. Check the sessions in Librarian before editing.</p>' : ''}` : ''}
+    `, onMount(el, close) {
+      el.querySelector('[data-show-hidden]')?.addEventListener('click', e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        e.preventDefault();
+        close();
+        navigate('/library?hidden=only');
+      });
+    } });
+}
 
 export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
 
@@ -369,11 +409,12 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
     const q = input.value.trim();
     const my = ++seq;
     if (!q) { open(false); live.textContent = ''; return; }
-    const r = await api(`/games?q=${encodeURIComponent(q)}&limit=8&sort=recent&hidden=all`);
+    const r = await api(`/games?q=${encodeURIComponent(q)}&limit=8&sort=match&hidden=all&identify=true`);
     if (my !== seq) return;
     results = r.items;
-    box.innerHTML = r.items.map((g, i) => `<button type="button" class="item gp-opt" role="option" id="gp-o-${i}" tabindex="-1" aria-selected="false" data-pick="${g.id}">${cover(g)}<span class="grow"><span class="ttl ellipsis">${esc(g.title)}</span><span class="sub">${esc(g.manual_system || g.platforms.map(p => plat(p).label).join(' · '))} · ${fmtMin(g.minutes)}</span></span></button>`).join('')
-      + `<button type="button" class="item gp-opt" role="option" id="gp-o-new" tabindex="-1" aria-selected="false" data-new="1"><span class="grow muted">${icon('plus', 'ic-inline')} Add “${esc(q)}” as a new game</span></button>`;
+    const exact=r.items.some(g=>g.title.toLowerCase()===q.toLowerCase());
+    box.innerHTML = r.items.map((g, i) => `<button type="button" class="item gp-opt" role="option" id="gp-o-${i}" tabindex="-1" aria-selected="false" data-pick="${g.id}">${cover(g)}<span class="grow"><span class="ttl ellipsis">${esc(g.title)}</span><span class="sub">${esc(gameIdentity(g))}</span></span></button>`).join('')
+      + (exact ? '' : `<button type="button" class="item gp-opt" role="option" id="gp-o-new" tabindex="-1" aria-selected="false" data-new="1"><span class="grow muted">${icon('plus', 'ic-inline')} Add “${esc(q)}” as a new game</span></button>`);
     open(true);
     active = -1;
     live.textContent = `${plural(r.items.length, 'game')} found`;
@@ -671,11 +712,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         const box = el.querySelector(`#${id}-say`);
         let copies = [];
         let copyRequest;
-        const details = (g) => [
-          g.manual_system || g.platforms.map(p => plat(p).label).join(' · '),
-          g.meta?.release_date && new Date(g.meta.release_date).getUTCFullYear(),
-          fmtMin(g.minutes),
-        ].filter(Boolean).join(' · ');
+        const details = gameIdentity;
         const take = (g, how) => {
           picked = g; hint = g ? playthroughHints(g) : {};
           if (gp) gp.value = g ? g.title : '';
@@ -713,7 +750,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           const k = term.toLowerCase();
           if (near.has(k) || near.has(`?${k}`)) return;
           near.set(`?${k}`, true);
-          const find = (q) => api(`/games?${new URLSearchParams({ q, limit: '3', hidden: 'all', sort: 'recent' })}`).then((r) => r.items, () => []);
+          const find = (q) => api(`/games?${new URLSearchParams({ q, limit: '3', hidden: 'all', sort: 'match' })}`).then((r) => r.items, () => []);
           const word = term.split(/\s+/).filter((x) => x.length >= 4).sort((a, b) => b.length - a.length)[0];
           find(term).then((xs) => (xs.length || !word || word === term ? xs : find(word))).then((xs) => {
             near.set(k, xs);

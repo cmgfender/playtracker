@@ -4,9 +4,9 @@ import {
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
-import { arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
+import { showHours, arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal, signInNote, pendingSignIn } from './accounts.js';
-import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet } from './fix.js';
+import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet, REVIEW_PAGE_SIZE } from './fix.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -40,35 +40,47 @@ function trackingHealth(accounts) {
   const failing = on.filter((a) => a.last_status === 'error' && !a.syncing);
   if (failing.length) return { level: 'bad', text: `${failing[0].name} sync failed${failing.length > 1 ? ` (+${failing.length - 1} more)` : ''}`, action: 'Fix' };
   const warning = on.find(a => a.last_status === 'warning' && !a.syncing && importing(a.last_error) == null);
-  if (warning && state.runtime === 'ios') return { level: 'warn', text: `${warning.name} needs attention`, action: 'Accounts' };
+  if (warning) return { level: 'warn', text: `${warning.name} needs attention`, action: 'Accounts' };
   const waiting = on.find(a => a.sign_in?.waiting);
   if (waiting) return { level: 'warn', text: `${waiting.name} is waiting for iCloud Keychain`, action: 'Accounts' };
   const paused = accounts.length - on.length;
   if (paused) return { level: 'warn', text: `${plural(paused, 'account')} paused`, action: 'Resume' };
   if (on.some((a) => a.syncing)) return { level: 'good', text: 'Syncing now' };
   const pulled = on.filter((a) => !a.push);
+  const unreported = on.find(a => a.push && !a.last_sync_at);
   const late = pulled.map((a) => ({ a, every: scheduleEvery(a.schedule || state.settings || {}) }))
     .filter(({ a, every }) => every && a.last_sync_at && Date.now() - a.last_sync_at > 1.5 * every[0])
     .sort((x, y) => x.a.last_sync_at - y.a.last_sync_at);
-  if (state.runtime === 'ios' && pulled.length) {
+  if (pulled.length) {
     const pending = pulled.find(a => a.last_status === 'pending');
     if (pending) return { level:'warn', text:`${pending.name} sign-in hasn’t been checked yet` };
     const waiting = pulled.find(a => !a.last_sync_at);
     if (waiting) return { level:'warn', text:`${waiting.name} hasn’t synced yet` };
-    if (late.length) return { level:'warn', text:`${late[0].a.name} last synced ${ago(late[0].a.last_sync_at)}` };
+    if (late.length) {
+      const { a, every } = late[0];
+      const text = state.runtime === 'ios' || pulled.length > 1
+        ? `${a.name} last synced ${ago(a.last_sync_at)}` : `Last sync ${ago(a.last_sync_at)} (expected ${every[1]})`;
+      return { level:'warn', text };
+    }
     const partial = pulled.find(a => a.last_status === 'warning' && importing(a.last_error) != null);
-    if (partial) return { level: 'good', text: `${partial.name} importing · ${plural(importing(partial.last_error), 'title')} left` };
+    if (partial) return { level: 'progress', text: `${partial.name} importing · ${plural(importing(partial.last_error), 'title')} left` };
+  }
+  if (unreported) return { level:'progress', text:`${unreported.name} is waiting for its first report` };
+  if (pulled.length) {
     // One recently updated account cannot vouch for every other service.
     const oldest = pulled.reduce((a,b) => a.last_sync_at < b.last_sync_at ? a : b);
-    return { level:'good', text:pulled.length === 1 ? 'Last sync ' + ago(oldest.last_sync_at) : oldest.name + ' checked ' + ago(oldest.last_sync_at) };
+    if (pulled.length > 1) return { level:'good', text:`${plural(pulled.length,'account')} synced · oldest sync ${ago(oldest.last_sync_at)}` };
+    if (state.runtime === 'ios') return { level:'good', text:'Last sync ' + ago(oldest.last_sync_at) };
   }
-  if (late.length) return { level: 'warn', text: `Last sync ${ago(late[0].a.last_sync_at)} (expected ${late[0].every[1]})` };
-  const last = Math.max(0, ...on.map((a) => a.last_sync_at || 0));
+  if (!pulled.length) return { level:'good', text:`Last report ${ago(Math.max(...on.map(a => a.last_sync_at)))}` };
+  const last = pulled[0].last_sync_at;
   const next = Math.min(...pulled.map((a) => a.next_sync_at || Infinity));
-  return { level: 'good', text: ['Up to date', last ? `${pulled.length ? 'synced' : 'last report'} ${ago(last)}` : 'waiting for the first sync', Number.isFinite(next) && `next\u00a0${soon(next).replace(/ /g, '\u00a0')}`].filter(Boolean).join(' · ') };
+  return { level: 'good', text: ['Up to date', `synced ${ago(last)}`, Number.isFinite(next) && `next\u00a0${soon(next).replace(/ /g, '\u00a0')}`].filter(Boolean).join(' · ') };
 }
 
 // ---------- first run: a checklist of what is really there ----------
+const OVERVIEW_KEY = 'vg-library-overview';
+let overviewDismissed = false;
 const FIRSTRUN = 'vg-firstrun'; // '1' while this device shows the checklist, 'done' once it is dismissed
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
@@ -103,15 +115,15 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
   const connected = accounts.length > 0;
   // A person can build a full library by hand or from a file.
   const manual = hasData && !connected;
-  const pendingImport = state.runtime === 'ios' && accounts.some(a => a.enabled && !a.push &&
-    (!a.last_sync_at || a.last_status === 'pending' || (a.last_status === 'warning' && importing(a.last_error) != null)));
+  const pendingImport = accounts.some(a => a.enabled &&
+    (a.syncing || !a.last_sync_at || ['pending', 'error', 'warning'].includes(a.last_status)));
   const status = (a) => {
     const s = syncs.find((x) => x.account_id === a.id);
     if (a.syncing || s?.status === 'running') return ['pulse', a.push ? 'Waiting for a report…' : 'Importing your library…'];
-    if (state.runtime === 'ios' && !a.enabled) return ['', 'Paused'];
+    if (!a.enabled) return ['', 'Paused'];
     if (a.last_status === 'pending') return ['', pendingSignIn(a)];
     if (a.last_status === 'error') return ['bad', `Failed: ${syncMessage(a.last_error) || 'see Accounts'}`];
-    if (state.runtime === 'ios' && a.last_status === 'warning') return [importing(a.last_error) == null ? 'warn' : '', syncMessage(a.last_error, a) || 'Check Accounts'];
+    if (a.last_status === 'warning') return [importing(a.last_error) == null ? 'warn' : '', syncMessage(a.last_error, a) || 'Check Accounts'];
     if (s) return ['good', `${plural(s.games_seen || 0, 'game')} ${a.push ? 'reported' : 'imported'}`];
     return ['', a.push ? 'Waiting for the first report' : 'Waiting for the first sync'];
   };
@@ -130,7 +142,7 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
       text: !hasData ? 'Editions and copies on several platforms, looked for after the import.' : !dupes ? 'Couldn’t check for duplicates.' : nd ? `${plural(nd, 'possible duplicate')} found` : 'No possible duplicates found',
       act: hasData && !dupes ? '<a class="btn sm" href="/librarian/duplicates" data-link>Check duplicates</a>' : hasData && nd ? '<a class="btn sm" href="/librarian/duplicates" data-link>Review</a>' : '' },
     { title: 'Date old playtime', done: hasData && !!hist && pctSolid >= 80,
-      text: !hasData ? 'Hours played before tracking are dated from what the platforms report.' : !hist ? 'Couldn’t check play dates.' : histMin ? `${pctSolid}% of the ${fmtHours(histMin)}h before tracking is dated solidly` : 'No history before tracking to date',
+      text: !hasData ? 'Hours played before tracking are dated from what the platforms report.' : !hist ? 'Couldn’t check play dates.' : histMin ? `${fmtMin(histMin)} already counts toward your total. ${pctSolid}% has reliable dates. Add more dates if you remember them.` : 'No history before tracking to date',
       act: hasData && !hist ? '<a class="btn sm" href="/librarian/dates" data-link>Check dates</a>' : hasData && pctSolid < 80 ? '<a class="btn sm" href="/librarian/dates" data-link>Date old games</a>' : '' },
     ...(state.authEnabled || state.runtime === 'ios' ? [] : [{ title: 'Protect with a password', done: false, text: 'Until you set one, anyone who can reach this server can see and change your data.', act: `<a class="btn sm" href="/settings#security" data-link>${icon('key')}Set a password</a>` }]),
   ];
@@ -179,6 +191,57 @@ function weekLine(d) {
   const delta = diff ? `${icon(diff > 0 ? 'up' : 'down', 'ic-inline')}<span class="vh">${diff > 0 ? 'up' : 'down'}</span> ${fmtMin(Math.abs(diff))} vs last week` : 'Same as last week';
   return `${delta} · ${plural(wk.games_played, 'game')} · ${plural(wk.sessions, 'session')}`;
 }
+// A library can already be full on a new browser. Reuse the summary here so
+// the first useful action never has to wait for another library search.
+function libraryOverview(life, headline) {
+  const href = (platform) => {
+    const q = new URLSearchParams();
+    if (platform) q.set('platform', platform);
+    if (state.settings?.library_hide_unplayed) q.set('played', '');
+    return '/library' + (q.size ? '?' + q : '');
+  };
+  const tag = headline ? 'h1' : 'h2';
+  const total = life.total_minutes ? `${fmtMin(life.total_minutes, { precise:true })} total` : 'No playtime recorded yet';
+  const about = !life.total_minutes ? 'Find a game to add past play, or log your next session.'
+    : !life.sessions ? 'Past hours already count. This week shows only tracked sessions.'
+    : '';
+  const platforms = life.platforms.slice(0, 4);
+  return `<section class="card library-overview" aria-label="Your library">
+    <div class="lo-summary">
+      <div class="eyebrow">Your library</div>
+      <button id="lo-dismiss" class="btn ghost icon" aria-label="Dismiss library overview" title="Dismiss library overview">${icon('x')}</button>
+      <${tag}>${plural(life.games, 'game')}</${tag}>
+      <div class="lo-stats">${total}${life.assumed_minutes ? ` including ${fmtMin(life.assumed_minutes, { precise:true })} estimated` : ''}${life.games_played ? ` · ${life.games_played.toLocaleString()} played` : ''}</div>
+      ${about ? `<p class="small muted">${about}</p>` : ''}
+      ${life.total_minutes || life.excluded_minutes || life.hidden_games ? `<button type="button" class="link linkbtn hours-link" id="lo-hours">How hours add up ${icon('chevR','ic-14')}</button>` : ''}
+    </div>
+    <div class="lo-go">
+      <div class="lo-actions">
+        <button type="button" class="btn primary" data-action="palette">${icon('search')}Find a game</button>
+        <a class="btn" href="${href()}" data-link>Browse library</a>
+        <button class="btn lo-add" id="fab-log">${icon('plus')}Add play</button>
+      </div>
+      ${platforms.length > 1 ? `<nav aria-label="Browse by platform">${platforms.map(({platform}) =>
+        `<a data-link href="${esc(href(platform))}">${platDot(platform)}${esc(plat(platform).label)}</a>`).join('')}</nav>` : ''}
+    </div>
+  </section>`;
+}
+
+// Account problems need a visible way out even if there are dozens of library suggestions.
+function attentionPanel(attention, sample, notice) {
+  if (!attention.length) return '';
+  const bad = attention.some(x => x[4] === 'bad');
+  const title = notice ? 'Account checks' : sample ? 'Try these features' : 'Library suggestions';
+  const items = `<div class="attn" role="group" aria-label="${title}">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
+        ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
+        : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div>`;
+  if (notice && attention.length === 1) return `<section class="card fixes dash-alert${bad ? ' bad' : ''}">${items}</section>`;
+  return `<details class="card fixes${bad ? ' bad' : ''}"${notice || attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}>
+    <summary>${notice ? '<span class="fx-dot" aria-hidden="true"></span>' : icon('book','ic-16')}
+      <b>${title}</b><span class="small muted grow">${sample ? '' : attention.length}</span>${icon('chevD','ic-16 fx-chev')}</summary>
+    ${items}</details>`;
+}
+
 export async function dashboard(view, stale) {
   const layout = parseLayout(state.settings?.dashboard_layout);
   const on = new Set(layout.filter((x) => x.on).map((x) => x.key));
@@ -255,28 +318,32 @@ export async function dashboard(view, stale) {
   if (stale()) return;
   const health = trackingHealth(d.accounts);
   const sample = window.vestigoApp?.demo === true;
+  const overview = !sample && lsGet(FIRSTRUN) == null && !overviewDismissed && !lsGet(OVERVIEW_KEY)
+    && (!state.settings?.dashboard_layout || state.settings.dashboard_layout === DEFAULT_LAYOUT);
+  const lead = overview && !d.lifetime.sessions && !brief?.text;
   // things to look at, each only while there is something to do
   const nDupes = dupes ? dupes.counts.suggestions + dupes.counts.double_counted + (dupes.counts.different_games || 0) : 0;
   const nRough = (hist?.rows || []).filter((r) => r.confidence === 'low').reduce((t, r) => t + r.entries, 0);
   const attention = [
     // a sign-in to renew (turned down, or running out within 10 days): its own fix, in its own words
     ...d.accounts.map((a) => [a, signInNote(a)]).filter(([, n]) => n).map(([, n]) => ['/accounts', 'info', esc(n.title), esc(n.todo), n.level === 'bad' ? 'bad' : '']),
-    health && health.level !== 'good' && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
+    health && ['warn', 'bad'].includes(health.level) && !(health.level === 'bad' && d.accounts.filter((a) => a.enabled && a.last_status === 'error' && !a.syncing).every((a) => a.sign_in?.problem))
       && ['/accounts', health.level === 'bad' ? 'info' : 'sync', ...healthFix(health, d.accounts), health.level === 'bad' ? 'bad' : ''],
     // only a real double count says "counted twice": merge suggestions are separate copies, each counted once
     nDupes && ['/librarian/duplicates', 'dupes', dupes.counts.double_counted
-      ? (dupes.counts.double_counted === 1 ? 'A game may be counted twice' : `${dupes.counts.double_counted} games may be counted twice`)
-      : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Merge them or leave one out' : 'Merge copies of one game, or keep them apart'],
-    nRough && ['/librarian/dates', 'history', `${plural(nRough, 'game')} with only a rough idea of when you played`, 'Answer a question or two to date them'],
+      ? `${plural(dupes.counts.double_counted, 'pair')} of copies may count the same hours twice`
+      : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Compare hours before excluding a copy' : 'Merge copies of one game, or keep them apart'],
+    nRough && ['/librarian/dates', 'history', `${plural(nRough, 'entry', 'entries')} with uncertain dates`, 'These hours already count. Add dates to improve your charts.'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
     gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
     // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
-    sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 ? ['#status-suggest', 'library', `${sugg.total} games could use a status`, suggestLine(sugg.counts)]
+    sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 ? ['#status-suggest', 'library', ...suggestPrompt(sugg)]
       // (on any library: a Backlog or On hold game you have taken up again, in the same list)
       : (() => { const m = (sugg?.items || []).filter((x) => x.from); return m.length && ['#status-suggest', 'library', m.length === 1 ? `Playing ${esc(m[0].title)} again?` : `${m.length} games you are playing are in your Backlog or On hold`, m.length === 1 ? esc(m[0].why) : 'Move them to Playing'] })(),
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean);
+  const isNotice = ([href]) => !sample && (href === '/accounts' || href === '/system');
   const noTracked = !wk.sessions && !mo.tracked_minutes;
   // Jump back in: games with real play in the last two weeks; a 1-minute launch is not one to jump back into
   // (when every game is that small, they still show: the row is never empty while there was play)
@@ -306,7 +373,7 @@ export async function dashboard(view, stale) {
           <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : state.runtime === 'ios' && !a.enabled ? 'Automatic checks off'
             : a.last_status === 'pending' ? esc(pendingSignIn(a))
             : a.last_status === 'error' ? `<span style="color:var(--bad)">Error · ${esc(syncMessage(a.last_error) || '')}</span>`
-            : state.runtime === 'ios' && a.last_status === 'warning' ? `<span style="color:${importing(a.last_error) == null ? 'var(--warn)' : 'var(--muted)'}">${esc(syncMessage(a.last_error, a) || 'Check Accounts')}</span>`
+            : a.last_status === 'warning' ? `<span style="color:${importing(a.last_error) == null ? 'var(--warn)' : 'var(--muted)'}">${esc(syncMessage(a.last_error, a) || 'Check Accounts')}</span>`
             : a.push ? (a.last_sync_at ? `Last report ${ago(a.last_sync_at)}` : 'No reports yet') : a.last_sync_at ? `Synced ${ago(a.last_sync_at)}` : 'Not synced yet'}</div></div>
           ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? (state.runtime === 'ios' ? 'Automatic' : `next ${soon(a.next_sync_at)}`) : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
         </div>
@@ -334,19 +401,19 @@ export async function dashboard(view, stale) {
     if (i < shown.length) blocks.push(shown[i].out);
   }
   view.innerHTML = `
-    <div class="page-h dash-h"><div>${briefHead(brief, greeting, d, wk)}</div>
-      <div class="row wrap dash-act">${health?.level === 'good' ? `<a class="health h-${health.level}" href="/accounts" data-link><span class="hdot" aria-hidden="true"></span><span>${esc(health.text)}${health.action ? ` · <u>${health.action}</u>` : ''}</span></a>` : ''}
+    ${lead ? libraryOverview(d.lifetime, true) : ''}
+    <div class="page-h dash-h${lead ? ' lo-head' : ''}">${lead ? '' : `<div>${briefHead(brief, greeting, d, wk)}</div>`}
+      <div class="row wrap dash-act">${['good', 'progress'].includes(health?.level) ? `<a class="health h-${health.level}" href="/accounts" data-link><span class="hdot" aria-hidden="true"></span><span>${esc(health.text)}${health.action ? ` · <u>${health.action}</u>` : ''}</span></a>` : ''}
         <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Add play</button></div></div>
     <div class="dash">
+    ${overview && !lead ? libraryOverview(d.lifetime, false) : ''}
     ${ck ? `<div class="card checklist-card" id="checklist">${ck}</div>` : ''}
-    ${attention.length ? `<details class="card fixes${attention.some((x) => x[4] === 'bad') ? ' bad' : ''}"${attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}><summary>${sample ? '' : '<span class="fx-dot" aria-hidden="true"></span>'}<b>${sample ? 'Try these features' : attention.length === 1 ? 'One quick fix' : `${attention.length} quick fixes`}</b><span class="small muted grow fx-sub">${sample || attention.length === 1 ? '' : `${attention[0][2].replace(/<[^>]*>/g, '')}, and ${attention.length - 1} more`}</span>${icon('chevD', 'ic-16 fx-chev')}</summary>
-      <div class="attn" role="group" aria-label="${sample ? 'Try these features' : 'Quick fixes'}">${attention.map(([href, ic, what, act, cls = '']) => (href.startsWith('#')
-        ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
-        : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div></details>` : ''}
+    ${attentionPanel(attention.filter(isNotice), false, true)}
+    ${attentionPanel(attention.filter(x => !isNotice(x)), sample, false)}
     ${blocks.join('\n') || `<div class="card muted">Every section is hidden. <a href="#" id="dash-custom2" class="link">Customize</a> to bring some back.</div>`}
     </div>
     <div class="dash-foot mob-only"><button class="btn ghost sm" id="dash-custom3">${icon('sliders')}Customize home</button></div>
-    <button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`;
+    ${overview ? '' : `<button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`}`;
   mountCharts(view);
   // the slow sections not drawn yet: each fills its place when it answers (or leaves none)
   const cards = { recap: recapCard, facts: factsCard, almost: almostCard };
@@ -365,6 +432,14 @@ export async function dashboard(view, stale) {
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => addPlaySheet());
   $('#fab-log').addEventListener('click', () => addPlaySheet());
+  $('#lo-hours')?.addEventListener('click', () => showHours(d.lifetime));
+  $('#lo-dismiss')?.addEventListener('click', async () => {
+    overviewDismissed = true;
+    lsSet(OVERVIEW_KEY, 'done');
+    await rerender();
+    const heading = view.querySelector('h1');
+    if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+  });
   const custom = (e) => { e?.preventDefault(); layoutModal(); };
   $('#dash-custom').addEventListener('click', custom);
   $('#dash-custom3').addEventListener('click', custom);
@@ -523,10 +598,18 @@ function reviewLink() {
   try { if (localStorage.getItem(`vestigo-wr-seen-${year}`)) return ''; } catch { /* private mode */ }
   return `<a class="dash-year" href="/wrapped/${year}" data-link>${icon('trail', 'ic-inline')}Your ${year} in review is ready${icon('chevR', 'ic-inline')}</a>`;
 }
+function suggestPrompt({total,counts}) {
+  if (total > REVIEW_PAGE_SIZE) {
+    return counts.backlog === total
+      ? ['Choose games to play later', `Search ${total.toLocaleString()} games with no play recorded. Add only the ones you want to your backlog.`]
+      : ['Organize your games', `Review ${total.toLocaleString()} suggestions by title, platform or status. You choose what to save.`];
+  }
+  return [`${total.toLocaleString()} games could use a status`, suggestLine(counts)];
+}
 /** What the suggested statuses are, as the quick fix's second line: "3 finished, 5 playing, 12 waiting". */
 function suggestLine(n) {
-  const parts = [n.completed && `${n.completed} at 100%`, n.playing && `${n.playing} you are playing`, n.backlog && `${n.backlog} you own but never played`].filter(Boolean);
-  return `${parts.join(', ')}: your platforms already say so`;
+  const parts = [n.completed && `${n.completed} at 100%`, n.playing && `${n.playing} you are playing`, n.backlog && `${n.backlog} with no play recorded`].filter(Boolean);
+  return parts.length ? `${parts.join(', ')}. Choose which to update.` : 'Choose which to update.';
 }
 /** The brief's parts (GET /summary/brief) as markup: figures bold, games linked. */
 function briefText(parts) {
@@ -538,6 +621,9 @@ function briefHead(b, greeting, d, wk) {
   const t = d.today;
   const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
   const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
+  if (!b?.text && !d.lifetime.sessions && d.lifetime.total_minutes) {
+    return `<div class="eyebrow">${greeting}</div><h1>${plural(d.lifetime.games, 'game')} in your library</h1><p>${fmtMin(d.lifetime.total_minutes, { precise:true })} total · Weekly totals start with your first tracked session.${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
+  }
   if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${fmtMin(wk.total_minutes)} this week</h1><p>${weekLine(d)}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
   // (and this week a year ago, when there was one to remember)
   const ago = b.last_year?.parts ? `<p class="brief-ago small muted">${briefText(b.last_year.parts)}</p>` : '';

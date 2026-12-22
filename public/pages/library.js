@@ -1,6 +1,6 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, hasPlayed, haptic, plat, platDot, platformNames, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
-import { emptyState, saveSettings } from './shared.js';
+import { $, $$, esc, fmtMin, ago, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { emptyState, saveSettings, showHours } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
 import { statusSuggestSheet } from './fix.js';
@@ -8,7 +8,7 @@ import { statusSuggestSheet } from './fix.js';
 // =====================================================================
 // Library
 // =====================================================================
-const LIB_FLAGS = [['favorite', 'Favorites'], ['recent', 'Played in the last 2 weeks'], ['multi', 'On several platforms']];
+const LIB_FLAGS = [['favorite', 'Favorites'], ['recent', 'Played in the last 2 weeks'], ['multi', 'Multiple copies']];
 function libState() {
   const q = new URLSearchParams(location.search);
   const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -18,7 +18,7 @@ function libState() {
     tag: splitTags(q.get('tag')).map((t) => { const i = t.indexOf(':'); return i > 0 ? tagItem(t.slice(0, i), t.slice(i + 1)) : t; }),
     // one account at a time: GET /games takes a single account_id
     account: q.get('account_id') || '',
-    sort: q.get('sort') || state.settings?.default_library_sort || 'recent', // the URL keeps any other sort
+    explicitSort:q.has('sort'), sort: q.get('sort') || state.settings?.default_library_sort || 'recent', // the URL keeps any other sort
     view: state.settings?.library_view || 'grid',
     // null follows the owner's preference. An explicit filter survives reloads.
     played: q.get('played'), hidden: q.get('hidden') || '',
@@ -43,7 +43,7 @@ export async function library(view, stale) {
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
   const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
-    <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status">&nbsp;</p></div>
+    <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button></div>
       <div class="row wrap"><a class="btn" href="/librarian" data-link>${icon('book')}Librarian</a><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
@@ -73,6 +73,21 @@ export async function library(view, stale) {
   const PAGE = 120;
   let total = 0; let loaded = 0; let maxMin = 1; let loading = false; let seq = 0;
   const box = $('#lib-items');
+  const searchSort = () => st.q && !st.explicitSort ? 'match' : st.sort;
+  const showSort = () => {
+    const select = $('#lib-sort');
+    if (st.q && !select.querySelector('[value="match"]')) select.prepend(new Option('Best match','match'));
+    if (!st.q) {
+      select.querySelector('[value="match"]')?.remove();
+      if (st.sort==='match') { st.sort=state.settings?.default_library_sort || 'recent';st.explicitSort=false; }
+    }
+    select.value=searchSort();
+    select.title='Sort by '+(select.selectedOptions[0]?.textContent || '');
+  };
+  showSort();
+  const hours = $('#lib-hours');
+  const revealAll = $('#lib-all');
+  hours.addEventListener('click', () => showHours(platforms));
   const earlier = $('#lib-earlier');
   let first = 0;
   // Remember the actual link in this browser history entry. A single game may
@@ -91,19 +106,22 @@ export async function library(view, stale) {
       href: a.getAttribute('href'), shelf, offset: Math.floor(index / PAGE) * PAGE,
     } }, '');
   });
+  const edition = g => releaseHint(g) ? ' · '+esc(releaseHint(g)) : '';
   const system = (g) => g.manual_system
-    ? `<span class="lib-platform manual-system">${esc(g.manual_system)}</span>`
-    : `<span class="lib-platform"><span aria-hidden="true">${platDot(g.platforms.find((p) => p !== 'manual') || 'manual')}</span><span>${esc(platformNames(g))}</span></span>`;
+    ? `<span class="lib-platform manual-system">${esc(g.manual_system)}${edition(g)}</span>`
+    : `<span class="lib-platform"><span aria-hidden="true">${platDot(g.platforms.find((p) => p !== 'manual') || 'manual')}</span><span>${esc(platformNames(g))}${edition(g)}</span></span>`;
+  const displayTime = g => g.minutes ? fmtMin(g.minutes, { precise:true })
+    : g.excluded_minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded';
   const render = (items, where = 'beforeend') => {
     const host = box.firstElementChild;
     host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
-          <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
+          <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
       : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}
           <div class="lib-name ellipsis">${esc(g.title)}</div>${system(g)}
           <span class="lib-status small">${g.status !== 'unset' ? esc(STATUSES[g.status]?.label || g.status) : ''}</span>
-          <span class="lib-last small muted">${g.last_played_at ? `Played ${ago(g.last_played_at)}` : hasPlayed(g) ? 'Played' : 'Never played'}</span>
-          <div class="amt">${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'No time recorded' : ''}</div></a>`).join(''));
+          <span class="lib-last small muted">${g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.excluded_minutes && !g.minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded'}</span>
+          <div class="amt">${g.minutes ? displayTime(g) : !g.excluded_minutes && hasPlayed(g) ? 'No time recorded' : ''}</div></a>`).join(''));
   };
   /** The filters as query parameters (the same names in the page URL and in GET /games). */
   const filterParams = () => {
@@ -119,7 +137,9 @@ export async function library(view, stale) {
   };
   const params = (offset) => {
     const p = filterParams();
-    p.set('limit', String(PAGE)); p.set('offset', String(offset)); p.set('sort', st.sort);
+    if (st.platform.length || st.account) p.set('scope', 'source');
+    p.set('limit', String(PAGE)); p.set('offset', String(offset)); p.set('sort', searchSort());
+    if (st.q) p.set('identify','true');
     if (playedFilter()) p.set('played', playedFilter());
     return p;
   };
@@ -185,6 +205,8 @@ export async function library(view, stale) {
     } catch {
       if (my !== seq || stale() || state.needLogin) return;
       total = loaded = 0;
+      hours.hidden = true;
+      revealAll.hidden = true;
       $('#lib-count').textContent = 'Library unavailable';
       box.innerHTML = emptyState('library', 'Couldn’t load these games', 'Your search and filters are still here.', '<button class="btn primary" data-retry>Try again</button>');
       return;
@@ -192,16 +214,40 @@ export async function library(view, stale) {
     if (my !== seq || stale()) return;
     first = offset; earlier.hidden = !first;
     total = r.total; loaded = first + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
-    $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes)} total`;
-    if (!r.items.length && platforms.games && !st.q && !activeCount()) {
+    $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes, { precise:true })} total`;
+    if (st.account || st.platform.length) {
+      const label = st.account ? 'for ' + accName(st.account)
+        : st.platform.length === 1 ? 'on ' + plat(st.platform[0]).label : 'across selected platforms';
+      // A server from before copy filtering returns a title-wide total.
+      $('#lib-count').textContent = `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes, { precise:true })} ${r.scope === 'source' ? label : 'across all copies'}`;
+    }
+    // Today can explicitly include unplayed games. This is still the full
+    // visible library even if the saved preference normally hides them.
+    const browsing = !st.q && activeCount() === (playedDef && st.played === '' ? 1 : 0);
+    const visibleCount = platforms.games - (platforms.hidden_games || 0);
+    const implicit = browsing && st.played === null && playedDef && r.total > 0;
+    revealAll.hidden = !(implicit && r.total < visibleCount);
+    if (!revealAll.hidden) {
+      $('#lib-count').textContent = `${r.total.toLocaleString()} played · ${fmtMin(r.total_minutes, { precise:true })}`;
+      revealAll.textContent = platforms.hidden_games == null ? 'Show all visible games' : `Show all ${visibleCount.toLocaleString()} visible games`;
+    }
+    const hidden = browsing && !hasVisible && revealAll.hidden && platforms.hidden_games;
+    hours.hidden = !hidden;
+    if (hidden) {
+      $('#lib-count').textContent = `${r.total.toLocaleString()} visible · ${fmtMin(r.total_minutes, { precise:true })}`;
+      hours.textContent = `${hidden.toLocaleString()} hidden game${hidden === 1 ? '' : 's'} · See hours`;
+    }
+    if (!r.items.length && platforms.games && browsing) {
       box.innerHTML = hasVisible
-        ? emptyState('library', 'No played games yet', 'Your settings hide games you haven’t played. Show them here without changing your settings.', '<button class="btn primary" data-reveal="unplayed">Show all visible games</button>')
+        ? emptyState('library', 'No played games yet', 'Your settings hide games with no recorded play. Show them here without changing your settings.', '<button class="btn primary" data-reveal="unplayed">Show all visible games</button>')
         : emptyState('library', 'All your games are hidden', 'View them here without changing which games are hidden.', '<button class="btn primary" data-reveal="hidden-only">View hidden games</button>');
       return;
     }
     if (!r.items.length) {
       box.innerHTML = platforms.games
-        ? emptyState('search', 'Nothing matches', `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)
+        ? emptyState('search', 'Nothing matches', st.account && st.platform.length && !st.q
+          ? `Only copies from ${esc(accName(st.account))} on ${st.platform.map(p => esc(plat(p).label)).join(' or ')} can appear here. Remove the account or platform filter to see more games.`
+          : `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)
         : emptyState('library', 'Your library is empty', 'Connect a platform, import a file or <a class="link" href="/librarian/remember" data-link>remember old games</a> by console.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`);
       return;
     }
@@ -239,7 +285,7 @@ export async function library(view, stale) {
     const small = platforms.games < SHELF_MIN;
     const rows = await Promise.all(SHELVES.map(([k, , q]) => (small && !SMALL_SHELVES.has(k) ? null : api(`/games?${new URLSearchParams({ ...q, limit: '12', offset: '0' })}`).catch(() => null))));
     if (my !== shelfSeq || stale() || !plain()) return;
-    const sub = (g) => (g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : g.last_played_at ? ago(g.last_played_at) : hasPlayed(g) ? 'Played' : 'Not played yet');
+    const sub = (g) => (g.minutes ? fmtMin(g.minutes, { precise:true }) : g.last_played_at ? ago(g.last_played_at) : displayTime(g));
     const html = SHELVES.map(([k, title, , min], i) => {
       const items = rows[i]?.items || [];
       if (items.length < (small ? 1 : min)) return '';
@@ -278,7 +324,8 @@ export async function library(view, stale) {
     if (stale()) return; // a search typed just before leaving the page
     const p = filterParams();
     if (st.played !== null) p.set('played', st.played);
-    if (st.sort !== (state.settings?.default_library_sort || 'recent')) p.set('sort', st.sort);
+    showSort();
+    if (st.sort !== (state.settings?.default_library_sort || 'recent') || (st.q && st.explicitSort)) p.set('sort', st.sort);
     history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
     load().catch(fail);
@@ -288,7 +335,7 @@ export async function library(view, stale) {
   // ---- filter menus: Platform (platforms + one account), Status, More; pills for what is on
   const accName = (id) => accounts.find((a) => String(a.id) === String(id))?.name || `Account ${id}`;
   const statusCount = (k) => platforms.status?.[k] || 0;
-  const MORE = [...LIB_FLAGS, ['played', 'Played only'], ['never', 'Never played'], ...(playedDef ? [['unplayed', 'Include never-played']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
+  const MORE = [...LIB_FLAGS, ['played', 'Played only'], ['never', 'No play recorded'], ...(playedDef ? [['unplayed', 'Include games with no recorded play']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
   const moreOn = (k) => (k === 'played' ? st.played === 'true' : k === 'never' ? st.played === 'false' : k === 'unplayed' ? st.played === '' : k === 'hidden-all' ? st.hidden === 'all' : k === 'hidden-only' ? st.hidden === 'only' : st[k]);
   const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, more: MORE.filter(([k]) => moreOn(k)).length });
   const tagName = (t) => t.slice(t.indexOf(':') + 1);
@@ -335,8 +382,8 @@ export async function library(view, stale) {
       ...st.tag.map((t) => [`tag:${t}`, esc(tagName(t))]),
       ...MORE.filter(([k]) => moreOn(k)).map(([k, l]) => [`more:${k}`, esc(l)]),
     ];
-    $('#lib-pills').innerHTML = pills.map(([k, l]) => `<button class="pill" data-rm="${esc(k)}" aria-label="Remove filter: ${esc(l.replace(/<[^>]+>/g, ''))}">${l}${icon('x', 'ic-14')}</button>`).join('')
-      + (pills.length ? '<button class="pill-clear" data-clear>Clear all</button>' : '');
+    const buttons = pills.map(([k, l]) => `<button class="pill" data-rm="${esc(k)}" aria-label="Remove filter: ${esc(l.replace(/<[^>]+>/g, ''))}">${l}${icon('x', 'ic-14')}</button>`).join('');
+    $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>` : '';
   };
   const apply = (name, value, on) => {
     if (name === 'platform' || name === 'status' || name === 'tag') st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
@@ -367,7 +414,7 @@ export async function library(view, stale) {
       closeMenu();
       try {
         const r = await api('/statuses/suggestions');
-        if (r.total) statusSuggestSheet(r); else toast('Nothing to suggest: no game without a status was played lately, finished or never played, and nothing in your Backlog or On hold is being played.');
+        if (r.total) statusSuggestSheet(r); else toast('No status suggestions right now. You can set a status on any game.');
       } catch (e) { fail(e); }
     });
     root.addEventListener('change', (e) => {
@@ -463,7 +510,7 @@ export async function library(view, stale) {
   drawFilters();
   let t;
   $('#lib-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value.trim(); sync(); }, 180); });
-  $('#lib-sort').addEventListener('change', (e) => { st.sort = e.target.value; sync(); });
+  $('#lib-sort').addEventListener('change', (e) => { st.sort = e.target.value; st.explicitSort = st.sort!=='match'; if (!st.explicitSort) st.sort=state.settings?.default_library_sort || 'recent'; sync(); });
   const setView = (v) => {
     st.view = v;
     $$('[data-view]', view).forEach((x) => x.classList.toggle('on', x.dataset.view === v));
