@@ -54,7 +54,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   // (a copy TrueAchievements made says which console generation it was played on: an Xbox 360
   // copy is never taken by the One / Series build of the title, nor the other way round)
   const genOf = (devices) => (!Array.isArray(devices) || !devices.length ? null : devices.includes('Xbox360') ? (devices.some((d) => d !== 'Xbox360') ? null : '360') : 'modern');
-  const importedCopy = (title, playtime = 0, devices = null) => {
+  const importedCopy = (title, playtime = 0, devices = null, extId = null) => {
     if (!importedCopies) {
       importedCopies = new Map();
       const names = new Set();
@@ -67,23 +67,27 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
         const generic = NO_PLATFORM.has(String(e.platform || '').toLowerCase());
         if (!generic && familyOf(e.platform) !== fam) continue;
         if (safeJson(e.hist, {})?.separate_play === true) continue;
-        const named = importedAccount(e.ext_id, e.title);
+        // (Vestigo's own export also says which of the platform's titles the copy is)
+        const source = safeJson(e.hist, {})?.source;
+        const named = source ? source.account : importedAccount(e.ext_id, e.title);
         // GameTrack and TrueAchievements name no account of yours: they are where the copy came from
         const ta = /^trueachievements(?: 360)?$/.test(named);
         const acc = named === 'gametrack' || ta ? '' : named;
         if (acc) names.add(acc);
         const k = normalizeTitle(e.title);
         if (!importedCopies.has(k)) importedCopies.set(k, []);
-        importedCopies.get(k).push({ e, acc, generic, gen: ta ? (named === 'trueachievements 360' ? '360' : 'modern') : null });
+        importedCopies.get(k).push({ e, acc, generic, id: source?.id, gen: ta ? (named === 'trueachievements 360' ? '360' : 'modern') : null });
       }
       renamed = names.size === 1 && !names.has(me);
     }
     const copies = importedCopies.get(normalizeTitle(title)) || [];
     const gen = genOf(devices);
-    const rank = (c) => (c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
+    // (on Xbox each build has an id and minutes of its own: another build's copy is never this one's)
+    const rank = (c) => (c.id && c.id !== extId && account.platform === 'xbox' ? Infinity : c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
       : c.acc && c.acc === me ? 0 : !c.acc ? 1 : renamed ? 2 : Infinity);
+    const order = (c) => rank(c) - (c.id && c.id === extId ? 0.5 : 0);
     let best = -1;
-    for (let i = 0; i < copies.length; i++) if (rank(copies[i]) < (best < 0 ? Infinity : rank(copies[best]))) best = i;
+    for (let i = 0; i < copies.length; i++) if (order(copies[i]) < (best < 0 ? Infinity : order(copies[best]))) best = i;
     return best < 0 ? null : copies.splice(best, 1)[0].e;
   };
   /** Move an imported copy's real sessions, evidence and your decisions onto the synced entry. */
