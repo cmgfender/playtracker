@@ -3,14 +3,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/server.js';
+import { SyncService } from '../src/services/sync.js';
 import { Settings } from '../src/services/settings.js';
 import { Reporting } from '../src/services/reporting.js';
 import { takeSecrets } from '../src/services/secrets.js';
 import { ReportError } from '../src/reporting/common.js';
+import { homeassistant, snapshot } from '../src/reporting/homeassistant.js';
 import { ryot } from '../src/reporting/ryot.js';
 import { dataVersion } from '../src/services/stats.js';
 import { createLogger } from '../src/logger.js';
 
+const quiet = { info() {}, warn() {}, error() {}, debug() {}, scoped() { return quiet; } };
 const LINK = 'https://ryot.test/_i/int_secret';
 
 function library() {
@@ -152,10 +155,10 @@ test('Ryot over the API: tested, saved, sent, and its link never shown', async (
     app.db.prepare("INSERT INTO games(id, title, norm_title, status, beaten_on, created_at, updated_at) VALUES (1, 'Example Quest', 'example quest', 'beaten', '2025-05-02', 1, 1)").run();
     app.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (1, 1, 'manual', 'x', 'Example Quest', 60, 1)").run();
     app.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, fetched_at) VALUES (1, 77, 'title', 1)").run();
-    assert.equal((await call('GET', '')).body[0].configured, false);
+    assert.equal((await call('GET', '')).body.find((t) => t.id === 'ryot').configured, false);
     assert.equal((await call('POST', '/ryot/test', { config: { url: 'https://ryot.test/' } })).status, 400);
     assert.equal((await call('POST', '/ryot/test', { config: { url: LINK } })).body.ok, true);
-    assert.equal((await call('GET', '')).body[0].configured, false, 'a test saves nothing');
+    assert.equal((await call('GET', '')).body.find((t) => t.id === 'ryot').configured, false, 'a test saves nothing');
     assert.deepEqual(got.pop(), { metadata: [] });
     const st = (await call('PUT', '/ryot', { config: { url: LINK } })).body;
     assert.deepEqual([st.on, st.pending, st.where, st.fields[0].value, st.fields[0].set], [false, 1, 'ryot.test', '', true]);
@@ -169,4 +172,32 @@ test('Ryot over the API: tested, saved, sent, and its link never shown', async (
     assert.equal((await call('PUT', '/nowhere', {})).status, 404);
     assert.equal((await call('DELETE', '/ryot')).body.configured, false);
   } finally { globalThis.fetch = prev; close(); }
+});
+
+test('Home Assistant: what is on now, without hidden games, and again while it lasts', async () => {
+  const { db, add, settings } = library(); const now = Date.now(); const HA = 'http://ha.test:8123/api/webhook/abc';
+  const id = add('Example Quest', { minutes: 120 }); add('Private', { hidden: 1 });
+  const account = db.prepare('SELECT id FROM accounts').get().id;
+  const sync = new SyncService({ db, settings, log: quiet }); const a = sync.account(account);
+  const got = []; let answer = { vestigo: true };
+  const r = new Reporting({ db, settings, targets: [homeassistant], playing: () => sync.nowPlaying(), fetch: async (url, o) => { assert.equal(url, HA); got.push(JSON.parse(o.body)); return Response.json(answer); } });
+  sync.onPresence = () => r.presence();
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((ok) => setTimeout(ok, 5)); };
+  assert.throws(() => r.configure('homeassistant', { config: { url: 'http://ha.test:8123' } }), /api.webhook/);
+  answer = null; await assert.rejects(r.test('homeassistant', { url: HA }), /not the Vestigo integration/);
+  answer = { vestigo: true }; await r.test('homeassistant', { url: HA });
+  assert.equal(got.pop().test, true); got.length = 0;
+  r.configure('homeassistant', { config: { url: HA }, on: true });
+  await r.tick(); await r.tick();
+  assert.equal(got.length, 1, 'the same state goes once');
+  assert.deepEqual(got[0].playing, []); assert.equal(got[0].total_minutes, 180);
+  sync.applyPresence(a, [{ extId: `x${id}`, title: 'Example Quest' }, { extId: `x${id + 1}`, title: 'Private' }]); await settle();
+  assert.deepEqual(got.at(-1).playing.map((p) => p.title), ['Example Quest']);
+  assert.ok(!JSON.stringify(got).includes('Private'));
+  const n = got.length; sync.applyPresence(a, [{ extId: `x${id}`, title: 'Example Quest' }]); await settle();
+  assert.ok(got.length <= n + 1, 'a poll that finds the same says nothing new');
+  assert.notEqual(homeassistant.rows({ db, playing: () => sync.nowPlaying(), now }).rows[0].sig, homeassistant.rows({ db, playing: () => sync.nowPlaying(), now: now + 11 * 60_000 }).rows[0].sig, 'repeated while it lasts');
+  sync.applyPresence(a, []); await settle();
+  assert.deepEqual(got.at(-1).playing, []);
+  assert.deepEqual(snapshot(openDb(':memory:')).last_played, null, 'an empty library');
 });

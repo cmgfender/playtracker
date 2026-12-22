@@ -299,7 +299,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
-  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime });
+  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => sync.nowPlaying() });
+  sync.onPresence = () => reporting.presence();
   sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); } };
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
   const router = new Router();

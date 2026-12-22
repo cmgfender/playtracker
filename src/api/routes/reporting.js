@@ -7,7 +7,7 @@ export function register(r, app) {
   const { reporting } = app;
   const plain = (err) => { if (err instanceof ReportError) throw new HttpError(err.status, err.message); throw err; };
   const run = (fn) => { try { const v = fn(); return typeof v?.then === 'function' ? v.catch(plain) : v; } catch (err) { return plain(err); } };
-  const STATUS = '{ id, label, about, site, notes, fields: [{ key, label, secret, set, value (never a secret one), placeholder, help }], configured, on, where, pending (rows a send would carry), unmatched (games left out for want of an IGDB match), last: { at, ok, sent, titles?, error? }, busy }';
+  const STATUS = '{ id, label, about, site, notes, snapshot (true: one state, not a list of games), fields: [{ key, label, secret, set, value (never a secret one), placeholder, help }], configured, on, where, pending (rows a send would carry), unmatched (games left out for want of an IGDB match), last: { at, ok, sent, titles?, error? }, busy }';
 
   r.get('/api/v1/reporting', () => run(() => reporting.list()), { summary: 'The services Vestigo can report what you play to, and how each is doing', returns: `[${STATUS}]` });
   r.put('/api/v1/reporting/:id', (c) => run(() => {

@@ -1428,6 +1428,7 @@ export class SyncService {
       this.plog.info(`${account.platform}/${account.name}: session ended, syncing in ${Math.round(delay / 60000)} min`);
     }
     if (!this.presencePaused) this.confirmedPresence?.add(account.id);
+    try { this.onPresence?.(); } catch (e) { this.log.warn(`After-presence hook failed: ${e.message}`); }
     return { open: ids.size, closed };
   }
 

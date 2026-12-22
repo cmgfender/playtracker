@@ -12,8 +12,8 @@ import { tx } from '../db.js';
 const MIN = 60_000;
 
 export class Reporting {
-  constructor({ db, settings, log = null, fetch: f = undefined, runtime = 'server', targets = ALL }) {
-    Object.assign(this, { db, settings, log, fetch: f, runtime });
+  constructor({ db, settings, log = null, fetch: f = undefined, runtime = 'server', targets = ALL, playing = () => [] }) {
+    Object.assign(this, { db, settings, log, fetch: f, runtime, playing });
     this.targets = targets.filter((t) => runtime !== 'ios' || t.onPhone);
     this.sending = new Map(); // id -> the send under way
     this.retry = new Map();   // id -> { failures, at }
@@ -69,7 +69,7 @@ export class Reporting {
 
   #pending(t, config, { all = false } = {}) {
     const sent = new Map(this.db.prepare('SELECT key, sig FROM reports_sent WHERE target = ?').all(t.id).map((r) => [r.key, r.sig]));
-    const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config });
+    const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config, playing: this.playing, runtime: this.runtime });
     return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
   }
   #mark(id, rows, at) {
@@ -83,7 +83,7 @@ export class Reporting {
     let waiting = null;
     if (s) try { const p = this.#pending(t, s.config); waiting = { pending: p.rows.length, unmatched: p.unmatched }; } catch { /* shown as unknown */ }
     return {
-      id, label: t.label, about: t.about, site: t.site, notes: t.notes || [],
+      id, label: t.label, about: t.about, site: t.site, notes: t.notes || [], snapshot: !!t.snapshot,
       fields: t.fields.map((f) => ({ ...f, secret: !!f.secret, set: !!s?.config[f.key], value: f.secret ? '' : s?.config[f.key] || '' })),
       configured: !!s, on: !!s?.on, where: s ? t.where(s.config) : '',
       pending: waiting?.pending ?? null, unmatched: waiting?.unmatched ?? 0,
@@ -161,9 +161,9 @@ export class Reporting {
       throw err instanceof ReportError ? err : new ReportError(error);
     }
     this.retry.delete(t.id);
-    const last = { at: Date.now(), ok: true, sent, titles: [...new Set(rows.map((r) => r.title))].slice(0, 5) };
+    const last = { at: Date.now(), ok: true, sent, titles: [...new Set(rows.map((r) => r.title).filter(Boolean))].slice(0, 5) };
     this.#last(t.id, last);
-    if (sent) this.log?.info(`Reported ${sent} game${sent === 1 ? '' : 's'} to ${t.label}`);
+    if (sent && !t.snapshot) this.log?.info(`Reported ${sent} game${sent === 1 ? '' : 's'} to ${t.label}`);
     return last;
   }
 
@@ -175,14 +175,25 @@ export class Reporting {
     this.kickTimer.unref?.();
   }
 
-  async tick(now = Date.now()) {
+  /** What is being played was looked at again: the services that show it live hear of a change now. */
+  presence() {
+    if (this.stopped || !this.targets.some((t) => t.live && this.saved(t.id)?.on)) return;
+    clearTimeout(this.liveTimer);
+    this.liveTimer = setTimeout(() => this.tick(Date.now(), { live: true }), 0);
+    this.liveTimer.unref?.();
+  }
+
+  async tick(now = Date.now(), { live = false } = {}) {
     for (const t of this.targets) {
+      if (live && !t.live) continue;
       if (this.stopped) return;
-      if (!this.saved(t.id)?.on || this.sending.has(t.id) || now < (this.retry.get(t.id)?.at || 0)) continue;
+      if (t.snapshot) await this.sending.get(t.id)?.catch(() => {}); // (that one may have left before the latest change)
+      if (this.stopped || !this.saved(t.id)?.on || this.sending.has(t.id) || now < (this.retry.get(t.id)?.at || 0)) continue;
+      if (t.snapshot && !this.status(t.id).pending) continue; // (the same state again: nothing to note)
       try { await this.send(t.id); } catch { /* kept in reporting_last, tried again later */ }
     }
   }
 
   start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
-  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); }
+  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); clearTimeout(this.liveTimer); }
 }

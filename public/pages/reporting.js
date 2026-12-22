@@ -7,7 +7,7 @@ export function reportBadge(st) {
   if (st.busy) return '<span class="badge accent">Sending…</span>';
   if (st.last && !st.last.ok) return '<span class="badge bad">Not sent</span>';
   if (!st.on) return '<span class="badge">Off</span>';
-  return st.pending ? `<span class="badge accent">${st.pending.toLocaleString()} to send</span>` : '<span class="badge good">Up to date</span>';
+  return st.pending && !st.snapshot ? `<span class="badge accent">${st.pending.toLocaleString()} to send</span>` : '<span class="badge good">Up to date</span>';
 }
 
 /** What Settings' own list says on the right. */
@@ -27,11 +27,12 @@ function progress(st) {
   if (st.busy) did = `Sending to ${esc(st.label)}…`;
   else if (!l) did = 'Nothing sent yet.';
   else if (!l.ok) did = `<span style="color:var(--bad-ink)">The last send, ${ago(l.at)}, failed: ${esc(l.error)}.</span>${st.on ? ' It is tried again on its own.' : ''}`;
+  else if (st.snapshot) did = `Last sent ${ago(l.at)}.`;
   else did = l.sent ? `Sent ${plural(l.sent, 'game')} ${ago(l.at)}${more}.` : `Checked ${ago(l.at)}: nothing new to send.`;
-  const waits = !st.busy && st.pending ? ` ${plural(st.pending, 'game')} waiting.` : '';
+  const waits = !st.busy && st.pending && !st.snapshot ? ` ${plural(st.pending, 'game')} waiting.` : '';
   const left = st.unmatched ? `<p class="tiny muted" style="margin:6px 0 0">${plural(st.unmatched, 'game')} left out: no IGDB match yet. <a class="link" href="#metadata">Game details</a> finds more.</p>` : '';
   return `<p style="margin:0"${st.busy ? ' class="pulse"' : ''}>${did}${waits}</p>${left}
-    <div class="row wrap" style="margin-top:10px"><button type="button" class="btn sm" data-rep-send ${st.busy || !st.pending ? 'disabled' : ''}>${icon('sync')}Send now</button></div>`;
+    <div class="row wrap" style="margin-top:10px"><button type="button" class="btn sm" data-rep-send ${st.busy || !(st.pending || st.snapshot) ? 'disabled' : ''}>${icon('sync')}Send now</button></div>`;
 }
 
 function form(st) {
@@ -45,7 +46,8 @@ function form(st) {
 }
 
 function card(st) {
-  const when = state.runtime === 'ios' ? 'After each sync while the app is open.' : 'A minute after a sync. Changes you make by hand go within half an hour.';
+  const when = state.runtime === 'ios' ? 'After each sync while the app is open.'
+    : st.snapshot ? 'When a game starts or stops, and a minute after a sync.' : 'A minute after a sync. Changes you make by hand go within half an hour.';
   return `<section class="rep" data-rep="${esc(st.id)}" aria-labelledby="rep-h-${esc(st.id)}">
     <div class="card-h"><h3 id="rep-h-${esc(st.id)}">${esc(st.label)}</h3><span data-rep-badge>${reportBadge(st)}</span></div>
     <p class="small muted" style="margin-top:-6px">${esc(st.about)} <a class="link" href="${esc(st.site)}" target="_blank" rel="noopener">About ${esc(st.label)}</a></p>
@@ -130,7 +132,7 @@ export function bindReporting(list, stale) {
     const el = e.target.closest('[data-rep-on]');
     if (!el) return;
     const st = now.get(el.closest('[data-rep]').dataset.rep);
-    const start = el.checked && st.pending ? await askStart(st) : 'all';
+    const start = el.checked && st.pending && !st.snapshot ? await askStart(st) : 'all';
     if (!start) { el.checked = false; return; }
     el.disabled = true;
     try {
@@ -145,9 +147,9 @@ export function bindReporting(list, stale) {
     if (e.target.closest('[data-rep-send]')) {
       show({ ...st, busy: true });
       try {
-        const r = await api(url(st.id, '/send'), { method: 'POST' });
+        const r = await api(url(st.id, `/send${st.snapshot ? '?all=true' : ''}`), { method: 'POST' });
         show(r);
-        if (r.last?.sent) toast(`Sent ${plural(r.last.sent, 'game')} to ${r.label}`);
+        if (r.last?.sent) toast(r.snapshot ? `Sent to ${r.label}` : `Sent ${plural(r.last.sent, 'game')} to ${r.label}`);
       } catch (err) { fail(err); refresh(st.id); }
     } else if (e.target.closest('[data-rep-off]')) {
       if (!(await confirmBox(`${BRAND.name} stops sending to ${esc(st.label)} and forgets its details. What ${esc(st.label)} already has stays there.`, { ok: 'Disconnect', danger: true, title: `Disconnect ${st.label}?` }))) return;
