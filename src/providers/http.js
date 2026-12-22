@@ -30,7 +30,7 @@ const SECRET_HEADER = /^(authorization|x-authorization|cookie|.*(key|token|secre
 /**
  * Takes the request's own keys out of a text. Some platforms take the key in the address, and an error
  * page can repeat the address it was asked for: that text goes into the sync log and notifications.
- * @param {string} url @param {HeadersInit} [headers] @returns {(text: string) => string}
+ * @param {string} url @param {RequestInit['headers']} [headers] @returns {(text: string) => string}
  */
 export function keyHider(url, headers) {
   const found = [];
