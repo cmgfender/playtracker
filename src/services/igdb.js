@@ -286,6 +286,28 @@ export function matchShort(title, candidates) {
   return null;
 }
 
+// What a store puts around a game's name and IGDB leaves off: a publisher's label ("EA SPORTS FIFA
+// 16" is "FIFA 16"), a maker's name ("Tom Clancy's Rainbow Six Siege" is now "Rainbow Six Siege"),
+// the half of a game a title stands for ("Crackdown 3: Campaign"). Many games keep theirs ("EA
+// Sports FC 24", "Sid Meier's Civilization VI"), so these are tried only once the title as it is
+// has found no match.
+const AROUND = [/^EA SPORTS\s+/i, /^\p{L}+ \p{L}+['’]s\s+/u, /\s*[-–—:]\s*campaign$/i];
+/** The title without what a store puts around the name, when that leaves a name: a list, mostly empty. */
+export const withoutLabels = (title) => [...new Set(AROUND.map((re) => String(title || '').replace(re, '').trim()))]
+  .filter((t) => t !== String(title || '').trim() && t.replace(/[^\p{L}\p{N}]/gu, '').length >= 4);
+/**
+ * What to search for the game an Xbox 360 short name stands for, after the title itself: without
+ * its cut words ("Marvel Ult. Alliance 2": the search knows no "Ult."), without its last word and
+ * without its first (the one that is initials: "Castlevania LoS", "COD: Black Ops II").
+ */
+export function shortSearches(title) {
+  const words = searchText(title).split(/\s+/).filter(Boolean);
+  if (words.length < 2) return [];
+  const uncut = words.filter((w) => !/\p{L}\.$/u.test(w));
+  return [...new Set([uncut.length < words.length ? uncut.join(' ') : null, words.slice(0, -1).join(' '), words.slice(1).join(' ')])]
+    .filter((q) => q && q.replace(/[^\p{L}\p{N}]/gu, '').length >= 4);
+}
+
 // Only facts that determine the edition belong here. Time played, ratings
 // and personal notes can change independently during a network request.
 const MATCH_FIELDS = `g.id, g.title, g.created_at, m.igdb_id, m.matched_by, m.locked,
@@ -385,9 +407,8 @@ export class Igdb {
 
   /**
    * The match for a game the plain search found none for: { match, candidates (what was read, for
-   * diagnostics) }. Among main games of its platforms by the same rules; then, for an Xbox 360
-   * title, as a short name among Xbox 360 games, searched by the title, the title without its last
-   * word and without its first (the word that is initials: "Castlevania LoS", "COD: Black Ops II").
+   * diagnostics) }. Among main games of its platforms by the same rules, as it is and then without
+   * a store's label around it; then, for an Xbox 360 title, as a short name among Xbox 360 games.
    */
   async matchDeeper(g) {
     const platforms = String(g.platforms || '').split(',').filter(Boolean);
@@ -395,15 +416,19 @@ export class Igdb {
     const where = families.length && families.every((f) => SEARCH_IDS[f]) ? families.flatMap((f) => SEARCH_IDS[f]) : [];
     const title = unrun(storeTitle(g.title).title);
     const pool = await this.searchMain(searchFor(title), where);
-    const strict = matchTitle(g.title, pool, platforms) || (title !== g.title ? matchTitle(title, pool, platforms) : null);
+    let strict = matchTitle(g.title, pool, platforms) || (title !== g.title ? matchTitle(title, pool, platforms) : null);
+    for (const bare of strict ? [] : withoutLabels(title)) {
+      const found = await this.searchMain(searchFor(bare), where);
+      pool.push(...found);
+      strict = pickMatch(bare, found, platforms);
+      if (strict) break;
+    }
     if (strict || !g.x360) return { match: strict, candidates: pool };
     const seen = new Set(pool.map((c) => c.id));
-    const words = searchText(title).split(/\s+/).filter(Boolean);
-    const tries = words.length > 1 ? [words.slice(0, -1).join(' '), words.slice(1).join(' ')] : [];
+    const tries = shortSearches(title);
     for (let i = 0; ; i++) {
       const m = matchShort(title, pool);
       if (m || i >= tries.length) return { match: m, candidates: pool };
-      if (tries[i].replace(/[^\p{L}\p{N}]/gu, '').length < 4) continue;
       for (const c of await this.searchMain(tries[i], [X360])) if (!seen.has(c.id)) { seen.add(c.id); pool.push(c); }
     }
   }
