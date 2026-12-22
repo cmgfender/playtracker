@@ -1,6 +1,6 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
-import { emptyState, saveSettings, showHours } from './shared.js';
+import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { firstImport, emptyState, saveSettings, showHours } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
 import { statusSuggestSheet } from './fix.js';
@@ -30,7 +30,8 @@ export async function library(view, stale) {
   const st = libState();
   const restoreRows = window.vestigoApp && history.state?.y > 0 && Number.isSafeInteger(history.state.rows)
     ? history.state.rows : 0;
-  const [platforms, accounts, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => []), api('/tags').catch(() => [])]);
+  const [platforms, linked, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => null), api('/tags').catch(() => [])]);
+  const accounts = linked || [];
   if (stale()) return;
   const platList = platforms.platforms.map((p) => p.platform);
   const playedDef = state.settings?.library_hide_unplayed ? 'true' : '';
@@ -237,6 +238,9 @@ export async function library(view, stale) {
       $('#lib-count').textContent = `${r.total.toLocaleString()} visible · ${fmtMin(r.total_minutes, { precise:true })}`;
       hours.textContent = `${hidden.toLocaleString()} hidden game${hidden === 1 ? '' : 's'} · See hours`;
     }
+    if (browsing && revealAll.hidden && r.total && !platforms.hidden_games && platforms.games_played && !platforms.total_minutes && !platforms.excluded_minutes) {
+      $('#lib-count').textContent = plural(r.total,'game') + ' · Hours unknown';
+    }
     if (!r.items.length && platforms.games && browsing) {
       box.innerHTML = hasVisible
         ? emptyState('library', 'No played games yet', 'Your settings hide games with no recorded play. Show them here without changing your settings.', '<button class="btn primary" data-reveal="unplayed">Show all visible games</button>')
@@ -244,11 +248,15 @@ export async function library(view, stale) {
       return;
     }
     if (!r.items.length) {
+      const pending = firstImport(linked);
       box.innerHTML = platforms.games
         ? emptyState('search', 'Nothing matches', st.account && st.platform.length && !st.q
           ? `Only copies from ${esc(accName(st.account))} on ${st.platform.map(p => esc(plat(p).label)).join(' or ')} can appear here. Remove the account or platform filter to see more games.`
           : `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)
-        : emptyState('library', 'Your library is empty', 'Connect a platform, import a file or <a class="link" href="/librarian/remember" data-link>remember old games</a> by console.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`);
+        : emptyState('library', pending ? 'No games here yet' : 'Your library is empty',
+          pending?.text || 'Start with one title, connect a platform or <a class="link" href="/librarian/remember" data-link>remember old games</a> by console.',
+          `${pending?.action || `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button type="button" class="btn" data-first-game>${icon('plus')}Add a game</button><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`);
+      box.querySelector('[data-first-game]')?.addEventListener('click', () => addGameModal({title:st.q}).catch(fail));
       return;
     }
     box.innerHTML = st.view === 'grid' ? '<div class="lib-grid"></div>' : '<div class="card pad-0 lib-list"></div>';

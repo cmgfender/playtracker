@@ -291,7 +291,7 @@ for (const runtime of ['ios', 'server']) {
     // A touch or keyboard focus can keep this notification alive through the next save.
     await undo.dispatchEvent('pointerenter');
     await page.locator('.tabbar a[href="/library"]').click();
-    await page.getByText('1 game · 0m total', { exact: true }).waitFor();
+    await page.getByText('1 game · Hours unknown', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Add play', exact: true }).first().click();
     const { games } = await run({ action: 'games', group: 'all' });
     assert.equal(games.length, 1);
@@ -308,7 +308,7 @@ for (const runtime of ['ios', 'server']) {
     assert.equal(app.db.prepare("SELECT undone_at FROM changes WHERE kind='playthroughs'").get().undone_at, null);
     await page.reload();
     await waitView(page);
-    await page.getByText('1 game · 0m total', { exact: true }).waitFor();
+    await page.getByText('1 game · Hours unknown', { exact: true }).waitFor();
     const game = await app.ok('/games/' + id);
     assert.equal(game.status, 'beaten');
     assert.equal(game.entries[0].meta.kept_playing, true);

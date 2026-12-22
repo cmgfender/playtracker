@@ -333,6 +333,35 @@ export function groupByDay(sessions) {
 // a short faded trail above an empty state's icon: the mark's capsules, oldest faintest
 const TRAIL = '<svg class="em-trail" viewBox="0 0 80 28" width="80" height="28" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" aria-hidden="true"><path d="M9 5 12 10.5" opacity=".15"/><path d="M25 14.5 28 20" opacity=".3"/><path d="M52 20 55 14.5" opacity=".5"/></svg>';
 /** An empty page or list: the trail, an icon tile, a heading, a line and its actions (buttons in a row). */
+// An empty collection can already have a linked account. Never ask people
+// to repeat sign-in when the status request itself failed.
+export function firstImport(accounts) {
+  if (Array.isArray(accounts) && !accounts.length) return null;
+  const action = '<a class="btn primary" href="/accounts" data-link>Check accounts</a>';
+  if (!Array.isArray(accounts)) return {action, text:'Couldn’t check your accounts. Check their status before connecting again.'};
+  const active = accounts.filter(a => a.enabled);
+  const issue = active.find(a => !a.syncing && (a.last_status === 'error' || a.last_status === 'warning'));
+  const waiting = active.find(a => a.sign_in?.waiting || a.last_status === 'pending');
+  const report = active.find(a => a.push && !a.last_sync_at);
+  const first = active.find(a => !a.push && !a.last_sync_at);
+  const busy = active.find(a => a.syncing);
+  let text;
+  if (!active.length) text = 'Import is paused. Resume an account to bring in games.';
+  else if (issue) text = `${issue.name} needs attention. Check the last sync before trying again.`;
+  else if (busy) text = `${busy.name} is syncing. Games will appear here as they arrive.`;
+  else if (waiting) text = waiting.sign_in?.waiting
+    ? `${waiting.name} is waiting for its sign-in from iCloud Keychain.`
+    : `${waiting.name} is waiting for its sign-in to be checked.`;
+  else if (first) text = `${first.name} is connected and waiting for its first sync.`;
+  else if (report) text = `${report.name} is waiting for its first report. Send it from your tracker.`;
+  else text = 'No games came through yet. Check which account is connected and what it shared.';
+  return {text:esc(text),action};
+}
+
+export async function checkFirstImport() {
+  return firstImport(await api('/accounts').catch(() => null));
+}
+
 export function emptyState(ic, title, text, actions = '') {
   return `<div class="empty">${TRAIL}<div class="em-ic">${icon(ic)}</div><h2>${title}</h2><p style="max-width:460px;margin:0 auto 16px">${text}</p>${actions ? `<div class="row wrap em-act">${actions}</div>` : ''}</div>`;
 }

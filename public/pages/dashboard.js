@@ -1,10 +1,10 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, STATUSES, cover, icon, api, toast, fail, modal,
-  rerender, state, syncMessage, importing, plural, MARK, tagline, dayLabel,
+  rerender, state, syncMessage, importing, plural, dayLabel,
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
-import { showHours, arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
+import { firstImport, showHours, arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal, signInNote, pendingSignIn } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet, REVIEW_PAGE_SIZE } from './fix.js';
 import { BRAND } from '../brand.js';
@@ -110,6 +110,20 @@ function howItWorks(platNames) {
   </ol></section>`;
 }
 
+function firstActions(accounts, platforms) {
+  const pending = firstImport(accounts);
+  const label = (name, detail, symbol) => `${icon(symbol)}<span class="grow"><strong>${name}</strong><span class="first-detail" id="first-${symbol}">${detail}</span></span>${icon('chevR','ic-16')}`;
+  return `<h2 id="ck-title">Getting started</h2>
+    <div class="first-actions">
+      ${pending
+        ? `<a class="btn first-connect" href="/accounts" data-link aria-label="Check accounts" aria-describedby="first-accounts">${label('Check accounts',pending.text,'accounts')}</a>`
+        : `<button class="btn first-connect" data-ck="connect" aria-label="Connect an account" aria-describedby="first-accounts">${label('Connect an account',esc(platList(platforms) || 'Import games and hours'),'accounts')}</button>`}
+      <button class="btn" id="dash-log" aria-label="Add play" aria-describedby="first-plus">${label('Add play','Log a session or add one game','plus')}</button>
+      <a class="btn" href="/librarian/remember" data-link aria-label="Remember old games" aria-describedby="first-book">${label('Remember old games','Pick a console. Dates and hours are optional.','book')}</a>
+      <a class="btn" href="/settings#import" data-link aria-label="Import CSV / JSON" aria-describedby="first-upload">${label('Import CSV / JSON','Review a file before saving','upload')}</a>
+    </div>`;
+}
+
 /** The steps, each done or not from the data: connect, first import (per account, live), duplicates, history dating, a password. */
 function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { first = false } = {}) {
   const connected = accounts.length > 0;
@@ -149,8 +163,13 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
   const active = steps.findIndex((s) => !s.done);
   if (manual && active < 0) return '';
   const done = steps.filter((s) => s.done).length;
-  return `<div class="ck-h"><h2 id="ck-title">${first ? 'Getting started' : manual ? 'Library checks' : 'Finish setting up'}</h2><span class="small muted">${done} of ${steps.length} done</span>${first ? '' : '<button class="btn ghost sm" data-ck="dismiss">Dismiss</button>'}</div>
-    <ol class="checklist" aria-labelledby="ck-title">${steps.map((s, i) => `<li class="ck${s.done ? ' done' : ''}${i === active ? ' active' : ''}"${i === active ? ' aria-current="step"' : ''}><span class="ck-n" aria-hidden="true">${s.done ? icon('check') : i + 1}</span><div class="grow"><b>${s.title}</b><span class="vh">${s.done ? ', done' : i === active ? ', next' : ''}</span><div class="small muted">${s.text}</div></div>${s.act && !s.done ? s.act : ''}</li>`).join('')}</ol>`;
+  const list = `<div class="ck-h"><h2 id="ck-steps">${first ? 'Account setup' : manual ? 'Library checks' : 'Finish setting up'}</h2><span class="small muted">${done} of ${steps.length} done</span>${first ? '' : '<button class="btn ghost sm" data-ck="dismiss">Dismiss</button>'}</div>
+    <ol class="checklist" aria-labelledby="ck-steps">${steps.map((s, i) => `<li class="ck${s.done ? ' done' : ''}${i === active ? ' active' : ''}"${i === active ? ' aria-current="step"' : ''}><span class="ck-n" aria-hidden="true">${s.done ? icon('check') : i + 1}</span><div class="grow"><b>${s.title}</b><span class="vh">${s.done ? ', done' : i === active ? ', next' : ''}</span><div class="small muted">${s.text}</div></div>${s.act && !s.done && !(first && i === 0) ? s.act : ''}</li>`).join('')}</ol>`;
+  if (!first) return list;
+  const security = state.authEnabled || state.runtime === 'ios' ? '' :
+    '<p class="small first-protect">Anyone who can reach this server can change your library. <a class="link" href="/settings#security" data-link>Set a password</a></p>';
+  return firstActions(accounts,platNames) + security + (connected ? list :
+    `<details class="first-guide"><summary>How account setup works</summary>${list}${howItWorks(platNames)}</details>`);
 }
 
 /** Connect opens the dialog right here, Dismiss hides the checklist for good; while an import runs the checklist follows it. */
@@ -158,9 +177,18 @@ function bindChecklist(root, hasData, syncing) {
   const host = root.querySelector('#checklist');
   if (!host) return;
   host.addEventListener('click', async (e) => {
+    if (e.target.closest('#dash-log')) return addPlaySheet();
     const b = e.target.closest('[data-ck]');
     if (!b) return;
-    if (b.dataset.ck === 'connect') accountModal(await api('/platforms').catch(() => []));
+    if (b.dataset.ck === 'connect') {
+      b.disabled = true;
+      try {
+        const platforms = await api('/platforms');
+        if (!platforms?.length) throw new Error('No platforms available yet. Try again.');
+        if (b.isConnected) accountModal(platforms);
+      } catch (err) { if (b.isConnected) fail(err); }
+      finally { b.disabled = false; }
+    }
     if (b.dataset.ck === 'dismiss') { lsSet(FIRSTRUN, 'done'); host.remove(); toast('Checklist dismissed'); }
   });
   const follow = async () => {
@@ -202,10 +230,12 @@ function libraryOverview(life, headline) {
   };
   const tag = headline ? 'h1' : 'h2';
   const total = life.total_minutes ? `${fmtMin(life.total_minutes, { precise:true })} total` : 'No playtime recorded yet';
-  const about = !life.total_minutes ? 'Find a game to add past play, or log your next session.'
+  const allHidden = life.games > 0 && life.hidden_games === life.games;
+  const about = allHidden ? 'All your games are hidden. View them without changing which games are hidden.'
+    : !life.total_minutes ? 'Find a game to add past play, or log your next session.'
     : !life.sessions ? 'Past hours already count. This week shows only tracked sessions.'
     : '';
-  const platforms = life.platforms.slice(0, 4);
+  const platforms = allHidden ? [] : life.platforms.slice(0, 4);
   return `<section class="card library-overview" aria-label="Your library">
     <div class="lo-summary">
       <div class="eyebrow">Your library</div>
@@ -217,8 +247,8 @@ function libraryOverview(life, headline) {
     </div>
     <div class="lo-go">
       <div class="lo-actions">
-        <button type="button" class="btn primary" data-action="palette">${icon('search')}Find a game</button>
-        <a class="btn" href="${href()}" data-link>Browse library</a>
+        ${allHidden ? '<a class="btn primary" href="/library?hidden=only&amp;played=" data-link>View hidden games</a>' : `<button type="button" class="btn primary" data-action="palette">${icon('search')}Find a game</button>
+        <a class="btn" href="${href()}" data-link>Browse library</a>`}
         <button class="btn lo-add" id="fab-log">${icon('plus')}Add play</button>
       </div>
       ${platforms.length > 1 ? `<nav aria-label="Browse by platform">${platforms.map(({platform}) =>
@@ -286,19 +316,8 @@ export async function dashboard(view, stale) {
     knownPlatNames = platNames;
     const ck = await checklistData(d.accounts, false, { platNames });
     if (stale()) return;
-    view.innerHTML = `<div class="page-h"><div><h1>${greeting}</h1><p>Let’s get your play history in.</p></div></div>
-      <div class="card onboard fade-in">
-        <div class="onboard-head"><div class="brand brand-stack"><span class="brand-mark">${MARK}</span><h2 class="brand-word">Welcome to ${BRAND.name}</h2></div>${tagline()}</div>
-        <div class="first-actions">
-          <button class="btn primary" id="dash-log">${icon('plus')}Add play</button>
-          <a class="btn first-memories" href="/librarian/remember" data-link>${icon('book')}Remember old games</a>
-          <a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>
-        </div>
-        <p class="small muted first-note">Start with one game, import a file or connect an account below.</p>
-        <div id="checklist">${checklist(ck, { first: true })}</div>
-        ${howItWorks(platNames)}
-      </div>`;
-    $('#dash-log').addEventListener('click', () => addPlaySheet());
+    view.innerHTML = `<div class="page-h"><div><h1>Welcome to ${BRAND.name}</h1><p>${ck.accounts.length ? 'You can add games by hand while you wait for an import.' : 'Build your play history. Connecting an account is optional.'}</p></div></div>
+      <div class="card onboard fade-in"><div id="checklist">${checklist(ck, { first: true })}</div></div>`;
     bindChecklist(view, false, syncing);
     return;
   }
@@ -359,7 +378,7 @@ export async function dashboard(view, stale) {
       ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
     live: () => (d.playing_now?.length ? `<div class="card live-card"><div class="row wrap">${d.playing_now.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
-    suggest: () => '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
+    suggest: () => d.lifetime.hidden_games === d.lifetime.games ? '' : '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
     jump: () => (jump.length ? `<div class="card"><div class="card-h"><h2>Jump back in</h2><a href="/library?sort=trending" data-link>See all</a></div>
       <div class="carousel">${jump.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${fmtMin(g.recent_minutes)} in 2 wks</div></a>`).join('')}</div></div>` : ''),
     chart: () => `<div class="card"><div class="card-h"><h2>Last 30 days</h2><a href="/stats" data-link>Activity${arrow()}</a></div>
@@ -367,7 +386,7 @@ export async function dashboard(view, stale) {
     top: () => `<div class="card"><div class="card-h"><h2>Top this month</h2></div>
         ${mo.top_games.length ? topList(mo.top_games, { coverFn: (g) => cover(g), limit: 6 }) : '<p class="muted">No play in the last 30 days.</p>'}</div>`,
     recent: () => `<div class="card"><div class="card-h"><h2>Recent sessions</h2><a href="/sessions" data-link>All sessions${arrow()}</a></div>
-        <div class="list dated" id="dash-recent">${d.recent_sessions.length ? groupByDay(d.recent_sessions.slice(0, 6)).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { dated: true })}`).join('') : '<p class="muted">No sessions yet — they appear after the next sync detects new playtime.</p>'}</div></div>`,
+        <div class="list dated" id="dash-recent">${d.recent_sessions.length ? groupByDay(d.recent_sessions.slice(0, 6)).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { dated: true })}`).join('') : '<p class="muted">No sessions yet. Use Add play to log a session. Past hours on their own don’t create sessions.</p>'}</div></div>`,
     accounts: () => `<div class="card"><div class="card-h"><h2>Accounts</h2><a href="/accounts" data-link>Manage${arrow()}</a></div>
         <div class="list">${d.accounts.map((a) => `<div class="item">${platIcon(a.platform)}
           <div class="grow"><div class="ttl ellipsis">${esc(a.name)}</div><div class="sub">${a.syncing ? '<span class="pulse">Syncing…</span>' : state.runtime === 'ios' && !a.enabled ? 'Automatic checks off'

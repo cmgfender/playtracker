@@ -563,7 +563,8 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
     // games beaten or completed (100%) this year, by the date of it (statusdates.js), never by when
     // the record was last edited; a game marked Completed with every achievement and no date of
     // yours counts on the day the last one unlocked
-    const done = finishedIn(db, from, to);
+    const finishYears = new Set();
+    const done = finishedIn(db, from, to, finishYears);
     const finishedList = [...new Map(done.map((x) => [x.game_id, x])).values()];
     let longestStreak = 0; let run = 0; let prev = null;
     for (const k of Object.keys(heatmap(db, { year: y, estimates: 'exclude' }).days).sort()) {
@@ -594,6 +595,7 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       beaten: new Set(done.filter((x) => x.kind === 'beaten').map((x) => x.game_id)).size,
       finished: finishedList.length,
       finished_list: done.slice(0, 50),
+      finished_years: [...finishYears].sort((a, b) => b - a),
       // finished games with no date at all: not counted in any year until you give one
       finished_undated: undatedFinished(db),
       story: yearStory(db, y, { est, newGames: firstPlays.length, finished: finishedList.length }),

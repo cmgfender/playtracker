@@ -1,7 +1,7 @@
 import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
-import { prose } from './pages/shared.js';
+import { checkFirstImport, prose } from './pages/shared.js';
 import { BRAND } from './brand.js';
 
 /*
@@ -55,10 +55,12 @@ export async function insights(view, stale) {
   // genres and the rest appear once IGDB has matched games (or while it is matching them)
   const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
   if (!f.years.length) f.years = years.slice(0, 2).reverse();
-  const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtHours(lt.total_minutes)}h lifetime · ${fmtHours(lt.tracked_minutes)}h tracked` : 'When, what and how you play'}</p></div>
+  const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
   if (!lt.games) {
-    view.innerHTML = `${head}<div class="card">${emptyState('stats', 'Nothing played yet', 'Connect an account to see the games and playtime your platform shares, or import your own records.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`)}</div>`;
+    const pending = await checkFirstImport();
+    if (stale()) return;
+    view.innerHTML = `${head}<div class="card">${emptyState('stats', pending ? 'No games here yet' : 'Nothing played yet', pending?.text || 'Connect an account to see the games and playtime your platform shares, or import your own records.', pending?.action || `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`)}</div>`;
     return;
   }
   const yearOpts = [...years.map((y) => [`year:${y}`, String(y)]), ['all', 'All time']];
