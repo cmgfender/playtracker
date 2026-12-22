@@ -763,7 +763,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'lichess', 'guildwars2'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -875,6 +875,9 @@ export class SyncService {
       leftMs: () => this.presencePaused && this.refreshEnds != null ? this.refreshEnds - Date.now() : Infinity,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
+      // is this game in another of your accounts that reads it from where it was played?
+      elsewhere: (title) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
+        WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN ('steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm') LIMIT 1`).get(normalizeTitle(title), account.id)),
       onSteam: (title, gameId) => {
         if (!live()) return false;
         steamTitles ??= steamLaunches(this.db);
@@ -1098,7 +1101,7 @@ export class SyncService {
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }

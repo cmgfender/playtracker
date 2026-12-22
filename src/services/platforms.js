@@ -27,6 +27,9 @@ export const MANY_CONSOLES = new Set(['retroachievements', 'romm']);
 /** SQL: a copy's meta when its platform is one of those (elsewhere it can be large and says nothing here). */
 export const CONSOLE_META = `CASE WHEN e.platform IN (${[...MANY_CONSOLES].map((p) => `'${p}'`).join(', ')}) THEN e.meta END meta`;
 
+/** Trackers that other apps report play to: the same sitting can be in one of your accounts as well. */
+export const RETELLS = new Set(['questarr']);
+
 /**
  * The family of a copy. RetroAchievements and RomM are services for many consoles: their SNES game
  * is the same play as a file's SNES row, so a copy of theirs goes by the console it names.

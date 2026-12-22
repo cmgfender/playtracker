@@ -201,6 +201,21 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 - There is no live "currently playing".
 - A game started through **Steam** is counted by Steam too. Exclude one of the two copies on the game page.
 
+## Questarr (your own server)
+
+**Calls per sync:** `POST /api/auth/login`, `GET /api/integration/library` for names and covers, and `GET /api/stats/play-time/export?format=json` for every play session.
+
+- **Sessions, not totals:** each one has a start and an end, and is written once at those times. Sessions from Questarr's timer, ones added by hand and ones Playnite sent are read.
+- **Left out:** the sessions Questarr works out from Steam's or another store's totals. They are guesses, with no real times.
+- **Nothing twice:** a game that Steam, Xbox, PlayStation, Nintendo, RetroAchievements or RomM reads here is left to that account. A sitting that overlaps one the game already has is the same sitting.
+- **Your changes stay:** a session you edit or delete in Vestigo is not written again.
+
+**Sign-in:** your Questarr username and password. Its API keys cannot read play sessions.
+
+**Limitations:**
+- A session changed or deleted in Questarr after a sync stays as it was read.
+- A game that was read from Questarr first, and from another account later, keeps the sessions already here.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:

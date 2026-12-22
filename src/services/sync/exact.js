@@ -1,18 +1,24 @@
 // A platform that keeps every play session with its own start and end (RomM) leaves nothing to work
 // out from a changed total: each session is written once, at its real times, and the total is their sum.
+import { createHash } from 'node:crypto';
 import { flushRollups } from '../rollup.js';
 import { MIN, safeJson } from '../sync.js';
+import { RETELLS } from '../platforms.js';
 
 /**
  * Write the sessions of one title (`it.sessions`: [{ id, start, end, minutes, device }]) this copy
  * does not have yet. Ids only grow on the platform, so the highest one written marks what is known:
  * a session you edited or deleted here is not written again, and one uploaded late still is.
+ *
+ * A platform with no such ids gives `key` instead (text that names the session): the ones written are
+ * kept as short marks in hist.exact_seen.
  */
 export function placeExact(env, entry, it, { first = false, joined = false, metaJson = null } = {}) {
   const { db, account, now, syncId, source, initial, stats, insSnap, insSession, addHistory, setHist, touchEntry, keepEntry, checkedEntry, play, toInfer } = env;
   const hist = safeJson(entry.hist, {});
   const known = hist.exact_id ?? 0;
-  const fresh = it.sessions.filter((s) => s.id > known).sort((a, b) => a.start - b.start || a.id - b.id);
+  const seen = new Set(hist.exact_seen ? hist.exact_seen.match(/.{7}/g) : []);
+  const fresh = it.sessions.filter((s) => (s.key != null ? !seen.has(markOf(s.key)) : s.id > known)).sort((a, b) => a.start - b.start || a.id - b.id);
   if (!first) {
     const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, null, null];
     touchEntry.run(...fields, entry.id, ...fields);
@@ -26,6 +32,9 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   const twin = db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.game_id = ? AND (e.account_id = ? OR e.id = ?) AND s.kind = 'play' AND s.started_at IS NOT NULL
       AND ((s.entry_id != ? AND ABS(s.started_at - ?) < 1000) OR (s.entry_id = ? AND s.started_at < ? AND s.ended_at > ?)) LIMIT 1`);
+  // (a tracker that is told of play by other apps: the same sitting under any copy of the game)
+  const told = RETELLS.has(account.platform) ? db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE e.game_id = ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ? LIMIT 1`) : null;
   const waiting = !first && hist.same_play && (!hist.same_play.answered || hist.same_play.answered === 'most') ? hist.same_play : null;
   let platform = waiting?.platform_min ?? 0;
   // a new copy with no file is counted up from nothing; one that joined a file already holds the
@@ -36,7 +45,7 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   let written = 0;
   for (const s of fresh) {
     platform += s.minutes;
-    if (twin.get(entry.game_id, account.id, entry.id, entry.id, s.start, entry.id, s.end, s.start)) continue;
+    if (twin.get(entry.game_id, account.id, entry.id, entry.id, s.start, entry.id, s.end, s.start) || told?.get(entry.game_id, s.end, s.start)) continue;
     // while "Same play?" waits, the total only grows once the platform's own is past the file's
     const covered = joined ? s.minutes : waiting ? Math.max(0, Math.min(s.minutes, total - (hist.library_adjustment || 0) - (platform - s.minutes))) : 0;
     const inside = Math.min(room, covered);
@@ -52,7 +61,8 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
     written++;
   }
   if (replaced) { addHistory.run(-replaced, entry.id); toInfer.add(entry.id); }
-  setHist(entry.id, { exact_id: Math.max(...fresh.map((s) => s.id)), ...(waiting ? { same_play: { ...waiting, platform_min: platform } } : {}) });
+  for (const s of fresh) if (s.key != null) seen.add(markOf(s.key));
+  setHist(entry.id, { ...(fresh[0].key != null ? { exact_seen: [...seen].join('') } : { exact_id: Math.max(...fresh.map((s) => s.id)) }), ...(waiting ? { same_play: { ...waiting, platform_min: platform } } : {}) });
   db.prepare('UPDATE entries SET playtime_min = ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), first_played_at = MIN(COALESCE(first_played_at, ?), ?) WHERE id = ?')
     .run(total, Math.max(...fresh.map((s) => s.end)), fresh[0].start, fresh[0].start, entry.id);
   if (!first) insSnap.run(entry.id, syncId, now, it.playtimeMin);
@@ -60,11 +70,14 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   flushRollups(db);
 }
 
-/** A platform's session as placeExact takes it, or null when its times make no sense. */
-export function exactSession({ id, start, end, ms = null, device = null }, now = Date.now()) {
-  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(start) || !Number.isFinite(end) || start < Date.UTC(1995, 0, 1) || end <= start || end > now + 10 * MIN) return null;
+/** A session's key as seven characters: enough to tell one game's sessions apart. */
+const markOf = (key) => parseInt(createHash('sha256').update(String(key)).digest('hex').slice(0, 9), 16).toString(36).padStart(7, '0');
+
+/** A platform's session as placeExact takes it (named by `id` or `key`), or null when its times make no sense. */
+export function exactSession({ id, key = null, start, end, ms = null, device = null }, now = Date.now()) {
+  if ((key == null && (!Number.isSafeInteger(id) || id <= 0)) || !Number.isFinite(start) || !Number.isFinite(end) || start < Date.UTC(1995, 0, 1) || end <= start || end > now + 10 * MIN) return null;
   // (time played can be shorter than the sitting, when it was paused; never longer)
   const played = Number.isFinite(ms) && ms > 0 ? Math.min(ms, end - start) : end - start;
   const minutes = Math.round(played / MIN);
-  return minutes > 0 ? { id, start, end: Math.min(end, now), minutes, device } : null;
+  return minutes > 0 ? { ...(key == null ? { id } : { key: String(key) }), start, end: Math.min(end, now), minutes, device } : null;
 }
