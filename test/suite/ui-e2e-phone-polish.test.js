@@ -149,4 +149,48 @@ describe('phone polish', UI, () => {
       await noSideways(h.page);
     } finally { await h.close(); }
   });
+
+  test('one very long word breaks inside its card and never widens the page', async () => {
+    const LONG = 'Donaudampfschifffahrtsgesellschaftskapitän Simulator';
+    const db = S.app.db;
+    const top = db.prepare("SELECT id, title FROM games WHERE title = 'ELDEN RING'").get();
+    db.prepare('UPDATE games SET title = ? WHERE id = ?').run(LONG, top.id);
+    try {
+      for (const path of ['/legend/career/all', '/', '/achievements', '/librarian/dates', `/game/${top.id}`]) {
+        const { page, close } = await inApp(path, { root: 21, viewport: PHONE });
+        try {
+          await noSideways(page);
+          const off = await page.evaluate(() => [...document.querySelectorAll('.lg-ch *, .ach-sub .ach-t, .hist-row .ttl, #view h1')]
+            .filter((e) => e.getBoundingClientRect().right > innerWidth || (e.matches('.hist-row .ttl') && e.scrollWidth > e.clientWidth + 1)).map((e) => e.textContent));
+          assert.deepEqual(off, [], `${path}: words stay inside`);
+          if (path.startsWith('/legend/')) assert.ok(await page.locator('.lg-ch', { hasText: LONG }).count(), 'the story names the long title');
+        } finally { await close(); }
+      }
+    } finally { db.prepare('UPDATE games SET title = ? WHERE id = ?').run(top.title, top.id); }
+  });
+
+  test('a game\'s checkup: the label sits above its words, which get the full width', async () => {
+    const id = S.app.db.prepare("SELECT id FROM games WHERE title = 'ELDEN RING'").get().id;
+    const { page, close } = await inApp(`/librarian/checkup/game/${id}`);
+    try {
+      const rows = await page.locator('.tidy-todo').evaluateAll((l) => l.map((e) => {
+        const b = e.querySelector(':scope > .badge').getBoundingClientRect(); const g = e.querySelector(':scope > .grow').getBoundingClientRect();
+        return { above: b.bottom <= g.top, share: g.width / e.getBoundingClientRect().width };
+      }));
+      assert.ok(rows.length, 'there is something to fix');
+      for (const r of rows) assert.ok(r.above && r.share > 0.95, JSON.stringify(r));
+    } finally { await close(); }
+  });
+
+  test('accessibility sizes: a session\'s platform dot stays on the line of its time', async () => {
+    const { page, close } = await inApp('/sessions', { root: 28 });
+    try {
+      const apart = await page.locator('.list > .sess .sub').evaluateAll((l) => l.filter((e) => {
+        const d = e.querySelector(':scope > .dot')?.getBoundingClientRect(); const w = e.querySelector(':scope > .when-c')?.getClientRects()[0];
+        return d && w && (d.bottom <= w.top || d.top >= w.bottom);
+      }).length);
+      assert.equal(apart, 0);
+      await noSideways(page);
+    } finally { await close(); }
+  });
 });

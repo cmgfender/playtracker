@@ -194,7 +194,7 @@ export async function stats(view, stale) {
     }
     const vals = s.weekday.map((m, d) => (weekdayMode === 'avg' ? m / Math.max(1, count[d]) : m));
     const max = Math.max(1, ...vals);
-    return order.map((d) => `<div class="row small" style="margin:7px 0" title="${WD[d]}: ${fmtMin(s.weekday[d])} over ${plural(count[d], dayName(d, 'long'))}"><span style="width:34px" class="muted">${WD[d]}</span><div class="grow" style="height:8px;border-radius:9px;background:var(--bg2);overflow:hidden"><i style="display:block;height:100%;width:${(vals[d] / max) * 100}%;background:var(--accent2);border-radius:9px"></i></div><span style="width:62px;text-align:right" class="nowrap">${fmtMin(Math.round(vals[d]), { short: weekdayMode === 'total' })}</span></div>`).join('');
+    return order.map((d) => `<div class="row small" style="margin:7px 0" title="${WD[d]}: ${fmtMin(s.weekday[d])} over ${plural(count[d], dayName(d, 'long'))}"><span style="width:2.25rem" class="muted">${WD[d]}</span><div class="grow" style="height:8px;border-radius:9px;background:var(--bg2);overflow:hidden"><i style="display:block;height:100%;width:${(vals[d] / max) * 100}%;background:var(--accent2);border-radius:9px"></i></div><span style="width:3.9rem;text-align:right" class="nowrap">${fmtMin(Math.round(vals[d]), { short: weekdayMode === 'total' })}</span></div>`).join('');
   }
   const loadHeat = async () => {
     const my = ++heatSeq;

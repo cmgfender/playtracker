@@ -3424,7 +3424,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
   .tile .flags .badge { padding-inline: 6px; font-size: .6875rem; white-space: nowrap; }
   .tile .flags .badge:last-child { margin-left: auto; }
   /* "91% of your time with …": one run of words, not a number beside a column */
-  .hero-stand .badge { display: inline-block; text-align: left; border-radius: 14px; }
+  .hero-stand .badge, .lg-stand .badge { display: inline-block; text-align: left; border-radius: 14px; }
   /* Your plays: the name and hours share the first line, what follows gets the full width */
   .play-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: start; }
   .play-row > .grow { display: contents; }
@@ -3436,7 +3436,12 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
   /* a suggestion's words get the full width, its button the line under them */
   .tidy-quick > .grow { flex: 1 1 calc(100% - 60px); }
   .ach-row .sub.ach-sub { display: block; white-space: normal; }
-  .ach-sub .ach-t { overflow: visible; }
+  .ach-sub .ach-t { overflow: visible; overflow-wrap: anywhere; }
+  .fr-year { width: max(36px, 2.4rem); }
+  .hist-row .ttl { white-space: normal; overflow-wrap: anywhere; }
+  /* a checkup suggestion: its label sits above the words, which start at the same edge in every row */
+  .tidy-todo { flex-wrap: wrap; row-gap: 6px; }
+  .tidy-todo > .grow { flex: 1 1 100%; }
   /* a link in a stacked table keeps its tap height without pushing its row apart */
   table.tbl.stack td a.link { margin-block: -12px; }
 }
@@ -3444,6 +3449,8 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
   .set-search { margin-bottom: 12px; }
   .set-row .set-val { white-space: normal; overflow: visible; text-align: right; }
 }
+/* one very long word (German titles have them) breaks inside its card instead of widening the page */
+.lg-ch > *, .item .ttl, .tile .t, #view h1, #view li { overflow-wrap: anywhere; }
 /* the app's bar already has Back */
 html.in-app .tidy-back { display: none; }
 html.in-app .page-h:not(:has(h1)):has(.tidy-back) { display: none; }
@@ -3454,6 +3461,17 @@ html.in-app .page-h:not(:has(h1)):has(.tidy-back) { display: none; }
 }
 /* the accessibility text sizes: names wrap instead of ending in dots, and narrow columns become rows */
 html.big-type #view .ellipsis { white-space: normal; overflow: visible; }
+html.big-type .wr-top { flex-wrap: wrap; }
+html.big-type .wr-top > div:last-child { flex: 1 1 100%; }
+html.big-type .tidy-gh { flex-wrap: wrap; }
+html.big-type .tidy-gh > .grow { flex: 1 1 100%; }
+html.big-type .ach-line { flex-wrap: wrap; }
+html.big-type .ach-line > span:last-child { flex: 1 1 100%; margin-left: 0; }
+html.big-type .list > .sess .sub { display: block; }
+html.big-type .list > .sess .sub > * { display: inline; }
+html.big-type .list > .sess .sub > .badge { display: inline-flex; margin-left: 6px; }
+html.big-type .list > .sess .sub > .dot { display: inline-block; margin-right: 6px; }
+html.big-type .list > .sess .sub > .when, html.big-type .list > .sess .sub > .note { display: none; }
 html.big-type .donut-wrap { flex-direction: column; align-items: stretch; }
 html.big-type .donut-wrap svg { align-self: center; }
 html.big-type .donut-wrap > .col { flex: none; }
