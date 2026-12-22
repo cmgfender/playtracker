@@ -8,7 +8,7 @@
 import { playedOn, PLAYED_ON } from './playedon.js';
 
 const FAMILY = [
-  ['pc', /^(steam|pc|windows|win(dows)?-?1[01]|steam-deck|steamdeck)$/],
+  ['pc', /^(steam|pc|windows|win(dows)?-?1[01]|guildwars2|steam-deck|steamdeck)$/],
   ['xbox', /^(xbox|xone|xbox-?one|xbox-?360|xbox-?series(-?x)?(-?s)?|xbox-?series-?x-?s|xbone|xb1|xsx|x360)$/],
   ['nintendo', /^(nintendo|switch|switch-?2|nintendo-?switch(-?2)?|ns|nsw)$/],
   ['psn', /^(psn|ps3|ps4|ps5|ps-?vita|vita|psvr2?|playstation(-?network)?|playstation-?[345]|playstation-?vita)$/],

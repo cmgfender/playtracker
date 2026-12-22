@@ -189,6 +189,18 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 **Limitations:** puzzles, studies and analysis are not in the time Lichess reports.
 
+## Guild Wars 2 (official API)
+
+**Calls per sync:** `GET /v2/account` and `GET /v2/characters?ids=all`.
+
+- **Total:** each character's `age` is the seconds it was played. The game's total is their sum.
+- **Deleted characters** leave the API's list. The time of one deleted after you connected is kept, so the total never drops.
+- **Last played** is the latest change to a character, and history starts when your oldest one was made.
+
+**Limitations:**
+- There is no live "currently playing".
+- A game started through **Steam** is counted by Steam too. Exclude one of the two copies on the game page.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:
