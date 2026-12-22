@@ -1,0 +1,185 @@
+// Reporting to other services (src/reporting/): who is set up, what each was sent, and when to send.
+//
+// Only what changed goes: reports_sent remembers a signature per row and target. The server sends a
+// minute after a sync that changed something, and looks again every half hour for changes made by
+// hand. The iPhone sends straight after a sync, while iOS still lets it run. A failure is tried
+// again with growing gaps, and never holds up or fails a sync.
+import { targets as ALL } from '../reporting/index.js';
+import { ReportError } from '../reporting/common.js';
+import { tx } from '../db.js';
+
+const MIN = 60_000;
+
+export class Reporting {
+  constructor({ db, settings, log = null, fetch: f = undefined, runtime = 'server', targets = ALL }) {
+    Object.assign(this, { db, settings, log, fetch: f, runtime });
+    this.targets = targets.filter((t) => runtime !== 'ios' || t.onPhone);
+    this.sending = new Map(); // id -> the send under way
+    this.retry = new Map();   // id -> { failures, at }
+    this.stopped = false;
+  }
+
+  get busy() { return this.sending.size > 0; }
+
+  target(id) {
+    const t = this.targets.find((x) => x.id === id);
+    if (!t) throw new ReportError('Vestigo can’t report to that', { status: 404 });
+    return t;
+  }
+
+  /** { config, on } as saved, or null. */
+  saved(id) { return this.settings.get('reporting')?.[id] || null; }
+  #save(id, value) {
+    const all = { ...(this.settings.get('reporting') || {}) };
+    if (value) all[id] = value; else delete all[id];
+    this.settings.set({ reporting: all });
+  }
+  #last(id, value) {
+    const all = { ...(this.settings.get('reporting_last') || {}) };
+    if (value) all[id] = value; else delete all[id];
+    this.settings.set({ reporting_last: all });
+  }
+
+  /** What to try: the typed config, with a saved secret filled in only when it is for the same place. */
+  #config(t, given) {
+    const had = this.saved(t.id)?.config;
+    if (!given) {
+      if (!had) throw new ReportError(`Set up ${t.label} first`, { status: 400 });
+      return had;
+    }
+    const typed = {};
+    for (const f of t.fields) if (given[f.key] != null) typed[f.key] = String(given[f.key]).trim();
+    const open = t.fields.filter((f) => !f.secret);
+    const next = { ...typed };
+    for (const f of t.fields) {
+      if (next[f.key]) continue;
+      if (f.secret && had?.[f.key]) next[f.key] = had[f.key];
+      else if (!f.optional) throw new ReportError(`Add ${f.label[0].toLowerCase() + f.label.slice(1)}`, { status: 400 });
+    }
+    const whole = t.check(next);
+    // SEC: a saved token goes only to the server it was saved for
+    const moved = had && open.some((f) => (whole[f.key] || '') !== (had[f.key] || ''));
+    const kept = t.fields.find((f) => f.secret && !typed[f.key] && had?.[f.key]);
+    if (moved && kept) throw new ReportError(`Type ${kept.label.toLowerCase()} again for the new address`, { status: 400 });
+    return whole;
+  }
+
+  #pending(t, config, { all = false } = {}) {
+    const sent = new Map(this.db.prepare('SELECT key, sig FROM reports_sent WHERE target = ?').all(t.id).map((r) => [r.key, r.sig]));
+    const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config });
+    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
+  }
+  #mark(id, rows, at) {
+    const put = this.db.prepare('INSERT INTO reports_sent(target, key, sig, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(target, key) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
+    tx(this.db, () => { for (const r of rows) put.run(id, r.key, r.sig, at); });
+  }
+
+  status(id) {
+    const t = this.target(id);
+    const s = this.saved(id);
+    let waiting = null;
+    if (s) try { const p = this.#pending(t, s.config); waiting = { pending: p.rows.length, unmatched: p.unmatched }; } catch { /* shown as unknown */ }
+    return {
+      id, label: t.label, about: t.about, site: t.site, notes: t.notes || [],
+      fields: t.fields.map((f) => ({ ...f, secret: !!f.secret, set: !!s?.config[f.key], value: f.secret ? '' : s?.config[f.key] || '' })),
+      configured: !!s, on: !!s?.on, where: s ? t.where(s.config) : '',
+      pending: waiting?.pending ?? null, unmatched: waiting?.unmatched ?? 0,
+      last: this.settings.get('reporting_last')?.[id] || null, busy: this.sending.has(id),
+    };
+  }
+  list() { return this.targets.map((t) => this.status(t.id)); }
+
+  /**
+   * Save what was typed and turn sending on or off. A place it was not sent to before starts with
+   * nothing sent; start: 'now' leaves out everything so far, so only later changes go.
+   */
+  configure(id, { config = null, on, start } = {}) {
+    const t = this.target(id);
+    if (this.sending.has(id)) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
+    const had = this.saved(id);
+    const next = this.#config(t, config);
+    tx(this.db, () => {
+      if (!had || JSON.stringify(next) !== JSON.stringify(had.config)) { this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(id); this.#last(id, null); }
+      if (start === 'now') this.#mark(id, this.#pending(t, next).rows, Date.now());
+      this.#save(id, { config: next, on: on == null ? !!had?.on : !!on });
+    });
+    this.settings.cache = null; // (a rolled back save must not stay in memory)
+    this.retry.delete(id);
+    return this.status(id);
+  }
+
+  /** Forget the sign-in and what was sent. What the service already has stays there. */
+  remove(id) {
+    const t = this.target(id);
+    if (this.sending.has(id)) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
+    tx(this.db, () => { this.#save(id, null); this.#last(id, null); this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(id); });
+    this.retry.delete(id);
+  }
+
+  /** Try the saved details, or typed ones, without saving anything. */
+  async test(id, config = null) {
+    const t = this.target(id);
+    const c = this.#config(t, config);
+    return { ok: true, where: t.where(c), message: await t.test({ config: c, fetch: this.fetch }) };
+  }
+
+  /** Send what changed (all: everything that may go twice). One at a time per target. */
+  send(id, { all = false } = {}) {
+    const under = this.sending.get(id);
+    if (under) return under;
+    const run = this.#run(this.target(id), all).finally(() => this.sending.delete(id));
+    this.sending.set(id, run);
+    return run;
+  }
+
+  async #run(t, all) {
+    await null; // (so the caller has the promise before anything can fail)
+    const config = this.#config(t, null);
+    const { rows } = this.#pending(t, config, { all });
+    let sent = 0;
+    try {
+      for (let i = 0; i < rows.length; i += t.batch) {
+        const part = rows.slice(i, i + t.batch);
+        const arrived = new Set(await t.send(part, { config, fetch: this.fetch }));
+        if (this.stopped) return null;
+        const got = part.filter((r) => arrived.has(r.key));
+        this.#mark(t.id, got, Date.now());
+        sent += got.length;
+      }
+    } catch (err) {
+      if (this.stopped) return null;
+      const failures = (this.retry.get(t.id)?.failures || 0) + 1;
+      const wait = Math.max((err.retryAfter || 0) * 1000, Math.min(360, 5 * 2 ** (failures - 1)) * MIN);
+      this.retry.set(t.id, { failures, at: Date.now() + wait });
+      // a ReportError is written to be shown; anything else could repeat an address, so it is not
+      const error = err instanceof ReportError ? err.message : `Something went wrong while sending to ${t.label}`;
+      this.#last(t.id, { at: Date.now(), ok: false, sent, error });
+      this.log?.warn(`Report to ${t.label} failed: ${error}`);
+      throw err instanceof ReportError ? err : new ReportError(error);
+    }
+    this.retry.delete(t.id);
+    const last = { at: Date.now(), ok: true, sent, titles: [...new Set(rows.map((r) => r.title))].slice(0, 5) };
+    this.#last(t.id, last);
+    if (sent) this.log?.info(`Reported ${sent} game${sent === 1 ? '' : 's'} to ${t.label}`);
+    return last;
+  }
+
+  /** After a sync that changed something. */
+  kick(delay = this.runtime === 'ios' ? 0 : MIN) {
+    if (this.stopped || !this.targets.some((t) => this.saved(t.id)?.on)) return;
+    clearTimeout(this.kickTimer);
+    this.kickTimer = setTimeout(() => this.tick(), delay);
+    this.kickTimer.unref?.();
+  }
+
+  async tick(now = Date.now()) {
+    for (const t of this.targets) {
+      if (this.stopped) return;
+      if (!this.saved(t.id)?.on || this.sending.has(t.id) || now < (this.retry.get(t.id)?.at || 0)) continue;
+      try { await this.send(t.id); } catch { /* kept in reporting_last, tried again later */ }
+    }
+  }
+
+  start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
+  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); }
+}

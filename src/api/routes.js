@@ -25,6 +25,7 @@ import { register as statsRoutes } from './routes/stats.js';
 import { register as discoverRoutes } from './routes/discover.js';
 import { register as accountsRoutes } from './routes/accounts.js';
 import { register as settingsRoutes } from './routes/settings.js';
+import { register as reportingRoutes } from './routes/reporting.js';
 import { register as transferRoutes } from './routes/transfer.js';
 import { register as historyRoutes } from './routes/history.js';
 import { register as systemRoutes } from './routes/system.js';
@@ -184,6 +185,7 @@ export function registerRoutes(r, app) {
   accountsRoutes(r, app, ctx);
   settingsRoutes(r, app, ctx);
   transferRoutes(r, app, ctx);
+  reportingRoutes(r, app);
   historyRoutes(r, app, ctx);
   librarianRoutes(r, app, ctx);
   systemRoutes(r, app, ctx);

@@ -523,6 +523,17 @@ export const MIGRATIONS = [
   UPDATE play_hours SET platform = e.platform FROM entries AS e
     WHERE entry_id = e.id AND play_hours.platform != e.platform;
   `,
+  // 26: what each service Vestigo reports to was last sent (services/reporting.js), so a send carries
+  //     only what changed. A new table: nothing that is here changes.
+  `
+  CREATE TABLE IF NOT EXISTS reports_sent (
+    target TEXT NOT NULL,
+    key TEXT NOT NULL,
+    sig TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (target, key)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */
