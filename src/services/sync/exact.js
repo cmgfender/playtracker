@@ -81,3 +81,19 @@ export function exactSession({ id, key = null, start, end, ms = null, device = n
   const minutes = Math.round(played / MIN);
   return minutes > 0 ? { ...(key == null ? { id } : { key: String(key) }), start, end: Math.min(end, now), minutes, device } : null;
 }
+
+/**
+ * Spells of play ({ start, end }) one after another as sittings: { start, end, ms }, `ms` the time in
+ * the spells alone. A gap of up to `pause` does not end a sitting.
+ */
+export function sittings(spells, pause = 5 * MIN) {
+  const out = [];
+  for (const g of [...spells].sort((a, b) => a.start - b.start)) {
+    const last = out[out.length - 1];
+    if (last && g.start - last.end <= pause) {
+      last.ms += Math.max(0, g.end - Math.max(g.start, last.end));
+      last.end = Math.max(last.end, g.end);
+    } else out.push({ start: g.start, end: g.end, ms: g.end - g.start });
+  }
+  return out;
+}

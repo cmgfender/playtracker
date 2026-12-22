@@ -1,5 +1,5 @@
 import { ProviderError } from './http.js';
-import { exactSession } from '../services/sync/exact.js';
+import { exactSession, sittings } from '../services/sync/exact.js';
 import { text } from '../services/achievements.js';
 
 // Chess.com's Published-Data API (api.chess.com/pub). It gives no total time, but it lists every game
@@ -12,7 +12,6 @@ const HEADERS = { Accept: 'application/json', 'User-Agent': 'Vestigo' };
 const NAME = /^[a-z0-9][a-z0-9_-]{1,49}$/i;
 const MIN = 60_000;
 const LONGEST = 6 * 60 * MIN; // (no live game lasts longer: a later end is a wrong clock)
-const BREAK = 5 * MIN;
 /** Months read in one sync: the rest follow in the next ones. */
 const PER_SYNC = 60;
 const PER_SYNC_PHONE = 12;
@@ -28,19 +27,6 @@ export function liveGame(g) {
   if (!d || !t || !(end > 0)) return null;
   const start = Date.UTC(+d[1], d[2] - 1, +d[3], +t[1], +t[2], +t[3]);
   return end > start && end - start <= LONGEST ? { start, end } : null;
-}
-
-/** Games one after another as sittings: { start, end, ms }, ms the time in games alone. */
-export function sittings(games) {
-  const out = [];
-  for (const g of [...games].sort((a, b) => a.start - b.start)) {
-    const last = out[out.length - 1];
-    if (last && g.start - last.end <= BREAK) {
-      last.ms += Math.max(0, g.end - Math.max(g.start, last.end));
-      last.end = Math.max(last.end, g.end);
-    } else out.push({ start: g.start, end: g.end, ms: g.end - g.start });
-  }
-  return out;
 }
 
 export const chesscom = {

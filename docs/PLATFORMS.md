@@ -229,6 +229,21 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 Vestigo is not affiliated with Chess.com.
 
+## ActivityWatch (your own PC)
+
+**Calls per sync:** `GET /api/0/buckets/`, the latest event of each window watcher, and `POST /api/0/query/` for the windows of the programs you named, a year at a time.
+
+- **Your list decides:** only programs you name are asked for. No other window, title or website leaves ActivityWatch.
+- **Sessions, not totals:** the time a game's window was in front. Leaving it for up to 5 minutes does not end the sitting, and the minutes are those in front alone. A sitting is written once it has been over for 10 minutes.
+- **A program added later** brings its whole history with it.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements or RomM reads here is left to that account, and a sitting that overlaps one the game already has is the same sitting.
+
+**Reaching it:** ActivityWatch only answers its own PC until you set its server's address to `0.0.0.0` in its settings file. Anyone on your network can then read it, unless you also give it an API key.
+
+**Limitations:**
+- A game left open in front, paused, counts as played.
+- While the PC is off nothing is read. The next sync catches up.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:

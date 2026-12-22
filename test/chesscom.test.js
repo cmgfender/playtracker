@@ -5,7 +5,8 @@ import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { SyncService } from '../src/services/sync.js';
 import { httpJson } from '../src/providers/http.js';
-import { chesscom, liveGame, sittings } from '../src/providers/chesscom.js';
+import { chesscom, liveGame } from '../src/providers/chesscom.js';
+import { sittings } from '../src/services/sync/exact.js';
 
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
