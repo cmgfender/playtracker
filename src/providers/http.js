@@ -24,6 +24,30 @@ export class ProviderError extends Error {
   }
 }
 
+const SECRET_PARAM = /^(y|key|.*(api_?key|token|secret|password))$/i;
+const SECRET_HEADER = /^(authorization|x-authorization|cookie|.*(key|token|secret))$/i;
+
+/**
+ * Takes the request's own keys out of a text. Some platforms take the key in the address, and an error
+ * page can repeat the address it was asked for: that text goes into the sync log and notifications.
+ * @param {string} url @param {HeadersInit} [headers] @returns {(text: string) => string}
+ */
+export function keyHider(url, headers) {
+  const found = [];
+  for (const part of new URL(url).search.slice(1).split('&')) {
+    const at = part.indexOf('=');
+    if (at < 0 || !SECRET_PARAM.test(part.slice(0, at))) continue;
+    const raw = part.slice(at + 1);
+    found.push(raw, new URLSearchParams(part).values().next().value);
+  }
+  for (const [name, value] of headers ? new Headers(headers) : []) {
+    if (SECRET_HEADER.test(name)) found.push(value, value.replace(/^\w+ /, ''));
+  }
+  // (a very short value would blank out ordinary words)
+  const keys = [...new Set(found)].filter((k) => k && k.length >= 6).sort((a, b) => b.length - a.length);
+  return (text) => keys.reduce((t, k) => t.replaceAll(k, '…'), String(text ?? ''));
+}
+
 /**
  * fetch + JSON with timeout, retries on 429/5xx (honouring Retry-After), readable errors,
  * and an optional `onResult` hook used for per-account API usage accounting.
@@ -38,6 +62,7 @@ export class ProviderError extends Error {
 export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30, bodyStatus, leftMs = () => Infinity } = {}) {
   let lastErr;
   const host = new URL(url).host;
+  const hide = keyHider(url, opts.headers);
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController();
     const waitMs = Math.max(0, Math.min(timeoutMs, leftMs()));
@@ -71,7 +96,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
       if (rateLimited || status >= 500) {
         const retryAfter = header || (rateLimited && rate.resetAt ? Math.ceil((rate.resetAt - Date.now()) / 1000) : 0) || 2 ** attempt * 2;
         // what a failing server says for itself ("Maintenance", a gateway's page title) is the first thing worth knowing
-        const said = rateLimited ? '' : readableBody(text, res.headers.get('content-type'), 100);
+        const said = rateLimited ? '' : readableBody(hide(text), res.headers.get('content-type'), 100);
         lastErr = new ProviderError(`${host} responded ${status}${rateLimited ? ' (rate limited)' : ''}${said ? `: ${said}` : ''}`, { status, rateLimited, retryAfter, resetAt: rate.resetAt });
         // a 429 without a short Retry-After means a quota is used up: retrying now only burns more of it
         if (rateLimited && !header) { lastErr.final = true; throw lastErr; }
@@ -79,9 +104,9 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
         lastErr.final = true; // waited enough, or told to wait longer than we will: stop here
         throw lastErr;
       }
-      if (!res.ok || status >= 400) throw httpError(host, status, text, res.headers.get('content-type'));
+      if (!res.ok || status >= 400) throw httpError(host, status, hide(text), res.headers.get('content-type'));
       if (data === undefined) {
-        throw new ProviderError(`${host} returned invalid JSON: ${readableBody(text, res.headers.get('content-type'), 120)}`, { status });
+        throw new ProviderError(`${host} returned invalid JSON: ${readableBody(hide(text), res.headers.get('content-type'), 120)}`, { status });
       }
       return data;
     } catch (err) {
@@ -92,7 +117,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
         if (waitMs < timeoutMs) { lastErr.outOfTime = true; throw lastErr; }
       } else if (!(err instanceof ProviderError)) {
         onResult?.({ url, host, status: 0, ms: Date.now() - t0, ok: false, rateLimited: false });
-        lastErr = new ProviderError(`Network error talking to ${host}: ${err.cause?.code || err.message}`);
+        lastErr = new ProviderError(`Network error talking to ${host}: ${err.cause?.code || hide(err.message)}`);
       } else lastErr = err;
       if (attempt < retries && !lastErr.rateLimited && 2 ** attempt * 1000 < leftMs()) { await sleep(2 ** attempt * 1000); continue; }
       if (attempt < retries && lastErr.rateLimited && (lastErr.retryAfter || 0) <= maxRetryWaitS && (lastErr.retryAfter || 2) * 1000 < leftMs()) { await sleep((lastErr.retryAfter || 2) * 1000); continue; }
