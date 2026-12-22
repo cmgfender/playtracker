@@ -311,6 +311,18 @@ describe('Vestigo web UI: legends and series', UI, () => {
       await waitView(page);
       const o = await overflow(page, PHONE_SMALL.width);
       assert.ok(o.doc <= o.client, JSON.stringify(o));
+      // the same from a game at the foot of a series' page
+      const game = page.locator('#lg-series a.sp-t').last();
+      await game.scrollIntoViewIfNeeded();
+      const deep = await page.evaluate(() => window.scrollY);
+      assert.ok(deep > 1000, String(deep));
+      await game.click();
+      await page.waitForURL(/\/game\//);
+      await waitView(page);
+      await page.goBack();
+      await page.waitForURL(/\/legend\/series\/halo/);
+      await page.waitForFunction((was) => Math.abs(window.scrollY - was) < 5, deep);
+      assert.equal(await page.evaluate(() => window.history.state?.viewY), undefined, 'used once');
       clean(h);
     } finally { await h.close(); }
   });

@@ -104,6 +104,22 @@ const SORTS = [
   ['close', 'Closest to done', (a, b) => left(a) - left(b) || b.mainline?.total - a.mainline?.total || 0],
 ];
 
+/**
+ * Back to a long page returns to where you left it. A browser scrolls a page back before what is on it
+ * has loaded, so how far down you were is noted when you follow a link of `el`, and gone to once it is
+ * drawn (now). The app does this itself.
+ */
+export function keepsPlace(el) {
+  if (window.vestigoApp) return;
+  const { viewY: y, ...rest } = history.state || {};
+  // (once: a page drawn again later stays where it is by then)
+  if (y > 0) history.replaceState(rest, '');
+  if (y > 0) requestAnimationFrame(() => { if (el.isConnected) window.scrollTo({ top: y, behavior: 'instant' }); });
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('a[data-link], [data-href]')) history.replaceState({ ...history.state, viewY: Math.round(window.scrollY) }, '');
+  });
+}
+
 const FIRST = 36;
 // "pokemon" finds Pokémon
 const plain = (t) => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -146,11 +162,9 @@ export async function franchises(view, stale) {
       <div class="seg" aria-label="Show">${[['', 'All'], ['curated', 'The big ones'], ['other', 'Others']].map(([k, name]) => `<button data-only="${k}"${k === st.only ? ' class="on"' : ''}>${name}</button>`).join('')}</div></div>
     <div class="fr-grid sl-grid" id="fr-list"></div><div id="fr-more" class="row" style="justify-content:center;margin-top:16px"></div>`;
   paint();
-  // a browser puts a page back before the list is there: go to where you were once it is (the app does it itself)
-  if (history.state?.listY > 0 && !window.vestigoApp) requestAnimationFrame(() => { if (!stale()) window.scrollTo({ top: history.state?.listY || 0, behavior: 'instant' }); });
+  keepsPlace(host);
   host.querySelector('#fr-q').addEventListener('input', (e) => { st.q = e.target.value; paint(); remember(); });
   host.addEventListener('click', (e) => {
-    if (e.target.closest('.sl-card')) { history.replaceState({ ...history.state, listY: Math.round(window.scrollY) }, ''); return; }
     if (e.target.closest('[data-all]')) { st.all = true; paint(); remember(); return; }
     const o = e.target.closest('[data-sort]');
     if (o) {
