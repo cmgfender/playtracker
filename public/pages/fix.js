@@ -117,7 +117,7 @@ const BY_HAND = new Set(['log_session', 'playthrough', 'playthroughs']);
 /** What a game's line says besides its hours: copies joined or left, charts, hidden. */
 function gameSub(g, kind) {
   const a = g.before; const b = g.after;
-  if (!a) return 'a game of its own';
+  if (!a) return kind === 'add_game' ? 'new in your library' : 'a game of its own';
   if (!b) return kind === 'delete_game' ? 'deleted, with its sessions' : kind === 'merge' ? 'joins the game above' : 'no longer a game of its own';
   const out = [];
   // play you add by hand goes to the game's "Added by hand" copy, made the first time: to you that is
@@ -287,6 +287,7 @@ export function changesToast(changes, msg, after = rerender) {
  *  title     the question, in plain words ("Is this copy counted twice?")
  *  lead      one or two sentences of context (html)
  *  choices   [{ id, label, desc, cta, danger?, current? (what is so now: shown, not offered), input? (html), ready?(el) (false: not yet), request(dry, el): an api promise, preview?(p) (html for "What changes" from the dry run), done?(res) }]
+ *            cta may be a function: the button says what it would do as things stand
  *            one choice: no cards, the sheet is a review of that one fix
  *  pick      the choice selected first
  *  extra     html under the choices (a link to a related fix)
@@ -294,6 +295,7 @@ export function changesToast(changes, msg, after = rerender) {
  */
 export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, onRefresh = null, refreshLabel = 'Review latest hours', extra = '', intro = '', autofocus = false }) {
   const live = choices.filter((c) => !c.current);
+  const ctaOf = (c) => (typeof c.cta === 'function' ? c.cta() : c.cta);
   const single = live.length === 1 && choices.length === 1;
   let sel = live.find((c) => c.id === pick) || (single ? live[0] : null);
   const cards = single ? (live[0].input ? `<div class="fx-input" data-input="${live[0].id}">${live[0].input}</div>` : '') : `<div class="fx-choices" role="radiogroup" aria-label="${esc(title.replace(/<[^>]+>/g, ''))}">${choices.map((c) => `
@@ -310,7 +312,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body">${sel ? '<p class="fx-note pulse">Working it out…</p>' : '<p class="fx-note">Pick what is true to see what it changes.</p>'}</div></section>
       ${extra}
       <p class="fx-undo">${icon('undo', 'ic-inline')}<span>You can undo this right after, or later from <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.</span></p>`,
-    foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" disabled>${sel ? esc(sel.cta) : 'Choose one'}</button>`,
+    foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" disabled>${sel ? esc(ctaOf(sel)) : 'Choose one'}</button>`,
     onMount(el, close) {
       const go = el.querySelector('#fx-go');
       const out = el.querySelector('.fx-body');
@@ -330,7 +332,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         const my = ++seq;
         el.querySelectorAll('[data-choice]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.choice === sel?.id)));
         el.querySelectorAll('[data-input]').forEach((x) => { x.hidden = x.dataset.input !== sel?.id; });
-        go.textContent = sel ? sel.cta : 'Choose one';
+        go.textContent = sel ? ctaOf(sel) : 'Choose one';
         go.className = `btn ${sel?.danger ? 'danger solid' : 'primary'}`;
         const ready = sel && (!sel.ready || sel.ready(el));
         go.disabled = !ready || !sel.open;
@@ -828,7 +830,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     for (const m of marks) { if (m.start < at) continue; out += esc(text.slice(at, m.start)) + `<mark class="say-${m.kind}">${esc(text.slice(m.start, m.end))}</mark>`; at = m.end; }
     return out + esc(text.slice(at));
   };
-  const GUESS = { only: 'the only console it came out on', launch: 'the only console it was out on then', copy: 'your copy’s console', before: 'as in the play before', vague: 'a rough number for what you said', answer: 'your answer' };
+  const GUESS = { clock: 'read as hours and minutes', only: 'the only console it came out on', launch: 'the only console it was out on then', copy: 'your copy’s console', before: 'as in the play before', vague: 'a rough number for what you said', answer: 'your answer' };
   function render(again) {
     state.text = box.value;
     if (!state.text.trim()) { state.res = null; read.innerHTML = help; return; }
@@ -836,6 +838,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     // a part read before the sentence (the game it names): blanked out, so its words are not read as when or where
     const pre = opts.pre?.(state.text) || { text: state.text, marks: [] };
     const r = (state.res = readPlayText(pre.text, ctx()));
+    opts.read?.(r, state.text);
     if (pre.marks.length) { r.marks = [...pre.marks, ...r.marks].sort((a, b) => a.start - b.start); r.unused = r.unused.filter((x) => !pre.marks.some((m) => state.text.slice(m.start, m.end).toLowerCase().includes(x.toLowerCase()))); }
     // read again for the same words (an answer, the game found): your changes to the fields stay
     if (state.editsFor !== state.text) { state.edits = []; state.editsFor = state.text; }
@@ -871,6 +874,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       if (a.kind === 'duration') return '<p class="say-ask">I found two lengths of play. Give one total, or separate sessions with “then”, like “1h yesterday, then 30m today”.</p>';
       if (a.kind === 'on') return `<div class="say-ask"><span class="small">Where did you play it?</span><div class="chips">${a.options.map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div>${a.options.length ? '' : '<span class="tiny muted">Add “on” and the console to what you typed, like “on PS2”.</span>'}</div>`;
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
+      if (a.kind === 'weekend') return `<div class="say-ask"><span class="small">Which day?</span><div class="chips">${[['sat', a.sat], ['sun', a.sun]].map(([k, d]) => chip(`data-say-weekend="${k}"`, new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))).join('')}${chip('data-say-weekend="both"', 'Half on each day')}</div></div>`;
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
       if (a.kind === 'era') return `<div class="say-ask"><span class="small">When was ${esc(a.name.toLowerCase())}? <span class="muted">Saved as an era of yours, for next time.</span></span><div class="row" style="gap:8px;align-items:center"><input class="input say-era" data-era="${esc(a.name)}" data-end="0" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="From (year)" aria-label="${esc(a.name)} began (year)" style="width:9em"><span class="muted">to</span><input class="input say-era" data-era="${esc(a.name)}" data-end="1" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="To (year)" aria-label="${esc(a.name)} ended (year)" style="width:9em"></div></div>`;
       if (a.kind === 'release_year') return `<div class="say-ask"><span class="small">When did it come out on ${esc(a.on)}? <span class="muted">${BRAND.name}’s date is for another version of it.</span></span><div class="chips">${a.options.map((y) => chip(`data-say-relyear="${y}"`, String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed, like “in 1998”.</span></div>`;
@@ -885,7 +889,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     read.innerHTML = `<p class="say-echo small">${hl(state.text, r.marks)}</p>
       ${r.plays.length ? `<ul class="say-plays${r.plays.length > 1 ? ' many' : ''}">${plays}</ul>` : ''}
       ${why.length ? `<p class="tiny muted">${why.map(esc).join('. ')}.</p>` : ''}
-      ${r.unused.length ? `<p class="tiny muted">Didn’t use: ${r.unused.map((x) => `“${esc(x)}”`).join(', ')}</p>` : ''}
+      ${r.unused.length ? `<p class="tiny muted say-unused">Didn’t use: ${r.unused.map((x) => `“${esc(x)}”`).join(', ')}</p>` : ''}
       ${r.warn.map((x) => `<p class="fx-warn small">${icon('info', 'ic-inline')}${esc(x)}</p>`).join('')}${asks}${swap}`;
     if (again) refresh?.();
   }
@@ -899,12 +903,13 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
   });
   read.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear]');
+    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear],[data-say-weekend]');
     if (!b) return;
     if (b.dataset.sayRelyear) state.answers.release_year = Number(b.dataset.sayRelyear);
     if (b.dataset.sayOn) state.answers.on = b.dataset.sayOn;
     if (b.dataset.sayYear) state.answers.year = Number(b.dataset.sayYear);
     if (b.dataset.sayDays) state.answers.days = b.dataset.sayDays;
+    if (b.dataset.sayWeekend) state.answers.weekend = b.dataset.sayWeekend;
     render(true);
   });
   box.closest('.say-field').addEventListener('click', (e) => {
@@ -967,6 +972,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   const problem = () => {
     if (!state.res) return null;
     if (state.res.asks.some(a => a.kind === 'duration')) return 'Give one total or separate the sessions with “then”.';
+    if (state.res.asks.some((a) => a.kind === 'future')) return 'Pick a day that has already happened.';
     if (state.res.asks.length) return 'Answer the question under what you typed.';
     const ps = edited();
     if (ps.some((p) => !p.on && !p.session)) return 'Say where you played it.';
@@ -1006,7 +1012,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   };
 }
 
-/** Add a time you played this game: one sheet, its preview, Undo. Refused with the reason when an account here may already count it. */
+/** Add past play (a time you played this game): one sheet, its preview, Undo. Refused with the reason when an account here may already count it. */
 export function playthroughSheet(g, { onDone = rerender } = {}) {
   const id = 'play';
   const hint = playthroughHints(g);
@@ -1014,7 +1020,7 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
   let say = null;
   const sayOn = () => say?.active();
   return fixSheet({
-    title: `Add a time you played ${esc(g.title)}`,
+    title: `Add past play: ${esc(g.title)}`,
     lead: `Where, when and roughly how long. It counts as a play of its own: its hours add to the game, on the dates you give.${replaces}`,
     choices: [{
       id: 'add', label: 'Add it', cta: 'Add this play',
@@ -1058,7 +1064,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
       let shown = new Map();
       const search = async () => {
         const my = ++s;
-        const r = await api(`/games?q=${encodeURIComponent(input.value.trim())}&limit=12&hidden=all&sort=match&identify=true`).catch(() => null);
+        const r = await api(`/games?q=${encodeURIComponent(input.value.trim())}&limit=12&hidden=all&sort=match&identify=true&close=true`).catch(() => null);
         if (my !== s) return;
         if (!r) {
           list.innerHTML = '<p role="alert">Couldn’t load your games. <button type="button" class="btn sm" data-retry-picks>Try again</button></p>';
@@ -1067,7 +1073,8 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
         }
         const items = r.items.filter((x) => !exclude.includes(x.id));
         const note = !items.length && input.value.trim()
-          ? `<p class="small muted">No other game matches “${esc(input.value.trim())}”. Try a shorter title or clear the search.</p>` : '';
+          ? `<p class="small muted">No other game matches “${esc(input.value.trim())}”. Try a shorter title or clear the search.</p>`
+          : r.close ? '<p class="small muted">No exact match. Close names:</p>' : '';
         shown = new Map(items.map(x => [x.id, expectedGame(x)]));
         list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${esc(gameIdentity(x))}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
       };

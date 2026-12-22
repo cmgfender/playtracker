@@ -160,8 +160,7 @@ for (const runtime of ['ios','server']) {
     assert.ok((await run({action:'more'})).ok);
     const sheet = page.locator('.overlay:not(.closing) .modal');
     await sheet.locator('textarea').fill('2 hours of Hades last night');
-    await sheet.locator('[data-add-new]').click();
-    await sheet.locator('#fx-go').click();
+    await sheet.getByRole('button',{name:'Add Hades and play'}).click();
     await sheet.waitFor({state:'detached'});
     const {items} = await app.ok('/games');
     assert.deepEqual(items.map(g=>[g.title,g.minutes]),[['Hades',120]]);

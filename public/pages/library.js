@@ -141,7 +141,7 @@ export async function library(view, stale) {
     const p = filterParams();
     if (st.platform.length || st.account) p.set('scope', 'source');
     p.set('limit', String(PAGE)); p.set('offset', String(offset)); p.set('sort', searchSort());
-    if (st.q) p.set('identify','true');
+    if (st.q) { p.set('identify','true'); p.set('close','true'); }
     if (playedFilter()) p.set('played', playedFilter());
     return p;
   };
@@ -200,7 +200,7 @@ export async function library(view, stale) {
     earlier.disabled = false;
     const my = ++seq;
     loading = true;
-    let r, hasVisible = false;
+    let r, hasVisible = false, inHidden = 0;
     try {
       r = await api(`/games?${params(offset)}`);
       if (my !== seq || stale()) return;
@@ -208,6 +208,10 @@ export async function library(view, stale) {
       if (my !== seq || stale()) return;
       if (!r.total && platforms.games && !st.q && !activeCount() && playedFilter()) {
         hasVisible = (await api('/games?limit=1')).total > 0;
+      }
+      if (!r.total && platforms.hidden_games && st.q && !st.hidden) {
+        const p = params(0); p.set('hidden','only'); p.set('limit','1');
+        inHidden = (await api(`/games?${p}`)).total;
       }
     } catch {
       if (my !== seq || stale() || state.needLogin) return;
@@ -231,6 +235,7 @@ export async function library(view, stale) {
       // A server from before copy filtering returns a title-wide total.
       $('#lib-count').textContent = `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes, { precise:true })} ${r.scope === 'source' ? label : 'across all copies'}`;
     }
+    if (r.close) $('#lib-count').textContent = `No game called “${st.q}” · ${plural(r.total,'close name')}`;
     // Today can explicitly include unplayed games. This is still the full
     // visible library even if the saved preference normally hides them.
     const filters = activeCount() - (playedDef && st.played === '' ? 1 : 0);
@@ -276,6 +281,12 @@ export async function library(view, stale) {
       box.innerHTML = hasVisible
         ? emptyState('library', 'Your filter hides these games', 'Choose Show all visible games above to include games with no recorded play. Your settings will stay the same.')
         : emptyState('library', 'All your games are hidden', 'View them here without changing which games are hidden.', '<button class="btn primary" data-reveal="hidden-only">View hidden games</button>');
+      return;
+    }
+    if (inHidden) {
+      box.innerHTML = emptyState('search', inHidden === 1 ? 'That game is hidden' : 'Those games are hidden',
+        `${plural(inHidden,'hidden game')} ${inHidden === 1 ? 'fits' : 'fit'} “${esc(st.q)}”. Looking at ${inHidden === 1 ? 'it' : 'them'} here changes nothing.`,
+        '<button class="btn primary" data-reveal="hidden-all">Show hidden games</button>');
       return;
     }
     if (!r.items.length) {

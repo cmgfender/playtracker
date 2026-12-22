@@ -4,7 +4,7 @@ import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
-import { normalizeTitle } from '../../services/titles.js';
+import { normalizeTitle, closeTitles } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
@@ -41,6 +41,8 @@ function identifyGames(db,items,source='',values=[]) {
   });
 }
 
+const BY_LAST_PLAY = 'COALESCE((SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id), 0) DESC, g.id';
+
 /** Registers this file's routes on r, in the order they have always had. */
 /** cover_url: a web address (or inline image data), or nothing. Any other scheme (javascript:, file:)
  * is refused rather than put in every page's <img src> (WEB-6). */
@@ -74,18 +76,25 @@ export function register(r, app, ctx) {
   // ---------- games ----------
   // every title, small: the Add play sheet finds the game a sentence names ("2 hours of Hades last night")
   r.get('/api/v1/games/names', () => ({
-    items: db.prepare('SELECT g.id, g.title FROM games g WHERE g.hidden = 0 ORDER BY COALESCE((SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id), 0) DESC, g.id').all(),
+    items: db.prepare(`SELECT g.id, g.title FROM games g WHERE g.hidden = 0 ORDER BY ${BY_LAST_PLAY}`).all(),
   }), { summary: 'Every game’s id and title, most recently played first (for naming a game in a sentence)', returns: '{ items: [{ id, title }] }' });
 
   r.get('/api/v1/games', (c) => {
     const q = c.query;
     const where = [];
     const args = [recentFromDay()];
+    let close = '';
     if (q.q) {
       // also with spaces and marks left out on both sides: "majoras" finds "Majora’s Mask", "nier automata" finds "NieR:Automata"
       const squashed = normalizeTitle(q.q).replace(/ /g, '');
-      where.push(`(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\'${squashed.length >= 3 ? " OR REPLACE(g.norm_title, ' ', '') LIKE ? ESCAPE '\\'" : ''})`);
-      args.push(likeText(q.q), likeText(normalizeTitle(q.q)), ...(squashed.length >= 3 ? [likeText(squashed)] : []));
+      const words = `(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\'${squashed.length >= 3 ? " OR REPLACE(g.norm_title, ' ', '') LIKE ? ESCAPE '\\'" : ''})`;
+      const wordArgs = [likeText(q.q), likeText(normalizeTitle(q.q)), ...(squashed.length >= 3 ? [likeText(squashed)] : [])];
+      // no game has those words: the names close to them, when the caller can say so ("elden rign", "gow")
+      if (q.close === 'true' && !db.prepare(`SELECT 1 FROM games g WHERE ${words} LIMIT 1`).get(...wordArgs)) {
+        const ids = closeTitles(q.q, memo(db, 'games-titles', () => db.prepare(`SELECT g.id, g.title FROM games g ORDER BY ${BY_LAST_PLAY}`).all()));
+        if (ids.length) close = JSON.stringify(ids);
+      }
+      if (close) { where.push('g.id IN (SELECT value FROM json_each(?))'); args.push(close); } else { where.push(words); args.push(...wordArgs); }
     }
     if (q.status) { where.push(`g.status IN (${q.status.split(',').map(() => '?').join(',')})`); args.push(...q.status.split(',')); }
     if (q.favorite === 'true' || q.favorite === '1') where.push('g.favorite = 1');
@@ -124,10 +133,10 @@ export function register(r, app, ctx) {
     // Small pickers must find the original even after dozens of sequels.
     // Rank before pagination and keep explicit Library sorts unchanged.
     const match = q.sort === 'match' && q.q;
-    const order = match
+    const order = match && close ? '(SELECT key FROM json_each(?) WHERE value = g.id)' : match
       ? `CASE WHEN g.title = ? COLLATE NOCASE THEN 0 WHEN g.norm_title = ? THEN 1 ELSE 2 END, ${GAME_SORTS.recent}`
       : sortOf(q.sort) || sortOf(settings.get('default_library_sort')) || GAME_SORTS.recent;
-    const rank = match ? [q.q, normalizeTitle(q.q)] : [];
+    const rank = match && close ? [close] : match ? [q.q, normalizeTitle(q.q)] : [];
     const limit = Math.min(5000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
     const base = `${source ? gameListSQL(source) : GAME_LIST} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
@@ -138,8 +147,8 @@ export function register(r, app, ctx) {
       const page = db.prepare(`${base} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args,...rank,limit,offset).map(gameRow);
       return identify ? identifyGames(db,page,source,source ? values : []) : page;
     });
-    return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(source ? { scope: 'source' } : {}) };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
+    return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 

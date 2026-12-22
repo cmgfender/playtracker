@@ -181,6 +181,43 @@ function minutesOf(row, report, title) {
   return total;
 }
 
+const TITLE_COLUMNS = ['title', 'name', 'game'];
+const READ_COLUMNS = new Set(['platform', 'account', 'source', 'playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes', 'playtime_hours', 'hours', 'hours_played',
+  'playtime', 'time_played', 'playtime_seconds', 'seconds_played', 'first_played', 'first_played_at', 'last_played', 'last_played_at', 'played_on', 'played_before', 'date_added', 'added',
+  'date_acquired', 'acquired', 'purchased', 'status', 'rating', 'notes', 'favorite', 'cover_url', 'started', 'started_on', 'beaten', 'beaten_on', 'completed', 'completed_on', 'dropped', 'dropped_on',
+  'play_count', 'launches', 'sessions', 'sessions_count', 'history', 'history_start', 'history_end', 'achievements', 'kind', 'hidden', 'excluded', 'copy']);
+
+/**
+ * A plain list, one game per line and no columns, as rows; null when the text is anything else (its
+ * first line names columns, or it is markup, prose or not text at all). Bullets and numbers go.
+ */
+export function plainTitles(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r\n?|\n/).map((x) => x.trim()).filter(Boolean);
+  if (!lines.length || lines.length > MAX_IMPORT_ROWS) return null;
+  const head = lines[0].toLowerCase().replace(/^"|"$/g, '');
+  if (/[,;\t|]/.test(head) || TITLE_COLUMNS.includes(head) || READ_COLUMNS.has(head)) return null;
+  // eslint-disable-next-line no-control-regex
+  if (lines.some((x) => x.length > 120 || /^[<{[]|[\u0000-\u0008\ufffd\t]/.test(x))) return null;
+  if (lines.length > 1 && /\b(?:my|games?|backlog)\b.*\blist\b|:$|^(?:(?:video ?)?games?(?: ?(?:titles?|names?))?|titles|names)$/i.test(lines[0])) lines.shift(); // "my game list", "Games:", "Game title"
+  return lines.map((x) => ({ title: x.replace(/^(?:[-*•–]|\d{1,4}[.)])\s+/, '').replace(/^"(.*)"$/, '$1') }));
+}
+
+/**
+ * What a preview says about a file before anyone trusts it: the first names it would add, and the
+ * file's columns when none of them is about playing (a contact list has names too).
+ */
+export function describeFile(rows) {
+  const titles = []; const columns = new Set();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const title = TITLE_COLUMNS.map((k) => row[k]).find((v) => v != null && String(v).trim());
+    if (title != null && titles.length < 5) titles.push(String(title).trim().slice(0, 80));
+    for (const k of Object.keys(row)) if (columns.size < 40) columns.add(k);
+  }
+  const others = [...columns].filter((k) => k && !TITLE_COLUMNS.includes(k));
+  return { titles, unread_columns: others.some((k) => READ_COLUMNS.has(k)) ? [] : others.slice(0, 5) };
+}
+
 /**
  * Import games + optional session history. Totals not covered by explicit sessions become a
  * 'baseline' (lifetime only), so a mass import never shows up as one giant burst of play.

@@ -368,6 +368,8 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > label { font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
 .field .help { font-size: 0.75rem; color: var(--dim); }
+.field-bad { font-size: 0.8125rem; font-weight: 600; color: var(--bad-ink); overflow-wrap: anywhere; }
+.field .input[data-field-bad] { border-color: var(--bad); }
 .search { position: relative; }
 .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--dim); pointer-events: none; }
 .search .input { padding-left: 38px; }
@@ -1289,6 +1291,8 @@ kbd svg { width: 11px; height: 11px; }
 .ck-acc li.good span { color: var(--good-ink); }
 .ck-acc li.bad span { color: var(--bad-ink); }
 .checklist-card .ck-h { margin-top: 0; max-width: none; }
+.ck-connect { gap: 10px 12px; margin-top: 8px; }
+.ck-connect p { flex: 1 1 220px; margin: 0; }
 .checklist-card .checklist { max-width: none; }
 
 /* ---------- charts: the new kinds ---------- */
@@ -2143,8 +2147,12 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .say-quick { margin: 6px 0 0; }
 .add-game { margin-top: 4px; }
 .add-game .add-found { margin: 4px 0 0; }
-.add-found [data-edition] { display: flex; width: 100%; min-height: 48px; margin-top: 6px; padding: 8px 12px; flex-direction: column; align-items: start; gap: 2px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-.add-found [data-edition] span { color: var(--muted); font-weight: 400; }
+.add-draft { margin: 0 0 8px; }
+.add-found :is([data-edition], [data-longer]) { display: flex; width: 100%; min-height: 48px; margin-top: 6px; padding: 8px 12px; flex-direction: column; align-items: start; gap: 2px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.add-found :is([data-edition], [data-longer]) b { color: var(--text); }
+.add-found :is([data-edition], [data-longer]) span { color: var(--muted); font-weight: 400; }
+/* while it asks "Hollow Knight or Hollow Knight Silksong?", "silksong" is not a word it left out */
+.modal:has([data-offer^="longer:"]:not([hidden])) .say-unused { display: none; }
 .add-alt { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
 .add-alt .link { min-height: 32px; }
 @media (max-width: 480px) { .add-alt { flex-direction: column; align-items: flex-start; gap: 2px; } .add-alt > .dim { display: none; } }

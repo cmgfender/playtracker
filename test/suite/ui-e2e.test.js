@@ -25,8 +25,9 @@ const YEAR = new Date(NOW).getFullYear();
 const CLASSIC_LAYOUT = 'kpis,live,facts,jump,suggest,recap,chart,top,recent,accounts,-heatmap,-backlog,-almost,-week';
 const DEFAULT_LAYOUT = 'live,suggest,almost,week,facts,jump,recap,top,recent,-kpis,-chart,-accounts,-heatmap,-backlog';
 // Home's heading: the brief ("21 hours in the last 7 days, about your usual. …"), or this week's
-// playtime ("4h 27m this week") before anything is tracked; the greeting is the eyebrow above it
-const HOME_H1 = /^((\d[\d,.]*h(?: \d+m)?|\d+m) this week|\S.* in the last 7 days[,.] .+|Nothing played .+)$/;
+// playtime ("4h 27m this week"), or the library's size before anything is tracked; the greeting is
+// the eyebrow above it
+const HOME_H1 = /^((\d[\d,.]*h(?: \d+m)?|\d+m) this week|[\d,]+ games? in your library|\S.* in the last 7 days[,.] .+|Nothing played .+)$/;
 
 let browser;
 let guard;
@@ -109,7 +110,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], ['/librarian', 'Librarian', 'Librarian · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Librarian','Recent fixes · Vestigo'], ['/librarian/review','Librarian','Library review · Vestigo'], ['/librarian/remember','Librarian','Remember old games · Vestigo'], ['/duplicates', 'Librarian', 'Duplicates · Vestigo'], ['/history', 'Librarian', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
+    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Librarian','Recent fixes · Vestigo'], ['/librarian/review','Librarian','Check hours · Vestigo'], ['/librarian/remember','Librarian','Remember old games · Vestigo'], ['/duplicates', 'Librarian', 'Duplicates · Vestigo'], ['/history', 'Librarian', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
     // a game that isn't there (a widget's old link) gets the same page as an unknown address (E-iPhone-4)
@@ -536,7 +537,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     try {
       await page.locator('#g-log').click(); await toLogForm(page);
-      const m = page.locator('.modal', { hasText: 'Log a session' });
+      const m = page.locator('.modal', { hasText: 'Add play: exact times' });
       await m.waitFor();
       await modalReady(page);
       assert.match(await m.innerText(), /Session Lab/, 'the dialog names the game');
@@ -597,7 +598,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const n0 = (await S.ok('/sessions')).total;
       assert.equal(await count(), n0, 'session count matches the API');
       await page.locator('#s-log').click(); await toLogForm(page);
-      const m = page.locator('.modal', { hasText: 'Log a session' });
+      const m = page.locator('.modal', { hasText: 'Add play: exact times' });
       await m.waitFor();
       await modalReady(page);
       await m.locator('#log-save').click();
@@ -633,7 +634,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     try {
       assert.ok(!(await p.page.locator('#s-log').isVisible()), 'desktop button hidden on phone');
       await p.page.locator('#fab-log').click(); await toLogForm(p.page);
-      await p.page.locator('.modal', { hasText: 'Log a session' }).waitFor();
+      await p.page.locator('.modal', { hasText: 'Add play: exact times' }).waitFor();
       const o = await overflow(p.page, PHONE.width);
       assert.ok(o.doc <= PHONE.width + 1, `log dialog fits the phone (${o.doc}px)`);
       await p.page.keyboard.press('Escape');
@@ -2668,8 +2669,8 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await page.locator('#s-log').focus();
       await page.keyboard.press('Enter'); await toLogForm(page);
       await modalReady(page);
-      const m = page.locator('.modal', { hasText: 'Log a session' });
-      assert.equal(await page.evaluate(() => { const m = document.querySelector('.modal'); return document.getElementById(m.getAttribute('aria-labelledby'))?.textContent; }), 'Log a session', 'aria-labelledby names it by its heading');
+      const m = page.locator('.modal', { hasText: 'Add play: exact times' });
+      assert.equal(await page.evaluate(() => { const m = document.querySelector('.modal'); return document.getElementById(m.getAttribute('aria-labelledby'))?.textContent; }), 'Add play: exact times', 'aria-labelledby names it by its heading');
       assert.deepEqual(await page.evaluate(() => [document.querySelector('#app').inert, document.documentElement.style.overflow]), [true, 'hidden'], 'the page behind is inert and cannot scroll');
       assert.equal(await focus(), 'gp', 'the search has focus');
       await m.locator('#log-save').focus();
@@ -3207,7 +3208,7 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       const rows = await page.locator('#g-sessions .item').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
       assert.ok(Math.max(...rows) <= 64.5, `rows ${Math.max(...rows)}px`);
       const tall = await page.evaluate(() => document.documentElement.scrollHeight);
-      assert.ok(tall < 4700, `the game page is ${tall}px tall`); // (4,300: Fix this game has "Add a time you played it"; 4,700: and Your progress)
+      assert.ok(tall < 4700, `the game page is ${tall}px tall`); // (4,300: Fix this game has "Add past play"; 4,700: and Your progress)
       assert.equal(await page.locator('#g-franchise h2').innerText(), 'Long Game', 'with its series card');
       // the verdict: the game in a sentence before any number, in words (no stray values)
       const verdict = (await page.locator('#g-verdict').innerText()).trim();
@@ -3242,11 +3243,20 @@ describe('Vestigo web UI with a password', UI, () => {
       await waitView(a.page);
       const form = a.page.locator('#pw-f');
       assert.match(await form.innerText(), /No password set/);
-      await form.locator('[name=password]').fill('abc');
+      const problem = async (text) => { await form.locator('.field-bad', { hasText: text }).waitFor(); assert.equal((await S.ok('/auth/status')).auth_enabled, false, text); };
+      await form.locator('button').click();
+      await problem('Type a password.');
+      await form.locator('[name=password]').fill(PW);
+      await form.locator('[name=again]').fill(`${PW}!`);
+      await form.locator('button').click();
+      await problem('The two passwords are not the same.');
+      assert.equal(await form.locator('[name=again]').getAttribute('aria-invalid'), 'true');
+      for (const n of ['password', 'again']) await form.locator(`[name=${n}]`).fill('abc');
+      assert.equal(await form.locator('.field-bad').count(), 0, 'typing clears what was wrong');
       await form.locator('button').click();
       await toast(a.page, 'at least 6 characters');
       assert.equal((await S.ok('/auth/status')).auth_enabled, false, 'too-short password refused');
-      await form.locator('[name=password]').fill(PW);
+      for (const n of ['password', 'again']) await form.locator(`[name=${n}]`).fill(PW);
       const side = await a.page.$('.side');
       await form.locator('button').click();
       await toast(a.page, 'Password saved');
@@ -3322,20 +3332,31 @@ describe('Vestigo web UI with a password', UI, () => {
       assert.deepEqual(p.rec.pageErrors, []);
     } finally { await p.close(); }
 
-    // change it back: wrong current password refused, empty new password removes it
+    // an empty new password never removes it; Remove password asks first, and needs the current one
     const c = await openPage(browser, S.origin);
     try {
       await c.page.goto(`${S.origin}/settings#security`);
       await login(c.page, PW);
       await waitH1(c.page, 'Settings');
       const form = c.page.locator('#pw-f');
-      await form.locator('[name=current]').fill('not-it');
-      await form.locator('[name=password]').fill('');
-      await form.locator('button').click();
-      await toast(c.page, 'Current password is wrong');
-      assert.equal((await S.api('/auth/status')).body.auth_enabled, true);
+      const on = async () => assert.equal((await S.api('/auth/status')).body.auth_enabled, true);
       await form.locator('[name=current]').fill(PW);
-      await form.locator('button').click();
+      await form.getByRole('button', { name: 'Change password' }).click();
+      await form.locator('.field-bad', { hasText: 'Type a new password.' }).waitFor();
+      await on();
+      const remove = async (current, answer) => {
+        await form.locator('[name=current]').fill(current);
+        await form.getByRole('button', { name: 'Remove password' }).click();
+        await c.page.locator('.modal', { hasText: 'Remove the password?' }).getByRole('button', { name: answer }).click();
+      };
+      await remove(PW, 'Cancel');
+      await c.page.locator('.modal').waitFor({ state: 'detached' });
+      await on();
+      await remove('not-it', 'Remove password');
+      await toast(c.page, 'Current password is wrong');
+      await c.page.locator('.modal').waitFor({ state: 'detached' });
+      await on();
+      await remove(PW, 'Remove password');
       await toast(c.page, 'Password removed');
       assert.equal((await S.api('/auth/status')).body.auth_enabled, false);
       assert.equal((await S.api('/summary')).status, 200, 'open again without a password');

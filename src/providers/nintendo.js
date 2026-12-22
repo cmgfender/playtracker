@@ -246,7 +246,14 @@ export const nintendo = {
   signInUrl,
 
   /** What a new or edited account is missing, if anything. */
-  checkConfig: (config) => (String(config.sign_in_link || '').trim() || String(config.session_token || '').trim() ? null : 'Missing: Sign-in link (or a session token)'),
+  checkConfig: (config) => {
+    const link = String(config.sign_in_link || '').trim();
+    const field = 'sign_in_link';
+    if (!link) return String(config.session_token || '').trim() ? null : { field, message: 'Missing: Sign-in link (or a session token)' };
+    // (anything else is refused here: it was saved, and only the first sync said so)
+    if (link.startsWith(REDIRECT) && parseLink(link).code) return null;
+    return { field, message: `That is not the sign-in link. On Nintendo's page, right-click "Select this account" (on a phone, press and hold it), copy its link and paste it here. It starts with ${REDIRECT}` };
+  },
 
   async fetchLibrary(account, ctx) {
     const tok = await accessToken(account, ctx);

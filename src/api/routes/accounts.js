@@ -14,7 +14,7 @@ import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
 import { HttpError, routeId, toInt, toTime, background } from '../../util.js';
-import { publicAccount, requireReportAccount, requireFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
+import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -79,7 +79,7 @@ export function register(r, app, ctx) {
   r.post('/api/v1/accounts/test', async (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
-    const config = objectField(c.body, 'config') || {};
+    const config = cleanFields(platform, objectField(c.body, 'config') || {});
     requireFields(platform, config);
     const p = providers[platform];
     if (p.push) return { ok: true, games: 0 };
@@ -96,9 +96,9 @@ export function register(r, app, ctx) {
       res = await p.fetchLibrary(fake, ctx);
     } catch (err) {
       // the platform said no: never relay its status (its 401 is not a Vestigo login, a
-      // missing one is not an internal error) - rejected credentials 422, anything else 502
+      // missing one is not an internal error) - a rejected sign-in or field 422, anything else 502
       if (!(err instanceof ProviderError)) throw err;
-      throw new HttpError(err.auth ? 422 : 502, err.message);
+      throw new HttpError(err.auth || err.field ? 422 : 502, err.message, err.field ? { field: err.field } : undefined);
     }
     let presence = null;
     if (p.presence) {
@@ -115,7 +115,7 @@ export function register(r, app, ctx) {
 
   function checkSteam(config,except) {
     const profile=steamProfile(config.steam_id);
-    if (!profile) throw new HttpError(400,'Enter your Steam profile.');
+    if (!profile) throw new HttpError(400,'Enter your Steam profile.',{field:'steam_id'});
     for (const other of db.prepare("SELECT * FROM accounts WHERE platform='steam'").all().map(parseAccount)) {
       if (other.id!==except && (steamProfile(other.config.steam_id)===profile || other.state.steamid64===profile))
         throw new HttpError(409,'This Steam account is already connected as “'+other.name+'”. Update its key under Accounts.');
@@ -125,7 +125,7 @@ export function register(r, app, ctx) {
   r.post('/api/v1/accounts', (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
-    const config = objectField(c.body, 'config') || {};
+    const config = cleanFields(platform, objectField(c.body, 'config') || {});
     requireFields(platform, config);
     const name = String(c.body.name || providers[platform].label).slice(0, 80);
     const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
@@ -159,7 +159,7 @@ export function register(r, app, ctx) {
     const enabled = 'enabled' in b ? boolField(b, 'enabled') : (a.enabled ? 1 : 0);
     objectField(b, 'schedule');
     const changed = new Set();
-    for (const [k, v] of Object.entries(objectField(b, 'config') || {})) {
+    for (const [k, v] of Object.entries(cleanFields(a.platform, objectField(b, 'config') || {}))) {
       if (typeof v === 'string' && v.startsWith('••••••') && v === mask(a.config[k])) continue;
       if (v !== a.config[k]) changed.add(k);
       config[k] = v;

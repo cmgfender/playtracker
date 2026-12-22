@@ -1085,6 +1085,41 @@ async function describeInstance(t) {
 }
 
 // =====================================================================================
+describe('a file that is not what it should be, or a plain list of names', () => {
+  let t;
+  before(async () => { t = await startApp(); });
+  after(() => t.close());
+  const look = (csv) => t.importCsv(csv, { dry_run: 'true' });
+
+  test('the preview names the games, and says when no column is about playing (a contact list)', async () => {
+    const people = await look('Name,Email,Phone\nAda Example,ada@example.com,555-0100\nBo Example,bo@example.com,555-0101\n');
+    assert.deepEqual(people.data.titles, ['Ada Example', 'Bo Example']);
+    assert.deepEqual(people.data.unread_columns, ['email', 'phone']);
+    const games = await look('title,hours,shelf\nHades,4,A\n');
+    assert.deepEqual(games.data.titles, ['Hades']);
+    assert.deepEqual(games.data.unread_columns, [], 'hours are read: nothing to warn about');
+    assert.equal((await t.ok(t.importCsv('title,hours\nHades,4\n'))).titles, undefined, 'only the preview describes the file');
+  });
+
+  test('one name per line, with a heading, bullets or numbers: every line is a game, the heading is not', async () => {
+    const r = await look('My game list\n- Celeste\n2. Tunic\n• 7 Days to Die\nCrash Bandicoot 4: It’s About Time\n');
+    assert.deepEqual(r.data.titles, ['Celeste', 'Tunic', '7 Days to Die', 'Crash Bandicoot 4: It’s About Time']);
+    assert.equal(r.data.entries_created, 4);
+    assert.deepEqual((await look('Celeste\nThe Wish List Game\n')).data.titles, ['Celeste', 'The Wish List Game']);
+    assert.deepEqual((await look('Hit List\nCeleste\n')).data.titles, ['Hit List', 'Celeste'], 'a name with "list" in it is not a heading');
+  });
+
+  test('columns without a title, a web page or prose are refused in words that say what to do', async () => {
+    const cols = await look('hours,minutes\n4,30\n');
+    assert.equal(cols.status, 400);
+    assert.match(cols.data.error, /no title column.*first line.*"title"/);
+    assert.equal((await look('<!doctype html>\n<html><body>Hi</body></html>')).status, 400);
+    const json = await t.importJson({ hello: 1 }, { dry_run: 'true' });
+    assert.equal(json.status, 400);
+    assert.match(json.data.error, /No list of games found/);
+  });
+});
+
 describe('?dry_run=true previews an import without changing anything', () => {
   let t; let steam;
   const COUNTS = ['games', 'entries_created', 'entries_updated', 'merged_synced', 'sessions', 'sessions_restored', 'baseline_minutes', 'tracked_minutes', 'skipped', 'details_filled'];

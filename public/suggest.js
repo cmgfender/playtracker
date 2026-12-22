@@ -2,7 +2,7 @@
 // A main pick with its reasons and two alternates for the time and mood chosen; Pick again draws
 // the next ones without repeating, Not now snoozes a game for a week, Never leaves it out for good
 // (both undone from the toast or from "Set aside").
-import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate } from './app.js';
+import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate, state } from './app.js';
 import { logSessionModal } from './pages.js';
 
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice
@@ -118,6 +118,8 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     }
     const [m, ...alts] = picks;
     const label = MODES.find(([v]) => v === d.mode)?.[1] || d.mode;
+    // steam:// starts a game on a computer: on a phone, and in the iPhone app, the button did nothing
+    const launch = state.runtime !== 'ios' && !window.vestigoApp && matchMedia('(any-pointer: fine)').matches ? m.launch_url : null;
     // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick)
     const line = (a) => (a.reasons.find((r) => !['fit', 'fit_long', 'status'].includes(r.id)) || a.reasons[0])?.text || '';
     body.innerHTML = `${m.mode_match ? '' : `<p class="small muted sg-nomatch">Nothing in your library fits “${esc(label)}” yet; this is the closest.</p>`}
@@ -133,8 +135,8 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
         </div>
         <div class="sg-act">
           <div class="sg-act-go">
-            ${m.launch_url ? `<a class="btn primary" href="${esc(m.launch_url)}" data-sg-act="play" aria-label="Play on Steam">${icon('play')}Play</a>` : ''}
-            <button type="button" class="btn${m.launch_url ? '' : ' primary'}" data-sg-act="log">${icon('clock')}Log session</button>
+            ${launch ? `<a class="btn primary" href="${esc(launch)}" data-sg-act="play" aria-label="Play on Steam">${icon('play')}Play</a>` : ''}
+            <button type="button" class="btn${launch ? '' : ' primary'}" data-sg-act="log">${icon('plus')}Add play</button>
           </div>
           <div class="sg-act-more">
             <button type="button" class="btn" data-sg-act="again">${icon('shuffle')}Pick again</button>

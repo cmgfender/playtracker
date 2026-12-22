@@ -50,7 +50,7 @@ describe('Vestigo web UI: On this iPhone talks like a phone, not a server', UI, 
       const sheet = page.locator('.overlay:not(.closing) .modal');
       await sheet.locator('[data-p="steam"]').waitFor();
       assert.doesNotMatch(await sheet.innerText(), /Custom account|from a script/);
-      assert.match(await sheet.innerText(), /Add games by hand/);
+      assert.match(await sheet.innerText(), /Add games and play by hand/);
       await sheet.locator('[data-p="steam"]').click();
       await page.locator('.modal', { hasText: 'Connect Steam' }).waitFor();
       assert.equal(await page.locator('.modal #acc-own').count(), 0, 'no per-account schedule');
@@ -101,20 +101,17 @@ describe('Vestigo web UI: the first minutes with an empty library', UI, () => {
   before(async () => { S = await startApp({ runtime: 'ios' }); });
   after(() => { S?.close(); });
 
-  test('"2 hours of Hades last night" offers to add Hades; one tap adds it and the play is ready to save', async () => {
+  test('"2 hours of Hades last night" on an empty library: the button adds Hades with the play, and nothing is added before it', async () => {
     const h = await onDevice(S, '/');
     const { page } = h;
     try {
       await page.locator('#view').getByRole('button', { name: 'Add play' }).first().click();
       const sheet = page.locator('.overlay:not(.closing) .modal');
       await sheet.locator('textarea').fill('2 hours of Hades last night');
-      const add = sheet.locator('[data-add-new]');
-      await add.waitFor();
-      assert.equal((await add.innerText()).trim(), 'Add “Hades” as a new game');
-      assert.match(await sheet.locator('.fx-body').innerText(), /Add “Hades” as a new game above/);
-      await add.click(); // a real tap: the sentence box keeps focus, so nothing moves under it
+      await sheet.getByRole('button', { name: 'Add Hades and play' }).waitFor();
       await waitUntil(async () => !(await sheet.locator('#fx-go').isDisabled()), { message: 'Add play is ready' });
-      assert.equal(await sheet.locator('#add-gp').inputValue(), 'Hades');
+      await sheet.locator('.fx-preview', { hasText: 'new in your library' }).waitFor();
+      assert.equal((await S.ok('/games?hidden=all')).total, 0, 'only looked at so far');
       await sheet.locator('#fx-go').click();
       await waitUntil(async () => (await S.ok('/stats/lifetime')).total_minutes === 120, { message: '2 hours added' });
       const games = (await S.ok('/games?limit=5&hidden=all')).items.map((g) => g.title);

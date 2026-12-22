@@ -1,9 +1,9 @@
 // @ts-check
-/** @typedef {{ status?: number, auth?: boolean, rateLimited?: boolean, retryAfter?: number, resetAt?: number }} ProviderErrorInfo */
+/** @typedef {{ status?: number, auth?: boolean, rateLimited?: boolean, retryAfter?: number, resetAt?: number, field?: string }} ProviderErrorInfo */
 
 export class ProviderError extends Error {
   /** @param {string} message @param {ProviderErrorInfo} [info] */
-  constructor(message, { status, auth = false, rateLimited = false, retryAfter, resetAt } = {}) {
+  constructor(message, { status, auth = false, rateLimited = false, retryAfter, resetAt, field } = {}) {
     super(message);
     /** no more retries: the caller gives up now */
     this.final = false;
@@ -16,6 +16,8 @@ export class ProviderError extends Error {
     this.auth = auth;
     this.rateLimited = rateLimited;
     this.retryAfter = retryAfter;
+    /** the account field the platform turned down, when it is clear which one */
+    this.field = field;
     this.resetAt = resetAt;
   }
 }
@@ -160,7 +162,7 @@ export function httpError(host, status, text, type = '') {
   // Steam answers a wrong, revoked or missing Web API key with a bare 401 or 403 page ("Access is
   // denied. Retrying will not help. Please verify your key= parameter."): the key, not a block
   if ((status === 401 || status === 403) && name === 'Steam' && /verify your\s*(<[^>]*>\s*)*key/i.test(String(text || ''))) {
-    const err = new ProviderError(`Steam did not accept this Web API key (${status}). Check the key at https://steamcommunity.com/dev/apikey and paste it again`, { status, auth: true });
+    const err = new ProviderError(`Steam did not accept this Web API key (${status}). Check the key at https://steamcommunity.com/dev/apikey and paste it again`, { status, auth: true, field: 'api_key' });
     err.badKey = true;
     return err;
   }
@@ -168,6 +170,9 @@ export function httpError(host, status, text, type = '') {
     const err = new ProviderError(`${name || host} refused the request (403${body ? ` ${body}` : ''}) - a temporary block by its network, not a credentials problem; it is retried on the next check`, { status });
     err.blocked = true;
     return err;
+  }
+  if (status === 401 && /(^|\.)xbl\.io$/i.test(host)) {
+    return new ProviderError(`OpenXBL did not accept this key (${status}). Copy the key again from your profile page at https://xbl.io and paste it here`, { status, auth: true, field: 'api_key' });
   }
   const auth = status === 401 || status === 403;
   return new ProviderError(`${host} responded ${status}${auth ? ' (check credentials / privacy settings)' : ''}${body ? `: ${body}` : ''}`, { status, auth });

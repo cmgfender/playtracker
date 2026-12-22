@@ -4,7 +4,7 @@ import {
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
-import { exactPlaytime, findGame } from '../playtext.js';
+import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 import { BRAND } from '../brand.js';
 
@@ -259,8 +259,13 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
   const day = dated ? `<span class="nowrap">${esc(['Today', 'Yesterday'].includes(dayLabel(t)) ? dayLabel(t) : fmtDate(t))}</span> · ` : '';
   if (launches) return launchesItem(s, launches, { showGame, platLabel, day });
   if (parts) {
-    // one row over the whole sitting: from the first part's start to the last one's end
-    const whole = { ...s, started_at: Math.min(...parts.map(startOf)), ended_at: Math.max(...parts.map(endOf)), window_start: null, window_end: null };
+    // one row over the whole sitting: from the first part's start to the last one's end. Where a part's
+    // own times are unknown and its window holds much more than its minutes (a check that ran late),
+    // those ends are only "sometime between": 2h of play read as "2:45 – 12:24 AM"
+    const from = Math.min(...parts.map(startOf)); const to = Math.max(...parts.map(endOf));
+    const known = parts.every((x) => x.started_at && x.ended_at) || (to - from) / 60e3 <= parts.reduce((a, x) => a + x.minutes, 0) + 15;
+    const whole = known ? { ...s, started_at: from, ended_at: to, window_start: null, window_end: null }
+      : { ...s, precise: false, day_confirmed: false, started_at: null, ended_at: null, window_start: from, window_end: to };
     return launchesItem(whole, parts, { showGame, platLabel, day, sitting: true });
   }
   return `<div class="item sess ${selected ? 'sel' : ''}" data-sid="${s.id}">
@@ -418,9 +423,10 @@ function sessionAchLine(s) {
 /**
  * The Log session game search: a combobox over a listbox of games. Arrow keys move the active
  * option (aria-activedescendant), Enter picks it, Escape closes the list (not the dialog); a hidden
- * live line says how many games were found and which one was picked.
+ * live line says how many games were found and which one was picked. onNew(title): a title that is not
+ * in the library was chosen. Nothing is created yet: it is added with the play, so Cancel leaves nothing.
  */
-function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
+function gamePicker(input, onPick, onUnpick = () => onPick(null), onNew = null) {
   let timer; let seq = 0; let active = -1;
   let results = [];
   let pickedTitle = null; // WEB-3: retyping the title un-picks the game, so Save never goes to the old one
@@ -451,7 +457,7 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
     const q = input.value.trim();
     const my = ++seq;
     if (!q) { open(false); live.textContent = ''; return; }
-    const r = await api(`/games?q=${encodeURIComponent(q)}&limit=8&sort=match&hidden=all&identify=true`);
+    const r = await api(`/games?q=${encodeURIComponent(q)}&limit=8&sort=match&hidden=all&identify=true&close=true`);
     if (my !== seq) return;
     results = r.items;
     const exact=r.items.some(g=>g.title.toLowerCase()===q.toLowerCase());
@@ -459,7 +465,7 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
       + (exact ? '' : `<button type="button" class="item gp-opt" role="option" id="gp-o-new" tabindex="-1" aria-selected="false" data-new="1"><span class="grow muted">${icon('plus', 'ic-inline')} Add “${esc(q)}” as a new game</span></button>`);
     open(true);
     active = -1;
-    live.textContent = `${plural(r.items.length, 'game')} found`;
+    live.textContent = r.close ? `${plural(r.items.length, 'close match', 'close matches')}` : `${plural(r.items.length, 'game')} found`;
   };
   const pick = async (o) => {
     if (!box.contains(o) || box.hidden) return;
@@ -468,6 +474,12 @@ function gamePicker(input, onPick, onUnpick = () => onPick(null)) {
     const my = ++seq;
     const match = results.find(g => String(g.id) === o.dataset.pick);
     open(false);
+    if (!o.dataset.pick && onNew) {
+      pickedTitle = typed.trim();
+      live.textContent = `${pickedTitle} will be added with this play`;
+      onNew(pickedTitle);
+      return;
+    }
     const g = o.dataset.pick ? await api(`/games/${o.dataset.pick}`) : await api('/games', { method: 'POST', body: { title: input.value.trim() } });
     if (input.value !== typed || my !== seq || !input.isConnected) return;
     if (o.dataset.pick && (!match || match.title !== g.title || match.created_at !== g.created_at)) {
@@ -523,13 +535,24 @@ function localInput(t) {
   return d.toISOString().slice(0, 16);
 }
 
+/** "You already added 2h of Hades for this time …", from a preview that found it, or ''. */
+function alreadyWords(preview, title) {
+  const xs = preview?.already || [];
+  if (!xs.length) return '';
+  const minutes = xs.reduce((sum, x) => sum + x.minutes, 0);
+  const when = xs.length === 1 ? ` (${fmtDate(xs[0].started_at)}, ${fmtTime(xs[0].started_at)} – ${fmtTime(xs[0].ended_at)})` : '';
+  return `You already added ${fmtMin(minutes)} of ${title} for this time${when}. Adding this counts both.`;
+}
+/** The same before a form saves without a preview of its own. No answer is no warning: the save itself reports trouble. */
+const loggedAlready = (body) => api('/sessions?dry_run=true', { method: 'POST', body }).then((p) => alreadyWords(p, body.expected_game?.title || 'this game'), () => '');
+
 export function logSessionModal(game = null, onDone = rerender, { minutes = 60 } = {}) {
   let picked = game;
   const now = Date.now();
   modal({
-    title: 'Log a session',
+    title: 'Add play: exact times',
     body: `<form class="stack" id="log-form">
-      <div class="field"><label>Game</label>${game ? `<div class="row">${cover(game)}<b>${esc(game.title)}</b></div>` : '<input class="input" id="gp" placeholder="Search your library or type a new title" autocomplete="off">'}</div>
+      <div class="field"><label>Game</label>${game ? `<div class="row">${cover(game)}<b>${esc(game.title)}</b></div>` : '<input class="input" id="gp" placeholder="Search your library or type a new title" autocomplete="off"><p class="tiny muted" id="log-new" aria-live="polite" hidden></p>'}</div>
       <div class="field"><label>Duration</label>
         <div class="row"><input class="input" type="number" min="0" max="168" name="h" value="${Math.floor(minutes / 60)}" style="width:90px" aria-label="Duration, hours"> <span class="muted" aria-hidden="true">h</span>
         <input class="input" type="number" min="0" max="59" name="m" value="${minutes % 60}" style="width:90px" aria-label="Duration, minutes"> <span class="muted" aria-hidden="true">m</span></div>
@@ -537,11 +560,20 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
       </div>
       <div class="field"><label>Ended at</label><input class="input" type="datetime-local" name="ended" value="${localInput(now)}"></div>
       <div class="field"><label>Note <span class="dim">(optional)</span></label><input class="input" name="note" maxlength="2000" placeholder="Beat the first boss…"></div>
+      <p class="fx-warn" id="log-already" role="alert" hidden></p>
     </form>`,
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="log-save">Save session</button>',
     autofocus: !game, // the search is what you came for, keyboard and all
     onMount(el, close) {
-      if (!game) gamePicker(el.querySelector('#gp'), (g) => { picked = g; });
+      const fresh = (title) => {
+        picked = title ? { title, fresh: true } : null;
+        const say = el.querySelector('#log-new');
+        say.hidden = !title;
+        say.textContent = title ? `“${title}” is new here. It’s added to your library when you save.` : '';
+      };
+      if (!game) gamePicker(el.querySelector('#gp'), (g) => { fresh(''); picked = g; }, () => fresh(''), fresh);
+      let warned = ''; // the play a warning about logging it twice was shown for: saving again means it
+      el.querySelector('#log-form').addEventListener('input', () => { warned = ''; el.querySelector('#log-already').hidden = true; el.querySelector('#log-save').textContent = 'Save session'; });
       el.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
         const m = Number(b.dataset.quick);
         el.querySelector('[name=h]').value = Math.floor(m / 60);
@@ -571,10 +603,26 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         const current = sessionGuard();
         let r;
         try {
-          r = await api('/sessions', { method: 'POST', body: { game_id: target.id, expected_game: expectedGame(target), minutes, ended_at: ended, note } });
-          if (!r?.id || r.game_id !== target.id || r.minutes !== minutes) throw new Error('Missing session receipt');
+          if (target.fresh) {
+            r = await api('/add-play', { method: 'POST', body: { title: target.title, sessions: [{ minutes, ended_at: ended, note }] } });
+            if (!r?.game_id || r.session_ids?.length !== 1) throw new Error('Missing session receipt');
+          } else {
+            const body = { game_id: target.id, expected_game: expectedGame(target), minutes, ended_at: ended, note };
+            const key = JSON.stringify([target.id, minutes, ended]);
+            const already = warned === key ? null : await loggedAlready(body);
+            if (!current() || !el.isConnected) return;
+            if (already) {
+              warned = key; saving = false;
+              const say = el.querySelector('#log-already');
+              say.textContent = already; say.hidden = false; say.scrollIntoView({ block: 'nearest' });
+              b.textContent = 'Save anyway';
+              return;
+            }
+            r = await api('/sessions', { method: 'POST', body });
+            if (!r?.id || r.game_id !== target.id || r.minutes !== minutes) throw new Error('Missing session receipt');
+          }
         } catch (e) {
-          const absent = await absentAfterError(e, target, ended, minutes, note);
+          const absent = target.fresh ? false : await absentAfterError(e, target, ended, minutes, note);
           if (!current() || !el.isConnected) return;
           if (uncertainSave(e) && !absent) return reviewSave(el, close, b, 'sessions');
           saving = false;
@@ -591,7 +639,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
  * Add play: the sheet behind every +. One sentence ("2 hours of Hades last night", "Banjo-Kazooie
  * at release, summer, 100 hours") names the game, or you pick it; hours on one day are a session
  * (POST /sessions), play over a stretch of time is a playthrough (POST /games/:id/playthroughs).
- * The form (Log a session) stays one tap away. `alt`: more links under it ([{ label, run }]).
+ * The form (Add play: exact times) stays one tap away. `alt`: more links under it ([{ label, run }]).
  */
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** When a session read from a sentence ended: now, a time on its day (never after now), or none (its day). */
@@ -605,10 +653,14 @@ export function sessionEnd(p, now = Date.now()) {
 /** The likeliest title among words a sentence didn't use: the longest run, without its filler ("of Hades" -> "Hades"). */
 const TITLE_LEAD = /^(?:(?:i|we|played|play|playing|of|some|more|a bit of|bit of)\s+)+/i;
 const TITLE_TRAIL = /(?:\s+(?:and|of|on|at|for|with|in|the))+$/i;
+// company and clock times are not part of a name ("hades with bob", "9:30 pm")
+const TITLE_NOT = /\s+with\s+.*$|\b(?:at\s+)?\d{1,2}(?::\d{2})?\s*[ap]\.?m\b\.?|\b\d{1,2}:\d{2}\b/gi;
 export function sentenceTitle(unused) {
-  const runs = unused.map((x) => String(x).trim().replace(TITLE_LEAD, '').replace(TITLE_TRAIL, '').trim()).filter((x) => x.length >= 2 && /\p{L}/u.test(x));
+  const runs = unused.map((x) => String(x).replace(TITLE_NOT, '').trim().replace(TITLE_LEAD, '').replace(TITLE_TRAIL, '').trim()).filter((x) => x.length >= 2 && /\p{L}/u.test(x));
   return runs.sort((a, b) => b.length - a.length)[0] || '';
 }
+/** A name typed all in small letters, as a title: "hollow knight silksong" is Hollow Knight Silksong. */
+export const asTitle = (t) => (/\p{Lu}/u.test(t) ? t : t.replace(/[^\s]+/g, (w, i) => (i && /^(?:a|an|and|at|by|for|in|of|on|or|the|to|vs)$/.test(w) ? w : /^(?:ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|xvi)$/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))));
 /** Where `phrase` stands in `text` as whole words (any case), as findGame reports a game: { start, end }, or null. */
 function phraseAt(text, phrase) {
   const t = text.toLowerCase(); const w = phrase.toLowerCase().trim();
@@ -700,6 +752,10 @@ function quickLog(game, onDone) {
   catch { return false; } // an older app can always use the existing form
 }
 
+// what was typed in Add play and not saved, by game (0: the sheet that asks for one), until the page is reloaded
+const addDrafts = new Map();
+const plainName = (t) => String(t).normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+
 export function addPlaySheet(game = null, { onDone = rerender, alt = [], detailed = false } = {}) {
   if (document.documentElement.classList.contains('read-only')) return null; // a read-only library: nothing to add to
   if (!detailed && !alt.length && quickLog(game, onDone)) return null;
@@ -718,8 +774,14 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   let alias = null; // { id, title, phrase }: "stardew" is Stardew Valley, once you said so
   let say = null;
   let newTitle = ''; // a title the sentence names that is not in the library yet ("Hades", on a new library)
+  // a game that is not in the library is added together with its play, never before: Cancel leaves nothing
+  let fresh = ''; // its name as the sentence has it
+  let handNew = ''; // or as you typed it in the search
+  const asked = new Map(); // "hollow knight silksong": 'same' (it is Hollow Knight) or 'new', once you said
+  const newGame = () => (byHand ? handNew : found?.fresh ? found.title : '');
+  const draftKey = game?.id ?? 0;
   const sessionBody = (p) => {
-    const b = { game_id: picked.id, expected_game: expectedGame(picked), minutes: Math.round(p.minutes) };
+    const b = { ...(picked ? { game_id: picked.id, expected_game: expectedGame(picked) } : {}), minutes: Math.round(p.minutes) };
     const end = sessionEnd(p);
     if (end) b.ended_at = end; else b.date = p.from;
     if (p.status) b.status = p.status;
@@ -732,15 +794,15 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   return fixSheet({
     title: game ? `Add play: ${esc(game.title)}` : 'Add play',
     choices: [{
-      id: 'add', label: '', cta: 'Add play',
-      input: `${addSayField(id)}
+      id: 'add', label: '', cta: () => { const t = newGame(); return !t ? 'Add play' : t.length <= 18 ? `Add ${t} and play` : 'Add game and play'; },
+      input: `<p class="small muted add-draft" hidden>What you typed is still here. <button type="button" class="link" data-fresh-start>Start over</button></p>${addSayField(id)}
         ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" tabindex="-1" aria-live="polite" hidden></p></div>`}
         <p class="add-alt small">${links.map((l, i) => `<button type="button" class="link" data-alt="${i}">${esc(l.label)}</button>`).join('<span class="dim" aria-hidden="true"> · </span>')}</p>`,
-      ready: () => !!picked && !!say?.ready(),
+      ready: () => !!(picked || newGame()) && !!say?.ready(),
       get waiting() {
         if (!say?.active()) return 'Say what you played: the game, how long and when.';
-        if (!picked) {
-          if (!byHand && found?.choices) return 'Choose the game you played above, or search for it.';
+        if (!picked && !newGame()) {
+          if (!byHand && (found?.choices || found?.longer)) return 'Choose the game you played above, or search for it.';
           if (namesDown && !byHand) return state.runtime === 'ios'
             ? 'Couldn’t load your game list. Search below or try again in a moment.'
             : `Can’t reach your ${BRAND.name} server to find the game. Search for it below, or try again when the server answers.`;
@@ -769,7 +831,8 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         // what the sentence names but the library doesn't have: offered as a new game, one tap
         const offer = () => {
           if (!note || !gp) return;
-          if (!byHand && found?.choices) { nearHit = null; newTitle = ''; return; }
+          if (!byHand && (found?.choices || found?.longer)) { nearHit = null; newTitle = ''; return; }
+          if (!byHand && found?.fresh) { nearHit = null; newTitle = ''; freshNote(found.title); return; }
           // (with the library out of reach, a game you have would be offered as new: nothing is offered)
           newTitle = picked || byHand || loading || namesDown ? '' : sentenceTitle(say?.unused() || []);
           const hits = newTitle ? near.get(newTitle.toLowerCase()) : null;
@@ -778,11 +841,25 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           if (!newTitle) { if (note.dataset.offer) { note.hidden = true; delete note.dataset.offer; } return; }
           const key = `${newTitle}\u0001${hits ? nearHit?.id ?? '' : '…'}`;
           if (note.dataset.offer === key && !note.hidden) return; // (redrawn, a tap on it would be lost)
+          // the very name, only not where the sentence reader looks for one ("beat hades yesterday")
+          if (nearHit && plainName(nearHit.title) === plainName(newTitle)) { useNear(); return; }
+          // nothing like it here: it is added with the play, and the button says so
+          if (hits && !nearHit) { fresh = newTitle; delete note.dataset.offer; say.redo(); return; }
           note.dataset.offer = key;
           note.hidden = false;
           note.innerHTML = !hits ? `Looking for “${esc(newTitle)}” in your library…`
-            : nearHit ? `Did you mean <button type="button" class="link" data-near="${nearHit.id}">${esc(nearHit.title)}</button>? Or <button type="button" class="link" data-add-new>add “${esc(newTitle)}” as a new game</button>.`
-              : `Not in your library yet. <button type="button" class="link" data-add-new>Add “${esc(newTitle)}” as a new game</button>`;
+            : `Did you mean <button type="button" class="link" data-near="${nearHit.id}">${esc(nearHit.title)}</button>? Or <button type="button" class="link" data-add-new>add “${esc(asTitle(newTitle))}” as a new game</button>.`;
+        };
+        // that game, named by these words: marked in the sentence as a title found there is
+        const useNear = () => {
+          alias = { id: nearHit.id, title: nearHit.title, phrase: newTitle };
+          delete note.dataset.offer;
+          say.redo(); follow();
+        };
+        const freshNote = (title) => {
+          note.dataset.offer = 'fresh';
+          note.hidden = false;
+          note.textContent = `“${title}” isn’t in your library yet. It’s added together with this play. Not it? Search for the game here.`;
         };
         // a tap here must not blur the sentence first: the sheet reflows when its box loses focus
         // (the hint comes back), and the tap would land on whatever moved under it
@@ -792,11 +869,12 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           const k = term.toLowerCase();
           if (near.has(k) || near.has(`?${k}`)) return;
           near.set(`?${k}`, true);
-          const find = (q) => api(`/games?${new URLSearchParams({ q, limit: '3', hidden: 'all', sort: 'match' })}`).then((r) => r.items, () => []);
+          const find = (q) => api(`/games?${new URLSearchParams({ q, limit: '3', hidden: 'all', sort: 'match', close: 'true' })}`).then((r) => r.items, () => []);
           const word = term.split(/\s+/).filter((x) => x.length >= 4).sort((a, b) => b.length - a.length)[0];
           find(term).then((xs) => (xs.length || !word || word === term ? xs : find(word))).then((xs) => {
             near.set(k, xs);
-            if (el.isConnected) { offer(); show(); }
+            if (!el.isConnected) return;
+            if (found?.longer) follow(); else { offer(); show(); }
           });
         };
         note?.addEventListener('click', async (e) => {
@@ -810,37 +888,43 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
             }
             return;
           }
-          const n = e.target.closest('[data-near]');
-          if (n && nearHit && newTitle) {
-            // that game, named by these words: marked in the sentence as a title found there is
-            alias = { id: nearHit.id, title: nearHit.title, phrase: newTitle };
+          // "hollow knight silksong": the game you have, or another one
+          const which = e.target.closest('[data-longer]');
+          if (which && found?.longer) {
+            const { phrase } = found.longer;
+            asked.set(phrase.toLowerCase(), which.dataset.longer === 'new' ? 'new' : 'same');
+            const other = which.dataset.longer !== 'new' && (near.get(phrase.toLowerCase()) || []).find((g) => String(g.id) === which.dataset.longer);
+            if (other && other.id !== found.id) alias = { id: other.id, title: other.title, phrase };
             delete note.dataset.offer;
             say.redo(); follow();
             return;
           }
-          const b = e.target.closest('[data-add-new]');
-          if (!b || !newTitle) return;
-          b.disabled = true;
-          try {
-            const g = await api('/games', { method: 'POST', body: { title: newTitle } });
-            namesP = null; // the next sentence finds it by name
-            byHand = true; delete note.dataset.offer; newTitle = '';
-            take(g, 'new');
-            note.hidden = false; note.textContent = `${g.title} is in your library now.`;
-            // read again with the new name known, so the sentence marks it as the game
-            gameNames().then((xs) => { names = xs || names; if (el.isConnected) say.redo(); });
-          } catch (err) { b.disabled = false; fail(err); }
+          if (e.target.closest('[data-near]') && nearHit && newTitle) { useNear(); return; }
+          if (!e.target.closest('[data-add-new]') || !newTitle) return;
+          fresh = newTitle; delete note.dataset.offer;
+          say.redo();
         });
+        // (before the sentence is read again: a name still being typed, "Stardew" of Stardew Valley, is not kept as new)
+        el.addEventListener('input', (e) => { if (e.target === box) fresh = ''; }, true);
         say = mountSay(el, id, game, hint, () => { offer(); show(); }, {
           ctx: { nowDefault: true },
           nothing: 'how long or when in that. Try “2 hours last night” or “30 minutes today”, or use the form.',
           // the game the sentence names: highlighted, and its words not read as when or where
           pre: (text) => {
-            found = findGame(text, names);
-            if (!found && alias) { const at = phraseAt(text, alias.phrase); if (at) found = { id: alias.id, title: alias.title, ...at }; }
+            const at = (phrase) => (phrase ? phraseAt(text, phrase) : null);
+            const newAt = at(fresh) || [...asked].filter(([, v]) => v === 'new').map(([k]) => at(k)).find(Boolean);
+            const same = alias && at(alias.phrase);
+            found = newAt ? { fresh: true, title: asTitle(text.slice(newAt.start, newAt.end)), ...newAt }
+              : same ? { id: alias.id, title: alias.title, sure: true, ...same } : findGame(text, names);
             const use = found && (!byHand || (picked && (found.id === picked.id || found.choices?.some(c => c.id === picked.id))));
             if (!use) return null;
             return { text: text.slice(0, found.start) + ' '.repeat(found.end - found.start) + text.slice(found.end), marks: [{ start: found.start, end: found.end, kind: 'game' }] };
+          },
+          // words left beside the title may make it another game's name: asked, never assumed
+          read: (r, text) => {
+            if (!found?.id || found.sure || byHand) return;
+            const longer = longerTitle(text, found, r.marks);
+            if (longer && asked.get(longer.phrase.toLowerCase()) !== 'same') found.longer = longer;
           },
         });
         const follow = async () => {
@@ -851,8 +935,26 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           if (byHand) return;
           if (!box.value.trim()) found = null;
           if (!found) {
-            if (note.dataset.offer === 'editions') { note.hidden = true; delete note.dataset.offer; }
+            if (/^(?:editions|fresh|longer:)/.test(note.dataset.offer || '')) { note.hidden = true; delete note.dataset.offer; }
             if (picked) take(null); else show();
+            return;
+          }
+          if (found.fresh) { if (picked) take(null); else show(); freshNote(found.title); return; }
+          if (found.longer) {
+            const { phrase } = found.longer;
+            const hits = near.get(phrase.toLowerCase());
+            if (picked) take(null); else show();
+            if (!hits) lookNear(phrase);
+            const others = (hits || []).filter((g) => g.id !== found.id).slice(0, 2);
+            const key = `longer:${phrase}:${others.map((g) => g.id)}`;
+            if (note.dataset.offer === key && !note.hidden) return;
+            note.dataset.offer = key;
+            note.hidden = false;
+            const pickOf = (value, title, detail) => `<button type="button" class="btn" data-longer="${value}"><b>${esc(title)}</b><span>${detail}</span></button>`;
+            note.innerHTML = 'Which game did you play?' + pickOf(found.id, found.title, 'In your library')
+              + others.map((g) => pickOf(g.id, g.title, 'In your library')).join('')
+              + pickOf('new', asTitle(phrase), 'A different game. Add it with this play.');
+            note.scrollIntoView({ block: 'nearest' });
             return;
           }
           if (found.choices) {
@@ -911,16 +1013,37 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           clearTimeout(retry);
           if (namesDown && el.isConnected) retry = setTimeout(() => { if (el.isConnected && namesDown) readNames(); }, 3000);
         });
-        box.addEventListener('input', () => { if (namesDown) readNames(); else follow(); }); // (out of reach: asked again as you type)
+        box.addEventListener('input', () => {
+          addDrafts.set(draftKey, box.value);
+          if (namesDown) readNames(); else follow(); // (out of reach: asked again as you type)
+        });
+        const again = el.querySelector('.add-draft');
+        if (addDrafts.get(draftKey)?.trim()) {
+          box.value = addDrafts.get(draftKey);
+          again.hidden = false;
+          say.redo();
+          again.querySelector('button').addEventListener('click', () => {
+            again.hidden = true;
+            box.value = '';
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+            box.focus();
+          });
+        }
+        // Cancel means it; a tap outside, Escape or Back may not
+        el.querySelector('.mf [data-close]')?.addEventListener('click', () => addDrafts.delete(draftKey));
         readNames();
         if (gp) {
-          gamePicker(gp, (g) => { byHand = true; take(g, 'hand'); }, () => {});
+          gamePicker(gp, (g) => { byHand = true; handNew = ''; take(g, 'hand'); }, () => {}, (title) => {
+            byHand = true; picked = null; handNew = title;
+            say.setGame(null, {});
+            freshNote(title); show();
+          });
           // Editing a suggested title must also unpick an automatic match.
           // Preserve the text being typed. Only clearing it hands control back.
           gp.addEventListener('input', () => {
             lookup++; loading = false;
             byHand = !!gp.value.trim();
-            picked = null;
+            picked = null; handNew = '';
             if (note) { note.hidden = true; delete note.dataset.offer; }
             say.setGame(null, {});
             if (!byHand) follow();
@@ -941,6 +1064,24 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         const ptMins = plays.reduce((a, p) => a + (p.minutes || 0), 0);
         const combined = sessions.length > 1 || (sessions.length && plays.length);
         const history = plays.length ? say.body(false) : null;
+        const title = newGame();
+        if (title) {
+          const request = fixCall('/add-play', { body: { title, sessions: sessions.map(sessionBody), plays: history ? (history.plays || [history]) : [] } });
+          if (dry) {
+            const r = await request(true);
+            return say.warn() ? { ...r, warn: esc(say.warn()) } : r;
+          }
+          await say.saveEras();
+          try {
+            const result = await request(false);
+            if (!result?.game_id || result.session_ids?.length !== sessions.length || result.playthrough_ids?.length !== plays.length || !result.change?.id) throw new Error('Missing play receipt');
+            addDrafts.delete(draftKey);
+            return result;
+          } catch (err) {
+            if (uncertainSave(err)) throw Object.assign(new Error('Check recent fixes before adding again.'), { checkPlay:true });
+            throw err;
+          }
+        }
         // Freeze the selected game and every row before awaiting a write.
         const id = picked.id;
         const expected_game = expectedGame(picked);
@@ -952,7 +1093,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         const request = fixCall(path, {body});
         if (dry) {
           const r = await request(true);
-          const warn = [say.warn(), combined ? 'These plays will save together. You can undo them in one step.' : '', assumedWords(ptMins)].filter(Boolean).join(' ');
+          const warn = [say.warn(), alreadyWords(r, picked.title), combined ? 'These plays will save together. You can undo them in one step.' : '', assumedWords(ptMins)].filter(Boolean).join(' ');
           return warn ? { ...r, warn: esc(warn) } : r;
         }
         await say.saveEras();
@@ -965,6 +1106,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
             if (history ? !result?.playthrough_id : (!result?.id || result.game_id !== id || result.minutes !== body.minutes))
               throw new Error('Missing play receipt');
           }
+          addDrafts.delete(draftKey);
           return result;
         } catch (err) {
           if (uncertainSave(err)) {
@@ -1060,9 +1202,19 @@ async function editSessionModal(id, onDone = rerender) {
       const clearedNote = (xs) => `<p class="fx-warn">${icon('info', 'ic-inline')}${xs.length > 1 ? 'Started and Ended' : xs[0] === 'started' ? 'Started' : 'Ended'} can’t be left empty: a session keeps its times. Pick a new time, or Cancel to leave ${xs.length > 1 ? 'them' : 'it'} as ${xs.length > 1 ? 'they were' : 'it was'}.</p>`;
       let seq = 0; let t;
       const save = el.querySelector('#s-save');
+      // a wrong day in one of the two boxes: 2h of play that starts Monday and ends Friday
+      const longStretch = () => {
+        const [a, z] = ['started', 'ended'].map((n) => new Date(v(n).value).getTime());
+        const changed = ['started', 'ended'].some((n) => v(n).value !== v(n).defaultValue);
+        const minutes = local && !inferred ? Number(v('minutes').value) : s.minutes;
+        return changed && z - a > 24 * 3600e3 && minutes * 60e3 < (z - a) / 2
+          ? `<p class="fx-warn" role="alert">${icon('info', 'ic-inline')}That is ${Math.round((z - a) / 864e4) / 10} days from start to end, for ${fmtMin(minutes)} of play. Check the two dates, or choose Save anyway.</p>` : '';
+      };
+      const calm = () => { delete save.dataset.anyway; save.textContent = 'Save'; };
       const preview = () => {
         clearTimeout(t);
         ++seq;
+        calm();
         if (save.disabled) return;
         t = setTimeout(async () => {
           if (cleared().length) { ++seq; out.innerHTML = clearedNote(cleared()); return; }
@@ -1071,7 +1223,7 @@ async function editSessionModal(id, onDone = rerender) {
           if (Object.keys(b).every((k) => k === 'note')) { out.innerHTML = `<p class="fx-note">${icon('check', 'ic-inline')}Only the note changes.</p>`; return; }
           try {
             const p = await fixCall(path, { method: 'PATCH', body: b })(true);
-            if (my === seq && el.isConnected) out.innerHTML = effectHtml(p.effect, p.kind);
+            if (my === seq && el.isConnected) out.innerHTML = longStretch() + effectHtml(p.effect, p.kind);
           } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(explain(e))}</p>`; }
         }, 250);
       };
@@ -1101,6 +1253,15 @@ async function editSessionModal(id, onDone = rerender) {
         if (gone.length) { clearTimeout(t); ++seq; out.innerHTML = clearedNote(gone); v(gone[0]).focus(); return; }
         const b = body();
         if (!Object.keys(b).length) { close(); return; }
+        const stretch = longStretch();
+        if (stretch && !save.dataset.anyway) {
+          clearTimeout(t); ++seq;
+          out.innerHTML = stretch;
+          out.scrollIntoView({ block: 'nearest' });
+          save.dataset.anyway = '1';
+          save.textContent = 'Save anyway';
+          return;
+        }
         clearTimeout(t);
         ++seq;
         save.disabled = remove.disabled = true;

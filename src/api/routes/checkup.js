@@ -77,7 +77,7 @@ export function register(r, app, ctx) {
     if (!picks.length && !skips.length) throw new HttpError(400, 'items or skip must name at least one game');
     const keys = skips.filter((s) => !picks.some((p) => p.game_id === s.game_id)).map((s) => checkKey(id, s.game_id));
     const n = picks.length;
-    const label = n ? `Added ${plural(n, WORD[id])} from the Checkup` : `Kept ${plural(keys.length, 'game')} out of the ${WORD[id]} check`;
+    const label = n ? `Added ${plural(n, WORD[id])} in one go` : `Kept ${plural(keys.length, 'game')} out of the ${WORD[id]} check`;
     return fix(c, { kind: 'checkup', label, scope: { games: picks.map((p) => p.game_id), keys } }, () => {
       const out = applyFill(db, id, picks);
       const keep = db.prepare('INSERT INTO dismissed_duplicates(key, created_at) VALUES (?, ?) ON CONFLICT(key) DO NOTHING');

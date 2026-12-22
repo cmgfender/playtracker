@@ -10,7 +10,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { dataVersion } from '../../services/stats.js';
 import path from 'node:path';
-import { importRows, exportChunks, parseCsv } from '../../services/importer.js';
+import { importRows, describeFile, plainTitles, exportChunks, parseCsv } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
 import { reconcileAssumed } from '../../services/assumed.js';
 import { readZip, isZip } from '../../services/zip.js';
@@ -75,19 +75,19 @@ export function register(r, app, ctx) {
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
     let rows;
-    if (c.rawType === 'csv') rows = parseCsv(c.rawBody);
+    if (c.rawType === 'csv') rows = plainTitles(c.rawBody) || parseCsv(c.rawBody);
     else if (Array.isArray(c.body)) rows = c.body;
     else if (Array.isArray(c.body.games)) rows = c.body.games;
-    else if (typeof c.body.csv === 'string') rows = parseCsv(c.body.csv);
-    else throw new HttpError(400, 'Send a CSV body, a JSON array, or { games: [...] }');
+    else if (typeof c.body.csv === 'string') rows = plainTitles(c.body.csv) || parseCsv(c.body.csv);
+    else throw new HttpError(400, 'No list of games found in this file. It has to be a CSV with a title column, or JSON with a list of games ([...] or { "games": [...] }).');
     // ENGINE-12: a file with no title column imported nameless rows under whatever came first
     if (rows.length && !rows.some((x) => x && typeof x === 'object' && ['title', 'name', 'game'].some((k) => k in x))) {
-      throw new HttpError(400, `This file has no title column. Name the column with the game titles "title" (see Settings › Import for the columns ${BRAND.name} reads).`);
+      throw new HttpError(400, `This file has no title column. Its first line has to name the columns, and the one with the game titles is called "title" (see Settings › Import for the columns ${BRAND.name} reads).`);
     }
     return importBatch(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
-      return res;
+      return dry(c) ? { ...res, ...describeFile(rows) } : res;
     }, rows.length > 0);
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
