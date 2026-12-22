@@ -3456,6 +3456,26 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 }
 /* one very long word (German titles have them) breaks inside its card instead of widening the page */
 .lg-ch > *, .item .ttl, .tile .t, #view h1, #view li { overflow-wrap: anywhere; }
+/* the app's page moves (app.js swapPage): the page slides, the bars stay; the timing is iOS's own push */
+html[data-slide] .topbar { view-transition-name: topbar; }
+html[data-slide] .tabbar { view-transition-name: tabbar; }
+html[data-slide]::view-transition { pointer-events: none; }
+html[data-slide]::view-transition-group(*) { animation-duration: .35s; }
+html[data-slide]::view-transition-old(root), html[data-slide]::view-transition-new(root) { mix-blend-mode: normal; animation: .35s cubic-bezier(.32, .72, 0, 1) both; }
+html[data-slide=push]::view-transition-old(root) { animation-name: page-under; }
+html[data-slide=push]::view-transition-new(root) { animation-name: page-over; box-shadow: 0 0 24px rgb(0 0 0 / .25); }
+html[data-slide=pop]::view-transition-old(root) { z-index: 1; animation-name: page-over; animation-direction: reverse; animation-timing-function: cubic-bezier(1, 0, .68, .28); box-shadow: 0 0 24px rgb(0 0 0 / .25); }
+html[data-slide=pop]::view-transition-new(root) { animation-name: page-under; animation-direction: reverse; animation-timing-function: cubic-bezier(1, 0, .68, .28); }
+@keyframes page-over { from { transform: translateX(100%); } }
+@keyframes page-under { to { transform: translateX(-30%); filter: brightness(.85); } }
+html.in-app #view .fade-in { animation: none; } /* (it arrives by sliding, not by fading) */
+/* a page's name at iOS's large title size */
+@media (max-width: 860px) {
+  html.in-app .page-h h1 { font-size: min(2rem, 44px); line-height: 1.15; letter-spacing: -.02em; overflow-wrap: break-word; }
+}
+/* touch and hold: a game answers with iOS's menu, every other link with nothing (no browser preview) */
+html.game-menus a { -webkit-touch-callout: none; }
+html.game-menus a[href^="/game/"] { -webkit-touch-callout: default; }
 /* the app's bar already has Back */
 html.in-app .tidy-back { display: none; }
 html.in-app .page-h:not(:has(h1)):has(.tidy-back) { display: none; }
