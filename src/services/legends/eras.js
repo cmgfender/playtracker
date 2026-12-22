@@ -2,6 +2,7 @@
 // each a legend of what you played in it. Kept in settings (key legend_eras), so they travel with
 // backups and need no schema of their own.
 
+import { playMemo } from '../stats.js';
 import { gameMonthsTo } from '../play-months.js';
 import { HttpError, scanRows } from '../../util.js';
 import { GENS } from './catalog.js';
@@ -107,6 +108,69 @@ export function dismissEra(settings, key) {
 }
 
 /**
+ * What suggestEras() reads of play up to `today`, kept until play changes: { months: Map YYYY-MM ->
+ * { total, plats: Map platform -> minutes }, gameRuns: the stretches one game led that lasted, [{ game_id,
+ * from, to (YYYY-MM), months, mine (its minutes), all (everything's), played (months with play), led (of them) }] }.
+ * (Only what comes of each month's games is kept, not the games: a big library has tens of thousands.)
+ */
+function chapters(db, today, byPlace) {
+  return playMemo(db, `era-chapters:${today}:${byPlace ? 'places' : 'platforms'}`, () => {
+    // By game, then platform: of two played as much in a month the lower id leads it, and a game's
+    // platforms are next to each other, so they add straight onto its month.
+    const months = new Map();
+    // (with `places` no platform is asked for, and the months Legends has read will do)
+    const rows = (byPlace && gameMonthsTo(db, today)) || scanRows(db, `SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e
+        FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform ORDER BY k, game_id, platform`, today);
+    let game = null; // the game being added up, and its month
+    const put = () => { if (game) months.get(game.k).games.add(game); };
+    for (const r of rows) {
+      if (!months.has(r.k)) months.set(r.k, { total: 0, games: monthGames(), plats: new Map() });
+      const x = months.get(r.k);
+      if (game && game.k === r.k && game.game_id === r.game_id) { game.m += r.m; game.e += r.e; }
+      else { put(); game = { k: r.k, game_id: r.game_id, m: r.m, e: r.e }; }
+      x.total += r.m;
+      if (!byPlace) x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);
+    }
+    put();
+    if (!months.size) return { months, gameRuns: [] };
+    // the stretches one game led: the career's chapters (insights.js segmentEras, the same ones the
+    // timeline and the TV tell), the ones that lasted
+    const keys = [...months.keys()].sort();
+    const span = [];
+    for (let n = ym(keys[0]); n <= ym(keys.at(-1)); n++) {
+      const k = ymKey(n); const x = months.get(k);
+      span.push({ month: k, games: x?.games || [] });
+    }
+    // a game's chapters a short pause apart (a month off, a month of this and that) are one era of it
+    const gameRuns = [];
+    let gap = [];
+    for (const c of segmentEras(span)) {
+      if (c.kind !== 'game') { gap.push(c); continue; }
+      const last = gameRuns.at(-1);
+      const pause = gap.reduce((t, x) => t + x.months, 0);
+      if (last && last.game_id === c.game_id && pause <= GAP_MONTHS) last.to = c.to;
+      else gameRuns.push({ game_id: c.game_id, from: c.from, to: c.to });
+      gap = [];
+    }
+    return {
+      months: new Map([...months].map(([k, x]) => [k, { total: x.total, plats: x.plats }])),
+      gameRuns: gameRuns.flatMap((c) => {
+        // (a run's months are spread out one run at a time, then let go)
+        const within = span.filter((x) => x.month >= c.from && x.month <= c.to).map((x) => ({ month: x.month, games: [...x.games] }));
+        if (within.length < MIN_MONTHS) return [];
+        const played = within.filter((x) => x.games.length);
+        return [{
+          ...c, months: within.length, played: played.length,
+          mine: within.reduce((t, x) => t + (x.games.find((y) => y.game_id === c.game_id)?.m || 0), 0),
+          all: within.reduce((t, x) => t + x.games.reduce((u, y) => u + y.m, 0), 0),
+          led: played.filter((x) => x.games.reduce((t, y) => (y.m > t.m ? y : t)).game_id === c.game_id).length,
+        }];
+      }),
+    };
+  });
+}
+
+/**
  * Stretches of a career that stand out by themselves, each one an era to adopt: the months one game
  * kept coming back and was played more than any other ("The Fortnite years"), and the years one console
  * held nearly all the play ("The Xbox 360 years", when another had its own) or, between them, one
@@ -116,64 +180,23 @@ export function dismissEra(settings, key) {
  * [{ key, name, from (YYYY-MM-DD), to (YYYY-MM-DD | null: still going), minutes, why, game?: { id, title, cover_url } }]
  */
 export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, consoleEnds = null, limit = 4 } = {}) {
-  // By game, then platform: of two played as much in a month the lower id leads it, and a game's
-  // platforms are next to each other, so they add straight onto its month.
-  const months = new Map();
-  // (with `places` no platform is asked for, and the months Legends has read will do)
-  const rows = (places && gameMonthsTo(db, today)) || scanRows(db, `SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e
-      FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform ORDER BY k, game_id, platform`, today);
-  let game = null; // the game being added up, and its month
-  const put = () => { if (game) months.get(game.k).games.add(game); };
-  for (const r of rows) {
-    if (!months.has(r.k)) months.set(r.k, { total: 0, games: monthGames(), plats: new Map() });
-    const x = months.get(r.k);
-    if (game && game.k === r.k && game.game_id === r.game_id) { game.m += r.m; game.e += r.e; }
-    else { put(); game = { k: r.k, game_id: r.game_id, m: r.m, e: r.e }; }
-    x.total += r.m;
-    if (!places) x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);
-  }
-  put();
+  const { months, gameRuns } = chapters(db, today, !!places);
   if (!months.size) return [];
   const nowYm = ym(today.slice(0, 7));
   const out = [];
-  // the stretches one game led: the career's chapters (insights.js segmentEras, the same ones the
-  // timeline and the TV tell), the ones that lasted
-  const keys = [...months.keys()].sort();
-  const span = [];
-  for (let n = ym(keys[0]); n <= ym(keys.at(-1)); n++) {
-    const k = ymKey(n); const x = months.get(k);
-    span.push({ month: k, games: x?.games || [] });
-  }
   const title = db.prepare('SELECT id, title, cover_url FROM games WHERE id = ?');
-  // a game's chapters a short pause apart (a month off, a month of this and that) are one era of it
-  const gameRuns = [];
-  let gap = [];
-  for (const c of segmentEras(span)) {
-    if (c.kind !== 'game') { gap.push(c); continue; }
-    const last = gameRuns.at(-1);
-    const pause = gap.reduce((t, x) => t + x.months, 0);
-    if (last && last.game_id === c.game_id && pause <= GAP_MONTHS) last.to = c.to;
-    else gameRuns.push({ game_id: c.game_id, from: c.from, to: c.to });
-    gap = [];
-  }
   const seen = new Set();
   for (const c of gameRuns) {
-    const within = span.filter((x) => x.month >= c.from && x.month <= c.to).map((x) => ({ month: x.month, games: [...x.games] }));
-    const n = within.length;
-    if (n < MIN_MONTHS) continue;
     const g = title.get(c.game_id);
     if (!g) continue;
-    const mine = within.reduce((t, x) => t + (x.games.find((y) => y.game_id === c.game_id)?.m || 0), 0);
-    const all = within.reduce((t, x) => t + x.games.reduce((u, y) => u + y.m, 0), 0);
-    const played = within.filter((x) => x.games.length);
-    const led = played.filter((x) => x.games.reduce((t, y) => (y.m > t.m ? y : t)).game_id === c.game_id).length;
+    const { months: n, mine, all, played, led } = c;
     const going = ym(c.to) >= nowYm - 1;
     const pct = Math.round((mine / (all || 1)) * 100);
     const key = `game:${c.game_id}:${c.from.slice(0, 4)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ key, name: eraName(g.title, n), from: `${c.from}-01`, to: going ? null : lastDay(c.to), minutes: Math.round(mine),
-      why: led === played.length ? `Your most played game every month you played, ${pct}% of your play then` : `${pct}% of your play over ${n} months, the most played in ${led} of them`, game: g });
+      why: led === played ? `Your most played game every month you played, ${pct}% of your play then` : `${pct}% of your play over ${n} months, the most played in ${led} of them`, game: g });
   }
   // the years a place held: a console (or Steam, a PC) with nearly all of a year's play - else one
   // console generation, between its consoles ("The PlayStation and N64 years") - two years or more in a

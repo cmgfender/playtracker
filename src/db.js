@@ -626,7 +626,7 @@ function trackPlay(db) {
     CREATE TEMP TRIGGER play_state_insert AFTER INSERT ON main.play_days ${played(`NEW.day < '${since}'`)};
     CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${played(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
     CREATE TEMP TRIGGER play_state_delete AFTER DELETE ON main.play_days ${played(`OLD.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF entry_id, kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${played(`${early('OLD')} OR ${early('NEW')}`)};
+    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${played(`${early('OLD')} OR ${early('NEW')}`)};
     CREATE TEMP TRIGGER play_state_unlock AFTER INSERT ON main.achievements ${changed('unlocks')};
     CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${changed('unlocks')};
     CREATE TEMP TRIGGER play_state_relock AFTER DELETE ON main.achievements ${changed('unlocks')};

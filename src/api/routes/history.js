@@ -540,13 +540,13 @@ export function register(r, app, ctx) {
       const where = `e.baseline_min > 0 AND e.excluded = 0 AND json_extract(e.hist, '$.manual') IS NULL
         AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''}`;
       const args = platform ? [platform] : [];
-      const rows = db.prepare(`SELECT * FROM (SELECT e.id, e.platform, e.baseline_min, e.hist, e.game_id, g.title, g.cover_url, a.name account_name,
-          (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
-             FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc
-        FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id WHERE ${where})
-        WHERE unc > 0 ORDER BY unc DESC, id LIMIT ? OFFSET ?`).all(...args, limit, offset);
-      const total = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(unc), 0) m FROM (SELECT (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
-          FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc FROM entries e WHERE ${where}) WHERE unc > 0`).get(...args);
+      // (how uncertain each copy is, summed once: for the count, the total and which ones this page shows)
+      const unsure = db.prepare(`SELECT * FROM (SELECT e.id, (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
+          FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc FROM entries e WHERE ${where}) WHERE unc > 0 ORDER BY unc DESC, id`).all(...args);
+      const total = { n: unsure.length, m: unsure.reduce((t, x) => t + x.unc, 0) };
+      const copy = db.prepare(`SELECT e.id, e.platform, e.baseline_min, e.hist, e.game_id, g.title, g.cover_url, a.name account_name
+        FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id WHERE e.id = ?`);
+      const rows = unsure.slice(offset, offset + limit).map((x) => ({ ...copy.get(x.id), unc: x.unc }));
       const meter = Object.fromEntries(['high', 'medium', 'low', 'undated', 'manual'].map((k) => [k, 0]));
       for (const r of db.prepare(`SELECT CASE WHEN json_extract(e.hist, '$.manual') IS NOT NULL THEN 'manual' WHEN s.kind = 'baseline' THEN 'undated' ELSE s.confidence END k, SUM(s.minutes) m
           FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY k`).all()) meter[r.k || 'low'] = (meter[r.k || 'low'] || 0) + r.m;

@@ -99,7 +99,7 @@ function sameDays(got, want, msg = '') {
 }
 
 const PAGES = ['/summary', '/stats/facts?limit=50', '/stats/milestones?limit=200', '/stats/records', '/stats/findings', '/stats/timeline?range=all', '/stats/punchcard',
-  '/stats/years', '/legends', '/franchises', '/stats/trophy-case', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/games/1', '/stats/lifetime'];
+  '/stats/years', '/legends', '/franchises', '/stats/trophy-case', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/games/1', '/stats/lifetime', '/stats/style', '/stats/style?range=all', '/stats/style?range=all&platform=steam', '/history/review'];
 const steady = (v) => JSON.stringify(v, (k, x) => (/^(generated_at|now|as_of|server_time)$/.test(k) ? undefined : x));
 
 describe('streak days', () => {
@@ -145,6 +145,7 @@ describe('answers kept while play stays the same', () => {
       'a day taken away': `DELETE FROM play_days WHERE session_id = ${one}`,
       'every day taken away': 'DELETE FROM play_days',
       "a sitting's window": `UPDATE sessions SET window_start = window_start - 60000 WHERE id = ${one}`,
+      'where a sitting came from': `UPDATE sessions SET source = 'import' WHERE id = ${one}`,
       'what a sitting rests on': `UPDATE sessions SET basis = 'gap' WHERE id = ${one}`,
     })) {
       play();
@@ -191,6 +192,8 @@ describe('answers kept while play stays the same', () => {
     assert.equal(joined(), was);
     const alone = () => playRows(db, 'SELECT SUM(minutes) m FROM play_days WHERE day > ?', '2000-01-01');
     assert.equal(alone(), alone(), 'one of play alone is');
+    const byGame = () => playRows(db, 'SELECT game_id, entry_id, SUM(minutes) m FROM play_days GROUP BY game_id, entry_id');
+    assert.equal(byGame(), byGame(), "its own game and copy columns are play's too");
   });
 
   test("another connection's play is seen", () => {
