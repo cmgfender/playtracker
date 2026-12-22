@@ -2,6 +2,7 @@
 // each a legend of what you played in it. Kept in settings (key legend_eras), so they travel with
 // backups and need no schema of their own.
 
+import { playMonthsTo } from '../play-months.js';
 import { HttpError } from '../../util.js';
 import { GENS } from './catalog.js';
 import { keyGeneration, consoleLaunch } from './consoles.js';
@@ -116,7 +117,10 @@ export function dismissEra(settings, key) {
  */
 export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, consoleEnds = null, limit = 4 } = {}) {
   const months = new Map(); // ym -> { total, games: Map id -> minutes, est: Map id -> estimated minutes, plats: Map }
-  for (const r of db.prepare(`SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform`).all(today)) {
+  // (by game, then platform: of two played as much in a month, the lower id leads it)
+  const rows = playMonthsTo(db, today)?.map((r) => ({ k: r.ym, game_id: r.game_id, platform: r.platform, m: r.m, e: r.e })).sort((a, b) => a.game_id - b.game_id || (a.platform < b.platform ? -1 : a.platform > b.platform ? 1 : 0))
+    ?? db.prepare(`SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform`).all(today);
+  for (const r of rows) {
     if (!months.has(r.k)) months.set(r.k, { total: 0, games: new Map(), est: new Map(), plats: new Map() });
     const x = months.get(r.k);
     x.total += r.m; x.games.set(r.game_id, (x.games.get(r.game_id) || 0) + r.m); x.est.set(r.game_id, (x.est.get(r.game_id) || 0) + r.e); x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);

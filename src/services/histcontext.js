@@ -54,8 +54,11 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /**
  * The evidence about one entry's history. null when the entry has none (no pre-tracking minutes).
  * `window` overrides the window conflicts are checked against (a window about to be set).
+ * `shared`: for a caller that goes through many copies and shows none of `others` (left out then): one
+ * object handed to every call, which keeps what belongs to the game instead of reading it again for
+ * each of its copies (a game with 1,500 copies read 1,500 times 1,500 of them: 5 seconds a page).
  */
-export function historyContext(db, entryId, { window = null } = {}) {
+export function historyContext(db, entryId, { window = null, shared = null } = {}) {
   const e = db.prepare('SELECT e.*, a.name account_name, a.state account_state FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.id = ?').get(entryId);
   if (!e || !(e.baseline_min > 0)) return null;
   const h = JSON.parse(e.hist || '{}');
@@ -72,9 +75,10 @@ export function historyContext(db, entryId, { window = null } = {}) {
   for (const a of pre) byMonth.set(monthKey(a.t), (byMonth.get(monthKey(a.t)) || 0) + 1);
   // (the game's entries first, then each one's play sessions by index: without table statistics
   // SQLite would walk every play session in the library instead)
-  const tracked = db.prepare(`SELECT MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, COUNT(*) n FROM sessions s
+  const tracked = shared?.[e.game_id] ?? db.prepare(`SELECT MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, COUNT(*) n FROM sessions s
     WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind = 'play'`).get(e.game_id);
-  const others = db.prepare('SELECT e.id, e.platform, e.baseline_min, e.hist, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.id <> ? AND e.baseline_min > 0 AND e.excluded = 0')
+  if (shared) shared[e.game_id] = tracked;
+  const others = shared ? undefined : db.prepare('SELECT e.id, e.platform, e.baseline_min, e.hist, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.id <> ? AND e.baseline_min > 0 AND e.excluded = 0')
     .all(e.game_id, entryId).map((o) => {
       const oh = JSON.parse(o.hist || '{}');
       return { entry_id: o.id, platform: o.platform, account_name: o.account_name, minutes: o.baseline_min, window: oh.inference?.window || null, manual: !!(oh.manual?.start || oh.manual?.end) };

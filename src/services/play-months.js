@@ -1,0 +1,43 @@
+// Every copy's play by month, read once: Legends, the eras found in your play, the career's timeline
+// and the TV's look back each want the days of play summed some way by month or year. Each summed the
+// whole table for itself (40,000 rows and more on a big library); they add up from this one instead.
+
+import { playMemo } from './stats.js';
+
+/**
+ * Each month of each copy with play that counts, by copy then month: [{ entry_id, game_id, platform,
+ *   ym (YYYY-MM), m (minutes), e (of them estimated), f (first day), l (last day), d (days) }]
+ */
+export function playMonths(db) {
+  return playMemo(db, 'play-months', () => {
+    const rows = db.prepare(`SELECT entry_id, game_id, platform, substr(day, 1, 7) ym, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
+      FROM play_days WHERE excluded = 0 GROUP BY entry_id, ym ORDER BY entry_id, ym`).all();
+    playMemo(db, 'play-last', () => rows.reduce((t, r) => (r.l > t ? r.l : t), ''));
+    return rows;
+  });
+}
+
+/** playMonths, when nothing is dated after `today` (a clock set back, a platform's future date): else null. */
+export const playMonthsTo = (db, today) => { const rows = playMonths(db); return playMemo(db, 'play-last', () => '') > today ? null : rows; };
+
+/**
+ * Each month of each game: [{ game_id, k (YYYY-MM), m, e, first, last }], by game then month; null
+ * when something is dated after `today`. ifRead: only from months already read (null otherwise),
+ * for an answer that needs nothing else of them and is quicker asking for its own.
+ */
+export function gameMonthsTo(db, today, { ifRead = false } = {}) {
+  if (ifRead && !playMemo.has(db, 'play-months')) return null;
+  const rows = playMonthsTo(db, today);
+  return rows && playMemo(db, 'game-months', () => {
+    const by = new Map();
+    for (const r of rows) {
+      let g = by.get(r.game_id); if (!g) by.set(r.game_id, g = new Map());
+      const x = g.get(r.ym);
+      if (!x) { g.set(r.ym, { game_id: r.game_id, k: r.ym, m: r.m, e: r.e, first: r.f, last: r.l }); continue; }
+      x.m += r.m; x.e += r.e;
+      if (r.f < x.first) x.first = r.f;
+      if (r.l > x.last) x.last = r.l;
+    }
+    return [...by.keys()].sort((a, b) => a - b).flatMap((id) => [...by.get(id).values()].sort((a, b) => (a.k < b.k ? -1 : 1)));
+  });
+}

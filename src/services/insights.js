@@ -1,3 +1,4 @@
+import { gameMonthsTo } from './play-months.js';
 import { catalogConflicts } from './catalog-conflicts.js';
 // Richer stats for charts: punchcard, session lengths, platform / device stacks, "when did I
 // play what" timelines, a game's curve, the library overview, year over year and records.
@@ -217,7 +218,8 @@ export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = n
   return memo(db, `weekday-min:${fromDay}:${toDay}:${gameId}:${platform}`, () => {
     const minutes = zeros(7);
     const fp = filter('p', { fromDay, toDay, gameId, platform, estimates: 'exclude' });
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m ${fp.sql} GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
+    // (the weekday is asked of each day once, not of every row of play on it)
+    for (const row of scanRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, SUM(m) m FROM (SELECT p.day day, SUM(p.minutes) m ${fp.sql} GROUP BY p.day) GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
@@ -242,7 +244,7 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
     const fh = filter('h', q);
     const grid = Array.from({ length: 7 }, () => zeros(24));
     // day is a local calendar date, so SQLite's weekday of it is the local weekday (0 = Sunday)
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', h.day) AS INTEGER) w, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY w, h.hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
+    for (const row of scanRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, hour, SUM(m) m FROM (SELECT h.day day, h.hour hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.day, h.hour) GROUP BY w, hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
     const fp = filter('p', q);
     const tracked = db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${fp.sql}`).get(...fp.args).m;
     const weekday = grid.map((row) => row.reduce((a, b) => a + b, 0));
@@ -372,7 +374,8 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     const key = keyer(g, weekStartsOn);
     const f = filter('p', { fromDay: p.fromDay, toDay: p.toDay, platform, estimates });
     // one pass per (game, calendar month): the top games, how many were played, and each month's leader
-    const gm = gamePeriods(db, f, p);
+    // (the whole career: added up from the months Legends has read, when it has)
+    const gm = (range === 'all' && !platform && estimates === 'include' && gameMonthsTo(db, p.toDay, { ifRead: true })) || gamePeriods(db, f, p);
     const games = perGame(gm);
     const top = games.slice(0, limit);
     const ids = top.map((t) => t.game_id);

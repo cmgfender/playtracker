@@ -1,0 +1,232 @@
+// What is worked out from play is kept until play changes (services/stats.js playMemo, db.js
+// trackPlay), and big reads are summed in SQL. Two ways to be wrong: an answer that outlives the
+// play it came from, and a sum that counts differently. So a library that has been changed in every
+// way must answer exactly like the same file opened afresh, and the streak's rule is checked
+// against the rule written out plainly.
+process.env.TZ = 'America/New_York';
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../../src/server.js';
+import { openDb } from '../../src/db.js';
+import { playMemo, dailyTotals, streakDays } from '../../src/services/stats.js';
+import { playMonths, playMonthsTo, gameMonthsTo } from '../../src/services/play-months.js';
+import { rebuildRollups, flushRollups } from '../../src/services/rollup.js';
+import { historyContext } from '../../src/services/histcontext.js';
+import { clock, local } from './helpers/sessions-stats-harness.js';
+
+const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-play-'));
+before(() => clock.install(local(2026, 12, 22, 14, 0))); // one instant: two libraries asked a moment apart agree
+after(() => { clock.uninstall(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+/** The same numbers every run. */
+function seeded(seed) {
+  let s = seed >>> 0;
+  const next = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+  return { next, int: (n) => Math.floor(next() * n), pick: (l) => l[Math.floor(next() * l.length)] };
+}
+async function serve(dbFile) {
+  const { server, app, close } = createApp({ dbFile, password: '', log: quiet, scheduler: false });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}/api/v1`;
+  const call = async (method, p, body) => {
+    const res = await fetch(base + p, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+    const json = await res.json().catch(() => null);
+    assert.ok(res.ok, `${method} ${p}: ${res.status} ${JSON.stringify(json)}`);
+    return json;
+  };
+  return { db: app.db, close, get: (p) => call('GET', p), post: (p, b) => call('POST', p, b), patch: (p, b) => call('PATCH', p, b), del: (p) => call('DELETE', p) };
+}
+
+/** 24 games on four platforms, 700 sittings of every kind, ending a day before now. */
+async function fill(h, seed) {
+  const r = seeded(seed); const now = Date.now();
+  await h.post('/import', { games: Array.from({ length: 24 }, (_, i) => ({ title: `Kept ${i}`, platform: r.pick(['steam', 'xbox', 'psn', 'nintendo']), playtime_minutes: 200 + i * 40, last_played: new Date(now - r.int(700) * DAY).toISOString() })) });
+  const entries = h.db.prepare('SELECT id FROM entries').all();
+  const add = h.db.prepare(`INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, basis, kind, source, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'play', 'sync', ?)`);
+  h.db.exec('BEGIN');
+  for (let i = 0; i < 700; i++) {
+    const m = 10 + r.int(300); const end = now - DAY - r.int(800 * 24 * 60) * MIN; const how = r.next();
+    if (how < 0.4) add.run(r.pick(entries).id, m, end - m * MIN, end, end - m * MIN, end, null, end); // timed
+    else if (how < 0.5) add.run(r.pick(entries).id, m, end - 5 * DAY, end, null, null, 'gap', end);
+    else if (how < 0.75) { // about midnight, in a window that may only just hold it
+      const night = new Date(end); night.setHours(0, 0, 0, 0);
+      add.run(r.pick(entries).id, m, night - Math.round(m * MIN * r.next()), night.getTime() + Math.round(m * MIN * (0.5 + r.next())), null, null, null, end);
+    } else add.run(r.pick(entries).id, m, end - Math.round((1 + r.next() * 4) * m * MIN), end, null, null, null, end);
+  }
+  h.db.exec('COMMIT');
+  rebuildRollups(h.db);
+}
+
+// ---------------------------------------------------------------- the streak's rule, written out
+function plainStreakDays(db, { gameId, platform } = {}) {
+  const out = new Map();
+  const add = (day, m) => out.set(day, (out.get(day) || 0) + m);
+  const nextDay = (t) => { const d = new Date(t); d.setHours(24, 0, 0, 0); return d.getTime(); };
+  const sittings = new Map();
+  for (const p of db.prepare(`SELECT p.session_id, p.day, p.minutes, s.kind, s.basis, s.minutes total, s.started_at, s.ended_at, s.window_start a, s.window_end b
+    FROM play_days p LEFT JOIN sessions s ON s.id = p.session_id
+    WHERE p.excluded = 0 AND p.estimated = 0 AND (? IS NULL OR p.game_id = ?) AND (? IS NULL OR p.platform = ?) ORDER BY p.day`).all(gameId ?? null, gameId ?? null, platform ?? null, platform ?? null)) {
+    if (!sittings.has(p.session_id)) sittings.set(p.session_id, []);
+    sittings.get(p.session_id).push(p);
+  }
+  for (const days of sittings.values()) {
+    const s = days[0]; const timed = s.started_at != null && s.ended_at != null;
+    let spread = s.kind !== 'play' || s.basis === 'gap' || timed;
+    if (!spread && s.a && s.b) {
+      const long = s.total * MIN; const midnight = nextDay(s.a);
+      spread = s.b - s.a >= long && s.b - s.a <= 2 * (long - MIN) && midnight < s.b && s.b <= nextDay(midnight) && long - Math.max(midnight - s.a, s.b - midnight) >= MIN;
+    }
+    if (spread) for (const d of days) add(d.day, d.minutes);
+    else add(days.reduce((t, d) => (d.minutes > t.minutes ? d : t)).day, s.total);
+  }
+  return out;
+}
+const rounded = (m) => [...m].map(([d, v]) => [d, Math.round(v * 1000) / 1000]).filter(([, v]) => v > 0).sort();
+/** The same days with the same minutes (sums in another order differ in the last digits), and the same of them count. */
+function sameDays(got, want, msg = '') {
+  const days = new Set([...got.keys(), ...want.keys()]);
+  for (const d of days) assert.ok(Math.abs((got.get(d) || 0) - (want.get(d) || 0)) < 1e-6, `${msg} ${d}: ${got.get(d)}, expected ${want.get(d)}`);
+}
+
+const PAGES = ['/summary', '/stats/facts?limit=50', '/stats/milestones?limit=200', '/stats/records', '/stats/findings', '/stats/timeline?range=all', '/stats/punchcard',
+  '/stats/years', '/legends', '/franchises', '/stats/trophy-case', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/games/1', '/stats/lifetime'];
+const steady = (v) => JSON.stringify(v, (k, x) => (/^(generated_at|now|as_of|server_time)$/.test(k) ? undefined : x));
+
+describe('streak days', () => {
+  for (const seed of [11, 12, 13]) test(`agree with the plain rule (library ${seed})`, async () => {
+    const h = await serve(path.join(dir, `streak-${seed}.db`));
+    try {
+      await fill(h, seed);
+      sameDays(streakDays(h.db), plainStreakDays(h.db));
+      for (const platform of ['steam', 'xbox', 'psn']) sameDays(streakDays(h.db, { platform }), plainStreakDays(h.db, { platform }), platform);
+      for (const gameId of [1, 2, 3, 9]) sameDays(streakDays(h.db, { gameId }), plainStreakDays(h.db, { gameId }), `game ${gameId}`);
+    } finally { await h.close(); }
+  });
+});
+
+test('one minute across midnight is a day played', async () => {
+  const h = await serve(path.join(dir, 'minute.db'));
+  try {
+    await h.post('/import', { games: [{ title: 'Minute', platform: 'steam', playtime_minutes: 60 }] });
+    const add = h.db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, kind, source, created_at) VALUES (1, 1, ?, ?, 'play', 'sync', ?)");
+    for (let i = 1; i <= 60; i++) { const night = local(2026, 12, 22 - i); add.run(night - (i % 7 + 1) * 7_100, night + 55_000 + i * 977, night); }
+    flushRollups(h.db);
+    const days = streakDays(h.db);
+    assert.equal(days.size, 60);
+    for (const [d, m] of days) assert.equal(m, 1, d);
+  } finally { await h.close(); }
+});
+
+describe('answers kept while play stays the same', () => {
+  let h; const file = path.join(dir, 'kept.db');
+  before(async () => { h = await serve(file); await fill(h, 5); });
+  after(() => h.close());
+  const kept = () => { let ran = 0; playMemo(h.db, 'probe', () => { ran++; return 1; }); return !ran; };
+  const play = () => { kept(); assert.ok(kept(), 'kept at rest'); };
+
+  test('a status, a note and a cover leave them; every kind of play change drops them', () => {
+    const { db } = h;
+    play();
+    db.exec("UPDATE games SET status = 'playing' WHERE id = 2; UPDATE sessions SET note = 'late' WHERE id = 3; UPDATE games SET cover_url = NULL WHERE id = 1");
+    assert.ok(kept(), 'nothing about play changed');
+    const one = db.prepare("SELECT s.id FROM sessions s JOIN play_days p ON p.session_id = s.id WHERE s.kind = 'play' LIMIT 1").get().id;
+    for (const [what, sql] of Object.entries({
+      'minutes on a day': `UPDATE play_days SET minutes = minutes + 1 WHERE session_id = ${one}`,
+      'a day taken away': `DELETE FROM play_days WHERE session_id = ${one}`,
+      'every day taken away': 'DELETE FROM play_days',
+      "a sitting's window": `UPDATE sessions SET window_start = window_start - 60000 WHERE id = ${one}`,
+      'what a sitting rests on': `UPDATE sessions SET basis = 'gap' WHERE id = ${one}`,
+    })) {
+      play();
+      db.exec('BEGIN'); db.exec(sql);
+      assert.ok(!kept(), what);
+      db.exec('ROLLBACK');
+      // (what was worked out inside the change must not stand once the change is taken back)
+      assert.ok(!kept(), `${what}, taken back`);
+    }
+    rebuildRollups(db);
+    assert.ok(!kept(), 'days worked out again');
+  });
+
+  test("another connection's play is seen", () => {
+    play();
+    const other = openDb(file);
+    try { other.exec('UPDATE play_days SET minutes = minutes + 5 WHERE rowid = (SELECT MIN(rowid) FROM play_days)'); } finally { other.close(); }
+    assert.ok(!kept());
+    rebuildRollups(h.db);
+  });
+
+  test('a preview (dry run) leaves the numbers as they were', async () => {
+    const was = rounded(dailyTotals(h.db)); const months = steady(playMonths(h.db));
+    h.db.exec('SAVEPOINT look'); h.db.exec('UPDATE play_days SET minutes = minutes * 3');
+    assert.notDeepEqual(rounded(dailyTotals(h.db)), was);
+    assert.notEqual(steady(playMonths(h.db)), months);
+    h.db.exec('ROLLBACK TO look; RELEASE look');
+    assert.deepEqual(rounded(dailyTotals(h.db)), was);
+    assert.equal(steady(playMonths(h.db)), months);
+  });
+
+  test('after each change every page answers like the library opened afresh', async () => {
+    const r = seeded(77); const { db } = h;
+    const copies = db.prepare('SELECT id, game_id FROM entries').all();
+    const changes = {
+      'a sitting logged': () => h.post('/sessions', { game_id: 3, minutes: 95, started_at: new Date(Date.now() - 2 * DAY).toISOString() }),
+      'a status set': () => h.patch('/games/4', { status: 'beaten' }),
+      'a copy left out': () => h.patch(`/entries/${copies[5].id}`, { excluded: true }),
+      'a sitting deleted': () => h.del(`/sessions/${db.prepare("SELECT MAX(id) id FROM sessions WHERE kind = 'play'").get().id}`),
+      'a copy moved to another game': () => { db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(copies[1].game_id, copies[8].id); flushRollups(db); },
+      'a platform renamed': () => { db.prepare("UPDATE entries SET platform = 'gog' WHERE id = ?").run(copies[10].id); flushRollups(db); },
+      'play dated tomorrow': () => { const t = Date.now() + DAY; db.prepare("INSERT INTO sessions(entry_id, minutes, started_at, ended_at, kind, source, created_at) VALUES (?, 60, ?, ?, 'play', 'manual', ?)").run(copies[r.int(9)].id, t, t + HOUR, t); flushRollups(db); },
+    };
+    for (const p of PAGES) await h.get(p); // everything kept
+    for (const [what, change] of Object.entries(changes)) {
+      await change();
+      const warm = []; for (const p of PAGES) warm.push(await h.get(p));
+      const copy = path.join(dir, `fresh-${what.replace(/\W/g, '')}.db`);
+      db.exec(`VACUUM INTO '${copy}'`);
+      const fresh = await serve(copy);
+      try { for (const [i, p] of PAGES.entries()) assert.equal(steady(warm[i]), steady(await fresh.get(p)), `${p} after ${what}`); } finally { await fresh.close(); }
+    }
+  });
+});
+
+test('the shared months add up to the days, and stand aside when play is dated ahead', async () => {
+  const h = await serve(path.join(dir, 'months.db'));
+  try {
+    await fill(h, 21);
+    const total = h.db.prepare('SELECT SUM(minutes) m FROM play_days WHERE excluded = 0').get().m;
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-3, `${a} = ${b}`);
+    near(playMonths(h.db).reduce((t, r) => t + r.m, 0), total);
+    near(gameMonthsTo(h.db, '9999-12-31').reduce((t, r) => t + r.m, 0), total);
+    const last = h.db.prepare('SELECT MAX(day) d FROM play_days WHERE excluded = 0').get().d;
+    assert.ok(playMonthsTo(h.db, last));
+    assert.equal(playMonthsTo(h.db, '2020-01-01'), null);
+    assert.equal(gameMonthsTo(h.db, '2020-01-01'), null);
+  } finally { await h.close(); }
+});
+
+test('a game with many copies: reading them together says the same of each copy', async () => {
+  const h = await serve(path.join(dir, 'copies.db'));
+  try {
+    await h.post('/import', { games: Array.from({ length: 40 }, (_, i) => ({ title: 'Demo', platform: `plat${i}`, playtime_minutes: 30 + i, last_played: new Date(Date.now() - i * 9 * DAY).toISOString() })) });
+    const ids = h.db.prepare('SELECT id FROM entries').all().map((e) => e.id);
+    assert.equal(h.db.prepare('SELECT COUNT(DISTINCT game_id) n FROM entries').get().n, 1);
+    const shared = {}; let seen = 0;
+    for (const id of ids) {
+      const alone = historyContext(h.db, id); const together = historyContext(h.db, id, { shared });
+      if (!alone) { assert.equal(together, null); continue; }
+      seen++;
+      const { others, ...rest } = alone; const { others: left, ...same } = together;
+      assert.equal(others.length, ids.length - 1); assert.equal(left, undefined);
+      assert.equal(steady(same), steady(rest));
+    }
+    assert.ok(seen > 30);
+  } finally { await h.close(); }
+});

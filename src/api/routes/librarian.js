@@ -106,6 +106,7 @@ function review(db, include) {
     add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + row.day + '.', { date: row.day });
   }
   const accepted = new Set(db.prepare("SELECT key FROM dismissed_duplicates WHERE key LIKE 'check:before-release:%'").all().map(x=>x.key));
+  const shared = {};
   for (const e of db.prepare(`SELECT id,game_id,account_id,ext_id,baseline_min,hist,first_played_at,last_played_at,platform,meta,title FROM entries
     WHERE excluded=0 AND (baseline_min>0 OR first_played_at IS NOT NULL)`).all()) {
     const h = JSON.parse(e.hist || '{}');
@@ -113,7 +114,7 @@ function review(db, include) {
     if (!g) continue;
     const first = h.manual?.start || e.first_played_at || h.first_played_at;
     const release = copyRelease(e,g,h);
-    const reason = h.manual && !h.manual.ack && e.baseline_min ? historyContext(db, e.id)?.conflicts?.[0]?.text : null;
+    const reason = h.manual && !h.manual.ack && e.baseline_min ? historyContext(db, e.id, { shared })?.conflicts?.[0]?.text : null;
     const info = { entry: e.id, platform: e.platform };
     if (h.same_play && !h.same_play.answered) add(g.id, 'Hours', 'overlap:' + e.id, 'Your import and account report different hours.', info);
     const launch = launchRepair(e);

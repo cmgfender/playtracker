@@ -17,6 +17,7 @@ import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
 import { dayKey, keptMemo, memo, filter } from './stats.js';
+import { gameMonthsTo, playMonthsTo } from './play-months.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
 const IGDB = (size, id) => `https://images.igdb.com/igdb/image/upload/${size}/${id}.jpg`;
@@ -123,13 +124,10 @@ export const RARITY_STEPS = [[0, 1], [1, 5], [5, 10], [10, 25], [25, 50], [50, 1
 export function raritySpread(db, { now = Date.now() } = {}) {
   const counts = RARITY_STEPS.map(() => 0);
   let total = 0;
-  for (const { r } of scanRows(db, `SELECT a.rarity r FROM achievements a JOIN entries e ON e.id = a.entry_id
-    WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?)`, now)) {
-    if (!(r >= 0)) continue;
-    // a step holds from (inclusive) to (exclusive); 100% belongs to the last
-    const i = RARITY_STEPS.findIndex(([, to], k) => r < to || k === RARITY_STEPS.length - 1);
-    counts[i]++; total++;
-  }
+  // a step holds from (inclusive) to (exclusive); 100% belongs to the last
+  const step = `CASE ${RARITY_STEPS.slice(0, -1).map(([, to], i) => `WHEN a.rarity < ${to} THEN ${i}`).join(' ')} ELSE ${RARITY_STEPS.length - 1} END`;
+  for (const { i, n } of db.prepare(`SELECT ${step} i, COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id
+    WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity >= 0 AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?) GROUP BY i`).all(now)) { counts[i] = n; total += n; }
   return total ? { total, steps: RARITY_STEPS.map(([from, to], i) => ({ from, to, count: counts[i] })) } : null;
 }
 
@@ -165,9 +163,10 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
     // each month's own most played game, from every game (not only the year's top few): a month
     // led by a game outside the race still names the right game. Ties go to the lower id.
     const leaders = [];
-    const lead = db.prepare(`SELECT p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) AND substr(p.day, 1, 7) = ? GROUP BY p.game_id HAVING m > 0 ORDER BY m DESC, p.game_id LIMIT 1`);
+    const lead = new Map();
+    for (const r of db.prepare(`SELECT substr(p.day, 1, 7) k, p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) GROUP BY k, p.game_id HAVING m > 0 ORDER BY k, m DESC, p.game_id`).all(...f.args)) if (!lead.has(r.k)) lead.set(r.k, r);
     for (const k of months) {
-      const r = lead.get(...f.args, k);
+      const r = lead.get(k);
       if (!r) continue;
       const title = games.get(r.game_id)?.title ?? db.prepare('SELECT title FROM games WHERE id = ?').get(r.game_id)?.title ?? '';
       leaders.push({ month: k, game_id: r.game_id, title, minutes: round1(r.m) });
@@ -188,7 +187,8 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
 export function platformYears(db, { estimates = 'include', now = Date.now() } = {}) {
   return memo(db, `showcase-platform-years:${dayKey(now)}:${estimates}`, () => {
     const f = filter('p', { toDay: dayKey(now), estimates });
-    const rows = db.prepare(`SELECT CAST(substr(p.day, 1, 4) AS INTEGER) y, COALESCE(p.platform, 'custom') pl, SUM(p.minutes) m ${f.sql} GROUP BY y, pl HAVING m > 0 ORDER BY y, m DESC`).all(...f.args);
+    const months = estimates === 'include' ? playMonthsTo(db, dayKey(now)) : null;
+    const rows = months ? yearsOf(months) : db.prepare(`SELECT CAST(substr(p.day, 1, 4) AS INTEGER) y, COALESCE(p.platform, 'custom') pl, SUM(p.minutes) m ${f.sql} GROUP BY y, pl HAVING m > 0 ORDER BY y, m DESC`).all(...f.args);
     const years = new Map();
     for (const r of rows) {
       if (!years.has(r.y)) years.set(r.y, []);
@@ -197,6 +197,16 @@ export function platformYears(db, { estimates = 'include', now = Date.now() } = 
     const out = [...years.entries()].map(([year, platforms]) => ({ year, platforms }));
     return out.length >= 2 ? out : [];
   }, { keep: true });
+}
+
+/** Minutes per year and platform, from the months of play: [{ y, pl, m }] by year, most played first. */
+function yearsOf(months) {
+  const by = new Map();
+  for (const r of months) {
+    const y = Number(r.ym.slice(0, 4)); let p = by.get(y); if (!p) by.set(y, p = new Map());
+    p.set(r.platform, (p.get(r.platform) || 0) + r.m);
+  }
+  return [...by].flatMap(([y, p]) => [...p].map(([pl, m]) => ({ y, pl, m }))).filter((r) => r.m > 0).sort((a, b) => a.y - b.y || b.m - a.m || (a.pl < b.pl ? -1 : 1));
 }
 
 /** Today's tracked play by hour of the day (24 numbers), for a line that grows while you play. */
@@ -289,8 +299,10 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
   const today = dayKey(now);
   // Apply the same calendar rule before ranking games and choosing a platform.
   // The date modifier normalizes impossible dates such as 2025-02-29.
-  const dated = "p.excluded = 0 AND p.minutes > 0 AND p.day BETWEEN '1970-01-01' AND ? AND date(p.day, '+0 days') = p.day";
   return memo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
+    // (asked once a day on record, not once a row of play: almost always no day is impossible)
+    const bad = db.prepare("SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)) WHERE date(day, '+0 days') IS NOT day LIMIT 1").get();
+    const dated = `p.excluded = 0 AND p.minutes > 0 AND p.day BETWEEN '1970-01-01' AND ?${bad ? " AND date(p.day, '+0 days') = p.day" : ''}`;
     // Choose the release of the copy played first, not the one with the
     // most hours today. A tie on the first day must agree on the release.
     const candidates = scanRows(db, `WITH totals AS (
@@ -301,7 +313,7 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
     SELECT t.*, g.title, m.name igdb_name, m.release_date,
       e.title copy_title, e.account_id, e.platform, e.meta, e.hist, e.first_played_at
     FROM totals t JOIN games g ON g.id = t.game_id
-      JOIN play_days p ON p.game_id = t.game_id AND p.day = t.first_day AND p.excluded = 0 AND p.minutes > 0
+      JOIN play_days p ON p.game_id = t.game_id AND p.estimated IN (0, 1) AND p.day = t.first_day AND p.excluded = 0 AND p.minutes > 0
       JOIN entries e ON e.id = p.entry_id AND e.game_id = t.game_id AND e.excluded = 0
       LEFT JOIN game_meta m ON m.game_id = t.game_id
     WHERE g.hidden = 0 AND g.id > 0 AND trim(g.title) <> ''
@@ -340,7 +352,9 @@ export function lookback(db, { now = Date.now() } = {}) {
     // a season's year is the year it started: December 2025 starts the winter of 2025-26
     const seasonYear = (y, m) => (season.name === 'Winter' && m <= 2 ? y - 1 : y);
     const thisSeason = seasonYear(y0, m0);
-    const rows = db.prepare(`SELECT substr(day, 1, 7) k, game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day < ? GROUP BY k, game_id`).all(`${y0}-${String(m0).padStart(2, '0')}-01`);
+    const thisMonth = `${y0}-${String(m0).padStart(2, '0')}`;
+    const rows = gameMonthsTo(db, today)?.filter((r) => r.k < thisMonth).sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.game_id - b.game_id))
+      ?? db.prepare(`SELECT substr(day, 1, 7) k, game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day < ? GROUP BY k, game_id`).all(`${thisMonth}-01`);
     const month = new Map();
     const seas = new Map();
     const add = (map, key, id, m) => { if (!map.has(key)) map.set(key, new Map()); const g = map.get(key); g.set(id, (g.get(id) || 0) + m); };
