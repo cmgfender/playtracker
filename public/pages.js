@@ -10,6 +10,7 @@ import { game } from './pages/game.js';
 import { sessions } from './pages/sessions.js';
 import { stats } from './pages/stats.js';
 import { wrapped } from './pages/wrapped.js';
+import { month } from './pages/month.js';
 import { duplicates } from './pages/duplicates.js';
 import { accounts } from './pages/accounts.js';
 import { settings, SETTINGS_INDEX } from './pages/settings.js';
@@ -26,7 +27,7 @@ import { tidyPage, checkPage, gameCheckupPage } from './pages/tidy.js';
 
 export { hourLabel, seriesLabel, seriesName, kpi, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal, addPlaySheet } from './pages/shared.js';
 export { layoutModal } from './pages/dashboard.js';
-export const pages = { dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
+export const pages = { dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, month, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
   tidy: tidyPage, tidycheck: checkPage, tidygame: gameCheckupPage,
   // (before Legends a series had a page of its own: it is its legend now)
   franchise: (view, key, stale) => legendPage(view, 'series', key, stale) };

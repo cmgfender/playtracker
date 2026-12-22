@@ -1144,7 +1144,7 @@ function syncShell() {
 const PAGE_TITLES = {
   dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
-  accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
+  month: 'Month in review', accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
 const ROUTES = [
@@ -1158,6 +1158,7 @@ const ROUTES = [
   [/^\/stats$/, 'stats'],
   [/^\/insights$/, 'insights'],
   [/^\/wrapped\/(\d{4})$/, 'wrapped'],
+  [/^\/wrapped\/(month|\d{4}-(?:0[1-9]|1[0-2]))$/, 'month'],
   [/^\/milestones$/, 'milestones'],
   [/^\/achievements$/, 'achievements'],
   [/^\/legends$/, 'legends'],
@@ -1262,7 +1263,7 @@ function waitForServer() {
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats' };
+const PARENT = { tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
   const section = current() === '/settings' && $('#set-h1')?.textContent;
@@ -1271,7 +1272,7 @@ function barTitle() {
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
 /** Names for PARENT's pages (Back from a page opened with nothing behind it). */
-const PARENT_LABEL = { '/librarian':'Librarian', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/more': 'More' };
+const PARENT_LABEL = { '/librarian':'Librarian', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
 /** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
 function backLabel() {
   const n = history.state?.n || 0;
@@ -2158,7 +2159,8 @@ const PAGES = () => [
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
-    ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year share picture friends']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
+    ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year share picture friends'],
+    ['Month in review', 'trail', '/wrapped/month', 'You', 'wrapped recap replay monthly last month share picture friends calendar']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
   // a status word opens the library on those games ("backlog", "wishlist", "finished")
   ...Object.entries(STATUSES).filter(([k]) => k !== 'unset').map(([k, v]) => ({ label: `Library: ${v.label}`, icon: 'library', href: `/library?status=${k}`, sub: 'Games with this status', kw: STATUS_WORDS[k] || '' })),
   ...SETTINGS_SECTIONS().map(([id, label, , , kw]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup', kw })),

@@ -1428,6 +1428,17 @@ kbd svg { width: 11px; height: 11px; }
 .wr-months i { display: block; width: 100%; max-height: 46px; border-radius: 3px; background: var(--line-strong); }
 .wr-months i.best { background: var(--accent-grad); }
 .wr-months span { font-size: 0.75rem; line-height: 1; color: var(--muted); }
+.wr-mlinks { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+.wr-mlinks > span { margin-right: 6px; }
+.wr-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 12px; max-width: 320px; }
+.wr-cal b { font-size: 0.75rem; font-weight: 600; text-align: center; color: var(--muted); }
+.wr-cal i { font-style: normal; font-size: 0.75rem; line-height: 1; font-variant-numeric: tabular-nums; display: grid; place-items: center; height: 28px; border-radius: 7px; color: var(--muted); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.wr-cal i:is(.l1, .l2, .l3, .l4) { color: var(--text); font-weight: 700; }
+.wr-cal .l1 { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.wr-cal .l2 { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.wr-cal .l3 { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+.wr-cal .l4 { background: var(--accent); }
+.wr-cal i.l4 { color: var(--on-accent); }
 .wr-rare { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
 a.wcard:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); }
 @media (max-width: 600px) { .wr-head h1 { font-size: 1.625rem; } .wcard .big.wr-mid { font-size: 1.875rem; } }

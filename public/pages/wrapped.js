@@ -95,6 +95,7 @@ export async function wrapped(view, year, stale) {
       ${ach && (ach.unlocked || ach.completed_count) ? `<div class="wcard wr-ach"><div class="muted">Achievements</div><div class="big">${ach.unlocked.toLocaleString()}</div><div class="muted">unlocked${ach.points ? ` · ${ach.points.toLocaleString()}G` : ''}${ach.grades?.platinum ? ` · ${plural(ach.grades.platinum, 'platinum')}` : ''} · ${plural(ach.completed_count, 'game')} completed</div>
         ${rarest ? `<div class="wr-rare">${achIcon(rarest, { size: 30 })}<div style="min-width:0"><div class="ellipsis"><b>${esc(rarest.name || 'Hidden achievement')}</b></div><div class="small muted">${esc(rarest.title)} · the rarest, ${fmtRarity(rarest.rarity ?? 0)} of players</div></div></div>` : ''}</div>` : ''}
     </div>
+    ${monthLinks(w, y, q)}
     ${tl?.eras?.length ? `<div class="card wr-eras" style="margin-top:16px"><div class="card-h"><h2>The reigns of ${y}</h2><span class="tiny muted">who led each month</span></div>${eraStrip(tl, { through: `${y}-12` })}</div>` : ''}
     ${finishedCard(w, y)}
     ${ach?.completed?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Every achievement in ${y}</h2><span class="tiny muted">from the platforms</span></div><div class="list">${ach.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { month: 'long', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div></div>` : ''}
@@ -123,6 +124,17 @@ function finishedCard(w, y) {
   return `<div class="card" id="wr-finished" style="margin-top:16px"><div class="card-h"><h2>Finished in ${y}</h2><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}Beaten or 100%?</button></div>
     ${items ? `<div class="list">${items}</div>` : `<p class="muted">No game has a beaten or completed date in ${y}.</p>`}
     ${undated ? `<p class="small muted" style="margin:10px 0 0">${plural(undated, 'finished game')} ${undated === 1 ? 'has' : 'have'} no date yet, so ${undated === 1 ? 'it counts' : 'they count'} in no year. Add one on each game’s page, under Your progress: a year is enough.</p>` : ''}</div>`;
+}
+
+/** A link to each month's own review, for the months with play. */
+function monthLinks(w, y, q) {
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const list = w.months.filter((m) => m.minutes > 0).map((m) => names.indexOf(m.month));
+  if (!list.length) return '';
+  return `<nav class="wr-mlinks" aria-label="Months of ${y}"><span class="small muted">Month by month</span>${list.map((i) => {
+    const d = new Date(y, i, 15);
+    return `<a class="btn sm ghost" href="/wrapped/${y}-${String(i + 1).padStart(2, '0')}${q}" data-link aria-label="${esc(d.toLocaleDateString(undefined, { month: 'long' }))} ${y} in review">${esc(d.toLocaleDateString(undefined, { month: 'short' }))}</a>`;
+  }).join('')}</nav>`;
 }
 
 /** The picture Share makes of a year (sharecard.js): the hours, the game of the year, the top three. */

@@ -1,5 +1,6 @@
 // Stats, insights, achievements overview, milestones, franchises, legends and forecasts.
 import { computeStats, heatmap, lifetime, yearInReview, memo, comparePeriod, periodHighlights } from '../../services/stats.js';
+import { monthInReview, latestMonth } from '../../services/month.js';
 import { achievementStats } from '../../services/achievements.js';
 import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, libraryOverview, yearOverYear, playStyle, tagStats, paceStats, TAG_KIND_NAMES } from '../../services/insights.js';
 import { achievementOverview } from '../../services/achoverview.js';
@@ -47,6 +48,13 @@ export function register(r, app, ctx) {
       + 'finished_years (years with a dated finish, newest first, including years without playtime), '
       + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
       + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
+  r.get('/api/v1/stats/month/:month', (c) => {
+    const month = c.params.month === 'latest' ? latestMonth(db) : c.params.month;
+    return monthInReview(db, month, { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
+  }, { summary: 'Month in review. `month` is YYYY-MM, or `latest`: the last month that is over and has play (else this one)', query: { estimates: 'include|exclude' },
+    returns: '{ month, current (still running: numbers so far), total_minutes, tracked_minutes, estimated_minutes, sessions, games_played, days_played, top_games, platforms, days: [{ day, minutes (tracked) }], '
+      + 'busiest_day, longest_session, longest_streak (days in a row inside the month), new_games, new_game_list, achievements: { unlocked, points, games, rarest }, finished, finished_list (as /stats/year; a finish dated only by its year is in no month), '
+      + 'previous: { month, total_minutes, games_played, days_played } | null (the month before, to the same day while this one is running; null before tracking began), prev_month, next_month (nearest months with play, YYYY-MM or null) }' });
   r.get('/api/v1/stats/years', () => {
     // years with play that counts (an excluded entry's play is in no stats)
     const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)').get().d;
