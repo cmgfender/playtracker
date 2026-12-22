@@ -16,7 +16,7 @@ import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
-import { dayKey, keptMemo, memo, filter } from './stats.js';
+import { dayKey, keptMemo, memo, filter, playRows, unlockMemo } from './stats.js';
 import { gameMonthsTo, playMonthsTo } from './play-months.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
@@ -90,7 +90,7 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
     if (pc.hours.some((m) => m > 0)) {
       const fh = filter('h', { fromDay: dayKey(pc.range.from), toDay: dayKey(pc.range.to), estimates: 'exclude' });
       const by = new Map();
-      for (const r of scanRows(db, `SELECT h.platform pl, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.platform, h.hour`, ...fh.args)) {
+      for (const r of playRows(db, `SELECT h.platform pl, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.platform, h.hour`, ...fh.args)) {
         if (!(r.hour >= 0 && r.hour < 24) || !(r.m > 0)) continue;
         if (!by.has(r.pl)) by.set(r.pl, Array.from({ length: 24 }, () => 0));
         by.get(r.pl)[r.hour] += r.m;
@@ -126,8 +126,11 @@ export function raritySpread(db, { now = Date.now() } = {}) {
   let total = 0;
   // a step holds from (inclusive) to (exclusive); 100% belongs to the last
   const step = `CASE ${RARITY_STEPS.slice(0, -1).map(([, to], i) => `WHEN a.rarity < ${to} THEN ${i}`).join(' ')} ELSE ${RARITY_STEPS.length - 1} END`;
-  for (const { i, n } of db.prepare(`SELECT ${step} i, COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id
-    WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity >= 0 AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?) GROUP BY i`).all(now)) { counts[i] = n; total += n; }
+  const count = (until) => db.prepare(`SELECT ${step} i, COUNT(*) n, MAX(a.unlocked_at) last FROM achievements a JOIN entries e ON e.id = a.entry_id
+    WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity >= 0 AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?) GROUP BY i`).all(until);
+  // (counted once until an unlock changes; anew only while one is dated after now)
+  const every = unlockMemo(db, 'rarity-steps', () => count(Number.MAX_SAFE_INTEGER));
+  for (const { i, n } of every.some((r) => r.last > now) ? count(now) : every) { counts[i] = n; total += n; }
   return total ? { total, steps: RARITY_STEPS.map(([from, to], i) => ({ from, to, count: counts[i] })) } : null;
 }
 
@@ -215,7 +218,7 @@ export function todayHours(db, { now = Date.now() } = {}) {
   return memo(db, `showcase-today-hours:${today}`, () => {
     const f = filter('h', { fromDay: today, toDay: today, estimates: 'exclude' });
     const hours = Array.from({ length: 24 }, () => 0);
-    for (const r of scanRows(db, `SELECT h.hour, SUM(h.minutes) m ${f.sql} GROUP BY h.hour`, ...f.args)) if (r.hour >= 0 && r.hour < 24) hours[r.hour] = round1(r.m);
+    for (const r of playRows(db, `SELECT h.hour, SUM(h.minutes) m ${f.sql} GROUP BY h.hour`, ...f.args)) if (r.hour >= 0 && r.hour < 24) hours[r.hour] = round1(r.m);
     return hours;
   });
 }
@@ -301,7 +304,7 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
   // The date modifier normalizes impossible dates such as 2025-02-29.
   return memo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
     // (asked once a day on record, not once a row of play: almost always no day is impossible)
-    const bad = db.prepare("SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)) WHERE date(day, '+0 days') IS NOT day LIMIT 1").get();
+    const bad = playRows(db, "SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)) WHERE date(day, '+0 days') IS NOT day LIMIT 1").length > 0;
     const dated = `p.excluded = 0 AND p.minutes > 0 AND p.day BETWEEN '1970-01-01' AND ?${bad ? " AND date(p.day, '+0 days') = p.day" : ''}`;
     // Choose the release of the copy played first, not the one with the
     // most hours today. A tie on the first day must agree on the release.
@@ -330,7 +333,7 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
     if (current?.released && rows.length < limit) rows.push(current);
     if (rows.length < 12) return null;
     const top = new Map();
-    for (const x of db.prepare(`SELECT p.game_id, p.platform, SUM(p.minutes) m FROM play_days p WHERE ${dated} GROUP BY p.game_id, p.platform`).all(today)) {
+    for (const x of playRows(db, `SELECT p.game_id, p.platform, SUM(p.minutes) m FROM play_days p WHERE ${dated} GROUP BY p.game_id, p.platform`, today)) {
       const t = top.get(x.game_id);
       if (!t || x.m > t.m || (x.m === t.m && x.platform < t.platform)) top.set(x.game_id, x);
     }

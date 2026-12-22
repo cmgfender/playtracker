@@ -13,7 +13,7 @@
 // Each fact comes from a fixed template with the numbers behind it, and carries a score: the most
 // notable come first. Tracked play only: estimated history has no days of its own.
 
-import { memo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptMemo } from './stats.js';
+import { memo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows } from './stats.js';
 import { recordBasics } from './insights.js';
 import { backlogReality, spanText } from './forecast.js';
 import { fmtMinutes } from '../util.js';
@@ -76,8 +76,7 @@ export function playedOnThisDay(db, { now = Date.now() } = {}) {
     const thisYear = Number(today.slice(0, 4));
     const mmdd = today.slice(5);
     const tracked = filter('p', { estimates: 'exclude' });
-    const rows = db.prepare(`SELECT p.day, p.game_id, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.day, p.game_id HAVING m >= ?`)
-      .all(...tracked.args, mmdd, `${thisYear}-01-01`, PLAYED_MIN);
+    const rows = playRows(db, `SELECT p.day, p.game_id, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.day, p.game_id HAVING m >= ?`, ...tracked.args, mmdd, `${thisYear}-01-01`, PLAYED_MIN);
     const games = new Map(db.prepare('SELECT id, title, hidden FROM games').all().map((g) => [g.id, g]));
     const best = new Map();
     for (const x of rows) {
@@ -150,7 +149,7 @@ function ranking(db, { now, today, weekStartsOn }) {
 
     // every game's tracked life: first and last day, minutes (read along the game index, which
     // meets the games in order: grouping the rows of the day index sorts all of them first)
-    const lives = new Map(db.prepare(`SELECT p.game_id, MIN(p.day) first, MAX(p.day) last, SUM(p.minutes) m ${tracked.sql.replace('FROM play_days p ', 'FROM play_days p INDEXED BY play_days_game ')} GROUP BY p.game_id`).all(...tracked.args)
+    const lives = new Map(playRows(db, `SELECT p.game_id, MIN(p.day) first, MAX(p.day) last, SUM(p.minutes) m ${tracked.sql.replace('FROM play_days p ', 'FROM play_days p INDEXED BY play_days_game ')} GROUP BY p.game_id`, ...tracked.args)
       .filter((x) => titles.has(x.game_id)).map((x) => [x.game_id, x]));
     const byMinutes = [...lives.values()].sort((a, b) => b.m - a.m || a.game_id - b.game_id);
     // A game's hours "in all", and its rank, are its lifetime: tracked play alone leaves out what was
@@ -178,7 +177,7 @@ function ranking(db, { now, today, weekStartsOn }) {
       }
     }
     // the biggest day of a game: looked up for the few games with a long day on this date
-    const long = db.prepare(`SELECT p.game_id, p.day, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.game_id, p.day HAVING m >= ?`).all(...tracked.args, md, `${thisYear}-01-01`, PEAK_MIN);
+    const long = playRows(db, `SELECT p.game_id, p.day, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.game_id, p.day HAVING m >= ?`, ...tracked.args, md, `${thisYear}-01-01`, PEAK_MIN);
     const peakOf = db.prepare(`SELECT MAX(m) m FROM (SELECT SUM(p.minutes) m ${tracked.sql} AND p.game_id = ? GROUP BY p.day)`);
     for (const x of long) {
       const life = lives.get(x.game_id);
@@ -224,7 +223,7 @@ function ranking(db, { now, today, weekStartsOn }) {
 
     if (recent.size) {
       const ids = [...recent.keys()];
-      const last = db.prepare(`SELECT p.game_id, MAX(p.day) d ${tracked.sql} AND p.day < ? AND p.game_id IN (${ids.map(() => '?').join(',')}) GROUP BY p.game_id`).all(...tracked.args, from, ...ids);
+      const last = playRows(db, `SELECT p.game_id, MAX(p.day) d ${tracked.sql} AND p.day < ? AND p.game_id IN (${ids.map(() => '?').join(',')}) GROUP BY p.game_id`, ...tracked.args, from, ...ids);
       for (const x of last) {
         const back = recent.get(x.game_id).first;
         const gap = daysBetween(x.d, back);

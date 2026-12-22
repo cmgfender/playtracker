@@ -2,7 +2,7 @@
 // and the TV's look back each want the days of play summed some way by month or year. Each summed the
 // whole table for itself (40,000 rows and more on a big library); they add up from this one instead.
 
-import { playMemo } from './stats.js';
+import { playMemo, playParts } from './stats.js';
 
 /**
  * Each month of each copy with play that counts, by copy then month: [{ entry_id, game_id, platform,
@@ -10,8 +10,11 @@ import { playMemo } from './stats.js';
  */
 export function playMonths(db) {
   return playMemo(db, 'play-months', () => {
-    const rows = db.prepare(`SELECT entry_id, game_id, platform, substr(day, 1, 7) ym, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-      FROM play_days WHERE excluded = 0 GROUP BY entry_id, ym ORDER BY entry_id, ym`).all();
+    const read = (where) => db.prepare(`SELECT entry_id, game_id, platform, substr(day, 1, 7) ym, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
+      FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY entry_id, ym ORDER BY entry_id, ym`).all();
+    // (the parts meet at the first of a month: no month is in both)
+    const parts = playParts(db, 'play-months', read);
+    const rows = parts.length > 1 ? parts.flat().sort((a, b) => a.entry_id - b.entry_id || (a.ym < b.ym ? -1 : 1)) : parts[0];
     playMemo(db, 'play-last', () => rows.reduce((t, r) => (r.l > t ? r.l : t), ''));
     return rows;
   });

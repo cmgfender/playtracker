@@ -18,7 +18,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // with seeded weights instead. The aggregates come from indexed SQL (entries, the per-day rollup,
 // achievements, session-length frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
-import { memo, dayKey, parseDay, addDays, playedGameIds } from './stats.js';
+import { memo, dayKey, parseDay, addDays, playedGameIds, sittingMemo } from './stats.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -95,19 +95,22 @@ function libraryRows(db, now) {
         LEFT JOIN game_meta gm ON gm.game_id = g.id`).all(d14, d3, d60);
     // typical session length: tracked sessions with real times or a sync window of a day or so
     // (a weekly sync's delta is a week of play, not a session), one row per distinct length
-    const freq = db.prepare(`SELECT e.game_id, s.minutes m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id
-      WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
-        AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ?)
-      GROUP BY e.game_id, s.minutes ORDER BY e.game_id, s.minutes`).all(30 * HOUR);
-    const byGame = new Map(); const all = new Map();
-    for (const f of freq) {
-      let l = byGame.get(f.game_id);
-      if (!l) byGame.set(f.game_id, l = []);
-      l.push([f.m, f.n]);
-      all.set(f.m, (all.get(f.m) || 0) + f.n);
-    }
-    const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
-    const overall = median([...all].sort((a, b) => a[0] - b[0]));
+    const { lengths, overall } = sittingMemo(db, 'suggest-lengths', () => {
+      const freq = db.prepare(`SELECT e.game_id, s.minutes m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id
+        WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
+          AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ?)
+        GROUP BY e.game_id, s.minutes ORDER BY e.game_id, s.minutes`).all(30 * HOUR);
+      const byGame = new Map(); const all = new Map();
+      for (const f of freq) {
+        let l = byGame.get(f.game_id);
+        if (!l) byGame.set(f.game_id, l = []);
+        l.push([f.m, f.n]);
+        all.set(f.m, (all.get(f.m) || 0) + f.n);
+      }
+      const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
+      const overall = median([...all].sort((a, b) => a[0] - b[0]));
+      return { lengths, overall };
+    });
     const played = playedGameIds(db);
     const conflicts=catalogConflicts(db);
     for (const row of rows) {

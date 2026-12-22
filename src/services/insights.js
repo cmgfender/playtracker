@@ -16,7 +16,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo } from './stats.js';
+import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -219,14 +219,14 @@ export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = n
     const minutes = zeros(7);
     const fp = filter('p', { fromDay, toDay, gameId, platform, estimates: 'exclude' });
     // (the weekday is asked of each day once, not of every row of play on it)
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, SUM(m) m FROM (SELECT p.day day, SUM(p.minutes) m ${fp.sql} GROUP BY p.day) GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
+    for (const row of playRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, SUM(m) m FROM (SELECT p.day day, SUM(p.minutes) m ${fp.sql} GROUP BY p.day) GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
     const after = toDay ? dayKey(parseDay(toDay) + DAY + DAY / 2) : null;
     const fh = filter('h', { fromDay, toDay: after, gameId, platform, estimates: 'exclude' });
     let night = 0;
-    for (const row of scanRows(db, `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${fh.sql} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`, ...fh.args)) {
+    for (const row of playRows(db, `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${fh.sql} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`, ...fh.args)) {
       if (!toDay || row.day <= toDay) { minutes[row.w] -= row.m; night += row.m; }
       if (!fromDay || row.day > fromDay) minutes[(row.w + 6) % 7] += row.m;
     }
@@ -244,7 +244,7 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
     const fh = filter('h', q);
     const grid = Array.from({ length: 7 }, () => zeros(24));
     // day is a local calendar date, so SQLite's weekday of it is the local weekday (0 = Sunday)
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, hour, SUM(m) m FROM (SELECT h.day day, h.hour hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.day, h.hour) GROUP BY w, hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
+    for (const row of playRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, hour, SUM(m) m FROM (SELECT h.day day, h.hour hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.day, h.hour) GROUP BY w, hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
     const fp = filter('p', q);
     const tracked = db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${fp.sql}`).get(...fp.args).m;
     const weekday = grid.map((row) => row.reduce((a, b) => a + b, 0));
@@ -390,7 +390,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     }
     // everything else, per bucket (totals minus the lanes)
     const others = { tracked: zeros(keys.length), estimated: zeros(keys.length) };
-    for (const row of scanRows(db, `SELECT p.day, p.estimated, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.estimated`, ...f.args)) {
+    for (const row of playRows(db, `SELECT p.day, p.estimated, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.estimated`, ...f.args)) {
       const i = idx.get(key(row.day));
       if (i !== undefined) others[row.estimated ? 'estimated' : 'tracked'][i] += row.m;
     }
@@ -740,7 +740,7 @@ export function yearOverYear(db, { years, gameId = null, platform = null, estima
     // one pass per (game, month) over the years asked for: months, totals, top game, games played
     const span = { fromDay: `${ys[0]}-01-01`, toDay: `${ys.at(-1)}-12-31`, gameId, platform };
     const fy = filter('p', { ...span, estimates });
-    const rows = db.prepare(`SELECT p.game_id, substr(p.day, 1, 7) k, p.estimated, SUM(p.minutes) m, SUM(p.ends) n ${fy.sql} GROUP BY p.game_id, k, p.estimated`).all(...fy.args);
+    const rows = playRows(db, `SELECT p.game_id, substr(p.day, 1, 7) k, p.estimated, SUM(p.minutes) m, SUM(p.ends) n ${fy.sql} GROUP BY p.game_id, k, p.estimated`, ...fy.args);
     const ft = filter('p', { ...span, estimates: 'exclude' });
     const daysPlayed = new Map(db.prepare(`SELECT substr(d, 1, 4) y, COUNT(*) n FROM (SELECT p.day d ${ft.sql} GROUP BY p.day HAVING SUM(p.minutes) >= 1) GROUP BY y`).all(...ft.args).map((x) => [Number(x.y), x.n]));
     const tops = new Map();
@@ -816,7 +816,7 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
     const weekday = wm.minutes;
     const fh = filter('h', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' });
     const hours = zeros(24);
-    for (const row of db.prepare(`SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`).all(...fh.args)) hours[row.hour] = row.m;
+    for (const row of playRows(db, `SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`, ...fh.args)) hours[row.hour] = row.m;
     return {
       p, all, inRange, weekday, nights: wm.nights, hours,
       ...(() => { const h = streakDays(db, { gameId: gameId || undefined, platform: platform || undefined }); return { streak: computeStreaks(new Map([...h].filter(([d]) => d >= p.fromDay && d <= p.toDay)), now), current: computeStreaks(h, now).current }; })(),

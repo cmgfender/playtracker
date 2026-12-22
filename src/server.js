@@ -124,6 +124,37 @@ export function pageCsp(html) {
   ].join('; ');
 }
 
+/**
+ * The page with each script and style named by its content (`/app.js?v=…`), so a browser keeps them for
+ * good and asks for none of them again until one changes: a visit used to ask about all 40, several
+ * waits deep, since a script's imports are only known once it has arrived. The import map gives the
+ * same name to every `import` of a file, so no module loads twice, and the preloads fetch the opening
+ * ones at once. A browser without import maps reads the plain names, which are checked every time as
+ * before; so is the page itself. The files on disk stay as they are: the iPhone app serves those.
+ */
+export function versionedPage(html, files) {
+  const versions = Object.fromEntries(Object.entries(files).filter(([p]) => p !== '/sw.js')
+    .map(([p, text]) => [p, `${p}?v=${crypto.createHash('sha256').update(text).digest('base64url').slice(0, 10)}`]));
+  const script = '<script type="module" src="/app.js"></script>';
+  if (!versions['/app.js'] || !html.includes(script)) return { html, versions: {} };
+  // what app.js opens with: its imports, and theirs (an `import()` waits until it is wanted)
+  const first = ['/app.js'];
+  for (const p of first) {
+    for (const [, from] of files[p].matchAll(/^\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?['"](\.[^'"]+)['"]/gm)) {
+      const dep = path.posix.join(path.posix.dirname(p), from);
+      if (versions[dep] && !first.includes(dep)) first.push(dep);
+    }
+  }
+  const js = Object.fromEntries(Object.entries(versions).filter(([p]) => p.endsWith('.js')));
+  const head = [`<script type="importmap">${JSON.stringify({ imports: js })}</script>`, ...first.map((p) => `<link rel="modulepreload" href="${js[p]}">`)].join('\n  ');
+  return {
+    versions,
+    // (the map comes before anything that loads a module; a src is not looked up in it, an import is)
+    html: html.replace('</title>', () => `</title>\n  ${head}`).replace(script, '<script type="module">import "/app.js"</script>')
+      .replace(/(<link rel="stylesheet" href=")([^"]+)"/g, (all, start, p) => (versions[p] ? `${start}${versions[p]}"` : all)),
+  };
+}
+
 function staticServer(dir, { dev }) {
   const cache = new Map();
   const read = async (file) => {
@@ -152,19 +183,35 @@ function staticServer(dir, { dev }) {
     }
     return cache.get(file);
   };
+  // The page as versionedPage writes it, once per run (never in dev, where files change under it).
+  let page = null;
+  const versioned = async () => {
+    const index = await load(path.join(dir, 'index.html'));
+    if (!index) return null;
+    const names = (await fs.promises.readdir(dir, { recursive: true })).map((n) => `/${n.split(path.sep).join('/')}`).filter((n) => /\.(js|css)$/.test(n)).sort();
+    const files = {};
+    for (const n of names) { const f = await load(path.join(dir, n)); if (f) files[n] = f.raw.toString('utf8'); }
+    const { html, versions } = versionedPage(index.raw.toString('utf8'), files);
+    const raw = Buffer.from(html);
+    return { versions, entry: { ...index, raw, etag: `"${crypto.createHash('sha256').update(raw).digest('base64url').slice(0, 16)}"`, csp: pageCsp(html), br: undefined, gz: undefined } };
+  };
+  const opening = () => (page ??= versioned().catch(() => null).then((v) => { if (!v) page = null; return v; }));
   const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(f.raw, { level: 9 })));
-  return async (req, res, pathname) => {
+  return async (req, res, pathname, version = null) => {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { return false; } // malformed %-escapes
-    if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
+    const shell = rel === '/' || !path.extname(rel); // SPA fallback
+    if (shell) rel = '/index.html';
     const file = path.normalize(path.join(dir, rel));
     if (file !== dir && !file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)) return false;
-    const f = await load(file);
+    const f = (shell && !dev && (await opening())?.entry) || await load(file);
     if (!f) return false;
+    // named by its content: this answer can never be out of date (another version's name gets today's file, unkept)
+    const lasting = !!version && !dev && (await opening())?.versions[rel] === `${rel}?v=${version}`;
     const headers = {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
       // app code revalidates (ETag) so a container update reaches browsers immediately
-      'Cache-Control': /\.(html|js|css|webmanifest)$/.test(rel) ? 'no-cache' : 'public, max-age=3600',
+      'Cache-Control': lasting ? 'public, max-age=31536000, immutable' : /\.(html|js|css|webmanifest)$/.test(rel) ? 'no-cache' : 'public, max-age=3600',
       ...(f.csp ? { 'Content-Security-Policy': f.csp } : {}),
     };
     if (etagMatches(req.headers['if-none-match'], f.etag)) { res.writeHead(304, headers); res.end(); return true; }
@@ -359,7 +406,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
       if (wrongHost) return refuseHost(req, res, false);
-      if (!(await serveStatic(req, res, pathname))) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); }
+      if (!(await serveStatic(req, res, pathname, url.searchParams.get('v')))) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); }
       return;
     }
 
