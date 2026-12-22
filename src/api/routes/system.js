@@ -43,6 +43,12 @@ export function register(r, app, ctx) {
 
   r.delete('/api/v1/logs', () => { db.prepare('DELETE FROM logs').run(); return { ok: true }; }, { summary: 'Clear the error log' });
 
+  if (app.releases) {
+    r.post('/api/v1/system/releases/check', () => app.releases.check(), {
+      summary: 'Check GitHub for the latest stable server release. Cached for five minutes. Does not install updates.',
+    });
+  }
+
   r.get('/api/v1/system', () => {
     const size = (f) => { try { return fsp.statSync(f).size; } catch { return 0; } };
     const dbFile = app.dbFile;
@@ -63,6 +69,7 @@ export function register(r, app, ctx) {
     });
     const mem = process.memoryUsage();
     return {
+      releases: app.releases?.snapshot(),
       version, revision, node: process.version, platform: `${process.platform}/${process.arch}`, pid: process.pid, uid: process.getuid?.() ?? null,
       uptime_s: Math.round(process.uptime()), started_at: app.http?.started_at,
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone, tz_env: process.env.TZ || null,

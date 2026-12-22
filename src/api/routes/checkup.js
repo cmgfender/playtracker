@@ -1,7 +1,7 @@
 // The Checkup (Tidy up): library health, bulk fills of dates Vestigo knows, findings worth a look,
 // and one game's checkup. services/librarian.js holds the rules.
 import { libraryCheckup, fillItems, findingItems, gameCheckup, applyFill, readPicks, checkKey, FILLS, FINDINGS } from '../../services/librarian.js';
-import { copyPlatform, copyLabel, localDay } from '../../services/release-evidence.js';
+import { checkupPlatform, localDay } from '../../services/release-evidence.js';
 import { statusSuggestions } from '../../services/statussuggest.js';
 import { stillPlaying } from '../../services/status.js';
 import { reinferMany } from '../../services/inference.js';
@@ -34,11 +34,13 @@ export function register(r, app, ctx) {
     const kind = id === 'statuses' || id === 'still' ? id : FILLS[id] ? 'fill' : 'finding';
     const items = kind === 'statuses' ? statusSuggestions(db).items : kind === 'still' ? stillPlaying(db)
       : kind === 'fill' ? fillItems(db,id) : findingItems(db,id);
+    // A missing copy is specific to one platform. Do not attribute the
+    // other systems on the game to it, or offer those systems as filters.
+    if (id === 'gone') return { id,kind,items:items.map(x=>({...x,systems:[x.why.system]})),total:items.length };
     // One indexed scan, no per-card fetches or hidden/excluded copies.
     const systems = new Map();
-    for (const e of scanRows(db, 'SELECT game_id,title,meta,platform FROM entries WHERE excluded=0')) {
-      const platform = copyPlatform(e);
-      const label = copyLabel(platform) || ({manual:'Manual',custom:'Import'})[e.platform] || e.platform;
+    for (const e of scanRows(db, 'SELECT game_id,title,meta,platform,account_id FROM entries WHERE excluded=0')) {
+      const label = checkupPlatform(e);
       if (!systems.has(e.game_id)) systems.set(e.game_id,new Set());
       systems.get(e.game_id).add(label);
     }
@@ -106,7 +108,7 @@ export function register(r, app, ctx) {
             copy.copy_version !== current.why.copy_version)
           throw new HttpError(409, 'The missing copies changed. Nothing was marked. Review the current list.');
         open.delete(copy.entry_id);
-        return checkKey(id,copy.game_id,copy.copy_version);
+        return checkKey(id,copy.game_id,current.why.absence_version);
       });
       if (new Set(copies.map(x=>x.game_id)).size !== selected.size)
         throw new HttpError(400, 'Select the missing copies for each game.');

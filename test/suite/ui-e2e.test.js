@@ -343,7 +343,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await tick('more', 'never');
       await waitTitles((t) => t.length === 1, 'never played filter');
       assert.deepEqual(await titles(), ['Ori and the Will of the Wisps']);
-      assert.match(await page.locator('#lib-items .tile .m').innerText(), /Unplayed/);
+      assert.match(await page.locator('#lib-items .tile .m').innerText(), /No play recorded/);
       await tick('more', 'never');
       await waitTitles((t) => t.length === 7, 'never played off');
       await page.keyboard.press('Escape');
@@ -1147,15 +1147,25 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['settings group label', '#set-list .nav-group', 4.5, false],
           ['focus ring: section', '#set-list .set-row', 3, true, { ring: true }],
           ['primary button', '#pw-f .btn.primary', 4.5, true],
-          ['link (.link)', '#view a.link', 4.5, true],
-          ['badge.accent', '#sched-label', 4.5, true],
-          ['dim text', '#view .field .help', 4.5, false],
-          ['switch track (off)', '#view .switch input:not(:checked) + span', 3, false, { fill: true }],
           ['toast.bad', '#toasts .toast.bad .toast-msg', 4.5, false, { toast: true }],
           ['toast.bad close icon', '#toasts .toast.bad .toast-x svg', 3, false],
           ['toast action button', '#toasts .toast.bad .toast-act', 4.5, false],
-          ['focus ring: input', '#view [data-num="min_session_minutes"]', 3, true, { ring: true }],
-          ['focus ring: switch', '#view .switch input', 3, true, { ring: true }],
+        ],
+        help: [
+          ['link (.link)', '#help a.link', 4.5, true],
+        ],
+        schedule: [
+          ['badge.accent', '#sched-label', 4.5, true],
+        ],
+        notifications: [
+          ['dim text', '#notifications .field .help', 4.5, false],
+        ],
+        detection: [
+          ['focus ring: input', '#detection [data-num="min_session_minutes"]', 3, true, { ring: true }],
+          ['focus ring: switch', '#detection .switch input', 3, true, { ring: true }],
+        ],
+        yamtrack: [
+          ['switch track (off)', '#yamtrack .switch input:not(:checked) + span', 3, false, { fill: true }],
         ],
         library: [
           ['filter button (on)', '#lib-filters .fbtn.on', 4.5, false],
@@ -1242,7 +1252,9 @@ describe('Vestigo web UI (no password)', UI, () => {
         ],
       },
     };
-    const PATHS = { more: '/more', home: '/', settings: '/settings', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${YEAR}`, insights: '/insights', eras: '/insights', sessions: '/sessions', empty: '/wrapped/2001' };
+    const PATHS = { more: '/more', home: '/', settings: '/settings#security',
+      help:'/settings#help', schedule:'/settings#schedule', notifications:'/settings#notifications',
+      detection:'/settings#detection', yamtrack:'/settings#yamtrack', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${YEAR}`, insights: '/insights', eras: '/insights', sessions: '/sessions', empty: '/wrapped/2001' };
     const rows = [];
     const missing = [];
     await S.ok(`/games/${D.ids.zelda}`, { method: 'PATCH', body: { rating: 6 } }); // 3 stars lit, 2 not
@@ -1256,8 +1268,7 @@ describe('Vestigo web UI (no password)', UI, () => {
               await h.page.goto(`${S.origin}${PATHS[key]}`);
               await waitView(h.page);
               await h.settle();
-              // Settings opens one section at a time: every section on screen at once, so each control is measured
-              if (key === 'settings') { await h.page.evaluate(() => document.querySelectorAll('.set-pane').forEach((p) => p.classList.add('on'))); await h.settle(); }
+              // Measure the actual open section, including its sticky navigation and focus order.
               // the toast goes to the bottom right corner, clear of the controls measured on the page
               // (on a phone, Today's pick sits right above the tab bar: brought clear of it)
               if (key === 'home' && vp === 'phone') { await h.page.locator('#dash-suggest .sg-act .btn.primary').evaluate((e) => e.scrollIntoView({ block: 'center' })); await h.settle(); }
@@ -1753,8 +1764,18 @@ describe('Vestigo web UI (no password)', UI, () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
     try {
-      // Today: the brief and the pick open the first screen
+      // First visit shows library shortcuts. Once dismissed, the brief and the pick lead.
       await page.goto(`${S.origin}/`);
+      await waitView(page);
+      await h.settle();
+      const overview = page.locator('.library-overview');
+      const browse = overview.getByRole('link', { name:'Browse library' });
+      assert.ok(await browse.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), 'Browse library is visible without scrolling on first visit');
+      await page.locator('#lo-dismiss').click();
+      await overview.waitFor({state:'detached'});
       await waitView(page);
       await h.settle();
       const pick = await page.locator('#dash-suggest').evaluate((e) => e.getBoundingClientRect().top + scrollY);
@@ -2127,7 +2148,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     // a spreadsheet that mirrors the custom account's Mario Kart hours = the same play counted twice
     await S.ok('/import', { method: 'POST', body: 'title,platform,playtime_hours,last_played\nMario Kart 8 Deluxe,switch,10,2026-08-01\n' });
     const extra = [];
-    for (const title of ['Hades II', 'Stardew Valley Expanded Edition', 'Celeste HD']) extra.push((await S.ok('/games', { method: 'POST', body: { title, merge: false } })).id);
+    for (const title of ['Hades II', 'Stardew Valley Expanded Edition', 'Celeste (PC)', 'Celeste HD']) extra.push((await S.ok('/games', { method: 'POST', body: { title, merge: false } })).id);
     const lt0 = await S.ok('/stats/lifetime');
     const d0 = await S.ok('/duplicates');
     assert.equal(d0.counts.double_counted, 1, 'the mirrored import is detected');
@@ -2161,12 +2182,13 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(sv.items[0].minutes, D.minutes.stardew, 'merging moves entries without changing playtime');
       assert.equal(sv.items[0].entry_count, 2);
 
-      const cel = section('Merge suggestions').locator('.item', { hasText: 'Celeste HD' });
+      assert.equal(await section('Merge suggestions').locator('.item', { hasText: 'Celeste HD' }).count(), 0, 'a possible separate edition is kept apart');
+      const cel = section('Merge suggestions').locator('.item', { hasText: 'Celeste (PC)' });
       await cel.locator('[data-dismiss]').click();
-      await waitUntil(async () => (await section('Merge suggestions').locator('.item', { hasText: 'Celeste HD' }).count()) === 0, { message: 'dismissed pair gone' });
+      await waitUntil(async () => (await section('Merge suggestions').locator('.item', { hasText: 'Celeste (PC)' }).count()) === 0, { message: 'dismissed pair gone' });
       await page.reload();
       await waitView(page);
-      assert.equal(await section('Merge suggestions').locator('.item', { hasText: 'Celeste HD' }).count(), 0, 'a dismissed suggestion stays dismissed');
+      assert.equal(await section('Merge suggestions').locator('.item', { hasText: 'Celeste (PC)' }).count(), 0, 'a dismissed suggestion stays dismissed');
       assert.equal((await S.ok('/stats/lifetime')).total_minutes, lt0.total_minutes - 600, 'resolving suggestions never changes playtime');
       clean(h);
     } finally {
@@ -2187,7 +2209,8 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     const kpi = (label) => page.locator('.kpi', { has: page.locator('.label', { hasText: label }) }).locator('.value');
     try {
-      assert.match(await page.locator('.page-h p').innerText(), new RegExp(`Vestigo ${sys.version.replace(/\./g, '\\.')}`));
+      assert.ok((await page.locator('.page-h .sys-zone').innerText()).includes(sys.tz));
+      assert.match(await page.locator('.page-h p:not(.sys-zone)').innerText(), new RegExp(`Vestigo ${sys.version.replace(/\./g, '\\.')}`));
       assert.equal(await kpi('Library').innerText(), sys.counts.games.toLocaleString('en-US'));
       assert.equal(await kpi('Errors (24h)').innerText(), '1');
       assert.match(await page.locator('.page-h .badge').innerText(), /1 error in 24h/);
@@ -2317,15 +2340,16 @@ describe('Vestigo web UI (no password)', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('"Sync all" with only push accounts explains there is nothing to sync, and offers to add one without leaving the page', async () => {
+  test('"Sync all" with only push accounts explains reports and opens the existing accounts', async () => {
     const h = await visit('/');
     try {
       await h.page.locator('.side #sync-all-btn').click();
-      await toast(h.page, 'No accounts to sync');
+      await toast(h.page, 'Trackers send their own reports');
       assert.equal(new URL(h.page.url()).pathname, '/', 'still on Home');
-      await h.page.locator('#toasts .toast-act', { hasText: 'Add account' }).click();
+      await h.page.locator('#toasts .toast-act', { hasText: 'Accounts' }).click();
       await waitH1(h.page, 'Accounts');
-      await h.page.locator('.modal', { hasText: 'Connect an account' }).waitFor();
+      await h.page.locator('.acct').first().waitFor();
+      assert.equal(await h.page.locator('.modal:visible').count(), 0);
       clean(h);
     } finally { await h.close(); }
   });
@@ -2923,10 +2947,11 @@ describe('Home: tracking health', UI, () => {
     const { h, page } = await home();
     try {
       assert.ok(n > 0, 'the fixture has duplicates');
-      assert.equal((await page.locator('#view .fixes summary b').innerText()).trim(), '2 quick fixes');
+      assert.equal(await page.locator('#view .dash-alert .attn-card').count(), 1);
+      assert.equal((await page.locator('#view .fixes summary b').innerText()).trim(), 'Library suggestions');
             // merge suggestions are copies, each counted once: only a real double count says "counted twice"
       const dbl = dupes.counts.double_counted;
-      const line = dbl ? `${dbl === 1 ? 'A game may be counted twice' : `${dbl} games may be counted twice`} Merge them or leave one out`
+      const line = dbl ? `${dbl} ${dbl === 1 ? 'pair' : 'pairs'} of copies may count the same hours twice Compare hours before excluding a copy`
         : `${n === 1 ? 'A possible duplicate' : `${n} possible duplicates`} Merge copies of one game, or keep them apart`;
       assert.deepEqual(await fixes(page), ['Vestigo isn’t checking your accounts right now Turn it back on', line]);
       await page.locator('#view .fixes .attn-card').nth(1).click();
@@ -3285,6 +3310,10 @@ describe('Vestigo web UI with a password', UI, () => {
       const o = await overflow(p.page, PHONE.width);
       assert.ok(o.doc <= PHONE.width + 1, `login screen fits the phone (${o.doc}px)`);
       await login(p.page, PW);
+      // The only game has no sessions. A first visit leads with the library.
+      await waitH1(p.page, '1 game');
+      assert.match(await p.page.locator('.library-overview').innerText(), /No playtime recorded yet/);
+      await p.page.locator('#lo-dismiss').click();
       await waitH1(p.page, HOME_H1);
       await p.page.locator('.topbar .top-more').click();
       await waitH1(p.page, 'More');

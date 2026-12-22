@@ -689,3 +689,29 @@ journey('I choose an IGDB match and then realize I meant a different game',null,
   assert.equal(s.db.prepare('SELECT title FROM games').get().title,'My original');
   assert.equal(s.db.prepare('SELECT count(*) n FROM game_meta WHERE igdb_id=777').get().n,0);
 });
+
+journey('a changed release date needs a fresh play year preview',null,async h=>{
+  const {p,s,button,link,fits}=h;
+  await findMelee(h);
+  await p.getByLabel(keepLabel).check();
+  await button('Review 1 game').click();
+  await button('Save 1 game').click();
+  await link('View game').click();
+  await button('Add year').click();
+  await p.locator('#memory-year').selectOption('2001');
+  await button('Save play year').and(p.locator(':enabled')).waitFor();
+  s.db.prepare("UPDATE entries SET meta=json_set(meta,'$.memory.release_on','2001-12-22')").run();
+  const result=p.waitForResponse(r=>r.url().endsWith('/history') && r.request().method()==='PATCH');
+  await button('Save play year').click();
+  assert.equal((await result).status(),409);
+  assert.equal(JSON.parse(s.db.prepare('SELECT meta FROM entries').get().meta).memory.year,null);
+  await button('Review current play').click();
+  await button('Add year').click();
+  await p.locator('#memory-year').selectOption('2001');
+  await button('Save play year').click();
+  await button('Change year').waitFor();
+  await fits();
+  const m=JSON.parse(s.db.prepare('SELECT meta FROM entries').get().meta).memory;
+  assert.equal(m.year,2001);
+  assert.equal(m.release_on,'2001-12-22');
+});

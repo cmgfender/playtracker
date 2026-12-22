@@ -110,7 +110,7 @@ function computeBigrams(s) {
 
 // cached like bigrams: the duplicate finder compares each title with a few dozen neighbours
 const numberCache = new Map();
-function numbers(t) {
+export function numbers(t) {
   let n = numberCache.get(t);
   if (n === undefined) {
     if (numberCache.size > 200_000) numberCache.clear();

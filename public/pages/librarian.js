@@ -1,6 +1,7 @@
+import { backupLabels } from './backups.js';
 import { exactPlaytime } from '../playtext.js';
-import { api, cover, esc, fail, fmtDate, fmtTime, icon, modal, navigate, rerender, toast } from '../app.js';
-import { expectedGame, changeToast, correction, editPlayHours, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
+import { api, cover, esc, fail, fmtTime, icon, modal, navigate, plat, plural, rerender, toast, gameIdentity, releaseHint } from '../app.js';
+import { expectedGame, changeToast, correction, editPlayHours, playLabels, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
 import { BRAND } from '../brand.js';
@@ -31,6 +32,12 @@ const describe = x => x.action.type === 'merge' ? `Merge ${esc(x.other)} into ${
 
 export { correction } from './fix.js';
 
+// The longer source can include play that predates the tracker. Never
+// choose on the user's behalf, including via a multi-game correction.
+const differentTotals = item => item.copies?.some(e => e.playtime_min !== item.copies[0].playtime_min);
+
+// An overlap compares two copies. A third copy or a manual entry still counts.
+const otherTime = x => x.copies && x.game_minutes > x.copies.reduce((t,e) => t + e.playtime_min, 0);
 export function review(items) {
   const [first] = items;
   if (items.length === 1 && first.copies) {
@@ -42,10 +49,14 @@ export function review(items) {
       const keep = first.copies.find(other => other.id !== e.id);
       return correction(() => [{ ...first.action, entry: e.id, expected: e.playtime_min }], 'Count once', {
         id: 'skip' + e.id, label: 'Keep ' + label(keep) + ' · ' + exactPlaytime(keep.playtime_min),
-        desc: 'Leave ' + label(e) + ' out of totals. Both copies stay in your library.',
+        desc: 'Leave ' + label(e) + ' out of totals. ' +
+          (otherTime(first) ? exactPlaytime(first.game_minutes - e.playtime_min) + ' will still count for this game. ' : '') + (e.imported ? 'Both copies stay in your library.' : 'Future time from this account for this game won’t count either.'),
       });
     });
-    return fixSheet({ title: 'Is this the same play?', lead: `<b>${esc(first.title)}</b> · ${esc(first.why)}. If these were separate plays, cancel to keep both totals.`, choices, pick: 'skip' + first.action.entry });
+    const choose = differentTotals(first) || otherTime(first);
+    const tip = otherTime(first) ? 'Choose which copy to count. Other playtime stays in your total. '
+      : choose ? 'The totals differ. Choose which one to count. ' : '';
+    return fixSheet({ title: 'Is this the same play?', lead: `<b>${esc(first.title)}</b> · ${esc(first.why)}. ${tip}If these were separate plays, cancel to keep both totals.`, choices, pick: choose ? null : 'skip' + first.action.entry });
   }
   const lead = items.map(x => `<strong>${describe(x)}</strong><br>${esc(x.why)}${x.copies ? '<br>' + x.copies.map(e => source(e) + ' · ' + exactPlaytime(e.playtime_min)).join(' / ') : ''}`).join('<br><br>');
   fixSheet({ title: items.length > 1 ? 'Review selected fixes' : 'Review correction', lead,
@@ -72,9 +83,11 @@ export async function tools(id, issue, stale = () => false) {
     return fixSheet({ title: 'Merge into ' + esc(g.title) + '?', lead: 'Choose another game to move its copies, hours and sessions here.',
       choices: [correction(el => [{ type: 'merge', game: id, expected_game: expectedGame(g), source: pick.picked(el), expected_source: pick.expected() }], 'Merge games', pick)] });
   };
-  const split = e => () => fixSheet({ onRefresh:rerender, title: 'Separate this release?', lead: esc(e.title) + ' · ' + source(e),
-    choices: [correction(() => [{ type: 'split', game: id, expected_game: expectedGame(g), expected_copy:e.copy_version, entry: e.id }], 'Separate release')] });
-  const platform = e => () => fixSheet({ onRefresh:rerender, title: 'Correct platform', lead: source(e), choices: [{ id: 'platform', cta: 'Set platform',
+  const copyLabel=playLabels(g);
+  const split = e => () => fixSheet({ onRefresh:rerender, title: 'Separate this release?', lead: esc(e.title) + ' · ' + copyLabel(e),
+    choices: [correction(() => [{ type: 'split', game: id, expected_game: expectedGame(g), expected_copy:e.copy_version, entry: e.id,
+      review: issue?.split?.some(copy=>copy.id===e.id) ? issue.review : undefined }], 'Separate release')] });
+  const platform = e => () => fixSheet({ onRefresh:rerender, title: 'Correct platform', lead: copyLabel(e), choices: [{ id: 'platform', cta: 'Set platform',
     input: '<label>Played on<input class="input" placeholder="PS2" id="lr-console"></label>',
     ready: el => !!el.querySelector('#lr-console').value.trim(),
     request: (dry, el) => fixCall('/entries/' + e.id, { method: 'PATCH', body: { expected_game: expectedGame(g), expected_copy:e.copy_version, played_on: el.querySelector('#lr-console').value } })(dry) }] });
@@ -82,14 +95,14 @@ export async function tools(id, issue, stale = () => false) {
     const kept = !!e.meta?.kept_playing;
     const action = kept ? 'Remove this detail' : 'Save this detail';
     return fixSheet({onRefresh:rerender,title:kept ? 'Remove “kept playing”?' : 'Played after the ending?',
-      lead:esc(g.title)+' · '+source(e),
+      lead:esc(g.title)+' · '+copyLabel(e),
       choices:[{id:'after',cta:action,preview:()=>`<p>${kept?'Remove the note about playing after the ending.':'Remember that you beat it and kept playing.'} Your finish date, status and hours stay the same.</p>`,
         request:fixCall('/entries/'+e.id,{method:'PATCH',body:{expected_game:expectedGame(g), expected_copy:e.copy_version, kept_playing:!kept}})}]});
   };
   const manualPlays=g.entries.filter(e=>e.kind==='playthrough' && !e.excluded);
   const noTime = !ledger.total && manualPlays.length;
   const progress = manualPlays.some(e=>e.meta?.kept_playing) ? 'Beat it and kept playing' : ({beaten:'Beaten',completed:'100% complete',paused:'Taking a break',dropped:'Stopped playing',playing:'Still playing'})[g.status] || 'Played';
-  modal({ title: esc(g.title), body: `<div class="lr-tools">${noTime ? `<p>${progress} · Hours unknown</p>` : explainHours(ledger)}
+  modal({ title: esc(g.title), body: `<div class="lr-tools">${releaseHint(g) ? `<p class="edition-hint">${esc(gameIdentity(g))}</p>` : ''}${noTime ? `<p>${progress} · Hours unknown</p>` : explainHours(ledger)}
     ${issue ? `<p>${esc(issue.why)}</p>` : ''}
     <h3>What would you like to change?</h3>
     <div class="lr-intent">
@@ -98,7 +111,7 @@ export async function tools(id, issue, stale = () => false) {
       ${button('Edit a play session', () => navigate('/sessions?game_id=' + id))}
       ${button('View game', () => navigate('/game/' + id))}
     </div>
-    ${g.entries.map(e => `<section><h3>${source(e)} · ${e.kind==='playthrough' && !e.playtime_min ? 'Hours unknown' : exactPlaytime(e.playtime_min)}${e.excluded ? ' · Not counted' : ''}</h3>
+    ${g.entries.map(e => `<section aria-labelledby="lr-copy-${e.id}"><h3 id="lr-copy-${e.id}">${copyLabel(e)} · ${e.kind==='playthrough' && !e.playtime_min ? 'Hours unknown' : exactPlaytime(e.playtime_min)}${e.excluded ? ' · Not counted' : ''}</h3>
       ${e.title !== g.title ? `<p class="muted">${esc(e.title)}</p>` : ''}
       <div class="lr-intent">
         ${button(!e.playtime_min && e.kind==='playthrough' ? 'Add hours' : 'Correct hours', () => editPlayHours(g, e, false))}
@@ -135,26 +148,31 @@ export async function libraryReview(view, stale) {
   const fresh = x => seen && x.state === 'open' && !seen.has(x.id);
   const newCount = () => issues.filter(fresh).length;
   if (stale()) return;
-  // Optional metadata should never inflate the count the person came here to review.
-  const bucket = x => x.state === 'open' && x.group === 'Details' ? 'details' : x.state;
+  // Estimates without a date conflict can wait alongside missing details.
+  const bucket = x => x.state === 'open' && (x.group === 'Details' || x.optional_date) ? 'details' : x.state;
   const count = key => issues.filter(x => bucket(x) === key).length;
   let state = count('open') || !count('details') ? 'open' : 'details', group = 'All', limit = 30, seq = 0;
   const selected = new Set();
   function heading() {
     const details = count('details');
+    const hours = issues.filter(x => bucket(x) === 'open' && x.group === 'Hours').length;
+    const optionalDates = issues.some(x => bucket(x) === 'details' && x.optional_date);
     const priority = count('open');
     if (!checked && hidden) return `${reviewArt}<div><h2>All your games are hidden</h2>
       <p>Hidden games stay out of suggestions. Their playtime still counts unless you exclude it.</p>
       <a class="btn sm" href="/library?hidden=only" data-link>View hidden games</a></div>`;
     return `${reviewArt}<div><strong>${icon('check')} ${checked.toLocaleString()} game${checked === 1 ? '' : 's'} checked</strong>
       <h2>${!checked ? 'Your first review' : priority ? priority.toLocaleString() + (priority === 1 ? ' item' : ' items') + ' to review' : 'All caught up'}</h2>
-      <p>${details ? `${details} optional detail${details === 1 ? '' : 's'} · ` : ''}${checked ? 'Preview changes before saving.' : 'Add a game or connect a library to get suggestions.'}</p></div>`;
+      <p>${!checked ? 'Add a game or connect a library to get suggestions.'
+        : optionalDates ? 'Hours with uncertain dates already count. Add dates and details under Optional whenever you like.'
+        : (details ? plural(details,'optional detail') + ' · ' : '') + 'Preview changes before saving.'}</p>
+      ${hours ? `<button class="btn primary sm" id="lr-check-hours">Check hours (${hours.toLocaleString()})${icon('chevR','ic-16')}</button>` : ''}</div>`;
   }
   view.innerHTML = `<div class="page-h"><h1>Library review</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
     ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/librarian/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
     <section class="lr-hero">${heading()}</section>
     <div class="lr-health">
-      ${explainHours(ledger)}
+      ${explainHours(ledger, hidden)}
       <div class="lr-actions">
       <button class="btn sm" id="lr-new">New since review</button>
       <button class="btn sm" id="lr-mark" title="Remember this scan on this device">Mark scan reviewed</button>
@@ -166,6 +184,13 @@ export async function libraryReview(view, stale) {
       <div class="list" id="lr-results" aria-live="polite"></div>
       <div class="lr-shortcuts"><a href="/librarian/dates" data-link>${icon('history')}Date old games</a><a href="/librarian/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></details></div>`;
   const q = s => view.querySelector(s);
+  const index = new Map(issues.map((x,i) => [x,i]));
+  // Build the text once per scan, including the account names shown on copies.
+  const searchText = issues.map(x => {
+    const names = e => [e.title, e.account_name, e.platform, e.platform && plat(e.platform).label];
+    return [x.other,x.why,x.group,x.evidence,...names(x),...(x.copies || []).flatMap(names),
+      ...(x.split || []).flatMap(names)].join(' ').toLowerCase();
+  });
   function draw() {
     if (state === 'new' && !newCount()) state = 'open';
     const rows = issues.filter(x => state === 'new' ? fresh(x) : bucket(x) === state);
@@ -175,25 +200,39 @@ export async function libraryReview(view, stale) {
     q('#lr-new').setAttribute('aria-pressed', String(state === 'new'));
     if (!groups.includes(group)) group = 'All';
     const term = q('#lr-filter').value.trim().toLowerCase();
-    const filtered = rows.filter(x => [x.title,x.other,x.why,x.group,x.platform,...(x.copies || []).map(e => e.platform)].join(' ').toLowerCase().includes(term)).filter(x => group === 'All' || x.group === group);
-    const index = new Map(issues.map((x,i) => [x,i]));
-    q('#lr-tabs').innerHTML = `<div class="lr-states">${[['open','Review'],['details','Optional'],['later','Later'],['kept','Kept']].map(([key,label]) => `<button data-state="${key}" aria-pressed="${key === state}">${label} <span>${count(key)}</span></button>`).join('')}</div>
-      ${groups.length > 2 ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${k === 'All' ? rows.length : rows.filter(x => x.group === k).length}</button>`).join('')}</div>` : ''}
+    const matches = x => !term || searchText[index.get(x)].includes(term);
+    const matched = rows.filter(matches);
+    const filtered = matched.filter(x => group === 'All' || x.group === group);
+    const totals = new Map();
+    for (const x of issues) if (matches(x)) totals.set(bucket(x), (totals.get(bucket(x)) || 0) + 1);
+    q('#lr-tabs').innerHTML = `<div class="lr-states">${[['open','Review'],['details','Optional'],['later','Later'],['kept','Kept']].map(([key,label]) => `<button data-state="${key}" aria-pressed="${key === state}">${label} <span>${(totals.get(key) || 0).toLocaleString()}</span></button>`).join('')}</div>
+      ${groups.length > 2 ? `<div class="lr-groups">${groups.map(k => `<button data-group="${k}" aria-pressed="${group === k}">${k} ${(k === 'All' ? matched.length : matched.filter(x => x.group === k).length).toLocaleString()}</button>`).join('')}</div>` : ''}
       ${selected.size ? `<button class="btn primary" id="lr-batch">Review selected (${selected.size})</button>` : ''}`;
     // Without IGDB, missing covers and release dates can only be typed by hand: say how to fill them all at once.
-    const hint = state === 'details' && !igdb && filtered.length ? `<p class="card lr-hint">${icon('info')}<span>Connect <a class="link" href="/settings#metadata" data-link>Game details</a> to fill in covers, release dates and database matches for every game at once.</span></p>` : '';
+    const hint = state === 'details' && !igdb && filtered.some(x => x.group === 'Details') ? `<p class="card lr-hint">${icon('info')}<span>Connect <a class="link" href="/settings#metadata" data-link>Game details</a> to fill in covers, release dates and database matches for every game at once.</span></p>` : '';
     q('#lr-list').innerHTML = hint + filtered.slice(0,limit).map(x => `<article class="lr-item card" data-row="${index.get(x)}">
       <a href="/game/${x.game}" data-link aria-label="${esc(x.title)}">${cover(x)}</a>
       <div class="grow"><div class="lr-tag">${fresh(x) ? 'New · ' : ''}${x.group}${x.evidence ? ' · ' + esc(x.evidence) : ''}${x.platform ? ' · ' + esc(x.platform) : ''}</div>
         <h3><button data-game="${x.game}">${esc(x.title)}${x.other ? ' / ' + esc(x.other) : ''}</button></h3>
         <p>${esc(x.why)}</p>
         ${x.copies ? `<div class="lr-sources">${x.copies.map(e => `<span>${source(e)} <b>${exactPlaytime(e.playtime_min)}</b></span>`).join('')}</div>` : ''}
-        <div class="lr-actions" role="group" aria-label="${esc([x.title,x.group,x.platform].filter(Boolean).join(', '))}"><button class="btn sm primary" data-review>Review</button>
+        <div class="lr-actions" role="group" aria-label="${esc([x.title,x.group,x.platform].filter(Boolean).join(', '))}">${x.action && x.state !== 'open' ? '' : '<button class="btn sm primary" data-review>Review</button>'}
           ${x.state === 'open' ? '<button class="btn sm ghost" data-decide="later" title="Review in seven days">Later</button><button class="btn sm ghost" data-decide="kept">Keep as is</button>' : '<button class="btn sm ghost" data-decide="open">Reopen</button>'}</div></div>
-      ${x.action && x.state === 'open' ? `<input type="checkbox" aria-label="Select ${esc(x.title)}" ${selected.has(x) ? 'checked' : ''}>` : ''}</article>`).join('') +
+      ${x.action && x.state === 'open' && !differentTotals(x) && !otherTime(x) ? `<input type="checkbox" aria-label="Select ${esc(x.title)}" ${selected.has(x) ? 'checked' : ''}>` : ''}</article>`).join('') +
       (filtered.length > limit ? '<button class="btn" id="lr-more">Show more</button>' : '') +
-      (!filtered.length ? `<p class="card lr-empty">${term ? 'No matching suggestions here. Try another filter or game.' : state === 'details' ? 'No optional details to add.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : !checked ? (hidden ? 'Unhide a game in Library to get suggestions for it.' : 'Suggestions will appear here when you add games.') : count('details') ? 'Your review is complete. Open Optional to fill in missing details.' : 'Your review is complete. Use Fix a game for manual changes.'}</p>` : '');
+      (!filtered.length ? `<p class="card lr-empty">${term ? 'No matches in this view. Try another tab or clear the search.' : state === 'details' ? 'No optional dates or details to add.' : state === 'later' ? 'Items you defer return to the queue after seven days.' : state === 'kept' ? 'Suggestions you keep as is will appear here.' : !checked ? (hidden ? 'Unhide a game in Library to get suggestions for it.' : 'Suggestions will appear here when you add games.') : count('details') ? 'Your review is complete. Open Optional to add dates or details.' : 'Your review is complete. Use Fix a game for manual changes.'}</p>` : '');
   }
+  q('#lr-check-hours')?.addEventListener('click', () => {
+    state = 'open';
+    group = 'Hours';
+    q('#lr-filter').value = '';
+    selected.clear();
+    limit = 30;
+    draw();
+    const button = q('[data-group=Hours]') || q('[data-state=open]');
+    button.focus({ preventScroll:true });
+    button.scrollIntoView({ block:'center' });
+  });
   q('#lr-filter').oninput = () => { selected.clear(); limit = 30; draw(); };
   draw();
   let timer;
@@ -205,8 +244,8 @@ export async function libraryReview(view, stale) {
     if (!term) return;
     timer = setTimeout(async () => {
       try {
-        const r = await api('/games?hidden=all&limit=10&q=' + encodeURIComponent(term));
-        if (token === seq && !stale()) q('#lr-results').innerHTML = r.items.map(g => `<button class="item" data-game="${g.id}">${cover(g)} ${esc(g.title)}${g.hidden ? ' · Hidden' : ''}</button>`).join('') || '<p>No games found</p>';
+        const r = await api('/games?hidden=all&limit=10&sort=match&identify=true&q=' + encodeURIComponent(term));
+        if (token === seq && !stale()) q('#lr-results').innerHTML = r.items.map(g => `<button class="item" data-game="${g.id}">${cover(g)}<span class="grow edition-option"><b>${esc(g.title)}</b><span class="sub">${esc(gameIdentity(g))}</span></span></button>`).join('') || '<p>No games found</p>';
       } catch (err) { fail(err); }
     }, 180);
   };
@@ -250,7 +289,7 @@ export async function libraryReview(view, stale) {
       } else if ('review' in d) return x.action ? review([x]) : await tools(x.game, x);
       else if (d.decide) {
         b.disabled = true;
-        const r = await api('/librarian/decision', { method: 'POST', body: { id: x.id, state: d.decide } });
+        const r = await api('/librarian/decision', { method: 'POST', body: { id:x.id, state:d.decide, expected_state:x.state, review:x.review } });
         x.state = d.decide;
         q('.lr-hero').innerHTML = heading();
         selected.delete(x);
@@ -267,9 +306,16 @@ export async function libraryReview(view, stale) {
         const target = items[Math.min(position,items.length-1)];
         (target?.querySelector(d.decide ? '[data-review]' : 'input[type=checkbox]') || q('.lr-states [aria-pressed=true]') || q('#lr-new'))?.focus({preventScroll:true});
       }
-    } catch (err) { b.disabled = false; fail(err); }
+    } catch (err) {
+      b.disabled = false;
+      fail(err);
+      if (err.status === 409 && !stale()) rerender();
+    }
   });
-  if (new URLSearchParams(location.search).has('restore')) await restorePoints().catch(fail);
+  if (new URLSearchParams(location.search).has('restore')) {
+    history.replaceState(history.state,'','/librarian/review');
+    await restorePoints().catch(fail);
+  }
   const game = Number(new URLSearchParams(location.search).get('game'));
   if (game) {
     history.replaceState(history.state, '', '/librarian/review');
@@ -278,10 +324,12 @@ export async function libraryReview(view, stale) {
 }
 
 // A saved correction is already reflected in the minutes below. Never add it twice.
-function explainHours(h) {
+function explainHours(h, hidden = 0) {
   const row = (label, minutes) => `<div class="lr-line"><span>${label}</span><b>${exactPlaytime(minutes)}</b></div>`;
   return `<details class="lr-explain"><summary>Explain my hours · ${exactPlaytime(h.total)}</summary>
     ${row('Recorded sessions', h.recorded)}${row('Dated history', h.dated)}${row('Undated history', h.undated)}
+    ${hidden ? '<p class="muted small">Hidden games keep their hours in your lifetime total.</p>' : ''}
+    ${h.undated ? '<p class="muted small">Undated hours already count toward lifetime play. Only add dates if you know them.</p>' : ''}
     ${h.excluded ? row('Excluded from totals',h.excluded) : ''}
     ${row('In all-time charts',h.charted)}
     <p class="muted small">Charts use play with dates. ${h.include ? 'Dated history is included.' : 'Your settings hide dated history.'} Shorter ranges only include play within their dates.</p>
@@ -290,7 +338,7 @@ function explainHours(h) {
 }
 
 // Use the server preview, including changes that leave all totals equal.
-function restoreComparison(file, preview) {
+function restoreComparison(file, preview, selected) {
   const {before, after, games} = preview;
   const label = {
     sessions:'Playtime records', achievements:'Achievements', dismissed_duplicates:'Review decisions',
@@ -309,7 +357,9 @@ function restoreComparison(file, preview) {
       <div>Now · ${game(x.before)}</div><div>After · ${game(x.after)}</div>
       ${x.fields?.length ? '<div class="muted">' + esc(fields(x.fields)) + '</div>' : ''}</div>`);
   return `<section class="lr-restore-preview">
-    <p>Saved ${esc(fmtDate(file.at))} · ${esc(fmtTime(file.at))}</p>
+    <div class="bk-picked">
+      ${selected.html}
+    </div>
     ${preview.upgraded ? `<p>This backup is from an older version of ${BRAND.name}. We updated a temporary copy for comparison. The original backup stays unchanged.</p>` : ''}
     <table aria-label="Library comparison"><thead><tr><th scope="col">Library</th><th scope="col">Now</th><th scope="col">After restore</th></tr></thead>
       <tbody>${row('Games','games')}${row('Play sessions','sessions')}${row('Playtime','minutes')}</tbody></table>
@@ -328,16 +378,19 @@ function restoreComparison(file, preview) {
   </section>`;
 }
 
-async function restorePoints() {
+async function restorePoints(notice = '') {
   const list = await api('/backups');
   if (!list.dir) return toast('Recovery requires a library saved on disk.');
   if (!list.can_download) return toast(`Sign in or open ${BRAND.name} on the server to restore a library.`);
   const files = list.files;
-  modal({ title:'Restore points', body:`<p>Preview an earlier library or save a copy now. A restore replaces the records in this library, including on devices that use it.</p>
-    <button class="btn" id="lr-save-copy">Save a copy now</button>
-    ${files.map((f,i) => `<div class="lr-line"><div class="grow"><b>${esc(fmtDate(f.at))} · ${esc(fmtTime(f.at))}</b>
-    <div class="small muted">${esc(f.kind.replaceAll('-', ' '))} · ${(f.bytes/1048576).toFixed(1)} MB</div></div>
-    <button class="btn sm" data-preview="${i}">Preview</button></div>`).join('') || '<p>No saved copies yet.</p>'}`,
+  const labels = backupLabels(files);
+  modal({ title:'Restore points', body:`<div class="bk-intro">
+    ${notice ? `<p class="bk-notice" role="alert">${esc(notice)}</p>` : ''}
+    <p>${files.length ? 'Compare a saved copy with your library. Previewing won’t change anything.' : 'No saved copies yet. Save your library now so you can return to it later.'}</p>
+    <button class="btn sm" id="lr-save-copy">${icon('plus')}Save a copy now</button></div>
+    ${files.map((f,i) => `<div class="lr-line bk-row" data-kind="${esc(f.kind)}">
+      ${labels[i].html}
+      <button class="btn sm" data-preview="${i}" aria-label="Preview ${esc(labels[i].text)}">Preview${icon('chevR','ic-16')}</button></div>`).join('')}`,
     onMount(el,close) {
       el.addEventListener('click', async ev => {
         const b = ev.target.closest('#lr-save-copy,[data-preview]');
@@ -352,10 +405,11 @@ async function restorePoints() {
           }
           const file = files[Number(b.dataset.preview)];
           const path = '/backups/' + encodeURIComponent(file.name) + '/restore';
-          const p = await api(path + '?dry_run=true',{method:'POST',body:{}});
+          const guard = file.read_version ? 'if_version=' + encodeURIComponent(file.read_version) : '';
+          const p = await api(path + '?dry_run=true' + (guard ? '&' + guard : ''),{method:'POST',body:{}});
           if (!el.isConnected) return;
           close();
-          modal({title:'Restore this library?', body:restoreComparison(file,p),
+          modal({title:'Restore this library?', body:restoreComparison(file,p,labels[Number(b.dataset.preview)]),
             foot:'<button class="btn" data-close>Cancel</button><button class="btn danger solid" id="lr-restore" disabled>Restore library</button>',
             onMount(sheet, done) {
               const go = sheet.querySelector('#lr-restore');
@@ -365,7 +419,7 @@ async function restorePoints() {
                 go.disabled = true;
                 check.disabled = true;
                 try {
-                  const r = await api(path,{method:'POST',body:{token:p.token}});
+                  const r = await api(path + (guard ? '?' + guard : ''),{method:'POST',body:{token:p.token}});
                   done();
                   try { localStorage.removeItem('vestigo.librarian.review'); } catch { /* storage unavailable */ }
                   toast('Library restored. Safety copy saved as ' + r.safety);
@@ -373,8 +427,14 @@ async function restorePoints() {
                 } catch (err) { done(); fail(err); }
               };
             } });
-        } catch (err) { fail(err); }
-        finally { el.removeAttribute('aria-busy'); b.disabled = false; }
+        } catch (err) {
+          if (b.hasAttribute('data-preview') && el.isConnected && [404,409].includes(err.status)) {
+            close();
+            const message = err.status===404 ? 'This copy is no longer available. Choose a different backup.' : err.message;
+            try { return await restorePoints(message); } catch (reload) { return fail(reload); }
+          }
+          fail(err);
+        } finally { el.removeAttribute('aria-busy'); b.disabled = false; }
       });
     } });
 }

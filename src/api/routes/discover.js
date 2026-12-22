@@ -1,5 +1,5 @@
 // Game details from IGDB, records, what to play next, and duplicates.
-import { findDuplicates } from '../../services/duplicates.js';
+import { checkDuplicate, findDuplicates, reopenDuplicates } from '../../services/duplicates.js';
 import { records } from '../../services/insights.js';
 import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
@@ -151,6 +151,7 @@ export function register(r, app, ctx) {
     const names = key.startsWith('merge:') ? games.map(gameTitle).join(' and ') : null;
     const label = names ? `Kept ${names} as separate games` : key.startsWith('split:') ? `Kept ${gameTitle(games[0])} as one game` : 'Kept both copies counted';
     return fix(c, { kind: 'dismiss', label, scope: { keys: [key], games: key.startsWith('merge:') ? games : [] } }, () => {
+      if (c.body.review !== undefined) checkDuplicate(db,c.body.review,x => x.key === key);
       db.prepare('INSERT OR IGNORE INTO dismissed_duplicates(key, created_at) VALUES (?, ?)').run(key, Date.now());
       return { ok: true };
     });
@@ -160,9 +161,14 @@ export function register(r, app, ctx) {
     db.prepare('DELETE FROM dismissed_duplicates WHERE key = ?').run(String(c.body.key));
     return { ok: true };
   }, { summary: 'Bring back one dismissed duplicate (undo Ignore / Not the same)', body: '{ key }' });
-  r.delete('/api/v1/duplicates/dismissed', () => {
+  r.delete('/api/v1/duplicates/dismissed', (c) => {
+    if (c.query.review !== undefined) {
+      reopenDuplicates(db,c.query.review);
+      return { ok: true };
+    }
+    // Preserve the full reset for clients explicitly using the original endpoint.
     // (the table also keeps answers that are not about duplicates: Still playing? and turned-down status suggestions)
     db.prepare("DELETE FROM dismissed_duplicates WHERE key NOT LIKE 'still:%' AND key NOT LIKE 'suggest:%' AND key NOT LIKE 'stamp:%' AND key NOT LIKE 'lib:%' AND key NOT LIKE 'check:%'").run();
     return { ok: true };
-  }, { summary: 'Bring back every dismissed duplicate (merge suggestions and double counts)' });
+  }, { summary: 'Reopen dismissed duplicates', query: { review:'ignored_version from /duplicates to reopen only the comparisons shown' } });
 }

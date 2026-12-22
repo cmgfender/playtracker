@@ -322,16 +322,17 @@ test('Unknown time, unknown date and hidden history in Find, covers and list', U
   await memory.waitFor();
   assert.match(await memory.innerText(),/\bPlayed\b/);
   await page.getByRole('button',{name:'Show as a list'}).click();
-  await page.getByText('Never played',{exact:true}).first().waitFor();
+  const waiting = page.getByRole('link').filter({hasText:'Still waiting'}).first();
+  await waiting.getByText('No play recorded',{exact:true}).waitFor();
   for (const title of ['Metroid Prime','Undated import']) {
     const row = page.getByRole('link').filter({hasText:title}).first();
-    assert.doesNotMatch(await row.innerText(),/never played|unplayed/i);
+    assert.doesNotMatch(await row.innerText(),/never played|unplayed|no play recorded/i);
   }
   await page.getByRole('button',{name:/^Search/}).first().click();
   const options = page.getByRole('option');
   await options.filter({hasText:'Metroid Prime'}).waitFor();
   assert.equal(await options.filter({hasText:/Private journal|Still waiting/}).count(),0);
-  assert.doesNotMatch(await options.filter({hasText:'Metroid Prime'}).innerText(),/unplayed/i);
+  assert.doesNotMatch(await options.filter({hasText:'Metroid Prime'}).innerText(),/unplayed|no play recorded/i);
   await page.getByRole('combobox',{name:/Search games/}).fill('Private journal');
   await options.filter({hasText:'Private journal'}).filter({hasText:'Hidden'}).waitFor();
   assert.deepEqual(rec.pageErrors,[]);

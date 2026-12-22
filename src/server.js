@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { serverReleases } from './services/server-releases.js';
 import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -303,7 +304,15 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const http_ = { requests: 0, errors: 0, client_errors: 0, started_at: Date.now(), slow: 0 };
   // runtime: 'server' (Docker, Unraid, node) or 'ios' (the iOS app's on-device engine, src/embedded.js):
   // the UI hides what only a server has (a password, API tokens, metrics, the backups folder)
-  const app = { db, dbFile, settings, sync, backups, weekly, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  // An optional packaging file must never prevent startup or affect the on-device engine.
+  let releases;
+  if (runtime === 'server') {
+    let template = '';
+    try { template = fs.readFileSync(path.join(__dirname, '..', 'unraid', 'vestigo.xml'), 'utf8'); }
+    catch { /* A minimal source install can still check GitHub on request. */ }
+    releases = serverReleases(pkg.version, template);
+  }
+  const app = { releases, db, dbFile, settings, sync, backups, weekly, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));

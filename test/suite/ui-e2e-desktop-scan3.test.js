@@ -85,7 +85,7 @@ describe('Vestigo web UI: desktop scan 3 fixes', UI, () => {
       const p = await h.page.locator('.page-h p').first().textContent();
       assert.match(p, /All 3 accounts are paused/);
       assert.doesNotMatch(p, /Checks every account/);
-      assert.equal(await h.page.locator('.acct', { hasText: 'not checked while paused' }).count(), 3);
+      assert.equal(await h.page.locator('.acct', { hasText: 'Automatic checks paused' }).count(), 3);
     } finally { await h.close(); }
   });
 

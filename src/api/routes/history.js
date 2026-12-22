@@ -57,7 +57,7 @@ export function register(r, app, ctx) {
   // ---------- history inference ----------
   const HISTORY_DOC = {
     summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
-    body: '{ memory_year?: number|null (on a remembered play, send separately with expected_year, expected_game, expected_entry, expected_minutes and expected_platform), first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
+    body: '{ memory_year?: number|null (on a remembered play, send separately with expected_year, expected_game, expected_entry, expected_minutes, expected_platform and expected_copy from the displayed play), first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
       + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
       + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
   };

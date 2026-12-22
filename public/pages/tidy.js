@@ -1,5 +1,5 @@
 import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges } from '../app.js';
-import { fixSheet, fixCall, changeToast, statusSuggestSheet, stillPlayingSheet, playthroughSheet } from './fix.js';
+import { fixSheet, fixCall, changeToast, statusSuggestSheet, REVIEW_PAGE_SIZE, stillPlayingSheet, playthroughSheet } from './fix.js';
 import { dateWords } from './statusdates.js';
 import { whenDialog } from './when.js';
 import { BRAND } from '../brand.js';
@@ -27,7 +27,7 @@ const FINDINGS = {
   'before-release': { title: 'Check release dates', why: 'Compare the play with its edition. Early access and imported copies can have different dates.' },
   'start-after-play': { title: 'Started after you played it', why: 'Your start date is later than your first play or first achievement.' },
   'finished-no-play': { title: 'Finished, but no play at all', why: 'Marked Beaten or Completed with no hours and no achievements.' },
-  gone: { title: 'Gone from your account', why: 'A platform stopped listing it (a refund, a removal, family sharing ended). Its hours still count.' },
+  gone: { title: 'Gone from your account', why: 'Your playtime still counts. Only exclude a copy if the hours are wrong or counted twice.' },
   'too-long': { title: 'Far longer than the game takes', why: 'Five times a full playthrough or more: left running, or counted twice.' },
   'no-details': { title: 'No game details', why: 'Not matched, so no release date or time to beat.', quiet: true },
 };
@@ -66,7 +66,7 @@ export async function tidyPage(view, stale) {
       <div class="grow"><div class="ttl">${title} ${pill(n, 'accent')}</div><div class="small muted">${why}</div>${covers(sample)}</div>
       <button class="btn sm primary" data-quick="${id}">${cta}</button></div>`;
   const quicks = [
-    c.statuses.count && quick('statuses', 'library', 'Set statuses your platforms show', 'Review suggestions based on recent play, achievements and unplayed games.', c.statuses.count, c.statuses.sample),
+    c.statuses.count && quick('statuses', 'library', 'Choose game statuses', 'Review suggestions based on recent play, achievements and games with no play recorded.', c.statuses.count, c.statuses.sample),
     ...c.fills.filter((f) => f.count).map((f) => quick(f.id, FILLS[f.id].ic, FILLS[f.id].title, `${FILLS[f.id].why}${f.sure < f.count ? ` ${f.sure ? `${f.sure.toLocaleString()} recorded, ` : ''}${(f.count - f.sure).toLocaleString()} likely.` : ''}`, f.count, f.sample)),
     c.still_playing.count && quick('still', 'clock', 'Playing, but not touched in 3 months', 'Put games on hold, mark them beaten or keep playing.', c.still_playing.count, c.still_playing.sample),
   ].filter(Boolean);
@@ -137,8 +137,9 @@ function reviewSelection(id, rows) {
   })) };
 }
 
+const copySource = w => [...new Set([w.account_name, w.system || plat(w.platform).label].filter(Boolean))].join(' · ');
 const findingName = (id,x) => id === 'gone'
-  ? x.title + ' · ' + (x.why.account_name || plat(x.why.platform).label) + ' · ' + fmtMin(x.why.minutes)
+  ? x.title + ' · ' + copySource(x.why) + ' · ' + fmtMin(x.why.minutes)
   : x.title;
 
 export async function checkPage(view, id, stale) {
@@ -146,15 +147,18 @@ export async function checkPage(view, id, stale) {
   if (stale()) return;
   const back = '<a class="small link tidy-back" href="/librarian/checkup" data-link>'+icon('back','ic-inline')+'Checkup</a>';
   const {items,kind} = r, fill = kind==='fill', finding = kind==='finding';
+  const statuses = kind === 'statuses';
+  const backlogOnly = statuses && items.length && items.every(x => x.status === 'backlog');
   const F = FILLS[id] || FINDINGS[id] || (kind==='still'
     ? {title:'Still playing?',lead:'Choose the games you want to update together. Keep the rest for later.'}
-    : {title:'Review suggested statuses',lead:'Choose games to review. Nothing changes for the games you leave out.'});
+    : backlogOnly ? {title:'Build your backlog',lead:'Pick games you want to play later. You can search for more, then review your choices before saving.'}
+    : {title:'Review suggested statuses',lead:'Pick games across pages and searches. Review your choices before saving.'});
   const heading = `<div class="page-h"><div>${back}<h1>${esc(F.title)}</h1><p>${esc(F.lead || F.why)}</p></div></div>`;
   if (!items.length) {
     view.innerHTML = heading + '<section class="empty"><div class="em-ic">'+icon('check')+'</div><h2>All caught up</h2><p>No games need this check.</p><a class="btn" href="/librarian/checkup" data-link>Back to Checkup</a></section>';
     return;
   }
-  const size = 12;
+  const size = REVIEW_PAGE_SIZE;
   const single = items.length === 1;
   const label = x => fill ? (x.sure ? 'Recorded' : 'Likely') : kind==='statuses'
     ? ({playing:'Playing',completed:'Completed',backlog:'Backlog'})[x.status]
@@ -165,19 +169,21 @@ export async function checkPage(view, id, stale) {
   const all = fn => [...new Set(items.flatMap(fn).filter(Boolean))].sort();
   const source = x => ({file:'Imported file',yours:'Your plays',platform:'Platform',tracked:'Tracked play',first_achievement:'Achievement',achievements:'Achievement',last_play:'Last play'})[x.from] || '';
   const sources = fill ? all(source) : [];
+  const accounts = id==='gone' ? all(x=>x.why.account_name) : [];
   const facets = all(label), hardware = all(systems), years = all(x=>date(x).slice(0,4)).reverse();
   const options = (list,any) => '<option value="">'+any+'</option>'+list.map(v=>`<option>${esc(v)}</option>`).join('');
   const prefs = history.state?.checkup;
-  const saved = prefs?.id===id ? prefs : {};
+  const saved = !single && prefs?.id===id ? prefs : {};
   const hasDates = years.length>0;
   const choices = new Set();
   let offset = saved.offset || 0, shown = [], filtered = [], busy = false;
   const fold = text => String(text || '').normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu,'');
   view.innerHTML = heading + `<div class="check-desk">
     <div class="card check-controls" ${single?'hidden':''}>
-      <div class="check-search"><input type="search" class="input" aria-label="Search these games" placeholder="Search these games" maxlength="120"><button type="button" class="btn sm" data-filters aria-expanded="false" aria-controls="check-options">Filters</button></div>
+      <div class="check-search"><input type="search" class="input" aria-label="Search these games" placeholder="${id==='gone'?'Game or account':'Search these games'}" maxlength="120"><button type="button" class="btn sm" data-filters aria-expanded="false" aria-controls="check-options">Filters</button></div>
       <div id="check-options" hidden>
       <div class="check-filters">
+        ${accounts.length>1 ? '<label>Account<select class="input" data-for="account">'+options(accounts,'All accounts')+'</select></label>' : ''}
         ${hardware.length>1 ? '<label>Platform<select class="input" data-for="system">'+options(hardware,'All platforms')+'</select></label>' : ''}
         ${sources.length>1 ? '<label>Date source<select class="input" data-for="source">'+options(sources,'All sources')+'</select></label>' : ''}
         ${years.length>1 ? '<label>Year<select class="input" data-for="year">'+options(years,'All years')+'</select></label>' : ''}
@@ -190,7 +196,7 @@ export async function checkPage(view, id, stale) {
     <div class="check-summary" ${single && finding?'hidden':''}><span role="status" aria-live="polite"></span><button type="button" class="btn ghost sm" data-page-all>Select page</button></div>
     <div class="check-rows"></div>
     <div class="check-pages"></div>
-    <section class="card tidy-apply"><div class="check-summary"><span id="tidy-say" aria-live="polite"></span><button type="button" class="btn primary" id="tidy-go"><span></span></button></div></section>
+    <section class="card tidy-apply"><div class="check-summary"><span id="tidy-say" aria-live="polite"></span>${statuses ? '<button class="btn ghost sm" type="button" data-clear-picks aria-label="Clear all selections">Clear</button>' : ''}<button type="button" class="btn primary" id="tidy-go"><span></span></button></div></section>
   </div>`;
   const q = s => view.querySelector(s);
   const fields = [...view.querySelectorAll('[data-for]')];
@@ -200,50 +206,51 @@ export async function checkPage(view, id, stale) {
   let facet = facets.includes(saved.facet) ? saved.facet : '';
   function line(x,index) {
     const title = esc(x.title), devices = esc(systems(x).join(' · '));
-    const why = finding ? findingWhy(id,x) : fill ? esc(fromWords(x)) : kind==='statuses' ? esc(x.why)
+    const why = finding ? findingWhy(id,x) : fill ? esc(fromWords(x)) : statuses ? (x.status === 'backlog' ? 'No play recorded' : esc(x.why))
       : x.last_played_at ? 'Last played '+esc(ago(x.last_played_at)) : 'No recorded play date';
     const badge = fill && x.from==='file' && x.sure ? 'From file' : label(x);
-    const controls = finding ? `<div class="check-buttons">${findingActs(id,x).map(([l,a],i)=>`<button type="button" class="btn sm${i?' ghost':' primary'}" data-act="${a}">${esc(l)}</button>`).join('')}<button type="button" class="btn sm ghost" data-act="right">This is right</button></div>` : '';
+    const controls = finding ? `<div class="check-buttons">${findingActs(id,x).map(([l,a],i)=>`<button type="button" class="btn sm${i?' ghost':' primary'}" data-act="${a}">${esc(l)}</button>`).join('')}</div>` : '';
     return `<div class="item check-row ${finding?'tidy-finding':'tidy-pick'}" data-g="${x.game_id}" data-idx="${index}">
       <label class="check-select" ${single && finding?'hidden':''}><input type="checkbox" aria-label="Select ${esc(findingName(id,x))}" data-g="${x.game_id}" ${choices.has(x)?'checked':''}></label>
       ${cover({title:x.title,cover_url:x.cover_url,id:x.game_id})}
       <div class="grow"><a class="ttl" href="/librarian/checkup/game/${x.game_id}" data-link>${title}</a>
-        <div class="check-meta">${devices}${badge?` <span class="badge${x.sure?' good':''}">${esc(badge)}</span>`:''}</div>
+        ${id==='gone' ? '' : `<div class="check-meta">${devices}${badge?` <span class="badge${x.sure?' good':''}">${esc(badge)}</span>`:''}</div>`}
         ${fill?'<b class="check-date">'+esc(dateWords(x.value))+'</b>':''}
         <div class="small muted">${why}</div>${controls}</div>
       </div>`;
   }
-  const selected = () => shown.filter(x=>choices.has(x));
+  const selected = () => statuses ? [...choices] : shown.filter(x=>choices.has(x));
+  const pageSelected = () => shown.every(x=>choices.has(x));
   function say() {
     const picks = selected();
     const n = picks.length;
     const all = q('[data-page-all]');
     all.hidden = shown.length < 2;
-    all.textContent = n===shown.length ? 'Clear page' : 'Select page';
+    all.textContent = pageSelected() ? 'Clear page' : 'Select page';
     const go = q('#tidy-go');
     q('.tidy-apply').hidden = !n;
     go.disabled = !n || busy;
-    q('#tidy-say').textContent = n===1 ? picks[0].title : n+' selected on this page';
-    go.querySelector('span').textContent = !n ? 'Select games' : fill ? F.cta(n) : (finding?'Mark reviewed':'Review')+' ('+n+')';
+    q('#tidy-say').textContent = n===1 ? (id==='gone' ? picks[0].why.account_name || picks[0].title : picks[0].title) : n+(statuses ? ' selected' : ' selected on this page');
+    go.querySelector('span').textContent = !n ? 'Select games' : fill ? F.cta(n) : (id==='gone'?'Keep hours':finding?'Mark reviewed':'Review')+' ('+n+')';
   }
   function draw() {
     const params = Object.fromEntries(fields.map(f=>[f.dataset.for,f.value]));
-    const {year,system,sort,source:origin} = params;
-    const active = [system,year,origin,facet,sort && q('[data-for=sort]').selectedOptions[0].text].filter(Boolean);
+    const {year,system,sort,source:origin,account} = params;
+    const active = [account,system,year,origin,facet,sort && q('[data-for=sort]').selectedOptions[0].text].filter(Boolean);
     q('[data-filters]').textContent = active.length ? 'Filters ('+active.length+')' : 'Filters';
     q('.check-active').hidden = !active.length;
     q('.check-active span').textContent = active.join(' · ');
     const term = fold(search.value);
-    filtered = items.filter(x=>(!term || fold(findingName(id,x)).includes(term)) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!origin || source(x)===origin) && (!facet || label(x)===facet));
+    filtered = items.filter(x=>(!term || fold(findingName(id,x)).includes(term)) && (!account || x.why.account_name===account) && (!system || systems(x).includes(system)) && (!year || date(x).startsWith(year)) && (!origin || source(x)===origin) && (!facet || label(x)===facet));
     if (sort==='az' || sort==='za') filtered.sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true})*(sort==='az'?1:-1));
     if (sort==='recent' || sort==='early') filtered.sort((a,b)=>!date(a)-!date(b) || date(a).localeCompare(date(b))*(sort==='early'?1:-1));
     offset = Math.min(offset,Math.max(0,Math.floor((filtered.length-1)/size)*size));
     history.replaceState({...history.state,checkup:{id,offset,facet,query:search.value,...params}},'');
     shown = filtered.slice(offset,offset+size);
-    choices.clear();
+    if (!statuses) choices.clear();
     for (const b of view.querySelectorAll('[data-facet]')) b.setAttribute('aria-pressed',String(b.dataset.facet===facet));
     const range = filtered.length>size ? (offset+1)+'–'+(offset+shown.length)+' of ' : '';
-    q('.check-summary [role=status]').textContent = range+(filtered.length===items.length ? plural(items.length,'game') : plural(filtered.length,'match','matches')+' · '+items.length+' total');
+    q('.check-summary [role=status]').textContent = range+(filtered.length===items.length ? (id==='gone' ? plural(items.length,'copy','copies') : plural(items.length,'game')) : plural(filtered.length,'match','matches')+' · '+items.length+' total');
     q('.check-rows').innerHTML = shown.length ? '<div class="card list">'+shown.map((x,i)=>`<div data-group="${x.sure?'sure':'likely'}">${line(x,i)}</div>`).join('')+'</div>'
       : '<div class="card empty"><h2>No matches</h2><p>Try another title or clear your filters.</p><button type="button" class="btn" data-reset>Show all games</button></div>';
     q('.check-pages').innerHTML = filtered.length<=size?'':`<button class="btn" data-page="-1" ${!offset?'disabled':''}>Previous</button><span>${1+offset/size} / ${Math.ceil(filtered.length/size)}</span><button class="btn" data-page="1" ${offset+size>=filtered.length?'disabled':''}>Next</button>`;
@@ -287,10 +294,14 @@ export async function checkPage(view, id, stale) {
       q('.check-controls').scrollIntoView({block:'start'});
       return;
     }
-    if (b.hasAttribute('data-page-all')) {
-      const on=selected().length!==shown.length;
+    if (b.hasAttribute('data-clear-picks')) {
       choices.clear();
-      if(on) shown.forEach(x=>choices.add(x));
+      for (const box of desk.querySelectorAll('input[type=checkbox]')) box.checked=false;
+      say();search.focus();return;
+    }
+    if (b.hasAttribute('data-page-all')) {
+      const on=!pageSelected();
+      for (const x of shown) { if (on) choices.add(x); else choices.delete(x); }
       for (const box of desk.querySelectorAll('input[type=checkbox]')) box.checked=on;
       say();return;
     }
@@ -308,9 +319,9 @@ export async function checkPage(view, id, stale) {
       if (kind==='statuses') return statusSuggestSheet({items:picked},{selected:true});
       if (finding) {
         const count = id === 'gone' ? (picked.length === 1 ? '1 copy' : picked.length + ' copies') : plural(picked.length,'game');
-        return fixSheet({onRefresh:rerender,title:'Mark '+count+' as right?',lead:id === 'gone' ? 'Only these missing copies will leave this check. Their hours will still count.' : 'These games will leave this check. No play history will change.',
+        return fixSheet({onRefresh:rerender,title:id==='gone' ? 'Keep hours for '+count+'?' : 'Mark '+count+' as right?',lead:id === 'gone' ? 'These copies will leave Checkup. Their hours will still count.' : 'These games will leave this check. No play history will change.',
           intro:'<ul>'+picked.map(x=>'<li>'+esc(findingName(id,x))+'</li>').join('')+'</ul>',
-          choices:[{id:'keep',label:'',cta:'Mark reviewed',request:fixCall('/librarian/checks/'+id+'/dismiss',{body:reviewSelection(id,picked)})}]});
+          choices:[{id:'keep',label:'',cta:id==='gone'?'Keep hours':'Mark reviewed',request:fixCall('/librarian/checks/'+id+'/dismiss',{body:reviewSelection(id,picked)})}]});
       }
       busy=true;desk.inert=true;say();
       const res=await api('/librarian/checks/'+id+'/apply',{method:'POST',body:{items:picked.map(x=>({game_id:x.game_id,value:x.value}))}});
@@ -327,22 +338,27 @@ export async function checkPage(view, id, stale) {
 function findingWhy(id, x) {
   const w = x.why || {};
   if (id === 'before-release' && w.from === 'year') return `Your ${w.released.slice(0,4)} estimate starts in January. This release arrived ${esc(dateWords(w.released))}. Keep your hours and move the start.`;
-  if (id === 'before-release' && w.from === 'file') return `Your file says ${esc(dateWords(w.first_play))}. This edition came out ${esc(dateWords(w.released))}. Check which version you played.`;
+  if (id === 'before-release' && w.catalog_day) return `You started on ${esc(dateWords(w.first_play))}. The catalog lists ${esc(dateWords(w.catalog_day))}, and the North American release was ${esc(dateWords(w.released))}. Keep your dates if you played the earlier version.`;
+  if (id === 'before-release' && w.from === 'file') return `Your file says ${esc(dateWords(w.first_play))}. The matched edition is dated ${esc(dateWords(w.released))}. Check which version you played.`;
   if (id === 'before-release') return `First played ${esc(dateWords(w.first_play))}${w.from === 'first_achievement' ? ' (an achievement)' : ''}, and the matched release is dated ${esc(dateWords(w.released))}.`;
   if (id === 'start-after-play') return `You set Started ${esc(dateWords(w.started_on))}, but you played it by ${esc(dateWords(w.first_play))}.`;
   if (id === 'finished-no-play') return `Marked ${w.status === 'completed' ? 'Completed' : 'Beaten'}, with no hours and no achievements.`;
-  if (id === 'gone') return `${esc(w.account_name || plat(w.platform).label)} stopped listing it ${ago(w.since)}. Its ${fmtMin(w.minutes)} still count.`;
+  if (id === 'gone') return `<span class="missing-source">${esc(copySource(w))}</span>
+    <span class="missing-since"><b>${w.minutes ? fmtMin(w.minutes)+' counted' : 'No hours recorded'}</b> · Missing since ${esc(fmtDate(w.since))}</span>`;
   if (id === 'too-long') return `${fmtMin(w.minutes, { short: true })} counted, about ${w.times} times a full playthrough (${fmtMin(w.typical, { short: true })}).`;
   if (id === 'no-details') return 'Not matched: no release date or time to beat.';
   return '';
 }
 /** A finding's own fix for one game: [label, data-act]. */
 function findingActs(id, x) {
+  if (id==='gone') return x.why.minutes ? [['Keep hours','right'],['Exclude copy','stop-count']] : [['Keep copy','right'],['Exclude copy','stop-count']];
+  return [...findingFixes(id,x),['This is right','right']];
+}
+function findingFixes(id, x) {
   const w = x.why || {};
   if (id === 'before-release' && w.from === 'year') return [['Review dates','repair-launch'],['Open game','open']];
   if (id === 'before-release') return [['Check edition and dates','tools'],['Open game','open']];
   if (id === 'start-after-play' && w.value) return [[`Use ${dateWords(w.value)}`, 'use-start']];
-  if (id === 'gone') return [['Stop counting it', 'stop-count']];
   if (id === 'finished-no-play') return [['Add the play', 'add-play']];
   return [['Open the game', 'open']];
 }
@@ -358,7 +374,7 @@ async function findingAct(id, act, x, gid) {
       choices:[{id:'repair',label:'',preview,cta:'Move start to release',request:fixCall('/librarian/repair-launch',{body:{game_id:gid,entry_id:w.entry_id,released:w.released,end:w.end,minutes:w.minutes}})}] });
   } else if (act === 'right') {
     const res = await api(`/librarian/checks/${id}/dismiss`, { method: 'POST', body: reviewSelection(id,[x]) });
-    changeToast(res.change, rerender, `${findingName(id,x)}: marked as right`);
+    changeToast(res.change, rerender, id==='gone' ? 'Kept '+findingName(id,x) : `${findingName(id,x)}: marked as right`);
     rerender();
   } else if (act === 'tools') {
     navigate('/librarian/review?game='+gid);
@@ -368,8 +384,8 @@ async function findingAct(id, act, x, gid) {
     fixSheet({ title: `Start ${title} ${x.why.value.length === 10 ? 'on' : 'in'} ${esc(dateWords(x.why.value))}?`, lead: `You set ${esc(dateWords(x.why.started_on))}, but you were playing it by ${esc(dateWords(x.why.first_play))}.`,
       choices: [{ id: 'use', label: '', cta: `Use ${esc(dateWords(x.why.value))}`, request: fixCall(`/games/${gid}/dates`, { method: 'PATCH', body: { started_on: x.why.value } }) }] });
   } else if (act === 'stop-count') {
-    fixSheet({ onRefresh:rerender, title: `Stop counting the copy that is gone?`, lead: `${title}: ${esc(x.why.account_name || plat(x.why.platform).label)} no longer lists it. Its ${fmtMin(x.why.minutes)} leave your totals; nothing is deleted.`,
-      choices: [{ id: 'stop', label: '', cta: 'Stop counting it', request: fixCall(`/entries/${x.why.entry_id}`, { method: 'PATCH', body: { excluded: true, expected_copy:x.why.copy_version } }) }] });
+    fixSheet({ onRefresh:rerender, title: 'Exclude this copy?', lead: `<b>${title}</b> · ${esc(copySource(x.why))}<br>${x.why.minutes ? 'Your total will drop by '+fmtMin(x.why.minutes)+'.' : 'Future play on this copy won’t count.'} Your history stays saved.`,
+      choices: [{ id: 'stop', label: '', cta: 'Exclude copy', request: fixCall(`/entries/${x.why.entry_id}`, { method: 'PATCH', body: { excluded: true, expected_copy:x.why.copy_version } }) }] });
   } else if (act === 'add-play') {
     playthroughSheet(await api(`/games/${gid}`));
   }
@@ -391,7 +407,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   const todo = [];
   const sug = (sev, t, why, acts) => todo.push(`<div class="item tidy-todo" style="align-items:flex-start"><span class="badge ${sev === 'warn' ? 'warn' : 'accent'}">${sev === 'warn' ? 'Check' : 'Suggestion'}</span>
       <div class="grow"><div class="ttl">${t}</div><div class="small muted" style="margin:2px 0 8px">${why}</div><div class="row wrap" style="gap:8px">${acts.map(([l, a, extra = ''], i) => `<button class="btn sm${i ? ' ghost' : ' primary'}" data-act="${a}" ${extra}>${esc(l)}</button>`).join('')}</div></div></div>`);
-  for (const [index,f] of s.findings.entries()) sug('warn', FINDINGS[f.id].title, findingWhy(f.id, f), [...findingActs(f.id, f).map(([l, a]) => [l, a, `data-finding="${f.id}" data-finding-index="${index}"`]), ['This is right', 'right', `data-finding="${f.id}" data-finding-index="${index}"`]]);
+  for (const [index,f] of s.findings.entries()) sug('warn', FINDINGS[f.id].title, findingWhy(f.id, f), findingActs(f.id, f).map(([l, a]) => [l, a, `data-finding="${f.id}" data-finding-index="${index}"`]));
   for (const f of s.fills) {
     const v = esc(dateWords(f.value));
     sug('accent', `Add a ${FILLS[f.id].what}: ${v}?`, `${esc(fromWords(f))}.${f.sure ? '' : ' Only the month is used: you may have started a little earlier.'}`, [[`Use ${dateWords(f.value)}`, 'fill', `data-fill="${f.id}"`], ['Not this', 'skip-fill', `data-fill="${f.id}"`]]);
