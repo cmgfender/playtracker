@@ -6,6 +6,7 @@ import { env } from '../../env.js';
 import { providers } from '../../providers/index.js';
 import { describeSchedule } from '../../services/schedule.js';
 import { modelFor } from '../../services/model.js';
+import { signInEnds } from '../../services/alerts.js';
 import { DateError } from '../../services/statusdates.js';
 import { HttpError, toTime } from '../../util.js';
 
@@ -57,11 +58,7 @@ export function signInStore(settings) {
   return { get: () => settings.get('nintendo_sign_ins') || {}, set: (v) => settings.set({ nintendo_sign_ins: v }) };
 }
 
-/** When an account's sign-in can no longer be renewed (PlayStation's refresh token), or null. */
-export function signInEnds(a) {
-  const t = Number(a.state?.refresh_expires_at);
-  return a.state?.refresh_token && Number.isFinite(t) && t > 0 ? t : null;
-}
+export { signInEnds };
 
 // response shapes documented in the OpenAPI document (`returns`), shared by the routes carrying them
 export const ACH_SUMMARY_DOC = '{ total, unlocked, percent (0-100, floored to 0.1), points, points_total (Xbox gamerscore; null elsewhere), '

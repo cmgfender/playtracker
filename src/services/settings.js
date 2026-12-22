@@ -1,4 +1,5 @@
 import { BRAND } from '../brand.js';
+import { destination } from './webhook.js';
 
 export const DEFAULT_SETTINGS = {
   // Sync schedule: 'hourly' | 'daily' | 'weekly' | 'monthly' | 'days' | 'hours' | 'off'
@@ -21,8 +22,14 @@ export const DEFAULT_SETTINGS = {
   assumed_hours: false,              // estimate hours for games a platform reports no playtime for (Xbox 360, PS3): services/assumed.js
 
   // Notifications
-  webhook_url: '',
+  webhook_kind: 'webhook',    // 'webhook' (Discord, Slack, any address) | 'ntfy' | 'gotify' | 'telegram'
+  webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server
+  webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token; never sent to the browser
+  webhook_chat: '',           // Telegram chat id
   webhook_on: 'sessions',     // 'sessions' | 'always' | 'errors'
+  alert_milestones: true,     // a message for a milestone, a game at 100% and a sign-in about to end (services/alerts.js)
+  alert_completed: true,
+  alert_sign_in: true,
   weekly_summary: true,       // last week's summary through the webhook, on the first day of the week (week_starts_on)
   weekly_summary_time: '09:00',
 
@@ -73,6 +80,7 @@ const ENUMS = {
   start_page: ['home', 'library', 'sessions', 'stats'],
   default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating'],
   stats_estimates: ['include', 'exclude'],
+  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram'],
   webhook_on: ['sessions', 'always', 'errors'],
   backup_mode: ['daily', 'weekly', 'off'],
 };
@@ -121,6 +129,10 @@ export class Settings {
     delete s.retired_change_id;
     delete s.accounts_folded; // bookkeeping (accountmerge.js)
     delete s.weekly_summary_sent_at;
+    s.webhook_token_set = !!s.webhook_token;
+    s.webhook_ready = !!destination(s);
+    delete s.webhook_token;
+    delete s.alerts_state; // bookkeeping (alerts.js)
     s.igdb_secret_set = !!s.igdb_client_secret;
     delete s.igdb_client_secret;
     s.yamtrack_password_set = !!s.yamtrack_password;
@@ -178,6 +190,8 @@ export function validateSettings(patch) {
   // per-day caps for dated history: a day has 1440 minutes, and 0 or less would leave no room at all
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
   if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
+  if (out.webhook_kind === 'ntfy' && out.webhook_url && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be the address of an ntfy topic, like https://ntfy.sh/my-topic');
+  if (out.webhook_chat && !/^(-?\d+|@\w+)$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be a Telegram chat id (a number) or a channel like @name');
   if (out.yamtrack_url) {
     let u = out.yamtrack_url.trim();
     if (!/^https?:\/\//i.test(u)) u = `http://${u}`;

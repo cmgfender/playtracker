@@ -61,6 +61,8 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - Optional password, a JSON/CSV export and a one-click SQLite backup.
   - **Yamtrack:** import a [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) CSV export (its games join your library with their time, status, score, notes and IGDB entry), download your games as a CSV Yamtrack imports, or let Vestigo **send them to your Yamtrack server after every sync** (Settings → Yamtrack). Yamtrack has no API to write to, so the send signs in with your Yamtrack username and password and uses its own CSV import in merge mode: time only goes up, nothing you set in Yamtrack is replaced, and only games that changed are sent again.
   - Automatic backups: a copy of the database in `/data/backups` every night (or weekly), the last 7 kept, plus a copy before an update changes the database. Settings → Export & backups shows them; to restore, stop the container, delete `vestigo.db-wal` and `vestigo.db-shm` if they are there (left by a stop that wasn't clean, they would put the newer data back into the backup), and put the backup in place of `vestigo.db` (or `playtracker.db`).
+  - Messages to your phone through ntfy, Gotify or Telegram.
+  - Alerts, each sent once: a milestone reached, a game at 100% (or its platinum), and a PlayStation sign-in that ends within a week.
   - A weekly summary through the webhook: last week's hours, top games, new games and achievements.
   - Installable as a mobile web app (PWA).
 

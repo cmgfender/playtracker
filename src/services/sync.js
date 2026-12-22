@@ -10,7 +10,7 @@ import { familyOf } from './platforms.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
-import { sendWebhook } from './webhook.js';
+import { destination, sendWebhook } from './webhook.js';
 import { flushRollups } from './rollup.js';
 import { unmemoized } from './stats.js';
 import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './inference.js';
@@ -1634,10 +1634,11 @@ export class SyncService {
       try { this.onSynced(result, account); } catch (e) { this.log.warn(`After-sync hook failed: ${e.message}`); }
     }
     const s = this.settings.all();
-    if (!s.webhook_url) return;
+    const to = destination(s);
+    if (!to) return;
     if (s.webhook_on === 'errors' && !error) return;
     if (s.webhook_on === 'sessions' && !error && !(result?.sessions_created > 0)) return;
-    sendWebhook(s.webhook_url, { account, result, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
+    sendWebhook(to, { account, result, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
   }
 
   /** Newly finished tracked games teach the player's style; re-date history if it moved. */
