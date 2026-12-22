@@ -4,7 +4,7 @@
 // estimate, or by "when it came out", can start on the release date without anyone having played it.
 
 import { itemOf } from '../achievements.js';
-import { dayKey } from '../stats.js';
+import { dayKey, keptMemo } from '../stats.js';
 
 const DAY = 86_400_000;
 const noon = (k) => new Date(`${k}T12:00`).getTime();
@@ -42,6 +42,18 @@ export function launchDays(db, games) {
   const proof = launchProof(db, games.map((g) => g.id));
   return new Map(games.map((g) => [g.uid, launchOf(proof, g)]).filter((x) => x[1]));
 }
+
+/**
+ * The games you were there for on launch day: { games (each once), by: { series id: games } }.
+ * `series()`: [[id, its games as launchOf takes them]], asked only when the answer is not kept.
+ */
+export const launchTally = (db, now, series) => keptMemo(db, `franchises:launch:${dayKey(now)}`, () => {
+  const lists = series();
+  const proof = launchProof(db, lists.flatMap(([, l]) => l.map((g) => g.id)));
+  const by = {}; const all = new Set();
+  for (const [id, l] of lists) for (const g of l) if (launchOf(proof, g)?.launch) { by[id] = (by[id] || 0) + 1; all.add(g.id); }
+  return { games: all.size, by };
+});
 
 /**
  * The rarest achievements earned in some games (a series'), rarest first, at most two from one game

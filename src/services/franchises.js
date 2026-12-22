@@ -27,7 +27,7 @@ import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
-import { launchDays, launchOf, launchProof, rarestOf } from './franchises/launch.js';
+import { launchDays, launchTally, rarestOf } from './franchises/launch.js';
 import { partsOf } from './franchises/parts.js';
 
 // The parts, each on its own: franchises/catalog.js (the curated data, prepared), franchises/match.js
@@ -108,21 +108,12 @@ const dated = (r) => {
   return r.your_order.games.map((g) => ({ id: g.id, uid: uid.get(g.key), year: g.year }));
 };
 
-/** The games you were there for on launch day: { games (each once), by: { franchise id: games } }. */
-const launchTally = (db, now) => keptMemo(db, `franchises:launch:${dayKey(now)}`, () => {
-  const lists = [...franchiseIndex(db, { now }).values()].map((r) => [r.id, dated(r)]);
-  const proof = launchProof(db, lists.flatMap(([, l]) => l.map((g) => g.id)));
-  const by = {}; const all = new Set();
-  for (const [id, l] of lists) for (const g of l) if (launchOf(proof, g)?.launch) { by[id] = (by[id] || 0) + 1; all.add(g.id); }
-  return { games: all.size, by };
-});
-
 /** Every franchise with a game of yours, most played first. `q` filters by name. */
 export function franchiseList(db, { q = '', limit = 500, now = Date.now() } = {}) {
   const want = normalizeTitle(q);
   const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && (!want || normalizeTitle(r.name).includes(want)));
   all.sort((a, b) => b.totals.minutes - a.totals.minutes || b.totals.games - a.totals.games || a.name.localeCompare(b.name));
-  const there = launchTally(db, now);
+  const there = launchTally(db, now, () => [...franchiseIndex(db, { now }).values()].map((r) => [r.id, dated(r)]));
   return { total: all.length, curated: all.filter((r) => r.curated).length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r), launch_days: there.by[r.id] || 0 })) };
 }
 
