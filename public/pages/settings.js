@@ -178,7 +178,7 @@ export const SETTINGS_INDEX = [
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify home assistant n8n weekly summary alerts'],
     ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
-    ['tokens', 'API tokens & TV', 'key', '#eab308', 'apple tv pair token api scripts home assistant homepage playnite revoke'],
+    ['tokens', 'API tokens, TV & calendar', 'key', '#eab308', 'calendar link feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke'],
   ]],
   ['Help', [
     ['help', 'Help & contact', 'mail', '#0a84ff', 'support email contact question problem bug feedback diagnostics logs version about privacy policy'],
@@ -522,8 +522,8 @@ Celeste,PC,1:30</pre>
         </div>
         ${securityCard}
         ${helpCard(health)}
-        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens &amp; TV</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
+        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens, TV &amp; calendar</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="cal-new">Calendar link</button><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'calendar' ? ' · your sessions, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
         </div>`}
       </div>
     </div>`;
@@ -983,7 +983,9 @@ Celeste,PC,1:30</pre>
       await bkRedraw((box) => { const left = box.querySelectorAll('[data-bk-del]'); return left[Math.min(at, left.length - 1)] || box.querySelector('.bk-count'); });
     }
   });
+  let made = false; // a token or link was made: the list shows it once the sheet closes
   $('#tok-new')?.addEventListener('click', () => modal({
+    onClose() { if (made) rerender(); },
     title: 'New API token',
     body: '<div class="field"><label>Name</label><input class="input" id="tok-name" placeholder="Home Assistant"></div><div class="setting"><div><div class="t">Read only</div><div class="d">Stats and the library only: no settings, accounts or changes. Right for dashboards and TVs.</div></div><label class="switch"><input type="checkbox" id="tok-read" aria-label="Read only"><span></span></label></div><div id="tok-out"></div>',
     foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="tok-go">Create</button>',
@@ -994,8 +996,36 @@ Celeste,PC,1:30</pre>
           ev.target.remove();
           el.querySelector('#tok-out').innerHTML = `<p class="small muted">Copy it now — it won’t be shown again.</p><pre class="code" style="white-space:pre-wrap;word-break:break-all">${esc(r.token)}</pre><button class="btn sm" id="tok-copy">Copy</button>`;
           el.querySelector('#tok-copy').addEventListener('click', () => navigator.clipboard?.writeText(r.token).then(() => toast('Copied')));
-          el.querySelector('[data-close]').addEventListener('click', () => rerender(), { once: true });
+          made = true;
         } catch (e) { fail(e); }
+      });
+    },
+  }));
+  $('#cal-new')?.addEventListener('click', () => modal({
+    onClose() { if (made) rerender(); },
+    title: 'Calendar link',
+    body: `<p>See your last two years of play sessions in Apple Calendar, Google Calendar, Outlook or any app that can subscribe to a calendar. It keeps itself up to date.</p>
+      <p class="small muted">Anyone with the link can see which games you played, when and for how long. Your notes stay out, and you can revoke the link here at any time.</p><div id="cal-out"></div>`,
+    foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="cal-go">Make the link</button>',
+    onMount(el) {
+      el.querySelector('#cal-go').addEventListener('click', async (ev) => {
+        ev.target.disabled = true;
+        try {
+          const r = await api('/tokens', { method: 'POST', body: { scope: 'calendar' } });
+          const url = location.origin + r.path;
+          const https = location.protocol === 'https:';
+          ev.target.remove();
+          el.querySelector('#cal-out').innerHTML = `<p class="small muted">Copy it now. It won’t be shown again.</p><pre class="code" id="cal-url" style="white-space:pre-wrap;word-break:break-all">${esc(url)}</pre>
+            <div class="row wrap" style="gap:8px"><button class="btn sm" id="cal-copy">Copy</button>${window.vestigoApp ? '' : `<a class="btn sm" id="cal-open" href="${esc(url.replace(/^https?:/, 'webcal:'))}">Open in your calendar app</a>`}</div>
+            <p class="small muted" style="margin-top:10px">${https ? 'Google Calendar and Outlook.com fetch it from the internet, so this address must be reachable from outside your home.' : 'This address is not https. Apple Calendar and Thunderbird can use it on your own network. Google Calendar and Outlook.com fetch it from the internet, so they need an address that is reachable from outside your home.'}</p>`;
+          el.querySelector('#cal-copy').addEventListener('click', async () => {
+            // (a page on plain http, as most home servers are, has no clipboard of its own: select the link and copy that)
+            let done = await navigator.clipboard?.writeText(url).then(() => true, () => false);
+            if (!done) { getSelection().selectAllChildren(el.querySelector('#cal-url')); done = document.execCommand('copy'); }
+            toast(done ? 'Copied' : 'Select the link and copy it');
+          });
+          made = true;
+        } catch (e) { ev.target.disabled = false; fail(e); }
       });
     },
   }));

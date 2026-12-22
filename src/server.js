@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { calendarFeed } from './services/calendar.js';
 import { serverReleases } from './services/server-releases.js';
 import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
@@ -356,6 +357,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const wrongHost = !auth.enabled() && !hostAllowed(req.headers.host);
 
     if (pathname === '/metrics') return metrics(req, res, url, wrongHost);
+    if (pathname.startsWith('/calendar/')) return calendar(req, res, pathname);
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
       if (wrongHost) return refuseHost(req, res, false);
@@ -468,6 +470,16 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       } else if (!res.writableEnded) res.destroy(); // a stream cut short must not look complete
     }
   };
+
+  // the private calendar link (Settings › API tokens): the secret in the address is the whole key, so a
+  // calendar app needs no sign-in, and a wrong or revoked one learns nothing. Never logged.
+  function calendar(req, res, pathname) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
+    const token = /^\/calendar\/([\w-]{32})\.ics$/.exec(pathname)?.[1];
+    if (!token || !auth.calendarLink(token)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
+    return res.end(calendarFeed(db));
+  }
 
   function corsHeaders() {
     const origin = env('CORS_ORIGIN');
