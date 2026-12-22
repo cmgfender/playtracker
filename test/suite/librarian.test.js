@@ -31,7 +31,7 @@ describe('Start dates you already have', () => {
       const { ids } = await store(h, [{ title: 'Spider-Man 2', minutes: 1900, first, last: NOW - 30 * DAY }]);
       const id = ids['Spider-Man 2'];
       const list = await h.get('/librarian/checks/start-dates');
-      assert.deepEqual({ ...item(list, id), at: undefined, cover_url: undefined }, { game_id: id, title: 'Spider-Man 2', value: '2024-06-20', sure: true, from: 'platform', at: undefined, cover_url: undefined, platform: 'custom', systems: ['Import'] });
+      assert.deepEqual({ ...item(list, id), at: undefined, cover_url: undefined }, { game_id: id, title: 'Spider-Man 2', value: '2024-06-20', sure: true, from: 'platform', at: undefined, cover_url: undefined, platform: 'custom', systems: ['Custom tracker'] });
       const body = { items: [{ game_id: id, value: '2024-06-20' }] };
       const pre = await h.call('POST', '/librarian/checks/start-dates/apply?dry_run=true', body);
       assert.equal(pre.status, 200, JSON.stringify(pre.body));

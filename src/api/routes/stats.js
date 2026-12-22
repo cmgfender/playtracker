@@ -43,6 +43,7 @@ export function register(r, app, ctx) {
     return yearInReview(db, toInt(c.params.year), { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
   }, { summary: 'Year in review', query: { estimates: 'include|exclude' },
     returns: '{ year, total_minutes, ..., completed (games completed (100%) in the year), beaten (games beaten in it), finished (beaten or completed, a game once), '
+      + 'finished_years (years with a dated finish, newest first, including years without playtime), '
       + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
       + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
   r.get('/api/v1/stats/years', () => {

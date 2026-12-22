@@ -107,9 +107,10 @@ describe('Vestigo web UI: the TrueAchievements script is for a browser, not the 
         if (offered) { await page.goto(`${S.origin}/settings#import`); await waitView(page); await h.settle(); }
         const card = page.locator('#import');
         await card.waitFor();
+        await card.getByText('Moving from another tracker').click();
         const t = await card.innerText();
-        assert.match(t, /GameTrack: in GameTrack/);
-        assert.match(t, /Yamtrack: in Yamtrack/);
+        assert.match(t, /Export in GameTrack/);
+        assert.match(t, /Yamtrack/);
         assert.equal(/TrueAchievements/.test(t), offered);
         assert.equal(await page.locator('a[href*="trueachievements"]').count(), offered ? 1 : 0);
         await page.goto(`${S.origin}/settings`);

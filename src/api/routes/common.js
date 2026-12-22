@@ -1,4 +1,5 @@
 // Helpers and API doc strings shared by the route files in this folder (src/api/routes.js lists them).
+import { knownLaunch, originalPlay } from '../../services/release-evidence.js';
 import { playedOn } from '../../services/playedon.js';
 import { GAME_HISTORY, ENTRY_HISTORY } from '../../services/played.js';
 import { env } from '../../env.js';
@@ -76,6 +77,15 @@ export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform,
 export const ESTIMATES = new Set(['include', 'exclude', 'only']);
 export const estimatesParam = (q, settings) => (ESTIMATES.has(q.estimates) ? q.estimates : settings.get('stats_estimates') || 'include');
 
+// An explicit Sync now still works for a platform with scheduled checks
+// disabled. A custom tracker's updates all come from the sender.
+export function requireReportAccount(account) {
+  if (!account) throw new HttpError(404, 'Account not found');
+  if (providers[account.platform]?.push && !account.enabled) {
+    throw new HttpError(409, 'This tracker is paused. Resume it in Accounts, then send the latest totals again.');
+  }
+}
+
 export function requireFields(platform, config) {
   const p = providers[platform];
   if (!p) throw new HttpError(400, `Unknown platform "${platform}". Use one of: ${Object.keys(providers).join(', ')}`);
@@ -106,11 +116,32 @@ export function checkSelectedGame(db, id, expected) {
   }
 }
 
+// A release hint helps people choose a copy. It never sets play dates.
+export function editionInfo(rows, meta) {
+  const entries=rows.some(e=>!e.excluded) ? rows.filter(e=>!e.excluded) : rows;
+  const years=new Set(), accounts=new Set();
+  let original=false;
+  for (const e of entries) {
+    const data=JSON.parse(e.meta || '{}');
+    original ||= originalPlay(data);
+    const launch=knownLaunch(e);
+    const year=Number(launch?.slice(0,4));
+    if (Number.isInteger(year) && year>=1900 && year<2200) years.add(year);
+    if (e.account_name) accounts.add(e.account_name);
+  }
+  // Only show a catalogue match that someone chose. Keep the source visible.
+  const listed=meta?.locked && meta.igdb_id && meta.release_date>0 && !years.size && !original
+    ? new Date(meta.release_date).getUTCFullYear() : null;
+  if (listed>=1900 && listed<2200) years.add(listed);
+  return {years:[...years].sort(),catalog:!!listed && years.has(listed),accounts:[...accounts]};
+}
+
 export function gameRow(g) {
   return {
     id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, rating: g.rating, notes: g.notes,
     favorite: !!g.favorite, hidden: !!g.hidden, merge_locked: !!g.merge_locked,
     played: !!g.is_played, minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
+    ...(g.excluded_minutes ? { excluded_minutes: g.excluded_minutes } : {}),
     // A manual entry is where future sessions are logged. Keep that source
     // for filters, but also expose the system its owner actually selected.
     ...(g.entry_count === 1 && typeof g.manual_system === 'string' && g.manual_system.trim()
@@ -132,20 +163,34 @@ export function recentFromDay() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 export const IS_PLAYED = `(agg.played_entry OR ${GAME_HISTORY})`;
-export const GAME_LIST = `WITH agg AS (
+// Keep the original list contract for unfiltered pages and older clients.
+// A source filter selects entry IDs once, before summing, sorting or paging.
+// Only literal SQL from the route is used here. All filter values are bound.
+export function gameListSQL(source = '') {
+  const selected = source ? `selected AS (SELECT id FROM entries WHERE ${source}),` : '';
+  // A title-wide completion alone cannot tell us which of several copies was played.
+  const played = source
+    ? `(agg.played_entry OR (${GAME_HISTORY} AND NOT EXISTS
+        (SELECT 1 FROM entries x WHERE x.game_id=g.id AND x.id NOT IN selected)))`
+    : IS_PLAYED;
+  return `WITH ${selected} agg AS (
     SELECT game_id,
       COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes,
+      SUM(CASE WHEN excluded=1 THEN playtime_min ELSE 0 END) excluded_minutes,
       GROUP_CONCAT(DISTINCT platform) platforms,
       MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system,
       COUNT(*) entry_count,
       MAX(${ENTRY_HISTORY}) played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session
-    FROM entries e GROUP BY game_id),
+    FROM entries e ${source ? 'WHERE e.id IN selected' : ''} GROUP BY game_id),
   rec AS (
-    SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND day >= ? GROUP BY game_id)
-  SELECT g.*, ${IS_PLAYED} is_played, agg.minutes, agg.platforms, agg.manual_system, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
+    SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND day >= ?
+      ${source ? 'AND entry_id IN selected' : ''} GROUP BY game_id)
+  SELECT g.*, ${played} is_played, agg.minutes, agg.excluded_minutes, agg.platforms, agg.manual_system, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
   FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
+}
+export const GAME_LIST = gameListSQL();
 
 export const GAME_SORTS = {
   recent: 'MAX(agg.last_session, agg.last_played_entry) DESC, agg.minutes DESC, g.id',

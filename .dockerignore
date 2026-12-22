@@ -6,4 +6,5 @@ node_modules
 .github
 scripts
 docs
-unraid
+unraid/*
+!unraid/vestigo.xml
