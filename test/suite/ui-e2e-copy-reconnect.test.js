@@ -123,12 +123,21 @@ for (const runtime of ['server','ios']) {
     const replacement=await read();
     assert.equal(replacement.id,copy.id);
     await row.locator('[data-undated]').click();
-    await toast(p,'This copy changed or was replaced');
+    // The stale rows give way to the reason and a way to load the current copies.
+    const alert=p.getByRole('alert').filter({hasText:'This copy changed or was replaced. Nothing was saved.'});
+    await alert.waitFor();
+    assert.ok(await alert.evaluate(el=>{
+      const box=el.getBoundingClientRect();
+      return box.top>=0 && box.bottom<=innerHeight && el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+    }),'the warning is on screen where the row was');
+    assert.equal(await row.isVisible(),false);
+    const again=p.getByRole('button',{name:'Review dates again',exact:true});
+    assert.ok(await again.evaluate(el=>el===document.activeElement));
     assert.deepEqual((await read()).history,replacement.history);
     assert.equal((await current()).minutes,780);
     assert.equal(h.rec.httpErrors.length,1);
     assert.match(h.rec.httpErrors[0],/^409 PATCH /);
-    await visit('/history');
+    await again.click();
     const fresh=p.locator('.hist-row').filter({hasText:'Replacement tracker'});
     await fresh.getByRole('button',{name:'More choices'}).click();
     await fresh.locator('[data-undated]').click();
