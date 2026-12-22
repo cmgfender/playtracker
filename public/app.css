@@ -555,6 +555,20 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .toolbar.tall { position: static; }
 .day-h { position: sticky; top: calc(var(--chrome-top) + var(--toolbar-h, 0px)); z-index: 2; display: flex; justify-content: space-between; padding: 14px 0 6px; font-size: 0.8125rem; font-weight: 700; color: var(--muted); background: var(--panel); text-transform: uppercase; letter-spacing: .05em; }
 .bulk-bar { position: sticky; top: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 6px); z-index: 11; margin-bottom: 12px; padding: 10px 14px; }
+.lib-bulk-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.lib-bulk-list { display: grid; gap: 8px; }
+.lib-bulk-list .btn { justify-content: center; min-height: 46px; }
+.lib-bulk-stars { display: inline-flex; gap: 2px; color: var(--star); }
+/* Library › Select: each game a box to tick, its mark drawn over the cover */
+.selecting [data-game] { position: relative; cursor: pointer; }
+.selecting [data-game]::after { content: ''; position: absolute; z-index: 4; box-sizing: border-box; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: rgba(10, 12, 18, .45); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); pointer-events: none; }
+.selecting .tile::after { top: 8px; right: 8px; }
+.selecting .li::after { top: 50%; left: 22px; transform: translateY(-50%); }
+.selecting .tile .flags { right: 38px; }
+.selecting [data-game][aria-checked="true"]::after { border-color: #fff; background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 7 10 17l-5-5'/%3E%3C/svg%3E") center / 16px no-repeat; }
+.selecting .tile[aria-checked="true"] .cover { outline: 3px solid var(--accent); outline-offset: 2px; }
+.selecting .li[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+@media (max-width: 600px) { #lib-bulk .lib-bulk-acts { order: 3; width: 100%; } #lib-bulk .lib-bulk-acts .btn { flex: 1 1 auto; min-height: 44px; padding-inline: 10px; } #lib-bulk .btn, #lib-bulk-all { min-height: 44px; } }
 .check { appearance: none; -webkit-appearance: none; margin: 0; width: 20px; height: 20px; flex: none; display: inline-grid; place-content: center; border: 2px solid var(--line-strong); border-radius: 6px; background: var(--panel); cursor: pointer; }
 .check:checked { background: var(--accent); border-color: var(--accent); }
 .check:checked::after { content: ''; width: 5px; height: 10px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
@@ -2630,7 +2644,7 @@ html.read-only :is(.memory-time, .memory-year) { display:none; }
 #g-plays .card-h .btn { margin-block: -6px; }
 /* ---------- iPhone app: native-feel fixes from the build 16 UI scan ----------
    A library open read-only (the plan ran out, html.read-only): nothing that would change it shows */
-html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #st-log, [data-st-log],
+html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #lib-select, #st-log, [data-st-log],
   #checklist, .card.fixes, .btn[data-edit-session], #g-more, #g-note-go, #g-add-play, [data-add-original]) { display: none !important; }
 html.read-only .play-row { pointer-events: none; }
 html.read-only #g-status-sel { pointer-events: none; }
