@@ -1,4 +1,4 @@
-import { gameMonthsTo } from './play-months.js';
+import { gameMonthsTo, gameDays } from './play-months.js';
 import { catalogConflicts } from './catalog-conflicts.js';
 // Richer stats for charts: punchcard, session lengths, platform / device stacks, "when did I
 // play what" timelines, a game's curve, the library overview, year over year and records.
@@ -16,7 +16,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
+import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -217,16 +217,15 @@ const NIGHT_OWL = 0.25; // this share of tracked play after midnight: say "Frida
 export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = null }) {
   return (gameId ? memo : unmarkedMemo)(db, `weekday-min:${fromDay}:${toDay}:${gameId}:${platform}`, () => {
     const minutes = zeros(7);
-    const fp = filter('p', { fromDay, toDay, gameId, platform, estimates: 'exclude' });
+    const tracked = { fromDay, toDay, gameId, platform, estimates: 'exclude' };
     // (the weekday is asked of each day once, not of every row of play on it)
-    for (const row of playRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, SUM(m) m FROM (SELECT p.day day, SUM(p.minutes) m ${fp.sql} GROUP BY p.day) GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
+    for (const row of playRange(db, 'p', tracked, (from) => `SELECT CAST(strftime('%w', day) AS INTEGER) w, SUM(m) m FROM (SELECT p.day day, SUM(p.minutes) m ${from} GROUP BY p.day) GROUP BY w`)) minutes[row.w] += row.m;
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
     const after = toDay ? dayKey(parseDay(toDay) + DAY + DAY / 2) : null;
-    const fh = filter('h', { fromDay, toDay: after, gameId, platform, estimates: 'exclude' });
     let night = 0;
-    for (const row of playRows(db, `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${fh.sql} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`, ...fh.args)) {
+    for (const row of playRange(db, 'h', { ...tracked, toDay: after }, (from) => `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${from} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`)) {
       if (!toDay || row.day <= toDay) { minutes[row.w] -= row.m; night += row.m; }
       if (!fromDay || row.day > fromDay) minutes[(row.w + 6) % 7] += row.m;
     }
@@ -241,10 +240,9 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
   return (gameId ? memo : unmarkedMemo)(db, `punch:${range}:${gameId}:${platform}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, gameId, platform, estimates: 'exclude' });
     const q = { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' };
-    const fh = filter('h', q);
     const grid = Array.from({ length: 7 }, () => zeros(24));
     // day is a local calendar date, so SQLite's weekday of it is the local weekday (0 = Sunday)
-    for (const row of playRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, hour, SUM(m) m FROM (SELECT h.day day, h.hour hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.day, h.hour) GROUP BY w, hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
+    for (const row of playRange(db, 'h', q, (from) => `SELECT CAST(strftime('%w', day) AS INTEGER) w, hour, SUM(m) m FROM (SELECT h.day day, h.hour hour, SUM(h.minutes) m ${from} GROUP BY h.day, h.hour) GROUP BY w, hour`)) grid[row.w][row.hour] += row.m;
     const fp = filter('p', q);
     const tracked = db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${fp.sql}`).get(...fp.args).m;
     const weekday = grid.map((row) => row.reduce((a, b) => a + b, 0));
@@ -814,9 +812,8 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
     const month = best(by('month'));
     const wm = weekdayMinutes(db, { fromDay: p.fromDay, toDay: p.toDay, gameId, platform });
     const weekday = wm.minutes;
-    const fh = filter('h', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' });
     const hours = zeros(24);
-    for (const row of playRows(db, `SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`, ...fh.args)) hours[row.hour] = row.m;
+    for (const row of playRange(db, 'h', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' }, (from) => `SELECT h.hour, SUM(h.minutes) m ${from} GROUP BY h.hour`)) hours[row.hour] += row.m;
     return {
       p, all, inRange, weekday, nights: wm.nights, hours,
       ...(() => { const h = streakDays(db, { gameId: gameId || undefined, platform: platform || undefined }); return { streak: computeStreaks(new Map([...h].filter(([d]) => d >= p.fromDay && d <= p.toDay)), now), current: computeStreaks(h, now).current }; })(),
@@ -1079,7 +1076,7 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
     // tracked minutes per game and day, all time: starts, staying power and comebacks look past the range
     const T = trackedDays(db, platform);
     // (along the game index too: by the day index every row is sorted by game first)
-    const firstAny = new Map(playRows(db, `SELECT game_id, MIN(day) d FROM play_days INDEXED BY play_days_game WHERE excluded = 0 ${pf} GROUP BY game_id`, ...pa).map((x) => [x.game_id, dayNumber(x.d)]));
+    const firstAny = !platform ? new Map([...gameDays(db)].map(([id, x]) => [id, dayNumber(x.first)])) : new Map(playRows(db, `SELECT game_id, MIN(day) d FROM play_days INDEXED BY play_days_game WHERE excluded = 0 ${pf} GROUP BY game_id`, ...pa).map((x) => [x.game_id, dayNumber(x.d)]));
     const fromN = dayNumber(p.fromDay); const toN = dayNumber(p.toDay); const todayN = dayNumber(today);
     const inRange = (d) => d >= fromN && d <= toN;
 

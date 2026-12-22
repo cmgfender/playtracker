@@ -16,7 +16,7 @@ import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
-import { dayKey, keptLibraryMemo, filter, playRows, unlockMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
+import { dayKey, keptLibraryMemo, filter, playRows, playRange, playParts, playMemo, unlockMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
 import { gameMonthsTo, playMonthsTo } from './play-months.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
@@ -88,9 +88,9 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
     // platform where in the day it is really played: [{ platform, hours[24] }], most played first
     let platforms = [];
     if (pc.hours.some((m) => m > 0)) {
-      const fh = filter('h', { fromDay: dayKey(pc.range.from), toDay: dayKey(pc.range.to), estimates: 'exclude' });
+      const timed = { fromDay: dayKey(pc.range.from), toDay: dayKey(pc.range.to), estimates: 'exclude' };
       const by = new Map();
-      for (const r of playRows(db, `SELECT h.platform pl, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.platform, h.hour`, ...fh.args)) {
+      for (const r of playRange(db, 'h', timed, (from) => `SELECT h.platform pl, h.hour, SUM(h.minutes) m ${from} GROUP BY h.platform, h.hour`)) {
         if (!(r.hour >= 0 && r.hour < 24) || !(r.m > 0)) continue;
         if (!by.has(r.pl)) by.set(r.pl, Array.from({ length: 24 }, () => 0));
         by.get(r.pl)[r.hour] += r.m;
@@ -153,7 +153,8 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
   const today = dayKey(now);
   return unmarkedMemo(db, `showcase-race:${today}:${estimates}:${limit}`, () => {
     const year = today.slice(0, 4);
-    const f = filter('p', { fromDay: `${year}-01-01`, toDay: today, estimates });
+    const range = { fromDay: `${year}-01-01`, toDay: today, estimates };
+    const f = filter('p', range);
     const top = db.prepare(`SELECT p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) GROUP BY p.game_id HAVING m > 0 ORDER BY m DESC, p.game_id LIMIT ?`).all(...f.args, limit);
     if (top.length < 2) return null;
     const months = monthKeys(`${year}-01`, today.slice(0, 7));
@@ -167,7 +168,8 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
     // led by a game outside the race still names the right game. Ties go to the lower id.
     const leaders = [];
     const lead = new Map();
-    for (const r of db.prepare(`SELECT substr(p.day, 1, 7) k, p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) GROUP BY k, p.game_id HAVING m > 0 ORDER BY k, m DESC, p.game_id`).all(...f.args)) if (!lead.has(r.k)) lead.set(r.k, r);
+    const hidden = new Set(db.prepare('SELECT id FROM games WHERE hidden <> 0').all().map((g) => g.id));
+    for (const r of playRange(db, 'p', range, (from) => `SELECT substr(p.day, 1, 7) k, p.game_id, SUM(p.minutes) m ${from} GROUP BY k, p.game_id HAVING m > 0 ORDER BY k, m DESC, p.game_id`)) if (!lead.has(r.k) && !hidden.has(r.game_id)) lead.set(r.k, r);
     for (const k of months) {
       const r = lead.get(k);
       if (!r) continue;
@@ -304,7 +306,8 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
   // The date modifier normalizes impossible dates such as 2025-02-29.
   return unmarkedMemo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
     // (asked once a day on record, not once a row of play: almost always no day is impossible)
-    const bad = playRows(db, "SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)) WHERE date(day, '+0 days') IS NOT day LIMIT 1").length > 0;
+    const bad = playMemo(db, 'impossible-days', () => playParts(db, 'impossible-days', (where) => db.prepare(`SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND ${where('play_days')})
+      WHERE date(day, '+0 days') IS NOT day LIMIT 1`).all()).flat().length > 0);
     const dated = `p.excluded = 0 AND p.minutes > 0 AND p.day BETWEEN '1970-01-01' AND ?${bad ? " AND date(p.day, '+0 days') = p.day" : ''}`;
     // Choose the release of the copy played first, not the one with the
     // most hours today. A tie on the first day must agree on the release.
