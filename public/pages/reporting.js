@@ -27,8 +27,8 @@ function progress(st) {
   if (st.busy) did = `Sending to ${esc(st.label)}…`;
   else if (!l) did = 'Nothing sent yet.';
   else if (!l.ok) did = `<span style="color:var(--bad-ink)">The last send, ${ago(l.at)}, failed: ${esc(l.error)}.</span>${st.on ? ' It is tried again on its own.' : ''}`;
-  else did = l.sent ? `Sent ${plural(l.sent, 'game')} ${ago(l.at)}${more}.` : `Checked ${ago(l.at)}: nothing new to send.`;
-  const waits = !st.busy && st.pending ? ` ${plural(st.pending, 'game')} waiting.` : '';
+  else did = l.sent ? `Sent ${plural(l.sent, st.unit)} ${ago(l.at)}${more}.` : `Checked ${ago(l.at)}: nothing new to send.`;
+  const waits = !st.busy && st.pending ? ` ${plural(st.pending, st.unit)} waiting.` : '';
   const left = st.unmatched ? `<p class="tiny muted" style="margin:6px 0 0">${plural(st.unmatched, 'game')} left out: no IGDB match yet. <a class="link" href="#metadata">Game details</a> finds more.</p>` : '';
   return `<p style="margin:0"${st.busy ? ' class="pulse"' : ''}>${did}${waits}</p>${left}
     <div class="row wrap" style="margin-top:10px"><button type="button" class="btn sm" data-rep-send ${st.busy || !st.pending ? 'disabled' : ''}>${icon('sync')}Send now</button></div>`;
@@ -69,8 +69,8 @@ function askStart(st) {
     let picked = null;
     const m = modal({
       title: `Send your library to ${esc(st.label)}?`,
-      body: `<p class="muted" style="margin:0">${plural(st.pending, 'game')} can go to ${esc(st.label)} now. Or leave them out, and only send what changes from here on.</p>`,
-      foot: `<button class="btn" data-start="now">Only from now on</button><button class="btn primary" data-start="all">Send ${plural(st.pending, 'game')}</button>`,
+      body: `<p class="muted" style="margin:0">${plural(st.pending, st.unit)} can go to ${esc(st.label)} now. Or leave them out, and only send what changes from here on.</p>`,
+      foot: `<button class="btn" data-start="now">Only from now on</button><button class="btn primary" data-start="all">Send ${plural(st.pending, st.unit)}</button>`,
       onMount: (el, close) => el.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => { picked = b.dataset.start; close(); })),
     });
     const obs = new MutationObserver(() => { if (!document.body.contains(m.el)) { obs.disconnect(); resolve(picked); } });
@@ -147,7 +147,7 @@ export function bindReporting(list, stale) {
       try {
         const r = await api(url(st.id, '/send'), { method: 'POST' });
         show(r);
-        if (r.last?.sent) toast(`Sent ${plural(r.last.sent, 'game')} to ${r.label}`);
+        if (r.last?.sent) toast(`Sent ${plural(r.last.sent, r.unit)} to ${r.label}`);
       } catch (err) { fail(err); refresh(st.id); }
     } else if (e.target.closest('[data-rep-off]')) {
       if (!(await confirmBox(`${BRAND.name} stops sending to ${esc(st.label)} and forgets its details. What ${esc(st.label)} already has stays there.`, { ok: 'Disconnect', danger: true, title: `Disconnect ${st.label}?` }))) return;

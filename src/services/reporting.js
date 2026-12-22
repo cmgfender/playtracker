@@ -83,7 +83,7 @@ export class Reporting {
     let waiting = null;
     if (s) try { const p = this.#pending(t, s.config); waiting = { pending: p.rows.length, unmatched: p.unmatched }; } catch { /* shown as unknown */ }
     return {
-      id, label: t.label, about: t.about, site: t.site, notes: t.notes || [],
+      id, label: t.label, unit: t.unit || 'game', about: t.about, site: t.site, notes: t.notes || [],
       fields: t.fields.map((f) => ({ ...f, secret: !!f.secret, set: !!s?.config[f.key], value: f.secret ? '' : s?.config[f.key] || '' })),
       configured: !!s, on: !!s?.on, where: s ? t.where(s.config) : '',
       pending: waiting?.pending ?? null, unmatched: waiting?.unmatched ?? 0,
@@ -163,7 +163,7 @@ export class Reporting {
     this.retry.delete(t.id);
     const last = { at: Date.now(), ok: true, sent, titles: [...new Set(rows.map((r) => r.title))].slice(0, 5) };
     this.#last(t.id, last);
-    if (sent) this.log?.info(`Reported ${sent} game${sent === 1 ? '' : 's'} to ${t.label}`);
+    if (sent) this.log?.info(`Reported ${sent} ${t.unit || 'game'}${sent === 1 ? '' : 's'} to ${t.label}`);
     return last;
   }
 
