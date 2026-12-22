@@ -2,10 +2,11 @@
 // each a legend of what you played in it. Kept in settings (key legend_eras), so they travel with
 // backups and need no schema of their own.
 
+import { gameMonthsTo } from '../play-months.js';
 import { HttpError, scanRows } from '../../util.js';
 import { GENS } from './catalog.js';
 import { keyGeneration, consoleLaunch } from './consoles.js';
-import { segmentEras } from '../insights.js';
+import { monthGames, segmentEras } from '../insights.js';
 
 const generationOf = (place) => { const i = keyGeneration(place); return i == null ? null : GENS[i]; };
 
@@ -115,19 +116,23 @@ export function dismissEra(settings, key) {
  * [{ key, name, from (YYYY-MM-DD), to (YYYY-MM-DD | null: still going), minutes, why, game?: { id, title, cover_url } }]
  */
 export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, consoleEnds = null, limit = 4 } = {}) {
-  // Adjacent rows are the same game on different platforms. Add them
-  // directly to its month without keeping a second copy of the result.
+  // By game, then platform: of two played as much in a month the lower id leads it, and a game's
+  // platforms are next to each other, so they add straight onto its month.
   const months = new Map();
-  for (const r of scanRows(db, `SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e
-      FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform ORDER BY k, game_id, platform`, today)) {
-    if (!months.has(r.k)) months.set(r.k, { total: 0, games: [], plats: new Map() });
+  // (with `places` no platform is asked for, and the months Legends has read will do)
+  const rows = (places && gameMonthsTo(db, today)) || scanRows(db, `SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e
+      FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform ORDER BY k, game_id, platform`, today);
+  let game = null; // the game being added up, and its month
+  const put = () => { if (game) months.get(game.k).games.add(game); };
+  for (const r of rows) {
+    if (!months.has(r.k)) months.set(r.k, { total: 0, games: monthGames(), plats: new Map() });
     const x = months.get(r.k);
-    const last = x.games.at(-1);
-    if (last?.game_id === r.game_id) { last.m += r.m; last.e += r.e; }
-    else x.games.push({ game_id: r.game_id, m: r.m, e: r.e });
+    if (game && game.k === r.k && game.game_id === r.game_id) { game.m += r.m; game.e += r.e; }
+    else { put(); game = { k: r.k, game_id: r.game_id, m: r.m, e: r.e }; }
     x.total += r.m;
     if (!places) x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);
   }
+  put();
   if (!months.size) return [];
   const nowYm = ym(today.slice(0, 7));
   const out = [];
@@ -153,7 +158,7 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
   }
   const seen = new Set();
   for (const c of gameRuns) {
-    const within = span.filter((x) => x.month >= c.from && x.month <= c.to);
+    const within = span.filter((x) => x.month >= c.from && x.month <= c.to).map((x) => ({ month: x.month, games: [...x.games] }));
     const n = within.length;
     if (n < MIN_MONTHS) continue;
     const g = title.get(c.game_id);

@@ -7,7 +7,7 @@ import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // query here is an indexed SQL aggregate, so stats stay fast with millions of sessions.
 
 import { finishedIn, undatedFinished } from './statusdates.js';
-import { scanRows, HttpError } from '../util.js';
+import { HttpError } from '../util.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -122,6 +122,34 @@ export function memo(db, key, fn, { keep = false, valid } = {}) {
   return v;
 }
 
+/**
+ * memo() for what is worked out from the days of play alone (play_days, and the sessions' own times:
+ * db.js trackPlay): kept until play changes, not until anything does. Never for a query that reads
+ * another table, even in a subquery.
+ */
+export function playMemo(db, key, fn) {
+  const c = playCache(db);
+  if (!c) return memo(db, key, fn);
+  if (c.has(key)) return c.get(key);
+  const v = FREEZE ? deepFreeze(fn()) : fn();
+  remember(c, key, v);
+  return v;
+}
+/** Is this answer there already? */
+playMemo.has = (db, key) => !!playCache(db)?.has(key);
+function playCache(db) {
+  const c = cacheOf(db);
+  if (c.play === undefined) {
+    // (a library opened by other means than openDb has no token: its answers go by memo's rule)
+    try { c.play = db.prepare('SELECT token, (SELECT data_version FROM pragma_data_version) dv FROM temp.play_state'); } catch { c.play = null; }
+  }
+  if (!c.play) return null;
+  const r = c.play.get();
+  const ver = `${r.token}|${r.dv}`;
+  if (ver !== c.playVer) { c.playVer = ver; c.playMap = new Map(); }
+  return c.playMap;
+}
+
 /** memo(), the answer also kept between launches: for the slow answers of a whole library. */
 export const keptMemo = (db, key, fn) => memo(db, key, fn, { keep: true });
 
@@ -216,7 +244,7 @@ export function filter(alias, { fromDay, toDay, gameId, platform, accountId, est
 
 /** Minutes per local day (whole history) - used for streaks. */
 export function dailyTotals(db, { gameId, platform } = {}) {
-  return memo(db, `daily:${gameId}:${platform}`, () => {
+  return playMemo(db, `daily:${gameId}:${platform}`, () => {
     // streaks only count real, tracked play - never inferred history
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     return new Map(db.prepare(`SELECT p.day, SUM(p.minutes) m ${f.sql} GROUP BY p.day`).all(...f.args).map((r) => [r.day, r.m]));
@@ -238,37 +266,37 @@ function needsBothDates({ window_start: from, window_end: to, total }) {
  * daily shares. Other windows count on the day with the most minutes
  * unless both dates are required. Map day -> minutes. */
 export function streakDays(db, { gameId, platform } = {}) {
-  return memo(db, `streakdays:${gameId}:${platform}`, () => {
+  return playMemo(db, `streakdays:${gameId}:${platform}`, () => {
     // the tracked days (indexed, already spread), then only the few sittings without real times
     // re-placed: a window's minutes moved onto its largest day
     const out = new Map(dailyTotals(db, { gameId, platform }));
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     // A platform predicate can make SQLite rescan the entire date index per sitting.
     // Probe by session on the sessions-first path, keeping the game index for single games.
-    const rows = scanRows(db, `SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end
-      ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
-        -- (+kind: a scan of the table beats the kind index, which would look up every play row)
-        AND +s.kind = 'play' AND s.basis IS NOT 'gap' AND (s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY s.id, p.day`, ...f.args); // (read as it goes: a big library has 100k+)
-    // Gaps retain their daily shares. For other windows, the rows of each
-    // session are adjacent. Only the winning day of this session is needed.
-    // Apply the corrections after all subtractions, in session order, so
-    // fractional minutes at a streak boundary keep the same rounding.
-    const corrections = [];
-    let sid;
-    let best;
-    let keepBoth;
+    // a gap's spread stands: it goes by what the platform says about those days (sync.js step
+    // G) and is asked about when long. Leaving it out broke the streak of everyone who opens the
+    // iPhone app every other day
+    // (+kind: a scan of the table beats the kind index, which would look up every play row)
+    const from = `${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
+        AND +s.kind = 'play' AND s.basis IS NOT 'gap' AND (s.started_at IS NULL OR s.ended_at IS NULL)`;
+    // A window long enough to hold the sitting, and at most about twice it, may need both of its dates
+    // (needsBothDates decides): read one by one. Every other one goes onto its fullest day (the earlier
+    // of two alike), summed by day where the rows are, so that a big library's 100k+ are never read out.
+    const span = '(s.window_end - s.window_start)'; const need = `(s.minutes * ${MIN})`;
+    const close = `(COALESCE(s.window_start, 0) <> 0 AND COALESCE(s.window_end, 0) <> 0 AND ${span} BETWEEN ${need} AND 2 * (${need} - ${MIN}))`;
+    // (whole and shares summed apart, and the last digits dropped: a day of exactly one minute counts,
+    // and must not come out a hair under it)
+    for (const r of db.prepare(`SELECT day, SUM(CASE k WHEN 1 THEN total ELSE 0 END) whole, SUM(minutes) shares FROM (
+        SELECT p.day day, p.minutes minutes, s.minutes total, ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.minutes DESC, p.day) k ${from} AND NOT ${close}) GROUP BY day`).all(...f.args)) out.set(r.day, Math.round(((out.get(r.day) || 0) - r.shares + r.whole) * 1e9) / 1e9);
+    const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end ${from} AND ${close} ORDER BY p.session_id, p.day`).all(...f.args);
+    const top = new Map(); // window sitting -> [day, its share there, all its minutes]
     for (const r of rows) {
-      if (r.sid !== sid) {
-        sid = r.sid;
-        best = null;
-        keepBoth = needsBothDates(r);
-      }
-      if (keepBoth) continue;
+      if (needsBothDates(r)) continue;
       out.set(r.day, (out.get(r.day) || 0) - r.minutes);
-      if (!best) corrections.push(best = { day: r.day, share: r.minutes, total: r.total });
-      else if (r.minutes > best.share) { best.day = r.day; best.share = r.minutes; }
+      const t = top.get(r.sid);
+      if (!t || r.minutes > t[1]) top.set(r.sid, [r.day, r.minutes, r.total]);
     }
-    for (const { day, total } of corrections) out.set(day, (out.get(day) || 0) + total);
+    for (const [day, , total] of top.values()) out.set(day, (out.get(day) || 0) + total);
     for (const [d, m] of out) if (m < 1e-6) out.delete(d);
     return out;
   });

@@ -1,6 +1,7 @@
 // Time every read endpoint on a big, realistic library:  node scripts/bench-api.js [games] [sessions] [--json out.json]
 // Seeds a database file (reused when BENCH_DB already holds one), then asks each endpoint twice
-// after a write (cold: the answer cache was just dropped, as after every sync) and once more (warm).
+// after play is recorded (cold: every cached answer was just dropped, as after a sync that found play),
+// once after another kind of write (saved: a status, a note, a cover) and once more (warm).
 import fs from 'node:fs';
 import http from 'node:http';
 import { createApp } from '../src/server.js';
@@ -118,19 +119,22 @@ async function hit(path) {
 }
 const rows = [];
 for (const p of paths) {
-  // any write drops every cached answer, as a sync does
-  db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES ('bench_bump', ?)").run(String(++bump));
+  const write = () => db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES ('bench_bump', ?)").run(String(++bump));
+  db.exec('UPDATE play_days SET minutes = minutes WHERE rowid = (SELECT MIN(rowid) FROM play_days)');
+  write();
   const cold = await hit(p);
+  write();
+  const saved = await hit(p);
   const warm = await hit(p);
-  if (args.includes('--strict') && (cold.status !== 200 || warm.status !== 200)) {
+  if (args.includes('--strict') && [cold, saved, warm].some((r) => r.status !== 200)) {
     close();
-    throw new Error(`${p} returned ${cold.status}, ${warm.status}`);
+    throw new Error(`${p} returned ${cold.status}, ${saved.status}, ${warm.status}`);
   }
-  rows.push({ path: p, cold: Math.round(cold.ms), warm: Math.round(warm.ms), kb: Math.round(cold.kb), status: cold.status });
-  console.log(`${p.padEnd(42)} cold ${String(Math.round(cold.ms)).padStart(5)} ms   warm ${String(Math.round(warm.ms)).padStart(4)} ms ${String(Math.round(cold.kb)).padStart(6)} KB  ${cold.status}`);
+  rows.push({ path: p, cold: Math.round(cold.ms), saved: Math.round(saved.ms), warm: Math.round(warm.ms), kb: Math.round(cold.kb), status: cold.status });
+  console.log(`${p.padEnd(42)} cold ${String(Math.round(cold.ms)).padStart(5)} ms   saved ${String(Math.round(saved.ms)).padStart(5)} ms   warm ${String(Math.round(warm.ms)).padStart(4)} ms ${String(Math.round(cold.kb)).padStart(6)} KB  ${cold.status}`);
 }
-const total = rows.reduce((a, r) => a + r.cold, 0);
-console.log(`--- total cold ${total} ms over ${rows.length} endpoints`);
+const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+console.log(`--- total cold ${sum('cold')} ms, saved ${sum('saved')} ms over ${rows.length} endpoints`);
 if (args.includes('--strict')) console.log('Peak RSS', Math.ceil(process.resourceUsage().maxRSS / 1024), 'MiB');
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ counts: { ...counts }, rows }, null, 1));
 close();

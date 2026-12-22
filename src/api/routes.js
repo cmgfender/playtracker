@@ -92,11 +92,12 @@ function context(app) {
     }
     const rows = db.prepare(`SELECT e.*, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? ORDER BY e.playtime_min DESC`).all(id);
     const ach = entrySummaries(db, rows);
+    const shared = {};
     const entries = rows
       .map((e) => {
         const h = JSON.parse(e.hist || '{}');
         // the dates it can be told from, and where your dates disagree with them
-        const ctx = e.baseline_min > 0 ? historyContext(db, e.id) : null;
+        const ctx = e.baseline_min > 0 ? historyContext(db, e.id, { shared }) : null;
         const review = !e.excluded && h.same_play && !h.same_play.answered ? samePlayReview(db, e, h) : null;
         return {
           id: e.id, copy_version: copyVersion(e), account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,

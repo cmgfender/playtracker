@@ -1,3 +1,5 @@
+import { gameMonthsTo } from './play-months.js';
+import { Columns } from './columns.js';
 import { catalogConflicts } from './catalog-conflicts.js';
 // Richer stats for charts: punchcard, session lengths, platform / device stacks, "when did I
 // play what" timelines, a game's curve, the library overview, year over year and records.
@@ -52,14 +54,14 @@ const perGameSql = (f, p) => (p.span > 365 ? f.sql.replace('FROM play_days p ', 
 // Sections drawn side by side ask the same question of the same range (the timeline and the
 // records; genres, franchises and developers): the rows are read once and kept until the next write.
 const cachedRows = (db, sql, args) => memo(db, `rows:${sql}:${JSON.stringify(args)}`, () => db.prepare(sql).all(...args));
+const monthsOf = (p) => monthSpan(groupKey(p.from, 'month'), groupKey(p.to, 'month'));
 // Keep the totals, leaders and finished eras. The underlying rows can number
 // in the hundreds of thousands, even for a timeline with just one lane.
 function gamePeriods(db, f, p, chars = 7) {
   const sql = `SELECT p.game_id, substr(p.day, 1, ${chars}) k, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e, MIN(p.day) first, MAX(p.day) last
     ${perGameSql(f, p)} GROUP BY p.game_id, k`;
   return memo(db, `periods:${sql}:${JSON.stringify(f.args)}`, () => {
-    const span = chars === 7 ? monthSpan(groupKey(p.from, 'month'), groupKey(p.to, 'month')) : [];
-    return summarizePeriods(scanRows(db, sql, ...f.args), span);
+    return summarizePeriods(scanRows(db, sql, ...f.args), chars === 7 ? monthsOf(p) : []);
   });
 }
 /**
@@ -122,11 +124,11 @@ function gameYears(db, p, { platform, estimates }) {
 
 /** One pass over the query in its original order, preserving ties and fractional minutes. */
 function summarizePeriods(rows, span = []) {
-  const months = new Map(span.map((k) => [k, { month: k, games: [] }]));
+  const months = new Map(span.map((k) => [k, { month: k, games: monthGames() }]));
   const periods = new Map();
   const byGame = new Map();
   for (const x of rows) {
-    months.get(x.k)?.games.push({ game_id: x.game_id, m: x.m, e: x.e });
+    months.get(x.k)?.games.add(x);
     let b = periods.get(x.k);
     if (!b) periods.set(x.k, b = { k: x.k, total: 0, best: null });
     b.total += x.m;
@@ -221,7 +223,8 @@ export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = n
   return memo(db, `weekday-min:${fromDay}:${toDay}:${gameId}:${platform}`, () => {
     const minutes = zeros(7);
     const fp = filter('p', { fromDay, toDay, gameId, platform, estimates: 'exclude' });
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m ${fp.sql} GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
+    // (the weekday is asked of each day once, not of every row of play on it)
+    for (const row of scanRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, SUM(m) m FROM (SELECT p.day day, SUM(p.minutes) m ${fp.sql} GROUP BY p.day) GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
@@ -246,7 +249,7 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
     const fh = filter('h', q);
     const grid = Array.from({ length: 7 }, () => zeros(24));
     // day is a local calendar date, so SQLite's weekday of it is the local weekday (0 = Sunday)
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', h.day) AS INTEGER) w, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY w, h.hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
+    for (const row of scanRows(db, `SELECT CAST(strftime('%w', day) AS INTEGER) w, hour, SUM(m) m FROM (SELECT h.day day, h.hour hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.day, h.hour) GROUP BY w, hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
     const fp = filter('p', q);
     const tracked = db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${fp.sql}`).get(...fp.args).m;
     const weekday = grid.map((row) => row.reduce((a, b) => a + b, 0));
@@ -376,7 +379,9 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     const key = keyer(g, weekStartsOn);
     const f = filter('p', { fromDay: p.fromDay, toDay: p.toDay, platform, estimates });
     // one pass per (game, calendar month): the top games, how many were played, and each month's leader
-    const { games, leaders: months, span, segments: segs } = gamePeriods(db, f, p);
+    // (the whole career: added up from the months Legends has read, when it has)
+    const kept = range === 'all' && !platform && estimates === 'include' ? gameMonthsTo(db, p.toDay, { ifRead: true }) : null;
+    const { games, leaders: months, span, segments: segs } = kept ? summarizePeriods(kept, monthsOf(p)) : gamePeriods(db, f, p);
     const top = games.slice(0, limit);
     const ids = top.map((t) => t.game_id);
     const lanes = new Map(top.map((t) => [t.game_id, { tracked: zeros(keys.length), estimated: zeros(keys.length) }]));
@@ -446,31 +451,36 @@ function monthSpan(from, to) {
  */
 export const ERA_RULES = { lead: 0.3, edge: 0.2, ratio: 1.5, present: 0.1, dominant: 0.5, holds: 0.25, alongside: 0.05 };
 
+/** The games of one month, each added as { game_id, m, e }. */
+export const monthGames = () => new Columns({ game_id: 'int', m: 'num', e: 'num' });
+
 /**
  * Eras from per-month play. `months`: every calendar month of the span in order, each
- * { month: 'YYYY-MM', games: [{ game_id, m (minutes), e (estimated minutes) }] }. Returns eras in
+ * { month: 'YYYY-MM', games: [{ game_id, m (minutes), e (estimated minutes) }] or monthGames() }. Returns eras in
  * order, games by id only: { game_id, from, to, months, minutes, estimated_minutes, kind, share,
  * total_minutes, alongside, games, ordinal, color_index }.
  */
 export function segmentEras(months, R = ERA_RULES) {
   const byMinutes = (a, b) => b.m - a.m || a.game_id - b.game_id;
+  // (a month's games are put in order again when they are needed, not kept: a long career has 50,000)
+  const ranked = (x) => [...x?.games || []].filter((g) => g.m > 0).sort(byMinutes);
   const cls = months.map((x) => {
-    const games = x.games.filter((g) => g.m > 0).sort(byMinutes);
+    const games = ranked(x);
     const total = games.reduce((a, g) => a + g.m, 0);
-    if (total < 0.5) return { month: x.month, games: [], total: 0, kind: 'break', key: 'break' };
+    if (total < 0.5) return { month: x.month, of: null, top: null, total: 0, kind: 'break', key: 'break' };
     const s1 = games[0].m / total;
     const s2 = (games[1]?.m || 0) / total;
     const clear = s1 >= R.lead || (s1 >= R.edge && s1 >= R.ratio * s2);
-    return { month: x.month, games, total, kind: clear ? 'game' : 'variety', game_id: clear ? games[0].game_id : null, key: clear ? `g${games[0].game_id}` : 'variety' };
+    return { month: x.month, of: x, top: games[0], total, kind: clear ? 'game' : 'variety', game_id: clear ? games[0].game_id : null, key: clear ? `g${games[0].game_id}` : 'variety' };
   });
   // a narrow lead held two months or more running is a lead too
   for (let i = 0; i < cls.length;) {
-    const top = cls[i].games[0]?.game_id;
+    const top = cls[i].top?.game_id;
     let j = i + 1;
-    while (top != null && j < cls.length && cls[j].games[0]?.game_id === top) j++;
+    while (top != null && j < cls.length && cls[j].top?.game_id === top) j++;
     const run = cls.slice(i, j);
     if (run.length >= 2 && run.some((m) => m.kind === 'variety')) {
-      const mine = run.reduce((s, m) => s + m.games[0].m, 0);
+      const mine = run.reduce((s, m) => s + m.top.m, 0);
       if (mine >= R.edge * run.reduce((s, m) => s + m.total, 0)) for (const m of run) Object.assign(m, { kind: 'game', game_id: top, key: `g${top}` });
     }
     i = j;
@@ -485,13 +495,13 @@ export function segmentEras(months, R = ERA_RULES) {
     if (last?.key === m.key) last.list.push(m); else runs.push({ key: m.key, kind: m.kind, game_id: m.game_id ?? null, list: [m] });
   }
   // a narrow one-month interruption (by another game, or a month of variety) keeps the era whole
-  const shareIn = (m, id) => (m.games.find((g) => g.game_id === id)?.m || 0) / m.total;
+  const shareIn = (m, id) => (ranked(m.of).find((g) => g.game_id === id)?.m || 0) / m.total;
   for (let i = 1; i < runs.length - 1; i++) {
     const [prev, x, next] = [runs[i - 1], runs[i], runs[i + 1]];
     if (x.list.length !== 1 || x.kind === 'break' || prev.kind !== 'game' || prev.key !== next.key) continue;
     const m = x.list[0];
     const own = shareIn(m, prev.game_id);
-    if (own >= R.present && (m.games[0].m / m.total < R.dominant || own >= R.holds)) {
+    if (own >= R.present && (m.top.m / m.total < R.dominant || own >= R.holds)) {
       prev.list.push(m, ...next.list);
       runs.splice(i, 2);
       i--;
@@ -505,13 +515,13 @@ export function segmentEras(months, R = ERA_RULES) {
     let total = 0;
     let est = 0;
     for (const m of run.list) {
-      for (const g of m.games) {
+      for (const g of ranked(m.of)) {
         let t = games.get(g.game_id);
         if (!t) games.set(g.game_id, t = { game_id: g.game_id, m: 0, e: 0 });
         t.m += g.m; t.e += g.e; total += g.m; est += g.e;
       }
     }
-    const ranked = [...games.values()].sort(byMinutes);
+    const most = [...games.values()].sort(byMinutes);
     const item = (g) => ({ game_id: g.game_id, minutes: r(g.m), estimated_minutes: r(g.e), share: share(g.m, total) });
     const span = { from: run.list[0].month, to: run.list.at(-1).month, months: run.list.length };
     if (run.kind === 'game') {
@@ -522,13 +532,13 @@ export function segmentEras(months, R = ERA_RULES) {
       eras.push({
         game_id: id, ...span, minutes: r(own.m), estimated_minutes: r(own.e),
         kind: 'game', share: share(own.m, total), total_minutes: r(total),
-        alongside: ranked.filter((g) => g.game_id !== id && g.m >= total * R.alongside).slice(0, 3).map(item), games: [],
+        alongside: most.filter((g) => g.game_id !== id && g.m >= total * R.alongside).slice(0, 3).map(item), games: [],
         ordinal: count.get(id), color_index: color.get(id),
       });
     } else {
       eras.push({
         game_id: null, ...span, minutes: r(total), estimated_minutes: r(est),
-        kind: run.kind, share: null, total_minutes: r(total), alongside: [], games: ranked.slice(0, 3).map(item), ordinal: null, color_index: null,
+        kind: run.kind, share: null, total_minutes: r(total), alongside: [], games: most.slice(0, 3).map(item), ordinal: null, color_index: null,
       });
     }
   }

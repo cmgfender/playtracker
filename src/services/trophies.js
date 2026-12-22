@@ -4,6 +4,7 @@
 // Steam achievements, Xbox achievements and PlayStation trophies alike.
 
 import { dayKey, playedGameIds, keptMemo } from './stats.js';
+import { achievementTotals } from './ach-totals.js';
 
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const LOCAL = new Set(['manual', 'import', 'imported', 'custom']);
@@ -32,21 +33,20 @@ export function trophyCase(db, { now = Date.now() } = {}) {
     const games = playedGameIds(db).size; // the count every page uses
     const platforms = [...byPlat].map(([platform, p]) => ({ platform, name: PLATFORM[platform] || platform.replace(/^\w/, (c) => c.toUpperCase()), minutes: p.minutes, games: p.games.size }))
       .sort((a, b) => b.minutes - a.minutes);
-    const ach = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.points), 0) gs, SUM(a.grade = 'platinum') plat FROM achievements a JOIN entries e ON e.id = a.entry_id
-      WHERE a.unlocked = 1 AND e.excluded = 0`).get();
+    const ach = { n: 0, gs: 0, plat: 0 };
+    const lists = achievementTotals(db).filter((a) => !a.excluded);
+    for (const a of lists) { ach.n += a.unlocked_n; ach.gs += a.points || 0; ach.plat += a.platinums || 0; }
     // games with every achievement unlocked (or the platinum)
-    const completed = db.prepare(`SELECT COUNT(*) n FROM (SELECT e.game_id FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0
-      GROUP BY e.id HAVING COUNT(*) >= 5 AND (SUM(a.unlocked) = COUNT(*) OR SUM(a.unlocked = 1 AND a.grade = 'platinum') > 0))`).get().n;
+    const finished = lists.filter((a) => a.total >= 5 && (a.unlocked === a.total || a.platinums > 0));
+    const completed = finished.length;
     const rare = db.prepare(`SELECT a.name, a.description, a.icon_url, a.rarity, a.unlocked_at, e.game_id, g.title, e.platform FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
       WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get();
     // the shelf of finished sets: one per game (its best copy), a platinum before a 100%, newest first
-    const sets = db.prepare(`SELECT e.game_id, g.title, g.cover_url, e.platform, COUNT(*) n, SUM(a.unlocked) got,
-        SUM(a.unlocked = 1 AND a.grade = 'platinum') plat, MAX(a.unlocked_at) last_at
-      FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE e.excluded = 0 GROUP BY e.id HAVING COUNT(*) >= 5 AND (SUM(a.unlocked) = COUNT(*) OR SUM(a.unlocked = 1 AND a.grade = 'platinum') > 0)`).all();
+    const named = db.prepare('SELECT title, cover_url FROM games WHERE id = ?');
     const setOf = new Map();
-    for (const r of sets) {
+    for (const a of finished) {
+      const r = { ...named.get(a.game_id), game_id: a.game_id, platform: a.platform, n: a.total, plat: a.platinums, last_at: a.last };
       const x = { game_id: r.game_id, title: r.title, cover_url: r.cover_url || null, platform: r.platform, kind: r.plat > 0 ? 'platinum' : 'complete', achievements: r.n, done_at: r.last_at || null };
       const was = setOf.get(r.game_id);
       if (!was || (x.kind === 'platinum' && was.kind !== 'platinum') || (x.kind === was.kind && (x.done_at || 0) > (was.done_at || 0))) setOf.set(r.game_id, x);

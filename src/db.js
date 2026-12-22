@@ -596,7 +596,25 @@ export function openDb(file) {
   titleRules(db);
   impossibleValues(db);
   plannerStats(db);
+  trackPlay(db);
   return db;
+}
+
+/**
+ * A token for the state of the play itself (the days of play, and what of a session streaks read), so
+ * that what is worked out from play alone outlives a status, a note, a cover or an achievement list
+ * being saved (stats.js playMemo). Kept by triggers, so no write can miss it, and in this connection's
+ * temporary tables: nothing is added to the file, and a change rolled back takes its token back with
+ * it. Random, not a count: after a roll back, a count would come by the same number again.
+ */
+function trackPlay(db) {
+  const changed = 'BEGIN UPDATE play_state SET token = hex(randomblob(8)); END';
+  db.exec(`CREATE TEMP TABLE play_state(token TEXT NOT NULL);
+    INSERT INTO temp.play_state VALUES (hex(randomblob(8)));
+    CREATE TEMP TRIGGER play_state_insert AFTER INSERT ON main.play_days ${changed};
+    CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${changed};
+    CREATE TEMP TRIGGER play_state_delete AFTER DELETE ON main.play_days ${changed};
+    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${changed};`);
 }
 
 /**

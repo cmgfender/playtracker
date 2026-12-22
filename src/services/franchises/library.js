@@ -3,7 +3,9 @@
 // and franchises, and store ids; for a game of more than one entry, its entries too (see parts.js:
 // they can be different releases of one series entry).
 
-import { dayKey, memo } from '../stats.js';
+import { dayKey, memo, playMemo } from '../stats.js';
+import { achievementTotals } from '../ach-totals.js';
+import { scanRows } from '../../util.js';
 
 const DAY = 86_400_000;
 // finished: marked Beaten or Completed, or with a date you beat or completed it (a replay, or a game
@@ -59,17 +61,16 @@ function libraryRows(db) {
   for (const r of db.prepare("SELECT game_id, MIN(json_extract(hist, '$.release_at')) t FROM entries WHERE json_extract(hist, '$.release_at') > 31536000000 GROUP BY game_id").all()) store.set(r.game_id, r.t);
   const ids = new Map();
   for (const r of db.prepare('SELECT game_id, platform, ext_id FROM entries').all()) { if (!ids.has(r.game_id)) ids.set(r.game_id, []); ids.get(r.game_id).push(`${r.platform}:${r.ext_id}`); }
-  // Read the day index once per copy. Checking the release on each entry after
-  // grouping avoids decoding the same metadata for every day a game was played.
+  // Each copy's days, read once and kept until play changes. The release is looked at once a copy, not
+  // once for every day a game was played.
+  const spans = playMemo(db, 'entry-days', () => new Map(db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
+    FROM play_days INDEXED BY play_days_entry WHERE excluded = 0 GROUP BY entry_id`).all().map((r) => [r.entry_id, r])));
   const days = new Map();
   const ownFirst = new Map();
-  const entryDays = new Map();
-  for (const r of db.prepare(`SELECT d.*, e.game_id, json_extract(e.meta, '$.release') IS NULL own
-    FROM (SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
-      FROM play_days INDEXED BY play_days_entry WHERE excluded = 0 GROUP BY entry_id) d
-    JOIN entries e ON e.id = d.entry_id`).all()) {
-    const id = r.game_id;
-    entryDays.set(r.entry_id, r);
+  for (const e of scanRows(db, "SELECT id, game_id, json_extract(meta, '$.release') IS NULL own FROM entries")) {
+    const r = spans.get(e.id);
+    if (!r) continue;
+    const id = e.game_id;
     const span = days.get(id);
     if (!span) days.set(id, { first: r.f, last: r.l });
     else {
@@ -77,22 +78,27 @@ function libraryRows(db) {
       if (r.l > span.last) span.last = r.l;
     }
     // An older edition entered on this page does not date the page's own release.
-    if (r.own && (!ownFirst.has(id) || r.f < ownFirst.get(id))) ownFirst.set(id, r.f);
+    if (e.own && (!ownFirst.has(id) || r.f < ownFirst.get(id))) ownFirst.set(id, r.f);
   }
-  const sets = new Map(db.prepare(`SELECT e.game_id, COUNT(*) total, SUM(a.unlocked) unlocked, MAX(CASE WHEN a.unlocked = 1 AND a.grade = 'platinum' THEN 1 ELSE 0 END) plat
-    FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 GROUP BY e.game_id`).all().map((r) => [r.game_id, r]));
+  const sets = new Map(); const unlockedIn = new Map();
+  for (const a of achievementTotals(db)) {
+    unlockedIn.set(a.entry_id, a.unlocked_n);
+    if (a.excluded) continue;
+    const s = sets.get(a.game_id);
+    if (!s) sets.set(a.game_id, { total: a.total, unlocked: a.unlocked, plat: a.platinums > 0 ? 1 : 0 });
+    else { s.total += a.total; s.unlocked += a.unlocked; if (a.platinums > 0) s.plat = 1; }
+  }
   const tags = new Map();
   for (const t of db.prepare("SELECT game_id, name FROM game_tags WHERE kind = 'franchise'").all()) { if (!tags.has(t.game_id)) tags.set(t.game_id, []); tags.get(t.game_id).push(t.name); }
   // the entries of games that have more than one: what each says of its hardware and its first play
   const entriesOf = new Map();
   const multi = `SELECT game_id FROM entries WHERE excluded = 0 GROUP BY game_id HAVING COUNT(*) > 1`;
   for (const e of db.prepare(`SELECT id, game_id, platform, ext_id, title, playtime_min, last_played_at lp, json_extract(meta, '$.device') device, json_extract(meta, '$.played_on') played_on,
-      (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = entries.id AND a.unlocked = 1) unlocked,
       json_extract(hist, '$.first_played_at') fp, json_extract(hist, '$.manual.start') ms FROM entries WHERE excluded = 0 AND game_id IN (${multi}) ORDER BY id`).all()) {
-    const d = entryDays.get(e.id);
+    const d = spans.get(e.id);
     if (!entriesOf.has(e.game_id)) entriesOf.set(e.game_id, []);
     entriesOf.get(e.game_id).push({
-      id: e.id, platform: e.platform, ext_id: e.ext_id, title: e.title, minutes: e.playtime_min, seen: e.playtime_min > 0 || e.lp > 0 || e.unlocked > 0, hardware: e.device || e.played_on || null,
+      id: e.id, platform: e.platform, ext_id: e.ext_id, title: e.title, minutes: e.playtime_min, seen: e.playtime_min > 0 || e.lp > 0 || unlockedIn.get(e.id) > 0, hardware: e.device || e.played_on || null,
       first_played_at: e.fp, manual_start: e.ms, first_tracked_at: d?.tf ? new Date(`${d.tf}T12:00:00`).getTime() : null, first_day: d?.f || null, last_day: d?.l || null,
     });
   }

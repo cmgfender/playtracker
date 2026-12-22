@@ -3,6 +3,7 @@
 import { dayKey } from '../src/services/stats.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
 import { seedDemo } from '../src/demo.js';
 import { raritySpread, RARITY_STEPS } from '../src/services/showcase.js';
@@ -84,11 +85,19 @@ test('an empty library: no race, no years, no rarity, a flat today', async () =>
 });
 
 test('rarity steps: from is in, to is out, 100% is in the last', () => {
-  const fake = (rs) => ({ prepare: () => ({ iterate: () => rs.map((r) => ({ r })) }) });
-  const out = raritySpread(fake([0, 0.99, 1, 4.99, 5, 10, 25, 49.9, 50, 100, -1]));
+  const library = (rs) => {
+    const db = new DatabaseSync(':memory:');
+    db.exec('CREATE TABLE entries(id INTEGER PRIMARY KEY, excluded INTEGER); INSERT INTO entries VALUES (1, 0), (2, 1); CREATE TABLE achievements(entry_id, unlocked, unlocked_at, rarity)');
+    const add = db.prepare('INSERT INTO achievements VALUES (?, ?, NULL, ?)');
+    for (const r of rs) add.run(1, 1, r);
+    // none of these count: still locked, in a copy left out, of no known rarity
+    if (rs.length) { add.run(1, 0, 3); add.run(2, 1, 3); add.run(1, 1, null); }
+    return db;
+  };
+  const out = raritySpread(library([0, 0.99, 1, 4.99, 5, 10, 25, 49.9, 50, 100, -1]));
   assert.deepEqual(out.steps.map((x) => x.count), [2, 2, 1, 1, 2, 2]);
   assert.equal(out.total, 10, 'a negative rarity is not counted');
-  assert.equal(raritySpread(fake([])), null);
+  assert.equal(raritySpread(library([])), null);
 });
 
 test('the year race names each month\'s own top game, even one outside the year\'s top six', async t => {

@@ -309,6 +309,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     e.titleKey = normalizeTitle(e.title);
     e.base = baseOf(e);
     e.release = releaseMark(e.base);
+    e.family = familyOf(e.platform); // (once a copy: every pair of a game's copies is compared)
     byEntry.set(e.id, e);
     byGame.get(e.game_id).push(e);
   }
@@ -342,7 +343,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
           && Math.abs(a.playtime_min - b.playtime_min) <= Math.max(5, 0.02 * Math.max(a.playtime_min, b.playtime_min));
         let kind = null;
         // (by platform family: a Switch row beside the Nintendo account, a PS5 row beside PSN)
-        if (familyOf(a.platform) === familyOf(b.platform) && (imported(a) || imported(b))) kind = 'import';
+        if (a.family === b.family && (imported(a) || imported(b))) kind = 'import';
         else if (near) kind = 'mirrored';
         // A legacy group can contain a sequel, demo or unrelated release.
         // Strip platform names before interpreting the X in a title.
