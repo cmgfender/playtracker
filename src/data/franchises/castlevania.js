@@ -45,7 +45,7 @@ export default {
     [2008, 'Castlevania Judgment', 'spinoff'],
     [2009, 'Castlevania: The Adventure ReBirth', 'remake', { of: 'Castlevania: The Adventure', era: 'The classic games' }],
     [2010, 'Castlevania: Harmony of Despair', 'spinoff'],
-    [2010, 'Castlevania: Lords of Shadow'],
+    [2010, 'Castlevania: Lords of Shadow', 'main', { aka: ['Castlevania LoS'] }],
     [2013, 'Castlevania: Lords of Shadow – Mirror of Fate'],
     [2013, 'Castlevania: Lords of Shadow – Mirror of Fate HD', 'remaster', { of: 'Castlevania: Lords of Shadow – Mirror of Fate' }],
     [2014, 'Castlevania: Lords of Shadow 2'],

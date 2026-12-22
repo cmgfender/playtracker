@@ -32,7 +32,7 @@ export default {
     [1991, "Sid Meier's Civilization"],
     [1996, "Sid Meier's Civilization II"],
     [1999, "Sid Meier's Alpha Centauri", 'spinoff'],
-    [2001, "Sid Meier's Civilization III"],
+    [2001, "Sid Meier's Civilization III", 'main', { aka: ["Sid Meier's Civilization III: Complete"] }],
     [2005, "Sid Meier's Civilization IV"],
     [2008, "Sid Meier's Civilization Revolution", 'spinoff'],
     [2008, "Sid Meier's Civilization IV: Colonization", 'spinoff'],

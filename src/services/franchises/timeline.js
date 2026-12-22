@@ -128,10 +128,21 @@ export function build(r, now) {
   const nextItem = after || before || null;
   // the order you played it in: its games by first play, and how much of it followed the release order
   const yours = list.filter((g) => g.first_day).sort((a, b) => (a.first_day < b.first_day ? -1 : 1));
+  // (a copy first played before it came out was played as the game it is a release of: the 2010
+  // Perfect Dark you know from 2000)
+  const byKey = new Map(items.map((it) => [it.key, it]));
+  const knownFrom = (it) => {
+    const y = it.year && firstYear(it.game);
+    if (!y || y >= it.year || it.kind === 'collection') return null;
+    const from = it.of.map((o) => byKey.get(o.key)?.year).filter((x) => x && x <= y);
+    return from.length ? Math.max(...from) : null;
+  };
+  const known = new Map(items.filter((it) => it.game).map((it) => [it.game.uid, knownFrom(it)]));
   const rel = new Map(items.filter((it) => it.game).map((it) => [it.game.uid, it.year ?? 9999]));
+  const cameOut = (g) => known.get(g.uid) ?? rel.get(g.uid);
   const placeOf = new Map(items.filter((it) => it.game).map((it) => [it.game.uid, it.key]));
   let inOrder = 0;
-  for (let i = 1; i < yours.length; i++) if (rel.get(yours[i].uid) >= rel.get(yours[i - 1].uid)) inOrder++;
+  for (let i = 1; i < yours.length; i++) if (cameOut(yours[i]) >= cameOut(yours[i - 1])) inOrder++;
   // eras: their years, your games and play in each, how much of each one's main games you have played
   r.eras = eras.map((x, j) => {
     const its = items.filter((it) => it.era === j);
@@ -172,7 +183,7 @@ export function build(r, now) {
   // how the series fits together, and what to play in it next (map.js)
   r.map = r.curated ? mapOf(r.def.map, byEntry) : null;
   r.picks = r.curated ? picksOf(r.items, { lines: r.guide?.lines || [], next: r.next, now }) : [];
-  r.your_order = { games: yours.map((g) => ({ id: g.id, key: placeOf.get(g.uid), title: g.title, first_day: g.first_day, year: rel.get(g.uid) === 9999 ? null : rel.get(g.uid) })), in_release_order: yours.length > 1 ? inOrder : null, pairs: Math.max(0, yours.length - 1) };
+  r.your_order = { games: yours.map((g) => ({ id: g.id, key: placeOf.get(g.uid), title: g.title, first_day: g.first_day, year: rel.get(g.uid) === 9999 ? null : rel.get(g.uid), ...(known.get(g.uid) ? { known_from: known.get(g.uid) } : {}) })), in_release_order: yours.length > 1 ? inOrder : null, pairs: Math.max(0, yours.length - 1) };
   r.story = r.def?.story ? r.def.story.map((t) => r.items.find((it) => it.curated && it.title === t)).filter(Boolean).map((it) => it.key) : null;
 }
 

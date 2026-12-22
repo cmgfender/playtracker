@@ -29,7 +29,7 @@ export default {
     ],
   },
   entries: [
-    [1991, 'Sonic the Hedgehog'],
+    [1991, 'Sonic the Hedgehog', 'main', { aka: ['Sonic the Hedgehog (Arcade)'] }],
     [1992, 'Sonic the Hedgehog 2'],
     [1993, 'Sonic CD'],
     [1994, 'Sonic the Hedgehog 3'],

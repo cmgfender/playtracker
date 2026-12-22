@@ -266,6 +266,26 @@ describe('Vestigo web UI: legends and series', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a re-release of a game you knew before it came out is drawn from the year of the original', async () => {
+    const game = async (title, year, playedOn) => {
+      const g = (await S.ok('/games', { method: 'POST', body: { title } })).id;
+      S.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)").run(g, 8500 + g, title, Date.UTC(year, 5, 1));
+      await S.ok('/sessions', { method: 'POST', body: { game_id: g, minutes: 120, ended_at: playedOn } });
+      return g;
+    };
+    const first = await game('Banjo-Kazooie', 2008, new Date(1998, 6, 5, 20).getTime());
+    await game('Banjo-Tooie', 2009, new Date(2010, 3, 5, 20).getTime());
+    await game('Banjo-Kazooie: Nuts & Bolts', 2008, new Date(2009, 3, 5, 20).getTime());
+    const h = await openPage(browser, S.origin, { viewport: DESKTOP });
+    try {
+      await h.page.goto(`${S.origin}/legend/series/banjo-kazooie`);
+      await waitView(h.page);
+      assert.equal(await h.page.locator('.chart.there .ln').count(), 3);
+      assert.match(await h.page.locator(`.chart.there .ln[data-href="/game/${first}"]`).getAttribute('data-tip'), /1998.*the year it came out/);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
   test('the game page: its place in the series and the main games either side', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });
     try {

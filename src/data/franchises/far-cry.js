@@ -27,6 +27,7 @@ export default {
     [2004, 'Far Cry'],
     [2005, 'Far Cry Instincts', 'spinoff'],
     [2006, 'Far Cry Instincts: Evolution', 'spinoff'],
+    [2006, 'Far Cry Instincts: Predator', 'collection', { includes: ['Far Cry Instincts', 'Far Cry Instincts: Evolution'] }],
     [2006, 'Far Cry Vengeance', 'spinoff'],
     [2008, 'Far Cry 2'],
     [2012, 'Far Cry 3'],

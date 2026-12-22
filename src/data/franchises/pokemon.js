@@ -72,5 +72,6 @@ export default {
     [2022, 'Pokémon Legends: Arceus'],
     [2022, 'Pokémon Scarlet and Violet', 'main', { aka: ['Pokémon Scarlet', 'Pokémon Violet'] }],
     [2025, 'Pokémon Legends: Z-A'],
+    [2026, 'Pokémon Pokopia', 'spinoff'],
   ],
 };

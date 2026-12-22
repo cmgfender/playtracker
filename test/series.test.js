@@ -33,6 +33,13 @@ describe('series from titles', () => {
     assert.deepEqual(Object.entries(s).filter(([, v]) => v).map(([k]) => k), [], JSON.stringify(s));
   });
 
+  test('a phrase that goes on from the word a series is named by is no game of it', () => {
+    assert.deepEqual(seriesOf(['Road 96', 'Road to Vostok', "Brothers in Arms: Hell's Highway", 'Brothers: A Tale of Two Sons', 'Brothers', 'Rage', 'Rage 2', 'Hades II', 'Hades for Nintendo Switch']), {
+      'Road 96': null, 'Road to Vostok': null, "Brothers in Arms: Hell's Highway": null, 'Brothers: A Tale of Two Sons': ['Brothers'], Brothers: ['Brothers'], Rage: ['Rage'], 'Rage 2': ['Rage'],
+      'Hades II': ['Hades'], 'Hades for Nintendo Switch': ['Hades'],
+    });
+  });
+
   test('a series inside a series: a Star Wars Jedi game is a Star Wars game too; names holding the same games are one', () => {
     const s = seriesOf(['Star Wars Jedi: Fallen Order', 'Star Wars Jedi: Survivor', 'Star Wars: Battlefront II', 'Batman: Arkham City', 'Batman: Arkham Knight']);
     assert.deepEqual(s['Star Wars Jedi: Survivor'], ['Star Wars Jedi', 'Star Wars'], 'the most specific first');

@@ -153,6 +153,35 @@ test("a series' standing counts the series the list shows, and its order played 
   } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
 });
 
+test('a copy played before it came out counts from the game it is a release of', async () => {
+  guardNetwork(); clock.install(NOW);
+  const h = await startApp();
+  try {
+    const add = async (title, year, day) => {
+      const g = await addGame(h, title);
+      h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)").run(g, 9000 + g, title, Date.UTC(year, 5, 1));
+      await logSession(h, g, local(...day), 300);
+      return g;
+    };
+    const old = await add('Perfect Dark', 2010, [2000, 6, 1, 8]); // the 2010 release, known from 2000
+    const zero = await add('Perfect Dark Zero', 2005, [2005, 12, 1, 8]);
+    const f = await h.get('/franchises/perfect-dark');
+    const by = new Map(f.your_order.games.map((g) => [g.id, g]));
+    assert.deepEqual([by.get(old).year, by.get(old).known_from, by.get(zero).known_from], [2010, 2000, undefined]);
+    assert.equal(f.your_order.in_release_order, 1, '2000 then 2005, not 2010 then 2005');
+  } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
+});
+
+test('titles as stores sell them land on the game they are', async () => {
+  const { matchTitle } = await import('../src/services/franchises/match.js');
+  for (const [title, year, entry] of [['Castlevania LoS', 2010, 'Castlevania: Lords of Shadow'], ['Monkey Island 2: SE', 2010, "Monkey Island 2 Special Edition: LeChuck's Revenge"],
+    ["Sid Meier's Civilization III: Complete", 2004, "Sid Meier's Civilization III"], ['RollerCoaster Tycoon 3: Platinum!', 2008, 'RollerCoaster Tycoon 3'], ['Sonic The Hedgehog (Arcade)', 2007, 'Sonic the Hedgehog'],
+    ['Star Wars: Battlefront 2 (Classic, 2005)', 2009, 'Star Wars: Battlefront II'], ['Far Cry Instincts Predator', 2006, 'Far Cry Instincts: Predator'], ['Pokémon Pokopia', 2026, 'Pokémon Pokopia']]) {
+    const m = matchTitle(title, { year });
+    assert.equal(m?.entry?.title ?? m?.entry, entry, title);
+  }
+});
+
 test('launch day only with proof: an achievement or tracked play within a day of the release, never an estimate', async () => {
   guardNetwork(); clock.install(NOW);
   const h = await startApp();
