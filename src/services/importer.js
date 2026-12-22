@@ -350,7 +350,39 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const exact = key ? mine.filter((a) => a.key === key) : [];
     if (exact.length) return exact.map((a) => ({ ...a, sure: true }));
     // (two people can both have called their account "Xbox": a different player is never this one)
-    return mine.filter((a) => a.name === name && !(key && a.key));
+    const same = mine.filter((a) => a.name === name && !(key && a.key));
+    return same.length || key ? same : samePlay(platform, name);
+  };
+  // Nintendo and the accounts that report to Vestigo themselves give no player id. Such an account
+  // called something else here is still the same one when its games hold the same minutes: two people
+  // do not play the same games for the same number of minutes.
+  const played = new Map(); // what the file says of each such account: platform|name -> { title id: minutes }
+  for (const row of rows) {
+    const titleId = row && typeof row === 'object' && !row.vestigo_account && String(row.vestigo_title_id ?? '').trim().slice(0, 200);
+    if (!titleId) continue;
+    const k = `${canonicalPlatform(String(row.platform || row.source || 'import')) || 'import'}|${String(row.account ?? '').trim().toLowerCase()}`;
+    if (!played.has(k)) played.set(k, new Map());
+    played.get(k).set(titleId, Number(row.vestigo_source_minutes || row.playtime_minutes) || 0);
+  }
+  const samePlayer = new Map();
+  const samePlay = (platform, name) => {
+    const k = `${platform}|${name}`;
+    if (samePlayer.has(k)) return samePlayer.get(k);
+    const theirs = played.get(k);
+    const found = !theirs ? [] : linkedAccounts.filter((a) => {
+      if (a.platform !== platform || a.key || played.has(`${platform}|${a.name}`)) return false;
+      let both = 0; let equal = 0;
+      for (const e of db.prepare("SELECT ext_id, playtime_min - COALESCE(json_extract(hist, '$.library_adjustment'), 0) m FROM entries WHERE account_id = ?").all(a.id)) {
+        const m = theirs.get(e.ext_id);
+        if (!(m >= 60 && e.m >= 60)) continue; // a few minutes can be alike by chance
+        both++;
+        if (m === e.m) equal++;
+      }
+      return equal >= 2 && equal * 2 >= both;
+    });
+    const out = found.length === 1 ? [{ ...found[0], sure: true }] : [];
+    samePlayer.set(k, out);
+    return out;
   };
   const usedLinked = new Set(); // synced copies a title id of this file already named
   const usedHere = new Set(); // entries this file already filled: another row is another copy, never the same one
