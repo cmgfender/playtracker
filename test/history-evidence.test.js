@@ -115,7 +115,7 @@ test('dates you set before 1995 date history there (a game played on its own con
 });
 
 test('migration 11 removes placeholder last played times; re-dating then dates nothing in 1970', () => {
-  assert.equal(INFER_VERSION, 9);
+  assert.equal(INFER_VERSION, 10);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-1970-'));
   const file = path.join(dir, 'lib.db');
   let db = openDb(file);
@@ -135,4 +135,26 @@ test('migration 11 removes placeholder last played times; re-dating then dates n
   assert.ok(rows.every((r) => r.window_start >= at(2008, 1, 1)), 'not in 1970');
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a first unlock too close to the end to hold the hours is no start: the hours are not packed between it and last played', () => {
+  // 17.6 hours, one unlock the evening before the game was last played
+  const e = { minutes: 1056, trackingStart: T, lastPlayedAt: at(2021, 6, 12, 22), anchors: [at(2021, 6, 11, 20)], releaseAt: at(2019, 1, 25) };
+  const res = inferHistory(e);
+  assert.equal(dated(res), 1056);
+  const days = new Map();
+  for (const c of res.chunks) { const n = Math.round((c.end - c.start) / DAY) + 1; for (let i = 0; i < n; i++) days.set(new Date(c.start + i * DAY).toDateString(), c.minutes / n); }
+  assert.ok(Math.max(...days.values()) <= 240, `${Math.max(...days.values())} minutes on one day (it was 600)`);
+  assert.ok(res.chunks.some((c) => c.start < at(2021, 6, 1)), 'play began before that unlock');
+  assert.ok(res.chunks.every((c) => c.end <= at(2021, 6, 12, 22)), 'and ended when it was last played');
+  assert.ok(res.chunks.some((c) => c.start <= at(2021, 6, 11, 20) && c.end >= at(2021, 6, 11)), 'the unlock day has play');
+  // the same hours with unlocks over three weeks: the first unlock is where it began
+  const spread = inferHistory({ ...e, anchors: [at(2021, 5, 22, 20), at(2021, 5, 30, 20), at(2021, 6, 11, 20)] });
+  assert.ok(spread.chunks.every((c) => c.start >= at(2021, 5, 22, 0)), JSON.stringify(spread.chunks.map((c) => new Date(c.start).toDateString())));
+  // a weekend binge its days can hold stays where its unlocks are
+  const binge = inferHistory({ minutes: 600, trackingStart: T, lastPlayedAt: at(2021, 6, 12, 22), anchors: [at(2021, 6, 11, 20)], releaseAt: at(2019, 1, 25) });
+  assert.ok(binge.chunks.every((c) => c.start >= at(2021, 6, 11, 0)));
+  // a first played date is still a hard start, however little room it leaves
+  const hard = inferHistory({ ...e, firstPlayedAt: at(2021, 6, 11, 20) });
+  assert.ok(hard.chunks.every((c) => c.start >= at(2021, 6, 11, 20)));
 });

@@ -31,11 +31,15 @@ import { HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
 
-export const INFER_VERSION = 9; // 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
+export const INFER_VERSION = 10; // 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
 // a lone later visit: at most this many unlocks, this long after the last played date
 const LONE_UNLOCKS = 3;
 const LONE_GAP = 365 * 86_400_000;
 const LONE_SITTING = 60; // minutes given to that sitting (a quarter of the hours at most)
+// the most a first unlock leaves room for as the start of play: 8 hours, and 4 more for each day to the end
+const HINT_BASE = 480;
+const HINT_PER_DAY = 240;
+const HINT_UNLOCKS = 5; // this many unlocks in those days do show a run of long days
 const DAY = 86_400_000;
 const MIN = 60_000;
 // A platform time before this is a placeholder, not a date: Steam reports a last played time of
@@ -367,6 +371,13 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     // a stale last played date is still a day it was played: the history runs from it (or an
     // earlier hint) to the last unlock, never packed into the days of the unlocks alone
     if (stale && hardStart == null) start = Math.min(start ?? Infinity, lastPlayed);
+    // ... and unless the days from it to the end cannot hold the hours at a pace anyone keeps up
+    // (8 hours and 4 more for each day: of 685 games with real hours and unlocks, 2% went faster),
+    // and too few unlocks show that it was such a run. Play began before that unlock then, and how
+    // long before is not known: as a start, one unlock the day before last played packed 17 hours
+    // of a game into those two days.
+    if (hardStart == null && start != null && end != null && anchors.length < HINT_UNLOCKS
+      && remaining > HINT_BASE + HINT_PER_DAY * Math.max(0, (end - start) / DAY)) start = null;
     const knownStart = start != null;
     const knownEnd = end != null;
     const burstDays = Math.max(1, Math.ceil(remaining / pacePerDay), e.playCount ? Math.ceil(e.playCount * shape.countTau) : 0);

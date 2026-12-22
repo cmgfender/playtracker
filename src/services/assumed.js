@@ -2,10 +2,11 @@
 //
 // An older console (Xbox 360, PS3, PS Vita) reports a game's achievements and when it was last
 // played, and no playtime. With the setting `assumed_hours` on, such a game gets an estimate of
-// its hours from two clues: how far you got (IGDB's typical time for the game x the share of its
-// achievements you unlocked) and how many days you were at it (the days with an unlock). The hours
-// are a guess; the dates are not (the unlock times and the last played date date them like any
-// other history).
+// its hours from what its unlocks show of the play: how many sittings they fall into, how long
+// those sittings ran, over how many days, and how rare the rarest of them is. IGDB's typical time
+// for the game x the share of its achievements you unlocked weighs in where IGDB knows one. The
+// hours are a guess, kept with the range they likely fall in; the dates are not (the unlock times
+// and the last played date date them like any other history).
 //
 // The estimate is an entry of its own next to the platform's (no account, same platform,
 // ext_id 'assumed:<the platform entry's id>'), so nothing a platform reported is ever changed:
@@ -27,17 +28,35 @@ export const MAX_TYPICAL = 200 * 60;
 const MIN_MINUTES = 15;
 const DAY = 86_400_000;
 
-// Checked against 507 games whose platform does report the time (Xbox One and later, Steam,
-// PlayStation): the share of the achievements alone was right within a factor of two for half of
-// them, and a tenth had been played over six times as long as it said. A game's days with an unlock
-// tell its hours better: one day is about 50 minutes, 5 days 13 hours, 12 days 57 hours. Both
-// together, the days weighing two thirds, miss by far less at either end.
-const DAY_MINUTES = 50;
-const DAYS_POWER = 1.7;
-const DAYS_WEIGHT = 2 / 3;
-// All of a game when IGDB knows only a shorter time: the usual ratio of its times (a share of the
-// main story alone gave 17 of Halo 3's 79 achievements, over 6 days, 1.7 hours)
+// Checked against 473 Xbox and PlayStation games whose platform does report the time. The share of
+// the achievements x IGDB's time alone was right within a factor of two for 46% of them; the play
+// the unlock times show is right for 64% (53% for the games IGDB has no time for, tested on games
+// held back from the fit), and for a tenth as many games is it out by more than a factor of four.
+//
+// Unlocks less than three hours apart are one sitting. A sitting is worth about 80 minutes when
+// it shows one unlock, more the longer its unlocks run, the longer you kept coming back to the
+// game and the rarer the rarest achievement you earned in it.
+const SITTING_GAP = 3 * 3_600_000;
+const SITTING = 41;        // minutes x sittings x ...
+const RUN_POWER = 0.2;     // ... (30 + minutes from the first to the last unlock of each sitting) ^
+const SPAN_POWER = 0.14;   // ... (1 + days from the first unlock to the last play) ^
+const RARE_POWER = -0.18;  // ... (the rarest unlocked achievement's % of players, 1 to 50) ^
+const RARE_UNKNOWN = 20;
+// unlocks with no time (earned offline) stand for play like the dated ones, up to four times over
+const UNDATED_MOST = 4;
+// no unlock has a time: each is worth about 50 minutes at the usual rarity
+const UNLOCK = 150;
+const UNLOCK_RARE_POWER = -0.36;
+// IGDB's time x your share of the achievements weighs in by up to a half, more the larger the share
+// (a small share says little: 3 of 50 is an evening in one game and a week in another)
+const SHARE_WEIGHT = 0.7;
+const SHARE_WEIGHT_MOST = 0.5;
+// All of a game when IGDB knows only a shorter time: the usual ratio of its times
 const WHOLE = { complete: 1, extra: 1.65, main: 2.5 };
+// A game you finished took a good part of its main story (those with real hours: half took over
+// 1.4x it, a quarter under 0.4x), though never over twice what the play shows
+const FINISHED = 0.6;
+const FINISHED_MOST = 2;
 // The most a stretch of days is taken to hold: 8 hours, and 4 more for each day from the first
 // unlock to the last play (the pace of the most intense 2% of those games)
 const SPAN_BASE = 480;
@@ -45,44 +64,67 @@ const SPAN_PER_DAY = 240;
 const SPAN_UNLOCKS = 5; // fewer dated unlocks do not show when play began
 // more unlocks than this in one minute were not earned then: a console coming online stamps them all
 const BATCH = 5;
-
-/** What unlock times say of the play: { dated (unlocks with a time of their own), days (local days with one), span_days (first unlock to the last play) }. */
-export function unlockDays(times, lastPlayedAt = null) {
-  const byMinute = new Map();
-  for (const t of times) { const k = Math.floor(t / 60_000); byMinute.set(k, (byMinute.get(k) || 0) + 1); }
-  const dated = [...byMinute.values()].reduce((a, n) => a + (n > BATCH ? 1 : n), 0);
-  const days = new Set(times.map((t) => new Date(t).toDateString())).size;
-  const first = times.reduce((a, t) => Math.min(a, t), Infinity);
-  const last = times.reduce((a, t) => Math.max(a, t), lastPlayedAt || 0);
-  return { dated, days, span_days: times.length ? Math.max(0, (last - first) / DAY) : 0 };
-}
+// Two games in three with real hours fall inside these factors of the guess, by its sittings
+const RANGE = [[1, 0.35, 2.7], [4, 0.45, 2], [Infinity, 0.65, 1.85]];
 
 /**
- * The hours assumed for one game: { minutes, typical_minutes, typical ('complete' | 'extra' | 'main'),
- * share, floor, unlock_days, capped }. dated, days and span_days are unlockDays()'s; without them only
- * the achievements count. floor: the main story of a game you finished; capped: held to what its days
- * can hold. null when IGDB has no typical time for it.
+ * What unlock times say of the play: { dated (unlocks with a time of their own), days (local days
+ * with one), sittings, sitting_minutes (first to last unlock of each sitting, summed), span_days
+ * (first unlock to the last play) }.
  */
-export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_complete: complete, finished = false, dated = 0, days = 0, span_days: spanDays = 0 }) {
+export function unlockPlay(times, lastPlayedAt = null) {
+  const byMinute = new Map();
+  for (const t of times) { const k = Math.floor(t / 60_000); byMinute.set(k, (byMinute.get(k) || 0) + 1); }
+  const own = times.filter((t) => byMinute.get(Math.floor(t / 60_000)) <= BATCH).sort((a, b) => a - b);
+  let sittings = 0; let run = 0; let prev = null;
+  for (const t of own) {
+    if (prev == null || t - prev > SITTING_GAP) sittings++; else run += t - prev;
+    prev = t;
+  }
+  const last = Math.max(prev ?? 0, lastPlayedAt || 0);
+  return { dated: own.length, days: new Set(own.map((t) => new Date(t).toDateString())).size, sittings,
+    sitting_minutes: Math.round(run / 60_000), span_days: own.length ? Math.max(0, (last - own[0]) / DAY) : 0 };
+}
+
+const round5 = (m) => Math.max(MIN_MINUTES, Math.round(m / 5) * 5);
+
+/**
+ * The hours assumed for one game: { minutes, low, high (the range they likely fall in), typical_minutes,
+ * typical ('complete' | 'extra' | 'main'; both null when IGDB has no time for the game: the guess rests
+ * on the unlocks alone), share, floor, unlock_days, sittings, capped }. dated, days, sittings,
+ * sitting_minutes and span_days are unlockPlay()'s; rarest is the rarest unlocked achievement's % of
+ * players. floor: raised for a game you finished; capped: held to what its days can hold.
+ */
+export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_complete: complete, finished = false,
+  dated = 0, days = 0, sittings = 0, sitting_minutes: run = 0, span_days: spanDays = 0, rarest = null }) {
   if (!(unlocked > 0) || !(total > 0)) return null;
+  const share = Math.min(1, unlocked / total);
+  const rare = Math.min(50, Math.max(1, rarest > 0 ? rarest : RARE_UNKNOWN));
+  dated = Math.min(dated, unlocked);
+  let minutes = dated > 0 && sittings > 0
+    ? SITTING * sittings * (30 + run) ** RUN_POWER * (1 + spanDays) ** SPAN_POWER * rare ** RARE_POWER * Math.min(UNDATED_MOST, unlocked / dated)
+    : UNLOCK * unlocked * rare ** UNLOCK_RARE_POWER;
   // every achievement is a completionist's run; with no such time, the longest IGDB knows
   const typical = complete > 0 ? 'complete' : extra > 0 ? 'extra' : main > 0 ? 'main' : null;
-  if (!typical) return null;
-  const t = Math.min(MAX_TYPICAL, { complete, extra, main }[typical]);
-  const share = Math.min(1, unlocked / total);
-  let minutes = share * Math.min(MAX_TYPICAL, t * WHOLE[typical]);
-  // (unlocks with no time, earned offline, make the days count for less)
-  if (days > 0) {
-    const weight = DAYS_WEIGHT * Math.min(1, dated / unlocked);
-    minutes = Math.min(MAX_TYPICAL, minutes ** (1 - weight) * (DAY_MINUTES * days ** DAYS_POWER) ** weight);
+  const t = typical ? Math.min(MAX_TYPICAL, { complete, extra, main }[typical]) : null;
+  if (typical) {
+    const weight = Math.min(SHARE_WEIGHT_MOST, SHARE_WEIGHT * share);
+    minutes = minutes ** (1 - weight) * (share * Math.min(MAX_TYPICAL, t * WHOLE[typical])) ** weight;
   }
-  // a game you finished (its status, or a beaten or 100% date kept while you replay it) took at least its main story
-  const floor = finished && main > 0 && Math.min(MAX_TYPICAL, main) > minutes;
-  if (floor) minutes = Math.min(MAX_TYPICAL, main);
-  const room = dated >= SPAN_UNLOCKS && dated >= 0.75 * unlocked ? SPAN_BASE + SPAN_PER_DAY * spanDays : Infinity;
+  // the unlocks themselves show this much play
+  const shown = dated > 0 ? run : 0;
+  minutes = Math.max(minutes, shown);
+  // a game you finished (its status, or a beaten or 100% date kept while you replay it)
+  const least = finished && main > 0 ? Math.min(FINISHED * Math.min(MAX_TYPICAL, main), FINISHED_MOST * minutes) : 0;
+  const floor = least > minutes;
+  if (floor) minutes = least;
+  const room = dated >= SPAN_UNLOCKS && dated >= 0.75 * unlocked ? Math.max(shown, SPAN_BASE + SPAN_PER_DAY * spanDays) : Infinity;
   const capped = minutes > room;
-  minutes = Math.max(MIN_MINUTES, Math.round(Math.min(minutes, room) / 5) * 5);
-  return { minutes, typical_minutes: t, typical, share: Math.round(share * 1000) / 1000, floor: floor && !capped, unlock_days: days, capped };
+  minutes = Math.min(minutes, room, MAX_TYPICAL);
+  const [, lo, hi] = RANGE.find(([most]) => (dated > 0 ? sittings : 1) <= most);
+  const out = round5(minutes);
+  return { minutes: out, low: Math.min(out, round5(Math.max(minutes * lo, shown))), high: Math.max(out, round5(Math.min(minutes * hi, room, MAX_TYPICAL))),
+    typical_minutes: t, typical, share: Math.round(share * 1000) / 1000, floor: floor && !capped, unlock_days: days, sittings, capped };
 }
 
 /**
@@ -109,6 +151,7 @@ export function planAssumed(db) {
       m.ttb_main, m.ttb_extra, m.ttb_complete, m.release_date,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1) unlocked,
+      (SELECT MIN(a.rarity) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1 AND a.rarity > 0) rarest,
       (SELECT COALESCE(SUM(x.playtime_min), 0) FROM entries x WHERE x.game_id = e.game_id AND x.excluded = 0 AND NOT ${assumedSql('x')}) game_minutes,
       (SELECT COUNT(*) FROM entries x WHERE x.game_id = e.game_id AND x.account_id IS NULL AND x.excluded = 0 AND x.playtime_min > 0 AND NOT ${assumedSql('x')}
         AND NOT (json_valid(x.meta) AND COALESCE(json_extract(x.meta, '$.keep_assumed'), 0) = 1)) by_hand
@@ -135,8 +178,9 @@ export function planAssumed(db) {
     const unlocks = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
     const anchors = unlocks.slice(-500);
     const last = realTime(r.last_played_at) ?? anchors.at(-1) ?? null;
-    const a = assume({ ...r, finished: !!r.ever_finished && r.game_minutes === 0, ...unlockDays(unlocks, last == null ? null : Math.min(last, now)) });
-    if (!a) { noTypical++; continue; }
+    const a = assume({ ...r, finished: !!r.ever_finished && r.game_minutes === 0, ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
+    if (!a) continue;
+    if (!a.typical) noTypical++;
     items.push({ source: r.id, game_id: r.game_id, platform: r.platform, title: r.title, icon_url: r.icon_url, cover_url: r.cover_url, first_seen_at: r.first_seen_at,
       minutes: a.minutes, anchors, last_played_at: last, release_at: realTime(r.release_date) ?? null,
       calc: { source_entry: r.id, unlocked: r.unlocked, total: r.total, ...a } });

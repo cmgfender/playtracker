@@ -4,69 +4,117 @@
 // as 'assumed' everywhere. Off (the default) leaves nothing behind.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { assume, unlockDays, MAX_TYPICAL } from '../src/services/assumed.js';
+import { assume, unlockPlay, MAX_TYPICAL } from '../src/services/assumed.js';
 import { paceStats } from '../src/services/insights.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession, assertInvariants } from './suite/helpers/sessions-stats-harness.js';
 
 const NOW = local(2026, 3, 18, 15);
-const DA2 = 1550; // Dragon Age 2: 36 of 65 on a 60-hour game, unlocked on seven days
+const DA2 = 1010; // Dragon Age 2: 36 of 65 on a 60-hour game, unlocked on seven evenings
+const ODD = 155; // three unlocks with no time, in a game IGDB has no time for
 
 describe('the hours assumed for one game', () => {
-  test('typical time x the share of achievements, from the longest time IGDB knows', () => {
-    assert.deepEqual(assume({ unlocked: 36, total: 65, ttb_main: 1500, ttb_extra: 2400, ttb_complete: 3600 }), { minutes: 1995, typical_minutes: 3600, typical: 'complete', share: 0.554, floor: false, unlock_days: 0, capped: false });
-    assert.equal(assume({ unlocked: 10, total: 40, ttb_main: 600, ttb_extra: 1200 }).typical, 'extra');
-    assert.equal(assume({ unlocked: 10, total: 40, ttb_main: 600 }).minutes, 375, 'all of a game is about 2.5 times its main story');
-    assert.equal(assume({ unlocked: 10, total: 40, ttb_main: 600, ttb_extra: 1200 }).minutes, 495, 'and 1.65 times the main story with extras');
-  });
-  test('nothing without unlocks or a typical time; a finished game is at least its main story; no endless game', () => {
-    assert.equal(assume({ unlocked: 0, total: 40, ttb_main: 600 }), null);
-    assert.equal(assume({ unlocked: 5, total: 40 }), null);
-    assert.deepEqual(assume({ unlocked: 4, total: 40, ttb_main: 600, ttb_complete: 2000, finished: true }), { minutes: 600, typical_minutes: 2000, typical: 'complete', share: 0.1, floor: true, unlock_days: 0, capped: false });
-    assert.equal(assume({ unlocked: 40, total: 40, ttb_complete: 751457 }).minutes, MAX_TYPICAL);
-    assert.equal(assume({ unlocked: 1, total: 1000, ttb_main: 600 }).minutes, 15, 'never less than a quarter of an hour');
+  const H = 3_600_000;
+  const t = (day, hour = 12, min = 0) => local(2012, 5, day, hour, min);
+  // sittings of `each` unlocks 20 minutes apart, one evening after another
+  const evenings = (n, each = 3) => Array.from({ length: n }, (_, d) => Array.from({ length: each }, (_, i) => t(1 + d, 20, i * 20))).flat();
+  const from = (times, o = {}, last = null) => assume({ unlocked: times.length, total: 50, ...o, ...unlockPlay(times, last) });
+
+  test('what unlock times say: sittings, how long they ran, the span to the last play, and stamps of a console coming online', () => {
+    assert.deepEqual(unlockPlay([]), { dated: 0, days: 0, sittings: 0, sitting_minutes: 0, span_days: 0 });
+    assert.deepEqual(unlockPlay([t(1), t(1, 13), t(1, 22), t(3)], t(5)), { dated: 4, days: 2, sittings: 3, sitting_minutes: 60, span_days: 4 });
+    assert.equal(unlockPlay([t(1, 23, 30), t(2, 1)]).sittings, 1, 'one night across midnight is one sitting');
+    assert.equal(unlockPlay([t(1), t(1, 15)]).sittings, 1, 'three hours apart still is');
+    assert.equal(unlockPlay([t(1), t(1, 15, 1)]).sittings, 2);
+    assert.equal(unlockPlay([t(1), t(3)], t(1, 20)).span_days, 2, 'a last played time before the last unlock is stale');
+    assert.deepEqual(unlockPlay(Array.from({ length: 30 }, () => t(1))), { dated: 0, days: 0, sittings: 0, sitting_minutes: 0, span_days: 0 }, 'thirty unlocks in one minute were not earned then');
+    assert.equal(unlockPlay([t(1), t(1), t(1)]).dated, 3, 'an ending gives a few at once');
+    assert.equal(unlockPlay([t(3), t(1), t(2)]).span_days, 2, 'in any order');
   });
 
-  // real games whose hours the achievements alone got badly wrong
-  test('the days with an unlock count for more than the share of the achievements', () => {
-    const halo3 = { unlocked: 17, total: 79, ttb_main: 462, dated: 17, span_days: 35 };
-    const at = (days) => assume({ ...halo3, days }).minutes;
-    assert.ok(at(6) > 9 * 60 && at(6) < 14 * 60, `six evenings of Halo 3 are no 1.7 hours: ${at(6)}`);
-    assert.ok(at(1) < at(2) && at(2) < at(6) && at(6) < at(12), 'more days, more hours');
-    // a completionist time of 148 h x 16 of 47 said 50 hours for three days of play
-    const conviction = assume({ unlocked: 16, total: 47, ttb_main: 720, ttb_extra: 1320, ttb_complete: 8880, dated: 16, days: 3, span_days: 4.1 });
-    assert.ok(conviction.minutes < 15 * 60, `${conviction.minutes}`);
-    // unlocks earned offline have no time: the days then say less, and nothing when none has one
-    const base = { unlocked: 49, total: 72, ttb_complete: 5860 };
-    const alone = assume(base).minutes;
-    const some = assume({ ...base, dated: 12, days: 3, span_days: 400 }).minutes;
-    const all = assume({ ...base, dated: 49, days: 3, span_days: 400 }).minutes;
-    assert.ok(all < some && some < alone, `${all} < ${some} < ${alone}`);
+  test('more sittings, longer sittings, more days and rarer achievements are more hours', () => {
+    const one = from([t(1, 20)]);
+    assert.deepEqual([one.minutes, one.low, one.high, one.typical, one.typical_minutes, one.sittings], [45, 15, 125, null, null, 1], 'one unlock on its own is under an hour, give or take a lot');
+    const mins = (n, o) => from(evenings(n), o).minutes;
+    assert.deepEqual([1, 2, 5, 12].map((n) => mins(n)), [55, 135, 445, 1415]);
+    assert.ok(from([t(1, 20), t(1, 22, 30)]).minutes > from([t(1, 20), t(1, 20, 10)]).minutes, 'a sitting that ran for hours');
+    assert.ok(from(evenings(5), {}, t(200)).minutes > mins(5), 'a game you kept coming back to');
+    assert.ok(mins(5, { rarest: 2 }) > mins(5, { rarest: 20 }) && mins(5, { rarest: 20 }) > mins(5, { rarest: 60 }), 'what few players earn takes longer');
+    assert.equal(mins(5, { rarest: 0.01 }), mins(5, { rarest: 1 }), 'within reason');
+    assert.equal(mins(5, { rarest: 90 }), mins(5, { rarest: 50 }));
   });
-  test('never more than its days can hold, a finished game too; a few unlocks do not say when play began', () => {
-    const gta = { unlocked: 13, total: 58, ttb_main: 6900, ttb_extra: 7600, ttb_complete: 12000, dated: 12, days: 7, finished: true };
-    const at = (days) => { const a = assume({ ...gta, span_days: days }); return [a.minutes, a.capped, a.floor]; };
-    assert.deepEqual(at(7), [480 + 7 * 240, true, false]);
-    assert.deepEqual(at(60), [6900, false, true]);
-    assert.equal(assume({ unlocked: 1, total: 50, ttb_main: 900, dated: 1, days: 1, span_days: 0, finished: true }).minutes, 900);
+
+  test('IGDB\'s time x your share weighs in, more the larger the share; the guess stands without one', () => {
+    const times = evenings(5);
+    const alone = from(times).minutes;
+    const small = from(times, { total: 300, ttb_complete: 6000 });
+    const large = from(times, { total: 16, ttb_complete: 6000 });
+    assert.deepEqual([small.typical, small.typical_minutes, small.share], ['complete', 6000, 0.05]);
+    assert.ok(Math.abs(small.minutes - alone) < 0.1 * alone, 'a twentieth of the achievements says little');
+    assert.ok(large.minutes > 2 * alone && large.minutes < 0.94 * 6000, `${large.minutes}: most of a 100-hour game in five evenings is somewhere between`);
+    assert.equal(from(times, { ttb_main: 600, ttb_extra: 1200 }).typical, 'extra');
+    assert.ok(from(times, { total: 16, ttb_main: 2400 }).minutes === large.minutes, 'all of a game is about 2.5 times its main story');
+    assert.ok(Math.abs(from(times, { total: 16, ttb_extra: 3636 }).minutes - large.minutes) <= 5, 'and 1.65 times the main story with extras');
+    assert.equal(assume({ unlocked: 0, total: 40, ttb_main: 600 }), null);
+    assert.equal(assume({ unlocked: 3, total: 0 }), null);
   });
-  test('what unlock times say: local days, the span to the last play, and stamps of a console coming online', () => {
-    const t = (d, h = 21) => local(2011, 3, d, h);
-    assert.deepEqual(unlockDays([]), { dated: 0, days: 0, span_days: 0 });
-    assert.deepEqual(unlockDays([t(1), t(1, 22), t(3)], t(5)), { dated: 3, days: 2, span_days: 4 });
-    assert.equal(unlockDays([t(1), t(3)], t(1, 20)).span_days, 2, 'a last played time before the last unlock is stale');
-    assert.equal(unlockDays(Array.from({ length: 30 }, () => t(1))).dated, 1, 'thirty unlocks in one minute were not earned then');
-    assert.equal(unlockDays([t(1), t(1), t(1)]).dated, 3, 'an ending gives a few at once');
+
+  test('unlocks with no time: they stand for play like the dated ones, and alone each is most of an hour', () => {
+    const times = evenings(4);
+    const all = from(times).minutes;
+    const half = assume({ unlocked: 24, total: 50, ...unlockPlay(times) }).minutes;
+    assert.ok(half > 1.9 * all && half < 2.1 * all, 'half of them earned offline: twice the play');
+    assert.equal(assume({ unlocked: 480, total: 500, ...unlockPlay(times) }).minutes, assume({ unlocked: 48, total: 500, ...unlockPlay(times) }).minutes, 'up to four times over');
+    const none = assume({ unlocked: 12, total: 50 });
+    assert.deepEqual([none.minutes, none.low, none.high, none.sittings, none.unlock_days], [610, 215, 1655, 0, 0]);
+    assert.ok(assume({ unlocked: 12, total: 50, rarest: 3 }).minutes > none.minutes);
+    assert.equal(assume({ unlocked: 30, total: 50, ...unlockPlay(Array.from({ length: 30 }, () => t(1))) }).minutes, assume({ unlocked: 30, total: 50 }).minutes, 'a console coming online dates nothing');
   });
-  test('any evidence: within 15 minutes and 200 hours, and never fewer hours for more unlocks on more days', () => {
+
+  test('never less than the unlocks show, never more than the days can hold, never over 200 hours', () => {
+    // nine hours between the first and the last unlock of one sitting
+    const marathon = Array.from({ length: 10 }, (_, i) => t(1, 10, 0) + i * H);
+    const a = from(marathon);
+    assert.ok(a.minutes >= 540 && a.low >= 540, JSON.stringify(a));
+    // 30 unlocks in an afternoon of a 150-hour game, last played that night
+    const rush = Array.from({ length: 30 }, (_, i) => t(1, 14, 0) + i * 5 * 60000);
+    const held = from(rush, { total: 32, ttb_complete: 9000 }, t(1, 23));
+    assert.deepEqual([held.minutes, held.capped, held.high], [570, true, 570], 'eight hours and four more a day');
+    assert.equal(from(rush, { total: 32, ttb_complete: 9000 }, t(30)).capped, false);
+    assert.equal(assume({ unlocked: 60, total: 64, ttb_complete: 9000, ...unlockPlay(rush.slice(0, 4), t(1, 23)) }).capped, false, 'a few dated unlocks do not say when play began');
+    assert.equal(assume({ unlocked: 1000, total: 1000, ttb_complete: 751457 }).minutes, MAX_TYPICAL);
+    assert.equal(assume({ unlocked: 1, total: 1, ttb_main: 1, ...unlockPlay([t(1)]) }).minutes, 15, 'never less than a quarter of an hour');
+  });
+
+  test('a game you finished took a good part of its main story, within what the play shows', () => {
+    const times = evenings(5);
+    const plain = from(times, { ttb_main: 1500 });
+    const done = from(times, { ttb_main: 1500, finished: true });
+    assert.deepEqual([plain.floor, done.floor, done.minutes], [false, true, 900], '60% of a 25-hour story');
+    const far = from(times, { ttb_main: 6000, finished: true });
+    assert.ok(far.floor && far.minutes < 2.05 * from(times, { ttb_main: 6000 }).minutes, 'never over twice the guess');
+    assert.equal(from(evenings(12), { ttb_main: 600, finished: true }).floor, false, 'nothing to raise');
+    // held to its days all the same
+    const rush = Array.from({ length: 30 }, (_, i) => t(1, 14, 0) + i * 5 * 60000);
+    const held = from(rush, { total: 32, ttb_main: 3000, finished: true }, t(1, 23));
+    assert.deepEqual([held.capped, held.floor, held.minutes], [true, false, 570]);
+  });
+
+  test('any evidence: 15 minutes to 200 hours, the range around the guess, and never fewer hours for one more sitting', () => {
     let seed = 7; const rnd = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < 3000; i++) {
-      const total = 1 + Math.floor(rnd() * 100); const unlocked = 1 + Math.floor(rnd() * total); const days = 1 + Math.floor(rnd() * unlocked);
-      const times = { ttb_main: rnd() < 0.7 ? Math.round(rnd() * 5000) : null, ttb_extra: rnd() < 0.7 ? Math.round(rnd() * 9000) : null, ttb_complete: rnd() < 0.7 ? Math.round(rnd() * 80000) : null };
-      const o = { unlocked, total, ...times, dated: unlocked, days, span_days: days * (1 + rnd() * 5), finished: rnd() < 0.3 };
-      const a = assume(o);
-      if (!a) continue;
+      const n = 1 + Math.floor(rnd() * 60);
+      const times = Array.from({ length: n }, () => t(1) + Math.floor(rnd() * rnd() * 400 * 24) * H / 4);
+      const o = { unlocked: n + Math.floor(rnd() * 3) * Math.floor(rnd() * 40), ttb_main: rnd() < 0.3 ? 0 : Math.floor(rnd() * 6000), ttb_complete: rnd() < 0.5 ? 0 : Math.floor(rnd() * 30000),
+        finished: rnd() < 0.3, rarest: rnd() < 0.2 ? null : rnd() * 90 };
+      o.total = o.unlocked + Math.floor(rnd() * 80);
+      const last = rnd() < 0.5 ? null : Math.max(...times) + rnd() * 100 * 24 * H;
+      const a = assume({ ...o, ...unlockPlay(times, last) });
       assert.ok(a.minutes >= 15 && a.minutes <= MAX_TYPICAL && a.minutes % 5 === 0, JSON.stringify([o, a]));
-      if (unlocked < total && unlocked >= 5) assert.ok(assume({ ...o, unlocked: unlocked + 1, dated: unlocked + 1, days: days + 1, span_days: o.span_days + 1 }).minutes >= a.minutes, JSON.stringify([o, a]));
+      assert.ok(a.low >= 15 && a.low <= a.minutes && a.high >= a.minutes && a.high <= MAX_TYPICAL, JSON.stringify([o, a]));
+      // one more unlock in a sitting of its own, a day after everything else
+      const later = Math.max(...times, last || 0) + 24 * H;
+      const b = assume({ ...o, unlocked: o.unlocked + 1, total: o.total + 1, ...unlockPlay([...times, later], last) });
+      if (!a.floor && !a.capped && !b.capped) assert.ok(b.minutes >= a.minutes, JSON.stringify([o, a, b]));
     }
   });
 });
@@ -108,16 +156,18 @@ describe('assumed hours in a library', () => {
     assert.equal((await h.get('/settings')).assumed_hours, false);
     assert.deepEqual(assumedEntries(), []);
     const a = await h.get('/history/assumed');
-    assert.deepEqual([a.enabled, a.games, a.minutes, a.no_typical, a.counted_games, a.counted_minutes], [false, 1, DA2, 1, 0, 0]);
-    assert.deepEqual(a.by_platform, [{ platform: 'xbox', games: 1, minutes: DA2 }]);
+    assert.deepEqual([a.enabled, a.games, a.minutes, a.no_typical, a.counted_games, a.counted_minutes], [false, 2, DA2 + ODD, 1, 0, 0]);
+    assert.deepEqual(a.by_platform, [{ platform: 'xbox', games: 2, minutes: DA2 + ODD }]);
     assert.equal((await h.get('/stats/lifetime')).assumed_minutes, 0);
   });
 
   test('on: an entry of its own beside the platform\'s, dated by the unlocks, and told apart everywhere', async () => {
     await h.put('/settings', { assumed_hours: true });
     const es = assumedEntries();
-    assert.deepEqual(es.map((e) => [e.game_id, e.platform, e.ext_id, e.playtime_min, e.baseline_min]), [[id.da2, 'xbox', `assumed:${entry.da2}`, DA2, DA2]]);
-    assert.deepEqual(JSON.parse(es[0].meta).assumed, { source_entry: entry.da2, unlocked: 36, total: 65, minutes: DA2, typical_minutes: 3600, typical: 'complete', share: 0.554, floor: false, unlock_days: 7, capped: false });
+    assert.deepEqual(es.map((e) => [e.game_id, e.platform, e.ext_id, e.playtime_min, e.baseline_min]), [[id.da2, 'xbox', `assumed:${entry.da2}`, DA2, DA2], [id.odd, 'xbox', `assumed:${entry.odd}`, ODD, ODD]]);
+    assert.deepEqual(JSON.parse(es[0].meta).assumed, { source_entry: entry.da2, unlocked: 36, total: 65, minutes: DA2, low: 655, high: 1865, typical_minutes: 3600, typical: 'complete', share: 0.554, floor: false, unlock_days: 7, sittings: 7, capped: false });
+    // IGDB has no time for the other: its guess rests on the unlocks alone, and says so
+    assert.deepEqual(JSON.parse(es[1].meta).assumed, { source_entry: entry.odd, unlocked: 3, total: 12, minutes: ODD, low: 55, high: 415, typical_minutes: null, typical: null, share: 0.25, floor: false, unlock_days: 0, sittings: 0, capped: false });
     // what the platform reported is untouched
     assert.equal(h.db.prepare('SELECT playtime_min FROM entries WHERE id = ?').get(entry.da2).playtime_min, 0);
     // every minute is history of basis 'assumed', inside the week of the unlocks
@@ -131,13 +181,13 @@ describe('assumed hours in a library', () => {
     assert.equal(g.minutes, DA2);
     assert.ok(g.entries.some((e) => e.meta.assumed?.source_entry === entry.da2), 'the game says how its hours were worked out');
     const stats = await h.get('/stats?range=all');
-    assert.equal(stats.minutes_by_basis.assumed, DA2);
+    assert.equal(stats.minutes_by_basis.assumed, DA2 + ODD);
     assert.equal(stats.minutes_by_basis.estimated + stats.minutes_by_basis.anchored, 300 - (await h.get('/stats/lifetime')).baseline_minutes, 'history that is not assumed keeps its own kinds');
     assert.equal(stats.sessions, 0, 'no session, no streak: history');
     const life = await h.get('/stats/lifetime');
-    assert.deepEqual([life.assumed_minutes, life.assumed_games, life.total_minutes], [DA2, 1, DA2 + 300]);
+    assert.deepEqual([life.assumed_minutes, life.assumed_games, life.total_minutes], [DA2 + ODD, 2, DA2 + ODD + 300]);
     const a = await h.get('/history/assumed');
-    assert.deepEqual([a.enabled, a.counted_games, a.counted_minutes], [true, 1, DA2]);
+    assert.deepEqual([a.enabled, a.counted_games, a.counted_minutes], [true, 2, DA2 + ODD]);
   });
 
   test('not a double count, not exported, kept in step: real time from the platform or the setting off takes it away', async () => {
@@ -151,17 +201,17 @@ describe('assumed hours in a library', () => {
     // the dates you set stay when it is worked out again
     h.db.prepare('UPDATE game_meta SET ttb_complete = 3000 WHERE game_id = ?').run(id.da2);
     h.inst.app.sync.assume();
-    assert.equal(assumedEntries()[0].playtime_min, 1460);
+    assert.equal(assumedEntries()[0].playtime_min, 940);
     assertInvariants(h);
     // the platform reports time after all
     h.db.prepare('UPDATE entries SET playtime_min = 90 WHERE id = ?').run(entry.da2);
     h.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', 90, ?, ?, ?)").run(entry.da2, NOW - 90 * 60000, NOW, NOW);
     h.inst.app.sync.assume();
-    assert.deepEqual(assumedEntries(), []);
+    assert.deepEqual(assumedEntries().map((x) => x.game_id), [id.odd]);
     h.db.prepare('DELETE FROM sessions WHERE entry_id = ?').run(entry.da2);
     h.db.prepare('UPDATE entries SET playtime_min = 0 WHERE id = ?').run(entry.da2);
     h.inst.app.sync.assume();
-    assert.equal(assumedEntries().length, 1);
+    assert.equal(assumedEntries().length, 2);
     await h.put('/settings', { assumed_hours: false });
     assert.deepEqual(assumedEntries(), []);
     assert.equal(h.db.prepare("SELECT COUNT(*) n FROM sessions WHERE basis = 'assumed'").get().n, 0);
@@ -294,7 +344,7 @@ describe('assumed hours: dates, your own answers, and what they must not teach',
   });
 
   test('an estimate made from the typical time does not teach your pace against the typical time', () => {
-    assert.ok(of('beaten 0').playtime_min >= 600);
+    assert.ok(JSON.parse(of('beaten 0').meta).assumed.typical, 'IGDB\'s time weighed in');
     assert.equal(paceStats(db).games, 0);
   });
 });

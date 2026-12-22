@@ -100,7 +100,7 @@ export const BASIS = [
   ['confirmed', 'Dates you set', 'Estimated history whose dates you confirmed or set yourself'],
   ['anchored', 'Dated by unlocks', 'Estimated history on days with an achievement or trophy unlock'],
   ['estimated', 'Before tracking', `Play from before ${BRAND.name} started tracking, dated from first and last played and release dates`],
-  ['assumed', 'Assumed hours', 'Hours the platform never reported (Xbox 360, PS3): a guess from the game\'s typical time, the share of its achievements you unlocked and the days you unlocked them on, dated by the unlocks'],
+  ['assumed', 'Assumed hours', 'Hours the platform never reported (Xbox 360, PS3): a guess from when you unlocked the game\'s achievements, how rare they are and its typical time, dated by the unlocks'],
 ];
 
 // Tracked play stacks by platform; imported sessions and the kinds of estimated history sit on
