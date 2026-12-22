@@ -1,6 +1,6 @@
-import { esc, icon, api, state, plural, fmtHours } from '../app.js';
-import { prose, emptyState } from './shared.js';
-import { BRAND } from '../brand.js';
+import { esc, icon, api, state, plural, fmtMin } from '../app.js';
+import { prose, emptyState, checkFirstImport } from './shared.js';
+
 
 // =====================================================================
 // You: the hub of the pages about the player (Insights, Legends, Year in review; Trophies is its own tab). It
@@ -20,14 +20,27 @@ export async function you(view, stale) {
   const year = state.latestYear || new Date().getFullYear();
   const near = (m?.coming || []).filter((x) => x.current > 0).slice(0, 4);
   const found = f?.findings || [];
-  // nothing played yet: one way forward, not a year in review of nothing
-  if (!m?.first_day && !found.length && !near.length) {
+  const excluded = !life?.total_minutes && life?.excluded_minutes
+    ? `${fmtMin(life.excluded_minutes,{precise:true})} excluded from totals. Check which copies count before adding more hours.` : '';
+  if (!m?.first_day && !found.length && !near.length && !life?.total_minutes) {
+    const pending = life && !life.games ? await checkFirstImport() : null;
+    if (stale()) return;
+    const text = !life ? 'Couldn’t check your library. Try again before adding anything.'
+      : excluded || (life.games ? 'Your games are saved. Dated play will show your habits and stories here.'
+      : pending?.text || 'Connect an account or start with a game you remember. Dated play will show your habits and stories here.');
+    const action = !life ? '<a class="btn primary" href="/you" data-link>Try again</a>'
+      : excluded ? '<a class="btn primary" href="/librarian/review" data-link>Review games</a>'
+      : life.games ? '<a class="btn primary" href="/library" data-link>Browse library</a>'
+      : pending?.action || `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a><a class="btn" href="/librarian/remember" data-link>Remember old games</a>`;
     view.innerHTML = `<div class="page-h"><div><h1>You</h1><p>What your play says about you.</p></div></div>
-      <div class="card">${emptyState('user', 'Nothing to tell yet', `Once ${BRAND.name} knows what you have played, this is where your habits, your stories and your year in review show up.`, `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`;
+      <div class="card">${emptyState('user', excluded ? 'Your hours are excluded' : life ? 'Nothing to tell yet' : 'Library unavailable', text, action)}</div>`;
     return;
   }
-  view.innerHTML = `<div class="page-h"><div><h1>You</h1><p>What your play says about you${m?.first_day ? `, from ${m.first_precision === 'day' ? '' : 'about '}${m.first_day.slice(0, 4)} on` : ''}.</p>${life?.total_minutes ? `<p class="you-life"><b>${fmtHours(life.total_minutes)} hours</b> across ${plural(life.games_played || life.games, 'game')}${life.platforms?.length > 1 ? ` on ${plural(life.platforms.length, 'platform')}` : ''}, all time</p>` : ''}</div></div>
-    <a class="card you-year" href="/wrapped/${year}" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>${year} in review</b><span class="small muted">The trail you left this year, month by month</span></span>${icon('chevR', 'ic-16')}</a>
+  view.innerHTML = `<div class="page-h"><div><h1>You</h1><p>What your play says about you${m?.first_day ? `, from ${m.first_precision === 'day' ? '' : 'about '}${m.first_day.slice(0, 4)} on` : ''}.</p>${life?.total_minutes ? `<p class="you-life"><b>${fmtMin(life.total_minutes,{precise:true})}</b> across ${plural(life.games_played || life.games, 'game')}${life.platforms?.length > 1 ? ` on ${plural(life.platforms.length, 'platform')}` : ''}, all time</p>` : ''}</div></div>
+    ${excluded ? `<a class="card you-year" href="/librarian/review" data-link><span class="grow"><b>Review games</b><span class="small muted">${excluded}</span></span>${icon('chevR','ic-16')}</a>` : ''}
+    ${life?.baseline_minutes && life.baseline_minutes === life.total_minutes
+      ? `<a class="card you-year" href="/librarian/dates" data-link><span class="mi">${icon('history','ic-18')}</span><span class="grow"><b>Date old games</b><span class="small muted">Your hours count. Add dates to see which year they belong to.</span></span>${icon('chevR','ic-16')}</a>`
+      : `<a class="card you-year" href="/wrapped/${year}" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>${year} in review</b><span class="small muted">The trail you left this year, month by month</span></span>${icon('chevR', 'ic-16')}</a>`}
     ${found.length ? `<section class="card" id="you-found"><div class="card-h"><h2>What stands out ${early ? 'in the last 12 months' : 'this year'}</h2><a href="/insights" data-link>All insights${icon('chevR', 'ic-inline')}</a></div>
       <div class="ins-findings">${found.map((x) => `<div class="ins-finding"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div></section>` : ''}
     ${near.length ? `<section class="card" id="you-near"><div class="card-h"><h2>Coming up</h2><a href="/milestones" data-link>${plural(m.total || 0, 'trophy', 'trophies')} so far${icon('chevR', 'ic-inline')}</a></div>

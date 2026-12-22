@@ -16,7 +16,7 @@ import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/play
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { GAME_PLAYED } from '../services/stats.js';
-import { signInStore, gameRow, recentFromDay } from './routes/common.js';
+import { signInStore, gameRow, recentFromDay, editionInfo } from './routes/common.js';
 import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
@@ -128,11 +128,13 @@ function context(app) {
     const k = Object.fromEntries(agg.map((x) => [x.kind, x]));
     const gameAch = combineSummaries(entries.filter((e) => !e.excluded).map((e) => e.achievements));
     const firstSeen = Math.min(...entries.map((e) => e.first_seen_at));
+    const meta = gameMeta(db, id);
     return {
       ...gameRow(g),
       entries,
       earliest_release: earliestLaunch(rows),
-      meta: gameMeta(db, id), meta_version: matchVersion(db, id),
+      edition: editionInfo(rows,meta),
+      meta, meta_version: matchVersion(db, id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,
       which_days: whichDays(db, { gameId: id }),

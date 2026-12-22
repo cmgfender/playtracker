@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openDb, tx, SCHEMA_VERSION } from '../../src/db.js';
+import { yearInReview } from '../../src/services/stats.js';
 import { Settings } from '../../src/services/settings.js';
 import { parseDate, checkDates, compareDates, stampStatusDate, fillDates, finishedIn, undatedFinished, gameDates, asDate, dayOf, STATUS_GUIDE } from '../../src/services/statusdates.js';
 import { importRows, exportChunks } from '../../src/services/importer.js';
@@ -141,6 +142,31 @@ describe('Year in review: finished games by their dates', () => {
     game(db, 'Replay', { status: 'playing', beaten_on: '2019-06' });
     assert.equal(finishedIn(db, '2019-01-01', '2019-12-31').length, 1);
   });
+  test('review years include every dated finish even when the display stops at 50 and hours are unknown', () => {
+    const {db} = lib();
+    try {
+      const insert = db.prepare('INSERT INTO games(title,norm_title,status,beaten_on,completed_on,created_at,updated_at) VALUES(?,?,?,?,?,?,?)');
+      tx(db, () => {
+        for (let i = 0; i < 1200; i++) {
+          const title = 'Past game '+i;
+          insert.run(title, title.toLowerCase(), 'beaten', '2001', null, NOW, NOW);
+        }
+        insert.run('Earlier', 'earlier', 'completed', '1999-09', '2004-06-05', NOW, NOW);
+        insert.run('Unknown', 'unknown', 'beaten', null, null, NOW, NOW);
+      });
+      for (const estimates of ['include','exclude']) {
+        const w = yearInReview(db, 2001, {estimates});
+        assert.deepEqual(w.finished_years, [2004, 2001, 1999]);
+        assert.deepEqual([w.finished,w.finished_list.length,w.finished_undated],[1200,50,1]);
+        assert.equal(w.total_minutes,0);
+        assert.ok(w.finished_list.every(g => g.on === '2001'));
+      }
+      const empty = yearInReview(db, 1998);
+      assert.equal(empty.finished,0);
+      assert.deepEqual(empty.finished_years,[2004,2001,1999]);
+    } finally { db.close(); }
+  });
+
   test('marked Completed with every achievement and no date: the day the last one unlocked; never for Beaten, never by when it was edited', () => {
     const { db } = lib();
     const id = game(db, 'Platinum game', { status: 'completed', updated_at: new Date(2026, 5, 1).getTime() });
@@ -154,6 +180,7 @@ describe('Year in review: finished games by their dates', () => {
       ]);
       db.prepare('UPDATE entries SET ach_v = ?, ach_at = ? WHERE id = ?').run(ACH_VERSION, NOW, e.id);
     }
+    assert.deepEqual(yearInReview(db, 2026).finished_years,[2025]);
     assert.deepEqual(finishedIn(db, '2025-01-01', '2025-12-31').map((x) => [x.title, x.kind, x.on, x.from]), [['Platinum game', 'completed', '2025-04-09', 'achievements']]);
     assert.equal(finishedIn(db, '2026-01-01', '2026-12-31').length, 0, 'never by updated_at');
     assert.equal(undatedFinished(db), 1, 'only the beaten game lacks a date: the platinum one has its last unlock');

@@ -1,3 +1,4 @@
+import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtMin, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
@@ -28,19 +29,24 @@ function assumedInfo(a, ig) {
 }
 
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const mb = (b) => `${(b / 1048576).toFixed(b >= 1e8 ? 0 : 1)} MB`;
+
 
 /** The backups kept: the last one, the next, any error, and the files (download / delete). */
 export function backupBox(b) {
   if (!b) return '<p class="small muted">Backups could not be read.</p>';
   if (!b.dir) return '';
   const err = b.last_error ? `<p class="small" style="color:var(--bad-ink);margin:6px 0">The last backup failed ${ago(b.last_error.at)}: ${esc(b.last_error.message)}. It is tried again a few hours later.</p>` : '';
-  const line = b.last ? `Last backup ${ago(b.last.at)} (${mb(b.last.bytes)})` : 'No backup yet';
+  const line = b.last ? `Last backup ${ago(b.last.at)} (${backupSize(b.last.bytes)})` : b.files.length ? 'Safety copies available' : 'No backup yet';
   const next = b.enabled && b.next_at ? ` · next ${b.next_at - Date.now() < 60_000 ? 'in a minute' : `${fmtDate(b.next_at)} ${new Date(b.next_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}` : b.enabled ? '' : ' · automatic backups are off';
-  const rows = b.files.map((f) => `<div class="item"><div class="grow"><div class="ttl mono small ellipsis">${esc(f.name)}</div><div class="sub">${fmtDate(f.at, { year: 'numeric', month: 'short', day: 'numeric' })} ${new Date(f.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · ${mb(f.bytes)}${f.kind === 'before-upgrade' ? ' · before an update' : f.kind === 'before-import' ? ' · before an import' : f.kind === 'icloud' ? ' · set aside by iCloud sync' : ''}</div></div>
-    ${b.can_download === false ? '' : `<a class="btn sm ghost" href="/api/v1/backups/${encodeURIComponent(f.name)}" download aria-label="Download ${esc(f.name)}">${icon('download')}</a>`}<button class="btn sm ghost danger" data-bk-del="${esc(f.name)}" data-bk-version="${esc(f.version || '')}" aria-label="Delete ${esc(f.name)}">${icon('trash')}</button></div>`).join('');
-  return `${err}<div class="row wrap" style="margin-top:8px;align-items:center"><button class="btn sm" id="bk-now">${icon('download')}Back up now</button><span class="small muted">${line}${next}</span></div>
-    ${b.files.length ? `<details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">${b.files.length} kept · ${mb(b.total_bytes)}</summary><div class="list" style="margin-top:6px">${rows}</div>${b.can_download === false ? '<p class="small muted" style="margin:6px 0 0">Set a password (Security) to download backups from here: each holds your account keys. They are on the server in the backups folder.</p>' : ''}</details>` : ''}`;
+  const labels = backupLabels(b.files);
+  const rows = b.files.map((f,i) => `<div class="item bk-row"><div class="grow">${labels[i].html}</div>
+    <div class="bk-tools">
+    ${b.can_download === false ? '' : `<a class="btn sm ghost" href="/api/v1/backups/${encodeURIComponent(f.name)}${f.read_version ? '?if_version=' + encodeURIComponent(f.read_version) : ''}" data-bk-get="${esc(f.name)}" download aria-label="Download ${esc(f.name)}">${icon('download')}</a>`}<button class="btn sm ghost danger" data-bk-del="${esc(f.name)}" data-bk-version="${esc(f.version || '')}" aria-label="Delete ${esc(f.name)}">${icon('trash')}</button></div></div>`).join('');
+  return `${err}<div class="bk-intro"><p class="small muted">${line}${next}</p>
+     <div class="bk-actions"><button class="btn sm" id="bk-now">${icon('plus')}Back up now</button>
+       ${b.files.length && b.can_download ? `<a class="btn sm ghost" href="/librarian/review?restore=1" data-link>${icon('history')}Restore points</a>` : ''}</div></div>
+     ${state.runtime!=='ios' ? `<details class="bk-location"><summary>Backup folder</summary><code>${esc(b.dir)}</code></details>` : ''}
+    ${b.files.length ? `<details class="bk-files"><summary class="bk-count">${plural(b.files.length,'saved copy','saved copies')} · ${backupSize(b.total_bytes)}</summary><div class="list" style="margin-top:6px">${rows}</div>${b.can_download === false ? '<p class="small muted" style="margin:6px 0 0">Set a password (Security) to download backups from here: each holds your account keys. They are on the server in the backups folder.</p>' : ''}</details>` : ''}`;
 }
 
 /** IGDB in one badge: not set up, matching, or how many games have metadata. */
@@ -118,7 +124,7 @@ function helpCard(health) {
     <div class="setting"><div><div class="t">Diagnostics</div><div class="d">${inApp
     ? 'Send diagnostics, in App settings, writes an email to help with the app’s version and recent errors. You see all of it before anything is sent, and it leaves out keys, passwords and addresses.'
     : 'Download them from <a class="link" href="/system" data-link>System</a> and attach the file to your email. Look it over first: it holds your server’s error log and account names.'}</div></div>${inApp ? `<button class="btn sm" data-app-settings>${icon('settings')}App settings</button>` : ''}</div>
-    <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}</div></div></div>
+    <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}${state.runtime === 'ios' || window.vestigoApp?.mode === 'device' ? '' : ' · <a class="link" href="/system?release-notes" data-link>Release notes</a>'}</div></div></div>
     <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. Nothing is sent to the developer unless you email us yourself.</div></div></div>
   </div>`;
 }
@@ -449,9 +455,9 @@ export async function settings(view, stale) {
           <h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
           ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
             : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'
-            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? 'Copies of your library kept on this iPhone' : `Copies of the database in <code>${esc(bk.dir)}</code>`}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
+            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? 'Copies of your library kept on this iPhone' : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
-          <div class="setting"><div><div class="t">Keep</div><div class="d">The oldest are removed beyond this many. A copy made before an update changes the database, or before an import, is kept apart (the last 3 of each).</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
+          <div class="setting"><div><div class="t">Keep</div><div class="d">Keep this many recent backups, including ones you save here. Vestigo saves safety copies separately.</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
           <div id="bk-box">${backupBox(bk)}</div>`}
         </div>
         <div class="card set-pane" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
@@ -842,18 +848,46 @@ export async function settings(view, stale) {
   const bkBox = $('#bk-box');
   // redraw the list keeping it open, and put focus back near where it was
   const bkRedraw = async (focus) => {
-    const open = !!bkBox.querySelector('details')?.open;
+    const open = !!bkBox.querySelector('.bk-files')?.open;
+    const folderOpen = !!bkBox.querySelector('.bk-location')?.open;
     const b = await api('/backups').catch(() => null);
     if (stale() || !bkBox.isConnected) return;
     bkBox.innerHTML = backupBox(b);
-    const d = bkBox.querySelector('details');
+    const d = bkBox.querySelector('.bk-files');
     if (d && open) d.open = true;
+    const folder = bkBox.querySelector('.bk-location');
+    if (folder && folderOpen) folder.open = true;
     (focus(bkBox) || bkBox.querySelector('#bk-now'))?.focus();
   };
   bkBox?.addEventListener('click', async (e) => {
     const go = e.target.closest('#bk-now');
     const del = e.target.closest('[data-bk-del]');
-    if (go) {
+    const get = e.target.closest('[data-bk-get]');
+    if (get && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      // Give a stale list a useful recovery path before starting a browser
+      // download. The download itself still verifies the opened file.
+      e.preventDefault();
+      if (get.hasAttribute('aria-busy')) return;
+      get.setAttribute('aria-busy','true');
+      try {
+        const b = await api('/backups');
+        if (stale() || !get.isConnected) return;
+        const current = b.files.find(f=>f.name === get.dataset.bkGet);
+        const shown = new URL(get.href).searchParams.get('if_version');
+        if (b.can_download === false || !current || (shown && shown !== current.read_version)) {
+          toast(b.can_download === false ? 'Sign in to download backups.' : 'This backup changed. Choose a copy from the updated list.');
+          await bkRedraw(box=>box.querySelector('.bk-count'));
+          return;
+        }
+        const link = document.createElement('a');
+        link.href = get.href;
+        link.download = '';
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } catch (err) { fail(err); }
+      finally { get.removeAttribute('aria-busy'); }
+    } else if (go) {
       go.disabled = true;
       go.innerHTML = `${icon('sync')}Backing up…`;
       try { const r = await api('/backups', { method: 'POST' }); toast(`Backup saved: ${r.name}`); } catch (err) { fail(err); }
@@ -864,7 +898,7 @@ export async function settings(view, stale) {
       if (!(await confirmBox(`Delete ${del.dataset.bkDel}? This cannot be undone.`, { ok: 'Delete', danger: true, title: 'Delete backup?' }))) return;
       const version = del.dataset.bkVersion ? '?if_version=' + encodeURIComponent(del.dataset.bkVersion) : '';
       try { await api(`/backups/${encodeURIComponent(del.dataset.bkDel)}${version}`, { method: 'DELETE' }); } catch (err) { fail(err); }
-      await bkRedraw((box) => { const left = box.querySelectorAll('[data-bk-del]'); return left[Math.min(at, left.length - 1)] || box.querySelector('details summary'); });
+      await bkRedraw((box) => { const left = box.querySelectorAll('[data-bk-del]'); return left[Math.min(at, left.length - 1)] || box.querySelector('.bk-count'); });
     }
   });
   $('#tok-new')?.addEventListener('click', () => modal({

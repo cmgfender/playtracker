@@ -100,7 +100,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
 export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 /** The body as text, refused past MAX_RESPONSE_BYTES (streamed where the fetch can stream). */
-async function readText(res, host, max = MAX_RESPONSE_BYTES) {
+export async function readText(res, host, max = MAX_RESPONSE_BYTES) {
   const tooBig = () => new ProviderError(`${host} sent more than ${Math.round(max / 1048576)} MB: not read`, { status: res.status });
   if (Number(res.headers?.get?.('content-length')) > max) { try { await res.body?.cancel?.(); } catch { /* already gone */ } throw tooBig(); }
   const reader = res.body?.getReader?.();
