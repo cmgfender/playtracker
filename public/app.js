@@ -87,7 +87,8 @@ export const PLATFORMS = {
   xbox: { label: 'Xbox', color: 'var(--xbox)', short: 'X' },
   psn: { label: 'PlayStation', color: 'var(--psn)', short: 'P' },
   nintendo: { label: 'Nintendo Switch', color: 'var(--nintendo)', short: 'N' },
-  retroachievements: { label: 'RetroAchievements', color: 'var(--retroachievements)', short: 'R' },
+  // (\u200b: a narrow card breaks the name between its two words)
+  retroachievements: { label: 'Retro\u200bAchievements', color: 'var(--retroachievements)', short: 'R' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
