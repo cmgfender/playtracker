@@ -29,6 +29,7 @@ function phone() {
   const actions = new Function('history', 'location', 'window', 'sessionStorage', `
     const NAV = [{ tab:true, path:'/library' }, { tab:true, path:'/stats' }];
     const tabStacks = {}, state = {}, renderSeq = 0;
+    let slide = null; const sliding = () => {}; // (the page moves: ui-e2e-phone-native)
     const route = () => {}, barTitle = () => location.pathname, $ = () => null;
     ${code}
     return { navigate, switchTab, keepPlace };
