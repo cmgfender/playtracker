@@ -90,6 +90,7 @@ export const PLATFORMS = {
   // (\u200b: a narrow card breaks the name between its two words)
   retroachievements: { label: 'Retro\u200bAchievements', color: 'var(--retroachievements)', short: 'R' },
   romm: { label: 'RomM', color: 'var(--romm)', short: 'M' },
+  lichess: { label: 'Lichess', color: 'var(--lichess)', short: 'L' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
@@ -2121,7 +2122,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm lichess chess emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 

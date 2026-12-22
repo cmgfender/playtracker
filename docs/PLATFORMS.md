@@ -177,6 +177,18 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 - **RetroAchievements** can count the same play. Exclude one of the two copies on the game page.
 - A session deleted in RomM after a sync stays in Vestigo.
 
+## Lichess (official API)
+
+**Calls per sync:** `GET /api/user/{name}` for the time you have spent playing (`playTime.total`), and when it moved, `GET /api/games/user/{name}?max=1` for the end of your last game.
+
+- **One game:** Lichess gives one total for all variants and speeds, so all your chess is one game, "Lichess".
+- **No key:** everything read is on your public profile.
+- **History** cannot start before the day you joined.
+
+**Presence:** `GET /api/users/status` every 2 minutes. A sync runs 5 minutes after your last game.
+
+**Limitations:** puzzles, studies and analysis are not in the time Lichess reports.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:
