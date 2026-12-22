@@ -17,8 +17,8 @@
 // career: of each kind, the three highest rungs this player has reached (and every career first).
 
 import { statementRows } from '../util.js';
-import { dayKey, parseDay, streakDays, keptMemo } from './stats.js';
-import { achievementTotals } from './ach-totals.js';
+import { dayKey, parseDay, streakDays, keptMemo, playMemo, playParts, sittingMemo } from './stats.js';
+import { achievementTotals, unlockList } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
 
@@ -95,6 +95,22 @@ export const GRADE_NAMES = ['bronze', 'silver', 'gold', 'platinum'];
  * most of the work (on the iPhone each crosses to the engine as text, its field names with it).
  */
 function dayRows(db, known) {
+  // (kept until play changes, for every game; one that is no longer in the library leaves its own list)
+  const all = playMemo(db, 'day-rows', () => joinDayRows(playParts(db, 'day-rows', (where) => readDayRows(db, null, where('play_days')))));
+  return all.games.every((id) => known.has(id)) ? all : readDayRows(db, known);
+}
+/** Two such lists, the second all of later days, as one. */
+function joinDayRows([a, b]) {
+  if (!b) return a;
+  const days = [...a.days, ...b.days];
+  const names = (x, y) => { const list = [...x]; const at = new Map(x.map((v, i) => [v, i])); return [list, y.map((v) => { let i = at.get(v); if (i === undefined) { at.set(v, i = list.length); list.push(v); } return i; })]; };
+  const [plats, platAt] = names(a.plats, b.plats); const [games, gameAt] = names(a.games, b.games);
+  const length = a.length + b.length;
+  const join = (k, to) => { const out = new a[k].constructor(length); out.set(a[k].subarray(0, a.length)); for (let i = 0; i < b.length; i++) out[a.length + i] = to(b[k][i]); return out; };
+  const same = (v) => v;
+  return { length, days, plats, games, day: join('day', (i) => i + a.days.length), plat: join('plat', (i) => platAt[i]), basis: join('basis', same), game: join('game', (i) => gameAt[i]), m: join('m', same) };
+}
+function readDayRows(db, known, where = '1') {
   const days = []; const plats = []; const platAt = new Map(); const games = []; const gameAt = new Map();
   let n = 0; let cap = 1024;
   let day = new Uint32Array(cap); let plat = new Uint16Array(cap); let basis = new Uint8Array(cap); let game = new Uint32Array(cap); let m = new Float64Array(cap);
@@ -105,12 +121,12 @@ function dayRows(db, known) {
   };
   const index = (list, at, v) => { let i = at.get(v); if (i === undefined) { at.set(v, i = list.length); list.push(v); } return i; };
   for (const r of statementRows(db.prepare(`SELECT day, basis, platform, json_group_array(game_id) g, json_group_array(m) m FROM (
-      SELECT day, basis, platform, game_id, SUM(minutes) m FROM play_days WHERE excluded = 0
+      SELECT day, basis, platform, game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND ${where}
       GROUP BY day, basis, platform, game_id HAVING m > 0 ORDER BY day, basis, platform, game_id) GROUP BY day, basis, platform ORDER BY day, basis, platform`))) {
     const ids = JSON.parse(r.g); const minutes = JSON.parse(r.m);
     const p = index(plats, platAt, r.platform);
     for (let i = 0; i < ids.length; i++) {
-      if (!known.has(ids[i])) continue;
+      if (known && !known.has(ids[i])) continue;
       if (days[days.length - 1] !== r.day) days.push(r.day);
       if (n === cap) grow();
       day[n] = days.length - 1; plat[n] = p; basis[n] = r.basis; game[n] = index(games, gameAt, ids[i]); m[n] = minutes[i]; n++;
@@ -290,9 +306,13 @@ function career(db, now, today) {
     const firstAt = (id, t, w) => { const cur = first.get(id); if (!cur || t < cur.t || (t === cur.t && PREC_RANK[w.precision] < PREC_RANK[cur.precision])) first.set(id, { t, ...w }); };
     const begun = new Uint8Array(rows.games.length);
     for (let i = 0; i < rows.length; i++) if (!begun[rows.game[i]]) { begun[rows.game[i]] = 1; firstAt(rows.games[rows.game[i]], pd(rows.days[rows.day[i]]), when(i)); }
-    for (const u of db.prepare(`SELECT e.game_id, MIN(a.unlocked_at) t FROM achievements a JOIN entries e ON e.id = a.entry_id
-        WHERE a.unlocked = 1 AND a.unlocked_at IS NOT NULL AND e.excluded = 0 GROUP BY e.game_id`).all()) {
-      if (titles.has(u.game_id) && realTime(u.t) && u.t <= now) firstAt(u.game_id, u.t, at(dayKey(u.t), 'day', 'unlock'));
+    const unlocks = unlockList(db);
+    const opened = new Set(); // (a game's first in the list is its earliest)
+    for (let i = 0; i < unlocks.length; i++) {
+      const id = unlocks.game[i]; const t = unlocks.t[i];
+      if (opened.has(id)) continue;
+      opened.add(id);
+      if (titles.has(id) && realTime(t) && t <= now) firstAt(id, t, at(dayKey(t), 'day', 'unlock'));
     }
     for (const p of db.prepare('SELECT game_id, MIN(first_played_at) t FROM entries WHERE excluded = 0 AND first_played_at IS NOT NULL GROUP BY game_id').all()) {
       if (titles.has(p.game_id) && realTime(p.t) && p.t <= now) firstAt(p.game_id, p.t, at(dayKey(p.t), 'day', 'platform'));
@@ -455,13 +475,12 @@ function career(db, now, today) {
     }
 
     // ---- achievements, in the order they were unlocked
-    const unlocks = db.prepare(`SELECT a.unlocked_at t, a.rarity, a.points, a.id, e.game_id FROM achievements a JOIN entries e ON e.id = a.entry_id
-      WHERE a.unlocked = 1 AND a.unlocked_at IS NOT NULL AND e.excluded = 0 ORDER BY a.unlocked_at, a.id`);
     let rare = 0; let ultra = 0; let score = 0; let perDay = 0; let dayOf = null; let bestDay = 0;
     const achGames = new Set();
     const nameOf = (id) => db.prepare('SELECT name FROM achievements WHERE id = ?').get(id).name; // (two of them are named)
-    let unlocked = 0; // (read as they go: a big library has 100k+)
-    for (const u of statementRows(unlocks)) {
+    let unlocked = 0;
+    for (let k = 0; k < unlocks.length; k++) {
+      const u = { t: unlocks.t[k], id: unlocks.id[k], game_id: unlocks.game[k], rarity: Number.isNaN(unlocks.rarity[k]) ? null : unlocks.rarity[k], points: unlocks.points[k] };
       if (!(realTime(u.t) && u.t <= now && titles.has(u.game_id))) continue;
       const i = unlocked++;
       const w = at(dk(u.t), 'day', 'unlock');
@@ -521,19 +540,27 @@ function career(db, now, today) {
     // (only the sessions a mark can fall on are read: a big library has hundreds of thousands)
     const counted = `FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0`;
     const inOrder = 'ORDER BY s.sort_time, s.id';
-    const sessionCount = db.prepare(`SELECT COUNT(*) n ${counted}`).get().n;
-    for (const s of db.prepare(`SELECT i, t FROM (SELECT s.sort_time t, ROW_NUMBER() OVER (${inOrder}) i ${counted} ${inOrder} LIMIT ${Math.max(...MARKS.sessions)})
-      WHERE i IN (${MARKS.sessions.join(',')}) ORDER BY i`).all()) hit('sessions', s.i, at(dk(s.t), 'day', 'tracked'));
+    const sittings = sittingMemo(db, 'milestone-sittings', () => ({
+      count: db.prepare(`SELECT COUNT(*) n ${counted}`).get().n,
+      marks: db.prepare(`SELECT i, t FROM (SELECT s.sort_time t, ROW_NUMBER() OVER (${inOrder}) i ${counted} ${inOrder} LIMIT ${Math.max(...MARKS.sessions)})
+        WHERE i IN (${MARKS.sessions.join(',')}) ORDER BY i`).all(),
+      // (of the long ones, those longer than all before them: only they can reach a mark)
+      long: db.prepare(`SELECT minutes, t FROM (SELECT s.minutes, s.sort_time t, s.id, MAX(s.minutes) OVER (${inOrder} ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) top
+        ${counted} AND s.minutes >= ${MARKS.long_session[0] * 60}) WHERE top IS NULL OR minutes > top ORDER BY t, id`).all(),
+      late: db.prepare(`SELECT s.started_at, s.ended_at ${counted} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+        AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (3, 4)) ${inOrder}`).all(),
+    }));
+    const sessionCount = sittings.count;
+    for (const s of sittings.marks) hit('sessions', s.i, at(dk(s.t), 'day', 'tracked'));
     let longest = 0;
-    for (const s of statementRows(db.prepare(`SELECT s.minutes, s.sort_time t ${counted} AND s.minutes >= ${MARKS.long_session[0] * 60} ${inOrder}`))) {
+    for (const s of sittings.long) {
       const long = topMark('long_session', longest, s.minutes / 60);
       if (long) { hit('long_session', long, at(dk(s.t), 'day', 'tracked')); longest = long; }
     }
     // still going at 3 am (exact times only): of the sessions with play in the hour from 3 (4 where the
     // clocks skip that hour), the ones that began before it
     let nights = 0;
-    for (const s of statementRows(db.prepare(`SELECT s.started_at, s.ended_at ${counted} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-      AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (3, 4)) ${inOrder}`))) {
+    for (const s of sittings.late) {
       const d = new Date(s.ended_at); d.setHours(3, 0, 0, 0); const three = d.getTime();
       if (s.started_at && s.started_at < three && s.ended_at > three) { nights++; if (MARKS.night.includes(nights)) hit('night', nights, at(dk(s.ended_at), 'day', 'tracked')); }
     }

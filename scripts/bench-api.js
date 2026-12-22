@@ -1,7 +1,7 @@
 // Time every read endpoint on a big, realistic library:  node scripts/bench-api.js [games] [sessions] [--json out.json]
-// Seeds a database file (reused when BENCH_DB already holds one), then asks each endpoint twice
-// after play is recorded (cold: every cached answer was just dropped, as after a sync that found play),
-// once after another kind of write (saved: a status, a note, a cover) and once more (warm).
+// Seeds a database file (reused when BENCH_DB already holds one), then asks each endpoint for
+// the first time since it opened (first), after play is recorded (cold: as after a sync that found some),
+// after another kind of write (saved: a status, a note, a cover) and once more (warm).
 import fs from 'node:fs';
 import http from 'node:http';
 import { createApp } from '../src/server.js';
@@ -120,21 +120,23 @@ async function hit(path) {
 const rows = [];
 for (const p of paths) {
   const write = () => db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES ('bench_bump', ?)").run(String(++bump));
-  db.exec('UPDATE play_days SET minutes = minutes WHERE rowid = (SELECT MIN(rowid) FROM play_days)');
   write();
+  const first = await hit(p);
+  // (the newest day: what a sync brings)
+  db.exec('UPDATE play_days SET minutes = minutes WHERE rowid = (SELECT rowid FROM play_days ORDER BY day DESC LIMIT 1)');
   const cold = await hit(p);
   write();
   const saved = await hit(p);
   const warm = await hit(p);
-  if (args.includes('--strict') && [cold, saved, warm].some((r) => r.status !== 200)) {
+  if (args.includes('--strict') && [first, cold, saved, warm].some((r) => r.status !== 200)) {
     close();
-    throw new Error(`${p} returned ${cold.status}, ${saved.status}, ${warm.status}`);
+    throw new Error(`${p} returned ${first.status}, ${cold.status}, ${saved.status}, ${warm.status}`);
   }
-  rows.push({ path: p, cold: Math.round(cold.ms), saved: Math.round(saved.ms), warm: Math.round(warm.ms), kb: Math.round(cold.kb), status: cold.status });
-  console.log(`${p.padEnd(42)} cold ${String(Math.round(cold.ms)).padStart(5)} ms   saved ${String(Math.round(saved.ms)).padStart(5)} ms   warm ${String(Math.round(warm.ms)).padStart(4)} ms ${String(Math.round(cold.kb)).padStart(6)} KB  ${cold.status}`);
+  rows.push({ path: p, first: Math.round(first.ms), cold: Math.round(cold.ms), saved: Math.round(saved.ms), warm: Math.round(warm.ms), kb: Math.round(cold.kb), status: cold.status });
+  console.log(`${p.padEnd(42)} first ${String(Math.round(first.ms)).padStart(5)} ms   cold ${String(Math.round(cold.ms)).padStart(5)} ms   saved ${String(Math.round(saved.ms)).padStart(5)} ms   warm ${String(Math.round(warm.ms)).padStart(4)} ms ${String(Math.round(cold.kb)).padStart(6)} KB  ${cold.status}`);
 }
 const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
-console.log(`--- total cold ${sum('cold')} ms, saved ${sum('saved')} ms over ${rows.length} endpoints`);
+console.log(`--- total first ${sum('first')} ms, cold ${sum('cold')} ms, saved ${sum('saved')} ms over ${rows.length} endpoints`);
 if (args.includes('--strict')) console.log('Peak RSS', Math.ceil(process.resourceUsage().maxRSS / 1024), 'MiB');
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ counts: { ...counts }, rows }, null, 1));
 close();

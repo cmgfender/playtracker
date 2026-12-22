@@ -601,20 +601,38 @@ export function openDb(file) {
 }
 
 /**
- * A token for the state of the play itself (the days of play, and what of a session streaks read), so
- * that what is worked out from play alone outlives a status, a note, a cover or an achievement list
- * being saved (stats.js playMemo). Kept by triggers, so no write can miss it, and in this connection's
- * temporary tables: nothing is added to the file, and a change rolled back takes its token back with
- * it. Random, not a count: after a roll back, a count would come by the same number again.
+ * Tokens for the state of what the slow answers read most: the play itself (the days of play, and the
+ * sessions' own times), the unlocks, and the copies (which game each is of, on what platform, whether it
+ * counts). What is worked out from one of them then outlives a save that touches only the others: a
+ * status, a note or a cover drops none, a sitting leaves the unlocks (stats.js playMemo, unlockMemo).
+ * Kept by triggers, so no write can miss it, and in this connection's temporary tables: nothing is added
+ * to the file, and a change rolled back takes its token back with it. Random, not a count: after a roll
+ * back, a count would come by the same number again. A sync that writes a list as it was changes none.
+ * `past` is the play of before `since`, the first of a month a while ago: a sync brings play of the last
+ * days, so what the years before add up to stands, and only the days since are added again.
  */
 function trackPlay(db) {
-  const changed = 'BEGIN UPDATE play_state SET token = hex(randomblob(8)); END';
-  db.exec(`CREATE TEMP TABLE play_state(token TEXT NOT NULL);
-    INSERT INTO temp.play_state VALUES (hex(randomblob(8)));
-    CREATE TEMP TRIGGER play_state_insert AFTER INSERT ON main.play_days ${changed};
-    CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${changed};
-    CREATE TEMP TRIGGER play_state_delete AFTER DELETE ON main.play_days ${changed};
-    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${changed};`);
+  const month = new Date(); month.setHours(12, 0, 0, 0); month.setDate(1); month.setMonth(month.getMonth() - 2);
+  const since = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-01`;
+  // (a sitting that may reach back past it, whatever the time zone)
+  const early = (row) => `COALESCE(${row}.window_start, ${row}.started_at, 0) < ${month.getTime() + 2 * 86_400_000}`;
+  const played = (old) => `BEGIN UPDATE play_state SET play = hex(randomblob(8)); UPDATE play_state SET past = hex(randomblob(8)) WHERE ${old}; END`;
+  const changed = (what) => `BEGIN UPDATE play_state SET ${what} = hex(randomblob(8)); END`;
+  const differs = (cols) => `WHEN ${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')}`;
+  const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
+  const copy = ['game_id', 'platform', 'excluded'];
+  db.exec(`CREATE TEMP TABLE play_state(play TEXT NOT NULL, past TEXT NOT NULL, since TEXT NOT NULL, unlocks TEXT NOT NULL, copies TEXT NOT NULL);
+    INSERT INTO temp.play_state VALUES (hex(randomblob(8)), hex(randomblob(8)), '${since}', hex(randomblob(8)), hex(randomblob(8)));
+    CREATE TEMP TRIGGER play_state_insert AFTER INSERT ON main.play_days ${played(`NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${played(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_delete AFTER DELETE ON main.play_days ${played(`OLD.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF entry_id, kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${played(`${early('OLD')} OR ${early('NEW')}`)};
+    CREATE TEMP TRIGGER play_state_unlock AFTER INSERT ON main.achievements ${changed('unlocks')};
+    CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${changed('unlocks')};
+    CREATE TEMP TRIGGER play_state_relock AFTER DELETE ON main.achievements ${changed('unlocks')};
+    CREATE TEMP TRIGGER play_state_copy AFTER INSERT ON main.entries ${changed('copies')};
+    CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${changed('copies')};
+    CREATE TEMP TRIGGER play_state_uncopy AFTER DELETE ON main.entries ${changed('copies')};`);
 }
 
 /**

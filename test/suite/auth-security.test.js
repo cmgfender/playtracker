@@ -4,6 +4,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { servedPage } from './helpers/served-page.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -1057,12 +1058,13 @@ describe('static files and path traversal', () => {
   ];
 
   test('traversal attempts never serve files outside public/', async () => {
+    const shell = servedPage();
     for (const a of ATTEMPTS) {
       const r = await rawHttp(s.port, { path: a });
       assert.ok(!r.error, `${a}: ${r.error}`);
       for (const [name, marker] of markers) assert.ok(!r.body.includes(marker), `${a} served ${name}`);
       assert.ok([200, 400, 401, 403, 404].includes(r.status), `${a} -> ${r.status}`);
-      if (r.status === 200) assert.equal(r.body, index, `${a}: only the SPA shell may be returned`);
+      if (r.status === 200) assert.ok(r.body === shell || r.body === index, `${a}: only the SPA shell may be returned`);
     }
   });
 

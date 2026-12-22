@@ -6,7 +6,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // text, { g: game id, t: title }, { d: day, p: day|month|year }, { b: a figure }, { l: href, t: text }.
 // The most telling come first; one that the range cannot support is left out, never guessed.
 
-import { dayKey, resolveRange, parseDay, keptMemo } from './stats.js';
+import { dayKey, resolveRange, parseDay, keptMemo, playRows } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
@@ -49,7 +49,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
 
     // what was played in the range, by game and year
     const per = new Map();
-    for (const row of db.prepare(`SELECT p.game_id, p.entry_id, substr(p.day, 1, 4) y, SUM(p.minutes) m, MIN(p.day) f FROM play_days p WHERE ${W} AND p.day >= ? AND p.day <= ? GROUP BY p.game_id, p.entry_id, y`).all(...args, fromDay, toDay)) {
+    for (const row of playRows(db, `SELECT p.game_id, p.entry_id, substr(p.day, 1, 4) y, SUM(p.minutes) m, MIN(p.day) f FROM play_days p WHERE ${W} AND p.day >= ? AND p.day <= ? GROUP BY p.game_id, p.entry_id, y`, ...args, fromDay, toDay)) {
       const g = games.get(row.game_id);
       if (!g) continue;
       if (!per.has(g.id)) per.set(g.id, { game: g, minutes: 0, years: [], first: row.f, releases: [] });
@@ -207,8 +207,8 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     // comfort games: the ones you keep going back to, month after month (tracked play)
     const ids2 = played.filter((x) => x.minutes >= 60).map((x) => x.game.id);
     if (ids2.length) {
-      const rot = db.prepare(`SELECT game_id, COUNT(*) months, SUM(m) m, MAX(m) top FROM (SELECT game_id, substr(day, 1, 7) ym, SUM(minutes) m FROM play_days
-          WHERE excluded = 0 AND estimated = 0 AND day <= ? AND game_id IN (SELECT value FROM json_each(?)) GROUP BY game_id, ym HAVING m >= 30) GROUP BY game_id`).all(toDay, JSON.stringify(ids2))
+      const rot = playRows(db, `SELECT game_id, COUNT(*) months, SUM(m) m, MAX(m) top FROM (SELECT game_id, substr(day, 1, 7) ym, SUM(minutes) m FROM play_days
+          WHERE excluded = 0 AND estimated = 0 AND day <= ? AND game_id IN (SELECT value FROM json_each(?)) GROUP BY game_id, ym HAVING m >= 30) GROUP BY game_id`, toDay, JSON.stringify(ids2))
         // (a game binged in one month and then dipped into is not a comfort game: no month holds most of it)
         .filter((x) => x.months >= 8 && x.top <= x.m * 0.4).sort((a, b) => b.months - a.months || b.m - a.m || a.game_id - b.game_id);
       const c = rot[0] && games.get(rot[0].game_id);

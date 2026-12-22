@@ -1,5 +1,5 @@
-// What is worked out from play is kept until play changes (services/stats.js playMemo, db.js
-// trackPlay), and big reads are summed in SQL. Two ways to be wrong: an answer that outlives the
+// What is worked out from play, or from unlocks, is kept until those change (services/stats.js playMemo,
+// unlockMemo; db.js trackPlay), and big reads are summed in SQL. Two ways to be wrong: an answer that outlives the
 // play it came from, and a sum that counts differently. So a library that has been changed in every
 // way must answer exactly like the same file opened afresh, and the streak's rule is checked
 // against the rule written out plainly.
@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../../src/server.js';
 import { openDb } from '../../src/db.js';
-import { playMemo, dailyTotals, streakDays } from '../../src/services/stats.js';
+import { playMemo, playRows, unlockMemo, sittingMemo, dailyTotals, streakDays } from '../../src/services/stats.js';
 import { playMonths, playMonthsTo, gameMonthsTo } from '../../src/services/play-months.js';
 import { rebuildRollups, flushRollups } from '../../src/services/rollup.js';
 import { historyContext } from '../../src/services/histcontext.js';
@@ -61,6 +61,9 @@ async function fill(h, seed) {
     } else add.run(r.pick(entries).id, m, end - Math.round((1 + r.next() * 4) * m * MIN), end, null, null, null, end);
   }
   h.db.exec('COMMIT');
+  const unlock = h.db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, points, grade, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1)");
+  for (let i = 0; i < 900; i++) unlock.run(r.pick(entries).id, `a${i}`, `Unlock ${i}`, r.next() < 0.7 ? 1 : 0, r.next() < 0.9 ? now - DAY - r.int(800 * 24 * 60) * MIN : null, r.next() < 0.8 ? r.int(1000) / 10 : null, 5 * r.int(20), r.pick(['bronze', 'gold', 'platinum', null]));
+  h.db.exec('UPDATE achievements SET unlocked_at = NULL WHERE unlocked = 0');
   rebuildRollups(h.db);
 }
 
@@ -155,6 +158,41 @@ describe('answers kept while play stays the same', () => {
     assert.ok(!kept(), 'days worked out again');
   });
 
+  test('unlocks, copies and play each drop only what reads them', () => {
+    const { db } = h;
+    const probe = (memo) => () => { let ran = 0; memo(db, 'probe', () => { ran++; return 1; }); return !ran; };
+    const parts = { play: probe(playMemo), unlocks: probe(unlockMemo), sittings: probe(sittingMemo) };
+    const dropped = (sql) => {
+      for (const p of Object.values(parts)) p();
+      db.exec('SAVEPOINT s'); db.exec(sql);
+      const out = Object.keys(parts).filter((k) => !parts[k]());
+      db.exec('ROLLBACK TO s; RELEASE s');
+      return out;
+    };
+    assert.deepEqual(dropped("UPDATE games SET status = 'beaten' WHERE id = 3"), []);
+    assert.deepEqual(dropped("UPDATE achievements SET name = 'Renamed', icon_url = 'x' WHERE id = 4"), []);
+    assert.deepEqual(dropped('UPDATE achievements SET unlocked = unlocked, rarity = rarity, unlocked_at = unlocked_at'), [], 'a list written as it was');
+    for (const set of ['unlocked = 1 - unlocked', 'unlocked_at = 5', 'rarity = 101', 'points = points + 1', "grade = 'silver'"]) assert.deepEqual(dropped(`UPDATE achievements SET ${set} WHERE id = 4`), ['unlocks'], set);
+    assert.deepEqual(dropped('DELETE FROM achievements WHERE id = 4'), ['unlocks']);
+    assert.deepEqual(dropped("INSERT INTO achievements(entry_id, ach_id, unlocked, first_seen_at, updated_at) VALUES (1, 'new', 1, 1, 1)"), ['unlocks']);
+    assert.deepEqual(dropped('UPDATE play_days SET minutes = minutes + 1 WHERE rowid = (SELECT MIN(rowid) FROM play_days)'), ['play', 'sittings']);
+    const idle = db.prepare('SELECT id FROM entries WHERE id IN (SELECT entry_id FROM play_days) LIMIT 1').get().id;
+    assert.deepEqual(dropped(`UPDATE entries SET excluded = 1 WHERE id = ${idle}`), ['play', 'unlocks', 'sittings'], "(a copy's days of play carry the flag too)");
+    assert.deepEqual(dropped(`UPDATE entries SET playtime_min = playtime_min + 1, excluded = excluded WHERE id = ${idle}`), []);
+  });
+
+  test('a query that reads more than play is never kept', () => {
+    const { db } = h;
+    const joined = () => playRows(db, 'SELECT COUNT(*) n FROM play_days p JOIN games g ON g.id = p.game_id WHERE g.hidden = 0')[0].n;
+    const was = joined();
+    db.exec('SAVEPOINT s'); db.exec('UPDATE games SET hidden = 1');
+    assert.ok(was > 0); assert.equal(joined(), 0);
+    db.exec('ROLLBACK TO s; RELEASE s');
+    assert.equal(joined(), was);
+    const alone = () => playRows(db, 'SELECT SUM(minutes) m FROM play_days WHERE day > ?', '2000-01-01');
+    assert.equal(alone(), alone(), 'one of play alone is');
+  });
+
   test("another connection's play is seen", () => {
     play();
     const other = openDb(file);
@@ -183,6 +221,10 @@ describe('answers kept while play stays the same', () => {
       'a sitting deleted': () => h.del(`/sessions/${db.prepare("SELECT MAX(id) id FROM sessions WHERE kind = 'play'").get().id}`),
       'a copy moved to another game': () => { db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(copies[1].game_id, copies[8].id); flushRollups(db); },
       'a platform renamed': () => { db.prepare("UPDATE entries SET platform = 'gog' WHERE id = ?").run(copies[10].id); flushRollups(db); },
+      'an achievement unlocked': () => db.prepare('UPDATE achievements SET unlocked = 1, unlocked_at = ?, rarity = 0.5 WHERE id = (SELECT MIN(id) FROM achievements WHERE unlocked = 0)').run(Date.now() - HOUR),
+      'an unlock dated tomorrow': () => db.prepare('UPDATE achievements SET unlocked = 1, unlocked_at = ?, rarity = 2 WHERE id = (SELECT MAX(id) FROM achievements WHERE unlocked = 0)').run(Date.now() + DAY),
+      'a copy with achievements left out': () => { db.prepare('UPDATE entries SET excluded = 1 WHERE id = (SELECT entry_id FROM achievements WHERE unlocked = 1 LIMIT 1)').run(); flushRollups(db); },
+      'a game removed': () => h.del('/games/7'),
       'play dated tomorrow': () => { const t = Date.now() + DAY; db.prepare("INSERT INTO sessions(entry_id, minutes, started_at, ended_at, kind, source, created_at) VALUES (?, 60, ?, ?, 'play', 'manual', ?)").run(copies[r.int(9)].id, t, t + HOUR, t); flushRollups(db); },
     };
     for (const p of PAGES) await h.get(p); // everything kept
@@ -196,6 +238,39 @@ describe('answers kept while play stays the same', () => {
     }
   });
 });
+
+test('the years before stand while recent play changes: 120 changes on either side of the line, each like the library read afresh', async () => {
+  const h = await serve(path.join(dir, 'parts.db'));
+  try {
+    await fill(h, 31);
+    const { db } = h; const r = seeded(9); const now = Date.now();
+    const { since } = db.prepare('SELECT since FROM temp.play_state').get();
+    assert.equal(since, '2026-10-01');
+    const line = new Date(2026, 9, 1).getTime();
+    const past = () => db.prepare('SELECT past FROM temp.play_state').get().past;
+    const read = (d) => JSON.stringify([rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), [...playMonths(d)].map((x) => ({ ...x, m: Math.round(x.m * 1000), e: Math.round(x.e * 1000) }))]);
+    const add = db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, kind, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'play', 'sync', ?)");
+    const kept = { recent: 0, all: 0 };
+    read(db);
+    for (let i = 0; i < 120; i++) {
+      const near = r.next(); // recent, long ago, or across the line itself
+      const end = near < 0.5 ? now - r.int(20 * 24 * 60) * MIN : near < 0.7 ? line - r.int(500 * 24 * 60) * MIN : line + Math.round((r.next() - 0.3) * 6 * HOUR);
+      const m = 5 + r.int(400); const timed = r.next() < 0.4; const how = r.next(); const was = past();
+      const some = db.prepare("SELECT id, window_start a, window_end b FROM sessions WHERE kind = 'play' ORDER BY ABS(COALESCE(ended_at, window_end) - ?) LIMIT 1").get(end);
+      if (how < 0.5) add.run(1 + r.int(24), m, end - Math.round(m * MIN * (timed ? 1 : 1 + r.next() * 2)), end, timed ? end - m * MIN : null, timed ? end : null, end);
+      else if (how < 0.7) db.prepare('UPDATE sessions SET minutes = ? WHERE id = ?').run(m, some.id);
+      else if (how < 0.85) db.prepare('UPDATE sessions SET window_start = window_start - ?, window_end = window_end - ?, started_at = started_at - ?, ended_at = ended_at - ? WHERE id = ?').run(...Array(4).fill(Math.round((r.next() - 0.5) * 3 * DAY)), some.id);
+      else db.prepare('DELETE FROM sessions WHERE id = ?').run(some.id);
+      flushRollups(db);
+      if (near < 0.5) { kept.all++; if (past() === was) kept.recent++; }
+      const got = read(db);
+      const fresh = openDb(file31(db, i));
+      try { assert.equal(got, read(fresh), `change ${i}`); } finally { fresh.close(); }
+    }
+    assert.ok(kept.recent > kept.all * 0.9, `recent play leaves the past alone: ${JSON.stringify(kept)}`);
+  } finally { await h.close(); }
+});
+const file31 = (db, i) => { const f = path.join(dir, `parts-${i}.db`); db.exec(`VACUUM INTO '${f}'`); return f; };
 
 test('the shared months add up to the days, and stand aside when play is dated ahead', async () => {
   const h = await serve(path.join(dir, 'months.db'));

@@ -239,9 +239,13 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET') return;
-  // revalidate with the server every time (cheap: ETag -> 304) so an update shows up at once
-  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
-    if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(url.pathname.includes('.') ? e.request : '/', copy)); }
+  // A file named by its content (?v=) is the browser's to keep; anything else is revalidated every
+  // time (cheap: ETag -> 304), so an update shows up at once. Kept for offline under its plain name,
+  // the one the install saved, so that old versions don't pile up.
+  const named = url.searchParams.has('v');
+  const key = !url.pathname.includes('.') ? '/' : named ? url.pathname : e.request;
+  e.respondWith((named ? fetch(e.request) : fetch(e.request, { cache: 'no-cache' })).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(key, copy)); }
     return res;
-  }).catch(() => caches.match(url.pathname.includes('.') ? e.request : '/')));
+  }).catch(() => caches.match(key)));
 });
