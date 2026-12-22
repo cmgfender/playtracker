@@ -3,6 +3,8 @@
 
 // where you played it: key -> name (the key is the copy's platform)
 export const PLAYED_ON = {
+  // (a platform can be typed as anything, "constructor" too: only the names below are in the table)
+  __proto__: null,
   pc: 'PC', mac: 'Mac', steam: 'Steam', mobile: 'Phone or tablet', arcade: 'Arcade',
   atari2600: 'Atari 2600', nes: 'NES', snes: 'SNES', n64: 'Nintendo 64', gamecube: 'GameCube', wii: 'Wii', wiiu: 'Wii U', switch: 'Switch', switch2: 'Switch 2',
   gb: 'Game Boy', gbc: 'Game Boy Color', gba: 'Game Boy Advance', nds: 'Nintendo DS', '3ds': 'Nintendo 3DS',

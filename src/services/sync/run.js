@@ -140,7 +140,8 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   // (sessions this read changed after they were written: checked again once every title is read)
   const touched = new Set();
   const noting = (stmt) => ({ run: (...a) => { touched.add(a[a.length - 1]); return stmt.run(...a); } });
-  const extendSession = noting(db.prepare('UPDATE sessions SET minutes = minutes + ?, ended_at = MAX(COALESCE(ended_at, 0), ?), window_end = MAX(COALESCE(window_end, 0), ?) WHERE id = ?'));
+  // (one with no clock, only the days it was played in, gets none here: an end alone is half a time)
+  const extendSession = noting(db.prepare('UPDATE sessions SET minutes = minutes + ?, ended_at = CASE WHEN started_at IS NULL THEN NULL ELSE MAX(COALESCE(ended_at, 0), ?) END, window_end = MAX(COALESCE(window_end, 0), ?) WHERE id = ?'));
   const sessionMinutes = db.prepare('SELECT minutes FROM sessions WHERE id = ?');
   const sessionRow = db.prepare("SELECT * FROM sessions WHERE id = ? AND kind = 'play'");
   const spansFor = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND started_at < ? AND COALESCE(ended_at, last_seen_at) > ? ORDER BY started_at');
@@ -153,8 +154,10 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const reachedAt = db.prepare('SELECT MIN(taken_at) t FROM snapshots WHERE entry_id = ? AND playtime_min >= ?');
   const lastCredit = db.prepare('SELECT MAX(taken_at) t FROM snapshots WHERE entry_id = ?');
   // a recorded session claims any live-presence span it covers, so a span is never used twice
+  // (not a game still running on a platform that counts play when it ends: none of these minutes are
+  // its, and claimed here its own session would later have no watched hours)
   const claimSpans = db.prepare(`UPDATE presence SET session_id = ? WHERE account_id = ? AND ext_id = ? AND session_id IS NULL
-    AND started_at < ? AND COALESCE(ended_at, last_seen_at) > ?`);
+    AND started_at < ? AND COALESCE(ended_at, last_seen_at) > ?${model.countsInProgress() ? '' : ' AND ended_at IS NOT NULL'}`);
   // the part of a Steam echo (see ECHO_GAP) Steam's presence saw the game played in: where minutes
   // the platform credits for it go (Xbox counts some games played from Steam too), never linked to
   // the echo, so it stays hidden; a session already starting there is extended
@@ -257,14 +260,23 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   // before this account's previous session ended. Otherwise a sitting reads "9:47 - 10:12 AM, 34m".
   const prevEndBefore = db.prepare(`SELECT MAX(s.ended_at) t FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.ended_at IS NOT NULL AND s.ended_at <= ?`);
+  // (or another game presence watched before it: that one's session may only be written later in this read)
+  const prevSeenBefore = db.prepare(`SELECT MAX(COALESCE(p.ended_at, p.last_seen_at)) t FROM presence p WHERE p.account_id = ? AND p.session_id IS NOT 0
+    AND p.ext_id != (SELECT ext_id FROM entries WHERE id = ?) AND COALESCE(p.ended_at, p.last_seen_at) <= ?`);
+  const prevEnd = (s) => Math.max(prevEndBefore.get(account.id, s.id, s.started_at)?.t ?? -Infinity, prevSeenBefore.get(account.id, s.entry_id, s.started_at)?.t ?? -Infinity);
   const moveStart = noting(db.prepare('UPDATE sessions SET started_at = ?, window_start = MIN(window_start, ?) WHERE id = ?'));
+  /** When a timed session began if it ran `minutes` up to `end`: null when another of this account's
+   * sessions was still running then (those minutes are another sitting's, not its earlier part). */
+  const beganAt = (s, end, minutes) => {
+    const start = Math.min(s.started_at, end - minutes * MIN);
+    return start < s.started_at && start < prevEnd(s) - 5 * MIN ? null : start;
+  };
   const fitStart = (id) => {
     const s = id ? sessionRow.get(id) : null;
     if (!s?.started_at || !s.ended_at) return;
     const need = s.ended_at - s.minutes * MIN;
     if (need >= s.started_at - MIN) return;
-    const floor = prevEndBefore.get(account.id, s.id, s.started_at)?.t;
-    const start = Math.min(s.started_at, Math.max(need, floor ?? -Infinity));
+    const start = Math.min(s.started_at, Math.max(need, prevEnd(s)));
     if (start < s.started_at) moveStart.run(start, start, s.id);
   };
 
@@ -291,7 +303,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     toInfer.add(entry.id);
   };
 
-  return { touched, db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, firstSyncAt, trackedFromStart, history, current };
+  return { touched, db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, beganAt, firstSyncAt, trackedFromStart, history, current };
 }
 
 /**

@@ -82,7 +82,7 @@ function dailySteamParts(env, entry, launch, minutes, ws, we) {
 
 /** recordDelta(entry, it, delta, ws, we, prevMeta) for one read (env: startRun's answer). */
 export function deltaRecorder(env) {
-  const { current, model, watched, extendSession, stats, play, linkSpan, fitStart, spanLen, spanUsed, minSession, lastPlay, now, sessionRow, continueSession, source, pinnedAt, unpin, typical, gapJobs, gapLoad, markGap, gapSpans, sessionAt } = env;
+  const { current, model, watched, extendSession, stats, play, linkSpan, fitStart, beganAt, spanLen, spanUsed, minSession, lastPlay, now, sessionRow, continueSession, source, pinnedAt, unpin, typical, gapJobs, gapLoad, markGap, gapSpans, sessionAt } = env;
   const occupied = (sp, from, until) => env.db.prepare(`SELECT 1 FROM presence WHERE account_id = ? AND id != ?
       AND started_at < ? AND COALESCE(ended_at,last_seen_at) > ?
       UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
@@ -254,10 +254,12 @@ export function deltaRecorder(env) {
       const s = sat && sessionRow.get(sat.session_id);
       if (s?.started_at && s.ended_at && s.minutes + remaining <= model.max_session_min) {
         const minutes = s.minutes + Math.round(remaining);
-        const started = Math.min(s.started_at, s.ended_at - minutes * MIN);
-        continueSession.run(minutes, started, s.ended_at, started, s.ended_at, s.confidence, s.id);
-        stats.minutes_added += Math.round(remaining);
-        return;
+        const started = beganAt(s, s.ended_at, minutes);
+        if (started != null) {
+          continueSession.run(minutes, started, s.ended_at, started, s.ended_at, s.confidence, s.id);
+          stats.minutes_added += Math.round(remaining);
+          return;
+        }
       }
     }
 
@@ -288,9 +290,12 @@ export function deltaRecorder(env) {
       if (cutOff && prev.started_at && it.lastPlayedAt - remaining * MIN < prev.ended_at + slack && it.lastPlayedAt >= prev.started_at) {
         const minutes = prev.minutes + Math.round(remaining);
         const ended = Math.max(prev.ended_at, it.lastPlayedAt);
-        continueSession.run(minutes, Math.min(prev.started_at, ended - minutes * MIN), ended, ws, we, prev.confidence === 'exact' ? 'exact' : 'pinned', prev.id);
-        stats.minutes_added += Math.round(remaining);
-        return;
+        const started = beganAt(prev, ended, minutes);
+        if (started != null) {
+          continueSession.run(minutes, started, ended, ws, we, prev.confidence === 'exact' ? 'exact' : 'pinned', prev.id);
+          stats.minutes_added += Math.round(remaining);
+          return;
+        }
       }
     }
 
@@ -507,7 +512,9 @@ export function deltaRecorder(env) {
           if (open.reduce((x, y) => x + y, 0) >= minutes) room = open;
           if (room.reduce((x, y) => x + y, 0) < minutes) room = Array.from({ length: n }, (_, i) => { const [ds, de] = part(i); return Math.max(0, Math.min(1440, Math.floor((de - ds) / MIN))); });
           let avail = room.map((r, i) => (r > 0 ? i : -1)).filter((i) => i >= 0);
-          if (!avail.length) return 0;
+          // (a last play seconds after the gap began: no day has a minute to give, the sitting that
+          // ended then has them all - dropped here, they were in the total and in no session)
+          if (!avail.length) { place(minutes, a, b, last, 'Spread over the days since the last sync'); return minutes; }
           // the day the gap began on, when the sync before it came late in the evening: its play was
           // most likely before that sync (counted then) - only when the other days can hold the lump
           const short = (i) => { const [ds, de] = part(i); return de - ds < 6 * HOUR; };

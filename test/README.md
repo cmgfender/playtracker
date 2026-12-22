@@ -11,8 +11,8 @@ must hold. The few files still named after a scan (`scan3-fixes`, `scan5-fixes`,
 
 | Subject | Files |
 | --- | --- |
-| Sync engine (reports, deltas, sessions) | `sync`, `tracking-edge`, `sync-failures`, `simulation`, `longrun`, `robustness`, `fuzz-ops`, `clock-step`, `suite/adversarial-sync`, `suite/sync-gaps`, `suite/sync-keeps-cache` |
-| Platforms | `providers`, `provider-readings`, `nintendo`, `xbox-stat-outage`, `suite/steam-sync`, `suite/xbox-sync`, `suite/psn-custom` |
+| Sync engine (reports, deltas, sessions) | `sync`, `tracking-edge`, `sync-failures`, `simulation`, `longrun`, `robustness`, `fuzz-ops`, `clock-step`, `sync-worst-cases`, `suite/adversarial-sync`, `suite/sync-gaps`, `suite/sync-keeps-cache` |
+| Platforms | `providers`, `provider-readings`, `nintendo`, `xbox-stat-outage`, `suite/steam-sync`, `suite/xbox-sync`, `suite/xbox-guessed-play`, `suite/psn-custom` |
 | Presence (live sessions) | `presence-echo`, `presence-rejoin` |
 | History dating (play before tracking) | `history`, `history-context`, `history-evidence`, `history-fixes`, `history-invariants`, `history-kinds`, `history-placement`, `stress-history`, `assumed-hours`, `old-games`, `played-without-time`, `curve-spans`, `suite/history`, `suite/history-rules-property`, `suite/adversarial-history` |
 | Copies, merges, duplicates | `merge`, `double-count`, `duplicate-precision`, `import-copy`, `same-play-offset`, `enrich-reused-id`, `title-rules`, `suite/same-play`, `suite/playthroughs` |
@@ -24,7 +24,7 @@ must hold. The few files still named after a scan (`scan3-fixes`, `scan5-fixes`,
 | Series, franchises, Legends | `series`, `franchises`, `franchise-parts`, `legends`, `legends-consoles` |
 | Suggestions, typed plays | `suggest`, `playtext`, `suite/playtext-api` |
 | IGDB, covers | `igdb`, `sized-images` |
-| API, auth, security | `api`, `api-edge`, `api-hardening`, `host-check`, `review-hardening`, `suite/auth-security` |
+| API, auth, security | `api`, `api-edge`, `api-hardening`, `host-check`, `review-hardening`, `impossible-values`, `suite/auth-security` |
 | Database, backups, settings, logs | `db-downgrade`, `backup-digest`, `logs`, `suite/server-db`, `suite/settings-system` |
 | Speed and caching | `perf`, `server-perf`, `scale`, `prepare`, `kept-answers` |
 | iPhone engine, Apple TV | `embedded`, `tv`, `tv-contract`, `mdns` |

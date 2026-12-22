@@ -244,7 +244,9 @@ export function register(r, app, ctx) {
     const delta = total - e.playtime_min;
     // A reported play date and the timestamp of the API request can be years apart.
     // Keep the reported date independently when the same entry also holds manual sessions.
-    const reportedAt = toTime(c.body.last_played_at);
+    // (never ahead of now: a date in the year 9999 stood as last played for good)
+    const saidAt = toTime(c.body.last_played_at);
+    const reportedAt = saidAt && saidAt <= now + 86_400_000 ? Math.min(saidAt, now) : null;
     // An older report may correct the API date, but cannot erase a later play logged here.
     const manualEnd = e.platform === 'manual' && reportedAt != null
       ? db.prepare("SELECT MAX(ended_at) AS latest FROM sessions WHERE entry_id = ? AND source = 'manual'").get(id).latest
