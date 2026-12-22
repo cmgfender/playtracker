@@ -1,6 +1,7 @@
 import { playedOn } from './playedon.js';
 import { normalizeTitle } from './titles.js';
 import { fillDates, DATE_FIELDS } from './statusdates.js';
+import { moveTimer } from './timer.js';
 import { fulfilWishes, markPlayingNow } from './status.js';
 
 // Helpers for games / entries shared by sync, import and the API.
@@ -110,6 +111,7 @@ export function mergeGames(db, targetId, sourceIds) {
       db.prepare('UPDATE game_meta SET game_id = ? WHERE game_id = ?').run(targetId, sid);
       db.prepare('UPDATE game_tags SET game_id = ? WHERE game_id = ?').run(targetId, sid);
     }
+    moveTimer(db, src, target);
     db.prepare('DELETE FROM games WHERE id = ?').run(sid);
   }
   // Keep counted and excluded sessions apart. Never fold a distinguished copy.

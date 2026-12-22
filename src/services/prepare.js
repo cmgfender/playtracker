@@ -17,7 +17,7 @@ import { nextTurn } from './turns.js';
 class GiveWay extends Error {}
 
 /** Reads never replayed: streams and files, credentials, the server's own state, lookups elsewhere. */
-const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|syncs|accounts|settings|now-playing|changes)(\/|$)/;
+const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|syncs|accounts|settings|now-playing|timer|changes)(\/|$)/;
 
 export class Prepare {
   /**

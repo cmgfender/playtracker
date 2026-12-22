@@ -132,7 +132,7 @@ export function register(r, app, ctx) {
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
     const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
     const ms = milestones(db, { limit: 5 });
-    const playing = sync.nowPlaying();
+    const playing = ctx.nowPlaying();
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
@@ -185,7 +185,7 @@ export function register(r, app, ctx) {
       + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
   });
 
-  r.get('/api/v1/glance', () => glance(db, { nowPlaying: sync.nowPlaying(), weekStartsOn: settings.get('week_starts_on') }), {
+  r.get('/api/v1/glance', () => glance(db, { nowPlaying: ctx.nowPlaying(), weekStartsOn: settings.get('week_starts_on') }), {
     summary: 'What the iPhone widgets show, in one small answer: the last 7 days, streak, next milestones, the game in hand and its finish forecast, '
       + 'this week in years before, the year so far and the games played lately. Readable with a read-only token',
     tag: 'stats',

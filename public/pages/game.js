@@ -5,6 +5,7 @@ import {
 import { exactPlaytime } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
+import { startTimer } from './timer.js';
 import { showHours, arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
@@ -622,6 +623,7 @@ export async function game(view, id, stale) {
   $('#g-more').addEventListener('click', (e) => popover(e.currentTarget, {
     title: 'Game actions',
     html: `<div role="menu" aria-label="Game actions" class="mlist">
+      <button class="mitem" id="g-timer" role="menuitem">${icon('clock')}<span class="grow">Start a timer<span class="d">Time this game while you play it</span></span></button>
       <button class="mitem" id="g-edit" role="menuitem">${icon('edit')}<span class="grow">Name and cover</span></button>
       <button class="mitem" id="g-merge" role="menuitem">${icon('merge')}<span class="grow">Same game as another…</span></button>
       ${toggleItem('g-hidden', g.hidden, 'Hide from library', 'Its hours still count')}
@@ -631,6 +633,7 @@ export async function game(view, id, stale) {
       <button class="mitem danger" id="g-del" role="menuitem">${icon('trash')}<span class="grow">Delete…</span></button></div>`,
     onMount(el, close) {
       const on = (sel, fn) => el.querySelector(sel).addEventListener('click', fn);
+      on('#g-timer', () => { close(); startTimer(g); });
       on('#g-edit', () => { close(); editGame(); });
       on('#g-merge', () => { close(); openFix(g, 'merge'); });
       on('#g-checkup', () => { close(); navigate(`/librarian/checkup/game/${id}`); });

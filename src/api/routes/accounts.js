@@ -406,7 +406,7 @@ export function register(r, app, ctx) {
     });
   }, { query: { dry_run: 'true = preview only' }, summary: 'Paste Steam\'s licenses page (date added per product) to bound pre-tracking history', body: '{ text } (or the table itself as text/plain)', bodyType: ['text/plain'], bigBody: true });
 
-  r.get('/api/v1/now-playing', () => sync.nowPlaying(), { summary: 'Games currently being played (from presence)' });
+  r.get('/api/v1/now-playing', () => ctx.nowPlaying(), { summary: 'Games being played now: seen by a platform, or timed with the play timer (source: "timer")' });
 
   r.post('/api/v1/sync', () => {
     const enabled = db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1').all().filter(a => !providers[a.platform]?.push);

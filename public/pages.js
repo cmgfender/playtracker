@@ -20,6 +20,7 @@ import { milestonesPage } from './pages/milestones.js';
 import { achievementsPage } from './pages/achievements.js';
 import { franchises } from './pages/franchises.js';
 import { legendsPage, legendPage } from './pages/legends.js';
+import { paintTimer, refreshTimer, startTimerSheet } from './pages/timer.js';
 import { you } from './pages/you.js';
 import { fixesPage } from './pages/fixes.js';
 import { tidyPage, checkPage, gameCheckupPage } from './pages/tidy.js';
@@ -30,4 +31,4 @@ export const pages = { dashboard, library, librarian: librarianHome, libraryRevi
   tidy: tidyPage, tidycheck: checkPage, tidygame: gameCheckupPage,
   // (before Legends a series had a page of its own: it is its legend now)
   franchise: (view, key, stale) => legendPage(view, 'series', key, stale) };
-export { SETTINGS_INDEX };
+export { SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet };

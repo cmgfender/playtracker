@@ -21,6 +21,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - Sessions get **exact start and end times**.
   - A sync runs right after you stop playing.
   - The dashboard shows a "Playing now" card.
+- **Play timer:** for play no platform reports (a retro console, a handheld emulator, a friend's PlayStation). Start it from Add play, a game's ⋯ menu or search, pause it, and stop it from any device: the time becomes a session with exact times. It runs on the server, so it survives a closed tab or a restart. A game a linked account already counts asks first, so nothing is counted twice.
 - **Smart history:** existing hours are dated from first/last played, launch counts, achievement times and release dates, instead of spiking on import day. See below.
 - **Achievements and trophies:** names, icons, rarity, gamerscore and trophy grades from Steam, Xbox and PlayStation, with progress and 100% / platinum per game. Each unlock is shown in the session it happened in (or the dated history), and stats show unlocks over time, the rarest ones and completed games. They are read with the requests that date your history and again after you play.
 - **Session detection:**
