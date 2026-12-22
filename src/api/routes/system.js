@@ -127,7 +127,7 @@ export function register(r, app, ctx) {
       achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
       facts: todaysFacts,
       played_on_this_day: playedToday,
-      time_machine: timeMachine(db),
+      time_machine: timeMachine(db, { now: now.getTime() }),
       milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
       ...extras,
       lookback: lookback(db),

@@ -22,7 +22,10 @@ import { checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELE
 
 function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
   const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
-  const own=entries.find(e=>entryId ? e.id===entryId : e.platform==='manual');
+  const manuals = entries.filter(e => e.platform === 'manual');
+  // An edit has an exact copy. New play on a grouped game must not borrow
+  // the first manual row's release date just because it was created first.
+  const own = entryId ? entries.find(e => e.id === entryId) : manuals.length === 1 ? manuals[0] : null;
   // A blank manual entry is the destination for logged sessions. Creating
   // that entry must not erase the only release evidence on the next edit.
   const floor=(own && knownLaunch(own)) || earliestLaunch(entries);
@@ -61,7 +64,7 @@ export function prepareSession(ctx, b, now = Date.now()) {
   if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
   checkSessionDay(ctx, gameId, started);
   const save = () => {
-    const e = manualEntry(db, gameId, now);
+    const e = manualEntry(db, gameId, now, { session: true });
     const r2 = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at, confidence) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?, ?, 'exact')")
       .run(e.id, minutes, started, ended, started, ended, note, now);
     db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), last_synced_at = ? WHERE id = ?').run(minutes, ended, now, e.id);

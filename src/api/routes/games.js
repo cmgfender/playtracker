@@ -139,7 +139,7 @@ export function register(r, app, ctx) {
         if (STATUS_DATE[c.body.status]) p.status = c.body.status;
         insertPlaythrough(db, gid, p, { now, settings: settings.all(), statuses: STATUSES });
       } else {
-        const e = manualEntry(db, gid, now);
+        const e = manualEntry(db, gid, now, { system: playedOn });
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
       }
       // (hours played before are no wish: the wish list is for games you don't have)
