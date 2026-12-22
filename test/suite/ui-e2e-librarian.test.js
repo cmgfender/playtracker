@@ -89,6 +89,9 @@ for (const runtime of ['server','ios']) {
     await page.getByText(/Library restored/).first().waitFor();
     await page.waitForSelector('[data-review]');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // (on a slow machine the message is still over the button)
+    await page.mouse.move(0, 0);
+    await page.locator('.toast').first().waitFor({ state: 'detached' });
     await page.locator('[data-review]').first().click();
     await page.waitForSelector('#fx-go:enabled');
     await snap('review');
