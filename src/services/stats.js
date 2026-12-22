@@ -122,6 +122,11 @@ export function memo(db, key, fn, { keep = false, valid } = {}) {
   return v;
 }
 
+// A server given very little memory (`node --max-old-space-size=64`, a tiny container) has no room for the
+// answers of every page at once: there the library's are dropped by the next write, as any other answer.
+const heap = typeof process !== 'undefined' ? process.getBuiltinModule?.('node:v8')?.getHeapStatistics().heap_size_limit : 0;
+const SMALL = heap > 0 && heap < 200 * 1024 * 1024;
+
 /**
  * memo() for what is worked out from the days of play alone (play_days, play_hours, and the sessions'
  * own times: db.js trackPlay): kept until play changes, not until anything does. Never for a query that
@@ -141,13 +146,13 @@ export const sessionMemo = (db, key, fn) => keptWhile(db, 'sessions', key, fn);
 /** The same for games' titles and their tags. */
 export const titleMemo = (db, key, fn) => keptWhile(db, 'titles', key, fn);
 /** The same for copies, their play and their unlocks: nothing of the games they are of. */
-export const ownedMemo = (db, key, fn) => keptWhile(db, 'owned', key, fn);
+export const ownedMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile(db, 'owned', key, fn));
 /**
  * The same for everything the library-wide answers read (db.js LIBRARY_READS): kept through a game's note,
  * a rating, a setting or a sync that finds nothing new. Only for an answer that reads no other column
  * and no other table, and names in its key whatever else it depends on (a setting, an argument).
  */
-export const libraryMemo = (db, key, fn) => keptWhile(db, 'library', key, fn);
+export const libraryMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile(db, 'library', key, fn));
 /** libraryMemo(), the answer also kept between launches (see memo). */
 export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryMemo(db, key, fn));
 
