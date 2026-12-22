@@ -759,7 +759,9 @@ function hoursLine(e, g) {
     const how = a.floor ? `you marked it finished, so a good part of its ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)`
       : a.typical ? `${seen}, weighed with ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)${a.capped ? ', held to what those days could hold' : ''}`
         : `${seen}. IGDB has no typical time for it, so it rests on your unlocks alone${a.capped ? ', held to what those days could hold' : ''}`;
-    return `<i class="dot basis-assumed" aria-hidden="true"></i>A guess${era}${likely}: ${how}${a.before ? '. Xbox counts this game’s time only on newer consoles' : ''}`;
+    // (the library's own games with real hours scale the guess: services/assumed.js ownScale)
+    const own = a.own > 0 && a.own !== 1 ? `. Your own games with real hours run ${Math.round(Math.abs(a.own - 1) * 100)}% ${a.own > 1 ? 'longer' : 'shorter'} than such a guess, so it is ${a.own > 1 ? 'raised' : 'lowered'} to match` : '';
+    return `<i class="dot basis-assumed" aria-hidden="true"></i>A guess${era}${likely}: ${how}${own}${a.before ? '. Xbox counts this game’s time only on newer consoles' : ''}`;
   }
   const h = e.history;
   const tracked = Math.max(0, e.playtime_min - (h?.minutes || 0));

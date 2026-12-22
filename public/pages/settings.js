@@ -20,12 +20,14 @@ function assumedInfo(a, ig) {
   const where = a.by_platform.map((p) => `${esc(plat(p.platform).label)} ${h(p.minutes)}`).join(' · ');
   const top = a.top.slice(0, 3).map((g) => `<a href="/game/${g.game_id}" data-link class="link">${esc(g.title)}</a> (${h(g.minutes)})`).join(', ');
   const none = a.no_typical ? ` IGDB has no typical time for ${a.no_typical === a.games ? (a.games === 1 ? 'it' : 'them') : `${a.no_typical} of them`}: ${a.no_typical === 1 ? 'that guess rests' : 'those guesses rest'} on your unlocks alone.` : '';
+  // the library's own games with real hours scale the guesses of a platform (ownScale)
+  const tuned = (a.tuned || []).map((t) => ` Your ${plural(t.games, `${esc(plat(t.platform).label)} game`)} with real hours run ${Math.round(Math.abs(t.scale - 1) * 100)}% ${t.scale > 1 ? 'longer' : 'shorter'} than such guesses, so the ${esc(plat(t.platform).label)} guesses are ${t.scale > 1 ? 'raised' : 'lowered'} to match.`).join('');
   if (!a.games) {
     return `<p class="small muted" style="margin:10px 0 0">No game in your library needs it right now: every game with achievements has playtime too.</p>`;
   }
   return a.enabled
-    ? `<p class="small" style="margin:10px 0 0"><span class="badge good">On</span> <b>${h(a.counted_minutes)}</b> across <b>${plural(a.counted_games, 'game')}</b> are in your totals as <i class="dot basis-assumed" style="display:inline-block;width:9px;height:9px;border-radius:2px"></i> Assumed hours${where ? ` (${where})` : ''}.${none}</p>`
-    : `<p class="small" style="margin:10px 0 0"><span class="badge">Off</span> These games count 0 hours. Turning it on would add about <b>${h(a.minutes)}</b> across <b>${plural(a.games, 'game')}</b>${where ? ` (${where})` : ''}${top ? `, the most for ${top}` : ''}.${none}</p>`;
+    ? `<p class="small" style="margin:10px 0 0"><span class="badge good">On</span> <b>${h(a.counted_minutes)}</b> across <b>${plural(a.counted_games, 'game')}</b> are in your totals as <i class="dot basis-assumed" style="display:inline-block;width:9px;height:9px;border-radius:2px"></i> Assumed hours${where ? ` (${where})` : ''}.${none}${tuned}</p>`
+    : `<p class="small" style="margin:10px 0 0"><span class="badge">Off</span> These games count 0 hours. Turning it on would add about <b>${h(a.minutes)}</b> across <b>${plural(a.games, 'game')}</b>${where ? ` (${where})` : ''}${top ? `, the most for ${top}` : ''}.${none}${tuned}</p>`;
 }
 
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
