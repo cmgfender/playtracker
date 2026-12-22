@@ -72,6 +72,8 @@ export class Reporting {
     const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config, playing: this.playing, runtime: this.runtime });
     return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
   }
+  /** Forget what a target was sent, unless it must stay known (keep). */
+  #forget(t) { if (!t.keep) this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(t.id); }
   #mark(id, rows, at) {
     const put = this.db.prepare('INSERT INTO reports_sent(target, key, sig, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(target, key) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
     tx(this.db, () => { for (const r of rows) unmemoized(this.db, put.run(id, r.key, r.sig, at)); });
@@ -83,7 +85,7 @@ export class Reporting {
     let waiting = null;
     if (s) try { const p = this.#pending(t, s.config); waiting = { pending: p.rows.length, unmatched: p.unmatched }; } catch { /* shown as unknown */ }
     return {
-      id, label: t.label, about: t.about, site: t.site, notes: t.notes || [], snapshot: !!t.snapshot,
+      id, label: t.label, about: t.about, site: t.site, notes: t.notes || [], snapshot: !!t.snapshot, unit: t.unit || 'game', offer: t.offer || '',
       fields: t.fields.map((f) => ({ ...f, secret: !!f.secret, set: !!s?.config[f.key], value: f.secret ? '' : s?.config[f.key] || '' })),
       configured: !!s, on: !!s?.on, where: s ? t.where(s.config) : '',
       pending: waiting?.pending ?? null, unmatched: waiting?.unmatched ?? 0,
@@ -102,7 +104,7 @@ export class Reporting {
     const had = this.saved(id);
     const next = this.#config(t, config);
     tx(this.db, () => {
-      if (!had || JSON.stringify(next) !== JSON.stringify(had.config)) { this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(id); this.#last(id, null); }
+      if (!had || JSON.stringify(next) !== JSON.stringify(had.config)) { this.#forget(t); this.#last(id, null); }
       if (start === 'now') this.#mark(id, this.#pending(t, next).rows, Date.now());
       this.#save(id, { config: next, on: on == null ? !!had?.on : !!on });
     });
@@ -115,7 +117,7 @@ export class Reporting {
   remove(id) {
     const t = this.target(id);
     if (this.sending.has(id)) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
-    tx(this.db, () => { this.#save(id, null); this.#last(id, null); this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(id); });
+    tx(this.db, () => { this.#save(id, null); this.#last(id, null); this.#forget(t); });
     this.retry.delete(id);
   }
 
@@ -139,15 +141,16 @@ export class Reporting {
     await null; // (so the caller has the promise before anything can fail)
     const config = this.#config(t, null);
     const { rows } = this.#pending(t, config, { all });
-    let sent = 0;
+    let sent = 0; let passed = 0; const gone = []; const memo = new Map();
     try {
       for (let i = 0; i < rows.length; i += t.batch) {
         const part = rows.slice(i, i + t.batch);
-        const arrived = new Set(await t.send(part, { config, fetch: this.fetch }));
+        const settled = new Map((await t.send(part, { config, fetch: this.fetch, memo })).map((x) => (typeof x === 'string' ? [x, {}] : [x.key, x])));
         if (this.stopped) return null;
-        const got = part.filter((r) => arrived.has(r.key));
-        this.#mark(t.id, got, Date.now());
-        sent += got.length;
+        const got = part.filter((r) => settled.has(r.key));
+        this.#mark(t.id, got.map((r) => ({ ...r, sig: settled.get(r.key).sig ?? r.sig })), Date.now());
+        const went = got.filter((r) => !settled.get(r.key).passed);
+        sent += went.length; passed += got.length - went.length; gone.push(...went.map((r) => r.title));
       }
     } catch (err) {
       if (this.stopped) return null;
@@ -161,9 +164,9 @@ export class Reporting {
       throw err instanceof ReportError ? err : new ReportError(error);
     }
     this.retry.delete(t.id);
-    const last = { at: Date.now(), ok: true, sent, titles: [...new Set(rows.map((r) => r.title).filter(Boolean))].slice(0, 5) };
+    const last = { at: Date.now(), ok: true, sent, ...(passed ? { passed } : {}), titles: [...new Set(gone.filter(Boolean))].slice(0, 5) };
     this.#last(t.id, last);
-    if (sent && !t.snapshot) this.log?.info(`Reported ${sent} game${sent === 1 ? '' : 's'} to ${t.label}`);
+    if (sent && !t.snapshot) this.log?.info(`Reported ${sent} ${t.unit || 'game'}${sent === 1 ? '' : 's'} to ${t.label}`);
     return last;
   }
 

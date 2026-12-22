@@ -10,10 +10,15 @@
 //                hold now. A row goes when its sig differs from the one last sent for its key; a
 //                `once` row never goes twice, not even with "send everything again"
 //   batch        how many rows one send() gets
-//   send(rows, { config, fetch })   resolves to the keys that arrived
+//   unit         what a row is, when it is not a game ('session')
+//   offer        said with the count when it is turned on, when not every row will go
+//   keep         what was sent is remembered after disconnecting too (its keys then name the server)
+//   send(rows, { config, fetch, memo })   resolves to what is settled: keys, or { key, sig?, passed? } to
+//                remember another sig, or a row it has no place for (passed). memo is a Map for one whole send
 //   test({ config, fetch })         resolves to a sentence, or throws a ReportError
 // services/reporting.js keeps the settings, remembers what was sent and decides when to send.
 import { homeassistant } from './homeassistant.js';
+import { romm } from './romm.js';
 import { ryot } from './ryot.js';
 
-export const targets = [homeassistant, ryot];
+export const targets = [homeassistant, romm, ryot];

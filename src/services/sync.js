@@ -856,6 +856,8 @@ export class SyncService {
         return result;
       },
       getEntry: (ext) => live() ? getEntry.get(account.id, String(ext)) : undefined,
+      // what Vestigo itself reported to this service (services/reporting.js), so it isn't read back as new play
+      reported: (target) => new Set(this.db.prepare('SELECT sig FROM reports_sent WHERE target = ?').all(target).map((r) => r.sig)),
       // our own count for this hour, tightened by what the API itself reports (it also counts
       // calls made elsewhere with the same key)
       remainingBudget: (limit) => {

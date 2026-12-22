@@ -175,7 +175,7 @@ export const SETTINGS_INDEX = [
     ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy'],
     ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
-    ['reporting', 'Report to other apps', 'share', '#8b5cf6', 'send share home assistant hacs ryot tracker webhook automatic'],
+    ['reporting', 'Report to other apps', 'share', '#8b5cf6', 'send share home assistant hacs romm ryot tracker webhook automatic'],
   ]],
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify home assistant n8n weekly summary alerts'],
