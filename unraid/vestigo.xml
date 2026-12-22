@@ -30,6 +30,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Play timer: start it when you sit down with a game no platform reports, and stop it on any device. The time is saved as a session.&#xD;
 - Captures: point Vestigo at a read-only folder and see your screenshots and clips by month or by game, full screen, and on each game's page.&#xD;
 - Connect a RetroAchievements account to sync the retro games you play in an emulator, with play time and achievements.&#xD;
+- Connect your own RomM server to bring in the time you play there.&#xD;
 - Import from RetroArch, Batocera, ES-DE, LaunchBox, Heroic, Playnite, GOG Galaxy, Lutris, Cemu, Prism Launcher, HowLongToBeat and more. The preview shows the hours before anything is saved.&#xD;
 - A GameTrack export now comes in whole: every game, played or not, with each platform's hours, statuses, notes, reviews and diary sessions.&#xD;
 - Select many games in Library and change their status, rating or favorite at once, with one Undo.&#xD;
