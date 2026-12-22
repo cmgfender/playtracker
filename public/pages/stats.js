@@ -1,6 +1,6 @@
 import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref } from '../app.js';
 import { barChart, sparkline, donut, heatmap, topList, platformLegend, mountCharts, dayName } from '../charts.js';
-import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, emptyState, addPlaySheet, dayKey, rarityText } from './shared.js';
+import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, checkFirstImport, emptyState, addPlaySheet, dayKey, rarityText } from './shared.js';
 import { BRAND } from '../brand.js';
 
 const ymdAdd = (k, n) => { const d = new Date(`${k}T12:00`); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
@@ -83,14 +83,23 @@ export async function stats(view, stale) {
   let heatYear = /^year:\d{4}$/.test(range) && years.includes(Number(range.slice(5))) ? Number(range.slice(5)) : years[0];
   let weekdayMode = 'avg';
   if (!lt.total_minutes) {
-    // nothing played at all: no zero KPIs or blank charts
-    view.innerHTML = `<div class="page-h"><div><h1>Activity</h1><p>Playtime, sessions and streaks, once there is play to count.</p></div></div>
-      <div class="card">${emptyState('stats', 'No play to chart yet', lt.games ? 'Your library is in, but nothing has been played or dated yet. Sessions appear after a sync spots new playtime — or log one yourself.' : 'Connect an account to import the games and playtime your platform shares.', `${lt.games ? '' : `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button class="btn${lt.games ? ' primary' : ''}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
+    const pending = lt.games ? null : await checkFirstImport();
+    if (stale()) return;
+    const played = lt.games_played || 0;
+    const why = lt.excluded_minutes ? 'Your recorded hours are excluded from totals. Review the copies in Librarian before adding more.'
+      : played ? `You’ve played ${plural(played,'game')}. Your library remembers that even without hours. Add past playtime when you know it.`
+      : lt.games ? 'Your games are saved. Log a session or add a past play when you’re ready.'
+      : pending?.text || 'Connect an account to import the games and playtime your platform shares.';
+    const start = lt.games ? (played || lt.excluded_minutes ? '<a class="btn primary" href="/librarian/review" data-link>Review games</a>' : '')
+      : pending?.action || `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`;
+    view.innerHTML = `<div class="page-h"><div><h1>Activity</h1><p>Your playtime, sessions and streaks.</p></div></div>
+      <div class="card">${emptyState('stats', 'No play to chart yet', why,
+        `${start}<button class="btn${start ? '' : ' primary'}" id="st-log">${icon('plus')}Add play</button>`)}</div>`;
     $('#st-log').addEventListener('click', () => addPlaySheet());
     return;
   }
   view.innerHTML = `
-    <div class="page-h"><div><h1>Activity</h1><p title="Tracked = seen by ${BRAND.name}. From before tracking = play before ${BRAND.name} started, dated from first/last played, achievements and release dates. Undated hours count toward your lifetime total. You can add dates in Librarian.">${[`Lifetime ${fmtHours(lt.total_minutes)}h`, `${fmtHours(lt.tracked_minutes)}h tracked`, lt.estimated_minutes ? `${fmtHours(lt.estimated_minutes)}h from before tracking` : '', lt.baseline_minutes ? `${fmtHours(lt.baseline_minutes)}h undated` : ''].filter(Boolean).join(' · ')}</p></div>
+    <div class="page-h"><div><h1>Activity</h1><p title="Tracked = seen by ${BRAND.name}. From before tracking = play before ${BRAND.name} started, dated from first/last played, achievements and release dates. Undated hours count toward your lifetime total. You can add dates in Librarian.">${[`Lifetime ${fmtMin(lt.total_minutes,{precise:true})}`, `${fmtMin(lt.tracked_minutes,{precise:true})} tracked`, lt.estimated_minutes ? `${fmtMin(lt.estimated_minutes,{precise:true})} from before tracking` : '', lt.baseline_minutes ? `${fmtMin(lt.baseline_minutes,{precise:true})} undated` : ''].filter(Boolean).join(' · ')}</p></div>
       <div class="row wrap st-links"><a class="btn" href="/insights" data-link>${icon('insights')}Insights</a><a class="btn" href="/wrapped/${years[0]}" data-link>${icon('trail')}${years[0]} in review</a></div></div>
     <div class="toolbar"><div class="row wrap">
       <div class="row wrap" style="gap:8px">
@@ -126,8 +135,15 @@ export async function stats(view, stale) {
     const tracked = !!pv?.before_tracking;
     const hasHours = s.hours.some((h) => h > 0);
     if (!s.total_minutes) {
-      body.innerHTML = `<div class="card">${emptyState('stats', 'Nothing played in this range', `${esc(s.range.label)}${platform ? ` on ${esc(plat(platform).label)}` : ''}${estimates === 'exclude' ? ', tracked play only' : ''}: no sessions and no dated history.`, `<button class="btn" data-r-all>Show all time</button><button class="btn" data-st-log>${icon('plus')}Add play</button>`)}</div>`;
-      body.querySelector('[data-r-all]').addEventListener('click', () => { range = 'all'; $$('#st-range button').forEach((x) => x.classList.remove('on')); $('#st-year').value = 'all'; load(); });
+      const undated = lt.baseline_minutes > 0 && lt.baseline_minutes === lt.total_minutes;
+      const detail = undated
+        ? `Your lifetime total includes all ${fmtMin(lt.total_minutes,{precise:true})}. Add dates to see charts, or leave these hours undated.`
+        : `${esc(s.range.label)}${platform ? ` on ${esc(plat(platform).label)}` : ''}${estimates === 'exclude' ? ', tracked play only' : ''}. No matching sessions or dated history.`;
+      const show = undated ? '<a class="btn primary" href="/librarian/dates" data-link>Date old games</a>' :
+        range !== 'all' ? '<button class="btn" data-r-all>Show all time</button>' : '<a class="btn" href="/stats?range=all&amp;estimates=include" data-link>Show all activity</a>';
+      body.innerHTML = `<div class="card${undated ? ' undated-hours' : ''}">${emptyState('stats', undated ? 'Your hours have no dates yet' : 'No activity in this view', detail,
+        `${show}<button class="btn" data-st-log>${icon('plus')}Add play</button>`)}</div>`;
+      body.querySelector('[data-r-all]')?.addEventListener('click', () => { range = 'all'; $$('#st-range button').forEach((x) => x.classList.remove('on')); $('#st-year').value = 'all'; load(); });
       body.querySelector('[data-st-log]').addEventListener('click', () => addPlaySheet());
       return;
     }

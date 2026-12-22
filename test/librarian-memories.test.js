@@ -173,7 +173,7 @@ test('Both export formats can pause between chunks without losing games',async t
 
 const playYear=(g,year)=>{
   const e=g.entries[0];
-  return {memory_year:year,expected_year:e.year_options.year,expected_game:g.id,expected_entry:e.ext_id,expected_minutes:e.playtime_min,expected_platform:e.year_options.platform};
+  return {memory_year:year,expected_copy:e.copy_version,expected_year:e.year_options.year,expected_game:g.id,expected_entry:e.ext_id,expected_minutes:e.playtime_min,expected_platform:e.year_options.platform};
 };
 for(const runtime of ['server','ios']){
   for (const minutes of [null,1530]) test(runtime+' • I only remember the year later, '+(minutes?'with':'without')+' hours',async t=>{

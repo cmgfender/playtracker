@@ -1,3 +1,4 @@
+import { catalogConflicts } from './catalog-conflicts.js';
 // Looking ahead: when a game will be finished at the pace it is played, and how long the backlog
 // would take. Both rest on IGDB's typical time to beat, scaled by how this player's finished games
 // compared with it (see paceStats), and on tracked play only: estimated history has no pace.
@@ -78,7 +79,7 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
     const typical = g.ttb_main || g.ttb_extra || 0;
     if (DONE.has(g.status)) return { available: false, reason: 'finished', game_id: g.id };
     if (g.status === 'dropped') return { available: false, reason: 'dropped', game_id: g.id };
-    if (!typical) return { available: false, reason: 'no_typical_time', game_id: g.id };
+    if (!typical || catalogConflicts(db,gameId).has(gameId)) return { available: false, reason: 'no_typical_time', game_id: g.id };
     const pace = paceRatio(db);
     const expected = Math.round(typical * pace.ratio);
     // a replay (finished once, now played again) counts only the play after that finish: the first
@@ -143,7 +144,8 @@ export function backlogReality(db, { now = Date.now() } = {}) {
     const rows = db.prepare(`SELECT g.id, m.ttb_main, m.ttb_extra,
         (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
       FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.status = 'backlog' AND g.hidden = 0`).all();
-    const left = rows.map((x) => { const t = x.ttb_main || x.ttb_extra; return t ? Math.max(0, t * pace.ratio - x.minutes) : null; });
+    const conflicts=catalogConflicts(db);
+    const left = rows.map((x) => { if (conflicts.has(x.id)) return null; const t = x.ttb_main || x.ttb_extra; return t ? Math.max(0, t * pace.ratio - x.minutes) : null; });
     const known = left.filter((x) => x != null).sort((a, b) => a - b);
     const median = known.length ? (known.length % 2 ? known[known.length >> 1] : (known[known.length / 2 - 1] + known[known.length / 2]) / 2) : 0;
     const assumed = known.length >= MIN_PACE_GAMES ? rows.length - known.length : 0;

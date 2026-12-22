@@ -138,9 +138,12 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
 
 // Names can be reused after rotation. Include file identity and change
 // time where available, without reading entire multi-gigabyte databases.
-export function backupVersion(name, st) {
+// Reading must tolerate metadata-only changes (e.g. desktop indexing just
+// after a save). Keep the stricter token for deletion. Restore additionally
+// checks the contents of the previewed database before replacing records.
+export function backupVersion(name, st, read = false) {
   return createHash('sha256').update(JSON.stringify([
-    name, st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.birthtimeMs,
+    name, st.dev, st.ino, st.size, st.mtimeMs, read && st.ino ? null : st.ctimeMs, st.birthtimeMs,
   ])).digest('hex');
 }
 
@@ -153,7 +156,7 @@ export function listBackups(dir) {
   for (const name of names) {
     const kind = SCHEDULED.test(name) ? 'scheduled' : BEFORE_UPGRADE.test(name) ? 'before-upgrade' : BEFORE_RESTORE.test(name) ? 'before-restore' : BEFORE_IMPORT.test(name) ? 'before-import' : ICLOUD.test(name) ? 'icloud' : null;
     if (!kind) continue;
-    try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size, version: backupVersion(name, st) }); } catch { /* removed meanwhile */ }
+    try { const st = fs.statSync(path.join(dir, name)); out.push({ name, kind, at: Math.round(st.mtimeMs), bytes: st.size, version: backupVersion(name, st), read_version: backupVersion(name,st,true) }); } catch { /* removed meanwhile */ }
   }
   // At equal mtimes a numbered suffix is newer than the unsuffixed .db.
   // Locale collation puts underscores before dots in some environments.

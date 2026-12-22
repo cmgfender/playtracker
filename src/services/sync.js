@@ -568,6 +568,7 @@ export class SyncService {
     this.presencePolls = new Map();
     this.confirmedPresence = null; // only a phone requires a new confirmation on each return
     this.presenceState = new Map(); // accountId -> { lastPoll, failures, error }
+    this.refreshEnds = null; // when the iOS app's background refresh runs out of time (syncDue)
     this.presencePaused = false; // the iOS app in the background: no live polls, scheduled syncs only
     this.timer = null;
     this.stopping = false;
@@ -764,6 +765,8 @@ export class SyncService {
       stopped: () => this.stopping || !live() || (optional && this.holdExtras(account)),
       // the iOS app in the background: a refresh has seconds, so a sync reads only a little and saves it
       background: () => this.presencePaused,
+      // how long that refresh still has, when the app said (Infinity: no limit)
+      leftMs: () => this.presencePaused && this.refreshEnds != null ? this.refreshEnds - Date.now() : Infinity,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
       onSteam: (title, gameId) => {
@@ -1298,7 +1301,8 @@ export class SyncService {
         // as one sitting instead of a second session beside a hole of five minutes - unless another
         // game was played in between, or the title has no counter (its span is its session already).
         const back = rejoin ? db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1').get(account.id, String(p.extId)) : null;
-        if (back && back.session_id !== 0 && !lapsed.has(back.id) && now - back.ended_at <= rejoin && !account.state?.unmetered?.[back.ext_id]
+        if (back && back.ended_at > (account.state?.presence_resumed_at ?? -Infinity)
+          && back.session_id !== 0 && !lapsed.has(back.id) && now - back.ended_at <= rejoin && !account.state?.unmetered?.[back.ext_id]
           && !db.prepare('SELECT 1 FROM presence WHERE account_id = ? AND ext_id != ? AND COALESCE(ended_at, last_seen_at) > ? LIMIT 1').get(account.id, back.ext_id, back.ended_at)) {
           db.prepare('UPDATE presence SET ended_at = NULL, last_seen_at = ? WHERE id = ?').run(now, back.id);
           this.plog.info(`${account.platform}/${account.name} is back in ${p.title || p.extId}: the same session goes on`);
@@ -1639,9 +1643,18 @@ export class SyncService {
    * Run every sync that is due now and wait for them (and any already running) to finish. For a
    * host that is not always on (the iOS app's background refresh, a return to the foreground):
    * the 30-second scheduler only runs while the process does. Presence is polled too unless paused.
+   * `seconds` is how long the host can wait: in the background a sync stops reading in time to
+   * save, and the rest is read by the next one.
+   * @param {{ seconds?: number }} [opts]
    */
-  async syncDue() {
+  async syncDue({ seconds } = {}) {
     if (!this.tickOnce || this.stopping) return { ran: 0 };
+    const ends = Number.isFinite(seconds) ? Date.now() + Math.max(0, seconds) * 1000 : null;
+    this.refreshEnds = ends;
+    try { return await this.runDue(); } finally { if (this.refreshEnds === ends) this.refreshEnds = null; }
+  }
+
+  async runDue() {
     // A presence poll can outlast a library read. Keep those promises even
     // when they leave running before the tick ends. Reused jobs count once.
     const pending = new Set(this.running.values());

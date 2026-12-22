@@ -1,4 +1,5 @@
-import { copyVersion } from './copy-review.js';
+import { catalogConflicts } from './catalog-conflicts.js';
+import { copyVersion, absenceVersion } from './copy-review.js';
 // =====================================================================
 // The Checkup (Tidy up): what is missing or looks wrong across the whole library, and what can be
 // filled in from what Vestigo already knows for sure.
@@ -23,7 +24,7 @@ import { lastPlayOf, stillPlaying } from './status.js';
 import { statusSuggestions } from './statussuggest.js';
 import { findDuplicates } from './duplicates.js';
 
-import { filePeriod, knownLaunch, copyRelease, originalPlay, copyPlatform, launchDay, localDay } from './release-evidence.js';
+import { filePeriod, knownLaunch, copyRelease, regionalAlternative, originalPlay, copyPlatform, checkupPlatform, launchDay, localDay } from './release-evidence.js';
 const DAY = 86_400_000;
 /** The key that keeps a game you said is right out of a check. */
 export const checkKey = (check, gameId, version) =>
@@ -41,7 +42,7 @@ const RELEASE_SLACK = 2 * DAY;
 const TOO_LONG = 5;
 const TOO_LONG_MIN = 20 * 60;
 
-const dismissedSet = (db) => new Set(db.prepare("SELECT key FROM dismissed_duplicates WHERE key LIKE 'check:%'").all().map((r) => r.key));
+const dismissedChecks = (db) => new Map(db.prepare("SELECT key,created_at FROM dismissed_duplicates WHERE key LIKE 'check:%'").all().map(r => [r.key,r.created_at]));
 
 /** A playthrough's start, as precisely as it was given: 'YYYY', 'YYYY-MM' or a day. */
 function playthroughStart(e) {
@@ -143,7 +144,7 @@ function fits(g, col, on) {
 }
 
 /** The games a fill would change: [{ game_id, title, cover_url, value, sure, from, at }]. */
-export function fillItems(db, check, { gameId = null, now = Date.now(), dismissed = dismissedSet(db) } = {}) {
+export function fillItems(db, check, { gameId = null, now = Date.now(), dismissed = dismissedChecks(db) } = {}) {
   const spec = FILLS[check];
   if (!spec) return null;
   const one = gameId != null ? ' AND g.id = ?' : '';
@@ -199,12 +200,12 @@ export function launchRepair(e) {
 }
 
 /** The games a finding is about: [{ game_id, title, cover_url, why: {...} }]. */
-export function findingItems(db, check, { gameId = null, now = Date.now(), dismissed = dismissedSet(db) } = {}) {
+export function findingItems(db, check, { gameId = null, now = Date.now(), dismissed = dismissedChecks(db) } = {}) {
   if (!FINDINGS.includes(check)) return null;
   const one = gameId != null ? ' AND g.id = ?' : '';
   const args = gameId != null ? [gameId] : [];
   const out = [];
-  const push = (g, why) => { if (!dismissed.has(checkKey(check, g.id))) out.push({ game_id: g.id, title: g.title, cover_url: g.cover_url ?? null, why }); };
+  const push = (g, why) => { if (check === 'gone' || !dismissed.has(checkKey(check, g.id))) out.push({ game_id: g.id, title: g.title, cover_url: g.cover_url ?? null, why }); };
   if (check === 'before-release') {
     const firsts = firstPlays(db, { gameId });
     // Compare a clue only to the edition attached to its own copy. A
@@ -220,7 +221,8 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
     }
     const hits = new Map();
     const rows = db.prepare(`SELECT e.id,e.title,e.game_id,e.platform,e.meta,e.hist,e.first_played_at,e.last_played_at,e.ext_id,e.account_id,e.baseline_min,g.title AS game_title,g.cover_url,
-        m.name AS igdb_name,m.release_date,(SELECT MIN(a.unlocked_at) FROM achievements a
+        m.name AS igdb_name,m.release_date,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms,
+        (SELECT MIN(a.unlocked_at) FROM achievements a
         WHERE a.entry_id=e.id AND a.unlocked=1 AND a.unlocked_at>0) AS unlocked
       FROM entries e JOIN games g ON g.id=e.game_id LEFT JOIN game_meta m ON m.game_id=g.id AND m.igdb_id IS NOT NULL
       WHERE g.hidden=0 AND e.excluded=0${one}`).all(...args);
@@ -238,7 +240,8 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
       if (released && c.t < released - RELEASE_SLACK && !(hits.get(e.game_id)?.c.t <= c.t)) hits.set(e.game_id,{e,c,released});
     }
     for (const {e,c,released,repair} of hits.values()) {
-      push({id:e.game_id,title:e.game_title,cover_url:e.cover_url}, repair || { first_play:c.on || dayOf(c.t), from:c.from,
+      const alternative = !repair && regionalAlternative(e,e,c.t,released);
+      push({id:e.game_id,title:e.game_title,cover_url:e.cover_url}, repair || { ...(alternative ? {catalog_day:alternative} : {}), first_play:c.on || dayOf(c.t), from:c.from,
         released:released === e.release_date && new Date(released).getUTCHours() === 0 ? new Date(released).toISOString().slice(0,10) : dayOf(released) });
     }
   } else if (check === 'finished-no-play') {
@@ -263,19 +266,25 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
     for (const r of db.prepare(`SELECT e.*, g.title game_title, g.cover_url game_cover, a.name account_name
         FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
         WHERE e.missing_since IS NOT NULL AND e.excluded = 0 AND g.hidden = 0${one} ORDER BY e.missing_since DESC`).all(...args)) {
+      // Older game-wide answers cover only copies already missing when answered.
+      const old = dismissed.get(checkKey(check,r.game_id));
+      if (old != null && old >= r.missing_since && old >= r.first_seen_at) continue;
+      const absence = absenceVersion(r);
+      if (dismissed.has(checkKey(check,r.game_id,absence))) continue;
       const version = copyVersion(r);
-      // New decisions are about one absence. Preserve earlier game-wide answers.
       if (dismissed.has(checkKey(check,r.game_id,version))) continue;
       push({ id:r.game_id, title:r.game_title, cover_url:r.game_cover }, {
-        entry_id:r.id, copy_version:version, platform:r.platform, account_name:r.account_name,
+        entry_id:r.id, copy_version:version, absence_version:absence, platform:r.platform,
+        system:checkupPlatform(r), account_name:r.account_name,
         minutes:r.playtime_min, since:r.missing_since,
       });
     }
   } else if (check === 'too-long') {
+    const conflicts=catalogConflicts(db,gameId);
     for (const g of db.prepare(`SELECT g.id, g.title, g.cover_url, MAX(COALESCE(m.ttb_complete, 0), COALESCE(m.ttb_extra, 0), COALESCE(m.ttb_main, 0)) ttb,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
         FROM games g JOIN game_meta m ON m.game_id = g.id WHERE g.hidden = 0 AND m.igdb_id IS NOT NULL${one}`).all(...args)) {
-      if (g.ttb > 0 && g.minutes >= TOO_LONG_MIN && g.minutes > g.ttb * TOO_LONG) push(g, { minutes: g.minutes, typical: g.ttb, times: Math.round(g.minutes / g.ttb) });
+      if (!conflicts.has(g.id) && g.ttb > 0 && g.minutes >= TOO_LONG_MIN && g.minutes > g.ttb * TOO_LONG) push(g, { minutes: g.minutes, typical: g.ttb, times: Math.round(g.minutes / g.ttb) });
     }
   } else if (check === 'no-details') {
     // only once game details are in use (some game matched): with them off, every game would be listed
@@ -289,7 +298,7 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
 /** Library health, every check's count and a few covers: GET /librarian. */
 export function libraryCheckup(db, { now = Date.now() } = {}) {
   return keptMemo(db, `librarian:${dayOf(now)}`, () => {
-    const dismissed = dismissedSet(db);
+    const dismissed = dismissedChecks(db);
     const sample = (list) => list.slice(0, 4).map((x) => ({ game_id: x.game_id, title: x.title, cover_url: x.cover_url }));
     const fills = Object.keys(FILLS).map((id) => {
       const items = fillItems(db, id, { now, dismissed });
@@ -327,7 +336,7 @@ export function libraryCheckup(db, { now = Date.now() } = {}) {
 export function gameCheckup(db, gameId, { now = Date.now() } = {}) {
   const g = db.prepare(`SELECT id, title, cover_url, status, hidden, ${DATE_FIELDS.join(', ')} FROM games WHERE id = ?`).get(gameId);
   if (!g) return null;
-  const dismissed = dismissedSet(db);
+  const dismissed = dismissedChecks(db);
   const fills = Object.keys(FILLS).map((id) => ({ id, item: fillItems(db, id, { gameId, now, dismissed })[0] || null })).filter((x) => x.item);
   const findings = FINDINGS.flatMap(id => findingItems(db, id, { gameId, now, dismissed }).map(item => ({ id, item })));
   const sug = statusSuggestions(db, { now }).items.find((x) => x.game_id === gameId) || null;
@@ -339,7 +348,8 @@ export function gameCheckup(db, gameId, { now = Date.now() } = {}) {
   const last = lastPlayOf(db, gameId, { counted: true });
   // days: what the clues of when it was played are, oldest first (for the strip on the page)
   const marks = [];
-  if (meta?.release_date) marks.push({ key: 'released', at: meta.release_date });
+  const comparable=meta && !catalogConflicts(db,gameId).has(gameId);
+  if (comparable && meta.release_date) marks.push({ key: 'released', at: meta.release_date });
   for (const x of f?.firsts || []) if (x.t) marks.push({ key: `first_${x.from}`, at: x.t, on:x.on, entry_id: x.entry_id });
   if (f?.first_unlock) marks.push({ key: 'first_achievement', at: f.first_unlock });
   const seen = db.prepare('SELECT MIN(first_seen_at) t FROM entries WHERE game_id = ? AND account_id IS NOT NULL AND excluded = 0').get(gameId).t;
@@ -353,8 +363,8 @@ export function gameCheckup(db, gameId, { now = Date.now() } = {}) {
     game_id: g.id, title: g.title,
     first_play: f ? { sure: f.sure, likely: f.likely, first_unlock: f.first_unlock, unknown_copies: f.unknown_copies, firsts: f.firsts } : null,
     last_played_at: last, last_played_on:lastOn,
-    release: meta?.release_date ? { at: meta.release_date, from: 'igdb' } : null,
-    typical_minutes: meta ? { main: meta.ttb_main ?? null, extra: meta.ttb_extra ?? null, complete: meta.ttb_complete ?? null } : null,
+    release: comparable && meta.release_date ? { at: meta.release_date, from: 'igdb' } : null,
+    typical_minutes: comparable ? { main: meta.ttb_main ?? null, extra: meta.ttb_extra ?? null, complete: meta.ttb_complete ?? null } : null,
     details: meta ? { matched: meta.igdb_id != null, name: meta.name ?? null, by: meta.matched_by } : null,
     marks,
     suggestions: {
