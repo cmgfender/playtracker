@@ -1,6 +1,6 @@
 import { backupLabels, backupSize } from './backups.js';
 import {
-  $, $$, esc, fmtMin, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
+  $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
@@ -436,14 +436,31 @@ export async function settings(view, stale) {
           ${sw('auto_merge_titles', 'Auto-group same titles', 'Same game on Steam/Xbox/PSN becomes one library entry (editions & platform tags ignored)')}
         </div>
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
-          <p class="small muted" style="margin-top:-6px">Bring in play from a spreadsheet, another tracker, a Switch and so on. Hours without sessions become <b>history</b>: counted in your lifetime, never as a burst in your charts.</p>
-          <details style="margin:-4px 0 12px"><summary class="small muted" style="cursor:pointer">CSV columns</summary><p class="small muted" style="margin:6px 0 0"><code>title</code>, <code>platform</code>, <code>playtime_hours</code> or <code>playtime_minutes</code>, <code>last_played</code>, <code>status</code>, <code>rating</code>, <code>notes</code>, and to date the hours <code>first_played</code>, <code>date_added</code> and <code>play_count</code>. For 90 minutes, enter <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in the hours column. JSON may include per-game <code>sessions</code>.</p></details>
-          <label class="btn" style="cursor:pointer">${icon('upload')}Choose CSV / JSON / GameTrack .zip / Yamtrack CSV<input type="file" id="imp-file" class="vh" accept=".csv,.json,.txt,.zip,text/csv,application/json,application/zip"></label>
-          <p class="tiny muted" style="margin:8px 0 0">GameTrack: in GameTrack choose Settings › Export, then pick the .zip here. Unlock times date your synced games' history; hours no account here tracks are added as history; nothing is counted twice.</p>
-          <p class="tiny muted" style="margin:6px 0 0">TrueAchievements (Xbox games past Xbox's list): Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. Open your Game collection on trueachievements.com, run the script at <a href="/tools/trueachievements.js" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">/tools/trueachievements.js</a> in the browser console, then paste what it copies below or pick the .json it saves. Synced Xbox games gain only missing unlocks; played games Xbox no longer lists come in with their achievements.</p>
-          <p class="tiny muted" style="margin:6px 0 0">Yamtrack: in Yamtrack choose Settings › Import / Export › Export CSV, then pick it here. Its games come in with their time, status, score and notes; films, shows and books are left out.</p>
-          <details id="imp-paste" style="margin-top:12px"><summary class="small muted" style="cursor:pointer">…or paste</summary><textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" placeholder="title,platform,playtime_hours,status&#10;Hades,switch,42,completed" style="margin-top:8px"></textarea><button class="btn sm" id="imp-go" style="margin-top:8px">Preview pasted data</button></details>
-          <div id="imp-r" class="small" style="margin-top:10px;overflow-wrap:anywhere" aria-live="polite"></div>
+          <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
+          <div class="imp-upload">
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" accept=".csv,.tsv,.json,.txt,.zip,text/csv,text/tab-separated-values,application/json,application/zip"></label>
+            <div class="small muted">CSV, TSV, JSON or a GameTrack ZIP</div>
+          </div>
+          <details id="imp-paste"><summary>Paste from a spreadsheet or JSON</summary>
+            <p class="small muted">Include your column names in the first row. A title is enough if you don’t know the hours.</p>
+            <textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" rows="4" placeholder="title,platform,playtime_hours&#10;Hades,Switch,42"></textarea>
+            <button class="btn" id="imp-go">Preview pasted data</button>
+          </details>
+          <div id="imp-r" class="small" tabindex="-1" aria-live="polite"></div>
+          <details class="imp-guide"><summary>How to format a spreadsheet</summary>
+            <p>Use one game per row. Copy cells directly from your spreadsheet or save as CSV. Put quotes around a name or number that contains a comma in a comma-separated file.</p>
+            <pre>title,platform,playtime_hours
+"Lake, Side",PC,1.5
+Hades,Switch,
+Celeste,PC,1:30</pre>
+            <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
+            <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
+          </details>
+          <details class="imp-guide"><summary>Moving from another tracker</summary>
+            <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
+            <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
+            <p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>
+          </details>
         </div>
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. Both leave out hours estimated from achievements, so your playtime may look lower after import.</p>
@@ -561,7 +578,7 @@ export async function settings(view, stale) {
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
   const repeatSummary = r => {
     if (!r.unchanged || r.unchanged !== r.games || r.file_corrections?.length || r.kept_hours || r.protected_hours?.length
-      || r.raised_synced || r.kept_sessions || r.kept_plays || r.invalid_playtimes || r.entries_created || r.entries_updated
+      || r.raised_synced || r.kept_sessions || r.kept_plays || r.skipped_sessions || r.invalid_playtimes || r.entries_created || r.entries_updated
       || r.synced_updated || r.details_filled || r.sessions || r.sessions_restored || r.warnings?.length) return '';
     if (!r.skipped) return '<li>Nothing new — everything in this file is already here.</li>';
     const readable = r.unchanged === 1 ? 'The readable row is' : 'All ' + r.unchanged + ' readable rows are';
@@ -575,10 +592,11 @@ export async function settings(view, stale) {
       ${li(r.file_corrections?.length, 'The file includes different totals. Your hours stay in place unless you choose to change them after import.')}
       ${li(r.entries_created, `${r.entries_created} new game entr${r.entries_created === 1 ? 'y' : 'ies'}`)}
       ${li(r.entries_updated, `${r.entries_updated} existing manual or imported entr${r.entries_updated === 1 ? 'y' : 'ies'} joined (totals only grow, never shrink)`)}
-      ${li(r.sessions, `${r.sessions} session${r.sessions === 1 ? '' : 's'} (${fmtMin(r.tracked_minutes)})`)}
-      ${li(r.baseline_minutes, `${fmtMin(r.baseline_minutes)} added as history`)}
+      ${li(r.sessions, `${r.sessions} session${r.sessions === 1 ? '' : 's'} (${exactPlaytime(r.tracked_minutes)})`)}
+      ${li(r.baseline_minutes, `${exactPlaytime(r.baseline_minutes)} ${r.library?.after?.excluded_minutes > r.library?.before?.excluded_minutes ? 'in history, including excluded copies' : 'added as history'}`)}
       ${li(r.kept_sessions, `<span style="color:var(--warn)">Keeping your edits to ${plural(r.kept_sessions, 'session')} for ${(r.kept_session_titles || []).map(esc).join(', ')}. Changed or deleted sessions won’t be added again.</span>`)}
       ${li(r.kept_plays, `<span style="color:var(--warn)">${plural(r.kept_plays, 'saved play')} differ${r.kept_plays === 1 ? 's' : ''} from this file. Your version stays. No extra time will be added for ${(r.kept_play_titles || []).map(esc).join(', ')}${r.kept_plays > 5 ? ' and others' : ''}. Open the game to review your play history.</span>`)}
+      ${li(r.skipped_sessions, `<span style="color:var(--warn)">${plural(r.skipped_sessions,'session')} left out because the date or duration was invalid or in the future. Check ${(r.skipped_session_titles || []).map(esc).join(', ')}. Valid sessions and usable totals still count.</span>`)}
       ${li(r.invalid_playtimes, `<span style="color:var(--warn)">Couldn’t read ${plural(r.invalid_playtimes, 'playtime total')}. These totals won’t count. Existing time and valid sessions are kept. Check ${(r.invalid_playtime_titles || []).map(esc).join(', ')}${r.invalid_playtimes > 5 ? ' and others' : ''}.</span>`)}
       ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} new details such as dates, ratings or favorites. Your existing details are kept.`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
@@ -589,11 +607,11 @@ export async function settings(view, stale) {
     const i = r.import || {};
     const added = r.hours_added || [];
     // the one part that adds time: named, so a game counted twice is seen before it happens
-    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${fmtMin(a.minutes)}, ${esc(a.platform === 'switch' ? 'Switch' : a.platform === 'psn' ? 'PlayStation' : a.platform === 'xbox' ? 'Xbox' : a.platform === 'steam' ? 'Steam' : 'PC')}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
+    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${exactPlaytime(a.minutes)}, ${esc(a.platform === 'switch' ? 'Switch' : a.platform === 'psn' ? 'PlayStation' : a.platform === 'xbox' ? 'Xbox' : a.platform === 'steam' ? 'Steam' : 'PC')}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
     return `<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(true, `${r.gametrack_games.toLocaleString()} GameTrack games read`)}
       ${li(r.skipped_synced, `${r.skipped_synced} game${r.skipped_synced === 1 ? '' : 's'} your accounts here already count: ${r.skipped_synced === 1 ? 'its hours are' : 'their hours are'} not added again`)}
-      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${fmtHours(i.baseline_minutes || 0)}h added as history${named}`)}
+      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(i.baseline_minutes || 0)} added as history${named}`)}
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
       ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${r.anchored_entries} games` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
@@ -614,13 +632,40 @@ export async function settings(view, stale) {
   // before reading a file or waiting for the preview to return.
   const current = id => id === selection && !stale() && signedIn();
   const importError = message => `<div class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(message)}</div>`;
+  // Keep feedback and actions clear of both fixed bars. If the person
+  // moved elsewhere while a request ran, leave their focus alone.
+  const revealImport = () => {
+    const el = document.activeElement;
+    if (el && el !== document.body && ![out, fileInput, previewButton, pasted].includes(el)) return;
+    out.focus({preventScroll:true});
+    out.scrollIntoView({block:'start'});
+  };
+  const showProblem = message => {
+    out.innerHTML = importError(message);
+    revealImport();
+  };
   const correctionList = (r, preview) => !r.file_corrections?.length ? '' :
     `<details open><summary>Review hours from this file (${r.file_corrections.length})</summary>
       ${r.file_corrections.map((x, i) => `<div class="row wrap" style="margin-top:8px">
         <div class="grow"><b>${esc(x.title)} · ${esc(x.account || plat(x.platform).label)}</b>
         <div class="small">Here ${exactPlaytime(x.before)} · File ${exactPlaytime(x.after)}</div></div>
         ${preview ? '' : `<button type="button" class="btn sm" id="imp-review-${i}">Review hours</button>`}</div>`).join('')}</details>`;
-  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created' }) => {
+  const impact = r => {
+    const {before, after} = r.library || {};
+    if (!before || !after || ![before,after].every(v => ['games','minutes','excluded_minutes'].every(key => Number.isSafeInteger(v[key]) && v[key] >= 0))) return '';
+    const total = (name, value) => `<div><span class="tiny muted">${name}</span><strong>${exactPlaytime(value.minutes)}</strong>${plural(value.games, 'game')}</div>`;
+    const added = after.excluded_minutes - before.excluded_minutes;
+    const delta = after.minutes - before.minutes;
+    const comparison = `<div class="imp-totals">${total(r.dry_run ? 'In your library' : 'Before', before)}${total(r.dry_run ? 'After import' : 'Now', after)}</div>`;
+    // The history line already shows the full increase for a simple import.
+    if (!added && delta > 0 && delta === r.baseline_minutes && !r.sessions) return comparison;
+    const counted = delta > 0 ? `${exactPlaytime(delta)} more lifetime play.`
+      : delta < 0 ? `${exactPlaytime(-delta)} less lifetime play.` : 'Lifetime hours stay the same.';
+    return `${comparison}
+      <div class="small">${counted}${added > 0 ? ` ${exactPlaytime(added)} of new play stays excluded from totals.` : ''}</div>`;
+  };
+  const query = (dry, previewId) => dry ? '?dry_run=true' : previewId ? '?if_preview=' + encodeURIComponent(previewId) : '';
+  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created', fromPaste = false }) => {
     const id = selection;
     const valid = (r, preview) => [count, detail].every(key => Number.isSafeInteger(r?.[key]) && r[key] >= 0)
       && (preview ? r.dry_run === true : r.dry_run === undefined || r.dry_run === false);
@@ -633,17 +678,19 @@ export async function settings(view, stale) {
         return;
       }
       if (!p[count]) {
-        out.innerHTML = `<div class="card"><b>No games to import</b>${summary(p)}<p>Check that the file contains games and each game has a title, then preview again.</p></div>`;
+        out.innerHTML = `<div class="card"><b>No games to import</b>${summary(p)}<p>${p.other_media ? 'Only games transfer from Yamtrack. Choose an export with games to continue.' : 'Check that the file contains games and each game has a title, then preview again.'}</p></div>`;
         return;
       }
-      out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${summary(p)}${correctionList(p, true)}
-        ${p.protected_hours?.length ? `<p>Your Librarian corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${fmtMin(x.reported)} reported, ${fmtMin(x.counted)} counted</div>`).join('')}` : ''}
+      out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${impact(p)}${summary(p)}${correctionList(p, true)}
+        ${p.protected_hours?.length ? `<p>Your Librarian corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports fill gaps and add history. Your existing details stay in place.</div>
         <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
       $('#imp-cancel').addEventListener('click', () => {
         if (!current(id)) return;
         selection++;
         out.innerHTML = '';
+        const back = fromPaste && $('#imp-paste').open ? pasted : fileInput;
+        back.focus();
       });
       $('#imp-apply').addEventListener('click', async () => {
         if (!current(id) || importing) return;
@@ -653,10 +700,10 @@ export async function settings(view, stale) {
         controls.forEach(el => { el.disabled = true; });
         out.innerHTML = '<span class="pulse muted">Importing…</span>';
         try {
-          const r = await send(false);
+          const r = await send(false, p.preview_id);
           if (!current(write)) return;
           if (!valid(r, false) || r[count] !== p[count]) throw new Error('Missing import receipt');
-          out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Imported ${esc(label)}</b>${summary(r)}${correctionList(r, false)}<a class="btn sm" style="margin-top:10px" href="/library" data-link>View library</a></div>`;
+          out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Imported ${esc(label)}</b>${impact(r)}${summary(r)}${correctionList(r, false)}<a class="btn sm" style="margin-top:10px" href="/library" data-link>View library</a></div>`;
           for (const [i, x] of (r.file_corrections || []).entries()) {
             const button = $('#imp-review-' + i);
             button.addEventListener('click', () => {
@@ -672,36 +719,48 @@ export async function settings(view, stale) {
             });
           }
         } catch (e) {
-          if (current(write)) out.innerHTML = importError(e.status >= 400 && e.status < 500
-            ? e.message : 'Couldn’t confirm the import. Check your library before previewing this file again.');
+          if (!current(write)) return;
+          if (e.status === 412) {
+            out.innerHTML = `<div class="card"><b>Review the changes again</b><p>${esc(e.message)}</p>
+              <button class="btn" type="button" id="imp-recheck">Preview again</button></div>`;
+            $('#imp-recheck').addEventListener('click', () => {
+              if (!current(write) || importing) return;
+              selection++;
+              previewThenApply({label, send, summary, count, detail, fromPaste});
+            });
+          } else if (e.status >= 400 && e.status < 500) out.innerHTML = importError(e.message);
+          else out.innerHTML = importError('Couldn’t confirm the import. Check your library before previewing this file again.') +
+            '<a href="/library" data-link class="btn sm">Check library</a>';
         } finally {
           importing = false;
           controls.forEach(el => { el.disabled = false; });
+          if (current(write)) revealImport();
         }
       });
     } catch (e) { if (current(id)) out.innerHTML = importError(e.message); }
+    finally { if (current(id)) revealImport(); }
   };
   const taSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(true, `${plural(r.games, 'game')} in this TrueAchievements collection`)}
       ${li(r.matched, `${plural(r.matched, 'game')} your Xbox account already syncs${r.matched_by_score || r.matched_by_time ? ` (${[r.matched_by_score ? `${r.matched_by_score} found by the achievements earned` : '', r.matched_by_time ? `${r.matched_by_time} by time played` : ''].filter(Boolean).join(', ')}, as their names differ)` : ''}: ${r.achievements_imported || r.achievements_updated ? 'they gain only the unlocks Xbox has not listed' : 'nothing to add'}`)}
-      ${li(r.hours_raised, `${plural(r.hours_raised, 'game')} gain${r.hours_raised === 1 ? 's' : ''} the Xbox time Xbox no longer reports (${Math.round(r.history_minutes / 60)} h in all, as history: dated from your unlocks, never as play this week)`)}
+      ${li(r.hours_raised, `${plural(r.hours_raised, 'game')} gain${r.hours_raised === 1 ? 's' : ''} the Xbox time Xbox no longer reports (${exactPlaytime(r.history_minutes)} in all, as history: dated from your unlocks, never as play this week)`)}
       ${li(r.joined_imported, `${plural(r.joined_imported, 'game')} an earlier import brought in gain ${r.joined_imported === 1 ? 'its' : 'their'} achievement list`)}
       ${li(r.created, `${plural(r.created, 'game')} Xbox no longer lists added as Xbox games`)}
       ${li(r.achievements_imported || r.achievements_updated, `${r.achievements_imported} achievements added, ${r.achievements_updated} given an unlock or detail`)}
       ${li(r.skipped, `<span class="muted">${plural(r.skipped, 'game')} you own but never played left out</span>`)}
       ${li(r.skipped_apps, `<span class="muted">${plural(r.skipped_apps, 'app')} (Netflix and the like) left out</span>`)}
       ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'Xbox One / Series game')} not found under ${r.left_out === 1 ? 'its' : 'their'} TrueAchievements name left out, so no hours are counted twice: your Xbox account lists ${r.left_out === 1 ? 'it' : 'them'} under another name</span>`)}
-    </ul>${r.raised_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Hours added</summary><p class="small" style="margin:6px 0 0">${r.raised_titles.map((x) => `${esc(x.title)} ${Math.round(x.from / 60)} h to ${Math.round(x.to / 60)} h`).join(', ')}</p></details>` : ''}${r.left_out_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Left out</summary><p class="small" style="margin:6px 0 0">${r.left_out_titles.map(esc).join(', ')}</p></details>` : ''}${r.created_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Games added</summary><p class="small" style="margin:6px 0 0">${r.created_titles.map(esc).join(', ')}</p></details>` : ''}
+    </ul>${r.raised_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Hours added</summary><p class="small" style="margin:6px 0 0">${r.raised_titles.map((x) => `${esc(x.title)} ${exactPlaytime(x.from)} to ${exactPlaytime(x.to)}`).join(', ')}</p></details>` : ''}${r.left_out_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Left out</summary><p class="small" style="margin:6px 0 0">${r.left_out_titles.map(esc).join(', ')}</p></details>` : ''}${r.created_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Games added</summary><p class="small" style="margin:6px 0 0">${r.created_titles.map(esc).join(', ')}</p></details>` : ''}
     ${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below), and importing the same collection again changes nothing.</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)}.</div>` : ''}`;
   const doImport = (text, name = '') => {
     let body; let headers = {};
     const isJson = /\.json$/i.test(name) || /^\s*[[{]/.test(text);
-    try { body = isJson ? JSON.parse(text.replace(/^\uFEFF/, '')) : text; } catch { out.innerHTML = importError('That file is not valid JSON'); return; }
+    try { body = isJson ? JSON.parse(text.replace(/^\uFEFF/, '')) : text; } catch { showProblem('That file is not valid JSON. Check for missing quotes, commas or brackets and try again.'); return; }
     if (isJson && body && body.source === 'trueachievements' && Array.isArray(body.games)) {
-      return previewThenApply({ label: name || 'TrueAchievements collection', summary: taSummary, detail: 'matched', send: (dry) => api(`/import/trueachievements${dry ? '?dry_run=true' : ''}`, { method: 'POST', body }) });
+      return previewThenApply({ fromPaste: !name, label: name || 'TrueAchievements collection', summary: taSummary, detail: 'matched', send: (dry, id) => api(`/import/trueachievements${query(dry, id)}`, { method: 'POST', body }) });
     }
     if (!isJson) headers = { 'Content-Type': 'text/csv' };
-    return previewThenApply({ label: name || 'pasted data', send: (dry) => api(`/import${dry ? '?dry_run=true' : ''}`, { method: 'POST', body, headers }), summary: fileSummary });
+    return previewThenApply({ fromPaste: !name, label: name || 'pasted data', send: (dry, id) => api(`/import${query(dry, id)}`, { method: 'POST', body, headers }), summary: fileSummary });
   };
   // a Yamtrack export names media_type and media_id in its header
   const isYamtrack = (text) => { const h = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0].toLowerCase(); return /\bmedia_type\b/.test(h) && /\bmedia_id\b/.test(h); };
@@ -711,12 +770,12 @@ export async function settings(view, stale) {
     ${r.matches ? `<p class="small muted" style="margin:6px 0 0">${plural(r.matches, 'game')} ${r.matches === 1 ? 'takes' : 'take'} the IGDB entry Yamtrack has (details arrive with the next IGDB lookup).</p>` : ''}
     ${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below).</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)}.</div>` : ''}`;
   const doYamtrack = (text, name) => previewThenApply({
-    label: name, summary: yamtrackSummary, count: 'yamtrack_games',
-    send: (dry) => api(`/import/yamtrack${dry ? '?dry_run=true' : ''}`, { method: 'POST', body: text, headers: { 'Content-Type': 'text/csv' } }),
+    fromPaste: !name, label: name || 'pasted data', summary: yamtrackSummary, count: 'yamtrack_games',
+    send: (dry, id) => api(`/import/yamtrack${query(dry, id)}`, { method: 'POST', body: text, headers: { 'Content-Type': 'text/csv' } }),
   });
   const doGameTrack = (file) => previewThenApply({
     label: file.name, summary: gameTrackSummary, count: 'gametrack_games', detail: 'imported_titles',
-    send: (dry) => api(`/import/gametrack${dry ? '?dry_run=true' : ''}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
+    send: (dry, id) => api(`/import/gametrack${query(dry, id)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
   });
   fileInput.addEventListener('change', async () => {
     const f = fileInput.files[0];
@@ -727,7 +786,7 @@ export async function settings(view, stale) {
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let text;
     try { text = await f.text(); } catch {
-      if (current(id)) out.innerHTML = importError('Couldn’t read this file. Check that it’s downloaded, then choose it again.');
+      if (current(id)) showProblem('Couldn’t read this file. Check that it’s downloaded, then choose it again.');
       return;
     }
     if (!current(id)) return;
@@ -742,8 +801,8 @@ export async function settings(view, stale) {
     if (importing) return;
     selection++;
     const text = pasted.value;
-    if (!text.trim()) { out.innerHTML = importError('Paste a CSV or JSON export to preview it.'); return; }
-    return isYamtrack(text) ? doYamtrack(text, 'pasted data') : doImport(text);
+    if (!text.trim()) { showProblem('Paste a CSV or JSON export to preview it.'); return; }
+    return isYamtrack(text) ? doYamtrack(text) : doImport(text);
   });
   $('#pw-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
