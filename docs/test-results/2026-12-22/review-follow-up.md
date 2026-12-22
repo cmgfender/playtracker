@@ -13,3 +13,9 @@ The first Node 22 and 24 runs on both drafts found the same five failures. The e
 | The TV clock test expected four calendar minutes from a two-minute estimate split over four days. | Require the calendar to match the report, with two one-minute allocations and 83 minutes overall. Keep the separate assertions for timed play, untimed play and the weekday grid. |
 
 Local verification included 46 sample, account, chart and release checks, 15 large database checks with 20,000 games and 200,000 sessions, and 10 browser and asset checks for Home and the interface. All passed, including the report timing, export and backup checks. A first attempt at the export tests needed reference handling in the local in-memory HTTP fixture. The request handler and export tests were unchanged. Local lint and type checks passed. These focused sets overlap earlier runs.
+
+## Phone and browser checks
+
+The game page with 3,000 sessions ran 32 pixels past the existing phone height limit. Smaller gaps between cards kept all ten recent sessions within the unchanged limit. Settings now gets its contrast checks in each open section. System checks the version and time zone separately. The phone checks cover the first-visit shortcuts, dismissing the overview, returning to Today and signing out with a single unplayed game. The focused layout and password runs passed, and all 978 contrast measurements met their thresholds.
+
+**Open finding at the review cutoff.** The broader browser run stopped before completion. In both server and device browser layouts the stale-history test in `test/suite/ui-e2e-copy-reconnect.test.js` received HTTP 409 when acting on a replaced tracker. It did not see the expected “This copy changed or was replaced” message within five seconds. The rejected request does not establish whether a different warning appeared or whether the display needs a fix. Both cases remain unresolved.
