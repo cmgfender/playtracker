@@ -276,7 +276,7 @@ and set a library password before enabling it on a shared network.
 
 Use JPG, PNG, WebP, MP4, M4V, MOV or WebM. Playback depends on the browser and codec. Preserve the
 Steam `remote/<app id>/screenshots` structure when copying files. Vestigo also recognizes game titles
-in filenames. Check **Review** for ambiguous releases and timing suggestions. A modified date can
+in filenames from Xbox, PlayStation, NVIDIA and Windows. Nintendo Switch files carry only a time. Check **Review** for ambiguous releases and timing suggestions. A modified date can
 change when you copy a file. Time alone never assigns a game. Choose **Select** on several items
 to assign them together. **Leave unassigned** keeps the item in **All** and removes it from
 **Review** until you restore automatic matching. Search by title and platform together,
@@ -286,8 +286,10 @@ folder and review the selection again. A changed game or platform also stops the
 The server scans when you open the server folder and caches its index for five minutes. It skips symlinks,
 hard links, dotfiles and thumbnail folders. It stops at 10,000 files, 30,000 entries or 10 levels
 of folders. Time suggestions use up to 50,000 recent records. Files stay on disk. Only corrections
-are saved in the library database. Moving or replacing a file can require a new match. Clear the
-variable and restart to disable folder access.
+are saved in the library database. A choice stays with its file through a restart, Unraid's mover
+or a new host path, and with its game when you rename it, merge it or add a platform. Renaming,
+moving within the folder or replacing a file can require a new match. Clear the variable and
+restart to disable folder access.
 
 ## Importing history
 

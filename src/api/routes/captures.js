@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { env } from '../../env.js';
 import { HttpError } from '../../util.js';
-import { captureCatalog, captureMatcher } from '../../services/capture-match.js';
+import { captureCatalog, captureMatcher, captureCopies } from '../../services/capture-match.js';
 
 const types = new Map(Object.entries({
   '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp',
@@ -15,13 +15,52 @@ const version = (id,choice) => key([id,choice ?? null]);
 const missing = () => new HttpError(404,'Capture unavailable. Refresh the folder and try again.');
 const unavailable = () => new HttpError(409,'Can’t read the captures folder. Check the server mount and read permission.');
 const maxFiles = 10000;
+/**
+ * The game a saved choice means today. A new title, or one more platform added to the game, keeps
+ * it; a game whose platforms were all replaced is another release and asks again. A game that is
+ * gone (merged into another, or a library rebuilt from its accounts) is found by the copies it held.
+ */
+function chosenGame(choice,valid,holders) {
+  const game=valid.get(choice.game);
+  if (game && game.created===choice.created) {
+    return !choice.systems?.length || choice.systems.some(s=>game.systems.includes(s)) ? game : null;
+  }
+  const heirs=new Set((choice.copies || []).flatMap(copy=>holders.get(copy) || []));
+  return heirs.size===1 ? [...heirs][0] : null;
+}
 function sameSystems(snapshot, current) {
   if (!Array.isArray(snapshot) || !snapshot.every(s=>typeof s==='string')) return false;
   const names=new Set(snapshot);
   return names.size===current.length && current.every(s=>names.has(s));
 }
 
-async function scan(root) {
+// Unraid's user shares hand out new inode numbers after a restart, and its
+// mover gives a file another inode and creation time while its name, size and
+// modified time stay. Those last three identify a capture, so a match survives
+// both. Seconds, because copy tools and network shares drop the fraction.
+const seconds = stat => Math.floor(stat.mtimeMs/1000);
+const stampOf = file => file.dev+':'+file.ino+':'+file.birth;
+
+// The first and last 64 KB tell a moved file from a different one that has the
+// same name, size and time. Only files with a saved choice are ever read here.
+const sample = 65536;
+async function contentKey(file) {
+  const handle=await fs.promises.open(file.filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try {
+    const hash=createHash('sha256').update(String(file.size));
+    for (const at of file.size>sample ? [0,Math.max(sample,file.size-sample)] : [0]) {
+      const {bytesRead,buffer}=await handle.read(Buffer.alloc(sample),0,sample,at);
+      hash.update(buffer.subarray(0,bytesRead));
+    }
+    return hash.digest('hex');
+  } finally { await handle.close(); }
+}
+async function inBatches(list,work) {
+  for (let i=0;i<list.length;i+=16) await Promise.all(list.slice(i,i+16).map(work));
+}
+
+async function scan(configured) {
+  let root;
   const files = new Map();
   let skipped = 0, visited = 0, partial = false;
   // No request can supply a filesystem path. Only scan the administrator's
@@ -40,18 +79,19 @@ async function scan(root) {
         const stat=await fs.promises.lstat(filename);
         if (!stat.isFile() || !stat.size || stat.nlink!==1) continue;
         const relative=path.relative(root,filename);
-        // A copy tool can replace a capture while preserving size and mtime.
-        // Keep its identity tied to the original file without reading media.
-        const id=key([root,relative,stat.size,stat.mtimeMs,stat.ino,stat.birthtimeMs]);
+        const id=key([relative.split(path.sep).join('/'),stat.size,seconds(stat)]);
         files.set(id,{id,name:entry.name,filename,relative,type,size:stat.size,mtime:stat.mtimeMs,birth:stat.birthtimeMs,dev:stat.dev,ino:stat.ino});
       } catch { skipped++; }
     }
   }
   try {
-    if (!path.isAbsolute(root) || root===path.parse(root).root || (await fs.promises.realpath(root))!==root) throw unavailable();
+    if (!path.isAbsolute(configured)) throw unavailable();
+    // The administrator may name the folder through a link. Links inside it are still skipped.
+    root=await fs.promises.realpath(configured);
+    if (root===path.parse(root).root) throw unavailable();
     await visit(root,0);
   } catch { throw unavailable(); }
-  return {files,partial,skipped};
+  return {root,files,partial,skipped};
 }
 
 export function byteRange(value,size) {
@@ -64,10 +104,10 @@ export function byteRange(value,size) {
   return {start,end};
 }
 
-function unchanged(file,stat) {
-  return stat.isFile() && stat.nlink===1 && stat.ino===file.ino && stat.dev===file.dev &&
-    stat.size===file.size && stat.mtimeMs===file.mtime && stat.birthtimeMs===file.birth;
-}
+// Enough to show a file: an inode number may change while it is listed.
+const sameFile = (file,stat) => stat.isFile() && stat.nlink===1 && stat.size===file.size && seconds(stat)===seconds({mtimeMs:file.mtime});
+// To save a choice, it has to be the very file that was listed.
+const unchanged = (file,stat) => sameFile(file,stat) && stampOf(file)===stampOf({dev:stat.dev,ino:stat.ino,birth:stat.birthtimeMs});
 
 async function media(c,root,file) {
   let handle;
@@ -75,7 +115,7 @@ async function media(c,root,file) {
     if (await fs.promises.realpath(file.filename)!==file.filename || !file.filename.startsWith(root+path.sep)) throw missing();
     handle=await fs.promises.open(file.filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
     const stat=await handle.stat();
-    if (!unchanged(file,stat) || await fs.promises.realpath(file.filename)!==file.filename) throw missing();
+    if (!sameFile(file,stat) || await fs.promises.realpath(file.filename)!==file.filename) throw missing();
     const range=byteRange(c.req.headers.range,file.size);
     if (!range) {
       c.stream(416,file.type,{'Content-Range':'bytes */'+file.size});
@@ -100,6 +140,7 @@ export function registerCaptures(router,app) {
   const configured=env('CAPTURES_DIR','').trim();
   const root=configured ? path.normalize(configured).replace(/[/\\]+$/,'') : '';
   let index=null, pending=null, scanned=0;
+  const checked=new Map(); // file id -> { stamp, content }: read once for each move or restart
   async function current(refresh=false) {
     if (!root) throw missing();
     if (pending) return pending;
@@ -115,6 +156,19 @@ export function registerCaptures(router,app) {
     }
   }
   function links() { return app.settings.get('capture_links_v1') || {}; }
+  /** Read the files whose saved choice was made before they moved, or before a restart. */
+  async function recognize(files,saved) {
+    await inBatches(files.filter(f=>saved[f.id]?.content && saved[f.id].stamp!==stampOf(f) && checked.get(f.id)?.stamp!==stampOf(f)),async f=>{
+      try { checked.set(f.id,{stamp:stampOf(f),content:await contentKey(f)}); } catch { /* unread: the choice stands */ }
+    });
+  }
+  /** The saved choice for a file, unless another picture has taken its place. */
+  function choiceFor(file,saved) {
+    const choice=saved[file.id];
+    if (!choice?.content || choice.stamp===stampOf(file)) return choice;
+    const seen=checked.get(file.id);
+    return seen?.stamp===stampOf(file) && seen.content!==choice.content ? undefined : choice;
+  }
   // Native iPhone uses this compact projection even when the server has no
   // captures folder. No album, asset ID, timestamp or name is sent to it.
   router.get('/api/v1/captures/library',c=>{
@@ -128,16 +182,16 @@ export function registerCaptures(router,app) {
     // Reopen the actual folder on each list request, including nested
     // albums. Only range reads and corrections reuse the short-lived index.
     const {files,partial,skipped}=await current(true);
-    const catalog=captureCatalog(app.db), match=captureMatcher(catalog);
-    const valid=new Map(catalog.games.map(g=>[g.id,g])), saved=links();
+    await recognize([...files.values()],links());
+    const saved=links(), catalog=captureCatalog(app.db,{copies:true}), match=captureMatcher(catalog);
+    const valid=new Map(catalog.games.map(g=>[g.id,g]));
+    const holders=new Map(); // copy -> the games that hold it
+    for (const g of catalog.games) for (const copy of g.copies) holders.set(copy,[...holders.get(copy) || [],g]);
     const items=[];
     for (const f of files.values()) {
       const prediction=match(f.relative,f.mtime);
-      const choice=saved[f.id], game=choice && valid.get(choice.game);
-      // Existing links predate the platform snapshot. Keep their original identity checks.
-      const matches=game && game.created===choice.created && game.title===choice.title &&
-        (choice.systems===undefined || sameSystems(choice.systems,game.systems));
-      const assigned=choice ? matches ? game.id : null : prediction.automatic;
+      const choice=choiceFor(f,saved), game=choice?.game ? chosenGame(choice,valid,holders) : null;
+      const assigned=choice ? game?.id ?? null : prediction.automatic;
       items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,...prediction});
     }
     items.sort((a,b)=>b.time-a.time || a.name.localeCompare(b.name));
@@ -146,9 +200,9 @@ export function registerCaptures(router,app) {
   },{summary:'Match files in the configured server folder to games'});
   router.get('/api/v1/captures/media/:id',async c=>{
     allowed(c);
-    const file=(await current()).files.get(c.params.id);
+    const folder=await current(), file=folder.files.get(c.params.id);
     if (!file) throw missing();
-    await media(c,root,file);
+    await media(c,folder.root,file);
   },{summary:'View a capture from the current folder'});
   router.post('/api/v1/captures/assign',async c=>{
     allowed(c);
@@ -158,15 +212,15 @@ export function registerCaptures(router,app) {
     if (ids.some(id=>!files.has(id))) throw missing();
     // The folder may be unmounted, or a file replaced, while the picker is open.
     // Validate the whole batch before changing a single assignment.
+    const contents=new Map();
     try {
-      const unique=[...new Set(ids)];
-      for (let i=0;i<unique.length;i+=16) {
-        await Promise.all(unique.slice(i,i+16).map(async id=>{
-          const file=files.get(id);
-          if (await fs.promises.realpath(file.filename)!==file.filename ||
-              !unchanged(file,await fs.promises.lstat(file.filename))) throw missing();
-        }));
-      }
+      await recognize(ids.map(id=>files.get(id)),links());
+      await inBatches([...new Set(ids)],async id=>{
+        const file=files.get(id);
+        if (reset!==true) contents.set(id,await contentKey(file));
+        if (await fs.promises.realpath(file.filename)!==file.filename ||
+            !unchanged(file,await fs.promises.lstat(file.filename))) throw missing();
+      });
     } catch { throw missing(); }
     let selected=null;
     if (reset!==true && game!==null) {
@@ -175,18 +229,18 @@ export function registerCaptures(router,app) {
       if (!fresh || fresh.title!==game.title || fresh.created!==game.created || !sameSystems(game.systems,fresh.systems)) {
         throw new HttpError(409,'This game or its platform changed. Your matches are unchanged. Refresh the folder and choose the game again.');
       }
-      selected={game:fresh.id,title:fresh.title,created:fresh.created,systems:fresh.systems};
+      selected={game:fresh.id,title:fresh.title,created:fresh.created,systems:fresh.systems,copies:captureCopies(app.db,fresh.id)};
     }
     // Check every prior choice after all asynchronous file checks. Keep the
     // comparison and write synchronous so concurrent tabs cannot lose edits.
     const saved={...links()};
     if (!Array.isArray(versions) || versions.length!==ids.length ||
-        ids.some((id,i)=>versions[i]!==version(id,saved[id]))) {
+        ids.some((id,i)=>versions[i]!==version(id,choiceFor(files.get(id),saved)))) {
       throw new HttpError(409,'A match changed. Refresh the folder before trying again.');
     }
     for (const id of ids) {
       if (reset===true) delete saved[id];
-      else saved[id]=selected || {game:null};
+      else saved[id]={...(selected || {game:null}),content:contents.get(id),stamp:stampOf(files.get(id))};
     }
     app.settings.set({capture_links_v1:saved});
     return {ok:true,versions:ids.map(id=>version(id,saved[id]))};

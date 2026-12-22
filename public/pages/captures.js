@@ -139,7 +139,7 @@ export async function captures(view, stale) {
         ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] +
           (s.start && s.reason !== 'day' ? ' · '+when(s.start)+' – '+when(s.end) : ''))).join('')}` :
           '<p>This changes the game for every selected item, including previous matches.</p>'}
-        <label>Choose a game<input type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
+        <label>Choose a game<input class="input" type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
         <div data-results></div>
         <div class="capture-bar"><button class="btn ghost" data-unlink>Leave unassigned</button>
         ${items.some(f => f.manual) ? '<button class="btn ghost" data-reset>Restore automatic matching</button>' : ''}</div>
