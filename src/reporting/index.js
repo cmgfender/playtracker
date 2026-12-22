@@ -13,5 +13,6 @@
 // services/reporting.js keeps the settings, remembers what was sent and decides when to send.
 import { ryot } from './ryot.js';
 import { obsidian } from './obsidian.js';
+import { notion } from './notion.js';
 
-export const targets = [ryot, obsidian];
+export const targets = [ryot, obsidian, notion];
