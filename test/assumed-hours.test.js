@@ -600,3 +600,53 @@ describe('assumed hours tuned to the library\'s own games', () => {
     assertInvariants(h);
   });
 });
+
+// Past 300 games with real hours the scale reads every 2nd, 4th, 8th... of them. Which ones matters:
+// in the library the guess was fitted to, the games last played ran 6% to 18% under the rest, enough
+// to move a scale; and a different draw on every sync would move it now and then by chance.
+describe('assumed hours tuned to a large library: the whole of it speaks, not its newest games', () => {
+  let h;
+  before(async () => {
+    guardNetwork();
+    clock.install(NOW);
+    h = await startApp();
+    const { db } = h; const seen = local(2026, 1, 1);
+    const acc = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('xbox', 'Xbox', 0, 0)").run().lastInsertRowid);
+    const game = db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)');
+    const entry = db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, meta) VALUES (?, ?, 'xbox', ?, ?, ?, 0, ?, ?)");
+    const ach = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, 0, 0)');
+    const played = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', ?, ?, ?, ?)");
+    const evenings = Array.from({ length: 5 }, (_, d) => [0, 20, 40].map((m) => local(2012, 5, 1 + d, 20, m))).flat();
+    const add = (title, minutes, devices) => {
+      const g = Number(game.run(title, title.toLowerCase(), seen, seen).lastInsertRowid);
+      const e = Number(entry.run(acc, g, title, title, minutes, seen, JSON.stringify({ devices })).lastInsertRowid);
+      evenings.forEach((t, i) => ach.run(e, `a${i}`, `A${i}`, t));
+      if (minutes) played.run(e, minutes, NOW - minutes * 60000, NOW, NOW);
+    };
+    db.exec('BEGIN');
+    add('Old 360 Game', 0, ['Xbox360']);
+    // 500 games added first that took twice the guess, then 300 added lately that took half of it
+    for (let i = 0; i < 500; i++) add(`Long Ago ${i}`, 890, ['XboxOne']);
+    for (let i = 0; i < 300; i++) add(`Lately ${i}`, 222, ['XboxSeries']);
+    db.exec('COMMIT');
+    await h.put('/settings', { assumed_hours: true });
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('five in eight of the library took twice the guess: so do five in eight of the games read', async () => {
+    const [e] = h.db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'assumed:%'").all();
+    assert.deepEqual([e.playtime_min, JSON.parse(e.meta).assumed.own], [825, 1.85]);
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 200 }], 'every fourth of 800');
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
+    assertInvariants(h);
+  });
+
+  test('one more game leaves the games read as they were, but for itself', async () => {
+    const { db } = h;
+    const g = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('One More', 'one more', 0, 0)").run().lastInsertRowid);
+    const e = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, meta) VALUES (1, ?, 'xbox', 'one more', 'One More', 9000, 9000, 0, '{\"devices\":[\"XboxSeries\"]}')").run(g).lastInsertRowid);
+    db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, 0, 0)').run(e, 'a0', 'A0', local(2025, 5, 1, 20));
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 201 }]);
+  });
+});

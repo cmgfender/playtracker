@@ -83,7 +83,7 @@ const OWN_FEWEST = 40;
 const OWN_WEIGHT = 30;
 const OWN_MOST = 2;
 const OWN_STEP = 0.15;
-const OWN_NEWEST = 300; // the games last played, at most
+const OWN_GAMES = 300; // at most: past that every 2nd, 4th, 8th... of them
 // Two games in three with real hours fall inside these factors of the guess, by its sittings
 const RANGE = [[1, 0.35, 2.7], [4, 0.45, 2], [Infinity, 0.65, 1.85]];
 
@@ -261,25 +261,31 @@ export function planAssumed(db) {
 
 /**
  * What a platform's games with real hours say of the guess: { scale (ownScale()), games (those it
- * rests on) }. Each of the platform's entries with reported time and unlocks (the 300 last played)
- * is guessed as if it had no time, and compared. An Xbox 360 title is left out: its time is its
- * play on a newer console only. The scale in use is read off the assumptions the library holds.
+ * rests on) }. The platform's entries with reported time and unlocks are guessed as if they had no
+ * time, and compared: all of them up to 300, past that every 2nd (4th, 8th...) in the order the
+ * library was added. Spread over the whole of it, because the games last played alone run up to
+ * 15% off the rest (in one library, by the year); and the same games sync after sync, because
+ * another draw of 300 each time would be another answer each time, and now and then one 15% away.
+ * An Xbox 360 title is left out: its time is its play on a newer console only. The scale in use
+ * is read off the assumptions the library holds.
  */
 function ownHours(db, platform, { times, genresOf }) {
-  const rows = db.prepare(`SELECT e.id, e.game_id, e.ext_id, e.meta, e.playtime_min, e.last_played_at, m.ttb_main, m.ttb_extra, m.ttb_complete,
+  const all = db.prepare(`SELECT e.id, e.ext_id, ${platform === 'xbox' ? 'e.meta' : 'NULL meta'} FROM entries e
+    WHERE e.platform = ? AND e.account_id IS NOT NULL AND e.excluded = 0 AND e.playtime_min > 0
+      AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
+    ORDER BY e.id`).all(platform).filter((r) => platform !== 'xbox' || xboxGen(r) !== '360');
+  let every = 1;
+  while (all.length / every > OWN_GAMES) every *= 2;
+  const some = all.filter((_, i) => i % every === 0);
+  const row = db.prepare(`SELECT e.id, e.game_id, e.playtime_min, e.last_played_at, m.ttb_main, m.ttb_extra, m.ttb_complete,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1) unlocked,
       (SELECT MIN(a.rarity) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1 AND a.rarity > 0) rarest
-    FROM (SELECT x.id FROM entries x WHERE x.platform = ? AND x.account_id IS NOT NULL AND x.excluded = 0 AND x.playtime_min > 0
-        AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = x.id AND a.unlocked = 1)
-      ORDER BY x.last_played_at DESC, x.id DESC LIMIT ?) newest
-    JOIN entries e ON e.id = newest.id LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL
-    ORDER BY e.last_played_at DESC, e.id DESC`).all(platform, OWN_NEWEST + 200);
+    FROM entries e LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL WHERE e.id = ?`);
   const now = Date.now();
   const ratios = [];
-  for (const r of rows) {
-    if (ratios.length >= OWN_NEWEST) break;
-    if (platform === 'xbox' && xboxGen(r) === '360') continue;
+  for (const { id } of some) {
+    const r = row.get(id);
     const unlocks = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
     const last = realTime(r.last_played_at) ?? unlocks.at(-1) ?? null;
     const a = assume({ ...r, genres: genresOf.all(r.game_id).map((x) => x.name), ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
