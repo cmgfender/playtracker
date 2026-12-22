@@ -240,6 +240,32 @@ describe('Vestigo web UI: legends and series', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('launch day in the picture: an achievement of that day counts, though the hours on record start years later', async () => {
+    const game = async (title, [y, m, d], unlocked, playedOn) => {
+      const g = (await S.ok('/games', { method: 'POST', body: { title } })).id;
+      S.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)").run(g, 8000 + g, title, Date.UTC(y, m - 1, d));
+      await S.ok('/sessions', { method: 'POST', body: { game_id: g, minutes: 90, ended_at: playedOn } });
+      if (unlocked) S.db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES ((SELECT id FROM entries WHERE game_id = ?), 'a', 'First', 1, ?, 0, 0)").run(g, unlocked);
+      return g;
+    };
+    const at = (y, m, d) => new Date(y, m - 1, d, 20).getTime();
+    const late = await game('Uncharted 2: Among Thieves', [2009, 10, 13], at(2009, 10, 13), at(2020, 3, 3));
+    const eve = await game("Uncharted 4: A Thief's End", [2016, 1, 1], null, at(2015, 12, 31)); // (a release moved to New Year's Day)
+    await game("Uncharted 3: Drake's Deception", [2011, 11, 1], null, at(2014, 5, 5));
+    const h = await openPage(browser, S.origin, { viewport: DESKTOP });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/legend/series/uncharted`);
+      await waitView(page);
+      assert.equal(await page.locator('.chart.there .ln').count(), 3);
+      const tip = (g) => page.locator(`.chart.there .ln[data-href="/game/${g}"]`).getAttribute('data-tip');
+      assert.match(await tip(late), /played in 2009, on launch day/);
+      assert.match(await tip(eve), /played in 2016, on launch day/);
+      assert.match(await page.locator('.sp-there').innerText(), /You played 2 of 3 the year they came out, each on launch day\./);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
   test('the game page: its place in the series and the main games either side', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });
     try {

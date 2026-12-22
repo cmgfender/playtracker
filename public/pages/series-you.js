@@ -10,12 +10,12 @@ import { nameIn, shortTitle } from './franchises.js';
 const hours = (m) => fmtMin(m, { short: m >= 600 });
 const MIN_GAMES = 3; // fewer make no picture
 
-/** The games of yours with a first day and a release year (one played before this release came out was played as another): [{ id, name, year, day, wait (years), minutes }], in the order played. */
+/** The games of yours with a first day and a release year (one played before this release came out was played as another; one you were there for on launch day was played that day, though the hours on record may start years later): [{ id, name, year, day, wait (years), minutes }], in the order played. */
 export function waitsOf(f) {
   const by = new Map(f.items.map((it) => [it.key, it]));
-  return (f.your_order?.games || []).filter((g) => g.year && g.first_day && Number(g.first_day.slice(0, 4)) >= g.year && by.get(g.key)?.game).map((g) => {
-    const it = by.get(g.key);
-    return { id: g.id, name: nameIn(it.title, f), year: g.year, day: g.first_day, wait: Math.max(0, Number(g.first_day.slice(0, 4)) - g.year), minutes: it.game.minutes || 0,
+  return (f.your_order?.games || []).filter((g) => g.year && g.first_day && (g.launch || Number(g.first_day.slice(0, 4)) >= g.year) && by.get(g.key)?.game).map((g) => {
+    const it = by.get(g.key); const day = g.launch ? g.released : g.first_day;
+    return { id: g.id, name: nameIn(it.title, f), year: g.year, day, wait: Math.max(0, Number(day.slice(0, 4)) - g.year), minutes: it.game.minutes || 0,
       released: g.released || null, launch: !!g.launch };
   });
 }
