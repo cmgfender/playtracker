@@ -1,3 +1,4 @@
+import { roundChartMinutes } from './chart-minutes.js';
 import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // Stats are computed from 'play' sessions. A session only tells us minutes played inside a
 // window (the time between two syncs); when the exact time is unknown the minutes are spread
@@ -100,13 +101,13 @@ function deepFreeze(v, seen = new Set()) {
  * `fn()`, worked out once per data version. keep: the answer is also kept between launches
  * (services/answers.js), for the slow ones a new engine would otherwise work out again on every open.
  */
-export function memo(db, key, fn, { keep = false } = {}) {
+export function memo(db, key, fn, { keep = false, valid } = {}) {
   const c = cacheOf(db);
   const ver = dataVersion(db);
   if (ver !== c.ver) { c.ver = ver; c.map = new Map(); }
   const cache = c.map;
-  if (cache.has(key)) return cache.get(key);
-  const kept = keep ? c.answers : null;
+  if (cache.has(key) && (!valid || valid(cache.get(key)))) return cache.get(key);
+  const kept = keep && !valid ? c.answers : null;
   let state = null;
   if (kept?.ok) {
     state = kept.state();
@@ -295,6 +296,16 @@ export function firstPlayDay(db, opts = {}) {
   return db.prepare(`SELECT MIN(p.day) d ${f.sql}`).get(...f.args).d;
 }
 
+// Whole minutes must be the same at each zoom level and in the heatmap.
+// Keep the exact amounts for measures such as the busiest day and streaks.
+function chartRows(db, f) {
+  const rows = db.prepare(`SELECT p.day, p.platform, p.estimated, p.basis, SUM(p.minutes) m ${f.sql}
+    GROUP BY p.estimated, p.basis, p.platform, p.day
+    ORDER BY p.estimated, p.basis, p.platform, p.day`).all(...f.args);
+  roundChartMinutes(rows);
+  return rows;
+}
+
 export function computeStats(db, opts = {}) {
   const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include' } = opts;
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
@@ -335,28 +346,31 @@ export function computeStats(db, opts = {}) {
     const basisTotal = BASES.map(() => 0);
     const importedPlat = new Map();
     const historyPlat = new Map(); // platform -> basis -> bucket -> minutes: what is not tracked, by where it was played
-    for (const r of db.prepare(`SELECT p.day, p.platform, p.estimated, p.basis, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.platform, p.estimated, p.basis`).all(...f.args)) {
+    const platformMinutes = new Map();
+    for (const r of chartRows(db,f)) {
+      const {minutes} = r;
+      platformMinutes.set(r.platform, (platformMinutes.get(r.platform) || 0) + minutes);
       const t = parseDay(r.day);
       const k = groupKey(t, g, weekStartsOn);
-      series.set(k, (series.get(k) || 0) + r.m);
-      total += r.m;
+      series.set(k, (series.get(k) || 0) + minutes);
+      total += minutes;
       const b = BASES[r.basis] ? r.basis : r.estimated ? 4 : 0;
-      byBasis[b].set(k, (byBasis[b].get(k) || 0) + r.m);
-      basisTotal[b] += r.m;
+      byBasis[b].set(k, (byBasis[b].get(k) || 0) + minutes);
+      basisTotal[b] += minutes;
       if (b >= 1) {
         if (!historyPlat.has(r.platform)) historyPlat.set(r.platform, new Map());
         const hp = historyPlat.get(r.platform);
         if (!hp.has(BASES[b])) hp.set(BASES[b], new Map());
-        hp.get(BASES[b]).set(k, (hp.get(BASES[b]).get(k) || 0) + r.m);
+        hp.get(BASES[b]).set(k, (hp.get(BASES[b]).get(k) || 0) + minutes);
       }
       if (b === 1) {
         if (!importedPlat.has(r.platform)) importedPlat.set(r.platform, new Map());
-        importedPlat.get(r.platform).set(k, (importedPlat.get(r.platform).get(k) || 0) + r.m);
+        importedPlat.get(r.platform).set(k, (importedPlat.get(r.platform).get(k) || 0) + minutes);
       }
-      if (r.estimated) { seriesEst.set(k, (seriesEst.get(k) || 0) + r.m); estTotal += r.m; continue; }
+      if (r.estimated) { seriesEst.set(k, (seriesEst.get(k) || 0) + minutes); estTotal += minutes; continue; }
       // platform stacks, weekday pattern, busiest day and days played use tracked play only
       if (!byPlat.has(r.platform)) byPlat.set(r.platform, new Map());
-      byPlat.get(r.platform).set(k, (byPlat.get(r.platform).get(k) || 0) + r.m);
+      byPlat.get(r.platform).set(k, (byPlat.get(r.platform).get(k) || 0) + minutes);
       weekday[new Date(t).getDay()] += r.m;
       dayTotals.set(r.day, (dayTotals.get(r.day) || 0) + r.m);
     }
@@ -367,7 +381,8 @@ export function computeStats(db, opts = {}) {
     const top = perGame.slice(0, topLimit);
     const sessionCount = perGame.reduce((a, x) => a + x.sessions, 0);
     const gameInfo = db.prepare('SELECT title, cover_url FROM games WHERE id = ?');
-    const platforms = db.prepare(`SELECT p.platform, SUM(p.minutes) minutes ${f.sql} GROUP BY p.platform ORDER BY minutes DESC`).all(...f.args);
+    const platforms = [...platformMinutes].map(([platform, minutes]) => ({ platform, minutes }))
+      .sort((a,b) => b.minutes - a.minutes || (a.platform < b.platform ? -1 : 1));
 
     const fh = filter('h', range_);
     const hours = Array(24).fill(0);
@@ -414,7 +429,7 @@ export function computeStats(db, opts = {}) {
       series_history_by_platform: Object.fromEntries([...historyPlat.entries()].map(([p, bases]) => [p, Object.fromEntries([...bases.entries()].map(([b, m]) => [b, [...series.keys()].map((k) => r(m.get(k) || 0))]))])),
       minutes_by_basis: Object.fromEntries(BASES.map((b, i) => [b, r(basisTotal[i])])),
       top_games: top.map((x) => ({ ...gameInfo.get(x.game_id), game_id: x.game_id, minutes: r(x.minutes), estimated_minutes: r(x.est || 0), sessions: x.sessions, platforms: String(x.platforms || '').split(','), last: parseDay(x.last_day) })),
-      platforms: platforms.map((p) => ({ platform: p.platform, minutes: r(p.minutes) })),
+      platforms,
       weekday: weekday.map(r),
       hours: hours.map(r),
       streaks: computeStreaks(streakDays(db, { gameId, platform }), now),
@@ -426,12 +441,12 @@ export function heatmap(db, { year, gameId, platform, estimates = 'include' } = 
   const y = Number(year) || new Date().getFullYear();
   return memo(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
     const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, platform, estimates });
-    const rows = db.prepare(`SELECT p.day, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e ${f.sql} GROUP BY p.day`).all(...f.args);
-    return {
-      year: y,
-      days: Object.fromEntries(rows.map((x) => [x.day, Math.round(x.m)])),
-      estimated_days: Object.fromEntries(rows.filter((x) => x.e > 0).map((x) => [x.day, Math.round(x.e)])),
-    };
+    const days = {}, estimated = {};
+    for (const r of chartRows(db,f)) {
+      days[r.day] = (days[r.day] || 0) + r.minutes;
+      if (r.estimated) estimated[r.day] = (estimated[r.day] || 0) + r.minutes;
+    }
+    return { year:y, days, estimated_days:estimated };
   });
 }
 
@@ -445,8 +460,11 @@ export function lifetime(db) {
   return memo(db, 'lifetime', () => {
     const tot = db.prepare(`SELECT
         COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) total,
-        COUNT(DISTINCT game_id) games
-      FROM entries`).get();
+        COUNT(DISTINCT e.game_id) games,
+        COUNT(DISTINCT CASE WHEN g.hidden=1 THEN e.game_id END) hidden_games,
+        COALESCE(SUM(CASE WHEN g.hidden=1 AND e.excluded=0 THEN e.playtime_min END),0) hidden_minutes,
+        COALESCE(SUM(CASE WHEN e.excluded=1 THEN e.playtime_min END),0) excluded_minutes
+      FROM entries e JOIN games g ON g.id=e.game_id`).get();
     // a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it
     tot.played = playedGameIds(db).size;
     const kinds = db.prepare('SELECT s.kind, COALESCE(SUM(s.minutes),0) m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.excluded = 0 GROUP BY s.kind').all();
@@ -457,6 +475,9 @@ export function lifetime(db) {
     const assumed = db.prepare("SELECT COALESCE(SUM(playtime_min), 0) m, COUNT(*) n FROM entries WHERE excluded = 0 AND account_id IS NULL AND ext_id LIKE 'assumed:%'").get();
     return {
       total_minutes: tot.total,
+      hidden_games: tot.hidden_games,
+      hidden_minutes: tot.hidden_minutes,
+      excluded_minutes: tot.excluded_minutes,
       assumed_minutes: assumed.m,
       assumed_games: assumed.n,
       tracked_minutes: k.play?.m || 0,
@@ -551,7 +572,8 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
     // games beaten or completed (100%) this year, by the date of it (statusdates.js), never by when
     // the record was last edited; a game marked Completed with every achievement and no date of
     // yours counts on the day the last one unlocked
-    const done = finishedIn(db, from, to);
+    const finishYears = new Set();
+    const done = finishedIn(db, from, to, finishYears);
     const finishedList = [...new Map(done.map((x) => [x.game_id, x])).values()];
     let longestStreak = 0; let run = 0; let prev = null;
     for (const k of Object.keys(heatmap(db, { year: y, estimates: 'exclude' }).days).sort()) {
@@ -582,6 +604,7 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       beaten: new Set(done.filter((x) => x.kind === 'beaten').map((x) => x.game_id)).size,
       finished: finishedList.length,
       finished_list: done.slice(0, 50),
+      finished_years: [...finishYears].sort((a, b) => b - a),
       // finished games with no date at all: not counted in any year until you give one
       finished_undated: undatedFinished(db),
       story: yearStory(db, y, { est, newGames: firstPlays.length, finished: finishedList.length }),

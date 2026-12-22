@@ -127,7 +127,7 @@ describe('release audit, web: the demo library', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('WEB-14: Enter in Add play\'s box adds the play (Shift+Enter is a new line); Ctrl+Enter saves the Log a session form', async () => {
+  test('WEB-14: Enter in Add play\'s box adds the play (Shift+Enter is a new line); Ctrl+Enter saves the form with exact times', async () => {
     const h = await visit(S, '/', { viewport: DESKTOP });
     const { page } = h;
     try {
@@ -150,6 +150,7 @@ describe('release audit, web: the demo library', UI, () => {
       await page.locator('#gp-list [data-pick]').first().waitFor();
       await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
       await page.locator('#log-form .vh', { hasText: 'Balatro picked' }).waitFor({ state: 'attached' });
+      await page.locator('#log-form [name=ended]').fill(`${new Date().getFullYear() - 1}-03-04T21:00`); // (an hour with no play of it yet)
       await page.keyboard.press('Control+Enter');
       await toast(page, 'Logged 1h of Balatro');
       assert.equal(await minutesOf(S, 'Balatro'), bal + 60);
@@ -171,7 +172,7 @@ describe('release audit, web: the demo library', UI, () => {
       await page.locator('#add-say').fill('1h of stardew yesterday');
       const note = page.locator('.add-found');
       await note.locator('[data-near]', { hasText: 'Stardew Valley' }).waitFor();
-      assert.match(await note.innerText(), /^Did you mean Stardew Valley\? Or add “stardew” as a new game\.$/);
+      assert.match(await note.innerText(), /^Did you mean Stardew Valley\? Or add “Stardew” as a new game\.$/);
       await note.locator('[data-near]').click();
       await waitUntil(async () => (await page.locator('#add-gp').inputValue()) === 'Stardew Valley', { message: 'Stardew Valley is the game' });
       assert.equal(await page.locator('#add-say-read mark.say-game').innerText().catch(() => ''), 'stardew', 'its words marked as the game');
@@ -424,8 +425,10 @@ describe('release audit, web: connecting an account', UI, () => {
     try {
       await steamForm(page, 'BADKEY');
       await page.locator('#acc-save').click();
-      await page.locator('#acc-test-r [role=alert]', { hasText: 'Not connected' }).waitFor();
-      assert.match(await page.locator('#acc-test-r').innerText(), /Steam/);
+      const problem = page.locator('.field:has([name=cfg_api_key]) .field-bad[role=alert]');
+      await problem.waitFor();
+      assert.match(await problem.innerText(), /Steam did not accept this Web API key.*Nothing was saved\./);
+      assert.equal(await page.evaluate(() => document.activeElement?.name), 'cfg_api_key', 'at the box to correct');
       assert.equal(await page.locator('[name=cfg_api_key]').inputValue(), 'BADKEY', 'what was typed stays, to correct');
       assert.equal(await page.locator('#toasts .toast', { hasText: 'Connected' }).count(), 0);
       assert.deepEqual((await S.ok('/accounts')), [], 'no account');

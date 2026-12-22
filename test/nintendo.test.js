@@ -295,3 +295,15 @@ test('through sync, that morning\'s play stays pinned where Nintendo says it end
   assert.equal(s.minutes, 60);
   assert.equal(new Date(s.ended_at).toISOString(), '2026-12-07T23:00:00.000Z', `not a pinned sitting at 20:00-21:00 JST (${s.confidence})`);
 });
+
+test('Nintendo: only the sign-in link is taken as one; anything else is refused before it is saved', () => {
+  const says = (config) => nintendo.checkConfig(config);
+  assert.equal(says({ sign_in_link: linkFor(signInUrl().url) }), null);
+  assert.equal(says({ session_token: 'SESSION' }), null, 'a session token alone still works');
+  for (const sign_in_link of ['hello', 'https://accounts.nintendo.com/connect/1.0.0/authorize?state=x', 'npf5c38e31cd085304b://auth', 'https://example.com/#session_token_code=CODE']) {
+    const p = says({ sign_in_link });
+    assert.equal(p?.field, 'sign_in_link', sign_in_link);
+    assert.match(p.message, /not the sign-in link.*Select this account/);
+  }
+  assert.match(says({}).message, /^Missing: Sign-in link/);
+});

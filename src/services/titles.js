@@ -110,7 +110,7 @@ function computeBigrams(s) {
 
 // cached like bigrams: the duplicate finder compares each title with a few dozen neighbours
 const numberCache = new Map();
-function numbers(t) {
+export function numbers(t) {
   let n = numberCache.get(t);
   if (n === undefined) {
     if (numberCache.size > 200_000) numberCache.clear();
@@ -154,4 +154,74 @@ export function matchScore(a, b) {
   // a possessive publisher prefix ("sid meier s civilization 5" vs "civilization 5")
   if (short.length >= 5 && long.endsWith(' ' + short) && / s$/.test(long.slice(0, -short.length - 1))) return Math.max(sim, 0.82);
   return sim;
+}
+
+// ---------------------------------------------------------------------------------------------
+// close names: what a search that found nothing may have meant
+// ---------------------------------------------------------------------------------------------
+const tokens = (t) => normalizeTitle(t).replace(/'/g, '').split(' ').filter(Boolean);
+const isNumber = (t) => /^\d+$/.test(t);
+
+/** Edits between two words (a letter added, dropped, changed, or two swapped), or Infinity past max. */
+function edits(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return Infinity;
+  let before = []; let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], before[j - 2] + 1);
+    }
+    if (Math.min(...row) > max) return Infinity;
+    before = prev; prev = row;
+  }
+  return prev[b.length] <= max ? prev[b.length] : Infinity;
+}
+// a short word has too many neighbours to guess at: its first letter must be right, and four letters allow one slip
+const wordCost = (a, b) => {
+  if (a === b) return 0;
+  if (isNumber(a) || isNumber(b)) return Infinity;
+  if (a.length >= 3 && b.startsWith(a)) return 0.25;
+  if (a.length < 4 || b.length < 3 || (a.length < 6 && a[0] !== b[0])) return Infinity;
+  return edits(a, b, a.length >= 7 ? 2 : 1);
+};
+/** The letters a name is known by: "gow" (God of War), "bg3", "botw" (its subtitle), "rdr2". */
+function initials(title) {
+  const out = new Set();
+  const parts = [title, ...String(title).split(/\s*[:–—]\s+|\s+-\s+/)];
+  for (const part of parts) {
+    // ("the" counts in some and not in others: "botw", "totk")
+    for (const words of [tokens(part), String(part).normalize('NFKD').replace(/[̀-ͯ'’]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((x) => (ROMAN[x] ? String(ROMAN[x]) : x))]) {
+      const short = words.map((x) => (isNumber(x) ? x : x[0])).join('');
+      if (words.length >= 2 && short.length >= 2) out.add(short);
+    }
+  }
+  return out;
+}
+
+/**
+ * The ids of the titles a query may have meant, the closest first: a slip in a word ("elden rign"),
+ * the words run together ("starfeild"), or its initials ("gow", "bg3"). Numbers are never guessed:
+ * "portal 3" is not Portal 2. rows: [{ id, title }].
+ */
+export function closeTitles(query, rows, limit = 24) {
+  const q = tokens(query);
+  const joined = q.join('');
+  if (joined.length < 3) return [];
+  const short = q.length === 1 && joined.length <= 6;
+  const numbers = q.filter(isNumber).join(' ');
+  const hits = [];
+  for (const r of rows) {
+    let cost = Infinity;
+    if (short && initials(r.title).has(joined)) cost = 0.5;
+    const t = tokens(r.title);
+    if (q.some((x) => x.length >= 4)) {
+      const each = q.reduce((sum, x) => sum + Math.min(...t.map((y) => wordCost(x, y))), 0);
+      cost = Math.min(cost, each);
+    }
+    if (joined.length >= 6 && t.filter(isNumber).join(' ') === numbers) cost = Math.min(cost, edits(joined, t.join(''), joined.length >= 9 ? 2 : 1));
+    if (cost < Infinity) hits.push({ id: r.id, cost, extra: Math.abs(t.length - q.length) });
+  }
+  // (rows come most recently played first: that order breaks a tie)
+  return hits.sort((a, b) => a.cost - b.cost || a.extra - b.extra).slice(0, limit).map((x) => x.id);
 }

@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
-import { canonicalPlatform } from './services/platforms.js';
+import { canonicalPlatform, rememberSeparatePlays } from './services/platforms.js';
 import { BRAND } from './brand.js';
+import { FIRST_DATE } from './util.js';
 import { env } from './env.js';
 
 /** Shipped steps never change (test/migrations-order.test.js), so their text is not type-checked. @type {any[]} */
@@ -591,7 +592,9 @@ export function openDb(file) {
   // keeping the size a big import or index rebuild once grew it to
   db.exec('PRAGMA cache_size = -8192; PRAGMA journal_size_limit = 33554432;');
   migrate(db);
+  rememberSeparatePlays(db);
   titleRules(db);
+  impossibleValues(db);
   plannerStats(db);
   return db;
 }
@@ -618,6 +621,43 @@ export function titleRules(db) {
   } catch {
     return false; // a read-only copy (the Apple TV's): keyed by the device that writes it
   }
+}
+
+/**
+ * Once per library: values earlier versions took from a file and nothing can use. Dates that stand
+ * for "none" (the year 1, 1899, 1970) were kept as last played and as the start of sessions, which
+ * then ran over centuries, and a score past 2^53 cannot be read back. A session with a real end
+ * keeps its minutes before it; one with no usable time becomes undated history, and so do minutes
+ * a sync counted without a session. No total changes.
+ */
+export function impossibleValues(db) {
+  try {
+    if (db.prepare("SELECT 1 FROM settings WHERE key = 'values_checked'").get()) return;
+    tx(db, () => {
+      for (const col of ['last_played_at', 'first_played_at']) db.prepare(`UPDATE entries SET ${col} = NULL WHERE ${col} < ?`).run(FIRST_DATE);
+      db.prepare("UPDATE entries SET hist = json_remove(hist, '$.last_played_at') WHERE json_valid(hist) AND json_extract(hist, '$.last_played_at') < ?").run(FIRST_DATE);
+      db.exec('UPDATE achievements SET points = NULL WHERE points > 1000000000; UPDATE achievements SET sort = NULL WHERE sort > 1000000000; UPDATE entries SET ach_total = NULL WHERE ach_total > 1000000000;');
+      const fit = db.prepare('UPDATE sessions SET started_at = ?, window_start = ?, window_end = ? WHERE id = ?');
+      for (const s of db.prepare("SELECT id, entry_id, minutes, ended_at FROM sessions WHERE kind = 'play' AND COALESCE(started_at, window_start) < ?").all(FIRST_DATE)) {
+        const start = s.ended_at - s.minutes * 60_000;
+        if (start >= FIRST_DATE) { fit.run(start, start, s.ended_at, s.id); continue; }
+        db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id);
+        db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, note, created_at) VALUES (?, 'inferred', 'baseline', ?, 'Undated history', ?)").run(s.entry_id, s.minutes, Date.now());
+        db.prepare('UPDATE entries SET baseline_min = baseline_min + ?, inferred_v = 0 WHERE id = ?').run(s.minutes, s.entry_id);
+      }
+      db.exec("UPDATE sessions SET ended_at = NULL WHERE started_at IS NULL AND ended_at IS NOT NULL AND source IN ('sync', 'api')");
+      // minutes a sync added to a total without placing them anywhere (delta.js, a gap of seconds)
+      // (history not dated yet, right after an upgrade, is not lost: baseline_min holds it)
+      for (const e of db.prepare(`SELECT e.id, e.playtime_min - e.baseline_min - COALESCE(SUM(CASE WHEN s.source != 'inferred' THEN s.minutes END), 0) lost FROM entries e LEFT JOIN sessions s ON s.entry_id = e.id
+          WHERE e.account_id IS NOT NULL GROUP BY e.id HAVING lost >= 1 AND e.playtime_min > COALESCE(SUM(s.minutes), 0)`).all()) {
+        db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, note, created_at) VALUES (?, 'sync', 'baseline', ?, 'Undated history', ?)").run(e.id, e.lost, Date.now());
+      }
+      // half a minute of history, from a new game split between today and before: a minute too many
+      db.exec(`UPDATE entries SET inferred_v = 0, baseline_min = MAX(0, playtime_min - (SELECT COALESCE(SUM(minutes), 0) FROM sessions WHERE entry_id = entries.id AND source != 'inferred'))
+        WHERE baseline_min != CAST(baseline_min AS INTEGER)`);
+      db.exec("INSERT INTO settings(key, value) VALUES ('values_checked', '1')");
+    });
+  } catch { /* a read-only copy: put right by the device that writes it */ }
 }
 
 /**
@@ -669,6 +709,17 @@ export function migrate(db) {
       throw err;
     }
   }
+}
+
+// The same connection and row ids can outlive a complete library restore.
+// Unlike a data version, this only changes when the whole library is replaced.
+const libraries = new WeakMap();
+export function libraryLease(db) {
+  const original = libraries.get(db);
+  return () => libraries.get(db) === original;
+}
+export function libraryReplaced(db) {
+  libraries.set(db, {});
 }
 
 /** Inside a transaction? (db.isTransaction from Node 22.16; tx()'s own depth before that) */

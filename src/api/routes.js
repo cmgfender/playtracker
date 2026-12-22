@@ -1,7 +1,9 @@
+import { copyVersion } from '../services/copy-review.js';
 // Every API route. registerRoutes builds what the route files share (the context below), then has each
 // file in ./routes register its routes, in the order they have always been registered (the first match wins).
 import { tx } from '../db.js';
 import { earliestLaunch } from '../services/release-evidence.js';
+import { samePlayReview } from '../services/platforms.js';
 import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta, matchVersion } from '../services/igdb.js';
@@ -14,7 +16,7 @@ import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/play
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { GAME_PLAYED } from '../services/stats.js';
-import { signInStore, gameRow, recentFromDay } from './routes/common.js';
+import { signInStore, gameRow, recentFromDay, editionInfo } from './routes/common.js';
 import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
@@ -95,8 +97,9 @@ function context(app) {
         const h = JSON.parse(e.hist || '{}');
         // the dates it can be told from, and where your dates disagree with them
         const ctx = e.baseline_min > 0 ? historyContext(db, e.id) : null;
+        const review = !e.excluded && h.same_play && !h.same_play.answered ? samePlayReview(db, e, h) : null;
         return {
-          id: e.id, account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,
+          id: e.id, copy_version: copyVersion(e), account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,
           adjustment_min: h.library_adjustment || 0, baseline_min: e.baseline_min, playtime_min: e.playtime_min, last_played_at: e.last_played_at, first_played_at: e.first_played_at, play_count: e.play_count,
           first_seen_at: e.first_seen_at, last_synced_at: e.last_synced_at, excluded: !!e.excluded, meta: JSON.parse(e.meta || '{}'),
           missing_since: e.missing_since || null, group_key: e.group_key || null,
@@ -106,7 +109,8 @@ function context(app) {
           platform_label: isPlaythrough(e) ? (JSON.parse(e.meta || '{}').played_on || PLAYED_ON[e.platform] || e.platform) : null,
           played_on: JSON.parse(e.meta || '{}').played_on || null,
           // a file and the account gave different hours: the most counts until you answer
-          same_play: h.same_play && !h.same_play.answered ? { imported_min: h.same_play.imported_min, platform_min: h.same_play.platform_min, from: h.same_play.from ?? null } : null,
+          same_play: review ? { imported_min: h.same_play.imported_min, platform_min: review.platform_min, from: h.same_play.from ?? null } : null,
+          ...(review ? { same_play_review: review } : {}),
           history: e.baseline_min > 0 ? {
             minutes: e.baseline_min,
             tracking_start: h.tracking_start || e.first_seen_at,
@@ -124,11 +128,13 @@ function context(app) {
     const k = Object.fromEntries(agg.map((x) => [x.kind, x]));
     const gameAch = combineSummaries(entries.filter((e) => !e.excluded).map((e) => e.achievements));
     const firstSeen = Math.min(...entries.map((e) => e.first_seen_at));
+    const meta = gameMeta(db, id);
     return {
       ...gameRow(g),
       entries,
       earliest_release: earliestLaunch(rows),
-      meta: gameMeta(db, id), meta_version: matchVersion(db, id),
+      edition: editionInfo(rows,meta),
+      meta, meta_version: matchVersion(db, id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,
       which_days: whichDays(db, { gameId: id }),

@@ -1,3 +1,4 @@
+import { minutesValue } from '../util.js';
 import { ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
@@ -36,24 +37,26 @@ function otherPlayer(obj, xuid) {
 /** Find the requested player's minutes, distinguishing a mismatched reply from a missing stat. */
 export function findMinutesPlayed(obj, xuid = null, titleId = null) {
   let mismatch = false;
+  let minutes = null;
   const read = (o, depth) => {
-    if (!o || typeof o !== 'object' || depth > 16) return null;
+    if (!o || typeof o !== 'object' || depth > 16) return;
     const id = o.titleid ?? o.titleId ?? o.TitleId;
     if (otherPlayer(o, xuid) || (titleId != null && id != null && String(id) !== String(titleId))) {
       mismatch = true;
-      return null;
+      return;
     }
     if (String(o.name ?? o.Name ?? '').toLowerCase() === 'minutesplayed') {
-      const raw = o.value ?? o.Value;
-      if (raw != null && String(raw).trim() && Number.isFinite(Number(raw))) return Math.floor(Number(raw));
+      const value = minutesValue(o.value ?? o.Value);
+      if (value == null) return;
+      if (!Number.isFinite(value) || (minutes != null && value !== minutes)) {
+        throw new ProviderError('Xbox returned invalid or conflicting playtime for this game');
+      }
+      minutes = value;
+      return;
     }
-    for (const v of Object.values(o)) {
-      const minutes = read(v, depth + 1);
-      if (minutes != null) return minutes;
-    }
-    return null;
+    for (const v of Object.values(o)) read(v, depth + 1);
   };
-  const minutes = read(obj, 0);
+  read(obj, 0);
   if (minutes == null && mismatch) throw new ProviderError('Xbox returned stats for a different player or game');
   return minutes;
 }
@@ -115,13 +118,16 @@ export function batchMinutes(reply, ids, xuid = null) {
     // live Dec 18 2026), so an echoed title is left for the one-title read.
     if (id != null && asked.has(String(id)) && name === 'hero') echoed.add(String(id));
     if (id != null && asked.has(String(id)) && name === 'minutesplayed') {
-      const raw = o.value ?? o.Value;
-      const n = raw == null || String(raw).trim() === '' ? NaN : Number(raw);
-      if (Number.isFinite(n)) found.set(String(id), Math.floor(n));
+      const value = minutesValue(o.value ?? o.Value);
+      const key = String(id);
+      if (value != null) found.set(key, found.has(key) && found.get(key) !== value ? NaN : value);
+      return;
     }
     for (const v of Object.values(o)) walk(v, d + 1);
   };
   walk(reply);
+  // Resolve just the affected titles with the single-game endpoint.
+  for (const [id, minutes] of found) if (!Number.isFinite(minutes)) found.delete(id);
   const echo = [...asked].every((id) => echoed.has(id));
   if (!found.size && !arranged && !echo) return null;
   // only the titles the reply carries a stat with a value for
@@ -212,6 +218,15 @@ export function pagingOf(payload) {
 // pages of one title's achievements read at most (a read stopped by the budget goes on from
 // where it stopped; past this the list is taken as read - its total still shows it is not all)
 export const ACH_PAGES = 10;
+
+// A positive reply can still be partway back from a zero. Check against
+// the provider's last known total, excluding edits and earlier resets.
+function lastCounter(entry) {
+  if (!entry) return 0;
+  let hist;
+  try { hist = JSON.parse(entry.hist || '{}'); } catch { return entry.playtime_min; }
+  return entry.playtime_min - (hist?.library_adjustment || 0) - (hist?.platform_offset || 0);
+}
 
 /** An entry's stored meta (JSON text in a row, or an object), {} when unreadable. */
 function metaOf(e) {
@@ -310,6 +325,9 @@ function xuidOf(d) {
 const DEFAULT_HOURLY = 150; // OpenXBL free tier
 // playtime reads in one sync while the iOS app is in the background (a refresh has ~20 s)
 export const BACKGROUND_READS = 12;
+// time kept back in a background refresh to save what was read. Twelve reads can take longer than
+// iOS allows; a sync it stopped there saved nothing (nine in a row on a live phone, Dec 21 2026)
+export const SAVE_MS = 4_000;
 // the iOS app in the foreground: a library is saved only when the whole read is done, and iOS
 // suspends the app the moment the phone locks or the person switches away. A first import of
 // 1,000 titles at the hourly budget (about 130 reads, several minutes) was lost whole each time,
@@ -412,10 +430,11 @@ export const xbox = {
       throw new ProviderError('This key belongs to a different Xbox profile. Use the original profile’s key or add the other profile as a separate account.', { auth: true });
     }
     if (!Array.isArray(page)) throw new ProviderError('Xbox did not return a title list. Try syncing again later.');
-    let titles = page.slice();
+    // (a row without a title id is no game: it was saved as one called "undefined")
+    let titles = page.filter((t) => t && /^\d+$/.test(String(t.titleId)));
     // Xbox lists only the most recently played titles (1000 at most): at the cap, a title missing
     // from the list may just have dropped off its end, so the report can't show what was removed
-    const capped = titles.length >= (this.titleHistoryCap ?? TITLE_HISTORY_CAP);
+    const capped = page.length >= (this.titleHistoryCap ?? TITLE_HISTORY_CAP);
     // keep ~15% of the hour for presence & retries
     let budget = Math.max(0, (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? this.hourlyLimit(account)) - Math.ceil(this.hourlyLimit(account) * 0.15));
     // the iOS app in the background has about 20 seconds, and a library is saved only when the whole
@@ -428,17 +447,21 @@ export const xbox = {
     let backgroundCap = budget < hourly; // held by the app's short read, not by the hour
     // A foreground import may outlive the screen. Finish the current request
     // and commit its answers before suspension, without starting another read.
+    // A background refresh does the same once only the time to save is left.
+    const readMs = () => (ctx.leftMs?.() ?? Infinity) - SAVE_MS;
+    let paused = false;
+    const pause = () => { budget = 0; backgroundCap = true; paused = true; };
     const pauseForLock = () => {
-      if (startedVisible && ctx.background?.() && budget > 0) {
-        budget = 0;
-        backgroundCap = true;
-      }
+      if (budget > 0 && ((startedVisible && ctx.background?.()) || readMs() <= 0)) pause();
     };
     // A real 429 outranks a shorter phone pass, even if the local counter
     // says there are requests to spare. Wait for quota before trying again.
     const quotaReached = () => { budget = 0; backgroundCap = false; };
     pauseForLock();
     const items = [];
+    // An entry already includes any Librarian correction. A saved total
+    // is useful to callers but must never stand in for a new Xbox reading.
+    const keepTime = entry => ({ playtimeMin: entry?.playtime_min ?? 0, cachedPlaytime: true });
     const deferredIds = [];
     // Repeated outages and titles absent from this page still need a result,
     // but must not keep the fast import scheduler running indefinitely.
@@ -486,11 +509,23 @@ export const xbox = {
     const alreadyRead = (id, entry, playedAt) => catchingUp && entry && !(id in deferredSince)
       && !statFailures[id] && (!playedAt || (entry.last_played_at && playedAt <= entry.last_played_at));
     const unmetered = { ...(account.state.unmetered || {}) }; // (kept through the repair: a stat found is history, as on a weekly recheck)
+    // Use one instant for the batch plan and the individual reads. After
+    // a clock correction a check dated far ahead cannot suppress real work.
+    const checkedAt = Date.now();
+    const recent = (at, interval) => at > checkedAt - interval && at <= checkedAt + 2 * 3_600_000;
+    const dueForCheck = id => !recent(zeroChecked[id], 7 * 86_400_000);
+    // Locally tracked minutes are not evidence that Xbox has returned a
+    // total. Keep checking those games even without another launch.
+    // Xbox can temporarily return an explicit zero for a game with hours.
+    // Its last answer, even when we kept the higher local total, needs the
+    // same bounded recheck in both request paths.
+    const zero = (id, entry) => zeroChecked[id] != null || !entry.playtime_min;
+    const needsTotal = (id, entry, due, lag) => unmetered[id] ? due : zero(id, entry) && (due || lag);
     // titles a batch reply echoed (no stat, nothing known) in the last week: the batch cannot
     // answer them, so they are not asked again in a batch but read one at a time (a phone's
     // back-fill that re-batched its 178 deferred echoes each pass spent 18 requests a pass on
     // replies that said nothing, Dec 19 2026)
-    const echoedAt = Object.fromEntries(Object.entries(account.state.echoed || {}).filter(([, t]) => t > Date.now() - 7 * 86_400_000));
+    const echoedAt = Object.fromEntries(Object.entries(account.state.echoed || {}).filter(([, t]) => recent(t, 7 * 86_400_000)));
     const samples = [];
     // weekly rechecks of titles without playtime, at most this many per sync (the rest wait for the next)
     const recheckCap = Math.max(5, Math.floor(this.hourlyLimit(account) * 0.1));
@@ -512,7 +547,7 @@ export const xbox = {
     const keepUnconfirmed = (id, existing, base) => {
       unconfirmed.add(id);
       // A failed read cannot advance last play or erase existing hours.
-      if (existing) items.push({ ...base, lastPlayedAt: existing.last_played_at ?? null, playtimeMin: existing.playtime_min });
+      if (existing) items.push({ ...base, lastPlayedAt: existing.last_played_at ?? null, ...keepTime(existing) });
     };
     // Playtime in batches: one player/stats request answers BATCH_TITLES titles, where a per-title
     // read costs a request each - a first import of 1,000 titles fits in ~100 requests, not seven
@@ -522,7 +557,7 @@ export const xbox = {
     let batchUnanswered = 0;
     const xuidNow = player || account.state.xuid;
     let batchState = account.state.stats_batch ?? null;
-    const batchOff = batchState?.refused_at > Date.now() - BATCH_RETRY;
+    const batchOff = recent(batchState?.refused_at, BATCH_RETRY);
     if (xuidNow && !batchOff && budget > 0) {
       // Exactly the titles the loop below will read, by its own rules (same order, same weekly
       // recheck cap): a stored total stands unless the title was played since, a stat read right
@@ -541,13 +576,13 @@ export const xbox = {
         const lp = t.titleHistory?.lastTimePlayed ? Date.parse(t.titleHistory.lastTimePlayed) : null;
         if (alreadyRead(id, e, lp)) continue;
         const ch = !(e.last_played_at && lp && lp <= e.last_played_at);
-        const due = !(zeroChecked[id] > Date.now() - 7 * 86_400_000);
+        const due = dueForCheck(id);
         const zl = zeroChecked[id] && lp && zeroChecked[id] - lp < 3_600_000;
         const lag = readSoon[id] && lp && readSoon[id] - lp < 3_600_000;
-        const recheck = !ch && !lag && !zl && (unmetered[id] || !e.playtime_min);
+        const recheck = !ch && !lag && !zl && (unmetered[id] || zero(id, e));
         if (recheck && due && planned >= recheckCap && !repair) continue;
         if (unmetered[id] && !due) continue;
-        if (!ch && !lag && !(!e.playtime_min && (due || zl))) continue;
+        if (!ch && !lag && !needsTotal(id, e, due, zl)) continue;
         if (recheck) planned++;
         want.push(id);
       }
@@ -593,9 +628,10 @@ export const xbox = {
                 groups: ids.map((titleId) => ({ name: 'Hero', titleId })),
                 stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })),
               }),
-            }, { retries: 1, timeoutMs: 60_000, bodyStatus: (r) => envelopeCode(r) === 429 ? 429 : 0 }); // ten titles' worth of work: longer than one title's
+            }, { retries: 1, timeoutMs: 60_000, leftMs: readMs, bodyStatus: (r) => envelopeCode(r) === 429 ? 429 : 0 }); // ten titles' worth of work: longer than one title's
           } catch (err) {
             if (err.auth) throw err;
+            if (err.outOfTime) { pause(); break; }
             if (err.rateLimited) { quotaReached(); break; }
             if (err.status === 400 || err.status === 413) { if (refused(null, err.status, ids)) continue; break; }
             // refused outright (no such endpoint on this plan): per-title reads for a week
@@ -664,29 +700,29 @@ export const xbox = {
         if (ctx.onSteam?.(t.name, existing?.game_id)) { echoes.push(base); continue; }
         programs++;
         unmetered[extId] = 1;
-        items.push({ ...base, playtimeMin: existing?.playtime_min ?? 0, ...(existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {}) });
+        items.push({ ...base, ...keepTime(existing), ...(existing && changed && lastPlayedAt ? { unmeteredPlayAt: lastPlayedAt, prevPlayedAt: existing.last_played_at || null } : {}) });
         continue;
       }
       if (alreadyRead(extId, existing, lastPlayedAt)) {
-        items.push({ ...base, playtimeMin: existing.playtime_min });
+        items.push({ ...base, ...keepTime(existing) });
         continue;
       }
       // titles without a playtime stat are asked again once a week (the stat may appear, and a
       // failed or odd response must not stick forever)
-      const recheckDue = !(zeroChecked[extId] > Date.now() - 7 * 86_400_000);
+      const recheckDue = dueForCheck(extId);
       const wasUnmetered = !!unmetered[extId];
       // a title asked again only because its weekly recheck is due (not played since): a few per
       // sync. Titles first checked together come due together, and asking them all at once spent
       // more than the hourly limit, deferred titles and held presence for an hour or two each week
       const zeroLag = zeroChecked[extId] && lastPlayedAt && zeroChecked[extId] - lastPlayedAt < 3_600_000;
       const lagged = readSoon[extId] && lastPlayedAt && readSoon[extId] - lastPlayedAt < 3_600_000;
-      const recheckOnly = existing && !changed && !lagged && !zeroLag && (wasUnmetered || !existing.playtime_min);
+      const recheckOnly = existing && !changed && !lagged && !zeroLag && (wasUnmetered || zero(extId, existing));
       // a title deferred by an earlier sync was promised to the back-fill: it is read, or deferred
       // again, never left out by the weekly cap (a phone's back-fill read 12 of 178 deferred titles
       // and reported nothing deferred, Dec 19 2026)
       const carried = extId in deferredSince;
       if (recheckOnly && recheckDue && rechecks >= recheckCap && !repair && !carried && !statFailures[extId]) {
-        items.push({ ...base, playtimeMin: existing.playtime_min });
+        items.push({ ...base, ...keepTime(existing) });
         continue;
       }
       // played since last time, but the platform reports no playtime: tracked by presence, with
@@ -696,13 +732,13 @@ export const xbox = {
       // Match the batch planner instead of losing the work on a cold start.
       const promised = carried || !!statFailures[extId];
       if (!promised && existing && wasUnmetered && !recheckDue) {
-        items.push({ ...base, playtimeMin: existing.playtime_min, ...fallback });
+        items.push({ ...base, ...keepTime(existing), ...fallback });
         continue;
       }
       // unchanged since last time: reuse the stored minutes (titles stuck at 0 are rechecked
       // weekly, or on the next sync when the 0 was read right after a session: the stat lags it)
-      if (!promised && existing && !changed && !lagged && !(!existing.playtime_min && (recheckDue || zeroLag))) {
-        items.push({ ...base, playtimeMin: existing.playtime_min });
+      if (!promised && existing && !changed && !lagged && !needsTotal(extId, existing, recheckDue, zeroLag)) {
+        items.push({ ...base, ...keepTime(existing) });
         continue;
       }
       // a batch that answered a title without the stat never takes minutes the title already
@@ -723,12 +759,14 @@ export const xbox = {
       try {
         if (inBatch) minutes = batched.get(extId);
         else {
-          stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, bodyStatus: envelopeCode });
+          stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, leftMs: readMs, bodyStatus: envelopeCode });
           minutes = findMinutesPlayed(stats, xuidNow, extId);
           delete echoedAt[extId]; // answered one at a time: a later batch may ask again
         }
       } catch (err) {
         if (err.auth) throw err;
+        // our time ran out, not Xbox's answer: read next time, not counted as a failure
+        if (err.outOfTime) { deferredIds.push(extId); pause(); continue; }
         if (err.rateLimited) { deferredIds.push(extId); quotaReached(); continue; }
         // A rejected request is not evidence of zero hours. Retry transient
         // errors hourly up to three times. For a refused request wait for
@@ -751,7 +789,9 @@ export const xbox = {
         // the class with no stat to give; launch check DIAG-5)
         if (samples.length < 6) samples.push({ title_id: extId, title: t.name, at: new Date().toISOString(), devices: Array.isArray(t.devices) ? t.devices.map(String).slice(0, 6) : [], pfn: !!t.pfn, achievements: Number(t.achievement?.totalAchievements) || 0, ...(inBatch ? { from: 'batch' } : outline(stats)) });
       } else {
-        if (minutes === 0) zeroChecked[extId] = Date.now(); else delete zeroChecked[extId];
+        if (minutes === 0 || (zeroChecked[extId] != null && minutes < lastCounter(existing))) {
+          zeroChecked[extId] = Date.now();
+        } else delete zeroChecked[extId];
         delete unmetered[extId];
         if (lastPlayedAt && Date.now() - lastPlayedAt < 3_600_000) readSoon[extId] = Date.now(); else delete readSoon[extId];
       }
@@ -764,7 +804,7 @@ export const xbox = {
         !existing.last_played_at && carried && deferredSince[extId] === null;
       items.push({
         ...base,
-        playtimeMin: minutes ?? existing?.playtime_min ?? 0,
+        ...(minutes == null ? keepTime(existing) : { playtimeMin: minutes }),
         // the first real total of a title so far tracked by presence includes what presence
         // already recorded; the rest is history, never new play
         // (so is the first total of a title known only from the achievement list, past the cap,
@@ -789,10 +829,10 @@ export const xbox = {
     if (account.state.beyond_cap_token && !('achievements' in beyondTokens)) beyondTokens.achievements = account.state.beyond_cap_token;
     let beyondInfo = null;
     pauseForLock();
-    if (capped && budget > 0 && !(beyondAt > Date.now() - ACH_TITLES_EVERY)) {
+    if (capped && budget > 0 && !recent(beyondAt, ACH_TITLES_EVERY)) {
       // Two lists: achievements (on OpenXBL, titlehub's - it too stops at the 1000 most recent) and
       // achievements/player/{xuid} (the player's achievement title list). The second is asked only
-      // when the first brings nothing past titleHistory. Each is walked from where it stopped.
+      // when the first adds no new games. Each is walked from where it stopped.
       const xuid = xuidNow;
       const sources = [['achievements', `${API}/achievements`], ...(xuid ? [['player', `${API}/achievements/player/${encodeURIComponent(xuid)}`]] : [])];
       const readList = async (key, url) => {
@@ -808,7 +848,7 @@ export const xbox = {
           budget--; pages++;
           let r;
           try {
-            r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 1 });
+            r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 1, leftMs: readMs, bodyStatus: envelopeCode });
           } catch (err) {
             // (titleHistory was just read with this key: a refusal here is about this list only)
             failure = err;
@@ -835,8 +875,8 @@ export const xbox = {
         return { found, pages, failure, refused, shape };
       };
       const tries = {};
-      let read = false;
-      let failedOnly = true;
+      const seen = new Set();
+      let retrySoon = false;
       for (const [key, url] of sources) {
         if (budget <= 0) break;
         const r = await readList(key, url);
@@ -844,19 +884,24 @@ export const xbox = {
         for (const f of r.found) {
           if (listed.has(f.id) || HOME_TITLE_IDS.has(f.id) || !(f.earned > 0 || f.gamerscore > 0)) continue;
           if (account.config.include_apps !== 'on' && String(f.type || '').toLowerCase() === 'app') continue;
+          // The fallback can repeat a game with older unlock information.
+          // Keep the first accepted record for each ID in this pass.
+          if (seen.has(f.id)) continue;
+          seen.add(f.id);
           if (!beyond[f.id]) added++;
           beyond[f.id] = { name: f.name, last: f.last, devices: f.devices, earned: f.earned, gamerscore: f.gamerscore, max_gamerscore: f.max_gamerscore, total: f.total };
         }
         tries[key] = { pages: r.pages, titles: r.found.length, added, ...(r.shape ? { shape: r.shape } : {}), ...(r.failure ? { error: String(r.failure.message || r.failure).slice(0, 200) } : {}) };
-        // (the day's wait follows the first list: one that failed at once is asked again in an hour)
-        if (key === 'achievements') { if (!r.failure || r.found.length) { read = true; failedOnly = false; } else if (r.refused) failedOnly = false; }
-        // something past titleHistory came from this list: the other is not needed today
-        if (added || r.found.some((f) => !listed.has(f.id))) break;
+        // A filtered row or a previously recovered title must not hide
+        // older games available only on the player's list. Both lists
+        // share the same quota, even when a refusal comes inside HTTP 200.
+        if (r.failure && !r.refused) retrySoon = true;
+        if (r.failure?.rateLimited || added) break;
       }
-      // read (in part or whole): again in a day. Failed at once: a refusal (4xx) waits a day too,
-      // anything else (5xx, network, the hourly limit) an hour - never every sync
-      if (read || !failedOnly) beyondAt = Date.now();
-      else beyondAt = Date.now() - ACH_TITLES_EVERY + 3_600_000;
+      // A transient failure on either list leaves its next page eligible
+      // on a later sync after an hour. A permanent refusal waits a day.
+      // (a read the phone had no time for is not a finished day's read either)
+      beyondAt = retrySoon || paused ? Date.now() - ACH_TITLES_EVERY + 3_600_000 : Date.now();
       const first = tries.achievements || {};
       beyondInfo = { pages: first.pages ?? 0, titles: first.titles ?? 0, added: Object.values(tries).reduce((a, x) => a + x.added, 0), ...(first.error ? { error: first.error } : {}), sources: tries };
     }
@@ -879,7 +924,7 @@ export const xbox = {
         },
         // (it takes over an imported copy of the title - GameTrack's, TrueAchievements' - like any
         // title: the copy's hours are kept, see adopt in sync.js)
-        playtimeMin: existing?.playtime_min ?? 0,
+        ...keepTime(existing),
       });
     }
     const state = { ...account.state, xuid: xuidNow, stats_batch: batchState };

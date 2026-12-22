@@ -82,11 +82,21 @@ async function live(seed) {
   const reportedMax = new Map(); // `${family}|${title}` -> most minutes the account reported
   const importedMax = new Map(); // `${family}|${title}` -> most minutes any imported row said
   const fixes = []; // { id, entryId, before: { total, years } } of date fixes still in effect
-  // (a file's hours within rounding of the account's - an hour, or 5% - are the account's)
+  // Rounding applies when a file meets the account. A later report
+  // getting closer to an accepted file total never removes saved minutes.
+  // Keep the expectation independent of the database and production code.
+  const accepted = new Map();
+  const considerFile = key => {
+    const file = importedMax.get(key) || 0;
+    const account = reportedMax.get(key);
+    if (account !== undefined && file - account > Math.max(60, 0.05 * Math.max(file, account))) {
+      accepted.set(key, file);
+    }
+  };
   const fam = (f, title) => {
-    const rep = reportedMax.get(`${f}|${title}`); const imp = importedMax.get(`${f}|${title}`) || 0;
-    if (rep === undefined) return imp;
-    return imp - rep > Math.max(60, 0.05 * Math.max(imp, rep)) ? imp : rep;
+    const key = f + '|' + title;
+    if (!reportedMax.has(key)) return importedMax.get(key) || 0;
+    return Math.max(reportedMax.get(key), accepted.get(key) || 0);
   };
   const truth = (title) => GAMES[title].reduce((a, f) => a + fam(f, title), 0);
   const known = () => Object.keys(GAMES).filter((t) => GAMES[t].some((f) => reportedMax.has(`${f}|${t}`) || importedMax.has(`${f}|${t}`)));
@@ -116,6 +126,7 @@ async function live(seed) {
         if (minutes > 0 && r() < 0.7) g.last_played_at = clock.now - int(0, 30) * DAY;
         games.push(g);
         reportedMax.set(key, Math.max(was || 0, minutes));
+        if (was === undefined) considerFile(key);
       }
       const res = await call('POST', `/accounts/${accounts[family]}/report`, { games });
       return `report ${family} ${games.map((g) => `${g.title}=${g.playtime_minutes}`).join(', ')} -> ${res.status}`;
@@ -133,6 +144,7 @@ async function live(seed) {
         if (r() < 0.4) row.last_played = new Date(clock.now - int(10, 3000) * DAY).toISOString();
         rows.push(row);
         importedMax.set(key, Math.max(importedMax.get(key) || 0, minutes));
+        considerFile(key);
       }
       const res = await call('POST', '/import', { games: rows });
       return `import ${rows.map((x) => `${x.title}@${x.platform}=${x.playtime_minutes}`).join(', ')} -> ${res.status}`;

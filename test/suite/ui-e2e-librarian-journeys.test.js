@@ -207,7 +207,7 @@ journey('No result, try hand entry and catch an incomplete second line',null,asy
 });
 
 journey('Narrow a large queue to nothing and start again safely',s=>s.ok('/playthroughs/bulk',post({rows:Array.from({length:54},(_,i)=>({title:'Tape '+i,platform:i%2?'ps2':'ps3',year:2008,minutes:75}))})),async({p,link,button})=>{
-  await link('Checkup').click();
+  await link('Fill in dates and statuses').click();
   await p.locator('button[data-quick="start-dates"]').click();
   await button('Select page').click();
   const grid=p.locator('.check-desk');
@@ -269,7 +269,7 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   ]}));
   await s.ok('/playthroughs/bulk',post({rows:[{title:'Summer trip',platform:'ps3',year:2011,minutes:60}]}));
 },async({p,s,link,button,fits})=>{
-  await link('Checkup').click();
+  await link('Fill in dates and statuses').click();
   await p.locator('button[data-quick="start-dates"]').click();
   const desk=p.locator('.check-desk');
   const meleeBox=desk.getByRole('checkbox',{name:'Select '+melee,exact:true});
@@ -290,7 +290,7 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   assert.equal(await desk.locator('#tidy-say').textContent(),melee);
   await fits();
   await button('Add 1 start date').click();
-  await p.getByRole('heading',{name:'Checkup',exact:true,level:1}).waitFor();
+  await p.getByRole('heading',{name:'Fill in dates and statuses',exact:true,level:1}).waitFor();
   const saved=s.db.prepare('SELECT title,started_on FROM games WHERE started_on IS NOT NULL').all();
   assert.deepEqual(saved.map(x=>[x.title,x.started_on]),[[melee,'2001']]);
 });
@@ -688,4 +688,30 @@ journey('I choose an IGDB match and then realize I meant a different game',null,
   assert.equal(count(),1);
   assert.equal(s.db.prepare('SELECT title FROM games').get().title,'My original');
   assert.equal(s.db.prepare('SELECT count(*) n FROM game_meta WHERE igdb_id=777').get().n,0);
+});
+
+journey('a changed release date needs a fresh play year preview',null,async h=>{
+  const {p,s,button,link,fits}=h;
+  await findMelee(h);
+  await p.getByLabel(keepLabel).check();
+  await button('Review 1 game').click();
+  await button('Save 1 game').click();
+  await link('View game').click();
+  await button('Add year').click();
+  await p.locator('#memory-year').selectOption('2001');
+  await button('Save play year').and(p.locator(':enabled')).waitFor();
+  s.db.prepare("UPDATE entries SET meta=json_set(meta,'$.memory.release_on','2001-12-22')").run();
+  const result=p.waitForResponse(r=>r.url().endsWith('/history') && r.request().method()==='PATCH');
+  await button('Save play year').click();
+  assert.equal((await result).status(),409);
+  assert.equal(JSON.parse(s.db.prepare('SELECT meta FROM entries').get().meta).memory.year,null);
+  await button('Review current play').click();
+  await button('Add year').click();
+  await p.locator('#memory-year').selectOption('2001');
+  await button('Save play year').click();
+  await button('Change year').waitFor();
+  await fits();
+  const m=JSON.parse(s.db.prepare('SELECT meta FROM entries').get().meta).memory;
+  assert.equal(m.year,2001);
+  assert.equal(m.release_on,'2001-12-22');
 });

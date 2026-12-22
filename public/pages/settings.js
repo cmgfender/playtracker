@@ -1,10 +1,13 @@
+import { backupLabels, backupSize } from './backups.js';
 import {
-  $, $$, esc, fmtMin, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, state, applyTheme, paintAccent, plat, plural,
+  $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
+import { correction, fixSheet } from './fix.js';
+import { exactPlaytime } from '../playtext.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -26,19 +29,24 @@ function assumedInfo(a, ig) {
 }
 
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const mb = (b) => `${(b / 1048576).toFixed(b >= 1e8 ? 0 : 1)} MB`;
+
 
 /** The backups kept: the last one, the next, any error, and the files (download / delete). */
 export function backupBox(b) {
   if (!b) return '<p class="small muted">Backups could not be read.</p>';
   if (!b.dir) return '';
   const err = b.last_error ? `<p class="small" style="color:var(--bad-ink);margin:6px 0">The last backup failed ${ago(b.last_error.at)}: ${esc(b.last_error.message)}. It is tried again a few hours later.</p>` : '';
-  const line = b.last ? `Last backup ${ago(b.last.at)} (${mb(b.last.bytes)})` : 'No backup yet';
+  const line = b.last ? `Last backup ${ago(b.last.at)} (${backupSize(b.last.bytes)})` : b.files.length ? 'Safety copies available' : 'No backup yet';
   const next = b.enabled && b.next_at ? ` · next ${b.next_at - Date.now() < 60_000 ? 'in a minute' : `${fmtDate(b.next_at)} ${new Date(b.next_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}` : b.enabled ? '' : ' · automatic backups are off';
-  const rows = b.files.map((f) => `<div class="item"><div class="grow"><div class="ttl mono small ellipsis">${esc(f.name)}</div><div class="sub">${fmtDate(f.at, { year: 'numeric', month: 'short', day: 'numeric' })} ${new Date(f.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · ${mb(f.bytes)}${f.kind === 'before-upgrade' ? ' · before an update' : f.kind === 'before-import' ? ' · before an import' : f.kind === 'icloud' ? ' · set aside by iCloud sync' : ''}</div></div>
-    ${b.can_download === false ? '' : `<a class="btn sm ghost" href="/api/v1/backups/${encodeURIComponent(f.name)}" download aria-label="Download ${esc(f.name)}">${icon('download')}</a>`}<button class="btn sm ghost danger" data-bk-del="${esc(f.name)}" data-bk-version="${esc(f.version || '')}" aria-label="Delete ${esc(f.name)}">${icon('trash')}</button></div>`).join('');
-  return `${err}<div class="row wrap" style="margin-top:8px;align-items:center"><button class="btn sm" id="bk-now">${icon('download')}Back up now</button><span class="small muted">${line}${next}</span></div>
-    ${b.files.length ? `<details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">${b.files.length} kept · ${mb(b.total_bytes)}</summary><div class="list" style="margin-top:6px">${rows}</div>${b.can_download === false ? '<p class="small muted" style="margin:6px 0 0">Set a password (Security) to download backups from here: each holds your account keys. They are on the server in the backups folder.</p>' : ''}</details>` : ''}`;
+  const labels = backupLabels(b.files);
+  const rows = b.files.map((f,i) => `<div class="item bk-row"><div class="grow">${labels[i].html}</div>
+    <div class="bk-tools">
+    ${b.can_download === false ? '' : `<a class="btn sm ghost" href="/api/v1/backups/${encodeURIComponent(f.name)}${f.read_version ? '?if_version=' + encodeURIComponent(f.read_version) : ''}" data-bk-get="${esc(f.name)}" download aria-label="Download ${esc(f.name)}">${icon('download')}</a>`}<button class="btn sm ghost danger" data-bk-del="${esc(f.name)}" data-bk-version="${esc(f.version || '')}" aria-label="Delete ${esc(f.name)}">${icon('trash')}</button></div></div>`).join('');
+  return `${err}<div class="bk-intro"><p class="small muted">${line}${next}</p>
+     <div class="bk-actions"><button class="btn sm" id="bk-now">${icon('plus')}Back up now</button>
+       ${b.files.length && b.can_download ? `<a class="btn sm ghost" href="/librarian/review?restore=1" data-link>${icon('history')}Restore points</a>` : ''}</div></div>
+     ${state.runtime!=='ios' ? `<details class="bk-location"><summary>Backup folder</summary><code>${esc(b.dir)}</code></details>` : ''}
+    ${b.files.length ? `<details class="bk-files"><summary class="bk-count">${plural(b.files.length,'saved copy','saved copies')} · ${backupSize(b.total_bytes)}</summary><div class="list" style="margin-top:6px">${rows}</div>${b.can_download === false ? '<p class="small muted" style="margin:6px 0 0">Set a password (Security) to download backups from here: each holds your account keys. They are on the server in the backups folder.</p>' : ''}</details>` : ''}`;
 }
 
 /** IGDB in one badge: not set up, matching, or how many games have metadata. */
@@ -116,7 +124,7 @@ function helpCard(health) {
     <div class="setting"><div><div class="t">Diagnostics</div><div class="d">${inApp
     ? 'Send diagnostics, in App settings, writes an email to help with the app’s version and recent errors. You see all of it before anything is sent, and it leaves out keys, passwords and addresses.'
     : 'Download them from <a class="link" href="/system" data-link>System</a> and attach the file to your email. Look it over first: it holds your server’s error log and account names.'}</div></div>${inApp ? `<button class="btn sm" data-app-settings>${icon('settings')}App settings</button>` : ''}</div>
-    <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}</div></div></div>
+    <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}${state.runtime === 'ios' || window.vestigoApp?.mode === 'device' ? '' : ' · <a class="link" href="/system?release-notes" data-link>Release notes</a>'}</div></div></div>
     <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. Nothing is sent to the developer unless you email us yourself.</div></div></div>
   </div>`;
 }
@@ -150,7 +158,7 @@ function savedTick(at, what) {
  * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
  */
 export const SETTINGS_INDEX = [
-  ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription icloud device']]],
+  ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
@@ -169,7 +177,7 @@ export const SETTINGS_INDEX = [
   ]],
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify home assistant n8n weekly summary alerts'],
-    ['security', 'Password', 'lock', '#6b7280', 'security login sign in protect reverse proxy'],
+    ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
     ['tokens', 'API tokens & TV', 'key', '#eab308', 'apple tv pair token api scripts home assistant homepage playnite revoke'],
   ]],
   ['Help', [
@@ -194,7 +202,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
   const panes = [...view.querySelectorAll('.set-pane')];
   const has = (id) => panes.some((p) => p.id === id);
   const groups = SETTINGS_INDEX.map(([g, rows]) => [g, rows.filter(([id]) => has(id))]).filter(([, rows]) => rows.length);
-  const meta = Object.fromEntries(groups.flatMap(([g, rows]) => rows.map(([id, name, ic, c, kw]) => [id, { id, name, ic, c, kw, group: g }])));
+  const meta = Object.fromEntries(groups.flatMap(([g, rows]) => rows.map(([id, name, ic, c, kw]) => [id, { id, name, ic, c, group: g,
+    kw: window.vestigoApp ? kw.replace('trueachievements ', '') : kw }]))); // its script runs in a computer's browser: not offered in the iPhone app
   const warn = (t) => `<span class="set-val warn">${t}</span>`;
   // what each row says on its right, as iOS shows a setting's value
   const values = (st) => ({
@@ -368,9 +377,10 @@ export async function settings(view, stale) {
   // Security: first on the page while anyone on the network can open Vestigo, else in its place
   const securityCard = onDevice ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
-          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set — anyone on your network can open ${BRAND.name}. Set one before exposing it through a reverse proxy.</p>`}
-            <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
-            <div><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
+          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label for="pw-current">Current password</label><input class="input" id="pw-current" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set — anyone on your network can open ${BRAND.name}. Set one before exposing it through a reverse proxy.</p>`}
+            <div class="field"><label for="pw-new">${auth.auth_enabled ? 'New password' : 'Password'}</label><input class="input" id="pw-new" type="password" name="password" autocomplete="new-password"><div class="help">At least 6 characters.</div></div>
+            <div class="field"><label for="pw-again">${auth.auth_enabled ? 'New password again' : 'Password again'}</label><input class="input" id="pw-again" type="password" name="again" autocomplete="new-password"></div>
+            <div class="row wrap"><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Change password' : 'Set password'}</button>${auth.auth_enabled ? '<button type="button" class="btn ghost danger" id="pw-remove">Remove password</button>' : ''}</div></form>`}
         </div>`;
   const secFirst = !onDevice && !auth.auth_enabled && auth.password_source !== 'env';
   view.innerHTML = `
@@ -428,14 +438,31 @@ export async function settings(view, stale) {
           ${sw('auto_merge_titles', 'Auto-group same titles', 'Same game on Steam/Xbox/PSN becomes one library entry (editions & platform tags ignored)')}
         </div>
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
-          <p class="small muted" style="margin-top:-6px">Bring in play from a spreadsheet, another tracker, a Switch and so on. Hours without sessions become <b>history</b>: counted in your lifetime, never as a burst in your charts.</p>
-          <details style="margin:-4px 0 12px"><summary class="small muted" style="cursor:pointer">CSV columns</summary><p class="small muted" style="margin:6px 0 0"><code>title</code>, <code>platform</code>, <code>playtime_hours</code> or <code>playtime_minutes</code>, <code>last_played</code>, <code>status</code>, <code>rating</code>, <code>notes</code>, and to date the hours <code>first_played</code>, <code>date_added</code> and <code>play_count</code>. For 90 minutes, enter <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in the hours column. JSON may include per-game <code>sessions</code>.</p></details>
-          <label class="btn" style="cursor:pointer">${icon('upload')}Choose CSV / JSON / GameTrack .zip / Yamtrack CSV<input type="file" id="imp-file" class="vh" accept=".csv,.json,.txt,.zip,text/csv,application/json,application/zip"></label>
-          <p class="tiny muted" style="margin:8px 0 0">GameTrack: in GameTrack choose Settings › Export, then pick the .zip here. Unlock times date your synced games' history; hours no account here tracks are added as history; nothing is counted twice.</p>
-          <p class="tiny muted" style="margin:6px 0 0">TrueAchievements (Xbox games past Xbox's list): Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. Open your Game collection on trueachievements.com, run the script at <a href="/tools/trueachievements.js" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">/tools/trueachievements.js</a> in the browser console, then paste what it copies below or pick the .json it saves. Synced Xbox games gain only missing unlocks; played games Xbox no longer lists come in with their achievements.</p>
-          <p class="tiny muted" style="margin:6px 0 0">Yamtrack: in Yamtrack choose Settings › Import / Export › Export CSV, then pick it here. Its games come in with their time, status, score and notes; films, shows and books are left out.</p>
-          <details id="imp-paste" style="margin-top:12px"><summary class="small muted" style="cursor:pointer">…or paste</summary><textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" placeholder="title,platform,playtime_hours,status&#10;Hades,switch,42,completed" style="margin-top:8px"></textarea><button class="btn sm" id="imp-go" style="margin-top:8px">Preview pasted data</button></details>
-          <div id="imp-r" class="small" style="margin-top:10px;overflow-wrap:anywhere" aria-live="polite"></div>
+          <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
+          <div class="imp-upload">
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" accept=".csv,.tsv,.json,.txt,.zip,text/csv,text/tab-separated-values,application/json,application/zip"></label>
+            <div class="small muted">CSV, TSV, JSON or a GameTrack ZIP</div>
+          </div>
+          <details id="imp-paste"><summary>Paste from a spreadsheet or JSON</summary>
+            <p class="small muted">Include your column names in the first row. A title is enough if you don’t know the hours.</p>
+            <textarea class="input mono" id="imp-text" aria-label="CSV or JSON to import" rows="4" placeholder="title,platform,playtime_hours&#10;Hades,Switch,42"></textarea>
+            <button class="btn" id="imp-go">Preview pasted data</button>
+          </details>
+          <div id="imp-r" class="small" tabindex="-1" aria-live="polite"></div>
+          <details class="imp-guide"><summary>How to format a spreadsheet</summary>
+            <p>Use one game per row. Copy cells directly from your spreadsheet or save as CSV. Put quotes around a name or number that contains a comma in a comma-separated file.</p>
+            <pre>title,platform,playtime_hours
+"Lake, Side",PC,1.5
+Hades,Switch,
+Celeste,PC,1:30</pre>
+            <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
+            <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
+          </details>
+          <details class="imp-guide"><summary>Moving from another tracker</summary>
+            <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
+            <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
+            ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
+          </details>
         </div>
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. Both leave out hours estimated from achievements, so your playtime may look lower after import.</p>
@@ -447,9 +474,9 @@ export async function settings(view, stale) {
           <h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
           ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
             : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'
-            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? 'Copies of your library kept on this iPhone' : `Copies of the database in <code>${esc(bk.dir)}</code>`}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
+            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? 'Copies of your library kept on this iPhone' : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
-          <div class="setting"><div><div class="t">Keep</div><div class="d">The oldest are removed beyond this many. A copy made before an update changes the database, or before an import, is kept apart (the last 3 of each).</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
+          <div class="setting"><div><div class="t">Keep</div><div class="d">Keep this many recent backups, including ones you save here. Vestigo saves safety copies separately.</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
           <div id="bk-box">${backupBox(bk)}</div>`}
         </div>
         <div class="card set-pane" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
@@ -551,29 +578,45 @@ export async function settings(view, stale) {
   layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Today page'), 400); });
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
-  const fileSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
-      ${li(r.merged_synced, `${r.merged_synced} game${r.merged_synced === 1 ? '' : 's'} your synced accounts already track: their totals stay${r.synced_updated ? `, the file adds dates and details${r.sessions_restored ? ` and ${r.sessions_restored} exact past sessions (replacing estimates)` : ''}` : ''}`)}
+  const repeatSummary = r => {
+    if (!r.unchanged || r.unchanged !== r.games || r.file_corrections?.length || r.kept_hours || r.protected_hours?.length
+      || r.raised_synced || r.kept_sessions || r.kept_plays || r.skipped_sessions || r.invalid_playtimes || r.entries_created || r.entries_updated
+      || r.synced_updated || r.details_filled || r.sessions || r.sessions_restored || r.warnings?.length) return '';
+    if (!r.skipped) return '<li>Nothing new — everything in this file is already here.</li>';
+    const readable = r.unchanged === 1 ? 'The readable row is' : 'All ' + r.unchanged + ' readable rows are';
+    return '<li>' + readable + ' already in your library.' + (r.dry_run ? '' : ' No hours were added.') + '</li>';
+  };
+  // a preview names what it would add, so a wrong file is seen before it is imported
+  const fileNames = (r) => (!r.dry_run || !r.titles?.length ? '' : `<p class="small" style="margin:8px 0 0"><b>${r.games === 1 ? 'The game' : 'The games'}:</b> ${r.titles.map(esc).join(', ')}${r.games > r.titles.length ? ` and ${plural(r.games - r.titles.length, 'more', 'more')}` : ''}</p>`)
+    + (!r.dry_run || !r.unread_columns?.length ? '' : `<p class="small" style="margin:6px 0 0;color:var(--warn-ink)">${icon('info', 'ic-inline')} Only the names can be used. This file has nothing about playing: its other columns are ${r.unread_columns.map((x) => `“${esc(x)}”`).join(', ')}. Check that these are games.</p>`);
+  const fileSummary = (r) => `${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
+      ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
+      ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Librarian.`)}
+      ${li(r.sessions_restored, `${plural(r.sessions_restored, 'recorded session')} replace estimates.`)}
+      ${li(r.kept_hours, `<span style="color:var(--warn)">Some corrections don’t match your current library. Your hours stay in place for ${(r.kept_hour_titles || []).map(esc).join(', ')}${r.kept_hours > 5 ? ' and others' : ''}. Open each game to review its hours.</span>`)}
+      ${li(r.file_corrections?.length, 'The file includes different totals. Your hours stay in place unless you choose to change them after import.')}
       ${li(r.entries_created, `${r.entries_created} new game entr${r.entries_created === 1 ? 'y' : 'ies'}`)}
       ${li(r.entries_updated, `${r.entries_updated} existing manual or imported entr${r.entries_updated === 1 ? 'y' : 'ies'} joined (totals only grow, never shrink)`)}
-      ${li(r.sessions, `${r.sessions} session${r.sessions === 1 ? '' : 's'} (${fmtMin(r.tracked_minutes)})`)}
-      ${li(r.baseline_minutes, `${fmtMin(r.baseline_minutes)} added as history`)}
+      ${li(r.sessions, `${r.sessions} session${r.sessions === 1 ? '' : 's'} (${exactPlaytime(r.tracked_minutes)})`)}
+      ${li(r.baseline_minutes, `${exactPlaytime(r.baseline_minutes)} ${r.library?.after?.excluded_minutes > r.library?.before?.excluded_minutes ? 'in history, including excluded copies' : 'added as history'}`)}
       ${li(r.kept_sessions, `<span style="color:var(--warn)">Keeping your edits to ${plural(r.kept_sessions, 'session')} for ${(r.kept_session_titles || []).map(esc).join(', ')}. Changed or deleted sessions won’t be added again.</span>`)}
       ${li(r.kept_plays, `<span style="color:var(--warn)">${plural(r.kept_plays, 'saved play')} differ${r.kept_plays === 1 ? 's' : ''} from this file. Your version stays. No extra time will be added for ${(r.kept_play_titles || []).map(esc).join(', ')}${r.kept_plays > 5 ? ' and others' : ''}. Open the game to review your play history.</span>`)}
+      ${li(r.skipped_sessions, `<span style="color:var(--warn)">${plural(r.skipped_sessions,'session')} left out because the date or duration was invalid or in the future. Check ${(r.skipped_session_titles || []).map(esc).join(', ')}. Valid sessions and usable totals still count.</span>`)}
       ${li(r.invalid_playtimes, `<span style="color:var(--warn)">Couldn’t read ${plural(r.invalid_playtimes, 'playtime total')}. These totals won’t count. Existing time and valid sessions are kept. Check ${(r.invalid_playtime_titles || []).map(esc).join(', ')}${r.invalid_playtimes > 5 ? ' and others' : ''}.</span>`)}
       ${li(r.details_filled, `${r.details_filled} game${r.details_filled === 1 ? ' gets' : 's get'} new details such as dates, ratings or favorites. Your existing details are kept.`)}
       ${li(r.skipped, `<span class="muted">${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (no title or unreadable)</span>`)}
       ${(r.warnings || []).slice(0, 5).map((w) => `<li style="color:var(--warn)">${esc(w)}</li>`).join('')}
-      ${r.unchanged && !r.kept_sessions && !r.kept_plays && !r.skipped && !r.invalid_playtimes && !r.entries_created && !r.entries_updated && !r.synced_updated ? '<li>Nothing new — everything in this file is already here.</li>' : ''}
+      ${repeatSummary(r)}
     </ul>`;
   const gameTrackSummary = (r) => {
     const i = r.import || {};
     const added = r.hours_added || [];
     // the one part that adds time: named, so a game counted twice is seen before it happens
-    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${fmtMin(a.minutes)}, ${esc(a.platform === 'switch' ? 'Switch' : a.platform === 'psn' ? 'PlayStation' : a.platform === 'xbox' ? 'Xbox' : a.platform === 'steam' ? 'Steam' : 'PC')}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
+    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${exactPlaytime(a.minutes)}, ${esc(a.platform === 'switch' ? 'Switch' : a.platform === 'psn' ? 'PlayStation' : a.platform === 'xbox' ? 'Xbox' : a.platform === 'steam' ? 'Steam' : 'PC')}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
     return `<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(true, `${r.gametrack_games.toLocaleString()} GameTrack games read`)}
       ${li(r.skipped_synced, `${r.skipped_synced} game${r.skipped_synced === 1 ? '' : 's'} your accounts here already count: ${r.skipped_synced === 1 ? 'its hours are' : 'their hours are'} not added again`)}
-      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${fmtHours(i.baseline_minutes || 0)}h added as history${named}`)}
+      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(i.baseline_minutes || 0)} added as history${named}`)}
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
       ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${r.anchored_entries} games` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
@@ -594,7 +637,40 @@ export async function settings(view, stale) {
   // before reading a file or waiting for the preview to return.
   const current = id => id === selection && !stale() && signedIn();
   const importError = message => `<div class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(message)}</div>`;
-  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created' }) => {
+  // Keep feedback and actions clear of both fixed bars. If the person
+  // moved elsewhere while a request ran, leave their focus alone.
+  const revealImport = () => {
+    const el = document.activeElement;
+    if (el && el !== document.body && ![out, fileInput, previewButton, pasted].includes(el)) return;
+    out.focus({preventScroll:true});
+    out.scrollIntoView({block:'start'});
+  };
+  const showProblem = message => {
+    out.innerHTML = importError(message);
+    revealImport();
+  };
+  const correctionList = (r, preview) => !r.file_corrections?.length ? '' :
+    `<details open><summary>Review hours from this file (${r.file_corrections.length})</summary>
+      ${r.file_corrections.map((x, i) => `<div class="row wrap" style="margin-top:8px">
+        <div class="grow"><b>${esc(x.title)} · ${esc(x.account || plat(x.platform).label)}</b>
+        <div class="small">Here ${exactPlaytime(x.before)} · File ${exactPlaytime(x.after)}</div></div>
+        ${preview ? '' : `<button type="button" class="btn sm" id="imp-review-${i}">Review hours</button>`}</div>`).join('')}</details>`;
+  const impact = r => {
+    const {before, after} = r.library || {};
+    if (!before || !after || ![before,after].every(v => ['games','minutes','excluded_minutes'].every(key => Number.isSafeInteger(v[key]) && v[key] >= 0))) return '';
+    const total = (name, value) => `<div><span class="tiny muted">${name}</span><strong>${exactPlaytime(value.minutes)}</strong>${plural(value.games, 'game')}</div>`;
+    const added = after.excluded_minutes - before.excluded_minutes;
+    const delta = after.minutes - before.minutes;
+    const comparison = `<div class="imp-totals">${total(r.dry_run ? 'In your library' : 'Before', before)}${total(r.dry_run ? 'After import' : 'Now', after)}</div>`;
+    // The history line already shows the full increase for a simple import.
+    if (!added && delta > 0 && delta === r.baseline_minutes && !r.sessions) return comparison;
+    const counted = delta > 0 ? `${exactPlaytime(delta)} more lifetime play.`
+      : delta < 0 ? `${exactPlaytime(-delta)} less lifetime play.` : 'Lifetime hours stay the same.';
+    return `${comparison}
+      <div class="small">${counted}${added > 0 ? ` ${exactPlaytime(added)} of new play stays excluded from totals.` : ''}</div>`;
+  };
+  const query = (dry, previewId) => dry ? '?dry_run=true' : previewId ? '?if_preview=' + encodeURIComponent(previewId) : '';
+  const previewThenApply = async ({ label, send, summary, count = 'games', detail = 'entries_created', fromPaste = false }) => {
     const id = selection;
     const valid = (r, preview) => [count, detail].every(key => Number.isSafeInteger(r?.[key]) && r[key] >= 0)
       && (preview ? r.dry_run === true : r.dry_run === undefined || r.dry_run === false);
@@ -607,17 +683,19 @@ export async function settings(view, stale) {
         return;
       }
       if (!p[count]) {
-        out.innerHTML = `<div class="card"><b>No games to import</b>${summary(p)}<p>Check that the file contains games and each game has a title, then preview again.</p></div>`;
+        out.innerHTML = `<div class="card"><b>No games to import</b>${summary(p)}<p>${p.other_media ? 'Only games transfer from Yamtrack. Choose an export with games to continue.' : 'Check that the file contains games and each game has a title, then preview again.'}</p></div>`;
         return;
       }
-      out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${summary(p)}
-        ${p.protected_hours?.length ? `<p>Keep these Librarian corrections? Import preserves the adjustment on each copy. Cancel to review them first.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${fmtMin(x.reported)} reported, ${fmtMin(x.counted)} counted</div>`).join('')}` : ''}
+      out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${impact(p)}${summary(p)}${correctionList(p, true)}
+        ${p.protected_hours?.length ? `<p>Your Librarian corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports fill gaps and add history. Your existing details stay in place.</div>
         <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
       $('#imp-cancel').addEventListener('click', () => {
         if (!current(id)) return;
         selection++;
         out.innerHTML = '';
+        const back = fromPaste && $('#imp-paste').open ? pasted : fileInput;
+        back.focus();
       });
       $('#imp-apply').addEventListener('click', async () => {
         if (!current(id) || importing) return;
@@ -627,41 +705,67 @@ export async function settings(view, stale) {
         controls.forEach(el => { el.disabled = true; });
         out.innerHTML = '<span class="pulse muted">Importing…</span>';
         try {
-          const r = await send(false);
+          const r = await send(false, p.preview_id);
           if (!current(write)) return;
           if (!valid(r, false) || r[count] !== p[count]) throw new Error('Missing import receipt');
-          out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Imported ${esc(label)}</b>${summary(r)}<div class="muted small" style="margin-top:6px">Importing the same file again changes nothing.</div><a class="btn sm" style="margin-top:10px" href="/library" data-link>View library</a></div>`;
+          out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Imported ${esc(label)}</b>${impact(r)}${summary(r)}${correctionList(r, false)}<a class="btn sm" style="margin-top:10px" href="/library" data-link>View library</a></div>`;
+          for (const [i, x] of (r.file_corrections || []).entries()) {
+            const button = $('#imp-review-' + i);
+            button.addEventListener('click', () => {
+              if (!current(write) || button.disabled) return;
+              fixSheet({
+                title: 'Use the hours from the file?',
+                onRefresh: () => { if (current(write)) navigate('/game/' + x.action.game); },
+                lead: `<b>${esc(x.title)} · ${esc(x.account || plat(x.platform).label)}</b><br>Change ${exactPlaytime(x.before)} to ${exactPlaytime(x.after)}. Recorded sessions stay in place.`,
+                choices: [correction(() => [x.action], 'Use ' + exactPlaytime(x.after), {
+                  done() { button.disabled = true; button.textContent = 'Saved'; },
+                })],
+              });
+            });
+          }
         } catch (e) {
-          if (current(write)) out.innerHTML = importError(e.status >= 400 && e.status < 500
-            ? e.message : 'Couldn’t confirm the import. Check your library before previewing this file again.');
+          if (!current(write)) return;
+          if (e.status === 412) {
+            out.innerHTML = `<div class="card"><b>Review the changes again</b><p>${esc(e.message)}</p>
+              <button class="btn" type="button" id="imp-recheck">Preview again</button></div>`;
+            $('#imp-recheck').addEventListener('click', () => {
+              if (!current(write) || importing) return;
+              selection++;
+              previewThenApply({label, send, summary, count, detail, fromPaste});
+            });
+          } else if (e.status >= 400 && e.status < 500) out.innerHTML = importError(e.message);
+          else out.innerHTML = importError('Couldn’t confirm the import. Check your library before previewing this file again.') +
+            '<a href="/library" data-link class="btn sm">Check library</a>';
         } finally {
           importing = false;
           controls.forEach(el => { el.disabled = false; });
+          if (current(write)) revealImport();
         }
       });
     } catch (e) { if (current(id)) out.innerHTML = importError(e.message); }
+    finally { if (current(id)) revealImport(); }
   };
   const taSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(true, `${plural(r.games, 'game')} in this TrueAchievements collection`)}
       ${li(r.matched, `${plural(r.matched, 'game')} your Xbox account already syncs${r.matched_by_score || r.matched_by_time ? ` (${[r.matched_by_score ? `${r.matched_by_score} found by the achievements earned` : '', r.matched_by_time ? `${r.matched_by_time} by time played` : ''].filter(Boolean).join(', ')}, as their names differ)` : ''}: ${r.achievements_imported || r.achievements_updated ? 'they gain only the unlocks Xbox has not listed' : 'nothing to add'}`)}
-      ${li(r.hours_raised, `${plural(r.hours_raised, 'game')} gain${r.hours_raised === 1 ? 's' : ''} the Xbox time Xbox no longer reports (${Math.round(r.history_minutes / 60)} h in all, as history: dated from your unlocks, never as play this week)`)}
+      ${li(r.hours_raised, `${plural(r.hours_raised, 'game')} gain${r.hours_raised === 1 ? 's' : ''} the Xbox time Xbox no longer reports (${exactPlaytime(r.history_minutes)} in all, as history: dated from your unlocks, never as play this week)`)}
       ${li(r.joined_imported, `${plural(r.joined_imported, 'game')} an earlier import brought in gain ${r.joined_imported === 1 ? 'its' : 'their'} achievement list`)}
       ${li(r.created, `${plural(r.created, 'game')} Xbox no longer lists added as Xbox games`)}
       ${li(r.achievements_imported || r.achievements_updated, `${r.achievements_imported} achievements added, ${r.achievements_updated} given an unlock or detail`)}
       ${li(r.skipped, `<span class="muted">${plural(r.skipped, 'game')} you own but never played left out</span>`)}
       ${li(r.skipped_apps, `<span class="muted">${plural(r.skipped_apps, 'app')} (Netflix and the like) left out</span>`)}
       ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'Xbox One / Series game')} not found under ${r.left_out === 1 ? 'its' : 'their'} TrueAchievements name left out, so no hours are counted twice: your Xbox account lists ${r.left_out === 1 ? 'it' : 'them'} under another name</span>`)}
-    </ul>${r.raised_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Hours added</summary><p class="small" style="margin:6px 0 0">${r.raised_titles.map((x) => `${esc(x.title)} ${Math.round(x.from / 60)} h to ${Math.round(x.to / 60)} h`).join(', ')}</p></details>` : ''}${r.left_out_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Left out</summary><p class="small" style="margin:6px 0 0">${r.left_out_titles.map(esc).join(', ')}</p></details>` : ''}${r.created_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Games added</summary><p class="small" style="margin:6px 0 0">${r.created_titles.map(esc).join(', ')}</p></details>` : ''}
+    </ul>${r.raised_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Hours added</summary><p class="small" style="margin:6px 0 0">${r.raised_titles.map((x) => `${esc(x.title)} ${exactPlaytime(x.from)} to ${exactPlaytime(x.to)}`).join(', ')}</p></details>` : ''}${r.left_out_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Left out</summary><p class="small" style="margin:6px 0 0">${r.left_out_titles.map(esc).join(', ')}</p></details>` : ''}${r.created_titles?.length ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Games added</summary><p class="small" style="margin:6px 0 0">${r.created_titles.map(esc).join(', ')}</p></details>` : ''}
     ${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below), and importing the same collection again changes nothing.</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)}.</div>` : ''}`;
   const doImport = (text, name = '') => {
     let body; let headers = {};
     const isJson = /\.json$/i.test(name) || /^\s*[[{]/.test(text);
-    try { body = isJson ? JSON.parse(text.replace(/^\uFEFF/, '')) : text; } catch { out.innerHTML = importError('That file is not valid JSON'); return; }
+    try { body = isJson ? JSON.parse(text.replace(/^\uFEFF/, '')) : text; } catch { showProblem('That file is not valid JSON. Check for missing quotes, commas or brackets and try again.'); return; }
     if (isJson && body && body.source === 'trueachievements' && Array.isArray(body.games)) {
-      return previewThenApply({ label: name || 'TrueAchievements collection', summary: taSummary, detail: 'matched', send: (dry) => api(`/import/trueachievements${dry ? '?dry_run=true' : ''}`, { method: 'POST', body }) });
+      return previewThenApply({ fromPaste: !name, label: name || 'TrueAchievements collection', summary: taSummary, detail: 'matched', send: (dry, id) => api(`/import/trueachievements${query(dry, id)}`, { method: 'POST', body }) });
     }
     if (!isJson) headers = { 'Content-Type': 'text/csv' };
-    return previewThenApply({ label: name || 'pasted data', send: (dry) => api(`/import${dry ? '?dry_run=true' : ''}`, { method: 'POST', body, headers }), summary: fileSummary });
+    return previewThenApply({ fromPaste: !name, label: name || 'pasted data', send: (dry, id) => api(`/import${query(dry, id)}`, { method: 'POST', body, headers }), summary: fileSummary });
   };
   // a Yamtrack export names media_type and media_id in its header
   const isYamtrack = (text) => { const h = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0].toLowerCase(); return /\bmedia_type\b/.test(h) && /\bmedia_id\b/.test(h); };
@@ -671,12 +775,12 @@ export async function settings(view, stale) {
     ${r.matches ? `<p class="small muted" style="margin:6px 0 0">${plural(r.matches, 'game')} ${r.matches === 1 ? 'takes' : 'take'} the IGDB entry Yamtrack has (details arrive with the next IGDB lookup).</p>` : ''}
     ${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below).</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)}.</div>` : ''}`;
   const doYamtrack = (text, name) => previewThenApply({
-    label: name, summary: yamtrackSummary, count: 'yamtrack_games',
-    send: (dry) => api(`/import/yamtrack${dry ? '?dry_run=true' : ''}`, { method: 'POST', body: text, headers: { 'Content-Type': 'text/csv' } }),
+    fromPaste: !name, label: name || 'pasted data', summary: yamtrackSummary, count: 'yamtrack_games',
+    send: (dry, id) => api(`/import/yamtrack${query(dry, id)}`, { method: 'POST', body: text, headers: { 'Content-Type': 'text/csv' } }),
   });
   const doGameTrack = (file) => previewThenApply({
     label: file.name, summary: gameTrackSummary, count: 'gametrack_games', detail: 'imported_titles',
-    send: (dry) => api(`/import/gametrack${dry ? '?dry_run=true' : ''}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
+    send: (dry, id) => api(`/import/gametrack${query(dry, id)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
   });
   fileInput.addEventListener('change', async () => {
     const f = fileInput.files[0];
@@ -687,7 +791,7 @@ export async function settings(view, stale) {
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let text;
     try { text = await f.text(); } catch {
-      if (current(id)) out.innerHTML = importError('Couldn’t read this file. Check that it’s downloaded, then choose it again.');
+      if (current(id)) showProblem('Couldn’t read this file. Check that it’s downloaded, then choose it again.');
       return;
     }
     if (!current(id)) return;
@@ -702,12 +806,30 @@ export async function settings(view, stale) {
     if (importing) return;
     selection++;
     const text = pasted.value;
-    if (!text.trim()) { out.innerHTML = importError('Paste a CSV or JSON export to preview it.'); return; }
-    return isYamtrack(text) ? doYamtrack(text, 'pasted data') : doImport(text);
+    if (!text.trim()) { showProblem('Paste a CSV or JSON export to preview it.'); return; }
+    return isYamtrack(text) ? doYamtrack(text) : doImport(text);
   });
-  $('#pw-f')?.addEventListener('submit', async (e) => {
+  $('#pw-f')?.addEventListener('input', (e) => fieldProblem(e.currentTarget));
+  const pwForm = $('#pw-f');
+  const savePassword = async (password) => {
+    const r = await api('/auth/password', { method: 'PUT', body: { current: pwForm.current?.value, password } });
+    state.authEnabled = r.auth_enabled;
+    toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} full-access API token${r.tokens_revoked === 1 ? ' was' : 's were'} revoked: make new ones under API tokens` : ''}`);
+    rerender();
+  };
+  pwForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} full-access API token${r.tokens_revoked === 1 ? ' was' : 's were'} revoked: make new ones under API tokens` : ''}`); rerender(); } catch (err) { fail(err); }
+    const { current, password, again } = pwForm;
+    if (current && !current.value) return fieldProblem(pwForm, current, 'Type your current password.');
+    if (!password.value) return fieldProblem(pwForm, password, current ? 'Type a new password. To stop using one, choose Remove password.' : 'Type a password.');
+    if (password.value !== again.value) return fieldProblem(pwForm, again, 'The two passwords are not the same. Type the same one twice.');
+    try { await savePassword(password.value); } catch (err) { fail(err); }
+  });
+  // Removing it opens the library to the whole network, so it is its own button and asks first.
+  $('#pw-remove')?.addEventListener('click', async () => {
+    if (!pwForm.current.value) return fieldProblem(pwForm, pwForm.current, 'Type your current password first.');
+    if (!(await confirmBox(`Anyone who can reach this server will be able to open ${BRAND.name}, and change or delete what is in it.`, { ok: 'Remove password', danger: true, title: 'Remove the password?' }))) return;
+    try { await savePassword(''); } catch (err) { fail(err); }
   });
   // Yamtrack: save and test the sign-in, the auto-send switch, send now, and follow a send while it runs
   let ytTimer;
@@ -808,18 +930,46 @@ export async function settings(view, stale) {
   const bkBox = $('#bk-box');
   // redraw the list keeping it open, and put focus back near where it was
   const bkRedraw = async (focus) => {
-    const open = !!bkBox.querySelector('details')?.open;
+    const open = !!bkBox.querySelector('.bk-files')?.open;
+    const folderOpen = !!bkBox.querySelector('.bk-location')?.open;
     const b = await api('/backups').catch(() => null);
     if (stale() || !bkBox.isConnected) return;
     bkBox.innerHTML = backupBox(b);
-    const d = bkBox.querySelector('details');
+    const d = bkBox.querySelector('.bk-files');
     if (d && open) d.open = true;
+    const folder = bkBox.querySelector('.bk-location');
+    if (folder && folderOpen) folder.open = true;
     (focus(bkBox) || bkBox.querySelector('#bk-now'))?.focus();
   };
   bkBox?.addEventListener('click', async (e) => {
     const go = e.target.closest('#bk-now');
     const del = e.target.closest('[data-bk-del]');
-    if (go) {
+    const get = e.target.closest('[data-bk-get]');
+    if (get && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      // Give a stale list a useful recovery path before starting a browser
+      // download. The download itself still verifies the opened file.
+      e.preventDefault();
+      if (get.hasAttribute('aria-busy')) return;
+      get.setAttribute('aria-busy','true');
+      try {
+        const b = await api('/backups');
+        if (stale() || !get.isConnected) return;
+        const current = b.files.find(f=>f.name === get.dataset.bkGet);
+        const shown = new URL(get.href).searchParams.get('if_version');
+        if (b.can_download === false || !current || (shown && shown !== current.read_version)) {
+          toast(b.can_download === false ? 'Sign in to download backups.' : 'This backup changed. Choose a copy from the updated list.');
+          await bkRedraw(box=>box.querySelector('.bk-count'));
+          return;
+        }
+        const link = document.createElement('a');
+        link.href = get.href;
+        link.download = '';
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } catch (err) { fail(err); }
+      finally { get.removeAttribute('aria-busy'); }
+    } else if (go) {
       go.disabled = true;
       go.innerHTML = `${icon('sync')}Backing up…`;
       try { const r = await api('/backups', { method: 'POST' }); toast(`Backup saved: ${r.name}`); } catch (err) { fail(err); }
@@ -830,7 +980,7 @@ export async function settings(view, stale) {
       if (!(await confirmBox(`Delete ${del.dataset.bkDel}? This cannot be undone.`, { ok: 'Delete', danger: true, title: 'Delete backup?' }))) return;
       const version = del.dataset.bkVersion ? '?if_version=' + encodeURIComponent(del.dataset.bkVersion) : '';
       try { await api(`/backups/${encodeURIComponent(del.dataset.bkDel)}${version}`, { method: 'DELETE' }); } catch (err) { fail(err); }
-      await bkRedraw((box) => { const left = box.querySelectorAll('[data-bk-del]'); return left[Math.min(at, left.length - 1)] || box.querySelector('details summary'); });
+      await bkRedraw((box) => { const left = box.querySelectorAll('[data-bk-del]'); return left[Math.min(at, left.length - 1)] || box.querySelector('.bk-count'); });
     }
   });
   $('#tok-new')?.addEventListener('click', () => modal({

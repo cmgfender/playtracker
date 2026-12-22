@@ -26,7 +26,8 @@
 // from streaks; anything we can't date at all stays 'baseline' (lifetime totals only).
 
 import { knownLaunch, localDay } from './release-evidence.js';
-import { tx } from '../db.js';
+import { tx, libraryLease } from '../db.js';
+import { HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
 
@@ -748,6 +749,7 @@ const nextTurn = () => new Promise((r) => (typeof setImmediate === 'function' ? 
 export async function reinferPendingAsync(db, { limit = 100000, log, settings = null, sliceMs = 50 } = {}) {
   const ids = db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
   if (!ids.length) return 0;
+  const sameLibrary = libraryLease(db);
   const t = Date.now();
   const { rows, load, style } = batchOf(db, ids, settings);
   for (let i = 0; i < rows.length;) {
@@ -757,7 +759,10 @@ export async function reinferPendingAsync(db, { limit = 100000, log, settings = 
       while (i < rows.length && clockMs() - start < sliceMs);
     });
     flushRollups(db);
-    if (i < rows.length) await nextTurn();
+    if (i < rows.length) {
+      await nextTurn();
+      if (!sameLibrary()) throw new HttpError(409, 'The library was restored. Start the history update again.');
+    }
   }
   log?.info?.(`Dated pre-tracking history for ${ids.length} titles in ${Date.now() - t}ms`);
   return ids.length;

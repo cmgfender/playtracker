@@ -1,3 +1,4 @@
+import { minutesValue } from '../util.js';
 import { ProviderError, spacer } from './http.js';
 import { text, percent, cached } from '../services/achievements.js';
 
@@ -106,13 +107,19 @@ export const steam = {
     ],
   },
 
+  /** The key alone, when the whole line of Steam's key page was pasted ("Key: 0123…"). */
+  cleanConfig: (config) => {
+    const keys = String(config.api_key ?? '').match(/\b[0-9a-f]{32}\b/gi);
+    return keys?.length === 1 ? { ...config, api_key: keys[0] } : config;
+  },
+
   async resolveId(cfg, ctx) {
     let id = String(cfg.steam_id || '').trim();
     const m = id.match(/steamcommunity\.com\/(id|profiles)\/([^/?#]+)/i);
     if (m) id = m[2];
     if (/^\d{17}$/.test(id)) return id;
     const data = await ctx.http(`${API}/ISteamUser/ResolveVanityURL/v1/?key=${encodeURIComponent(cfg.api_key)}&vanityurl=${encodeURIComponent(id)}`);
-    if (data?.response?.success !== 1) throw new ProviderError(`Could not resolve Steam vanity name "${id}"`);
+    if (data?.response?.success !== 1) throw new ProviderError(`Steam has no profile called “${id}”. Open your Steam profile page, copy its address and paste that here`, { field: 'steam_id' });
     return data.response.steamid;
   },
 
@@ -168,7 +175,7 @@ export const steam = {
     const items = games.map((g) => ({
       extId: String(g.appid),
       title: g.name || `App ${g.appid}`,
-      playtimeMin: Number(g.playtime_forever) || 0,
+      playtimeMin: minutesValue(g.playtime_forever),
       recentMin: Number(g.playtime_2weeks) || 0,
       recentWindowDays: 14,
       // games last played before Steam kept the date report 1 Jan 1970 + a day: no date

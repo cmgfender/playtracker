@@ -1,10 +1,15 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, dataVersion, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
+import { trophyCase } from '../../services/trophies.js';
+import { franchiseIndex } from '../../services/franchises.js';
+import { legends } from '../../services/legends.js';
+import { careerGames, membership } from '../../services/legends/members.js';
+import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
 import { showcaseExtras, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
 import fsp from 'node:fs';
@@ -38,6 +43,12 @@ export function register(r, app, ctx) {
 
   r.delete('/api/v1/logs', () => { db.prepare('DELETE FROM logs').run(); return { ok: true }; }, { summary: 'Clear the error log' });
 
+  if (app.releases) {
+    r.post('/api/v1/system/releases/check', () => app.releases.check(), {
+      summary: 'Check GitHub for the latest stable server release. Cached for five minutes. Does not install updates.',
+    });
+  }
+
   r.get('/api/v1/system', () => {
     const size = (f) => { try { return fsp.statSync(f).size; } catch { return 0; } };
     const dbFile = app.dbFile;
@@ -58,6 +69,7 @@ export function register(r, app, ctx) {
     });
     const mem = process.memoryUsage();
     return {
+      releases: app.releases?.snapshot(),
       version, revision, node: process.version, platform: `${process.platform}/${process.arch}`, pid: process.pid, uid: process.getuid?.() ?? null,
       uptime_s: Math.round(process.uptime()), started_at: app.http?.started_at,
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone, tz_env: process.env.TZ || null,
@@ -86,18 +98,27 @@ export function register(r, app, ctx) {
       + 'refresh_due (played since last read: read after the next sync), achievements, unlocked, last_read_at, version }',
   });
 
-  // A first TV request after a sync can otherwise monopolize the server for
-  // the entire history calculation. Let pending requests run between stages.
-  // If the library changes meanwhile, discard the partial view and take one
-  // uninterrupted pass. This bounds retries even with a continuous writer.
-  let readyVersion = null;
-  async function showcase(allowBreaks) {
-    const version = app.runtime === 'server' ? dataVersion(db) : null;
-    const cold = allowBreaks && version !== readyVersion;
-    const changed = async () => {
-      await new Promise(resolve => setImmediate(resolve));
-      return dataVersion(db) !== version;
-    };
+  r.get('/api/v1/showcase', async (c) => {
+    // seconds on a big library after a change: its slow parts first, one at a time, so a page opened
+    // meanwhile is answered between them. Each part is remembered, and the answer below reads them.
+    const warm = { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam({}, settings) };
+    await inTurns([
+      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude' }),
+      () => computeStats(db, { range: 'year', group: 'month', ...warm }),
+      () => franchiseIndex(db),
+      () => careerGames(db),
+      () => milestones(db, { limit: 5 }),
+      () => trophyCase(db),
+      () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
+      () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
+      () => yearRace(db, { estimates: warm.estimates }),
+      () => platformYears(db, { estimates: warm.estimates }),
+      () => timeMachine(db),
+      () => lookback(db),
+      () => membership(db),
+      () => legends(db, settings),
+      () => legendsShowcase(db, settings),
+    ], c?.pause);
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
     const year = now.getFullYear();
@@ -110,25 +131,20 @@ export function register(r, app, ctx) {
     const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
     const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
-    if (cold && await changed()) return showcase(false);
     const ms = milestones(db, { limit: 5 });
-    if (cold && await changed()) return showcase(false);
+    const playing = sync.nowPlaying();
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
     const todaysFacts = facts(db, { weekStartsOn, limit: 6 });
     // an ordinary day on this date in earlier years, for the TV's On this day frame on a day with no anniversary
     const playedToday = playedOnThisDay(db);
-    if (cold && await changed()) return showcase(false);
-    const legends = legendsShowcase(db, settings);
-    if (cold && await changed()) return showcase(false);
-    const playing = sync.nowPlaying();
     // On this day names games from earlier years, often in none of the lists above: the TV's
     // On this day frame is a print of the game's art and has nothing to show without it.
     const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
       tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id,
       ...todaysFacts.on_this_day.map((f) => f.game_id), ...todaysFacts.facts.map((f) => f.game_id), ...playedToday.map((f) => f.game_id)];
-    const result = {
+    return {
       generated_at: now.getTime(), year,
       reporting_day: dayKey(now.getTime()), reporting_hour: now.getHours(),
       reporting_zone: zone, reporting_offset: -now.getTimezoneOffset(),
@@ -143,17 +159,14 @@ export function register(r, app, ctx) {
       achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
       facts: todaysFacts,
       played_on_this_day: playedToday,
-      time_machine: timeMachine(db),
+      time_machine: timeMachine(db, { now: now.getTime() }),
       milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
       ...extras,
       lookback: lookback(db),
-      ...legends,
+      ...legendsShowcase(db, settings),
       art: gameArt(db, artFor),
     };
-    readyVersion = version;
-    return result;
-  }
-  r.get('/api/v1/showcase', () => showcase(true), {
+  }, {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
       + 'achievements of the last 30 days, facts for today, recent and coming milestones',
     tag: 'stats',

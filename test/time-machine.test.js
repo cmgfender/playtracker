@@ -37,7 +37,7 @@ describe('time machine', () => {
     await logSession(h, g.Two, local(2025, 5, 1, 12), 150);
     g.Almost = await addGame(h, 'Almost'); released(h, g.Almost, 2023, 5, 3);
     await logSession(h, g.Almost, local(2025, 5, 1, 12), 150);
-    // played before its (re-release) date: never drawn as arriving from the future
+    // An early play is not a release date. Omit the conflicting record from this chart only.
     g.Early = await addGame(h, 'Early Access'); released(h, g.Early, 2026, 2, 1);
     await logSession(h, g.Early, local(2025, 8, 1, 12), 180);
     // left out: under two hours, no release date, hidden
@@ -52,13 +52,14 @@ describe('time machine', () => {
     const show = await h.get('/showcase');
     assert.deepEqual(violations(show), []);
     const tm = show.time_machine;
-    assert.equal(tm.games.length, 15);
+    assert.equal(tm.games.length, 14);
     assert.deepEqual(tm.games[0], { game_id: g.Old, title: 'Old Faithful', released: '2003-10-29', first_day: '2025-10-02', minutes: 600, platform: tm.games[0].platform });
     assert.ok(h.db.prepare('SELECT 1 FROM play_days WHERE game_id = ? AND platform = ?').get(g.Old, tm.games[0].platform));
     for (let i = 1; i < tm.games.length; i++) assert.ok(tm.games[i - 1].minutes >= tm.games[i].minutes);
     const by = new Map(tm.games.map((x) => [x.game_id, x]));
     for (const id of [g.Short, g.Undated, g.Hidden]) assert.ok(!by.has(id));
-    assert.deepEqual([by.get(g.Early).released, by.get(g.Early).first_day], ['2025-08-01', '2025-08-01']);
+    assert.ok(!by.has(g.Early));
+    assert.equal(h.db.prepare('SELECT SUM(minutes) minutes FROM play_days WHERE game_id=?').get(g.Early).minutes, 180);
     for (const x of tm.games) assert.ok(x.released <= x.first_day, x.title);
     assert.equal(tm.late, 2, 'Old Faithful and Two Years');
   });

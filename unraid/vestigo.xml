@@ -26,7 +26,43 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.11 (2026-12-20)&#xD;
+  <Changes>### 1.0.16 (2026-12-22)&#xD;
+- Release notes are now in System, linked from the version in Settings. Check for updates tells you when a newer version is out.&#xD;
+- Your first visit shows where your games are and how to connect an account. Add play asks which game you mean when a name is unclear, and can add a new game with its first play.&#xD;
+- Search finds a game when its name has a typo.&#xD;
+- Imports show the exact hours that will change before you save. A badly formed spreadsheet row stops the file and names the line.&#xD;
+- Moving a library between two copies of Vestigo no longer counts Xbox games twice. Make a new export after updating. Games already counted twice are not repaired.&#xD;
+- An edit, restore or duplicate decision left open in another window asks you to review it again instead of replacing newer changes. A paused tracker no longer adds play.&#xD;
+- One empty answer from Steam, PlayStation or Nintendo no longer doubles a game's hours.&#xD;
+- Xbox plays with a guessed length are corrected once Xbox gives the real total. Some games can show fewer hours than before.&#xD;
+- Impossible dates and numbers no longer freeze the server or stop a sync, and a damaged backup is refused before anything changes.&#xD;
+- Pages open sooner while the Apple TV showcase is being prepared.&#xD;
+&#xD;
+### 1.0.15 (2026-12-21)&#xD;
+- Merging games keeps the console and playtime for each manual copy. Adding a console again leaves your other copies alone.&#xD;
+- Log earlier play on a game you own on several consoles, even if you added the newer console first. Combining plain logs keeps your latest play date.&#xD;
+- Apple TV's Time Machine uses the release of the copy you played first. A missing or conflicting date no longer turns your first session into a release date.&#xD;
+- A damaged release date can no longer stop the whole Apple TV showcase from loading.&#xD;
+- This update prevents new mix-ups. It cannot restore console labels lost in earlier merges.&#xD;
+&#xD;
+### 1.0.14 (2026-12-21)&#xD;
+- An edit left open while you reconnect an account now asks you to review the current copy before changing its hours or history.&#xD;
+- Checkup shows missing copies by account and prevents an old warning from hiding a game that has returned.&#xD;
+- Resetting duplicate suggestions keeps your Checkup decisions.&#xD;
+&#xD;
+### 1.0.13 (2026-12-21)&#xD;
+- Keep corrected hours and edited sessions when you sync, reconnect an account, import an older file or undo a change.&#xD;
+- Review conflicting hours before applying a file. If another edit changes the totals, Vestigo asks you to review the current numbers.&#xD;
+- Keep separate copies of a game on different accounts. Retry missing playtime without treating an incomplete reading as zero.&#xD;
+- Restoring a backup now discards late replies about the previous library and waits for active Yamtrack exports to finish.&#xD;
+&#xD;
+### 1.0.12 (2026-12-21)&#xD;
+- Xbox sync keeps the hours you corrected in Librarian, including totals entered before Xbox reported any time. New play still adds to your total.&#xD;
+- Xbox checks again for missing playtime even when you have not launched the game recently.&#xD;
+- Find older games with achievements beyond the 1,000 most recent Xbox titles. Resume interrupted checks and respect request limits.&#xD;
+- Previously saved sessions remain in your library. Review any totals that already look too high.&#xD;
+&#xD;
+### 1.0.11 (2026-12-20)&#xD;
 - If two devices edit the same game notes, compare both versions and choose what to keep. Long notes now show a warning before saving.&#xD;
 - Keep your chosen game edition when a late IGDB search finishes. Undo a match without losing edits made during the search.&#xD;
 - Review changes before deleting a game, unlinking an account or removing a backup if the details have changed.&#xD;

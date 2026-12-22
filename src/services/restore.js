@@ -2,10 +2,12 @@
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { tx, migrate, titleRules } from '../db.js';
+import { tx, migrate, titleRules, impossibleValues, libraryReplaced } from '../db.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
+import { rememberSeparatePlays } from './platforms.js';
+import { backupVersion } from './backup.js';
 import { BRAND } from '../brand.js';
 
 const tables = ['games','entries','sessions','snapshots','achievements','game_meta','game_tags','suggest_feedback','dismissed_duplicates'];
@@ -20,6 +22,10 @@ function check(db, source) {
     refuse(`This copy uses another database version. Open it in a compatible version of ${BRAND.name} first.`);
   if (source.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' || source.prepare('PRAGMA foreign_key_check').get())
     refuse('The saved copy failed its integrity check.');
+  // SQLite's own check covers the file, not what the text in it should be: one unreadable note of
+  // ours on a copy and every page that reads the library fails after the restore
+  if (source.prepare(`SELECT 1 FROM entries WHERE NOT json_valid(COALESCE(NULLIF(meta,''),'{}'))
+      OR NOT json_valid(COALESCE(NULLIF(hist,''),'{}')) LIMIT 1`).get()) refuse('The saved copy failed its integrity check.');
   if (accounts(db) !== accounts(source)) refuse('This copy has different linked accounts. No changes made.');
   if (source.prepare(`SELECT e.id FROM entries e LEFT JOIN sessions s ON s.entry_id=e.id GROUP BY e.id
       HAVING e.playtime_min != COALESCE(SUM(s.minutes),0) LIMIT 1`).get()) refuse('The saved play records do not add up.');
@@ -152,6 +158,7 @@ function replace(db, source) {
       cursor = rows.at(-1).cursor_id;
     }
   }
+  rememberSeparatePlays(db, source);
   flushRollups(db);
   if (db.prepare('PRAGMA foreign_key_check').get() || JSON.stringify(summary(db)) !== JSON.stringify(summary(source)))
     refuse('The restored library could not be verified. No changes made.');
@@ -196,6 +203,7 @@ function openSource(file, current, log) {
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=MEMORY');
       migrate(db);
       titleRules(db);
+      impossibleValues(db);
     }
     db.exec('PRAGMA query_only=ON; BEGIN');
     return {source:db, upgraded:version < current, close};
@@ -212,21 +220,42 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
   return async c => {
     if (!canDownload(c)) throw new HttpError(403, 'Restore from this device or sign in first.');
     if (app.sync?.running?.size || backups?.running) refuse('Wait for the current sync or backup to finish.');
+    const checkSend = () => {
+      if (app.yamtrack?.busy) refuse('Wait for the Yamtrack export to finish, then preview this backup again.');
+    };
+    checkSend();
     const name = c.params.name;
     const file = backupFile(name);
     const stat = fs.lstatSync(file);
     if (!stat.isFile()) refuse('Select a regular backup file.');
-    const version = () => JSON.stringify([name,stat.size,stat.mtimeMs,dataVersion(db)]);
+    const selected = backupVersion(name,stat,true);
+    if (c.query.if_version !== undefined && c.query.if_version !== selected)
+      refuse('This backup changed. Nothing was restored. Choose a copy from the updated list.');
+    const version = () => JSON.stringify([selected,dataVersion(db)]);
+    // Opening an older copy can take time, and creating a safety copy yields
+    // to rotation. Keep the disk selection and the pinned SQLite reader aligned.
+    const checkFile = () => {
+      const current = fs.lstatSync(file,{throwIfNoEntry:false});
+      if (!current?.isFile() || backupVersion(name,current,true) !== selected) stale();
+    };
     const preview = dry(c);
     if (!preview && (!pending || pending.token !== c.body?.token || pending.until < Date.now() || pending.version !== version())) stale();
     const {source, upgraded, close} = openSource(file, db.prepare('PRAGMA user_version').get().user_version, app.log);
     try {
-      check(db,source);
+      // (a damaged file can open and only fail once its rows are read: that is the copy's fault, not a server error)
+      const readable = (read) => {
+        try { return read(); } catch (err) {
+          if (err instanceof HttpError) throw err;
+          app.log?.warn(`Backup ${name} could not be read: ${err.message}`);
+          return refuse('The saved copy failed its integrity check.');
+        }
+      };
       const before = summary(db);
-      const after = summary(source);
+      const after = readable(() => { check(db,source); return summary(source); });
       if (preview) {
         const hash = savedContent();
-        const games = compareGames(db,source,hash);
+        const games = readable(() => compareGames(db,source,hash));
+        checkFile();
         pending = { token:randomUUID(), version:version(), until:Date.now()+300000, content:hash.digest() };
         return { before, after, games, token:pending.token, ...(upgraded ? { upgraded:true } : {}) };
       }
@@ -237,11 +266,17 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       // offline games after this response, even if the backup disk is full.
       const safety = await backups.beforeRestore().catch(() => null);
       if (!safety) refuse('Could not save a safety copy. Your library is unchanged. Check free space and write access in the backup folder, then preview again.');
-      return tx(db, () => {
+      const result = tx(db, () => {
+        checkSend();
+        checkFile();
         if (expected.version !== version() || app.sync?.running?.size) stale();
         replace(db,source);
         return { ok:true, safety, after };
       });
+      // Never retire current work on preview, failed safety copy or rollback.
+      libraryReplaced(db);
+      app.sync?.libraryRestored?.();
+      return result;
     } finally { close(); }
   };
 }

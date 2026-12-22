@@ -1,11 +1,12 @@
+import { checkSelectedCopy } from '../../services/copy-review.js';
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
-import { checkSelectedGame } from './common.js';
+import { checkSelectedGame, editionInfo } from './common.js';
 import { launchRepair, checkKey } from '../../services/librarian.js';
-import { copyRelease } from '../../services/release-evidence.js';
+import { checkupPlatform, copyRelease, originalPlay, regionalAlternative } from '../../services/release-evidence.js';
 import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
-import { canSuggestMerge, findDuplicates } from '../../services/duplicates.js';
+import { canSuggestMerge, checkDuplicate, findDuplicates, matchReviewKeys } from '../../services/duplicates.js';
 import { stillPlaying } from '../../services/status.js';
 import { mergeGames, splitEntry } from '../../services/library.js';
 import { reinferEntry } from '../../services/inference.js';
@@ -50,57 +51,52 @@ function hours(db, include, game = null) {
 
 function review(db, include) {
   const issues = [];
-  const games = db.prepare(`SELECT g.id,g.title,g.cover_url,g.merge_locked,g.created_at,m.igdb_id,m.release_date,m.name AS igdb_name
+  let duplicateCount = 0, nextDecision = Infinity;
+  const now = Date.now();
+  const games = db.prepare(`SELECT g.id,g.title,g.cover_url,g.merge_locked,g.created_at,m.igdb_id,m.release_date,m.name AS igdb_name,
+    (SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms
     FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.hidden=0 ORDER BY g.id`).all();
   const byId = new Map(games.map(g => [g.id, g]));
   const ignored = new Map(db.prepare("SELECT key,created_at FROM dismissed_duplicates WHERE key LIKE 'lib:%'").all().map(r => [r.key, r.created_at]));
   const ids = new Set();
-  const add = (game, group, key, why, extra = {}) => {
+  const add = (game, group, key, why, extra = {}, priorId) => {
     const g = byId.get(game);
     if (!g) return;
-    const id = 'lib:' + g.created_at + ':' + key;
+    const id = priorId || 'lib:' + g.created_at + ':' + key;
     if (ids.has(id)) return;
     ids.add(id);
     const until = ignored.get(id);
-    const evidence = group === 'Details' ? 'Optional' : /^(balance:|igdb:|day:)/.test(key) ? 'Verified data' :
+    if (until > now) nextDecision = Math.min(nextDecision,until);
+    if ((until == null || (until && until <= now)) && /^(igdb|merge|double|split):/.test(key)) duplicateCount++;
+    const evidence = group === 'Details' ? 'Optional' : /^(balance:|day:)/.test(key) ? 'Verified data' :
       group === 'Matches' || group === 'Editions' ? 'Possible match' : 'Needs review';
     issues.push({ id, group, evidence, game, title: g.title, cover_url: g.cover_url, why,
-      state: until === 0 ? 'kept' : until > Date.now() ? 'later' : 'open', ...extra });
+      state: until === 0 ? 'kept' : until > now ? 'later' : 'open', ...extra });
   };
   for (const x of db.prepare(`SELECT e.game_id, e.id, e.playtime_min, COALESCE(SUM(s.minutes),0) m FROM entries e
     LEFT JOIN sessions s ON s.entry_id=e.id WHERE e.excluded=0 GROUP BY e.id HAVING ABS(e.playtime_min-COALESCE(SUM(s.minutes),0))>=1`).all()) {
     add(x.game_id,'Hours','balance:'+x.id, 'This copy counts '+fmtMinutes(x.playtime_min)+' but its records add up to '+fmtMinutes(x.m)+'. Check sessions before editing.',{ entry:x.id });
   }
-  const dup = findDuplicates(db, { limit: 5000 });
+  const dup = findDuplicates(db, { limit: 5000, includeReviewed: true });
+  const reference = x => ({key:x.key,version:x.version});
   for (const x of dup.double_counted) {
     const e = x.entries.find(e => e.id === x.suggest_exclude);
-    add(x.game.id, 'Hours', x.key, x.reason, { copies: x.entries, action: { type: 'exclude', entry: e.id, game: x.game.id, expected: e.playtime_min } });
+    add(x.game.id, 'Hours', x.key, x.reason, { copies: x.entries, game_minutes:x.game.minutes, review:reference(x), action: { type: 'exclude', review:reference(x), entry: e.id, game: x.game.id, expected: e.playtime_min, suggestion: x.key } });
   }
   for (const q of playthroughQuestions(db)) {
     add(q.game_id, 'Hours', 'typed:' + q.playthrough_id + ':' + q.entry_id,
       'You added ' + fmtMinutes(q.typed_minutes) + ' on ' + q.played_on + '. ' + q.account_name + ' reports ' + fmtMinutes(q.reported_minutes) + ' that may include this play.',
       { typed: q.playthrough_id, entry: q.entry_id });
   }
-  for (const x of dup.different_games) add(x.game.id, 'Editions', x.key, x.reason, { split: x.copies });
-  const pairs = new Set();
-  function pair(a, b, why, key) {
-    if (!canSuggestMerge(db,a,b)) return;
-    const k = [a.id,b.id].sort((x,y) => x-y).join(':');
-    if (pairs.has(k)) return;
-    pairs.add(k);
-    add(a.id, 'Matches', key, why, { other: b.title, action: { type: 'merge', game: a.id, source: b.id, suggested:true } });
+  for (const x of dup.different_games) add(x.game.id, 'Editions', x.key, x.reason, { split: x.copies, review:reference(x) });
+  for (const x of dup.suggestions) {
+    const [a,b] = x.games.map(g => byId.get(g.id));
+    if (!a || !b) continue;
+    const key = x.catalog ? 'igdb:' + a.id + ':' + b.id : x.key;
+    const why = x.catalog ? 'These copies share a catalog listing. Check the release and platform before combining them.'
+      : 'Similar titles. Check whether these are the same release.';
+    add(a.id, 'Matches', key, why, { other:b.title, review:reference(x), action:{ type:'merge', game:a.id, source:b.id, suggested:true, review:reference(x) } }, x.reviewId);
   }
-  const matches = new Map();
-  for (const g of games) {
-    if (g.igdb_id && !g.merge_locked) {
-      if (matches.has(g.igdb_id)) {
-        const a = matches.get(g.igdb_id);
-        if (!db.prepare('SELECT 1 FROM dismissed_duplicates WHERE key=?').get('merge:' + a.id + ':' + g.id))
-          pair(a, g, 'Both games have IGDB ID ' + g.igdb_id + '.', 'igdb:' + a.id + ':' + g.id);
-      } else matches.set(g.igdb_id,g);
-    }
-  }
-  for (const x of dup.suggestions) pair(...x.games.map(g => byId.get(g.id)), 'Similar titles. Check whether these are the same release.', x.key);
   // Name a visible game for the day: a hidden game's minutes still count, so the
   // day must not drop out of the review because the first game on it is hidden.
   for (const row of db.prepare(`SELECT p.day, SUM(p.minutes) AS minutes,
@@ -121,13 +117,18 @@ function review(db, include) {
     const info = { entry: e.id, platform: e.platform };
     if (h.same_play && !h.same_play.answered) add(g.id, 'Hours', 'overlap:' + e.id, 'Your import and account report different hours.', info);
     const launch = launchRepair(e);
+    const alternative = regionalAlternative(e,g,first,release);
     if (launch) {
       if (!accepted.has(checkKey('before-release',g.id))) add(g.id,'Dates','date:'+e.id,
         'This full-year estimate includes time before the release. Review the play window.', {...info,launch:true});
+    } else if (alternative && !reason) {
+      if (!accepted.has(checkKey('before-release',g.id))) add(g.id,'Dates','date:'+e.id,
+        'The catalog lists an earlier release than the one in North America. Keep your dates if you played the earlier version.',info);
     } else if (reason || (first && release && first + day < release && !h.manual?.ack)) {
       add(g.id, 'Dates', 'date:' + e.id, reason || 'The first play predates this release. Check the edition and year.', info);
     } else if (e.baseline_min && !h.manual && (!h.mode || h.mode === 'auto') && (!h.inference?.window || h.inference?.confidence !== 'high')) {
-      add(g.id, 'Dates', 'estimate:' + e.id, 'The dates for ' + fmtMinutes(e.baseline_min) + ' of earlier play are uncertain.', info);
+      add(g.id, 'Dates', 'estimate:' + e.id, 'The dates for ' + fmtMinutes(e.baseline_min) + ' of earlier play are uncertain.',
+        { ...info, optional_date:true, evidence:'Optional' });
     }
   }
   for (const g of stillPlaying(db)) add(g.game_id, 'Status', 'idle:' + g.game_id, 'Marked Playing with no recent activity.', { idle: g });
@@ -135,7 +136,7 @@ function review(db, include) {
     const missing = [!g.cover_url && 'cover', !g.igdb_id && 'database match', !g.release_date && 'release date'].filter(Boolean);
     if (missing.length) add(g.id, 'Details', 'details:' + g.id, 'Missing ' + missing.join(', ') + '.', { missing });
   }
-  return { repairs:transferRepairs(db).length, ledger:hours(db,include), duplicate_count:dup.counts.suggestions + dup.counts.double_counted + (dup.counts.different_games || 0), checked: games.length,
+  return { repairs:transferRepairs(db).length, ledger:hours(db,include), duplicate_count:duplicateCount, nextDecision, checked: games.length,
     hidden: db.prepare('SELECT COUNT(*) n FROM games WHERE hidden=1').get().n, issues, scanned_at: Date.now() };
 }
 
@@ -149,7 +150,8 @@ export function register(r, app, ctx) {
     const now = Date.now();
     if (!cached || cached.key !== key || now < cached.result.scanned_at || now >= cached.until) {
       const result = review(db,settings.get('stats_estimates') !== 'exclude');
-      cached = {key, result, until: now + 60000};
+      const { nextDecision, ...scanResult } = result;
+      cached = {key, result:scanResult, until: Math.min(now + 60000,nextDecision)};
     }
     return cached.result;
   };
@@ -161,8 +163,11 @@ export function register(r, app, ctx) {
     const details = open.filter(x => x.group === 'Details').length;
     // Dated history that is only a rough guess: Date old games is where it is checked.
     const date_checks = open.filter(x => x.group === 'Dates').length;
+    // Keep the legacy totals available. Only estimates without a known conflict
+    // are optional. Release-date conflicts and reported overlaps stay in Review.
+    const optional_dates = open.filter(x => x.optional_date).length;
     const launches = new Set(open.filter(x=>x.launch).map(x=>x.game)).size;
-    return { checked, hidden, repairs, launches, total:ledger.total, dates:ledger.undated, date_checks, systems:systems.length,
+    return { checked, hidden, repairs, launches, total:ledger.total, dates:ledger.undated, date_checks, optional_dates, systems:systems.length,
       duplicates:duplicate_count, pending:open.length - details, details,
       latest:db.prepare('SELECT at FROM changes ORDER BY id DESC LIMIT 1').get()?.at ?? null };
   }, { summary: 'Library check totals, available systems and most recent change' });
@@ -186,11 +191,30 @@ export function register(r, app, ctx) {
     const issue = scan().issues.find(i => i.id === id);
     if (!issue || !['later','kept','open'].includes(state)) conflict();
     return fix(c, { kind: 'review', label: ({ later: 'Deferred ', kept: 'Kept ', open: 'Reopened ' })[state] + issue.title, scope: { keys: [id] } }, () => {
+      const current = scan().issues.find(i => i.id === id);
+      const { expected_state, review } = c.body;
+      if (!current || (expected_state !== undefined && expected_state !== current.state) ||
+          (review !== undefined && (!current.review || current.review.key !== review?.key || current.review.version !== review?.version))) conflict();
       if (state === 'open') db.prepare('DELETE FROM dismissed_duplicates WHERE key=?').run(id);
       else db.prepare('INSERT OR REPLACE INTO dismissed_duplicates(key,created_at) VALUES (?,?)').run(id, state === 'later' ? Date.now() + 7 * day : 0);
       return { ok: true };
     });
   }, { summary: 'Keep, reopen or defer a suggestion for seven days', query: FIX_Q });
+
+  // Keep the identity at the time of the edit. A later catalog match must
+  // never relabel a past correction, or date a different copy of this game.
+  function hoursHint(action) {
+    if (!Number.isSafeInteger(action.entry)) return '';
+    const e = db.prepare('SELECT id, title, platform, account_id, meta FROM entries WHERE id=? AND game_id=?')
+      .get(action.entry, action.game);
+    if (!e) return '';
+    const meta = db.prepare(`SELECT locked, igdb_id, release_date FROM game_meta WHERE game_id=?
+      AND NOT EXISTS (SELECT 1 FROM entries WHERE game_id=? AND id<>?)`).get(action.game, action.game, e.id);
+    const {years, catalog} = editionInfo([e], meta);
+    const release = years.length ? years[0] + (catalog ? ' (IGDB)' : ' release')
+      : originalPlay(JSON.parse(e.meta || '{}')) ? 'Original release' : '';
+    return [checkupPlatform(e), release].filter(Boolean).map(hint => ' · ' + hint).join('');
+  }
 
   async function apply(c, actions, exactGroups = false) {
     // Regroup sends every exact IGDB match at once, as one fix with one Undo.
@@ -212,32 +236,60 @@ export function register(r, app, ctx) {
       if (a.type === 'merge') checkSelectedGame(db, a.source, a.expected_source);
       if (a.type === 'transfer') checkSelectedGame(db, a.target, a.expected_target);
     }
+    const dismissals = db.prepare('SELECT created_at FROM dismissed_duplicates WHERE key=?');
+    const paused = key => {
+      const until = dismissals.get(key)?.created_at;
+      return until === 0 || until > Date.now();
+    };
+    const checkMatches = () => {
+      const match = db.prepare('SELECT g.id,g.created_at,g.title,g.hidden,g.merge_locked,m.igdb_id,m.release_date,m.matched_by FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?');
+      for (const a of actions) {
+        if (a.review !== undefined) {
+          checkDuplicate(db,a.review,x => {
+            if (a.type === 'merge') return x.games?.some(g=>g.id===a.game) && x.games.some(g=>g.id===a.source);
+            if (x.game?.id !== a.game) return false;
+            if (a.type === 'exclude') return x.key === a.suggestion && x.entries?.some(e=>e.id===a.entry) &&
+              (actions.length === 1 || x.entries[0].playtime_min === x.entries[1].playtime_min);
+            return a.type === 'split' && x.copies?.some(e=>e.id===a.entry);
+          });
+        }
+        if (a.type === 'exclude' && a.suggestion) {
+          const game = match.get(a.game);
+          if (!game || dismissals.get(a.suggestion) || paused('lib:' + game.created_at + ':' + a.suggestion)) conflict();
+        }
+        if (a.type !== 'merge' || !a.suggested) continue;
+        const left = match.get(a.game), right = match.get(a.source);
+        const key = `merge:${Math.min(a.game,a.source)}:${Math.max(a.game,a.source)}`;
+        if (!left || !right || dismissals.get(key) || matchReviewKeys(left,right).some(paused) || !canSuggestMerge(db,left,right)) conflict();
+      }
+    };
     const describe = () => createHash('sha256').update(JSON.stringify([actions, settings.get('stats_estimates'),
       db.prepare('SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE excluded=0').get().m,
       [...games].map(id => [
       db.prepare('SELECT * FROM games WHERE id=?').get(id),
-      db.prepare('SELECT igdb_id,release_date FROM game_meta WHERE game_id=?').get(id),
+      db.prepare('SELECT igdb_id,release_date,matched_by FROM game_meta WHERE game_id=?').get(id),
       db.prepare('SELECT id,account_id,platform,ext_id,first_seen_at,first_played_at,playtime_min,baseline_min,excluded,hist,meta FROM entries WHERE game_id=? ORDER BY id').all(id),
       db.prepare('SELECT s.id,s.entry_id,s.kind,s.minutes,s.started_at,s.ended_at,s.window_start,s.window_end FROM sessions s JOIN entries e ON e.id=s.entry_id WHERE e.game_id=? ORDER BY s.id').all(id),
     ])])).digest('hex');
-    // A match might have been corrected or locked since the list was loaded.
-    const match = db.prepare('SELECT g.id,g.title,g.merge_locked,m.igdb_id,m.release_date FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?');
-    for (const a of actions) {
-      if (a.type === 'merge' && a.suggested && !canSuggestMerge(db,match.get(a.game),match.get(a.source))) conflict();
-    }
+    // A match might have been corrected or dismissed after review.
+    checkMatches();
     const version = describe();
     if (c.body.version != null && c.body.version !== version) conflict();
     const major = actions.length > 1 || ['merge','split','transfer'].includes(actions[0].type);
     if (!dry(c) && major) {
       await copyBeforeImport(c);
     }
-    const title = ctx.gameTitle(actions[0].game);
+    const title = ctx.gameTitle(actions[0].game) +
+      (actions.length === 1 && actions[0].type === 'hours' ? hoursHint(actions[0]) : '');
     const label = actions.length > 1 ? 'Applied ' + actions.length + ' Librarian corrections' :
       actions[0].type === 'merge' ? 'Merged ' + ctx.gameTitle(actions[0].source) + ' into ' + title :
       ({ split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
     const out = fix(c, { kind: 'librarian', label, scope: { games: [...games], deep: actions.some(a => a.type === 'merge') }, extraGames: x => x.created }, () => {
       // The snapshot may have yielded. Check again under the write lock.
-      if (!dry(c) && version !== describe()) conflict();
+      if (!dry(c)) {
+        if (version !== describe()) conflict();
+        checkMatches();
+      }
       const created = [];
       for (const a of actions) {
         if (a.type === 'merge') {
@@ -247,6 +299,8 @@ export function register(r, app, ctx) {
         if (!Number.isSafeInteger(a.entry)) conflict();
         const e = db.prepare('SELECT * FROM entries WHERE id=? AND game_id=?').get(a.entry, a.game);
         if (!e || (a.expected != null && e.playtime_min !== a.expected)) conflict();
+        checkSelectedCopy(e, a.expected_copy);
+        if (a.expected_first_seen != null && (e.first_seen_at !== a.expected_first_seen || e.excluded)) conflict();
         if (a.type === 'exclude') {
           if (e.excluded || !db.prepare('SELECT 1 FROM entries WHERE game_id=? AND excluded=0 AND id!=?').get(a.game,e.id)) conflict();
           db.prepare('UPDATE entries SET excluded=1 WHERE id=?').run(e.id);

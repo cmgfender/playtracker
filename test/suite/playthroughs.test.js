@@ -457,6 +457,65 @@ describe('holes', () => {
     return { psn, id: gameOf(h, 'Bloodborne') };
   };
 
+  test('a pending choice about a typed play cannot use the old hours after an edit', async () => {
+    const h = await fresh();
+    try {
+      const { id } = await typedThenPsn(h, 40 * H, 52 * H);
+      const [q] = (await samePlay(h)).items;
+      const body = { playthrough_id: q.playthrough_id, entry_id: q.entry_id, same: true, expected: q.version };
+      const preview = await h.post('/same-play?dry_run=true', body);
+      assert.equal(preview.effect.games[0].after.minutes, 52 * H);
+      const actions = [{ type: 'hours', game: id, entry: q.playthrough_id, expected: 40 * H, minutes: 32 * H }];
+      const edit = await h.post('/librarian/apply?dry_run=true', { actions });
+      await h.post('/librarian/apply', { actions, version: edit.version });
+      const stale = await answer(h, body);
+      assert.equal(stale.status, 409, 'must not apply the outdated preview');
+      assert.equal(counted(await game(h, id)), 84 * H);
+      const [current] = (await samePlay(h)).items;
+      assert.notEqual(current.version, q.version);
+      assert.equal((await answer(h, { ...body, expected: current.version })).status, 200);
+      assert.equal(counted(await game(h, id)), 52 * H);
+    } finally { h.close(); }
+  });
+
+  for (const same of [true, false]) {
+    test('stale playthrough answer cannot override a saved choice of same=' + same, async () => {
+      const h = await fresh();
+      try {
+        const { id } = await typedThenPsn(h, 40 * H, 52 * H);
+        const [{ playthrough_id, entry_id }] = (await samePlay(h)).items;
+        const take = value => answer(h, { playthrough_id, entry_id, same: value });
+        const saved = await take(same);
+        assert.equal(saved.status, 200);
+        const before = h.db.prepare('SELECT * FROM entries ORDER BY id').all();
+        const stale = await take(!same);
+        assert.equal(counted(await game(h, id)), (same ? 52 : 92) * H);
+        assert.equal(stale.status, 409);
+        assert.equal((await take(same)).status, 409);
+        assert.deepEqual(h.db.prepare('SELECT * FROM entries ORDER BY id').all(), before);
+        await h.post('/changes/' + saved.body.change.id + '/undo');
+        assert.equal((await take(!same)).status, 200);
+        assert.equal(counted(await game(h, id)), (same ? 92 : 52) * H);
+      } finally { h.close(); }
+    });
+  }
+
+  test('a PS2 play cannot be folded into PSN hours on the same game', async () => {
+    const h = await fresh();
+    try {
+      const g = await h.post('/games', { title: 'Okami', merge: false });
+      await playthrough(h, g.id, { platform: 'ps2', first_played_at: iso(local(2006, 9, 19, 12)), last_played_at: iso(local(2006, 12, 1, 20)), minutes: 35 * H });
+      const psn = account(h, 'psn');
+      await report(h, psn, [{ id: 'okamihd', title: 'Okami', playtime_minutes: 20 * H }]);
+      assert.deepEqual((await samePlay(h)).items, []);
+      const playthrough_id = h.db.prepare("SELECT id FROM entries WHERE ext_id LIKE 'playthrough:%'").get().id;
+      const entry_id = h.db.prepare('SELECT id FROM entries WHERE account_id = ?').get(psn).id;
+      const result = await answer(h, { playthrough_id, entry_id, same: true });
+      assert.equal(counted(await game(h, gameOf(h, 'Okami'))), 55 * H);
+      assert.equal(result.status, 409);
+    } finally { h.close(); }
+  });
+
   test('H1 typed more than the platform reports (60h vs 52h): still asked; "same" keeps 52h and shows the 8h difference', async () => {
     const h = await fresh();
     try {

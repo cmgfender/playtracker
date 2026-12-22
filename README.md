@@ -6,6 +6,8 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 **Official site:** [charleschuckcharlie.com/vestigo](https://charleschuckcharlie.com/vestigo)
 
+**Have an Apple TV?** [Join the free beta on TestFlight](https://testflight.apple.com/join/KudQVe3r) and help test the app ([screenshots and how to join](#help-test-the-apple-tv-app))
+
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
 </p>
@@ -80,6 +82,32 @@ On a phone (installable as a web app):
 </p>
 
 <sub>All screenshots come from the built-in demo library (<code>npm run demo</code>), with no real accounts.</sub>
+
+## Help test the Apple TV app
+
+Vestigo on Apple TV puts your play history on the big screen: what you're playing now, your year, your rarest trophies and your eras. Leave it on and **Frame Mode** turns your play into moving art. I'd love a few more people trying it on real TVs before it reaches the App Store.
+
+**[Join the beta on TestFlight](https://testflight.apple.com/join/KudQVe3r)**
+
+<p>
+  <img src="docs/screenshots/tv-now-playing.jpg" alt="Vestigo on Apple TV, Now playing: Elden Ring with a live session timer, this week and all-time hours" width="49%">
+  <img src="docs/screenshots/tv-most-played.jpg" alt="Vestigo on Apple TV, Most played: Baldur's Gate 3 as a gold record, one groove for every 24 hours" width="49%">
+  <img src="docs/screenshots/tv-trophy-case.jpg" alt="Vestigo on Apple TV, Trophy case: 1,284 achievements and trophies unlocked, with the rarest one" width="49%">
+  <img src="docs/screenshots/tv-year.jpg" alt="Vestigo on Apple TV, This year: a calendar of every day played and the top three games" width="49%">
+  <img src="docs/screenshots/tv-eras.jpg" alt="Vestigo on Apple TV, Your eras: a timeline of game chapters with three named eras" width="49%">
+  <img src="docs/screenshots/tv-frame-mode.jpg" alt="Vestigo on Apple TV, Frame Mode: a year of play drawn as a flower" width="49%">
+</p>
+
+<sub>Screenshots show the app's sample library.</sub>
+
+You need an Apple TV on tvOS 18 or later, and an iPhone or iPad to accept the invite.
+
+1. Install **TestFlight** from the App Store on your iPhone or iPad and on your Apple TV, signed in to the same Apple Account on both.
+2. Open the [beta link](https://testflight.apple.com/join/KudQVe3r) on your iPhone or iPad and tap **Accept**.
+3. Open TestFlight on the Apple TV and install **Vestigo Play Tracker**.
+4. Choose **Try the demo** to look around with a sample library. To see your own games, pick a plan (**you are not charged in the beta**), then choose your server and pair it under **Settings → API tokens → Pair a TV**. If you use Vestigo on iPhone without a server, choose your iCloud library instead. A beta plan stops after about a week; pick one again, still free.
+
+**What helps most:** anything slow, cut off or hard to read from the couch, numbers that don't match your server, trouble pairing, and how Frame Mode looks after an hour on your TV. Email help@charleschuckcharlie.com or open a [GitHub issue](https://github.com/cmgfender/playtracker/issues) with your Apple TV model and a photo of the screen.
 
 ## Quick start
 
@@ -274,6 +302,8 @@ curl -X POST http://host:7720/api/v1/sessions -H "Authorization: Bearer vg_…" 
 curl -X POST "http://host:7720/api/v1/accounts/1/sync?wait=true" -H "Authorization: Bearer vg_…"
 ```
 
+**Pausing a custom tracker** keeps the games and hours already in Vestigo. While paused, the tracker’s report, presence and single-entry playtime requests return HTTP 409. Vestigo does not queue them. Resume the account in Accounts, then send the latest lifetime totals once. Send only current activity for presence. Resuming can include playtime earned during the pause because trackers report cumulative totals.
+
 Main endpoints:
 - **Library:** `games`, `games/:id`, `games/:id/merge`, `entries/:id` (exclude, split, move, push playtime)
 - **Achievements:** `games/:id/achievements` (the full list, each with its session), summaries on `games/:id`, `achievements` on every session, `stats/achievements`
@@ -291,6 +321,7 @@ Main endpoints:
 
 - **Console output:** stdout/stderr, which is what `docker logs` and Unraid's log viewer show. Timestamped, levelled and tagged by source (`sync`, `presence`, `api`, `rollup`).
 - **Error log:** warnings and errors are also stored in the database for 30 days. Browse, filter and expand stack traces on the **System** page, or call `GET /api/v1/logs`. The sidebar badge shows errors from the last 24 hours, and the dashboard warns about them.
+- **Release notes** are in **System**, also linked from **Settings → Help & contact → Version**. The installed notes come from the Unraid changelog and work offline. Choose **Check for updates** to read the latest published notes from GitHub. Checks are manual, shared across tabs and cached for five minutes. Update through your usual server host.
 - **System page / `GET /api/v1/system`:** health at a glance.
   - **Per account:** last sync and its duration, failures in the last 7 days, and API calls this hour and in the last 24 hours, against the rate limit.
   - **Presence:** status of the live "currently playing" checks.
@@ -430,7 +461,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **Is there an iPhone or Apple TV app?**
-Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription.
+Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription. The Apple TV app is in beta and free to try: see [Help test the Apple TV app](#help-test-the-apple-tv-app).
 
 **Is it free?**
 Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.

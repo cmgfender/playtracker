@@ -110,14 +110,17 @@ export const platforms = {
   },
 };
 
-/** Minutes per local day for a set of sessions (minute-resolution split). */
+/** Divide actual elapsed time at local midnight, including fractional minutes. */
 export function minutesByDay(sessions) {
   const m = new Map();
-  for (const s of sessions) {
-    for (let t = s.start; t < s.end; t += MIN) {
+  for (const { start, end } of sessions) {
+    for (let t = start; t < end;) {
       const d = new Date(t);
-      const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      m.set(k, (m.get(k) || 0) + 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+      const until = Math.min(end, midnight);
+      m.set(key, (m.get(key) || 0) + (until - t) / MIN);
+      t = until;
     }
   }
   return m;

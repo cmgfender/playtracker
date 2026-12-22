@@ -1,3 +1,4 @@
+import { catalogConflicts } from './catalog-conflicts.js';
 // Richer stats for charts: punchcard, session lengths, platform / device stacks, "when did I
 // play what" timelines, a game's curve, the library overview, year over year and records.
 //
@@ -1195,11 +1196,12 @@ export function tagStats(db, { kind = 'genre', range = '365d', group, platform =
  */
 export function paceStats(db, { limit = 10 } = {}) {
   return memo(db, `pace:${limit}`, () => {
+    const conflicts=catalogConflicts(db);
     const rows = db.prepare(`SELECT g.id game_id, g.title, g.cover_url, g.status, m.ttb_main, m.ttb_extra, m.ttb_complete,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
       FROM games g JOIN game_meta m ON m.game_id = g.id
       WHERE ${EVER_FINISHED_SQL('g')} AND COALESCE(m.ttb_main, m.ttb_extra) > 0`).all()
-      .filter((x) => x.minutes >= 30)
+      .filter((x) => x.minutes >= 30 && !conflicts.has(x.game_id))
       .map((x) => { const typical = x.ttb_main || x.ttb_extra; return { ...x, typical, basis: x.ttb_main ? 'main' : 'extra', ratio: Math.round((x.minutes / typical) * 100) / 100 }; });
     const sorted = [...rows].sort((a, b) => a.ratio - b.ratio);
     const mid = sorted.length ? (sorted.length % 2 ? sorted[sorted.length >> 1].ratio : (sorted[sorted.length / 2 - 1].ratio + sorted[sorted.length / 2].ratio) / 2) : null;
