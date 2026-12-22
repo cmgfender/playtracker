@@ -7,8 +7,6 @@
 // then shows the original.
 
 import zlib from 'node:zlib';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 
 const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
@@ -157,7 +155,22 @@ export async function pngThumbnail(source, width = 480) {
     }
     const inflate = zlib.createInflate();
     const reading = (async () => { for await (const piece of inflate) take(piece); })();
-    await Promise.all([pipeline(Readable.from(packedData(), { objectMode: false }), inflate), reading]);
+    // Fed by hand, waiting whenever the unpacker is full, so no more than a few pieces are held.
+    const feeding = (async () => {
+      try {
+        for await (const data of packedData()) {
+          if (inflate.destroyed) break;
+          if (!inflate.write(data)) {
+            await new Promise((go) => {
+              const on = () => { inflate.off('drain', on); inflate.off('close', on); go(); };
+              inflate.on('drain', on); inflate.on('close', on);
+            });
+          }
+        }
+        inflate.end();
+      } catch (err) { inflate.destroy(err); }
+    })();
+    await Promise.all([feeding, reading]);
     if (y !== h || (colour === 3 && !palette)) return null;
     if (added) flush();
     if (outRow !== H) return null;
