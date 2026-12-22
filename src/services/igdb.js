@@ -288,13 +288,38 @@ export function matchShort(title, candidates) {
 
 // What a store puts around a game's name and IGDB leaves off: a publisher's label ("EA SPORTS FIFA
 // 16" is "FIFA 16"), a maker's name ("Tom Clancy's Rainbow Six Siege" is now "Rainbow Six Siege"),
-// the half of a game a title stands for ("Crackdown 3: Campaign"). Many games keep theirs ("EA
-// Sports FC 24", "Sid Meier's Civilization VI"), so these are tried only once the title as it is
-// has found no match.
-const AROUND = [/^EA SPORTS\s+/i, /^\p{L}+ \p{L}+['’]s\s+/u, /\s*[-–—:]\s*campaign$/i];
+// the half of a game a title stands for ("Crackdown 3: Campaign"), an edition ("Chernobylite
+// Complete Edition"), "Console", words in brackets, a subtitle of the store's own ("Fibbage: The
+// Hilarious Bluffing Party Game" is "Fibbage"). Many games keep theirs ("EA Sports FC 24", "Sid
+// Meier's Civilization VI", "Mass Effect Legendary Edition", "Halo: Reach"), so these are tried
+// only once the title as it is has found no match, and taken only when one game has that name.
+const AROUND = [/^EA SPORTS\s+/i, /^\p{L}+ \p{L}+['’]s\s+/u, /\s*[-–—:]\s*campaign$/i,
+  /\s*[-–—:]?\s*(?:complete|definitive|deluxe|gold|ultimate|enhanced|premium|special|anniversary|game of the year|goty)\s+edition$/i,
+  /\s+console(?:\s+edition)?$/i, /\s*\([^()]*\)\s*$/, /\s*:\s+.*$/];
+// A demo, beta or test build is not the game: its title is never read as the game's with a label
+const TRIAL = /\b(?:beta|demo|alpha|trial|test|tech test|preview|insider|playtest|lite)\b/i;
+// Letters of another alphabet that look like these: a store's title now and then has one ("Epiс")
+const LOOKALIKE = { а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', х: 'x', у: 'y', і: 'i', ј: 'j', ѕ: 's', А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X' };
+const latin = (title) => {
+  const t = String(title || '');
+  const odd = [...t].filter((ch) => Object.hasOwn(LOOKALIKE, ch)).length;
+  // (only a stray letter or two in a Latin title: a title in that alphabet is left as it is)
+  return odd && odd <= 2 && (t.match(/[a-z]/gi) || []).length >= 4 * odd ? [...t].map((ch) => LOOKALIKE[ch] ?? ch).join('') : t;
+};
 /** The title without what a store puts around the name, when that leaves a name: a list, mostly empty. */
-export const withoutLabels = (title) => [...new Set(AROUND.map((re) => String(title || '').replace(re, '').trim()))]
-  .filter((t) => t !== String(title || '').trim() && t.replace(/[^\p{L}\p{N}]/gu, '').length >= 4);
+export function withoutLabels(title) {
+  const t = String(title || '').trim();
+  if (TRIAL.test(t)) return [];
+  const plainer = latin(t);
+  return [...new Set([plainer, ...AROUND.map((re) => plainer.replace(re, '').trim())])]
+    .filter((x) => x !== t && x.replace(/[^\p{L}\p{N}]/gu, '').length >= 4);
+}
+/** The one candidate with exactly this name that the copy can be; none when two games have it. */
+export function onlyNamed(name, candidates, platforms = []) {
+  const want = normalizeTitle(name);
+  const same = (candidates || []).filter((c) => c?.id && c.name && normalizeTitle(c.name) === want && isMain(c) && fits(c, platforms));
+  return want && new Set(same.map((c) => c.id)).size === 1 ? same[0] : null;
+}
 /**
  * What to search for the game an Xbox 360 short name stands for, after the title itself: without
  * its cut words ("Marvel Ult. Alliance 2": the search knows no "Ult."), without its last word and
@@ -420,7 +445,7 @@ export class Igdb {
     for (const bare of strict ? [] : withoutLabels(title)) {
       const found = await this.searchMain(searchFor(bare), where);
       pool.push(...found);
-      strict = pickMatch(bare, found, platforms);
+      strict = onlyNamed(bare, found, platforms);
       if (strict) break;
     }
     if (strict || !g.x360) return { match: strict, candidates: pool };
