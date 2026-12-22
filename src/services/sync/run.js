@@ -3,7 +3,7 @@
 // turns a title's new minutes into sessions, and finishRun does what needs every title read first.
 import { providers } from '../../providers/index.js';
 import { normalizeTitle, importedAccount } from '../titles.js';
-import { copyFamily, familyOf, markSamePlay, NO_PLATFORM, beyondRounding } from '../platforms.js';
+import { copyFamily, MANY_CONSOLES, familyOf, markSamePlay, NO_PLATFORM, beyondRounding } from '../platforms.js';
 import { flushRollups } from '../rollup.js';
 import { reinferMany, mergeEvidence } from '../inference.js';
 import { modelFor } from '../model.js';
@@ -61,8 +61,8 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
       const names = new Set();
       // the account's platform family: a PS4 or PS5 row is the PSN account's, a Switch row the
       // Nintendo account's, an Xbox 360 row the Xbox account's
-      // (RetroAchievements plays games of many consoles: its copies are matched by console below)
-      const fam = account.platform === 'retroachievements' ? null : familyOf(account.platform);
+      // (an account for many consoles, such as RetroAchievements: its copies are matched by console below)
+      const fam = MANY_CONSOLES.has(account.platform) ? null : familyOf(account.platform);
       for (const e of db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%'").all()) {
         // (a row that named no platform is a copy of any: taken only when its hours fit, as an
         // import made after the sync would join it - the order they arrive in changes nothing)
@@ -83,7 +83,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
       renamed = names.size === 1 && !names.has(me);
     }
     const copies = importedCopies.get(normalizeTitle(title)) || [];
-    const own = account.platform === 'retroachievements' ? copyFamily(account.platform, meta) : null;
+    const own = MANY_CONSOLES.has(account.platform) ? copyFamily(account.platform, meta) : null;
     const gen = genOf(devices);
     // (on Xbox each build has an id and minutes of its own: another build's copy is never this one's)
     const rank = (c) => (own && !c.generic && familyOf(c.e.platform) !== own ? Infinity : c.id && c.id !== extId && account.platform === 'xbox' ? Infinity : c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)

@@ -16,7 +16,7 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
 
-- **Platforms:** Steam (Web API), Xbox (OpenXBL), PlayStation (NPSSO), Nintendo Switch (Nintendo Account sign-in, the play history the Nintendo Store app shows), RetroAchievements (web API, for retro games in an emulator), plus **custom accounts** you push totals to over the API (Epic, GOG, emulators, Playnite…). You can also add games by hand and log sessions manually: **Add a game** looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
+- **Platforms:** Steam (Web API), Xbox (OpenXBL), PlayStation (NPSSO), Nintendo Switch (Nintendo Account sign-in, the play history the Nintendo Store app shows), RetroAchievements (web API, for retro games in an emulator), RomM (your own server, every session with its real times), plus **custom accounts** you push totals to over the API (Epic, GOG, emulators, Playnite…). You can also add games by hand and log sessions manually: **Add a game** looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
 - **Live presence:** Vestigo watches what you're playing right now on Steam, PlayStation and Xbox.
   - Sessions get **exact start and end times**.
   - A sync runs right after you stop playing.
@@ -170,6 +170,7 @@ Switching to the new names later is optional:
 | **PlayStation** | An NPSSO token: sign in on playstation.com, then open `https://ca.account.sony.com/api/v1/ssocookie` | It's exchanged for a refresh token, which lasts about 2 months; re-enter the NPSSO when it expires. Covers PS4 and PS5 titles with play duration and first/last played times. |
 | **Xbox** | An [OpenXBL](https://xbl.io) API key (sign in with your Microsoft account) | Reads title history and the `MinutesPlayed` stat for each title. Only titles whose last-played time changed are looked up again, which keeps you under OpenXBL's free rate limits. A large first import can take a couple of syncs. |
 | **RetroAchievements** | Your username and the Web API Key from your [settings page](https://retroachievements.org/settings) | For retro games played in an emulator that is signed in to RetroAchievements. Reads time played, last played, the console and your achievements. A large first import takes a few syncs, two minutes apart. |
+| **RomM** | Your server's address and a client API token (RomM's menu → Client API Tokens) with `me.read`, `roms.read`, `roms.user.read` and `devices.read` | For retro games played through your own [RomM](https://github.com/rommapp/romm) server. Reads every play session with its real start and end, the console, covers and what you are playing now. |
 | **Custom** | Nothing | Push lifetime totals to `POST /api/v1/accounts/:id/report`. They are compared with the previous report exactly like a platform sync. |
 
 > **Sync frequency vs precision:** you can only see what happened between two snapshots. Daily syncs (the default) give per-day sessions. Hourly syncs give near-exact sessions plus time-of-day stats. Weekly or monthly syncs still work: the minutes are spread across the window, and Steam's 2-week counter or the platform's last-played time narrows it down when available. Each account can override the global schedule.
@@ -417,7 +418,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
 - `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/services/sync.js` reads an account (`applyItems`), in phases kept in `src/services/sync/` (`run.js`: set up and finish; `delta.js`: new minutes into sessions). `src/db.js` holds the schema and its migrations.
-- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo and RetroAchievements clients.
+- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements and RomM clients.
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.

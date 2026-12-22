@@ -90,7 +90,7 @@ import { pairVersion } from './copy-review.js';
 import { createHash } from 'node:crypto';
 import { HttpError } from '../util.js';
 import { memo } from './stats.js';
-import { copyFamily } from './platforms.js';
+import { copyFamily, CONSOLE_META } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
 const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|reloaded|hd)\b/;
@@ -100,7 +100,7 @@ const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|r
 const releaseMark = key => (key.match(REMASTER)?.[0]?.replace(/^remastered$/, 'remaster') || '') +
   (/(?:^| )x(?: |$)/.test(key) ? ' x' : '');
 
-const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
 // the least time each of two copies holds for them to count anything twice
@@ -298,7 +298,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
   suggestions.sort((x, y) => y.score - x.score);
 
   const entries = db.prepare(`WITH multi AS (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)
-    SELECT e.id, e.game_id, e.account_id, e.platform, CASE WHEN e.platform = 'retroachievements' THEN e.meta END meta, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at, e.first_seen_at,
+    SELECT e.id, e.game_id, e.account_id, e.platform, ${CONSOLE_META}, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at, e.first_seen_at,
       a.name account_name, g.created_at game_created, g.title game_title, g.cover_url
     FROM multi m JOIN entries e ON e.game_id = m.game_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE g.hidden=0 ORDER BY e.game_id, e.id`).all();

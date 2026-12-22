@@ -15,6 +15,7 @@
 
 import { GENS } from './catalog.js';
 import { playedOn } from '../playedon.js';
+import { MANY_CONSOLES } from '../platforms.js';
 
 /** A console's generation (index into GENS), by the key playedon.js gives it. */
 const KEY_GEN = new Map();
@@ -104,8 +105,8 @@ export function copyConsoles(platform, meta) {
     const devs = String(m.device || '').split('+').filter(Boolean);
     return { ...none, keys: devs.length ? devs.map((d) => (/bee|switch ?2|^s2$/i.test(d) ? 'switch2' : 'switch')) : ['switch'] };
   }
-  if (p === 'retroachievements') {
-    // an emulator plays one console's game; the site names which
+  if (MANY_CONSOLES.has(p)) {
+    // an emulator plays one console's game; the service names which
     const { platform: key } = playedOn(m.device);
     if (KEY_GEN.has(key)) return { ...none, keys: [key] };
     return { ...none, place: NO_CONSOLE.has(key) ? key : p };

@@ -22,6 +22,7 @@ import { modelFor, intSplit } from './model.js';
 import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
+import { placeExact } from './sync/exact.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -251,6 +252,11 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
       // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
       const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta, extId);
+      if (it.sessions) {
+        if (copy) history(entry, adopt(entry, copy, playtime).rest, it);
+        placeExact(env, getEntry.get(account.id, extId), it, { first: true, joined: !!copy });
+        continue;
+      }
       if (copy) {
         const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
@@ -307,6 +313,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
 
     seen.push(entry.id);
+    if (it.sessions) { placeExact(env, entry, it, { metaJson }); continue; }
     // totals of presence-tracked titles (no platform playtime) are ours: a report fetched before a
     // presence session was recorded must never take it away
     const unmetered = !!account.state?.unmetered?.[extId];
@@ -756,7 +763,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -1091,7 +1098,7 @@ export class SyncService {
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }
