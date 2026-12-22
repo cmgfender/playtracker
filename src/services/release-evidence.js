@@ -1,7 +1,7 @@
 // A title can have one IGDB match but several generations of play. This module
 // deals in calendar days (not instants) until the user's local chart is built.
 import { PLAYED_ON, playedOn } from './playedon.js';
-import { copyConsoles } from './legends/consoles.js';
+import { copyConsoles, gameConsoles } from './legends/consoles.js';
 import { canonicalPlatform } from './platforms.js';
 import { normalizeTitle } from './titles.js';
 import { BY_KEY, yearless, VERSION_KINDS } from './franchises/catalog.js';
@@ -19,6 +19,9 @@ export const originalPlay = m => m?.release === 'original' || typeof m?.release?
 const networks = {psn:'PlayStation Network',nintendo:'Nintendo Switch family'};
 export function copyLabel(platform) {
   return PLAYED_ON[platform] || networks[platform];
+}
+export function checkupPlatform(e) {
+  return copyLabel(copyPlatform(e)) || ({manual:'Manual',custom:e.account_id == null ? 'Import' : 'Custom tracker'})[e.platform] || e.platform;
 }
 export function copyPlatform(e, m = JSON.parse(e.meta || '{}')) {
   // An explicit correction wins. A service's name alone is not hardware.
@@ -89,6 +92,25 @@ export function earliestLaunch(entries) {
   return launches.length && launches.every(Boolean) ? launches.sort()[0] : null;
 }
 
+// Store normalization intentionally takes some of these names off. That is
+// useful for search, but the newer edition's date is not the original's.
+export function editionLabel(title) {
+  return String(title || '').toLowerCase().replace(/['’]/g,'').replace(/\bgoty\b(?: edition)?/g,'game of the year edition')
+    .match(/\b(?:directors cut|(?:ultimate|special|complete|definitive|game of the year|reloaded|anniversary) edition|remaster(?:ed)?|remake|hd collection|master collection)\b/)?.[0] || null;
+}
+
+// A regional reference is a useful default for a new estimate. It does
+// not prove that an existing, explicitly dated play is wrong.
+export function regionalAlternative(e, game, first, released) {
+  if (!(game.release_date > 0 && first > 0 && first < released) || !String(e.ext_id || '').startsWith('playthrough:')) return null;
+  const meta = JSON.parse(e.meta || '{}');
+  if (meta.memory || originalPlay(meta)) return null;
+  const day = launchDay(copyPlatform(e,meta),e.title);
+  if (!day || released !== localDay(day)) return null;
+  const earlier = calendarDay(game.release_date);
+  return earlier.slice(0,4) === day.slice(0,4) && earlier < day && first >= localDay(earlier) ? earlier : null;
+}
+
 // A newer edition's release cannot date a play on an older system. Don't
 // infer an exact original day from a year, a remaster, or the play itself.
 export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
@@ -112,6 +134,13 @@ export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
   const span = platform === 'xbox' || platform === 'psn' ? null : hardwareYears(m.device || m.played_on || platform);
   if (span?.[1] && y > span[1]) return null;
   const name = game.igdb_name || game.name || '';
+  if (name && editionLabel(name) !== editionLabel(title)) return null;
+  // An exact console on the copy outranks a listing for another console.
+  // Unknown hardware or missing tags are not evidence of a disagreement.
+  if (game.release_platforms && !['xbox','psn','nintendo'].includes(platform)) {
+    const keys = gameConsoles(JSON.parse(game.release_platforms)).keys;
+    if (keys.length && copyConsoles(platform,{}).keys.length === 1 && !keys.includes(platform)) return null;
+  }
   const version = /\b(remaster(?:ed)?|remake|re[- ]?release|definitive edition|hd collection|master collection)\b/i;
   if (version.test(name) && !version.test(title)) return null;
   if ((version.test(name) || version.test(title)) && e.account_id == null &&
@@ -119,6 +148,11 @@ export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
   const explicitly = /\(((?:19|20)\d\d)\)$/.exec(splitSystem(title).name);
   if (explicitly && Number(explicitly[1]) + 1 < y) return null;
   const catalog = BY_KEY.get(identity(title)) || [];
+  // The same title is sometimes used for the original and a reboot. An
+  // older copy last played before the reboot cannot be dated by the reboot.
+  const last = e.last_played_at || h.last_played_at;
+  if (last > 0 && last < date && catalog.some(({e:g}) => g.year && g.year + 1 < y && g.year <= new Date(last).getUTCFullYear())
+      && catalog.some(({e:g}) => g.year === y)) return null;
   if (catalog.some(({e:g}) => VERSION_KINDS.has(g.kind) && g.year && g.year + 1 < y)) return null;
   if (catalog.some(({e:g}) => g.year && g.year + 1 < y) && !catalog.some(({e:g}) => Math.abs(g.year - y) <= 1)) return null;
   return date;

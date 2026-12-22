@@ -1470,7 +1470,8 @@ describe('GameTrack export ZIP import', () => {
   test('synced games gain unlock-time evidence (no second copy); untracked hours become history; details fill gaps', async () => {
     const r = await t.importZip(zip);
     assert.equal(r.status, 200, r.text);
-    const { dry_run, ...rest } = preview;
+    const { dry_run, preview_id, ...rest } = preview;
+    assert.ok(preview_id);
     assert.deepEqual(r.data, rest, 'the preview predicted the real import');
 
     // Steam games: Steam's totals stand, GameTrack only adds evidence and details
