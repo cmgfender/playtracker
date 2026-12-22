@@ -207,6 +207,19 @@ describe('alerts', () => {
     assert.deepEqual(newsSince(w.db, NOW, NOW).filter((x) => x.type === 'milestone'), []);
   });
 
+  test('a game you hid is never named', () => {
+    const w = world();
+    const g = w.game('Private', [NOW - DAY]);
+    w.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, window_start, window_end, created_at) VALUES (?, 'manual', 'play', 6600, ?, ?, ?, ?, ?)")
+      .run(g.entry, NOW - 5 * DAY, NOW - DAY / 2, NOW - 5 * DAY, NOW - DAY / 2, NOW);
+    w.db.prepare('UPDATE entries SET playtime_min = 6600').run();
+    flushRollups(w.db);
+    const named = () => newsSince(w.db, NOW - 6 * DAY, NOW).filter((x) => /Private/.test(x.text)).map((x) => x.type);
+    assert.deepEqual([...new Set(named())].sort(), ['completed', 'milestone']);
+    w.db.prepare('UPDATE games SET hidden = 1').run();
+    assert.deepEqual(named(), []);
+  });
+
   test('many at once are one message', () => {
     assert.equal(alertText(Array.from({ length: 10 }, (_, i) => ({ text: `n${i}` }))).split('\n').at(-1), 'and 2 more');
   });

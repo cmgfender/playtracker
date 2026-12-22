@@ -26,6 +26,8 @@ export function signInEnds(a) {
 export function newsSince(db, since, now = Date.now()) {
   const from = Math.max(since, now - FRESH);
   const out = [];
+  // (a game you hid is never named outside Vestigo)
+  const hidden = new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id));
   for (const row of db.prepare("SELECT id, platform, name, state FROM accounts WHERE enabled = 1 AND state LIKE '%refresh_expires_at%'").all()) {
     let state; try { state = JSON.parse(row.state); } catch { continue; }
     const ends = signInEnds({ state });
@@ -34,14 +36,14 @@ export function newsSince(db, since, now = Date.now()) {
     out.push({ key: `sign_in:${row.id}:${ends}`, type: 'sign_in', account_id: row.id, platform: row.platform, ends_at: ends, text: `The sign-in for ${row.name || 'an account'} ends on ${day}. Renew it in Accounts to keep syncing.` });
   }
   for (const c of achievementOverview(db).completed) {
-    if (!(c.completed_at >= from) || c.completed_at > now) continue;
+    if (!(c.completed_at >= from) || c.completed_at > now || hidden.has(c.game_id)) continue;
     out.push({ key: `completed:${c.game_id}`, type: 'completed', game_id: c.game_id, title: c.title, platform: c.platform, completed_at: c.completed_at,
       text: c.platinum ? `Platinum in ${c.title}` : `100% in ${c.title}: all ${c.total} achievement${c.total === 1 ? '' : 's'}` });
   }
   // (a milestone counts from the day it was reached on, so only one known to the day)
   const first = dayKey(from);
   for (const m of milestones(db, { now, limit: 5000 }).reached) {
-    if (m.precision !== 'day' || m.basis === 'estimated' || m.day < first) continue;
+    if (m.precision !== 'day' || m.basis === 'estimated' || m.day < first || hidden.has(m.game_id)) continue;
     out.push({ key: `milestone:${m.id}`, type: 'milestone', text: `Milestone: ${m.text}`, day: m.day, grade: m.grade, ...(m.game_id ? { game_id: m.game_id } : {}) });
   }
   return out;
