@@ -62,10 +62,10 @@ test('unlocks after the platform\'s last played date mean that date is stale: hi
   const res = inferHistory({ minutes: 150, trackingStart: T, lastPlayedAt: at(2015, 5, 5), anchors: unlocks });
   assert.equal(dated(res), 150);
   assert.ok(res.window[1] >= at(2019, 1, 22), 'runs to the unlocks');
-  // from the stale date, a day it was still played (the first stretch lands once its days add up to a session)
-  assert.ok(res.window[0] >= new Date(2015, 4, 5).getTime() && res.window[0] < at(2019, 1, 1), 'some of it between the stale date and the unlocks');
+  // never before the stale date, a day it was still played; and nearly all of it on the days of the unlocks
+  assert.ok(res.window[0] >= new Date(2015, 4, 5).getTime());
   const in2019 = res.chunks.filter((c) => c.start >= new Date(2019, 0, 1).getTime()).reduce((a, c) => a + c.minutes, 0);
-  assert.ok(in2019 >= 75, `most of it when the unlocks are (${in2019} of 150 min)`);
+  assert.ok(in2019 >= 135, `nearly all of it when the unlocks are (${in2019} of 150 min)`);
   assert.ok(res.reasons.some((r) => /after the platform's last played date/.test(r)));
   // Gears of War 4: last played June 2017 but unlocks went on until March 2018
   const gears = inferHistory({ minutes: 2700, trackingStart: T, lastPlayedAt: at(2017, 6, 12), anchors: [at(2016, 10, 7), at(2016, 10, 9), at(2017, 1, 3), at(2018, 3, 25)] });
@@ -157,4 +157,28 @@ test('a first unlock too close to the end to hold the hours is no start: the hou
   // a first played date is still a hard start, however little room it leaves
   const hard = inferHistory({ ...e, firstPlayedAt: at(2021, 6, 11, 20) });
   assert.ok(hard.chunks.every((c) => c.start >= at(2021, 6, 11, 20)));
+});
+
+test('play is on the days of the unlocks: they draw most of a game they can explain, and little of one they cannot', () => {
+  const days = [3, 4, 10, 11, 12, 25, 40].map((d) => at(2020, 3, 1, 20) + d * DAY);
+  const onDays = (res, reach = 0) => {
+    let m = 0;
+    for (const c of res.chunks) {
+      const n = Math.round((c.end - c.start) / DAY) + 1;
+      for (let i = 0; i < n; i++) if (days.some((d) => Math.abs(new Date(d).setHours(12, 0, 0, 0) - new Date(c.start + i * DAY).setHours(12, 0, 0, 0)) <= reach * DAY + 3_600_000)) m += c.minutes / n;
+    }
+    return m;
+  };
+  // 14 hours over seven unlock days: two hours a day
+  const e = { minutes: 840, trackingStart: T, lastPlayedAt: days.at(-1) + 3_600_000, anchors: days };
+  const res = inferHistory(e);
+  assert.equal(dated(res), 840);
+  assert.ok(onDays(res) >= 0.6 * 840, `${Math.round(onDays(res))} of 840 min on the unlock days`);
+  assert.ok(onDays(res, 1) >= 0.85 * 840, `${Math.round(onDays(res, 1))} of 840 min within a day of one`);
+  // 300 hours, played for a year after the same seven unlock days: they hold four hours each, the rest is spread as before
+  const big = inferHistory({ ...e, minutes: 18000, lastPlayedAt: days.at(-1) + 400 * DAY });
+  assert.equal(dated(big), 18000);
+  assert.ok(onDays(big, 1) <= 0.3 * 18000, `${Math.round(onDays(big, 1))} of 18000`);
+  // no unlock: nothing changes
+  assert.equal(dated(inferHistory({ ...e, anchors: [] })), 840);
 });

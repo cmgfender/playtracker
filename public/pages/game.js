@@ -753,11 +753,13 @@ function hoursLine(e, g) {
     if (!a) return '<i class="dot basis-assumed" aria-hidden="true"></i>A guess from its achievements';
     // the range two games in three with real hours fall in
     const likely = a.low != null && a.high > a.low ? `, likely ${fmtMin(a.low, { short: true })} to ${fmtMin(a.high, { short: true })}` : '';
-    const seen = `${a.unlocked} of ${a.total} achievements${a.sittings ? ` in ${plural(a.sittings, 'sitting')}` : a.unlock_days ? `, earned on ${plural(a.unlock_days, 'day')}` : ''}`;
+    // (an Xbox 360 game Xbox does report time for: its years on the 360, which that time leaves out)
+    const era = a.before ? ' for your Xbox 360 years' : '';
+    const seen = `${a.unlocked} of ${a.total} achievements${a.before ? ` before ${new Date(a.before).getFullYear()}` : ''}${a.sittings ? ` in ${plural(a.sittings, 'sitting')}` : a.unlock_days ? `, earned on ${plural(a.unlock_days, 'day')}` : ''}`;
     const how = a.floor ? `you marked it finished, so a good part of its ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)`
       : a.typical ? `${seen}, weighed with ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)${a.capped ? ', held to what those days could hold' : ''}`
         : `${seen}. IGDB has no typical time for it, so it rests on your unlocks alone${a.capped ? ', held to what those days could hold' : ''}`;
-    return `<i class="dot basis-assumed" aria-hidden="true"></i>A guess${likely}: ${how}`;
+    return `<i class="dot basis-assumed" aria-hidden="true"></i>A guess${era}${likely}: ${how}${a.before ? '. Xbox counts this game’s time only on newer consoles' : ''}`;
   }
   const h = e.history;
   const tracked = Math.max(0, e.playtime_min - (h?.minutes || 0));

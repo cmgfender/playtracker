@@ -4,7 +4,7 @@
 // as 'assumed' everywhere. Off (the default) leaves nothing behind.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { assume, unlockPlay, MAX_TYPICAL } from '../src/services/assumed.js';
+import { assume, unlockPlay, MAX_TYPICAL, XBOX_COUNTS_FROM } from '../src/services/assumed.js';
 import { paceStats } from '../src/services/insights.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession, assertInvariants } from './suite/helpers/sessions-stats-harness.js';
 
@@ -97,6 +97,22 @@ describe('the hours assumed for one game', () => {
     const rush = Array.from({ length: 30 }, (_, i) => t(1, 14, 0) + i * 5 * 60000);
     const held = from(rush, { total: 32, ttb_main: 3000, finished: true }, t(1, 23));
     assert.deepEqual([held.capped, held.floor, held.minutes], [true, false, 570]);
+  });
+
+  test('the kind of game: a racing or arcade sitting is shorter, a role-playing or tactics one longer', () => {
+    const times = evenings(6);
+    const plain = from(times);
+    assert.equal(plain.genre, undefined);
+    const racing = from(times, { genres: ['Racing'] });
+    assert.deepEqual([racing.genre, racing.minutes < 0.65 * plain.minutes], [0.6, true]);
+    assert.ok(from(times, { genres: ['Role-playing (RPG)'] }).minutes > 1.1 * plain.minutes);
+    // a game of several genres takes the mean; one IGDB lists and this does not counts as 1
+    const mixed = from(times, { genres: ['Racing', 'Adventure'] });
+    assert.ok(mixed.minutes > racing.minutes && mixed.minutes < plain.minutes, JSON.stringify(mixed));
+    assert.equal(from(times, { genres: ['Adventure', 'Shooter', 'toString'] }).minutes, plain.minutes);
+    // the unlocks' own evidence still stands: never less than they show
+    const marathon = Array.from({ length: 10 }, (_, i) => t(1, 10, 0) + i * H);
+    assert.ok(from(marathon, { genres: ['Racing'] }).minutes >= 540);
   });
 
   test('any evidence: 15 minutes to 200 hours, the range around the guess, and never fewer hours for one more sitting', () => {
@@ -273,6 +289,73 @@ describe('assumed hours beside another build of the same game', () => {
     h.inst.app.sync.assume();
     assert.deepEqual(sources(), [`assumed:${entry['re-360']}`]);
     assertInvariants(h);
+  });
+});
+
+// The time Xbox reports for an Xbox 360 game is its play on a newer console only (a 360 never
+// reported any). On a real server Max Payne 3 had 15 achievements earned over six evenings in 2012
+// and "31 minutes played"; Ninja Gaiden II 41 achievements and 1.4 hours.
+describe('assumed hours for the Xbox 360 years of a game Xbox reports time for', () => {
+  let h; const entry = {}; const game = {};
+  before(async () => {
+    guardNetwork();
+    clock.install(NOW);
+    h = await startApp();
+    const { db } = h;
+    const acc = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('xbox', 'Xbox', 0, 0)").run().lastInsertRowid);
+    const seen = local(2026, 1, 1);
+    const ach = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0)');
+    const add = (key, devices, minutes, times, total = 50) => {
+      const g = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)').run(key, key, seen, seen).lastInsertRowid);
+      const e = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_played_at, meta) VALUES (?, ?, 'xbox', ?, ?, ?, ?, ?, ?, ?)")
+        .run(acc, g, key, key, minutes, 0, seen, local(2021, 2, 3, 22), JSON.stringify({ devices })).lastInsertRowid);
+      db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', ?, ?, ?, ?)").run(e, minutes, NOW - minutes * 60000, NOW, NOW);
+      for (let i = 0; i < total; i++) ach.run(e, `a${i}`, `A${i}`, i < times.length ? 1 : 0, times[i] ?? null, i < times.length ? 40 - i : 5);
+      entry[key] = e; game[key] = g;
+    };
+    const y2012 = Array.from({ length: 15 }, (_, i) => local(2012, 6, 1 + Math.floor(i / 3) * 2, 20, (i % 3) * 25));
+    // six evenings in 2012, one more unlock on a Series X in 2021, and 31 minutes by Xbox's count
+    add('max payne 3', ['Xbox360', 'XboxOne', 'XboxSeries'], 31, [...y2012, local(2021, 2, 3, 21)]);
+    // a 360 game first played on a One: every unlock is from the years Xbox counts
+    add('late to it', ['Xbox360', 'XboxOne'], 400, [local(2017, 3, 1, 20), local(2017, 3, 2, 20)]);
+    // an Xbox One game with time and old unlocks (a clock set back, a remaster's shared list): not a 360 game
+    add('one game', ['XboxOne'], 400, y2012);
+    // unknown console (an older sync): nothing is assumed
+    add('no devices', undefined, 400, y2012);
+    await h.put('/settings', { assumed_hours: true });
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+  const assumed = () => h.db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'assumed:%' ORDER BY id").all();
+
+  test('the years before a newer console could run it are assumed from their unlocks alone, and only for a 360 game', () => {
+    const es = assumed();
+    assert.deepEqual(es.map((e) => e.ext_id), [`assumed:${entry['max payne 3']}`]);
+    const calc = JSON.parse(es[0].meta).assumed;
+    assert.deepEqual([calc.unlocked, calc.total, calc.sittings, calc.before], [15, 50, 5, XBOX_COUNTS_FROM]);
+    assert.ok(es[0].playtime_min >= 300 && es[0].playtime_min <= 900, `${es[0].playtime_min} min for five evenings`);
+    assert.equal(es[0].last_played_at, local(2012, 6, 9, 20, 50), 'they end at the last unlock of those years');
+    const rows = h.db.prepare('SELECT kind, basis, minutes, window_start, window_end FROM sessions WHERE entry_id = ?').all(es[0].id);
+    assert.equal(rows.reduce((a, r) => a + r.minutes, 0), es[0].playtime_min);
+    assert.ok(rows.every((r) => r.basis === 'assumed' && r.window_end <= local(2012, 6, 9, 23, 59)), 'all of it in 2012');
+    // what Xbox reported is untouched, and both count
+    assert.equal(h.db.prepare('SELECT playtime_min FROM entries WHERE id = ?').get(entry['max payne 3']).playtime_min, 31);
+    assertInvariants(h);
+  });
+
+  test('not a double count, kept in step, and gone with your own hours or the setting off', async () => {
+    assert.equal((await h.get('/duplicates')).counts.double_counted, 0);
+    assert.equal((await h.get(`/games/${game['max payne 3']}`)).minutes, 31 + assumed()[0].playtime_min);
+    h.inst.app.sync.assume();
+    assert.equal(assumed().length, 1);
+    // hours you give the game yourself say how long it took
+    await h.post('/games', { title: 'max payne 3', history: { minutes: 600 } });
+    h.inst.app.sync.assume();
+    assert.deepEqual(assumed(), []);
+    h.db.prepare("DELETE FROM entries WHERE game_id = ? AND ext_id LIKE 'playthrough:%'").run(game['max payne 3']);
+    h.inst.app.sync.assume();
+    assert.equal(assumed().length, 1);
+    await h.put('/settings', { assumed_hours: false });
+    assert.deepEqual(assumed(), []);
   });
 });
 

@@ -10,7 +10,8 @@
 //
 // The estimate is an entry of its own next to the platform's (no account, same platform,
 // ext_id 'assumed:<the platform entry's id>'), so nothing a platform reported is ever changed:
-// turning the setting off, or the platform reporting real time, removes it. Its history is
+// turning the setting off, or the platform reporting real time, removes it (but for an Xbox 360
+// game's years on the 360, which the time Xbox reports cannot hold: see planAssumed). Its history is
 // 'assumed' wherever history says what it rests on. reconcileAssumed() makes the entries match
 // what the library holds now; it is safe to run at any time.
 
@@ -42,6 +43,12 @@ const RUN_POWER = 0.2;     // ... (30 + minutes from the first to the last unloc
 const SPAN_POWER = 0.14;   // ... (1 + days from the first unlock to the last play) ^
 const RARE_POWER = -0.18;  // ... (the rarest unlocked achievement's % of players, 1 to 50) ^
 const RARE_UNKNOWN = 20;
+// The kind of game: a sitting of a racing or arcade game is shorter than one of a role-playing or
+// tactics game with the same unlocks (IGDB's genres; a game of several takes the mean, each genre
+// not listed counting as 1). Held back from the fit, these put 66% of the racing, arcade, platform
+// and sports games within a factor of two, from 58%.
+const GENRE = { Racing: 0.6, Arcade: 0.6, Platform: 0.8, Indie: 0.85, Sport: 0.85, 'Role-playing (RPG)': 1.15, 'Turn-based strategy (TBS)': 1.15,
+  Tactical: 1.3, "Hack and slash/Beat 'em up": 1.1 };
 // unlocks with no time (earned offline) stand for play like the dated ones, up to four times over
 const UNDATED_MOST = 4;
 // no unlock has a time: each is worth about 50 minutes at the usual rarity
@@ -93,10 +100,11 @@ const round5 = (m) => Math.max(MIN_MINUTES, Math.round(m / 5) * 5);
  * typical ('complete' | 'extra' | 'main'; both null when IGDB has no time for the game: the guess rests
  * on the unlocks alone), share, floor, unlock_days, sittings, capped }. dated, days, sittings,
  * sitting_minutes and span_days are unlockPlay()'s; rarest is the rarest unlocked achievement's % of
- * players. floor: raised for a game you finished; capped: held to what its days can hold.
+ * players; genres are IGDB's (genre: the factor they gave, when not 1). floor: raised for a game you finished;
+ * capped: held to what its days can hold.
  */
 export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_complete: complete, finished = false,
-  dated = 0, days = 0, sittings = 0, sitting_minutes: run = 0, span_days: spanDays = 0, rarest = null }) {
+  dated = 0, days = 0, sittings = 0, sitting_minutes: run = 0, span_days: spanDays = 0, rarest = null, genres = [] }) {
   if (!(unlocked > 0) || !(total > 0)) return null;
   const share = Math.min(1, unlocked / total);
   const rare = Math.min(50, Math.max(1, rarest > 0 ? rarest : RARE_UNKNOWN));
@@ -104,6 +112,8 @@ export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_
   let minutes = dated > 0 && sittings > 0
     ? SITTING * sittings * (30 + run) ** RUN_POWER * (1 + spanDays) ** SPAN_POWER * rare ** RARE_POWER * Math.min(UNDATED_MOST, unlocked / dated)
     : UNLOCK * unlocked * rare ** UNLOCK_RARE_POWER;
+  const kind = genres.length ? Math.exp(genres.reduce((a, g) => a + Math.log(Object.hasOwn(GENRE, g) ? GENRE[g] : 1), 0) / genres.length) : 1;
+  minutes *= kind;
   // every achievement is a completionist's run; with no such time, the longest IGDB knows
   const typical = complete > 0 ? 'complete' : extra > 0 ? 'extra' : main > 0 ? 'main' : null;
   const t = typical ? Math.min(MAX_TYPICAL, { complete, extra, main }[typical]) : null;
@@ -124,14 +134,21 @@ export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_
   const [, lo, hi] = RANGE.find(([most]) => (dated > 0 ? sittings : 1) <= most);
   const out = round5(minutes);
   return { minutes: out, low: Math.min(out, round5(Math.max(minutes * lo, shown))), high: Math.max(out, round5(Math.min(minutes * hi, room, MAX_TYPICAL))),
-    typical_minutes: t, typical, share: Math.round(share * 1000) / 1000, floor: floor && !capped, unlock_days: days, sittings, capped };
+    typical_minutes: t, typical, share: Math.round(share * 1000) / 1000, floor: floor && !capped, unlock_days: days, sittings, capped,
+    ...(kind !== 1 ? { genre: Math.round(kind * 100) / 100 } : {}) };
 }
+
+// The day an Xbox One could first run Xbox 360 games (its preview, 15 June 2015): no play of a 360
+// game before it is in the time Xbox reports
+export const XBOX_COUNTS_FROM = Date.UTC(2015, 5, 15);
 
 /**
  * What the library calls for: one assumption for every counted platform entry with unlocks and no
  * playtime, in a game no one gave hours by hand. A copy TrueAchievements brought back (an Xbox 360
  * game past Xbox's 1000-title list) is a platform entry here: it has the platform's achievements
- * and, like the platform, no time. Returns { items, no_typical (entries IGDB has no time for) }.
+ * and, like the platform, no time. An Xbox 360 game Xbox does report time for gets one for its years
+ * on the 360 (calc.before). Returns { items, no_typical (those IGDB has no time for: guessed from the
+ * unlocks alone) }.
  */
 // An Xbox title's console generation: '360' (an Xbox 360 title, which a One or Series plays too),
 // 'modern' (One, Series, PC), null when unknown. A TrueAchievements copy says it in its account.
@@ -146,7 +163,7 @@ function xboxGen(e) {
 }
 
 export function planAssumed(db) {
-  const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.last_played_at, e.first_seen_at, g.status,
+  const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.playtime_min, e.last_played_at, e.first_seen_at, g.status,
       (g.status IN ('beaten', 'completed') OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL) ever_finished,
       m.ttb_main, m.ttb_extra, m.ttb_complete, m.release_date,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
@@ -156,12 +173,15 @@ export function planAssumed(db) {
       (SELECT COUNT(*) FROM entries x WHERE x.game_id = e.game_id AND x.account_id IS NULL AND x.excluded = 0 AND x.playtime_min > 0 AND NOT ${assumedSql('x')}
         AND NOT (json_valid(x.meta) AND COALESCE(json_extract(x.meta, '$.keep_assumed'), 0) = 1)) by_hand
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL
-    WHERE (e.account_id IS NOT NULL OR e.ext_id LIKE 'import:trueachievements%') AND e.excluded = 0 AND e.playtime_min = 0
+    WHERE (e.account_id IS NOT NULL OR e.ext_id LIKE 'import:trueachievements%') AND e.excluded = 0
+      AND (e.playtime_min = 0 OR (e.platform = 'xbox' AND e.account_id IS NOT NULL))
       AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
     ORDER BY e.id`).all();
   const times = db.prepare('SELECT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at');
+  const genresOf = db.prepare("SELECT name FROM game_tags WHERE game_id = ? AND kind = 'genre' ORDER BY name");
   const timed = db.prepare(`SELECT id, ext_id, meta FROM entries WHERE game_id = ? AND platform = ? AND id != ? AND account_id IS NOT NULL
     AND excluded = 0 AND playtime_min > 0`);
+  const rarestBefore = db.prepare('SELECT MIN(rarity) r FROM achievements WHERE entry_id = ? AND unlocked = 1 AND rarity > 0 AND unlocked_at < ?');
   const items = [];
   let noTypical = 0;
   const now = Date.now();
@@ -175,15 +195,24 @@ export function planAssumed(db) {
       const gen = xboxGen(r);
       if (gen && timed.all(r.game_id, r.platform, r.id).some((x) => xboxGen(x) === gen)) continue;
     }
-    const unlocks = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
+    // Time Xbox does report for an Xbox 360 game is its play on a newer console only: a 360 never
+    // reported any. Unlocks from before a newer console could run the game are play that count
+    // leaves out (15 achievements over six evenings in 2012, and "31 minutes played"): those
+    // years are assumed from those unlocks alone, up to the last of them.
+    const earlier = r.playtime_min > 0;
+    if (earlier && xboxGen(r) !== '360') continue;
+    const all = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
+    const unlocks = earlier ? all.filter((t) => t < XBOX_COUNTS_FROM) : all;
+    if (earlier && !unlocks.length) continue;
     const anchors = unlocks.slice(-500);
-    const last = realTime(r.last_played_at) ?? anchors.at(-1) ?? null;
-    const a = assume({ ...r, finished: !!r.ever_finished && r.game_minutes === 0, ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
+    const last = earlier ? anchors.at(-1) : realTime(r.last_played_at) ?? anchors.at(-1) ?? null;
+    if (earlier) Object.assign(r, { unlocked: unlocks.length, rarest: rarestBefore.get(r.id, XBOX_COUNTS_FROM).r, ever_finished: 0 });
+    const a = assume({ ...r, finished: !!r.ever_finished && r.game_minutes === 0, genres: genresOf.all(r.game_id).map((x) => x.name), ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
     if (!a) continue;
     if (!a.typical) noTypical++;
     items.push({ source: r.id, game_id: r.game_id, platform: r.platform, title: r.title, icon_url: r.icon_url, cover_url: r.cover_url, first_seen_at: r.first_seen_at,
       minutes: a.minutes, anchors, last_played_at: last, release_at: realTime(r.release_date) ?? null,
-      calc: { source_entry: r.id, unlocked: r.unlocked, total: r.total, ...a } });
+      calc: { source_entry: r.id, unlocked: r.unlocked, total: r.total, ...a, ...(earlier ? { before: XBOX_COUNTS_FROM } : {}) } });
   }
   return { items, no_typical: noTypical };
 }
