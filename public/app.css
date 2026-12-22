@@ -3201,7 +3201,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .mem-game p.mem-window,.mem-line p.mem-window { color:var(--text); margin:0 }
 .mem-game p.mem-copy,.mem-line p.mem-copy { color:var(--accent-ink); font-weight:500 }
 @media(max-width:760px) {
- .check-desk .tidy-apply { bottom:calc(75px + var(--safe-b)) }
+ .check-desk .tidy-apply { bottom:calc(var(--nav-h) + 11px + var(--safe-b)) }
  .check-desk .tidy-apply .check-summary { justify-content:center; text-align:center; gap:7px }
  .check-desk #tidy-go { width:100% }
  .check-desk .check-filters { gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
@@ -3476,6 +3476,15 @@ html.in-app #view .fade-in { animation: none; } /* (it arrives by sliding, not b
 /* touch and hold: a game answers with iOS's menu, every other link with nothing (no browser preview) */
 html.game-menus a { -webkit-touch-callout: none; }
 html.game-menus a[href^="/game/"] { -webkit-touch-callout: default; }
+/* iOS draws the bars over the page (nativebars.js): the page's keep their place, unseen */
+html.native-bars { --topbar-h: 44px; --nav-h: 49px; }
+html.native-bars :is(.topbar, .tabbar) { visibility: hidden; }
+@media (max-width: 860px) {
+  /* a sheet never reaches under what the app keeps at the top (the sample library's bar) */
+  html.native-bars .modal { max-height: calc(var(--vvh, 100dvh) - max(env(safe-area-inset-top, 0px), var(--app-cover, 0px)) - 8px); }
+  html.native-bars .modal.palette { max-height: none; }
+  html.native-bars .modal.palette .mb { padding-top: calc(10px + max(env(safe-area-inset-top, 0px), var(--app-cover, 0px))); }
+}
 /* the app's bar already has Back */
 html.in-app .tidy-back { display: none; }
 html.in-app .page-h:not(:has(h1)):has(.tidy-back) { display: none; }

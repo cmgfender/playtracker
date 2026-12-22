@@ -4,6 +4,7 @@ import { sections as librarianSections, sectionNav } from './pages/librarian-hom
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
+import { nativeBars } from './nativebars.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
 export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
@@ -1312,6 +1313,8 @@ function appChrome(name) {
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
 export function appCanGoBack() {
+  // (for the app's own bars: which tab's pages these are, and how deep)
+  if (window.vestigoApp) $('#app .topbar')?.setAttribute('data-at', `${history.state?.tab || ''} ${history.state?.n || 0}`);
   // A Settings pane pushes a step without rerendering the whole page.
   const back = window.vestigoApp && $('#app .top-back');
   if (back && !back.hidden) {
@@ -2078,6 +2081,8 @@ window.addEventListener('popstate', async () => {
   await returnToPage(history.state?.y);
 });
 if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
+// iOS draws the bars itself, from what the page's own say (nativebars.js)
+if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp);
 // Touch and hold a game in the iOS app: iOS's own menu, filled in by the page (pages/gamemenu.js)
 if (typeof window.vestigoApp?.gameMenu === 'function') {
   document.documentElement.classList.add('game-menus');
@@ -2460,6 +2465,7 @@ export function applyTheme(s) {
   const root = document.documentElement;
   const theme = s.theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : s.theme;
   root.dataset.theme = theme;
+  root.toggleAttribute('data-theme-auto', s.theme === 'auto');
   root.dataset.density = s.ui_density || 'comfortable';
   root.dataset.covers = s.cover_size || 'm';
   root.dataset.coverTitles = s.cover_titles || 'auto';
