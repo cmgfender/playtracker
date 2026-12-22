@@ -71,7 +71,11 @@ after(() => inst?.close());
 
 /** A write: every cached answer is dropped, the next call computes afresh. */
 let tick = 0;
-const cold = () => touch.run(String(++tick));
+const cold = () => {
+  touch.run(String(++tick));
+  // (a setting alone leaves what is kept while play, the copies and the games stay as they are)
+  db.exec(`UPDATE play_days SET minutes = minutes WHERE rowid IN (SELECT MIN(rowid) FROM play_days UNION SELECT MAX(rowid) FROM play_days); UPDATE games SET created_at = created_at + ${tick % 2 ? 1 : -1} WHERE id = 1; UPDATE entries SET first_seen_at = first_seen_at + ${tick % 2 ? 1 : -1} WHERE id = 1; UPDATE sessions SET created_at = created_at + ${tick % 2 ? 1 : -1} WHERE id = 1`);
+};
 /** How many statements `fn` prepares (a cached answer prepares none). */
 function prepared(fn) {
   const real = db.prepare;
@@ -135,7 +139,7 @@ test('the facts of the day are worked out once, whatever the limit asked for', (
   assert.equal(prepared(() => withFacts(db, {}, 'text')), 0, 'nor did the weekly summary');
   assert.equal(facts(db, { limit: 4 }), four, 'and the same limit is the same answer');
   cold();
-  assert.notEqual(facts(db, { limit: 4 }), four, 'a write drops all of it');
+  assert.notEqual(facts(db, { limit: 4 }), four, 'play and a game changed: worked out again');
 });
 
 test('the records the facts read are those of the Records section, without its pass over every game', () => {
