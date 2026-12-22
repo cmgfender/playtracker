@@ -1147,15 +1147,25 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['settings group label', '#set-list .nav-group', 4.5, false],
           ['focus ring: section', '#set-list .set-row', 3, true, { ring: true }],
           ['primary button', '#pw-f .btn.primary', 4.5, true],
-          ['link (.link)', '#view a.link', 4.5, true],
-          ['badge.accent', '#sched-label', 4.5, true],
-          ['dim text', '#view .field .help', 4.5, false],
-          ['switch track (off)', '#view .switch input:not(:checked) + span', 3, false, { fill: true }],
           ['toast.bad', '#toasts .toast.bad .toast-msg', 4.5, false, { toast: true }],
           ['toast.bad close icon', '#toasts .toast.bad .toast-x svg', 3, false],
           ['toast action button', '#toasts .toast.bad .toast-act', 4.5, false],
-          ['focus ring: input', '#view [data-num="min_session_minutes"]', 3, true, { ring: true }],
-          ['focus ring: switch', '#view .switch input', 3, true, { ring: true }],
+        ],
+        help: [
+          ['link (.link)', '#help a.link', 4.5, true],
+        ],
+        schedule: [
+          ['badge.accent', '#sched-label', 4.5, true],
+        ],
+        notifications: [
+          ['dim text', '#notifications .field .help', 4.5, false],
+        ],
+        detection: [
+          ['focus ring: input', '#detection [data-num="min_session_minutes"]', 3, true, { ring: true }],
+          ['focus ring: switch', '#detection .switch input', 3, true, { ring: true }],
+        ],
+        yamtrack: [
+          ['switch track (off)', '#yamtrack .switch input:not(:checked) + span', 3, false, { fill: true }],
         ],
         library: [
           ['filter button (on)', '#lib-filters .fbtn.on', 4.5, false],
@@ -1242,7 +1252,9 @@ describe('Vestigo web UI (no password)', UI, () => {
         ],
       },
     };
-    const PATHS = { more: '/more', home: '/', settings: '/settings', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${YEAR}`, insights: '/insights', eras: '/insights', sessions: '/sessions', empty: '/wrapped/2001' };
+    const PATHS = { more: '/more', home: '/', settings: '/settings#security',
+      help:'/settings#help', schedule:'/settings#schedule', notifications:'/settings#notifications',
+      detection:'/settings#detection', yamtrack:'/settings#yamtrack', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${YEAR}`, insights: '/insights', eras: '/insights', sessions: '/sessions', empty: '/wrapped/2001' };
     const rows = [];
     const missing = [];
     await S.ok(`/games/${D.ids.zelda}`, { method: 'PATCH', body: { rating: 6 } }); // 3 stars lit, 2 not
@@ -1256,8 +1268,7 @@ describe('Vestigo web UI (no password)', UI, () => {
               await h.page.goto(`${S.origin}${PATHS[key]}`);
               await waitView(h.page);
               await h.settle();
-              // Settings opens one section at a time: every section on screen at once, so each control is measured
-              if (key === 'settings') { await h.page.evaluate(() => document.querySelectorAll('.set-pane').forEach((p) => p.classList.add('on'))); await h.settle(); }
+              // Measure the actual open section, including its sticky navigation and focus order.
               // the toast goes to the bottom right corner, clear of the controls measured on the page
               // (on a phone, Today's pick sits right above the tab bar: brought clear of it)
               if (key === 'home' && vp === 'phone') { await h.page.locator('#dash-suggest .sg-act .btn.primary').evaluate((e) => e.scrollIntoView({ block: 'center' })); await h.settle(); }
@@ -1753,8 +1764,18 @@ describe('Vestigo web UI (no password)', UI, () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
     try {
-      // Today: the brief and the pick open the first screen
+      // First visit shows library shortcuts. Once dismissed, the brief and the pick lead.
       await page.goto(`${S.origin}/`);
+      await waitView(page);
+      await h.settle();
+      const overview = page.locator('.library-overview');
+      const browse = overview.getByRole('link', { name:'Browse library' });
+      assert.ok(await browse.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), 'Browse library is visible without scrolling on first visit');
+      await page.locator('#lo-dismiss').click();
+      await overview.waitFor({state:'detached'});
       await waitView(page);
       await h.settle();
       const pick = await page.locator('#dash-suggest').evaluate((e) => e.getBoundingClientRect().top + scrollY);
@@ -2188,7 +2209,8 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     const kpi = (label) => page.locator('.kpi', { has: page.locator('.label', { hasText: label }) }).locator('.value');
     try {
-      assert.match(await page.locator('.page-h p').innerText(), new RegExp(`Vestigo ${sys.version.replace(/\./g, '\\.')}`));
+      assert.ok((await page.locator('.page-h .sys-zone').innerText()).includes(sys.tz));
+      assert.match(await page.locator('.page-h p:not(.sys-zone)').innerText(), new RegExp(`Vestigo ${sys.version.replace(/\./g, '\\.')}`));
       assert.equal(await kpi('Library').innerText(), sys.counts.games.toLocaleString('en-US'));
       assert.equal(await kpi('Errors (24h)').innerText(), '1');
       assert.match(await page.locator('.page-h .badge').innerText(), /1 error in 24h/);
@@ -3288,6 +3310,10 @@ describe('Vestigo web UI with a password', UI, () => {
       const o = await overflow(p.page, PHONE.width);
       assert.ok(o.doc <= PHONE.width + 1, `login screen fits the phone (${o.doc}px)`);
       await login(p.page, PW);
+      // The only game has no sessions. A first visit leads with the library.
+      await waitH1(p.page, '1 game');
+      assert.match(await p.page.locator('.library-overview').innerText(), /No playtime recorded yet/);
+      await p.page.locator('#lo-dismiss').click();
       await waitH1(p.page, HOME_H1);
       await p.page.locator('.topbar .top-more').click();
       await waitH1(p.page, 'More');

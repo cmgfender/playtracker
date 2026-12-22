@@ -499,6 +499,10 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 /* A game shows at most ten recent sessions. Lay them out immediately so
    wrapped dates and badges don't move the content below when scrolling. */
 #g-sessions > .item { content-visibility: visible; }
+@media (max-width: 600px) {
+  .game-cols { gap: 10px; }
+  .game-cols > .stack > * + * { margin-top: 10px; }
+}
 .sess .when-c { display: none; }
 .sess .sub .badge .sm { display: none; text-transform: none; }
 @media (max-width: 600px) { .sess .sub .badge .sm { display: inline; } }
