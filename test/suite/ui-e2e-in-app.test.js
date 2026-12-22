@@ -62,6 +62,25 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     try { assert.equal((await bar(page)).title, 'Today'); } finally { await close(); }
   });
 
+  test('Import: the TrueAchievements script needs a browser console, so the app leaves it out and a browser keeps it', async () => {
+    for (const mode of ['device', 'server']) {
+      const { page, close } = await inApp('/settings#import', mode);
+      try {
+        const text = await page.locator('#import').textContent();
+        assert.match(text, /GameTrack:/);
+        assert.match(text, /Yamtrack:/);
+        assert.doesNotMatch(text, /TrueAchievements/);
+        assert.equal(await page.locator('#import a[href="/tools/trueachievements.js"]').count(), 0);
+      } finally { await close(); }
+    }
+    const web = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
+    try {
+      await web.page.goto(`${S.origin}/settings#import`);
+      await waitView(web.page);
+      assert.equal(await web.page.locator('#import a[href="/tools/trueachievements.js"]').count(), 1);
+    } finally { await web.close(); }
+  });
+
   test('a game opened from Library: Back says "Library" and goes there', async () => {
     const { page, close } = await inApp('/library');
     try {
