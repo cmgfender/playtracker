@@ -50,6 +50,12 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   // since). Of several other accounts, none: which one this is cannot be told.
   let importedCopies = null;
   let renamed = false;
+  // GameTrack also says which of the platform's titles a copy is made of (hist.titles). It is the
+  // copy of those, whatever each side calls the game, and a title one copy names takes no other. Of
+  // several, the one played most takes it
+  const reading = new Map(items.map((it) => [String(it.extId).toUpperCase(), it]));
+  const titlesIn = (e) => { const ids = safeJson(e.hist, {})?.titles; return Array.isArray(ids) ? ids.map(String) : []; };
+  const takers = new Map(); // title id -> the copy that names it, or null when another of its titles takes it
   const me = String(account.name || '').trim().toLowerCase();
   // (a copy TrueAchievements made says which console generation it was played on: an Xbox 360
   // copy is never taken by the One / Series build of the title, nor the other way round)
@@ -72,18 +78,28 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
         const named = source ? source.account : importedAccount(e.ext_id, e.title);
         // GameTrack and TrueAchievements name no account of yours: they are where the copy came from
         const ta = /^trueachievements(?: 360)?$/.test(named);
-        const acc = /^gametrack(?: \d+)?$/.test(named) || ta ? '' : named; // (a number: the second game of a title)
+        const acc = /^gametrack(?: \d+)*$/.test(named) || ta ? '' : named; // (a number: the second game of a title)
         if (acc) names.add(acc);
         const k = normalizeTitle(e.title);
         if (!importedCopies.has(k)) importedCopies.set(k, []);
-        importedCopies.get(k).push({ e, acc, generic, id: source?.id, gen: ta ? (named === 'trueachievements 360' ? '360' : 'modern') : null });
+        const read = titlesIn(e).filter((id) => reading.has(id));
+        const main = read.reduce((a, id) => ((reading.get(id).playtimeMin || 0) > (reading.get(a)?.playtimeMin || 0) ? id : a), read[0]);
+        const copy = { e, acc, generic, id: source?.id, titles: titlesIn(e), gen: ta ? (named === 'trueachievements 360' ? '360' : 'modern') : null };
+        importedCopies.get(k).push(copy);
+        for (const id of copy.titles) if (!takers.get(id)) takers.set(id, id === main ? copy : null);
       }
       renamed = names.size === 1 && !names.has(me);
     }
-    const copies = importedCopies.get(normalizeTitle(title)) || [];
+    const key = String(extId).toUpperCase();
+    const named = takers.get(key);
+    const copies = importedCopies.get(normalizeTitle(named ? named.e.title : title)) || [];
+    if (named) {
+      takers.set(key, null);
+      return copies.splice(copies.indexOf(named), 1)[0].e;
+    }
     const gen = genOf(devices);
     // (on Xbox each build has an id and minutes of its own: another build's copy is never this one's)
-    const rank = (c) => (c.id && c.id !== extId && account.platform === 'xbox' ? Infinity : c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
+    const rank = (c) => (c.titles.length && (takers.has(key) || c.titles.some((id) => reading.has(id))) ? Infinity : c.id && c.id !== extId && account.platform === 'xbox' ? Infinity : c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
       : c.acc && c.acc === me ? 0 : !c.acc ? 1 : renamed ? 2 : Infinity);
     const order = (c) => rank(c) - (c.id && c.id === extId ? 0.5 : 0);
     let best = -1;
@@ -91,7 +107,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     return best < 0 ? null : copies.splice(best, 1)[0].e;
   };
   /** Move an imported copy's real sessions, evidence and your decisions onto the synced entry. */
-  const adopt = (entry, old, playtime, { unknown = false } = {}) => {
+  const adopt = (entry, old, playtime, { unknown = false, extId = null } = {}) => {
     const playMin = db.prepare("SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play'").get(old.id).m;
     const firstPlay = db.prepare("SELECT MIN(COALESCE(started_at, window_start)) t FROM sessions WHERE entry_id = ? AND kind = 'play'").get(old.id).t;
     db.prepare("UPDATE sessions SET entry_id = ? WHERE entry_id = ? AND kind = 'play'").run(entry.id, old.id);
@@ -117,8 +133,12 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     // Carry an edit when linking a file to its account. Compare the
     // original sources first so the edit cannot create a false conflict.
     const adjustment = h.library_adjustment || 0;
-    const fileMinutes = old.playtime_min - adjustment;
-    const higher = beyondRounding(fileMinutes, playtime) ? fileMinutes : playtime;
+    // (a copy made of several titles holds the time of all: the others this read brings count theirs)
+    const others = titlesIn(old).filter((id) => id !== String(extId).toUpperCase()).reduce((a, id) => a + (reading.get(id)?.playtimeMin || 0), 0);
+    const fileMinutes = Math.max(0, old.playtime_min - adjustment - others);
+    // (an account that reports no time at all has no figure of its own: any time the copy has stands)
+    const silent = !playtime && fileMinutes > 0;
+    const higher = silent || beyondRounding(fileMinutes, playtime) ? fileMinutes : playtime;
     const total = Math.max(playMin, higher + adjustment);
     if (adjustment) setHist(entry.id, { library_adjustment: adjustment });
     // A later copy of the same file must respect edits and deletions
@@ -127,7 +147,11 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     // (a title known only from its achievements, past the cap, reports no time: 0 is "unknown",
     // not a different count, so there is no "Same play?" to ask)
     if (fileMinutes > 0 && !(unknown && !playtime)) {
-      markSamePlay(db, entry.id, { importedMin: fileMinutes, platformMin: playtime, from: old.platform, at: now, fileAdjustment: adjustment });
+      // too little to ask about, or a copy that names this very title: kept as "keep the most"
+      // would, so later reads count on from it
+      const sure = silent && titlesIn(old).length > 0;
+      const asked = !sure && markSamePlay(db, entry.id, { importedMin: fileMinutes, platformMin: playtime, from: old.platform, at: now, fileAdjustment: adjustment });
+      if (silent && !asked) setHist(entry.id, { same_play: { imported_min: fileMinutes, platform_min: 0, from: old.platform, at: now, answered: 'most', answered_at: now } });
     }
     if (total !== playtime) db.prepare('UPDATE entries SET playtime_min = ? WHERE id = ?').run(total, entry.id);
     stats.adopted = (stats.adopted || 0) + 1;

@@ -620,3 +620,48 @@ test('GameTrack: dates only the diary still has, and your notes and review, come
   assert.equal(g['Played For Years'].s, null, 'marked as playing long after it was first played');
   assert.equal(g['Stamped E'].s, null);
 });
+
+test('GameTrack: an account linked after the import finds each copy by the platform\'s own ids, and no hour is counted twice', () => {
+  const { db, settings } = empty();
+  const tables = {
+    games: table([GAMES,
+      ['A', '1', 'Same Name', '2005-01-01', 'PC', '3', '0', '', '5', '0', '', ''], // a remake and its original
+      ['B', '2', 'Same Name', '2023-01-01', 'PC', '3', '0', '', '20', '0', '', ''],
+      ['C', '3', 'Two Editions', '2010-01-01', 'PC', '3', '0', '', '30', '0', '', ''], // one game, two titles on Steam
+      ['D', '3', 'Two Editions', '2010-01-01', 'PC', '3', '0', '', '10', '0', '', ''],
+      ['E', '4', 'Plain Name', '2012-01-01', 'PC', '3', '0', '', '7', '0', '', ''], // Steam sells it under another name
+      ['F', '5', 'Short Visit', '2014-01-01', 'XONE', '3', '0', '', '0.2', '0', '', '']]),
+    steam_games: table([['game_uuid', 'appid', 'playtime_forever'], ['A', '50', '300'], ['B', '60', '1200'], ['C', '70', '1800'], ['D', '71', '600'], ['E', '80', '420']]),
+    xbox_games: table([['game_uuid', 'title_id'], ['F', '99']]),
+  };
+  importGameTrack(db, tables, { settings, now: NOW });
+  const total = () => db.prepare('SELECT SUM(playtime_min) n FROM entries').get().n;
+  const before = [total(), db.prepare('SELECT COUNT(*) n FROM games').get().n];
+  assert.equal(before[0], 300 + 1200 + 2400 + 420 + 12);
+  const link = (platform, items) => {
+    const id = Number(db.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES (?, 'Me', '{}', 1, 0)").run(platform).lastInsertRowid);
+    const acc = parseAccount(db.prepare('SELECT * FROM accounts WHERE id = ?').get(id));
+    return (at, initial = false) => tx(db, () => applyItems(db, acc, items.map(([extId, title, playtimeMin]) => ({ extId, title, playtimeMin })), { settings, now: at, initial }));
+  };
+  // (the remake first, so the order they are read in would give it the original's copy)
+  const steam = link('steam', [['60', 'Same Name', 1200], ['50', 'Same Name', 300], ['71', 'Two Editions', 600], ['70', 'Two Editions', 1800], ['80', 'Plain Name: Complete Collection', 420]]);
+  const xbox = link('xbox', [['99', 'Short Visit', 0]]);
+  steam(NOW, true); xbox(NOW, true);
+  const linked = () => Object.fromEntries(db.prepare('SELECT ext_id, playtime_min FROM entries ORDER BY ext_id').all().map((e) => [e.ext_id, e.playtime_min]));
+  const want = { 50: 300, 60: 1200, 70: 1800, 71: 600, 80: 420, 99: 12 };
+  assert.deepEqual(linked(), want);
+  assert.deepEqual([total(), db.prepare('SELECT COUNT(*) n FROM games').get().n], before);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM entries WHERE json_extract(hist, '$.same_play') IS NOT NULL AND json_extract(hist, '$.same_play.answered') IS NULL").get().n, 0, 'nothing to ask');
+  steam(NOW + DAY); xbox(NOW + DAY);
+  const again = importGameTrack(db, tables, { settings, now: NOW + DAY });
+  assert.deepEqual([linked(), again.hours_added, again.hours_raised], [want, [], []]);
+});
+
+test('GameTrack: with titles kept apart, two games of one name and year are two copies', () => {
+  const { db, settings } = empty();
+  const tables = { games: table([GAMES, ['A', '', 'Twin', '2016-01-01', 'PC', '3', '0', '', '9', '0', '', ''], ['B', '', 'Twin', '2016-01-01', 'PC', '3', '0', '', '5', '0', '', ''], ['C', '', 'Twin', '2016-01-01', 'PC', '3', '0', '', '3', '0', '', '']]) };
+  const opts = { settings: { ...settings, auto_merge_titles: false }, now: NOW };
+  importGameTrack(db, tables, opts);
+  assert.deepEqual(copies(db, 'Twin').map((c) => c[1]).sort((a, b) => a - b), [180, 300, 540]);
+  assert.deepEqual(importGameTrack(db, tables, opts).hours_added, []);
+});

@@ -409,7 +409,12 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
       // the first is filed under the title alone, as every import has done; the others also by their
       // IGDB id, and keep that name in the next export, whichever was played most by then
       res.separate_titles.push(same[0].title);
-      const named = (game) => `${ACCOUNT} ${Number(game.rows[0].igdb_id) || game.year || same.indexOf(game) + 1}`;
+      const number = (game) => Number(game.rows[0].igdb_id) || game.year || same.indexOf(game) + 1;
+      // (two that share the number too, kept apart because titles are not merged: numbered again)
+      const named = (game) => {
+        const alike = same.filter((x) => number(x) === number(game)).indexOf(game);
+        return `${ACCOUNT} ${number(game)}${alike ? ` ${alike + 1}` : ''}`;
+      };
       const free = same.filter((x) => !importedCopies.all(`import:${named(x).toLowerCase()}:${x.norm}`).length);
       const first = (free.length ? free : same).reduce((a, x) => (x.hours > a.hours ? x : a));
       for (const x of same) if (x !== first) { x.second = true; x.account = named(x); }
@@ -432,21 +437,23 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     const copies = new Map();
     const add = (platform, minutes, more = {}) => {
       const had = [...copies.values()].find((c) => familyOf(c.platform) === familyOf(platform));
-      if (had) had.minutes = Math.max(had.minutes, minutes);
+      if (had) { had.minutes = Math.max(had.minutes, minutes); had.ids = [...new Set([...(had.ids || []), ...(more.ids || [])])]; }
       else copies.set(platform, { platform, minutes, ...more });
     };
     const sum = (rows, minutes) => Math.round(rows.reduce((a, r) => a + (minutes(r) || 0), 0));
     const times = (rows, key) => rows.map((r) => t(r[key])).filter(Boolean);
     const least = (list) => (list.length ? Math.min(...list) : null);
     const most = (list) => (list.length ? Math.max(...list) : null);
+    // the platform's own ids of the titles a copy is made of: an account linked later finds its copy by them
+    const idsIn = (list, ...keys) => [...new Set(list.flatMap((r) => keys.map((k) => String(r[k] || '').toUpperCase())).filter(Boolean))].sort();
     // what each platform told GameTrack: minutes, first and last played
-    if (nin.length) add('switch', sum(nin, (n) => Number(n.total_played_minutes)), { listed: true, first: least(times(nin, 'first_played_at')), last: most(times(nin, 'last_played')) });
+    if (nin.length) add('switch', sum(nin, (n) => Number(n.total_played_minutes)), { listed: true, ids: idsIn(nin, 'title_id'), first: least(times(nin, 'first_played_at')), last: most(times(nin, 'last_played')) });
     if (ps.length) {
-      add('psn', sum(ps, (p) => Number(p.play_duration) * 60), { listed: true, first: least(times(ps, 'first_played')), last: most(times(ps, 'last_played')),
+      add('psn', sum(ps, (p) => Number(p.play_duration) * 60), { listed: true, ids: idsIn(ps, 'title_id'), first: least(times(ps, 'first_played')), last: most(times(ps, 'last_played')),
         playCount: sum(ps, (p) => Number(p.play_count)) || undefined });
     }
-    if (steam.length) add('steam', sum(steam, (s) => Number(s.playtime_forever)), { listed: true, first: null, last: most(times(steam, 'last_played')) });
-    if (xbox.length) add('xbox', 0, { listed: true, first: null, last: most(times(xbox, 'last_time_played')) });
+    if (steam.length) add('steam', sum(steam, (s) => Number(s.playtime_forever)), { listed: true, ids: idsIn(steam, 'appid'), first: null, last: most(times(steam, 'last_played')) });
+    if (xbox.length) add('xbox', 0, { listed: true, ids: idsIn(xbox, 'title_id', 'modern_title_id'), first: null, last: most(times(xbox, 'last_time_played')) });
     // the game's own hours repeat one of those, or are hours only GameTrack has: Xbox's (it lists no
     // minutes of its own), else what you typed for the platform you own it on
     const typed = new Map();
@@ -488,6 +495,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   const achWork = []; // [{ entryId | null, platform, game, items }]: the entry, else the copy imported below
   const anchoredIds = new Set();
   const rows = [];
+  const pendingIds = []; // the platform ids of imported copies, kept with them once they exist
   const pendingAnchors = []; // for imported entries, applied after they exist
 
   /** GameTrack has more hours of a game than the accounts and copies here count: raised, and asked about, as any import does. */
@@ -627,6 +635,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
           play_count: c.playCount, sessions, cover_url: game.cover || undefined,
           ...(game.second ? { vestigo_group: games.indexOf(game) + 1, merge_locked: true } : {}),
         });
+        if (c.ids?.length) pendingIds.push({ platform: c.platform, game, ids: c.ids });
         const times = [...(timesOf[c.platform] || []), ...(copies.length === 1 ? Object.entries(timesOf).filter(([p]) => p !== c.platform).flatMap(([, v]) => v) : []),
           ...c.sessions.map((s) => s.started_at)];
         if (times.length && c.minutes) pendingAnchors.push({ platform: c.platform, game, times });
@@ -646,6 +655,11 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     reinferMany(db, anchoredIds, { settings });
     res.anchored_entries = anchoredIds.size;
     res.import = rows.length ? importRows(db, rows, { settings, now }) : null;
+    const keepIds = db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.titles', json(?)) WHERE id = ?");
+    for (const p of pendingIds) {
+      const e = copyOn(copiesOf(p.game), p.platform);
+      if (e) keepIds.run(JSON.stringify(p.ids), e.id);
+    }
     // unlock times of the imported titles, then re-date them
     const imported = new Set();
     for (const p of pendingAnchors) {
