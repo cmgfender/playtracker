@@ -16,7 +16,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows } from './stats.js';
+import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playMemo, playParts } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -1018,7 +1018,51 @@ export const STYLE_RULES = {
 };
 const OUTCOMES = ['finished', 'playing', 'invested', 'faded', 'tried', 'dropped'];
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / DAY);
+/** A YYYY-MM-DD day as a number, one more each day, and back. */
+const dayNumber = (k) => Date.UTC(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, Number(k.slice(8, 10))) / DAY;
+const dayOfNumber = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+
+/**
+ * Tracked minutes per game and day over the whole record (half a minute and more), as columns: ids[g] is
+ * a game, its days at[g] up to at[g + 1], oldest first, in day (dayNumber) and minutes.
+ */
+function trackedDays(db, platform) {
+  return playMemo(db, `tracked-days:${platform}`, () => {
+    const numbers = new Map();
+    const number = (k) => { let n = numbers.get(k); if (n === undefined) numbers.set(k, n = dayNumber(k)); return n; };
+    // (a game at a time along the game index, see playedGames: its days come in order, nothing is sorted)
+    const parts = playParts(db, `tracked-days:${platform}`, (where) => {
+      const ids = []; const at = []; const day = []; const minutes = [];
+      for (const x of scanRows(db, `SELECT game_id, day, SUM(minutes) m FROM play_days INDEXED BY play_days_game
+          WHERE game_id IN (SELECT value FROM json_each(?)) AND excluded = 0 AND estimated = 0 ${platform ? 'AND platform = ?' : ''} AND ${where('play_days')}
+          GROUP BY game_id, day ORDER BY game_id, day`, playedGames(db), ...(platform ? [platform] : []))) {
+        if (x.m < 0.5) continue;
+        if (ids.at(-1) !== x.game_id) { ids.push(x.game_id); at.push(day.length); }
+        day.push(number(x.day)); minutes.push(x.m);
+      }
+      at.push(day.length);
+      return { ids, at, day: Int32Array.from(day), minutes: Float64Array.from(minutes) };
+    });
+    if (parts.length === 1) return parts[0];
+    // each game's days of the past, then its recent ones
+    const [past, recent] = parts;
+    const n = past.day.length + recent.day.length;
+    const out = { ids: [], at: [], day: new Int32Array(n), minutes: new Float64Array(n) };
+    let i = 0; let j = 0; let k = 0;
+    const take = (p, g) => {
+      const a = p.at[g]; const b = p.at[g + 1];
+      out.day.set(p.day.subarray(a, b), k); out.minutes.set(p.minutes.subarray(a, b), k); k += b - a;
+    };
+    while (i < past.ids.length || j < recent.ids.length) {
+      const id = Math.min(past.ids[i] ?? Infinity, recent.ids[j] ?? Infinity);
+      out.ids.push(id); out.at.push(k);
+      if (past.ids[i] === id) take(past, i++);
+      if (recent.ids[j] === id) take(recent, j++);
+    }
+    out.at.push(k);
+    return out;
+  });
+}
 
 /**
  * How you play, in a range: how focused your weeks are (games per week, the top game's share),
@@ -1033,29 +1077,29 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
     const pa = platform ? [platform] : [];
     const today = dayKey(now);
     // tracked minutes per game and day, all time: starts, staying power and comebacks look past the range
-    // (a game at a time along the game index, see playedGames: its days come in order, nothing is sorted)
-    const byGame = new Map();
-    for (const x of db.prepare(`SELECT game_id, day, SUM(minutes) m FROM play_days INDEXED BY play_days_game
-        WHERE game_id IN (SELECT value FROM json_each(?)) AND excluded = 0 AND estimated = 0 ${pf} GROUP BY game_id, day ORDER BY game_id, day`).all(playedGames(db), ...pa)) {
-      if (x.m < 0.5) continue;
-      let g = byGame.get(x.game_id);
-      if (!g) byGame.set(x.game_id, g = []);
-      g.push([x.day, x.m]);
-    }
+    const T = trackedDays(db, platform);
     // (along the game index too: by the day index every row is sorted by game first)
-    const firstAny = new Map(db.prepare(`SELECT game_id, MIN(day) d FROM play_days INDEXED BY play_days_game WHERE excluded = 0 ${pf} GROUP BY game_id`).all(...pa).map((x) => [x.game_id, x.d]));
-    const inRange = (d) => d >= p.fromDay && d <= p.toDay;
+    const firstAny = new Map(playRows(db, `SELECT game_id, MIN(day) d FROM play_days INDEXED BY play_days_game WHERE excluded = 0 ${pf} GROUP BY game_id`, ...pa).map((x) => [x.game_id, dayNumber(x.d)]));
+    const fromN = dayNumber(p.fromDay); const toN = dayNumber(p.toDay); const todayN = dayNumber(today);
+    const inRange = (d) => d >= fromN && d <= toN;
 
     // focus: per week, how many games and the top one's share
     const wk = keyer('week', weekStartsOn);
     const weeks = new Map();
-    for (const [id, list] of byGame) {
-      for (const [d, m] of list) {
+    const weekOf = new Map(); // day number -> its week's games
+    for (let g = 0; g < T.ids.length; g++) {
+      const id = T.ids[g];
+      for (let i = T.at[g]; i < T.at[g + 1]; i++) {
+        const d = T.day[i];
         if (!inRange(d)) continue;
-        const k = wk(d);
-        let w = weeks.get(k);
-        if (!w) weeks.set(k, w = new Map());
-        w.set(id, (w.get(id) || 0) + m);
+        let w = weekOf.get(d);
+        if (!w) {
+          const k = wk(dayOfNumber(d));
+          w = weeks.get(k);
+          if (!w) weeks.set(k, w = new Map());
+          weekOf.set(d, w);
+        }
+        w.set(id, (w.get(id) || 0) + T.minutes[i]);
       }
     }
     const weekRows = [...weeks.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([key, w]) => {
@@ -1075,36 +1119,38 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
     } : null;
 
     // starts: first played in the range, tracked from that first day
-    const started = [...byGame.entries()].filter(([id, list]) => inRange(list[0][0]) && firstAny.get(id) === list[0][0]);
-    const ids = started.map(([id]) => id);
+    const started = T.ids.map((id, g) => ({ id, a: T.at[g], b: T.at[g + 1] })).filter(({ id, a }) => inRange(T.day[a]) && firstAny.get(id) === T.day[a]);
+    const ids = started.map((x) => x.id);
     const info = new Map(ids.length ? db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on,
         (SELECT SUM(a.unlocked) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) unlocked,
         (SELECT COUNT(*) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) total
       FROM games g WHERE g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)).map((g) => [g.id, g]) : []);
-    const starts = started.map(([id, list]) => {
+    const starts = started.map(({ id, a, b }) => {
       const g = info.get(id) || {};
-      const minutes = list.reduce((a, [, m]) => a + m, 0);
-      const first = list[0][0]; const last = list[list.length - 1][0];
-      const since = daysBetween(last, today);
-      const early = list.filter(([d]) => daysBetween(first, d) < R.early).reduce((a, [, m]) => a + m, 0);
+      const first = T.day[a]; const last = T.day[b - 1]; const days = b - a;
+      let minutes = 0; let early = 0;
+      for (let i = a; i < b; i++) { minutes += T.minutes[i]; if (T.day[i] - first < R.early) early += T.minutes[i]; }
+      const since = todayN - last;
       const outcome = ['completed', 'beaten'].includes(g.status) || g.finished_on || (g.total && g.unlocked >= g.total) ? 'finished'
         : g.status === 'dropped' ? 'dropped'
           : since <= R.recent ? 'playing'
-            : minutes < R.tried && list.length === 1 ? 'tried'
+            : minutes < R.tried && days === 1 ? 'tried'
               : minutes >= R.invested ? 'invested' : 'faded';
-      return { game_id: id, title: g.title, cover_url: g.cover_url ?? null, status: g.status, first_day: first, last_day: last, minutes: r(minutes), days: list.length, span_days: daysBetween(first, last) + 1, outcome, early_share: share(early, minutes), settled: daysBetween(first, today) >= R.settled };
+      return { game_id: id, title: g.title, cover_url: g.cover_url ?? null, status: g.status, first_day: dayOfNumber(first), last_day: dayOfNumber(last), minutes: r(minutes), days, span_days: last - first + 1, outcome, early_share: share(early, minutes), settled: todayN - first >= R.settled };
     }).sort((a, b) => (a.first_day < b.first_day ? 1 : a.first_day > b.first_day ? -1 : b.minutes - a.minutes));
     const counts = Object.fromEntries(OUTCOMES.map((o) => [o, starts.filter((s) => s.outcome === o).length]));
     const settled = starts.filter((s) => s.settled && s.minutes >= R.tried);
 
     // comebacks: a return to a game after a long gap, the return in the range
     const comebacks = [];
-    for (const [id, list] of byGame) {
-      for (let i = 1; i < list.length; i++) {
-        const gap = daysBetween(list[i - 1][0], list[i][0]);
-        if (gap < R.gap || !inRange(list[i][0])) continue;
-        const after = list.slice(i).reduce((a, [, m]) => a + m, 0);
-        comebacks.push({ game_id: id, returned_on: list[i][0], gap_days: gap, minutes_since: r(after) });
+    for (let g = 0; g < T.ids.length; g++) {
+      const b = T.at[g + 1];
+      for (let i = T.at[g] + 1; i < b; i++) {
+        const gap = T.day[i] - T.day[i - 1];
+        if (gap < R.gap || !inRange(T.day[i])) continue;
+        let after = 0;
+        for (let k = i; k < b; k++) after += T.minutes[k];
+        comebacks.push({ game_id: T.ids[g], returned_on: dayOfNumber(T.day[i]), gap_days: gap, minutes_since: r(after) });
       }
     }
     comebacks.sort((a, b) => (a.returned_on < b.returned_on ? 1 : -1));

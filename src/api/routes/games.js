@@ -282,15 +282,18 @@ export function register(r, app, ctx) {
       db.prepare('SELECT * FROM games WHERE id = ?').get(id), entries,
       db.prepare('SELECT igdb_id, locked FROM game_meta WHERE game_id = ?').get(id),
     ]));
-    // Bound memory on the embedded bridge, which materializes iterators.
-    const sessions = db.prepare('SELECT * FROM sessions WHERE entry_id = ? AND id > ? ORDER BY id LIMIT 250');
+    // Bound memory on the embedded bridge, which materializes iterators. (Joined in SQLite: an object
+    // for every session of a game played for years took longer than the rest of its page.)
+    const columns = db.prepare("SELECT name FROM pragma_table_info('sessions')").all().map((x) => `"${x.name}"`).join(', ');
+    const sessions = db.prepare(`SELECT COUNT(*) n, MAX(id) last, json_group_array(json_array(${columns})) rows FROM (
+      SELECT * FROM sessions WHERE entry_id = ? AND id > ? ORDER BY id LIMIT 250)`);
     for (const entry of entries) {
       let cursor = Number.MIN_SAFE_INTEGER;
       for (;;) {
-        const rows = sessions.all(entry.id, cursor);
-        if (rows.length) hash.update(JSON.stringify(rows));
-        if (rows.length < 250) break;
-        cursor = rows.at(-1).id;
+        const part = sessions.get(entry.id, cursor);
+        if (part.n) hash.update(part.rows);
+        if (part.n < 250) break;
+        cursor = part.last;
       }
     }
     return hash.digest('hex');

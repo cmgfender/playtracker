@@ -3,7 +3,7 @@
 // and franchises, and store ids; for a game of more than one entry, its entries too (see parts.js:
 // they can be different releases of one series entry).
 
-import { dayKey, memo, playMemo } from '../stats.js';
+import { dayKey, memo, playMemo, playParts } from '../stats.js';
 import { achievementTotals } from '../ach-totals.js';
 
 const DAY = 86_400_000;
@@ -42,6 +42,18 @@ export function libraryGames(db, now) {
   });
 }
 
+/** Each copy's first and last day of play, and its first tracked one: Map entry id -> { f, l, tf }. */
+function copyDays(db) {
+  return playMemo(db, 'copy-days', () => {
+    const out = new Map();
+    const parts = playParts(db, 'copy-days', (where) => db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
+      FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY entry_id`).all());
+    // (the parts come in order of time: the first says when it began, the last when it ended)
+    for (const r of parts.flat()) { const x = out.get(r.entry_id); out.set(r.entry_id, x ? { f: x.f, l: r.l, tf: x.tf ?? r.tf } : { f: r.f, l: r.l, tf: r.tf }); }
+    return out;
+  });
+}
+
 function readLibrary(db) {
   const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on, COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT e.platform) platforms, MAX(e.last_played_at) last_played
@@ -76,8 +88,7 @@ function readLibrary(db) {
   // the entries of games that have more than one: what each says of its hardware and its first play
   const entriesOf = new Map();
   const multi = `SELECT game_id FROM entries WHERE excluded = 0 GROUP BY game_id HAVING COUNT(*) > 1`;
-  const entryDays = new Map(db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf FROM play_days
-    WHERE excluded = 0 AND game_id IN (${multi}) GROUP BY entry_id`).all().map((r) => [r.entry_id, r]));
+  const entryDays = copyDays(db);
   for (const e of db.prepare(`SELECT id, game_id, platform, ext_id, title, playtime_min, last_played_at lp, json_extract(meta, '$.device') device, json_extract(meta, '$.played_on') played_on,
       json_extract(hist, '$.first_played_at') fp, json_extract(hist, '$.manual.start') ms FROM entries WHERE excluded = 0 AND game_id IN (${multi}) ORDER BY id`).all()) {
     const d = entryDays.get(e.id);

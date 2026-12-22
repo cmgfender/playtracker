@@ -153,11 +153,16 @@ export function playParts(db, key, read) {
   ];
 }
 
-const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_\w+|events)\b/i;
-/** The rows of a query of play_days or play_hours, kept until play changes (one that reads another table too is just run). */
+const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_(?!id\b)\w+|events)\b/i;
+/** More rows than this are read again rather than kept: a long list of them is most of what a small server has to hold. */
+const KEEP_ROWS = 2500;
+/** The rows of a query of play_days or play_hours, kept until play changes (one that reads another table too, or gives a great many rows, is just run). */
 export function playRows(db, sql, ...args) {
   const read = () => db.prepare(sql).all(...args);
-  return OTHER_TABLES.test(sql) ? read() : playMemo(db, `rows:${sql}:${JSON.stringify(args)}`, read);
+  if (OTHER_TABLES.test(sql)) return read();
+  let rows = null;
+  const kept = playMemo(db, `rows:${sql}:${JSON.stringify(args)}`, () => { rows = read(); return rows.length > KEEP_ROWS ? null : rows; });
+  return kept ?? rows ?? read();
 }
 
 function keptWhile(db, part, key, fn) {

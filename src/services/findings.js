@@ -6,7 +6,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // text, { g: game id, t: title }, { d: day, p: day|month|year }, { b: a figure }, { l: href, t: text }.
 // The most telling come first; one that the range cannot support is left out, never guessed.
 
-import { dayKey, resolveRange, parseDay, keptMemo, playRows } from './stats.js';
+import { dayKey, resolveRange, parseDay, keptMemo, playRows, sittingMemo } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
@@ -191,8 +191,8 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
 
     // ---- what changed: this range against the one before it, the same length (sittings with real play only)
     const t0r = parseDay(fromDay); const t1r = parseDay(toDay) + DAY;
-    const sittings = (a, b) => db.prepare(`SELECT COUNT(*) n, AVG(s.minutes) avg FROM sessions s JOIN entries e ON e.id = s.entry_id
-      WHERE s.kind = 'play' AND s.source != 'import' AND s.minutes > 0 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).get(a, b, ...(platform ? [platform] : []));
+    const sittings = (a, b) => sittingMemo(db, `finding-sittings:${a}:${b}:${platform}`, () => db.prepare(`SELECT COUNT(*) n, AVG(s.minutes) avg FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE s.kind = 'play' AND s.source != 'import' AND s.minutes > 0 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).get(a, b, ...(platform ? [platform] : [])));
     if (!whole && spanDays >= 28) {
       const len = t1r - t0r;
       const nowS = sittings(t0r, t1r); const before = sittings(t0r - len, t0r);
@@ -217,25 +217,31 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
 
     // when you start: the usual start of a sitting with real times, weeknights and weekends (a night
     // runs to 5 a.m.: a start at 1 a.m. is late Friday, not early Saturday)
-    const starts = db.prepare(`SELECT s.started_at t FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-        AND s.minutes >= 15 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).all(t0r, t1r, ...(platform ? [platform] : []))
-      .map((x) => { const d = new Date(x.t); let h = d.getHours() + d.getMinutes() / 60; let w = d.getDay(); if (h < 5) { h += 24; w = (w + 6) % 7; } return { h, weekend: w === 5 || w === 6 }; });
-    const median = (xs) => { const v = xs.map((x) => x.h).sort((a, b) => a - b); return v.length ? (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2 : null; };
+    const median = (xs) => { const v = [...xs].sort((a, b) => a - b); return v.length ? (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2 : null; };
+    const starts = sittingMemo(db, `finding-starts:${t0r}:${t1r}:${platform}`, () => {
+      const weeknight = []; const weekend = [];
+      for (const { t } of db.prepare(`SELECT s.started_at t FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+        AND s.minutes >= 15 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).all(t0r, t1r, ...(platform ? [platform] : []))) {
+        const d = new Date(t); let h = d.getHours() + d.getMinutes() / 60; let w = d.getDay();
+        if (h < 5) { h += 24; w = (w + 6) % 7; }
+        (w === 5 || w === 6 ? weekend : weeknight).push(h);
+      }
+      return { a: median(weeknight), b: median(weekend), all: median([...weeknight, ...weekend]), weeknights: weeknight.length, weekends: weekend.length };
+    });
     const clock = (h) => { const m = Math.round((h % 24) * 2) / 2; const hh = Math.floor(m) % 24; const half = m % 1 ? ':30' : ''; return hh === 0 && !half ? 'midnight' : hh === 12 && !half ? 'noon' : `${hh % 12 || 12}${half} ${hh < 12 ? 'a.m.' : 'p.m.'}`; };
-    if (starts.length >= 12) {
-      const wkd = starts.filter((x) => !x.weekend); const wke = starts.filter((x) => x.weekend);
-      const a = median(wkd); const b = median(wke);
-      if (wkd.length >= 6 && wke.length >= 6 && Math.abs(a - b) >= 1.5) add('starts', 'When you start', 36, 'You usually start around ', B(clock(a)), ' on weeknights and around ', B(clock(b)), ' on Friday and Saturday.');
-      else add('starts', 'When you start', 34, 'You usually start around ', B(clock(median(starts))), wkd.length >= 6 && wke.length >= 6 ? ', weekends included.' : '.');
+    if (starts.weeknights + starts.weekends >= 12) {
+      const { a, b } = starts; const both = starts.weeknights >= 6 && starts.weekends >= 6;
+      if (both && Math.abs(a - b) >= 1.5) add('starts', 'When you start', 36, 'You usually start around ', B(clock(a)), ' on weeknights and around ', B(clock(b)), ' on Friday and Saturday.');
+      else add('starts', 'When you start', 34, 'You usually start around ', B(clock(starts.all)), both ? ', weekends included.' : '.');
     }
 
     // binge or slow burn: a game that got most of its hours at once, or one taken slowly (tracked play,
     // games first played in the range, so their first week is in it)
     const fresh2 = played.filter((x) => x.minutes >= 8 * 60 && (x.game.years[0]?.first || x.first) >= fromDay).map((x) => x.game.id);
     if (fresh2.length) {
-      const firstWeek = db.prepare(`SELECT p.game_id, SUM(p.minutes) m, SUM(CASE WHEN p.day < date(f.d, '+7 days') THEN p.minutes ELSE 0 END) w, MIN(p.day) d0, MAX(p.day) d1
+      const firstWeek = playRows(db, `SELECT p.game_id, SUM(p.minutes) m, SUM(CASE WHEN p.day < date(f.d, '+7 days') THEN p.minutes ELSE 0 END) w, MIN(p.day) d0, MAX(p.day) d1
         FROM play_days p JOIN (SELECT game_id, MIN(day) d FROM play_days WHERE excluded = 0 AND estimated = 0 GROUP BY game_id) f ON f.game_id = p.game_id
-        WHERE p.excluded = 0 AND p.estimated = 0 AND p.day <= ? AND p.game_id IN (SELECT value FROM json_each(?)) GROUP BY p.game_id`).all(toDay, JSON.stringify(fresh2)).filter((x) => x.m >= 8 * 60);
+        WHERE p.excluded = 0 AND p.estimated = 0 AND p.day <= ? AND p.game_id IN (SELECT value FROM json_each(?)) GROUP BY p.game_id`, toDay, JSON.stringify(fresh2)).filter((x) => x.m >= 8 * 60);
       const binge = firstWeek.filter((x) => x.w / x.m >= 0.35).sort((a, b) => b.w / b.m - a.w / a.m || a.game_id - b.game_id)[0];
       const slow = firstWeek.filter((x) => x.w / x.m <= 0.1 && (parseDay(x.d1) - parseDay(x.d0)) / DAY >= 120).sort((a, b) => a.w / a.m - b.w / b.m || a.game_id - b.game_id)[0];
       if (binge && games.get(binge.game_id)) add('binge', 'A binge', 38 + pct(binge.w, binge.m) / 4, G(games.get(binge.game_id)), ': ', B(`${pct(binge.w, binge.m)}% of its hours`), ' came in its first week.',
