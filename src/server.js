@@ -406,6 +406,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...headers });
         res.end(body);
       },
+      // between the parts of a long answer, others go first (the phone's own engine has only itself to serve)
+      pause: runtime === 'server' ? prepare.holdBack() : undefined,
     };
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'DELETE') {
