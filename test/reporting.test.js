@@ -8,6 +8,7 @@ import { Reporting } from '../src/services/reporting.js';
 import { takeSecrets } from '../src/services/secrets.js';
 import { ReportError } from '../src/reporting/common.js';
 import { ryot } from '../src/reporting/ryot.js';
+import { dataVersion } from '../src/services/stats.js';
 import { createLogger } from '../src/logger.js';
 
 const LINK = 'https://ryot.test/_i/int_secret';
@@ -43,7 +44,9 @@ test('only what changed goes, and a "once" row never goes twice', async () => {
   const a = add('A'); add('B', { status: 'beaten' }); add('C');
   const r = new Reporting({ db, settings, targets: [t] });
   assert.equal(setUp(r).pending, 3);
+  const version = dataVersion(db);
   assert.equal((await r.send('shelf')).sent, 3, 'in batches of two');
+  assert.equal(dataVersion(db), version, 'answers kept in memory stay: sending changes nothing they read');
   assert.equal((await r.send('shelf')).sent, 0);
   db.prepare("UPDATE games SET status = 'paused' WHERE id = ?").run(a);
   assert.equal(r.status('shelf').pending, 1);

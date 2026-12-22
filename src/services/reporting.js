@@ -6,6 +6,7 @@
 // again with growing gaps, and never holds up or fails a sync.
 import { targets as ALL } from '../reporting/index.js';
 import { ReportError } from '../reporting/common.js';
+import { unmemoized } from './stats.js';
 import { tx } from '../db.js';
 
 const MIN = 60_000;
@@ -34,10 +35,12 @@ export class Reporting {
     if (value) all[id] = value; else delete all[id];
     this.settings.set({ reporting: all });
   }
+  // (what was sent and when is bookkeeping no cached answer reads, so noting it keeps them all)
   #last(id, value) {
     const all = { ...(this.settings.get('reporting_last') || {}) };
     if (value) all[id] = value; else delete all[id];
-    this.settings.set({ reporting_last: all });
+    unmemoized(this.db, this.db.prepare("INSERT INTO settings(key, value) VALUES ('reporting_last', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(all)));
+    this.settings.cache = null;
   }
 
   /** What to try: the typed config, with a saved secret filled in only when it is for the same place. */
@@ -71,7 +74,7 @@ export class Reporting {
   }
   #mark(id, rows, at) {
     const put = this.db.prepare('INSERT INTO reports_sent(target, key, sig, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(target, key) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
-    tx(this.db, () => { for (const r of rows) put.run(id, r.key, r.sig, at); });
+    tx(this.db, () => { for (const r of rows) unmemoized(this.db, put.run(id, r.key, r.sig, at)); });
   }
 
   status(id) {
