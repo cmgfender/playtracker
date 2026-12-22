@@ -5,6 +5,11 @@ import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/st
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
+import { trophyCase } from '../../services/trophies.js';
+import { franchiseIndex } from '../../services/franchises.js';
+import { legends } from '../../services/legends.js';
+import { careerGames, membership } from '../../services/legends/members.js';
+import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
 import { showcaseExtras, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
 import fsp from 'node:fs';
@@ -93,7 +98,27 @@ export function register(r, app, ctx) {
       + 'refresh_due (played since last read: read after the next sync), achievements, unlocked, last_read_at, version }',
   });
 
-  r.get('/api/v1/showcase', () => {
+  r.get('/api/v1/showcase', async (c) => {
+    // seconds on a big library after a change: its slow parts first, one at a time, so a page opened
+    // meanwhile is answered between them. Each part is remembered, and the answer below reads them.
+    const warm = { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam({}, settings) };
+    await inTurns([
+      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude' }),
+      () => computeStats(db, { range: 'year', group: 'month', ...warm }),
+      () => franchiseIndex(db),
+      () => careerGames(db),
+      () => milestones(db, { limit: 5 }),
+      () => trophyCase(db),
+      () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
+      () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
+      () => yearRace(db, { estimates: warm.estimates }),
+      () => platformYears(db, { estimates: warm.estimates }),
+      () => timeMachine(db),
+      () => lookback(db),
+      () => membership(db),
+      () => legends(db, settings),
+      () => legendsShowcase(db, settings),
+    ], c?.pause);
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
     const year = now.getFullYear();
