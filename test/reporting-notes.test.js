@@ -1,0 +1,128 @@
+// Reporting to the places that keep a page per game: Obsidian's notes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../src/db.js';
+import { Settings } from '../src/services/settings.js';
+import { Reporting } from '../src/services/reporting.js';
+import { obsidian, noteName, withProperties, property } from '../src/reporting/obsidian.js';
+
+export function library() {
+  const db = openDb(':memory:');
+  const account = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('steam', 'Mine', 1, '{}', '{}')").run().lastInsertRowid);
+  const add = (title, { status = 'playing', minutes = 90, last = new Date(2025, 4, 20, 21).getTime(), igdb = null, tags = [], platform = 'steam', ext = null, ...rest } = {}) => {
+    const id = Number(db.prepare('INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES (?, ?, ?, 1, 1)').run(title, title.toLowerCase(), status).lastInsertRowid);
+    for (const [k, v] of Object.entries(rest)) db.prepare(`UPDATE games SET ${k} = ? WHERE id = ?`).run(v, id);
+    db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1)').run(account, id, platform, ext || String(1000 + id), title, minutes, last);
+    if (igdb) db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, url, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 1)").run(id, igdb, `https://www.igdb.com/games/${title.toLowerCase().replace(/\W+/g, '-')}`, Date.UTC(2020, 8, 17));
+    for (const [kind, name] of tags) db.prepare('INSERT INTO game_tags(game_id, kind, name) VALUES (?, ?, ?)').run(id, kind, name);
+    return id;
+  };
+  return { db, add, settings: new Settings(db) };
+}
+
+/** A vault behind the Local REST API plugin: it answers what the plugin's source answers. */
+function vault() {
+  const v = { notes: new Map(), puts: 0, open: true };
+  const at = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
+  const logic = (q, o) => {
+    if (q === null || typeof q !== 'object') return q;
+    const [op, args] = Object.entries(q)[0];
+    if (op === 'var') return at(o, args) ?? null;
+    if (op === 'or') { let r = null; for (const a of args) { r = logic(a, o); if (r) return r; } return r; }
+    if (op === 'substr') return String(logic(args[0], o)).substr(args[1], args[2]);
+    if (op === '==') return logic(args[0], o) === logic(args[1], o);
+    throw new Error(op);
+  };
+  v.fetch = async (url, o) => {
+    if (!v.open) throw new TypeError('refused');
+    const u = new URL(url);
+    assert.equal(o.redirect, 'manual');
+    const good = o.headers.Authorization === 'Bearer KEY';
+    if (u.pathname === '/') return Response.json({ status: 'OK', authenticated: good });
+    if (!good) return Response.json({ errorCode: 40101 }, { status: 401 });
+    if (u.pathname === '/search/') {
+      assert.equal(o.headers['Content-Type'], 'application/vnd.olrapi.jsonlogic+json');
+      const q = JSON.parse(o.body); const out = [];
+      for (const [path, text] of v.notes) {
+        const front = {}; for (const k of ['vestigo_id', 'vestigo_link']) { const p = property(text, k); if (p) front[k] = Number(p); }
+        const r = logic(q, { path, frontmatter: front }); if (r) out.push({ filename: path, result: r });
+      }
+      return Response.json(out);
+    }
+    const path = u.pathname.split('/').slice(2).map(decodeURIComponent).join('/');
+    if (o.method === 'GET') return v.notes.has(path) ? new Response(v.notes.get(path), { headers: { 'content-type': 'text/markdown' } }) : new Response('{}', { status: 404 });
+    assert.equal(o.headers['Content-Type'], 'text/markdown');
+    v.notes.set(path, o.body); v.puts++;
+    return new Response(null, { status: 204 });
+  };
+  return v;
+}
+const connect = (r, more = {}) => r.configure('obsidian', { config: { url: 'pc.lan:27123/', key: 'KEY', ...more }, on: true });
+
+test('a note per game, found again wherever it was moved, with your own text left alone', async () => {
+  const { db, add, settings } = library(); const v = vault();
+  const a = add('Hades: "II" / Early?', { rating: 9, started_on: '2025-04-01', igdb: 5, tags: [['genre', 'Role-playing (RPG)'], ['developer', 'Supergiant Games']] });
+  add('Wished', { status: 'wishlist', minutes: 0 }); add('Never touched', { status: 'unset', minutes: 0 });
+  const r = new Reporting({ db, settings, fetch: v.fetch, targets: [obsidian] });
+  assert.equal(connect(r).pending, 1);
+  assert.equal((await r.send('obsidian')).sent, 1);
+  assert.deepEqual([...v.notes.keys()], ['Games/Hades - II - Early.md']);
+  assert.equal(v.notes.get('Games/Hades - II - Early.md'), [
+    '---', 'type: "game"', 'status: "playing"', 'platform: "Steam"', 'genre: ["Role-playing (RPG)"]', 'released: 2020', 'developer: ["Supergiant Games"]',
+    'started: 2025-04-01', 'last_played: 2025-05-20', 'rating: 9', 'hours: 1.5', `vestigo_id: ${a}`, '---', ''].join('\n'));
+  // moved by hand and written in, with a list Obsidian laid out its own way and a property of yours
+  v.notes.set('Archive/Playing/My Hades.md', v.notes.get('Games/Hades - II - Early.md').replace('genre: ["Role-playing (RPG)"]', 'genre:\n  - Role-playing (RPG)\nmood: great') + 'My notes\n---\nstatus: not a property\n');
+  v.notes.delete('Games/Hades - II - Early.md');
+  db.prepare("UPDATE games SET status = 'beaten', beaten_on = '2025-05-21' WHERE id = ?").run(a);
+  await r.send('obsidian');
+  assert.equal(v.notes.size, 1);
+  const text = v.notes.get('Archive/Playing/My Hades.md');
+  assert.match(text, /^status: "beaten"$/m); assert.match(text, /^finished: 2025-05-21$/m); assert.match(text, /^mood: great$/m);
+  assert.equal(text.match(/Role-playing/g).length, 1);
+  assert.ok(text.endsWith('---\nMy notes\n---\nstatus: not a property\n'));
+  const { puts } = v; await r.send('obsidian', { all: true });
+  assert.equal(v.puts, puts, 'nothing to change, nothing written');
+});
+
+test('a note you already had is used, and keeps your values', async () => {
+  const { db, add, settings } = library(); const v = vault();
+  const a = add('Chrono Trigger', { status: 'completed', rating: 7, minutes: 1500 });
+  v.notes.set('Games/Beaten/Chrono Trigger.md', '---\r\ntype: game\r\nstatus: beaten\r\nrating: 10\r\nhours: 28\r\nstarted:\r\n---\r\nLoved it');
+  v.notes.set('Other/Chrono Trigger.md', 'not in the folder');
+  const r = new Reporting({ db, settings, fetch: v.fetch, targets: [obsidian] }); connect(r);
+  db.prepare("UPDATE games SET started_on = '2025-01-02' WHERE id = ?").run(a);
+  await r.send('obsidian');
+  assert.equal(v.notes.size, 2);
+  for (let i = 0; i < 2; i++) {
+    const text = v.notes.get('Games/Beaten/Chrono Trigger.md');
+    assert.match(text, /^status: beaten\r$/m); assert.match(text, /^rating: 10\r$/m); assert.match(text, /^started: 2025-01-02\r$/m);
+    assert.match(text, i ? /^hours: 30\r$/m : /^hours: 25\r$/m); assert.match(text, new RegExp(`^vestigo_link: ${a}\\r$`, 'm'));
+    assert.ok(text.endsWith('---\r\nLoved it'));
+    db.prepare('UPDATE entries SET playtime_min = 1800 WHERE game_id = ?').run(a); await r.send('obsidian');
+  }
+  assert.equal(v.notes.get('Other/Chrono Trigger.md'), 'not in the folder');
+});
+
+test('two games of one name get two notes; a closed Obsidian or a wrong key says so', async () => {
+  const { db, add, settings } = library(); const v = vault();
+  add('Doom', { igdb: 1 }); add('DOOM', { igdb: 2 });
+  const r = new Reporting({ db, settings, fetch: v.fetch, targets: [obsidian] }); connect(r, { folder: ' Play / Games ' });
+  await r.send('obsidian');
+  assert.deepEqual([...v.notes.keys()].map((k) => k.toLowerCase()).sort(), ['play/games/doom (2020).md', 'play/games/doom.md']);
+  assert.match((await r.test('obsidian')).message, /answered/);
+  await assert.rejects(r.test('obsidian', { url: 'pc.lan:27123', key: 'no', folder: 'Play/Games' }), /turned down the API key/);
+  v.open = false; db.prepare('UPDATE games SET rating = 5').run();
+  await assert.rejects(r.send('obsidian'), /Could not reach Obsidian at pc.lan:27123/);
+  assert.equal(r.status('obsidian').pending, 2);
+  assert.throws(() => connect(r, { folder: '../x' }), /plain folder name/);
+});
+
+test('names and properties that would break a note', () => {
+  assert.equal(noteName('Ratchet & Clank: Rift Apart'), 'Ratchet & Clank - Rift Apart');
+  assert.equal(noteName('.hack//G.U.'), 'hack - G.U');
+  assert.equal(noteName('???'), 'Untitled game');
+  assert.equal(withProperties('Just text', { hours: 1 }), '---\nhours: 1\n---\nJust text');
+  assert.equal(withProperties('---\n---\nText', { hours: 1 }), '---\nhours: 1\n---\nText');
+  assert.equal(withProperties('---\nnote: |\n  hours: 3\nhours: 2\n---\n', { hours: 1 }), '---\nnote: |\n  hours: 3\nhours: 1\n---\n');
+  assert.equal(withProperties('Intro\n---\nhours: 2\n---\n', { hours: 1 }), '---\nhours: 1\n---\nIntro\n---\nhours: 2\n---\n');
+});

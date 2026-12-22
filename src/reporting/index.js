@@ -12,5 +12,6 @@
 //   test({ config, fetch })         resolves to a sentence, or throws a ReportError
 // services/reporting.js keeps the settings, remembers what was sent and decides when to send.
 import { ryot } from './ryot.js';
+import { obsidian } from './obsidian.js';
 
-export const targets = [ryot];
+export const targets = [ryot, obsidian];

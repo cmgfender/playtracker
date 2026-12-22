@@ -20,25 +20,41 @@ export function address(raw) {
  * One JSON request. Redirects are not followed (they could carry the token elsewhere), and a web
  * page in place of an answer (a sign-in page in front of the service) counts as a failure.
  * @param {string} url
- * @param {{ method?: string, headers?: Record<string, string>, body?: unknown, name: string, fetch?: typeof fetch, timeout?: number }} opts
+ * @param {{ method?: string, headers?: Record<string, string>, body?: unknown, name: string, fetch?: typeof fetch, timeout?: number, raw?: boolean, also?: number[] }} opts
+ *   raw: the body and the answer are plain text, not JSON
+ *   also: other answers (404, 302, ...) that are no failure here; the result is then { status, data }
  */
-export async function request(url, { method = 'POST', headers = {}, body, name, fetch: f = globalThis.fetch, timeout = 20_000 }) {
+export async function request(url, { method = 'POST', headers = {}, body, name, fetch: f = globalThis.fetch, timeout = 20_000, raw = false, also }) {
   let res;
   try {
     res = await f(url, {
       method, redirect: 'manual', signal: AbortSignal.timeout(timeout),
       headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: raw ? String(body) : JSON.stringify(body) }),
     });
   } catch (err) {
     throw new ReportError(err?.name === 'TimeoutError' ? `${name} at ${hostOf(url)} took too long to answer` : `Could not reach ${name} at ${hostOf(url)}`);
   }
   const text = await res.text().catch(() => '');
+  const data = () => { if (raw) return text; try { return text ? JSON.parse(text) : null; } catch { return text; } };
+  if (also?.includes(res.status)) return { status: res.status, data: data() };
   if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new ReportError(`${hostOf(url)} sent ${name}'s address somewhere else. Use the address it ends up at`);
   if (res.status === 401 || res.status === 403) throw new ReportError(`${name} turned down the sign-in`);
   if (res.status === 404) throw new ReportError(`${name} was not found at that address`);
   if (res.status === 429) throw new ReportError(`${name} asked to slow down`, { retryAfter: Number(res.headers.get('retry-after')) || undefined });
   if (!res.ok) throw new ReportError(`${name} answered with an error (${res.status})`);
   if (/text\/html/i.test(res.headers.get('content-type') || '')) throw new ReportError(`${hostOf(url)} answered with a web page, not ${name}. A sign-in page may be in front of it`);
-  try { return text ? JSON.parse(text) : null; } catch { return text; }
+  return also ? { status: res.status, data: data() } : data();
+}
+
+/**
+ * One row at a time: the keys `one` finished (it answers false to leave a row for later). A failure
+ * after some have gone keeps those, so a service that stops answering halfway is not sent them again.
+ */
+export async function each(rows, one) {
+  const done = [];
+  for (const r of rows) {
+    try { if (await one(r) !== false) done.push(r.key); } catch (err) { if (!done.length) throw err; break; }
+  }
+  return done;
 }
