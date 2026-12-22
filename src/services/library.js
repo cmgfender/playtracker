@@ -1,4 +1,5 @@
 import { playedOn } from './playedon.js';
+import { prepared } from '../util.js';
 import { normalizeTitle } from './titles.js';
 import { fillDates, DATE_FIELDS } from './statusdates.js';
 import { fulfilWishes, markPlayingNow } from './status.js';
@@ -6,19 +7,19 @@ import { fulfilWishes, markPlayingNow } from './status.js';
 // Helpers for games / entries shared by sync, import and the API.
 
 export function mergeCandidate(db, title, accepts) {
-  if (accepts) return db.prepare('SELECT * FROM games WHERE norm_title=? AND merge_locked=0 ORDER BY id').all(normalizeTitle(title)).find(accepts);
-  return db.prepare('SELECT * FROM games WHERE norm_title = ? AND merge_locked = 0 ORDER BY id LIMIT 1').get(normalizeTitle(title));
+  if (accepts) return prepared(db, 'SELECT * FROM games WHERE norm_title=? AND merge_locked=0 ORDER BY id').all(normalizeTitle(title)).find(accepts);
+  return prepared(db, 'SELECT * FROM games WHERE norm_title = ? AND merge_locked = 0 ORDER BY id LIMIT 1').get(normalizeTitle(title));
 }
 
 export function findOrCreateGame(db, { title, coverUrl }, { autoMerge = true, now = Date.now(), accepts } = {}) {
   if (autoMerge) {
     const g = mergeCandidate(db, title, accepts);
     if (g) {
-      if (!g.cover_url && coverUrl) db.prepare('UPDATE games SET cover_url = ? WHERE id = ?').run(coverUrl, g.id);
+      if (!g.cover_url && coverUrl) prepared(db, 'UPDATE games SET cover_url = ? WHERE id = ?').run(coverUrl, g.id);
       return g.id;
     }
   }
-  const r = db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+  const r = prepared(db, 'INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(cleanTitle(title), normalizeTitle(title), coverUrl || null, now, now);
   return Number(r.lastInsertRowid);
 }

@@ -12,7 +12,7 @@
 // is Completed: the status guide says Completed is "everything done").
 import { entrySummaries, combineSummaries } from './achievements.js';
 import { ENTRY_HISTORY } from './played.js';
-import { dayKey } from './stats.js';
+import { dayKey, sessionMemo } from './stats.js';
 
 export const PLAYING_DAYS = 21;
 /** Days of play in the last PLAYING_DAYS that make a Backlog or On hold game one you are playing. */
@@ -27,7 +27,7 @@ const startOfDay = (t) => { const d = new Date(t); d.setHours(12, 0, 0, 0); retu
  * why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }, the newest play first.
  */
 export function statusSuggestions(db, { now = Date.now() } = {}) {
-  // (the last play session per game read once, grouped, and joined in JS: as a subquery per game
+  // (the last play session per copy read once, grouped, kept until a session changes, and joined in JS: as a subquery per game
   // SQLite scanned every play session for each game, 30 s on 1,500 games and 50,000 sessions)
   const rows = db.prepare(`
     SELECT g.id, g.title, g.cover_url, COALESCE(g.started_on, g.beaten_on, g.completed_on, g.dropped_on) dated,
@@ -38,15 +38,12 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
     FROM games g JOIN entries e ON e.game_id = g.id
     WHERE g.status = 'unset' AND g.hidden = 0
     GROUP BY g.id`).all();
-  const sessionLast = new Map(db.prepare(`
-    SELECT e.game_id, MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) t
-    FROM games g JOIN entries e ON e.game_id = g.id AND e.excluded = 0
-      JOIN sessions s ON s.entry_id = e.id AND s.kind = 'play'
-    WHERE g.status = 'unset' AND g.hidden = 0
-    GROUP BY e.game_id`).all().map((r) => [r.game_id, r.t]));
-  for (const r of rows) r.session_last = sessionLast.get(r.id) ?? null;
   const entries = db.prepare(`SELECT e.id, e.game_id, e.ach_v, e.ach_at, e.ach_total, e.meta FROM entries e JOIN games g ON g.id = e.game_id
     WHERE g.status = 'unset' AND g.hidden = 0 AND e.excluded = 0`).all();
+  const lastSittings = sessionMemo(db, 'last-sittings', () => new Map(db.prepare(`SELECT entry_id, MAX(COALESCE(ended_at, started_at, window_end)) t
+    FROM sessions WHERE kind = 'play' GROUP BY entry_id`).all().map((r) => [r.entry_id, r.t])));
+  const sessionLast = new Map();
+  for (const e of entries) sessionLast.set(e.game_id, Math.max(sessionLast.get(e.game_id) || 0, lastSittings.get(e.id) || 0));
   const sums = entrySummaries(db, entries);
   const byGame = new Map();
   for (const e of entries) {
@@ -58,7 +55,7 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
   const items = [];
   for (const r of rows) {
     const ach = combineSummaries(byGame.get(r.id) || []);
-    const last = Math.max(r.entry_last || 0, r.session_last || 0) || null;
+    const last = Math.max(r.entry_last || 0, sessionLast.get(r.id) || 0) || null;
     const minutes = r.minutes || 0;
     let status = null; let why = '';
     if (ach?.completed && ach.total > 0) {

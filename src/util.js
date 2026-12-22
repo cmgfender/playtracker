@@ -13,6 +13,18 @@ export function statementRows(statement, ...args) {
   return rows;
 }
 
+// A statement run for every game of an import, or every copy dated again, is compiled once for each
+// library rather than once a game: compiling took a quarter of a big import.
+const statements = new WeakMap();
+/** db.prepare(sql), compiled once per open library. For fixed SQL run many times over, never for one built from values. */
+export function prepared(db, sql) {
+  let known = statements.get(db);
+  if (!known) statements.set(db, known = new Map());
+  let st = known.get(sql);
+  if (!st) known.set(sql, st = db.prepare(sql));
+  return st;
+}
+
 export function fmtMinutes(min) {
   const m = Math.round(Number(min) || 0);
   if (m < 60) return `${m}m`;

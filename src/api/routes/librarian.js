@@ -13,7 +13,7 @@ import { reinferEntry } from '../../services/inference.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, playthroughQuestions } from '../../services/playthroughs.js';
 import { historyContext } from '../../services/histcontext.js';
 import { transferRepairs } from '../../services/changes.js';
-import { dataVersion } from '../../services/stats.js';
+import { dataVersion, libraryMemo } from '../../services/stats.js';
 
 const day = 86400000;
 const conflict = () => { throw new HttpError(409, 'The library changed. Refresh Librarian and review the new totals.'); };
@@ -40,7 +40,8 @@ function hours(db, include, game = null) {
   const params = game == null ? [] : [game];
   const {total,excluded} = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded=0 THEN playtime_min END),0) total,
     COALESCE(SUM(CASE WHEN excluded=1 THEN playtime_min END),0) excluded FROM entries e${where}`).get(...params);
-  const parts = db.prepare(`SELECT kind,SUM(s.minutes) m FROM sessions s JOIN entries e ON e.id=s.entry_id AND e.excluded=0${where} GROUP BY kind`).all(...params);
+  const kinds = () => db.prepare(`SELECT kind,SUM(s.minutes) m FROM sessions s JOIN entries e ON e.id=s.entry_id AND e.excluded=0${where} GROUP BY kind`).all(...params);
+  const parts = game == null ? libraryMemo(db, 'librarian-kinds', kinds) : kinds();
   const byKind = Object.fromEntries(parts.map(x => [x.kind,x.m]));
   const recorded = byKind.play || 0, dated = byKind.estimate || 0, undated = byKind.baseline || 0;
   const charted = Math.round(db.prepare(`SELECT COALESCE(SUM(minutes),0) m FROM play_days WHERE excluded=0${include ? '' : ' AND estimated=0'}${game == null ? '' : ' AND game_id=?'}`).get(...params).m);
@@ -73,8 +74,8 @@ function review(db, include) {
     issues.push({ id, group, evidence, game, title: g.title, cover_url: g.cover_url, why,
       state: until === 0 ? 'kept' : until > now ? 'later' : 'open', ...extra });
   };
-  for (const x of db.prepare(`SELECT e.game_id, e.id, e.playtime_min, COALESCE(SUM(s.minutes),0) m FROM entries e
-    LEFT JOIN sessions s ON s.entry_id=e.id WHERE e.excluded=0 GROUP BY e.id HAVING ABS(e.playtime_min-COALESCE(SUM(s.minutes),0))>=1`).all()) {
+  for (const x of libraryMemo(db, 'librarian-balance', () => db.prepare(`SELECT e.game_id, e.id, e.playtime_min, COALESCE(SUM(s.minutes),0) m FROM entries e
+    LEFT JOIN sessions s ON s.entry_id=e.id WHERE e.excluded=0 GROUP BY e.id HAVING ABS(e.playtime_min-COALESCE(SUM(s.minutes),0))>=1`).all())) {
     add(x.game_id,'Hours','balance:'+x.id, 'This copy counts '+fmtMinutes(x.playtime_min)+' but its records add up to '+fmtMinutes(x.m)+'. Check sessions before editing.',{ entry:x.id });
   }
   const dup = findDuplicates(db, { limit: 5000, includeReviewed: true });
@@ -99,10 +100,10 @@ function review(db, include) {
   }
   // Name a visible game for the day: a hidden game's minutes still count, so the
   // day must not drop out of the review because the first game on it is hidden.
-  for (const row of db.prepare(`SELECT p.day, SUM(p.minutes) AS minutes,
+  for (const row of libraryMemo(db, 'librarian-days', () => db.prepare(`SELECT p.day, SUM(p.minutes) AS minutes,
       COALESCE(MIN(CASE WHEN g.hidden=0 THEN p.game_id END), MIN(p.game_id)) AS game
     FROM play_days p JOIN games g ON g.id=p.game_id
-    WHERE p.excluded=0 GROUP BY p.day HAVING SUM(p.minutes)>1440 ORDER BY p.day DESC`).all()) {
+    WHERE p.excluded=0 GROUP BY p.day HAVING SUM(p.minutes)>1440 ORDER BY p.day DESC`).all())) {
     add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + row.day + '.', { date: row.day });
   }
   const accepted = new Set(db.prepare("SELECT key FROM dismissed_duplicates WHERE key LIKE 'check:before-release:%'").all().map(x=>x.key));

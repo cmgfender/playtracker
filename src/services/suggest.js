@@ -18,7 +18,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // with seeded weights instead. The aggregates come from indexed SQL (entries, the per-day rollup,
 // achievements, session-length frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
-import { memo, dayKey, parseDay, addDays, playedGameIds, sittingMemo } from './stats.js';
+import { memo, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -74,7 +74,8 @@ function hash01(seed, n) {
 function libraryRows(db, now) {
   return memo(db, `suggest-rows:${dayKey(now)}`, () => {
     const d60 = dayKey(addDays(now, -59)); const d14 = dayKey(addDays(now, -13)); const d3 = dayKey(addDays(now, -2));
-    const rows = db.prepare(`WITH e AS (
+    // what your copies, their play and their unlocks add up to, a game; the games themselves are read each time
+    const sums = ownedMemo(db, `suggest-sums:${dayKey(now)}`, () => new Map(db.prepare(`WITH e AS (
         SELECT game_id, MIN(excluded) all_excluded,
           SUM(CASE WHEN excluded = 0 THEN playtime_min ELSE 0 END) minutes,
           GROUP_CONCAT(DISTINCT CASE WHEN excluded = 0 THEN platform END) platforms,
@@ -87,12 +88,13 @@ function libraryRows(db, now) {
         FROM play_days WHERE excluded = 0 AND estimated = 0 AND day >= ? GROUP BY game_id),
       d AS (SELECT game_id, MAX(day) last_day FROM play_days INDEXED BY play_days_game WHERE excluded = 0 GROUP BY game_id),
       a AS (SELECT en.game_id, COUNT(*) total, SUM(ac.unlocked) unlocked FROM achievements ac JOIN entries en ON en.id = ac.entry_id WHERE en.excluded = 0 GROUP BY en.game_id)
-      SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at, COALESCE(g.beaten_on, g.completed_on) finished_on,
-        e.all_excluded, e.minutes, e.platforms, e.lp, e.added, e.steam_app,
-        COALESCE(r.m60, 0) m60, COALESCE(r.m14, 0) m14, COALESCE(r.m3, 0) m3, r.last_tracked, d.last_day,
-        a.total ach_total, a.unlocked ach_unlocked, gm.ttb_main
-      FROM games g JOIN e ON e.game_id = g.id LEFT JOIN r ON r.game_id = g.id LEFT JOIN d ON d.game_id = g.id LEFT JOIN a ON a.game_id = g.id
-        LEFT JOIN game_meta gm ON gm.game_id = g.id`).all(d14, d3, d60);
+      SELECT e.*, COALESCE(r.m60, 0) m60, COALESCE(r.m14, 0) m14, COALESCE(r.m3, 0) m3, r.last_tracked, d.last_day, a.total ach_total, a.unlocked ach_unlocked
+      FROM e LEFT JOIN r ON r.game_id = e.game_id LEFT JOIN d ON d.game_id = e.game_id LEFT JOIN a ON a.game_id = e.game_id`).all(d14, d3, d60)
+      .map(({ game_id, ...sum }) => [game_id, sum])));
+    const rows = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at,
+        COALESCE(g.beaten_on, g.completed_on) finished_on, gm.ttb_main
+      FROM games g LEFT JOIN game_meta gm ON gm.game_id = g.id ORDER BY g.id`).all()
+      .flatMap((g) => (sums.has(g.id) ? [{ ...g, ...sums.get(g.id) }] : []));
     // typical session length: tracked sessions with real times or a sync window of a day or so
     // (a weekly sync's delta is a week of play, not a session), one row per distinct length
     const { lengths, overall } = sittingMemo(db, 'suggest-lengths', () => {
