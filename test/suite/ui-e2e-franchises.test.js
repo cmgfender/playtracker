@@ -46,6 +46,14 @@ describe('Vestigo web UI: legends and series', UI, () => {
         await waitView(page);
         const card = page.locator('.fr-card', { hasText: 'Halo' });
         assert.match(await card.innerText(), /2 of 8 main games played/);
+        assert.equal(await card.locator('.sp-steps i').count(), 8, 'a step for each main game');
+        const { pick } = (await S.ok('/franchises')).items.find((f) => f.id === 'halo');
+        assert.ok((await card.locator('.sl-next').innerText()).endsWith(pick.title.replace(/^Halo: /, '')), 'what its page suggests first');
+        await page.locator('[data-sort="close"]').click();
+        assert.equal(await page.locator('[data-sort="close"]').getAttribute('aria-checked'), 'true');
+        assert.equal(await page.locator('[role="radio"][aria-pressed]').count(), 0, 'a choice is told as one, not as pressed too');
+        const wide = await overflow(page, viewport.width);
+        assert.ok(wide.doc <= wide.client, JSON.stringify(wide));
         await card.click();
         await page.waitForURL(/\/legend\/series\/halo$/);
         await waitView(page);

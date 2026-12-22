@@ -9,12 +9,13 @@ import { nameIn } from './franchises.js';
 const hours = (m) => fmtMin(m, { short: m >= 600 });
 const MIN_GAMES = 3; // fewer make no picture
 
-/** The games of yours with a first day and a release year: [{ id, name, year, day, wait (years), minutes }], in the order played. */
+/** The games of yours with a first day and a release year (one played before this release came out was played as another): [{ id, name, year, day, wait (years), minutes }], in the order played. */
 export function waitsOf(f) {
   const by = new Map(f.items.map((it) => [it.key, it]));
-  return (f.your_order?.games || []).filter((g) => g.year && g.first_day && by.get(g.key)?.game).map((g) => {
+  return (f.your_order?.games || []).filter((g) => g.year && g.first_day && Number(g.first_day.slice(0, 4)) >= g.year && by.get(g.key)?.game).map((g) => {
     const it = by.get(g.key);
-    return { id: g.id, name: nameIn(it.title, f), year: g.year, day: g.first_day, wait: Math.max(0, Number(g.first_day.slice(0, 4)) - g.year), minutes: it.game.minutes || 0 };
+    return { id: g.id, name: nameIn(it.title, f), year: g.year, day: g.first_day, wait: Math.max(0, Number(g.first_day.slice(0, 4)) - g.year), minutes: it.game.minutes || 0,
+      released: g.released || null, launch: !!g.launch };
   });
 }
 
@@ -22,12 +23,17 @@ export function waitsOf(f) {
 export function waitWords(list) {
   const fresh = list.filter((g) => !g.wait).length;
   const long = list.reduce((a, g) => (g.wait > a.wait ? g : a), list[0]);
-  const first = fresh === list.length ? `You played all ${list.length} the year they came out.`
+  let first = fresh === list.length ? `You played all ${list.length} the year they came out.`
     : fresh ? `You played ${fresh} of ${list.length} the year ${fresh === 1 ? 'it' : 'they'} came out.` : 'You came to each of them later.';
+  const there = list.filter((g) => g.launch).length;
+  if (there) first = first.replace(/\.$/, `, ${there === fresh ? (there === 1 ? 'on launch day' : 'each on launch day') : `${there} of them on launch day`}.`);
   return long.wait > 1 ? `${first} ${long.name} waited longest: ${plural(long.wait, 'year')}.` : first;
 }
 
-const waited = (g) => (g.wait ? `${plural(g.wait, 'year')} after it came out` : 'the year it came out');
+const waited = (g) => (g.launch ? 'on launch day' : g.wait ? `${plural(g.wait, 'year')} after it came out` : 'the year it came out');
+
+// launch day: a star where it came out
+const star = (x, y) => `<path class="st" d="M${Array.from({ length: 10 }, (_, i) => { const a = (Math.PI * i) / 5 - Math.PI / 2; const r = i % 2 ? 3.6 : 8; return `${(x + r * Math.cos(a)).toFixed(1)} ${(y + r * Math.sin(a)).toFixed(1)}`; }).join('L')}Z"/>`;
 
 registerChart('there', (list, opts, { w, h }) => {
   const now = new Date(opts.now);
@@ -41,7 +47,7 @@ registerChart('there', (list, opts, { w, h }) => {
   for (const g of list) inYear.set(g.year, [...(inYear.get(g.year) || []), g]);
   const pts = list.map((g) => {
     const mates = inYear.get(g.year).filter((o) => o.wait); const px = dayX(g.day);
-    return { g, px, rx: g.wait ? x(g.year + (mates.indexOf(g) + 1) / (mates.length + 1)) : px, r: 3.5 + 8.5 * Math.sqrt(g.minutes / most) };
+    return { g, px, rx: g.released && !g.launch ? Math.min(px, dayX(g.released)) : g.wait ? x(g.year + (mates.indexOf(g) + 1) / (mates.length + 1)) : px, r: 3.5 + 8.5 * Math.sqrt(g.minutes / most) };
   });
   // names over the dots, the most played first, where they do not run into each other
   const taken = []; const names = [];
@@ -58,7 +64,7 @@ registerChart('there', (list, opts, { w, h }) => {
   // (the ones that waited are drawn first, so the ones played new stay on top)
   const lines = [...pts].sort((a, b) => b.g.wait - a.g.wait).map(({ g, px, rx, r }) => {
     const d = `M${rx.toFixed(1)} ${T}C${rx.toFixed(1)} ${mid} ${px.toFixed(1)} ${mid} ${px.toFixed(1)} ${B}`;
-    return `<g class="ln${g.wait ? '' : ' new'}" data-tip="${esc(`${g.name}: played in ${g.day.slice(0, 4)}, ${waited(g)}${g.minutes ? ` · ${hours(g.minutes)}` : ''}`)}" data-top="${mid.toFixed(0)}" data-href="/game/${g.id}"><path class="hit" d="${d}"/><path class="cv" d="${d}"/><circle cx="${rx.toFixed(1)}" cy="${T}" r="3.5"/><circle cx="${px.toFixed(1)}" cy="${B}" r="${r.toFixed(1)}"/></g>`;
+    return `<g class="ln${g.wait ? '' : ' new'}" data-tip="${esc(`${g.name}: played in ${g.day.slice(0, 4)}, ${waited(g)}${g.minutes ? ` · ${hours(g.minutes)}` : ''}`)}" data-top="${mid.toFixed(0)}" data-href="/game/${g.id}"><path class="hit" d="${d}"/><path class="cv" d="${d}"/>${g.launch ? star(rx, T) : `<circle cx="${rx.toFixed(1)}" cy="${T}" r="3.5"/>`}<circle cx="${px.toFixed(1)}" cy="${B}" r="${r.toFixed(1)}"/></g>`;
   }).join('');
   return { label: `When you played each game, against when it came out. ${waitWords(list)}`,
     svg: `<text class="rail" x="0" y="11">Came out</text>${ticks}<line class="rl" x1="0" x2="${w}" y1="${T}" y2="${T}"/><line class="rl" x1="0" x2="${w}" y1="${B}" y2="${B}"/>${names.join('')}${lines}<text class="rail" x="0" y="${h - 5}">You played</text>` };
@@ -124,7 +130,7 @@ function thereCard(f) {
   if (list.length < MIN_GAMES) return '';
   return `<div class="card sp-there"><div class="card-h"><div><h2>When you were there</h2><p class="small muted">${esc(waitWords(list))}</p></div></div>
     ${chart('there', list, { now: Date.now(), keys: 'When you played each game, against when it came out' })}
-    <p class="tiny muted sp-there-k">Straight down: played when it was new. The bigger the dot, the longer you played.</p></div>`;
+    <p class="tiny muted sp-there-k">Straight down: played when it was new. The bigger the dot, the longer you played.${list.some((g) => g.launch) ? ' A star: you were there on launch day.' : ''}</p></div>`;
 }
 
 /** Both pictures, or whichever there is enough of yours for ('' for neither). */

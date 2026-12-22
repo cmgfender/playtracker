@@ -2603,7 +2603,7 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .sp-fan img { width: 118px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; box-shadow: 0 14px 30px -10px rgba(0, 0, 0, .75), 0 0 0 1px rgba(255, 255, 255, .14); margin-left: -58px; position: relative; }
 .sp-fan img:nth-child(1) { z-index: 4; } .sp-fan img:nth-child(2) { z-index: 3; scale: .93; } .sp-fan img:nth-child(3) { z-index: 2; scale: .86; } .sp-fan img:nth-child(4) { z-index: 1; scale: .79; }
 .sp-steps { list-style: none; display: flex; gap: 4px; margin: 22px 0 0; padding: 0; }
-.sp-steps li { flex: 1 1 0; height: 10px; border-radius: 3px; background: rgba(255, 255, 255, .1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }
+.sp-steps :is(li, i) { flex: 1 1 0; height: 10px; border-radius: 3px; background: rgba(255, 255, 255, .1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }
 .sp-steps .s-owned, .sp-key .k-own::before { background: rgba(255, 255, 255, .32); box-shadow: none; }
 .sp-steps :is(.s-played, .s-playing, .s-dropped), .sp-key .k-play::before { background: color-mix(in oklab, var(--sp-b) 58%, var(--sp-a)); box-shadow: none; }
 .sp-steps .s-finished, .sp-key .k-fin::before { background: color-mix(in oklab, var(--sp-b) 70%, #fff); box-shadow: none; }
@@ -2616,6 +2616,26 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 
 /* a series with no covers: its own colours in the list too */
 .fr-card[style*="--sp-a"] .fr-covers.ph { background: linear-gradient(135deg, color-mix(in oklab, var(--sp-a) 90%, #000), color-mix(in oklab, var(--sp-a) 45%, #0b0d12)); }
+
+/* the series list: each one's own colours and covers, a step for each main game, and what its page suggests */
+.sl-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.sl-card { position: relative; isolation: isolate; display: flex; flex-direction: column; justify-content: flex-end; min-height: 212px; padding: 16px 18px; overflow: hidden; border: 0; border-radius: 18px; color: #fff; text-decoration: none; background: linear-gradient(120deg, color-mix(in oklab, var(--sp-a) 78%, #07080c), color-mix(in oklab, var(--sp-a) 38%, #07080c) 70%, #0b0d12); }
+.sl-card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.sl-art { position: absolute; inset: 0; z-index: -1; display: flex; justify-content: flex-end; }
+.sl-art img { width: 40%; height: 100%; object-fit: cover; object-position: 50% 22%; margin-left: -12%; clip-path: polygon(30% 0, 100% 0, 100% 100%, 0 100%); transition: transform .35s; }
+.sl-art img:last-child:first-child { width: 58%; }
+.sl-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, color-mix(in oklab, var(--sp-a) 48%, #07080c) 26%, color-mix(in srgb, color-mix(in oklab, var(--sp-a) 40%, #07080c) 38%, transparent) 58%, transparent 80%), linear-gradient(transparent 28%, rgba(6, 7, 11, .9) 82%); }
+.sl-card .ttl { font-size: 1.3125rem; font-weight: 800; line-height: 1.12; letter-spacing: -.02em; max-width: 74%; overflow-wrap: anywhere; }
+.sl-n { margin-top: 5px; font-size: 0.8125rem; color: rgba(255, 255, 255, .86); }
+.sl-n b { font-size: 1rem; color: #fff; }
+.sl-card .sp-steps { margin: 12px 0 0; gap: 3px; }
+.sl-card .sp-steps i { height: 7px; min-width: 0; border-radius: 2px; }
+.sl-next { margin-top: 10px; min-height: 1.35em; font-size: 0.8125rem; line-height: 1.35; color: rgba(255, 255, 255, .8); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.sl-next b { color: #fff; font-weight: 600; }
+@media (hover: hover) { .sl-card:hover .sl-art img { transform: scale(1.04); } .sl-card:hover { box-shadow: 0 0 0 2px var(--sp-mark); } }
+@media (prefers-reduced-motion: reduce) { .sl-art img { transition: none; } .sl-card:hover .sl-art img { transform: none; } }
+.sl-sort { margin-left: auto; }
+@media (max-width: 600px) { .sl-sort { margin-left: 0; } .sl-grid { grid-template-columns: 1fr; gap: 12px; } .sl-card { min-height: 176px; padding: 14px 16px; } }
 
 /* one game of a series: a cover, lit when played */
 .sp-t { display: block; position: relative; width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
@@ -2726,6 +2746,8 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .chart.there circle { fill: color-mix(in oklab, var(--sp-mark) 45%, var(--muted)); stroke: var(--panel); stroke-width: 1.5; }
 .chart.there .new .cv { stroke: var(--sp-mark); stroke-width: 3; opacity: 1; }
 .chart.there .new circle { fill: var(--sp-mark); }
+.chart.there .st { fill: #ffc94d; stroke: var(--panel); stroke-width: 1.5; stroke-linejoin: round; }
+:root[data-theme="light"] .chart.there .st { fill: #c98500; }
 .chart.there svg:has(.ln:hover, .ln.kf) .ln:not(:hover, .kf) { opacity: .25; }
 .chart.there :is(.ln:hover, .ln.kf) .cv { stroke-width: 4; opacity: 1; }
 .sp-there-k { margin: 8px 0 0; }
@@ -2757,6 +2779,8 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .sp-games { margin-top: 16px; }
 .sp-chips { display: flex; gap: 8px; margin: 0 -18px 14px; padding: 2px 18px; overflow-x: auto; scrollbar-width: none; }
 .sp-chips::-webkit-scrollbar { display: none; }
+/* (relative: the text only read out stays inside its chip, not beside the page) */
+.sp-chips .fr-line, .sp-more { position: relative; }
 .sp-chips .fr-line { flex: none; flex-direction: row; align-items: center; gap: 8px; min-height: 38px; padding: 0 13px; border-radius: 99px; font-size: 0.8125rem; }
 .sp-chips .fr-line .nm { font-weight: 600; white-space: nowrap; }
 .sp-chips .fr-line.on { border-color: var(--sp-mark); box-shadow: inset 0 0 0 1px var(--sp-mark); }

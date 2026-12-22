@@ -4,6 +4,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { FRANCHISES } from '../src/data/franchises.js';
 import { picksOf } from '../src/services/franchises/map.js';
+import { launchDays } from '../src/services/franchises/launch.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
 
 const NOW = local(2026, 3, 18, 15);
@@ -149,5 +150,50 @@ test("a series' standing counts the series the list shows, and its order played 
     const halo = await h.get('/franchises/halo');
     assert.equal(halo.your_order.games.length, 2);
     for (const o of halo.your_order.games) assert.equal(halo.items.find((it) => it.key === o.key).game.id, o.id);
+  } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
+});
+
+test('launch day only with proof: an achievement or tracked play within a day of the release, never an estimate', async () => {
+  guardNetwork(); clock.install(NOW);
+  const h = await startApp();
+  try {
+    const OUT = { y: 2015, m: 10, d: 27 };
+    const add = async (title, year = OUT.y) => {
+      const g = await addGame(h, title);
+      h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)").run(g, 9500 + g, title, Date.UTC(year, OUT.m - 1, OUT.d));
+      return g;
+    };
+    const entry = (g) => h.db.prepare('SELECT id FROM entries WHERE game_id = ?').get(g).id;
+    const unlock = (g, at) => h.db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, 'a', 'First', 1, ?, 0, 0)").run(entry(g), at);
+    const day = (n) => local(OUT.y, OUT.m, OUT.d + n, 20);
+    const earned = await add('Earned that night'); unlock(earned, day(0));
+    const eve = await add('Opened the evening before'); unlock(eve, day(-1));
+    const later = await add('Earned three days on'); unlock(later, day(3));
+    const tracked = await add('Tracked'); await logSession(h, tracked, day(0), 60);
+    const guessed = await add('Said to be when it came out');
+    await logSession(h, guessed, day(0), 60);
+    h.db.prepare('UPDATE play_days SET estimated = 1, basis = 4 WHERE game_id = ?').run(guessed);
+    const port = await add('Its port', 2019); unlock(port, local(2019, 10, 27, 20));
+    const none = await addGame(h, 'No date known');
+    const got = launchDays(h.db, [earned, eve, later, tracked, guessed, port, none].map((id) => ({ id, uid: String(id), year: 2015 })));
+    assert.deepEqual([earned, eve, later, tracked, guessed].map((id) => got.get(String(id)).launch), [true, true, false, true, false]);
+    assert.equal(got.get(String(earned)).released, '2015-10-27');
+    assert.equal(got.has(String(port)), false, 'its known date is another release');
+    assert.equal(got.has(String(none)), false);
+    assert.equal(launchDays(h.db, [{ id: earned, uid: `${earned}:3`, year: 2015 }]).size, 0, 'a game told in parts: which part is not known');
+  } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
+});
+
+test('the list says what the page says: the same first suggestion, and a step for each main game', async () => {
+  guardNetwork(); clock.install(NOW);
+  const h = await startApp();
+  try {
+    const g = await addGame(h, 'Halo 3'); await logSession(h, g, local(2025, 6, 1, 8), 300);
+    await addGame(h, 'Halo 4');
+    const row = (await h.get('/franchises')).items.find((f) => f.id === 'halo');
+    const page = await h.get('/franchises/halo');
+    assert.deepEqual([row.pick.title, row.pick.why], [page.picks[0].title, page.picks[0].why]);
+    assert.equal(row.steps.length, page.mainline.total);
+    assert.deepEqual([row.steps[2], [...row.steps].filter((c) => c === 'p').length, [...row.steps].filter((c) => c === 'o').length], ['p', 1, 1]);
   } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
 });

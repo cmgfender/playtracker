@@ -27,6 +27,7 @@ import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
+import { launchDays } from './franchises/launch.js';
 import { partsOf } from './franchises/parts.js';
 
 // The parts, each on its own: franchises/catalog.js (the curated data, prepared), franchises/match.js
@@ -94,8 +95,12 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
 const summary = (r) => {
   const covers = [...r.items].filter((it) => it.game?.cover_url).sort((a, b) => b.game.minutes - a.game.minutes).slice(0, 4).map((it) => it.game.cover_url);
   const era = r.your_era != null ? r.eras[r.your_era] : null;
-  return { id: r.id, name: r.name, curated: r.curated, look: r.def?.look || null, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null };
+  return { id: r.id, name: r.name, curated: r.curated, look: r.def?.look || null, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null,
+    // where each main game stands, in release order, a letter each; what its page suggests first
+    steps: r.curated ? r.items.filter((it) => it.kind === 'main').map((it) => STEP[it.state] || '-').join('') : '',
+    pick: r.picks?.[0] ? { title: r.picks[0].title, year: r.picks[0].year, why: r.picks[0].why, ...(r.picks[0].line ? { line: r.picks[0].line } : {}) } : null };
 };
+const STEP = { finished: 'f', playing: 'p', played: 'p', dropped: 'p', owned: 'o' };
 
 /** Every franchise with a game of yours, most played first. `q` filters by name. */
 export function franchiseList(db, { q = '', limit = 500, now = Date.now() } = {}) {
@@ -120,7 +125,10 @@ export function franchiseDetail(db, key, { now = Date.now() } = {}) {
     build(blank, now);
     return detail(blank);
   }
-  return detail(r);
+  const out = detail(r);
+  const days = launchDays(db, out.your_order.games.map((g) => ({ id: g.id, uid: out.items.find((it) => it.key === g.key)?.game?.uid, year: g.year })));
+  out.your_order = { ...out.your_order, games: out.your_order.games.map((g) => ({ ...g, ...days.get(out.items.find((it) => it.key === g.key)?.game?.uid) })) };
+  return out;
 }
 
 const detail = (r) => ({ ...summary(r), eras: r.eras, items: r.items, your_order: r.your_order, story: r.story, guide: r.guide || null, map: r.map || null, picks: r.picks || [] });
