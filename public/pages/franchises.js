@@ -90,6 +90,7 @@ function card(f) {
     <span class="sl-art" aria-hidden="true">${f.covers.slice(0, 3).reverse().map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" data-fail="remove">`).join('')}</span>
     <span class="ttl">${esc(f.name)}</span>
     <span class="sl-n">${f.minutes ? `<b>${fmtMin(f.minutes, { short: f.minutes >= 600 })}</b> · ` : ''}${(m && mainGamesWords(m, f.played)) || plural(f.games, 'game')}${played(f) ? ` · ${played(f)}` : ''}</span>
+    ${f.launch_days ? `<span class="sl-star"><span aria-hidden="true">★</span> ${f.launch_days} on launch day</span>` : ''}
     ${f.steps?.length > 1 ? `<span class="sp-steps" aria-hidden="true">${[...f.steps].map((c) => `<i class="${STEP[c]}"></i>`).join('')}</span>` : ''}
     ${say ? `<span class="sl-next">${say}</span>` : ''}</a>`;
 }
@@ -104,22 +105,34 @@ const SORTS = [
 ];
 
 const FIRST = 36;
+// "pokemon" finds Pokémon
+const plain = (t) => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export async function franchises(view, stale) {
   const r = await api('/franchises');
   if (stale()) return;
   view.innerHTML = `<a href="/legends" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px">${icon('back')}Legends</a>
-    <div class="page-h"><div><h1>Series</h1><p>${r.total ? `${plural(r.total, 'series', 'series')} in your library · ${r.curated} of the big ones, with every entry in the order it came out` : 'The series your games belong to'}</p></div></div>
+    <div class="page-h"><div><h1>Series</h1><p>${r.total ? `${plural(r.total, 'series', 'series')} in your library · ${r.curated} of the big ones, with every entry in the order it came out${r.launch_days ? `. You were there on launch day for <b class="sl-day">${plural(r.launch_days, 'game')}</b>` : ''}` : 'The series your games belong to'}</p></div></div>
     <div id="fr-host"></div>`;
   const host = view.querySelector('#fr-host');
   if (!r.total) {
     host.innerHTML = `<div class="card">${emptyState('grid', 'No series yet', 'Series show up as soon as your library holds a game of one: the big ones (Halo, Final Fantasy, Resident Evil…) with every entry in release order, the rest from IGDB and the titles.')}</div>`;
     return;
   }
-  const st = { q: '', only: '', sort: 'hours', all: false };
+  // how you left it is in the address, so Back from a series returns to the same list
+  const asked = new URLSearchParams(location.search);
+  const st = {
+    q: asked.get('q') || '', only: ['curated', 'other'].includes(asked.get('only')) ? asked.get('only') : '',
+    sort: SORTS.some((x) => x[0] === asked.get('sort')) ? asked.get('sort') : 'hours', all: asked.get('all') === '1',
+  };
+  const remember = () => {
+    const u = new URL(location.href);
+    for (const [k, v] of [['q', st.q], ['only', st.only], ['sort', st.sort === 'hours' ? '' : st.sort], ['all', st.all ? '1' : '']]) { if (v) u.searchParams.set(k, v); else u.searchParams.delete(k); }
+    history.replaceState(history.state, '', u);
+  };
   const paint = () => {
-    const want = st.q.toLowerCase();
-    const list = r.items.filter((f) => (!want || f.name.toLowerCase().includes(want)) && (!st.only || (st.only === 'curated') === f.curated));
+    const want = plain(st.q.trim());
+    const list = r.items.filter((f) => (!want || plain(f.name).includes(want)) && (!st.only || (st.only === 'curated') === f.curated));
     const by = SORTS.find((x) => x[0] === st.sort)[2];
     if (by) list.sort(by);
     // a big library has hundreds of series (a 75,000px page on a phone): the most played first, the rest on request
@@ -128,25 +141,28 @@ export async function franchises(view, stale) {
     host.querySelector('#fr-more').innerHTML = some.length < list.length ? `<button class="btn" data-all>Show all ${list.length.toLocaleString()} series</button>` : '';
   };
   host.innerHTML = `<div class="row wrap" style="gap:10px;margin-bottom:14px">
-      <div class="search grow" style="max-width:360px">${icon('search')}<input class="input" id="fr-q" placeholder="Search series" aria-label="Search series"></div>
+      <div class="search grow" style="max-width:360px">${icon('search')}<input class="input" id="fr-q" placeholder="Search series" aria-label="Search series" value="${esc(st.q)}"></div>
       <div class="seg sl-sort" role="group" aria-label="Order">${SORTS.map(([k, name]) => `<button data-sort="${k}"${k === st.sort ? ' class="on"' : ''}>${name}</button>`).join('')}</div>
-      <div class="seg" aria-label="Show"><button data-only="" class="on">All</button><button data-only="curated">The big ones</button><button data-only="other">Others</button></div></div>
+      <div class="seg" aria-label="Show">${[['', 'All'], ['curated', 'The big ones'], ['other', 'Others']].map(([k, name]) => `<button data-only="${k}"${k === st.only ? ' class="on"' : ''}>${name}</button>`).join('')}</div></div>
     <div class="fr-grid sl-grid" id="fr-list"></div><div id="fr-more" class="row" style="justify-content:center;margin-top:16px"></div>`;
   paint();
-  host.querySelector('#fr-q').addEventListener('input', (e) => { st.q = e.target.value; paint(); });
+  // a browser puts a page back before the list is there: go to where you were once it is (the app does it itself)
+  if (history.state?.listY > 0 && !window.vestigoApp) requestAnimationFrame(() => { if (!stale()) window.scrollTo({ top: history.state?.listY || 0, behavior: 'instant' }); });
+  host.querySelector('#fr-q').addEventListener('input', (e) => { st.q = e.target.value; paint(); remember(); });
   host.addEventListener('click', (e) => {
-    if (e.target.closest('[data-all]')) { st.all = true; paint(); return; }
+    if (e.target.closest('.sl-card')) { history.replaceState({ ...history.state, listY: Math.round(window.scrollY) }, ''); return; }
+    if (e.target.closest('[data-all]')) { st.all = true; paint(); remember(); return; }
     const o = e.target.closest('[data-sort]');
     if (o) {
       st.sort = o.dataset.sort;
       host.querySelectorAll('[data-sort]').forEach((x) => x.classList.toggle('on', x === o));
-      paint(); return;
+      paint(); remember(); return;
     }
     const b = e.target.closest('[data-only]');
     if (!b) return;
     st.only = b.dataset.only;
     host.querySelectorAll('[data-only]').forEach((x) => x.classList.toggle('on', x === b));
-    paint();
+    paint(); remember();
   });
 }
 

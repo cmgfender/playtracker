@@ -2628,6 +2628,10 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .sl-card .ttl { font-size: 1.3125rem; font-weight: 800; line-height: 1.12; letter-spacing: -.02em; max-width: 74%; overflow-wrap: anywhere; }
 .sl-n { margin-top: 5px; font-size: 0.8125rem; color: rgba(255, 255, 255, .86); }
 .sl-n b { font-size: 1rem; color: #fff; }
+/* (in the corner over the covers) */
+.sl-star { position: absolute; top: 12px; left: 16px; padding: 3px 9px; border-radius: 99px; background: rgba(6, 7, 11, .5); font-size: 0.75rem; font-weight: 600; }
+.sl-star > span { color: #ffc94d; }
+.sl-day { color: var(--text); }
 .sl-card .sp-steps { margin: 12px 0 0; gap: 3px; }
 .sl-card .sp-steps i { height: 7px; min-width: 0; border-radius: 2px; }
 .sl-next { margin-top: 10px; min-height: 1.35em; font-size: 0.8125rem; line-height: 1.35; color: rgba(255, 255, 255, .8); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
@@ -2768,6 +2772,17 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
   .sp-mosaic { aspect-ratio: 1; }
   .sp-mosaic > li { left: var(--tx); top: var(--ty); width: var(--tw); height: var(--th); }
 }
+
+/* a name with no space in it breaks, rather than push the page sideways */
+.sp-hero-t, .sp-rare, .sp-pick, .sp-num, .sp-you, .sp-two, .sl-card { overflow-wrap: anywhere; }
+.sp-rare { margin-bottom: 16px; }
+.sp-rare ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 18px; }
+.sp-rare li { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sp-rare li > div { display: grid; min-width: 0; line-height: 1.3; }
+.sp-rare .pc { font-size: 1.1875rem; font-weight: 800; letter-spacing: -.01em; }
+.sp-rare .nm { font-size: 0.875rem; font-weight: 600; overflow-wrap: anywhere; }
+.sp-medal { flex: none; display: grid; padding: 3px; border-radius: 50%; background: var(--mc); }
+.sp-medal > * { border-radius: 50% !important; }
 
 .sp-two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .sp-two.one { grid-template-columns: 1fr; }

@@ -2,9 +2,10 @@
 //  - When you were there: a line from the year each game came out to the day you first played it.
 //    Straight down is played when it was new; the longer the slant, the longer it waited for you.
 //  - Where your hours went: your covers, each as big as the time you gave it.
-import { esc, fmtMin, plural, imgSrc } from '../app.js';
+import { esc, fmtDate, fmtMin, plural, imgSrc } from '../app.js';
 import { registerChart, chart, textWidth } from '../charts.js';
-import { nameIn } from './franchises.js';
+import { achIcon, fmtRarity } from './shared.js';
+import { nameIn, shortTitle } from './franchises.js';
 
 const hours = (m) => fmtMin(m, { short: m >= 600 });
 const MIN_GAMES = 3; // fewer make no picture
@@ -131,6 +132,16 @@ function thereCard(f) {
   return `<div class="card sp-there"><div class="card-h"><div><h2>When you were there</h2><p class="small muted">${esc(waitWords(list))}</p></div></div>
     ${chart('there', list, { now: Date.now(), keys: 'When you played each game, against when it came out' })}
     <p class="tiny muted sp-there-k">Straight down: played when it was new. The bigger the dot, the longer you played.${list.some((g) => g.launch) ? ' A star: you were there on launch day.' : ''}</p></div>`;
+}
+
+/** The achievements of the series fewest players have: at least three, or nothing. */
+export function rarestCard(f) {
+  const r = f.rarest;
+  if (!(r?.items.length >= MIN_GAMES)) return '';
+  const metal = (x) => (x < 1 ? 'platinum' : x < 5 ? 'gold' : x < 15 ? 'silver' : 'bronze');
+  const when = (x) => (x.unlocked_at ? ` · ${fmtDate(x.unlocked_at, { month: 'short', year: 'numeric' })}` : '');
+  return `<section class="card sp-rare"><div class="card-h"><div><h2>Your rarest achievements in it</h2><p class="small muted">The ones the fewest players have, out of the ${r.unlocked.toLocaleString()} you earned.</p></div></div>
+    <ul>${r.items.map((x) => `<li><span class="sp-medal" style="--mc:var(--m-${metal(x.rarity)})">${achIcon(x, { size: 52 })}</span><div><b class="pc">${fmtRarity(x.rarity)}</b><span class="nm">${esc(x.name || 'An achievement')}</span><span class="tiny muted"><a class="link-plain" href="/game/${x.game_id}" data-link>${esc(shortTitle(x.title, f.name))}</a>${when(x)}</span></div></li>`).join('')}</ul></section>`;
 }
 
 /** Both pictures, or whichever there is enough of yours for ('' for neither). */

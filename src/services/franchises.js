@@ -27,7 +27,7 @@ import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
-import { launchDays } from './franchises/launch.js';
+import { launchDays, launchOf, launchProof, rarestOf } from './franchises/launch.js';
 import { partsOf } from './franchises/parts.js';
 
 // The parts, each on its own: franchises/catalog.js (the curated data, prepared), franchises/match.js
@@ -102,12 +102,28 @@ const summary = (r) => {
 };
 const STEP = { finished: 'f', playing: 'p', played: 'p', dropped: 'p', owned: 'o' };
 
+/** A series' games with a first day, as launchDays asks for them. */
+const dated = (r) => {
+  const uid = new Map(r.items.filter((it) => it.game).map((it) => [it.key, it.game.uid]));
+  return r.your_order.games.map((g) => ({ id: g.id, uid: uid.get(g.key), year: g.year }));
+};
+
+/** The games you were there for on launch day: { games (each once), by: { franchise id: games } }. */
+const launchTally = (db, now) => keptMemo(db, `franchises:launch:${dayKey(now)}`, () => {
+  const lists = [...franchiseIndex(db, { now }).values()].map((r) => [r.id, dated(r)]);
+  const proof = launchProof(db, lists.flatMap(([, l]) => l.map((g) => g.id)));
+  const by = {}; const all = new Set();
+  for (const [id, l] of lists) for (const g of l) if (launchOf(proof, g)?.launch) { by[id] = (by[id] || 0) + 1; all.add(g.id); }
+  return { games: all.size, by };
+});
+
 /** Every franchise with a game of yours, most played first. `q` filters by name. */
 export function franchiseList(db, { q = '', limit = 500, now = Date.now() } = {}) {
   const want = normalizeTitle(q);
   const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && (!want || normalizeTitle(r.name).includes(want)));
   all.sort((a, b) => b.totals.minutes - a.totals.minutes || b.totals.games - a.totals.games || a.name.localeCompare(b.name));
-  return { total: all.length, curated: all.filter((r) => r.curated).length, items: all.slice(0, limit).map(summary) };
+  const there = launchTally(db, now);
+  return { total: all.length, curated: all.filter((r) => r.curated).length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r), launch_days: there.by[r.id] || 0 })) };
 }
 
 const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });
@@ -126,8 +142,10 @@ export function franchiseDetail(db, key, { now = Date.now() } = {}) {
     return detail(blank);
   }
   const out = detail(r);
-  const days = launchDays(db, out.your_order.games.map((g) => ({ id: g.id, uid: out.items.find((it) => it.key === g.key)?.game?.uid, year: g.year })));
-  out.your_order = { ...out.your_order, games: out.your_order.games.map((g) => ({ ...g, ...days.get(out.items.find((it) => it.key === g.key)?.game?.uid) })) };
+  const uid = new Map(out.items.filter((it) => it.game).map((it) => [it.key, it.game.uid]));
+  const days = launchDays(db, dated(out));
+  out.your_order = { ...out.your_order, games: out.your_order.games.map((g) => ({ ...g, ...days.get(uid.get(g.key)) })) };
+  out.rarest = rarestOf(db, out.items.flatMap((it) => [it.game, ...(it.others || [])]).filter(Boolean).map((g) => g.id));
   return out;
 }
 

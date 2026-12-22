@@ -197,3 +197,30 @@ test('the list says what the page says: the same first suggestion, and a step fo
     assert.deepEqual([row.steps[2], [...row.steps].filter((c) => c === 'p').length, [...row.steps].filter((c) => c === 'o').length], ['p', 1, 1]);
   } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
 });
+
+test('launch days are counted once in the list, and the rarest achievements are few, earned and from more than one game', async () => {
+  guardNetwork(); clock.install(NOW);
+  const h = await startApp();
+  try {
+    const add = async (title, day, rarities = []) => {
+      const g = await addGame(h, title); const [y, m, d] = day;
+      h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, fetched_at) VALUES (?, ?, 'title', ?, ?, 0)").run(g, 9700 + g, title, Date.UTC(y, m - 1, d));
+      await logSession(h, g, local(y, m, d, 20), 60);
+      const e = h.db.prepare('SELECT id FROM entries WHERE game_id = ?').get(g).id;
+      rarities.forEach((r, i) => h.db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, first_seen_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, 0, 0)").run(e, `a${i}`, `A${i}`, r === 0.2 ? 0 : 1, r));
+      return g;
+    };
+    const h3 = await add('Halo 3', [2007, 9, 25], [1, 2, 3, null, 60, 0.2]);
+    const h4 = await add('Halo 4', [2012, 11, 6], [4, 24.9, 25]);
+    const list = await h.get('/franchises');
+    assert.deepEqual([list.launch_days, list.items.find((f) => f.id === 'halo').launch_days], [2, 2]);
+    const { rarest } = await h.get('/franchises/halo');
+    assert.equal(rarest.unlocked, 8, 'one of the nine is not earned');
+    assert.deepEqual(rarest.items.map((x) => [x.game_id, x.rarity]), [[h3, 1], [h3, 2], [h4, 4], [h4, 24.9]], 'two a game, under 25%, never a locked one');
+    // taken out of the history: neither its day nor its achievements count
+    const e = h.db.prepare('SELECT id FROM entries WHERE game_id = ?').get(h3).id;
+    await h.patch(`/entries/${e}`, { excluded: true });
+    assert.equal((await h.get('/franchises')).launch_days, 1);
+    assert.deepEqual((await h.get('/franchises/halo')).rarest.items.map((x) => x.game_id), [h4, h4]);
+  } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
+});

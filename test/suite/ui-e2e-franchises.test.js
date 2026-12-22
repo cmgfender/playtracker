@@ -253,4 +253,39 @@ describe('Vestigo web UI: legends and series', UI, () => {
       clean(h);
     } finally { await h.close(); }
   });
+
+  test('Back returns to the list as you left it; a search needs no accents; a name with no spaces stays on the page', async () => {
+    for (const t of ['Pokémon Red', 'Final Fantasy VII', 'Doom', 'Portal 2', 'Hades', 'Diablo III', 'Tekken 7', 'Gears of War', 'Fallout 4', 'Far Cry 3']) await S.ok('/games', { method: 'POST', body: { title: t } });
+    const long = (await S.ok('/games', { method: 'POST', body: { title: `Halo Wars ${'W'.repeat(90)}` } })).id;
+    // (the first of it played is named at the top of its page)
+    await S.ok('/sessions', { method: 'POST', body: { game_id: long, minutes: 30, ended_at: ago(400) } });
+    const h = await openPage(browser, S.origin, { viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/legends/series`);
+      await waitView(page);
+      await page.locator('#fr-q').fill('pokemon');
+      assert.deepEqual(await page.locator('.sl-card .ttl').allInnerTexts(), ['Pokémon']);
+      await page.locator('#fr-q').fill('');
+      await page.locator('[data-sort="close"]').click();
+      const names = await page.locator('.sl-card .ttl').allInnerTexts();
+      const last = page.locator('.sl-card').last();
+      await last.scrollIntoViewIfNeeded();
+      const y = await page.evaluate(() => window.scrollY);
+      assert.ok(y > 300, `far enough down to tell: ${y}`);
+      await last.click();
+      await page.waitForURL(/\/legend\/series\//);
+      await waitView(page);
+      await page.goBack();
+      await page.locator('.sl-card').first().waitFor();
+      assert.equal(await page.locator('[data-sort="close"]').getAttribute('aria-checked'), 'true');
+      assert.deepEqual(await page.locator('.sl-card .ttl').allInnerTexts(), names);
+      await page.waitForFunction((was) => Math.abs(window.scrollY - was) < 5, y);
+      await page.goto(`${S.origin}/legend/series/halo`);
+      await waitView(page);
+      const o = await overflow(page, PHONE_SMALL.width);
+      assert.ok(o.doc <= o.client, JSON.stringify(o));
+      clean(h);
+    } finally { await h.close(); }
+  });
 });
