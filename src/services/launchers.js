@@ -82,18 +82,22 @@ export function xmlItems(text, tag) {
     const end = text.indexOf(close, open);
     if (end < 0) throw new HttpError(400, 'This XML file is cut short. Copy it again, then import it.');
     const item = {};
-    let p = text.indexOf('>', open) + 1;
-    while (p > 0 && p < end) {
-      const a = text.indexOf('<', p);
-      if (a < 0 || a >= end) break;
-      const b = text.indexOf('>', a);
-      if (b < 0 || b > end) break;
-      const name = /^[\w:-]+/.exec(text.slice(a + 1, Math.min(b, a + 80)))?.[0];
+    const body = text.slice(open, end);
+    // where each name is closed last: a tag that is never closed is passed over without a search, so
+    // a damaged file with thousands of them takes no longer than a good one
+    const closed = new Map();
+    for (const m of body.matchAll(/<\/([\w:-]+)>/g)) closed.set(m[1], m.index);
+    let p = body.indexOf('>') + 1;
+    while (p > 0) {
+      const a = body.indexOf('<', p);
+      if (a < 0) break;
+      const b = body.indexOf('>', a);
+      if (b < 0) break;
+      const name = /^[\w:-]+/.exec(body.slice(a + 1, Math.min(b, a + 80)))?.[0];
       p = b + 1;
-      if (!name || text[b - 1] === '/') continue; // a comment, an empty element
-      const stop = text.indexOf(`</${name}>`, p);
-      if (stop < 0 || stop > end) continue;
-      item[name.toLowerCase()] ??= unescapeXml(text.slice(p, stop).replace(/^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/, '$1')).trim();
+      if (!name || body[b - 1] === '/' || !(closed.get(name) >= p)) continue; // a comment, an empty element, one never closed
+      const stop = body.indexOf(`</${name}>`, p);
+      item[name.toLowerCase()] ??= unescapeXml(body.slice(p, stop).replace(/^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/, '$1')).trim();
       p = stop + name.length + 3;
     }
     out.push(item);

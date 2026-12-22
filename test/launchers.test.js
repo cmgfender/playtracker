@@ -54,6 +54,16 @@ describe('reading names, dates and XML', () => {
     assert.throws(() => xmlItems('<gameList><game><name>A', 'game'), /cut short/);
     assert.deepEqual(xmlItems('<!DOCTYPE x [<!ENTITY a "boom">]><gameList><game><name>&a;</name></game></gameList>', 'game'), [{ name: '&a;' }], 'no entity is expanded');
   });
+
+  test('XML: a damaged file with thousands of unclosed tags is read as fast as a good one', () => {
+    const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
+    const started = performance.now();
+    assert.deepEqual(xmlItems(`<gameList><game>${'<x>'.repeat(100_000)}<name>A</name></game></gameList>`, 'game'), [{ name: 'A' }]);
+    assert.deepEqual(xmlItems(`<gameList><game>${many(50_000, (i) => `<x${i}>`)}<name>A</name></game></gameList>`, 'game'), [{ name: 'A' }]);
+    assert.equal(xmlItems(`<gameList>${'<game><x><name>A</name></game>'.repeat(50_000)}</gameList>`, 'game').length, 50_000);
+    // (each of these took from 20 seconds to a minute when every unclosed tag was searched for)
+    assert.ok(performance.now() - started < 5000);
+  });
 });
 
 describe('importing', () => {
