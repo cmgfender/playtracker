@@ -22,11 +22,11 @@ const clean = (h) => {
   assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors');
   assert.deepEqual(h.unexpectedConsole([]), [], 'no unexpected console errors');
 };
-async function onDevice(S, path, viewport = PHONE) {
+async function onDevice(S, path, viewport = PHONE, mode = 'device') {
   const h = await openPage(browser, S.origin, { viewport, colorScheme: 'light' });
-  await h.page.addInitScript(() => {
-    window.vestigoApp = Object.freeze({ mode: 'device', demo: false, server: '', version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} });
-  });
+  await h.page.addInitScript((mode) => {
+    window.vestigoApp = Object.freeze({ mode, demo: false, server: '', version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} });
+  }, mode);
   await h.page.goto(`${S.origin}${path}`);
   await waitView(h.page);
   await h.settle();
@@ -96,11 +96,12 @@ describe('Vestigo web UI: On this iPhone talks like a phone, not a server', UI, 
   });
 });
 
-describe('Vestigo web UI: the TrueAchievements script is a server feature', UI, () => {
-  for (const [name, runtime, offered] of [['on this iPhone it is not mentioned or found', 'ios', false], ['on a server it is offered and found', 'server', true]]) {
+describe('Vestigo web UI: the TrueAchievements script is for a browser, not the iPhone app', UI, () => {
+  for (const [name, runtime, mode] of [['the app, library on this iPhone: not mentioned or found', 'ios', 'device'], ['the app, showing a server: not mentioned or found', 'server', 'server'], ['a server in a browser: offered and found', 'server', null]]) {
+    const offered = !mode;
     test(name, async () => {
       const S = await startApp({ runtime });
-      const h = runtime === 'ios' ? await onDevice(S, '/settings#import') : await openPage(browser, S.origin, { viewport: DESKTOP, colorScheme: 'light' });
+      const h = mode ? await onDevice(S, '/settings#import', PHONE, mode) : await openPage(browser, S.origin, { viewport: DESKTOP, colorScheme: 'light' });
       const { page } = h;
       try {
         if (offered) { await page.goto(`${S.origin}/settings#import`); await waitView(page); await h.settle(); }
