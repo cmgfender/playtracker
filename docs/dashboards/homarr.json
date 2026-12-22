@@ -1,0 +1,26 @@
+{
+  "$schema": "homarr-custom-widget-v2",
+  "name": "Vestigo",
+  "description": "The game you are playing, your last 7 days, streak and total hours from your Vestigo server.",
+  "sources": {
+    "default": {
+      "name": "Vestigo",
+      "baseUrl": "http://vestigo.local:7720",
+      "auth": "bearer"
+    }
+  },
+  "requests": {
+    "glance": {
+      "path": "/api/v1/glance",
+      "cacheSeconds": 60
+    }
+  },
+  "options": {
+    "showRecent": {
+      "label": "Show games played lately",
+      "control": "switch",
+      "default": true
+    }
+  },
+  "template": "<Stack gap=\"sm\" p=\"sm\" h=\"100%\" style={{ minWidth: 0, minHeight: 0 }}>\n  <Group justify=\"space-between\" wrap=\"nowrap\"><Text size=\"xs\" c=\"dimmed\" tt=\"uppercase\" fw={700}>{data.glance?.playing?.live ? \"Playing now\" : \"Last 7 days\"}</Text><RefreshButton requestId=\"glance\" label=\"Refresh Vestigo\" size=\"xs\" /></Group>\n  {status.glance?.loading && <Skeleton height={160} radius=\"md\" />}\n  {status.glance?.ok === false && <Alert color=\"red\" title=\"Vestigo did not answer\">{status.glance.error || \"Check the address and the API token in this widget's source.\"}</Alert>}\n  {!status.glance?.loading && status.glance?.ok !== false && <ScrollArea style={{ flex: 1, minHeight: 0 }}><Stack gap=\"sm\">\n    {!data.glance?.playing && <Text size=\"sm\" c=\"dimmed\">Nothing played in the last 7 days.</Text>}\n    {data.glance?.playing && <Group gap=\"sm\" wrap=\"nowrap\" align=\"center\">\n      {data.glance.playing.cover && <Image src={data.glance.playing.cover} alt=\"\" w={54} h={72} radius=\"sm\" fit=\"cover\" />}\n      <Stack gap={2} style={{ minWidth: 0 }}><Text fw={700} lineClamp={2}>{data.glance.playing.title}</Text><Text size=\"sm\" c=\"dimmed\">{((data.glance.playing.week_minutes ?? 0) / 60).toFixed(1)} h in 7 days</Text>{data.glance.playing.forecast?.text && <Text size=\"xs\" c=\"dimmed\" lineClamp={2}>{data.glance.playing.forecast.text}</Text>}</Stack>\n    </Group>}\n    <SimpleGrid cols={2} spacing=\"xs\">\n      <Paper withBorder radius=\"md\" p=\"xs\"><Text size=\"xs\" c=\"dimmed\">Today</Text><Text fw={700}>{((data.glance?.today?.minutes ?? 0) / 60).toFixed(1)} h</Text></Paper>\n      <Paper withBorder radius=\"md\" p=\"xs\"><Text size=\"xs\" c=\"dimmed\">7 days</Text><Text fw={700}>{((data.glance?.week?.minutes ?? 0) / 60).toFixed(1)} h</Text></Paper>\n      <Paper withBorder radius=\"md\" p=\"xs\"><Text size=\"xs\" c=\"dimmed\">Streak</Text><Text fw={700}>{data.glance?.streak?.current ?? 0} {data.glance?.streak?.current === 1 ? \"day\" : \"days\"}</Text></Paper>\n      <Paper withBorder radius=\"md\" p=\"xs\"><Text size=\"xs\" c=\"dimmed\">All time</Text><Text fw={700}>{Math.round((data.glance?.lifetime?.minutes ?? 0) / 60).toLocaleString(\"en-US\")} h</Text></Paper>\n    </SimpleGrid>\n    {options.showRecent && (data.glance?.games ?? []).length > 0 && <Stack gap={4}><Text size=\"xs\" c=\"dimmed\">Played lately, last 90 days</Text>{(data.glance?.games ?? []).map((game) => <Group key={game.game_id} justify=\"space-between\" wrap=\"nowrap\" gap=\"xs\"><Text size=\"sm\" truncate=\"end\">{game.title}</Text><Text size=\"sm\" c=\"dimmed\" style={{ whiteSpace: \"nowrap\" }}>{((game.minutes ?? 0) / 60).toFixed(1)} h</Text></Group>)}</Stack>}\n  </Stack></ScrollArea>}\n</Stack>"
+}

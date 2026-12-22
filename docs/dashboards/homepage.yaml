@@ -1,0 +1,49 @@
+# Vestigo on a Homepage dashboard (gethomepage.dev). Paste under a group in services.yaml, and put
+# your own address and a read-only token (Settings, API tokens) in place of the ones here.
+- Vestigo:
+    icon: mdi-gamepad-variant
+    href: http://vestigo.local:7720
+    description: Play time
+    widget:
+      type: customapi
+      url: http://vestigo.local:7720/api/v1/widget
+      refreshInterval: 60000
+      headers:
+        Authorization: Bearer vg_your_read_only_token
+      mappings:
+        - field: today_hours
+          label: Today
+          format: float
+          suffix: h
+        - field: week_hours
+          label: This week
+          format: float
+          suffix: h
+        - field: streak_days
+          label: Day streak
+          format: number
+        - field: lifetime_hours
+          label: All time
+          format: number
+          suffix: h
+
+- Played lately:
+    icon: mdi-history
+    href: http://vestigo.local:7720
+    description: Hours in the last 90 days
+    widget:
+      type: customapi
+      url: http://vestigo.local:7720/api/v1/glance
+      refreshInterval: 60000
+      headers:
+        Authorization: Bearer vg_your_read_only_token
+      display: dynamic-list
+      mappings:
+        items: games
+        name: title
+        label: minutes
+        limit: 5
+        format: number
+        scale: 1/60
+        suffix: h
+        target: http://vestigo.local:7720/game/{game_id}

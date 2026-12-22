@@ -54,7 +54,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **Apps:** the **Vestigo** iPhone app shows your server's pages with native navigation (free), or runs the same engine on the phone with no server (subscription). **Vestigo on Apple TV** is a big-screen showcase of your stats, read only: pair it with **Settings → API tokens → Pair a TV**, which gives it a read-only token for `GET /api/v1/showcase` and the game pages.
 - **API-first:**
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
-  - API tokens, a `/api/v1/widget` endpoint for Homepage, Homarr and Home Assistant, and Prometheus `/metrics`.
+  - API tokens, ready-made [Homarr and Homepage widgets](docs/DASHBOARDS.md), a `/api/v1/widget` endpoint for Home Assistant and other dashboards, and Prometheus `/metrics`.
   - Webhooks (Discord and Slack formatted).
 - **Ops:**
   - No dependencies at all: Node 22 plus the built-in SQLite.
