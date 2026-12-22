@@ -26,7 +26,20 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.16 (2026-12-22)&#xD;
+  <Changes>### 1.1.0 (2026-12-22)&#xD;
+- Play timer: start it when you sit down with a game no platform reports, and stop it on any device. The time is saved as a session.&#xD;
+- Captures: point Vestigo at a read-only folder and see your screenshots and clips by game.&#xD;
+- Import from RetroArch, Batocera, ES-DE, LaunchBox, Heroic, Playnite, GOG Galaxy, Lutris, Cemu, Prism Launcher, HowLongToBeat and more. The preview shows the hours before anything is saved.&#xD;
+- Select many games in Library and change their status, rating or favorite at once, with one Undo.&#xD;
+- Big series have pages of their own: a map of how the games connect, and what to play next with the reason.&#xD;
+- Month in review, for any month, with a picture to share.&#xD;
+- Notifications through ntfy, Gotify and Telegram, for milestones, games at 100% and a PlayStation sign-in about to end. An existing webhook gets these too. Each has a switch in Settings.&#xD;
+- A private calendar link shows your play sessions in Apple Calendar, Google Calendar or Outlook.&#xD;
+- If you use Games with no hours, the guesses are worked out again from when you unlocked achievements. Hours for those games can go up or down. Hours a platform reported do not change.&#xD;
+- Pages open faster after a sync, and large libraries need less memory. Manual only now stops every automatic check.&#xD;
+- Importing your own export no longer doubles games you logged by hand, and spreadsheets with a stray comma are read.&#xD;
+&#xD;
+### 1.0.16 (2026-12-22)&#xD;
 - Release notes are now in System, linked from the version in Settings. Check for updates tells you when a newer version is out.&#xD;
 - Your first visit shows where your games are and how to connect an account. Add play asks which game you mean when a name is unclear, and can add a new game with its first play.&#xD;
 - Search finds a game when its name has a typo.&#xD;
