@@ -153,6 +153,13 @@ export const ownedMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile
  * and no other table, and names in its key whatever else it depends on (a setting, an argument).
  */
 export const libraryMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile(db, 'library', key, fn));
+/**
+ * The same for those that read nothing of how you marked your games (their status, the dates you started
+ * and finished them): marking one leaves them, and what you played is most of what is worked out.
+ */
+export const unmarkedMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile(db, 'unmarked', key, fn));
+/** unmarkedMemo(), the answer also kept between launches (see memo). */
+export const keptUnmarkedMemo = (db, key, fn) => keptMemo(db, key, () => unmarkedMemo(db, key, fn));
 /** libraryMemo(), the answer also kept between launches (see memo). */
 export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryMemo(db, key, fn));
 
@@ -196,7 +203,8 @@ function keptWhile(db, part, key, fn) {
 }
 const PARTS = { play: (r) => r.play, past: (r) => r.past, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
   lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
-  library: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}` };
+  unmarked: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}`,
+  library: (r) => `${PARTS.unmarked(r)}|${r.marks}` };
 function partOf(db, part) {
   const c = cacheOf(db);
   if (c.state === undefined) {
@@ -403,7 +411,7 @@ function chartRows(db, f) {
 export function computeStats(db, opts = {}) {
   const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include' } = opts;
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
-  return (gameId || opts.now ? memo : libraryMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
+  return (gameId || opts.now ? memo : range === 'all' ? libraryMemo : unmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     if (from === 0) {
@@ -533,7 +541,7 @@ export function computeStats(db, opts = {}) {
 
 export function heatmap(db, { year, gameId, platform, estimates = 'include' } = {}) {
   const y = Number(year) || new Date().getFullYear();
-  return (gameId ? memo : libraryMemo)(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
+  return (gameId ? memo : unmarkedMemo)(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
     const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, platform, estimates });
     const days = {}, estimated = {};
     for (const r of chartRows(db,f)) {

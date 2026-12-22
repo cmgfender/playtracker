@@ -3,7 +3,7 @@
 // and franchises, and store ids; for a game of more than one entry, its entries too (see parts.js:
 // they can be different releases of one series entry).
 
-import { dayKey, libraryMemo, memo, ownedMemo, playMemo, playParts, SMALL } from '../stats.js';
+import { dayKey, libraryMemo, ownedMemo, playMemo, playParts, SMALL } from '../stats.js';
 import { achievementTotals } from '../ach-totals.js';
 
 const DAY = 86_400_000;
@@ -18,11 +18,9 @@ export function libraryGames(db, now) {
   // TV's showcase each ask for them, often within one request; every call still gets its own objects
   const recent = dayKey(now - PLAYING_DAYS * DAY);
   if (!SMALL) return summaries(libraryMemo(db, 'library-games', () => readLibrary(db)), recent);
-  // with very little memory only the games' summaries are kept, not the tables they are made from
-  return memo(db, `library-games:${recent}`, () => summaries(readLibrary(db, true), recent)).map((g) => ({
-    ...g, platforms: [...g.platforms], franchises: [...g.franchises], ids: [...g.ids],
-    ...(g.entries ? { entries: g.entries.map((e) => ({ ...e })) } : {}),
-  }));
+  // with very little memory nothing is kept here: the two that ask (the series pages and Legends) keep
+  // their own answers, and a third copy of every game is what a 64 MB server has no room for
+  return summaries(readLibrary(db, true), recent);
 }
 
 function summaries({ games, meta, store, ids, days, ownFirst, sets, tags, entriesOf }, recent) {

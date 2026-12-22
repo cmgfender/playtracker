@@ -16,8 +16,9 @@
 // is a milestone only at a hundred hours and up. What counts as notable is measured against the
 // career: of each kind, the three highest rungs this player has reached (and every career first).
 
+import { createHash } from 'node:crypto';
 import { statementRows } from '../util.js';
-import { dayKey, parseDay, streakDays, keptLibraryMemo, playMemo, playParts, sittingMemo } from './stats.js';
+import { dayKey, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, sittingMemo } from './stats.js';
 import { achievementTotals, unlockList } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
@@ -228,14 +229,49 @@ const later = (a, b) => (a == null ? b : b == null ? a : a > b ? a : b);
 export function milestones(db, { now = Date.now(), limit = 60, all = false, category = null } = {}) {
   const today = dayKey(now);
   // worked out once (until the next write or day): the highlights, a category and a limit are views of it
-  const m = keptLibraryMemo(db, `milestones2:${today}`, () => career(db, now, today));
+  // (your marks on games have a part in it only through these: marking one game seldom changes either)
+  const m = keptLibraryMemo(db, `milestones2:${today}`, () => {
+    const series = seriesOf(db, now); const marked = markedOnly(db);
+    const which = createHash('sha256').update(JSON.stringify([[...series.names], [...series.notAGame], marked])).digest('hex');
+    return unmarkedMemo(db, `career:${today}:${which}`, () => career(db, now, today, series, new Set(marked)));
+  });
   const inCat = (x) => !category || x.category === category;
   const shown = (all ? m.reached : m.reached.filter((r) => r.notable)).filter(inCat);
   const { reached, coming, ...rest } = m;
   return { ...rest, reached: shown.slice(0, limit), coming: coming.filter(inCat) };
 }
 
-function career(db, now, today) {
+/** Games no counted copy knows any play of, that you marked beaten, completed, playing or dropped: they were played all the same. */
+function markedOnly(db) {
+  return db.prepare(`SELECT id FROM games WHERE (status IN ('beaten', 'completed', 'playing', 'dropped') OR started_on IS NOT NULL OR beaten_on IS NOT NULL OR completed_on IS NOT NULL OR dropped_on IS NOT NULL)
+    AND id NOT IN (SELECT game_id FROM entries WHERE excluded = 0 AND (playtime_min > 0 OR last_played_at IS NOT NULL)) ORDER BY id`).all().map((g) => g.id);
+}
+
+/**
+ * A game's series is the one Legends and the Series page place it in (the curated ones first: "Mario"
+ * is Super Mario, Mario Kart and Mario Party apart; a single game is no series), so that
+ * "250 hours in The Legend of Zelda series" counts the hours its legend shows:
+ * { names: Map game id -> [series], notAGame: Set of "id|series" }
+ */
+function seriesOf(db, now) {
+  const names = new Map();
+  const notAGame = new Set(); // a second edition of an entry, an add-on: its hours are the series', it is no game more
+  for (const r of franchiseIndex(db, { now }).values()) {
+    for (const it of r.items) {
+      const extra = [...(it.others || []), ...(it.addons || [])].map((x) => x.id);
+      // (a game in two series - Marvel and The Avengers - counts in both, as on their pages)
+      for (const id of [it.game?.id, ...extra]) {
+        if (id == null) continue;
+        if (!names.has(id)) names.set(id, []);
+        if (!names.get(id).includes(r.name)) names.get(id).push(r.name);
+        if (id !== it.game?.id) notAGame.add(`${id}|${r.name}`);
+      }
+    }
+  }
+  return { names, notAGame };
+}
+
+function career(db, now, today, { names: series, notAGame }, marked) {
   {
     // (a big library asks for the day of the same moments hundreds of thousands of times: each answer is
     // kept for this run, by quarter hour, as every zone's midnight falls on one; the zone can't change
@@ -320,8 +356,7 @@ function career(db, now, today) {
     const played = [...first].sort((a, b) => a[1].t - b[1].t || a[0] - b[0]);
     // games played with no date for the first play (only undated history, or just a last played date): they count, without a day
     const lastOnly = new Set(db.prepare('SELECT DISTINCT game_id FROM entries WHERE excluded = 0 AND last_played_at IS NOT NULL').all().map((e) => e.game_id));
-    // (a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it)
-    const marked = new Set(db.prepare("SELECT id FROM games WHERE status IN ('beaten', 'completed', 'playing', 'dropped') OR started_on IS NOT NULL OR beaten_on IS NOT NULL OR completed_on IS NOT NULL OR dropped_on IS NOT NULL").all().map((g) => g.id));
+    // (a game you marked was played, whatever a platform knows of it: markedOnly)
     const undatedGames = [...lifeGame].filter(([id, m]) => (m > 0 || lastOnly.has(id) || marked.has(id)) && !first.has(id)).length;
 
     // ---- playtime: in all, by year, by platform, in one game; and the decades with play
@@ -406,23 +441,6 @@ function career(db, now, today) {
     if (launch) ahead('day_one', launch);
 
     // ---- genres and series: games as they are first played, hours as they are played
-    // a game's series is the one Legends and the Series page place it in (the curated ones first: "Mario"
-    // is Super Mario, Mario Kart and Mario Party apart; a single game is no series), so that
-    // "250 hours in The Legend of Zelda series" counts the hours its legend shows
-    const series = new Map();
-    const notAGame = new Set(); // a second edition of an entry, an add-on: its hours are the series', it is no game more
-    for (const r of franchiseIndex(db, { now }).values()) {
-      for (const it of r.items) {
-        const extra = [...(it.others || []), ...(it.addons || [])].map((x) => x.id);
-        // (a game in two series - Marvel and The Avengers - counts in both, as on their pages)
-        for (const id of [it.game?.id, ...extra]) {
-          if (id == null) continue;
-          if (!series.has(id)) series.set(id, []);
-          if (!series.get(id).includes(r.name)) series.get(id).push(r.name);
-          if (id !== it.game?.id) notAGame.add(`${id}|${r.name}`);
-        }
-      }
-    }
     const genres = new Map();
     for (const t of db.prepare("SELECT game_id, name FROM game_tags WHERE kind = 'genre' ORDER BY game_id, name").all()) { if (!genres.has(t.game_id)) genres.set(t.game_id, []); genres.get(t.game_id).push(t.name); }
     const groups = { genre: new Map(), series: new Map() }; // name -> { games, minutes, last, first }

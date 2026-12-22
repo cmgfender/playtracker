@@ -164,6 +164,7 @@ describe('slow reads are prepared again after a change', () => {
       const p = f.app.prepare;
       const timed = async (fn) => { const t = performance.now(); await fn(); return performance.now() - t; };
       p.begin(); p.end(); // a request just came in
+      assert.ok(await timed(() => p.holdBack({ quiet: 60_000, most: 30_000 })(100)) < 1500, 'an answer that takes little in all is not held');
       assert.ok(await timed(() => p.holdBack({ quiet: 200, most: 2000 })(500)) >= 150, 'waits until the page has what it asked for');
       p.begin(); p.end();
       assert.ok(await timed(() => p.holdBack({ quiet: 60_000, most: 100 })(500)) < 1500, 'a busy server still answers it');

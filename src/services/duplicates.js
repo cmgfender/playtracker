@@ -89,7 +89,7 @@ export function sameGame(a, b) {
 import { pairVersion } from './copy-review.js';
 import { createHash } from 'node:crypto';
 import { HttpError } from '../util.js';
-import { memo } from './stats.js';
+import { memo, unmarkedMemo } from './stats.js';
 import { familyOf } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
@@ -282,19 +282,27 @@ function compute(db, threshold, limit, includeReviewed, cache) {
       if (score >= threshold) offer(a,g,score,true);
     }
   }
-  const consider = (a, b) => {
-    if (a.id === b.id) return;
-    if (matchScore(a.norm_title, b.norm_title) < threshold && a.base !== b.base) return;
+  // (which titles are alike is most of the work, and stands while no title or copy changes)
+  const alike = unmarkedMemo(db, `alike:${threshold}`, () => {
+    const out = [];
+    const consider = (a, b) => {
+      if (a.id !== b.id && (matchScore(a.norm_title, b.norm_title) >= threshold || a.base === b.base)) out.push([a.id, b.id]);
+    };
+    const sweep = (list) => {
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j <= i + WINDOW && j < list.length; j++) consider(list[i], list[j]);
+    };
+    sweep([...games].sort((a, b) => (a.norm_title < b.norm_title ? -1 : a.norm_title > b.norm_title ? 1 : 0)));
+    // second pass on reversed titles catches prefix differences ("the ...", "tom clancy's ...")
+    const rev = (t) => [...t].reverse().join('');
+    sweep(games.map((g) => ({ ...g, r: rev(g.norm_title) })).sort((a, b) => (a.r < b.r ? -1 : a.r > b.r ? 1 : 0)));
+    return out;
+  });
+  const gameOf = new Map(games.map((g) => [g.id, g]));
+  for (const pair of alike) {
+    const [a, b] = pair.map((id) => gameOf.get(id));
     const score = sameGame(a,b);
     if (score >= threshold && canSuggestMerge(db,a,b)) offer(a,b,score);
-  };
-  const sweep = (list) => {
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j <= i + WINDOW && j < list.length; j++) consider(list[i], list[j]);
-  };
-  sweep([...games].sort((a, b) => (a.norm_title < b.norm_title ? -1 : a.norm_title > b.norm_title ? 1 : 0)));
-  // second pass on reversed titles catches prefix differences ("the ...", "tom clancy's ...")
-  const rev = (t) => [...t].reverse().join('');
-  sweep(games.map((g) => ({ ...g, r: rev(g.norm_title) })).sort((a, b) => (a.r < b.r ? -1 : a.r > b.r ? 1 : 0)));
+  }
   suggestions.sort((x, y) => y.score - x.score);
 
   const entries = db.prepare(`WITH multi AS (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)
