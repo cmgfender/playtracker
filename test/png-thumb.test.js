@@ -1,5 +1,7 @@
 // The server's small copies of PNG screenshots: every kind of PNG it reads, each row filter, files cut
 // short or damaged, and the bytes arriving in pieces of any size.
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -150,9 +152,21 @@ test('what it does not read is left to the original: small, interlaced, cut shor
 });
 
 test('a 4K screenshot is read a row at a time', async () => {
-  const before = process.memoryUsage().arrayBuffers;
   const file = png(3840, 2160, (x, y) => [(x * 13 + y) & 255, (y * 7) & 255, (x ^ y) & 255]);
-  const small = read(await pngThumbnail(pieces(file, 65536), 480));
+  // what is held while it is read, looked at as it goes: never the 25 MB of pixels at once
+  // (measured after a collection each time, so that what was let go does not count)
+  v8.setFlagsFromString('--expose-gc');
+  const collect = vm.runInNewContext('gc');
+  collect();
+  const before = process.memoryUsage().arrayBuffers;
+  let most = 0, n = 0;
+  const watched = (async function* () {
+    for await (const piece of pieces(file, 65536)) {
+      if (n++ % 8 === 0) { collect(); most = Math.max(most, process.memoryUsage().arrayBuffers - before); }
+      yield piece;
+    }
+  })();
+  const small = read(await pngThumbnail(watched, 480));
   assert.deepEqual([small.w, small.h], [480, 270]);
-  assert.ok(process.memoryUsage().arrayBuffers - before < 40 * 1048576); // (the 33 MB of pixels were never held at once, beyond the test's own file)
+  assert.ok(most < 8 * 1048576, `held ${most} bytes`);
 });
