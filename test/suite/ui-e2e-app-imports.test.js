@@ -24,6 +24,10 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
     put('photos/cat.txt', 'nothing here');
     put('Hades.lrtl', lrtl('2:00:00'));
     put('Celeste.lrtl', lrtl('3:00:00'));
+    put('instances/Pack/instance.cfg', 'name=Pack\nlastLaunchTime=1688324474028\ntotalTimePlayed=7200\n');
+    put('instances/Pack/.minecraft/options.txt', 'private');
+    put('instances/Pack/.minecraft/launcher_accounts.json', '{"accessToken":"private"}');
+    put('switch.json', JSON.stringify({ exportTimestamp: 1664014083, exportVersion: '1.4.0', users: [{ name: 'Me', titles: [{ name: 'Cat Quest', summary: { playtime: 1860, launches: 2, firstPlayed: 1546352350, lastPlayed: 1546362350 } }] }] }));
   });
   after(async () => { fs.rmSync(dir, { recursive: true, force: true }); S?.close(); await browser?.close(); guard?.restore(); });
 
@@ -51,6 +55,24 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
       await page.locator('#imp-file').setInputFiles([path.join(dir, 'Hades.lrtl'), path.join(dir, 'Celeste.lrtl')]);
       await page.getByText('Preview: 2 files').waitFor();
       assert.match(await page.locator('#imp-r').innerText(), /Read as a RetroArch library/);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+
+  test('a folder of Minecraft instances sends no sign-in, and one JSON file is known by what it holds', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      const sent = [];
+      page.on('request', (r) => { if (r.url().includes('/import/apps')) sent.push(JSON.parse(r.postData())); });
+      await page.goto(`${S.origin}/settings#import`);
+      await waitView(page);
+      await page.locator('#imp-folder').setInputFiles(path.join(dir, 'instances'));
+      await page.getByText('Read as a Prism Launcher or MultiMC library.').waitFor();
+      assert.deepEqual(sent[0].files.map((f) => f.name), ['instances/Pack/instance.cfg']);
+      await page.locator('#imp-file').setInputFiles(path.join(dir, 'switch.json'));
+      await page.getByText('Read as a NX Activity Log library.').waitFor();
+      assert.match(await page.locator('#imp-r').innerText(), /Cat Quest/);
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });

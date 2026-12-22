@@ -1,5 +1,5 @@
 // Libraries other launchers keep in files: RetroArch, Batocera / ES-DE, LaunchBox, Heroic, Playnite,
-// GOG Galaxy, Grouvee. What each file says comes in once, unplayed games stay out, an account that
+// GOG Galaxy, Lutris, Cemu, Prism, NX Activity Log, Grouvee, HowLongToBeat. What each file says comes in once, unplayed games stay out, an account that
 // tracks the game keeps its hours, and a newer copy of the files adds only what is new.
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -165,6 +165,71 @@ describe('importing', () => {
     assert.deepEqual([j.title, j.platform, j.m, j.status, j.rating], ['Journey', 'ps3', 120, 'beaten', 10]);
     assert.deepEqual([o.title, o.status, o.rating], ['Okami', 'wishlist', null]);
     assert.equal(db.prepare("SELECT beaten_on FROM games WHERE title = 'Journey'").get().beaten_on, '2013-01-03');
+  });
+
+  test('Lutris: clock times with days, never-played games out, Steam ones to Steam', async () => {
+    const g = (name, runner, platform, playtime, lastplayed, hidden = false) => ({ id: 1, slug: name.toLowerCase(), name, runner, platform, year: null, directory: null, hidden, playtime, lastplayed });
+    const file = JSON.stringify([g('Valheim', 'steam', 'Linux', '2 days, 3:04:05', '2024-05-01 20:15:00'), g('Diablo', 'wine', 'Windows', '12:30:00.250000', '2024-05-02 20:15:00', true),
+      g('Doom', 'linux', 'Linux', '1:00:00', null), g('Mario Kart 8', 'cemu', 'Nintendo Wii U', '2:00:00', '2024-05-02 20:15:00'), g('Owned', 'wine', 'Windows', null, null), g('Old', 'wine', 'Windows', '0:00:00', '1970-01-01 01:00:00')]);
+    const { body } = await post('/import', file, 'application/json');
+    assert.deepEqual([body.source_app, body.left_out], ['Lutris', 2], JSON.stringify(body));
+    const want = [['Diablo', 'pc', 750], ['Doom', 'pc', 60], ['Mario Kart 8', 'wiiu', 120], ['Valheim', 'steam', 3064]];
+    assert.deepEqual(brief(), want);
+    assert.equal(new Date(list()[3].last).getDate(), 1);
+    await post('/import', file, 'application/json');
+    assert.deepEqual(brief(), want, 'again adds nothing');
+  });
+
+  test('Switch (NX Activity Log): seconds, and one person’s play only', async () => {
+    const t = (name, playtime, launches = 3) => ({ id: '0100', name, events: [], summary: { firstPlayed: 1546352350, lastPlayed: 1577888350, launches, playtime } });
+    const { body } = await post('/import', JSON.stringify({ exportString: 'x', exportTimestamp: 1664014083, exportVersion: '1.4.0', users: [
+      { id: 'a', name: 'Kid', titles: [t('Cat Quest', 600)] }, { id: 'b', name: 'Me', titles: [t('Cat Quest', 1860), t('Hades', 36000), { name: 'Demo', summary: {} }] }, { id: 'c', name: 'Guest', titles: [] }] }), 'application/json');
+    assert.equal(body.source_app, 'NX Activity Log', JSON.stringify(body));
+    assert.deepEqual(body.notes, ['Only Me’s games are included, the most played on this Switch. Kid was left out.']);
+    assert.deepEqual(brief(), [['Cat Quest', 'switch', 31], ['Hades', 'switch', 600]]);
+    assert.equal(list()[0].last, 1577888350_000);
+  });
+
+  test('Cemu: only the game list is read, by the name you gave a game', async () => {
+    const e = (name, custom, s, last) => `<Entry><title_id>1</title_id><name>${name}</name><custom_name>${custom}</custom_name><time_played>${s}</time_played><last_played>${last}</last_played><favorite>false</favorite></Entry>`;
+    const { body } = await apps({ 'cemu/settings.xml': `<?xml version="1.0"?><content><RecentLaunchFiles><Entry>C:\\a.rpx</Entry></RecentLaunchFiles><GameCache>${e('MARIO KART 8', '', 36000, 1605034148)}${e('The Legend of Zelda\nBreath of the Wild', '', 7200, 1605034148)}${e('BAYO2', 'Bayonetta 2', 60, 1605034148)}${e('Never', '', 0, 0)}</GameCache></content>` });
+    assert.deepEqual([body.source_app, body.left_out], ['Cemu', 1], JSON.stringify(body));
+    assert.deepEqual(brief(), [['Bayonetta 2', 'wiiu', 1], ['MARIO KART 8', 'wiiu', 600], ['The Legend of Zelda Breath of the Wild', 'wiiu', 120]]);
+  });
+
+  test('Prism / MultiMC: every instance is one Minecraft, and more play later adds only the new time', async () => {
+    const cfg = (s) => `[General]\nInstanceType=OneSix\nlastLaunchTime=1688324474028\nlastTimePlayed=79\nname=Pack\ntotalTimePlayed=${s}\n`;
+    const { body } = await apps({ 'instances/A/instance.cfg': cfg(278625), 'instances/B/instance.cfg': cfg(1515), 'instances/C/instance.cfg': 'name=New\n' });
+    assert.deepEqual([body.source_app, body.notes], ['Prism Launcher or MultiMC', ['2 Minecraft instances were added up as one game.']]);
+    assert.deepEqual(brief(), [['Minecraft: Java Edition', 'pc', 4669]]);
+    assert.equal(list()[0].last, 1688324474028);
+    await apps({ 'instances/A/instance.cfg': cfg(278625 + 3600), 'instances/B/instance.cfg': cfg(1515) });
+    assert.deepEqual(brief(), [['Minecraft: Java Edition', 'pc', 4729]]);
+  });
+
+  test('HowLongToBeat: two Completed columns, ticks, clock times and scores', async () => {
+    const head = 'Title,Platform,Playing,Backlog,Replay,Stalled,Blocked,,Completed,Retired,Completed,Progress,Main Story,Main Story Notes,Main + Extras,Main + Extras Notes,Completionist,Completionist Notes,Speed Any%,Speed Any% Notes,Speed 100%,Speed 100% Notes,Co-Op,Multi-Player,General Notes,Storefront,Review,Review Notes,Added,Updated';
+    const row = (o) => head.split(',').map((h, i) => (i === 10 ? o.day : i === 8 ? o.done : o[h]) || (/Story$|Extras$|Completionist$|Progress/.test(h) ? '--' : '')).join(',');
+    const text = [head, row({ Title: 'Metroid Dread', Platform: 'Nintendo Switch', done: '✓', day: '2023-10-05', Progress: '10:00:00', 'Main Story': '9:28:00', Storefront: 'Nintendo eShop', Review: '80', 'General Notes': 'Great' }),
+      row({ Title: 'Celeste', Platform: 'PC', done: '✓', Completionist: '34:28:00', Storefront: 'Steam' }), row({ Title: 'Ico', Platform: 'PlayStation 2', Backlog: '✓' }),
+      row({ Title: 'Anthem', Platform: 'PC', Retired: '✓', Progress: '3:00:00' }), row({ Title: 'Hades', Platform: 'PC', Playing: '✓', Progress: '5:00:00' })].join('\r\n');
+    const { body } = await csv(text);
+    assert.equal(body.source_app, 'HowLongToBeat', JSON.stringify(body));
+    assert.deepEqual(list().map((x) => [x.title, x.platform, x.m, x.status, x.rating]), [['Anthem', 'pc', 180, 'dropped', null], ['Celeste', 'steam', 2068, 'completed', null],
+      ['Hades', 'pc', 300, 'playing', null], ['Ico', 'ps2', 0, 'backlog', null], ['Metroid Dread', 'switch', 600, 'beaten', 8]]);
+    assert.equal(db.prepare("SELECT beaten_on FROM games WHERE title = 'Metroid Dread'").get().beaten_on, '2023-10-05');
+  });
+
+  test('Gamery: progress becomes a status, stars a rating; a game not started has none', async () => {
+    const { body } = await csv(`IGDB ID,Name,Summary,First Release Date,Library Platforms,Story Progress (1-100),Overall Progress (1-100),User Rating (1-5),User Review,Added Date,Completed Date,Custom Game (1=yes)
+1,Hades,"A, b",2020-09-17,Nintendo Switch,100,60,4.5,Superb,2023-01-01,2023-02-03,0
+2,Celeste,,,"PC, Nintendo Switch",100,100,5,,2023-01-01,,0
+3,Ico,,,PlayStation 2,20,0,,,2023-01-01,,0
+4,Okami,,,PlayStation 2,0,0,,,2023-01-01,,0
+`);
+    assert.equal(body.source_app, 'Gamery', JSON.stringify(body));
+    assert.deepEqual(list().map((x) => [x.title, x.platform, x.m, x.status, x.rating]), [['Celeste', 'import', 0, 'completed', 10], ['Hades', 'switch', 0, 'beaten', 9], ['Ico', 'ps2', 0, 'playing', null], ['Okami', 'ps2', 0, 'unset', null]]);
+    assert.equal(db.prepare("SELECT beaten_on FROM games WHERE title = 'Hades'").get().beaten_on, '2023-02-03');
   });
 
   test('an ordinary spreadsheet is still an ordinary spreadsheet; anything else is refused in words', async () => {

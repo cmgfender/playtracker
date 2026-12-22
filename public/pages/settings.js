@@ -440,7 +440,7 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
@@ -466,9 +466,15 @@ Celeste,PC,1:30</pre>
             <p><b>Playnite</b> · Add Library Exporter Advanced, tick Sources, Platforms, Time Played, Last Played and Completion Status, then export with Playnite in English.</p>
             <p><b>GOG Galaxy</b> · Run the GOG Galaxy Export Script with <code>-a</code> and choose its <code>gameDB.csv</code>.</p>
             <p><b>Heroic</b> · Choose its <code>heroic</code> folder, in <code>~/.config</code> on Linux. For Flatpak it is in <code>~/.var/app/com.heroicgameslauncher.hgl/config</code>. Only play times and game names are read.</p>
+            <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
+            <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. If several people play, only the one who played most comes in.</p>
+            <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
+            <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>
           <details class="imp-guide"><summary>Moving from another tracker</summary>
             <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
+            <p><b>Gamery</b> · Export your library as CSV and choose the file as it is, without opening it in a spreadsheet first. It has progress, scores and reviews, but no hours.</p>
+            <p><b>HowLongToBeat</b> · Export your games from your profile and choose the CSV file.</p>
             <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
             <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
             ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
@@ -800,7 +806,7 @@ Celeste,PC,1:30</pre>
     send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
   // what the server reads of another app's folder: never a ROM, a save or a sign-in
-  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$/i.test(name);
+  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$/i.test(name);
   /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
   const readFiles = async (picked, label, needed) => {
     const id = ++selection;
@@ -826,14 +832,14 @@ Celeste,PC,1:30</pre>
     const f = chosen[0];
     if (!f || importing) return;
     fileInput.value = '';
-    if (chosen.length > 1 || /\.(xml|lrtl)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
+    if (chosen.length > 1 || /\.(xml|lrtl|cfg)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
     if (/\.zip$/i.test(f.name)) {
       // the names in a ZIP are written plainly: GameTrack's holds CSV tables only
       let names = '';
       try { names = new TextDecoder('latin1').decode(await f.arrayBuffer()); } catch { /* the upload says what is wrong */ }
       if (!current(id)) return;
-      return /\.lrtl|\.xml|timestamp\.json/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
+      return /\.lrtl|\.xml|timestamp\.json|instance\.cfg/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
     }
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let text;

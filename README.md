@@ -276,6 +276,10 @@ Totals not covered by sessions are filed as history and dated from those columns
 
 Other sources, also under **Settings → Import**:
 - **RetroArch, Batocera, ES-DE, LaunchBox and Heroic:** choose the folder the app keeps its play time in. Vestigo reads each game's hours, last play and console, and leaves out games you never played. Heroic's folder must include `store` and `store_cache`.
+- **Lutris, Cemu, Prism Launcher and MultiMC:** choose the output of `lutris -lj`, Cemu's `settings.xml` or the launcher's `instances` folder. Minecraft instances are added up as one game.
+- **Nintendo Switch:** the JSON file the NX Activity Log homebrew app exports. If several people play on the console, only the one who played most is included.
+- **Gamery:** its CSV export, with progress, scores, reviews and dates. Gamery keeps no hours.
+- **HowLongToBeat:** the CSV exported from your profile, with your times, statuses, scores and notes.
 - **Playnite, GOG Galaxy and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English; for GOG Galaxy use the GOG Galaxy Export Script. Games a linked account already tracks keep the account's hours.
 - Importing a newer copy of the same files adds only the new time.
 - **GameTrack** (iOS/macOS): upload its export ZIP. Its hours mostly mirror Steam, Xbox and PlayStation, so they are used as evidence (unlock times, diary sessions) and never counted twice; games no account here tracks are imported as history, and its statuses, ratings and wish list fill in where Vestigo has none.
