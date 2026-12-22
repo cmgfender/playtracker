@@ -15,7 +15,7 @@
 //   3. else none
 
 import { scanRows } from '../util.js';
-import { memo, listMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
+import { listMemo, unmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
 export const ACH_SLACK = 10 * 60_000;
@@ -462,7 +462,7 @@ const bucketOf = (p) => (p <= 0 ? 0 : p >= 100 ? 5 : p < 25 ? 1 : p < 50 ? 2 : p
  * unlocks, games completed in it, all-time totals and how complete the played games are.
  */
 export function achievementStats(db, { range = '30d', group, platform = null, weekStartsOn = 1, now = Date.now(), limit = 10 } = {}) {
-  return memo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}`, () => {
+  return unmarkedMemo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     const pf = platform ? 'AND e.platform = ?' : '';

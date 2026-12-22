@@ -13,7 +13,7 @@
 // Each fact comes from a fixed template with the numbers behind it, and carries a score: the most
 // notable come first. Tracked play only: estimated history has no days of its own.
 
-import { libraryMemo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptLibraryMemo, playRows } from './stats.js';
+import { libraryMemo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptLibraryMemo, playRows, unmarkedMemo } from './stats.js';
 import { recordBasics } from './insights.js';
 import { backlogReality, spanText } from './forecast.js';
 import { fmtMinutes } from '../util.js';
@@ -72,7 +72,7 @@ export function facts(db, { now = Date.now(), weekStartsOn = 1, limit = 6 } = {}
  */
 export function playedOnThisDay(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
-  return libraryMemo(db, `played-this-day:${today}`, () => {
+  return unmarkedMemo(db, `played-this-day:${today}`, () => {
     const thisYear = Number(today.slice(0, 4));
     const mmdd = today.slice(5);
     const tracked = filter('p', { estimates: 'exclude' });

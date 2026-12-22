@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../../src/server.js';
 import { LIBRARY_READS } from '../../src/db.js';
-import { libraryMemo, listMemo, ownedMemo, sessionMemo, titleMemo } from '../../src/services/stats.js';
+import { libraryMemo, unmarkedMemo, listMemo, ownedMemo, sessionMemo, titleMemo } from '../../src/services/stats.js';
 import { rebuildRollups, flushRollups } from '../../src/services/rollup.js';
 import { clock, local } from './helpers/sessions-stats-harness.js';
 
@@ -132,7 +132,7 @@ test('a row taken away or added, in each of them', async () => {
 
 test('a note, a rating, a setting and a sync that finds nothing new keep them; what they read drops them', async () => {
   const { db } = kept;
-  const parts = { library: libraryMemo, owned: ownedMemo, lists: listMemo, titles: titleMemo, sessions: sessionMemo };
+  const parts = { library: libraryMemo, unmarked: unmarkedMemo, owned: ownedMemo, lists: listMemo, titles: titleMemo, sessions: sessionMemo };
   const holds = (p) => { let ran = 0; parts[p](db, 'probe', () => { ran++; return 1; }); return !ran; };
   const dropped = (sql) => {
     for (const p of Object.keys(parts)) holds(p);
@@ -146,11 +146,11 @@ test('a note, a rating, a setting and a sync that finds nothing new keep them; w
   for (const sql of ["UPDATE games SET notes = 'n', rating = 4, favorite = 1, updated_at = 5 WHERE id = 2", "INSERT INTO settings(key, value) VALUES ('probe', '1')",
     'UPDATE entries SET playtime_min = playtime_min, meta = meta, last_synced_at = 9, ach_at = 9', 'UPDATE achievements SET name = name, unlocked = unlocked, updated_at = 9']) assert.deepEqual(dropped(sql), [], sql);
   assert.deepEqual(dropped("UPDATE games SET status = 'dropped' WHERE id = 1"), ['library']);
-  assert.deepEqual(dropped("UPDATE games SET title = 'Other' WHERE id = 1"), ['library', 'titles']);
-  assert.deepEqual(dropped("DELETE FROM game_tags WHERE game_id = 2"), ['library', 'titles']);
-  assert.deepEqual(dropped('UPDATE entries SET playtime_min = playtime_min + 1 WHERE id = 1'), ['library', 'owned']);
-  assert.deepEqual(dropped("UPDATE sessions SET note = 'late' WHERE id = 3"), ['library', 'sessions']);
-  assert.deepEqual(dropped('UPDATE achievements SET unlocked = 1 - unlocked WHERE id = 7'), ['library', 'owned', 'lists']);
+  assert.deepEqual(dropped("UPDATE games SET title = 'Other' WHERE id = 1"), ['library', 'unmarked', 'titles']);
+  assert.deepEqual(dropped("DELETE FROM game_tags WHERE game_id = 2"), ['library', 'unmarked', 'titles']);
+  assert.deepEqual(dropped('UPDATE entries SET playtime_min = playtime_min + 1 WHERE id = 1'), ['library', 'unmarked', 'owned']);
+  assert.deepEqual(dropped("UPDATE sessions SET note = 'late' WHERE id = 3"), ['library', 'unmarked', 'sessions']);
+  assert.deepEqual(dropped('UPDATE achievements SET unlocked = 1 - unlocked WHERE id = 7'), ['library', 'unmarked', 'owned', 'lists']);
 });
 
 // SQLite can say which columns a statement reads as it is prepared (Node 24.10 and later; the main run of
@@ -167,6 +167,7 @@ test('no kept answer reads a column its rule does not name', { skip: typeof Data
     playMemo: play, unlockMemo: [...unlocks, ...copies], sittingMemo: [...play, ...copies], listMemo: unlocks, sessionMemo: of('sittings'), titleMemo: of('titles', 'tags'), ownedMemo: [...play, ...unlocks, ...of('owned')],
     // (ach_at, when a list was last read, comes along with a copy's summary and is in none of these answers)
     libraryMemo: [...play, ...unlocks, ...of(...Object.keys(LIBRARY_READS)), 'entries.ach_at'],
+    unmarkedMemo: [...play, ...unlocks, ...of(...Object.keys(LIBRARY_READS).filter((p) => p !== 'marks')), 'entries.ach_at'],
   };
   const wrong = new Set(); const seen = new Set(); let page = '';
   const limit = Error.stackTraceLimit; Error.stackTraceLimit = 200;

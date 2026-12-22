@@ -607,13 +607,14 @@ export function openDb(file) {
  * comes to read another one needs it here first: test/suite/kept-library.test.js checks what each reads.
  */
 export const LIBRARY_READS = {
-  titles: { table: 'games', columns: ['id', 'title'] },
-  shelf: { table: 'games', columns: ['cover_url', 'status', 'hidden', 'created_at', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'] },
+  titles: { table: 'games', columns: ['id', 'title', 'norm_title'] },
+  shelf: { table: 'games', columns: ['cover_url', 'hidden', 'created_at'] },
+  marks: { table: 'games', columns: ['status', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'] },
   owned: { table: 'entries', columns: ['id', 'account_id', 'game_id', 'platform', 'ext_id', 'title', 'playtime_min', 'last_played_at', 'first_played_at', 'last_session_at', 'first_seen_at', 'baseline_min', 'ach_total', 'ach_v', 'excluded', 'meta', 'hist'] },
   facts: { table: 'game_meta', columns: ['game_id', 'igdb_id', 'name', 'release_date', 'ttb_main', 'ttb_extra', 'ttb_complete', 'cover_image'] },
   tags: { table: 'game_tags', columns: ['game_id', 'kind', 'name'] },
   sittings: { table: 'sessions', columns: ['id', 'entry_id', 'sync_id', 'source', 'kind', 'minutes', 'window_start', 'window_end', 'started_at', 'ended_at', 'note', 'created_at', 'confidence', 'device', 'basis'] },
-  lists: { table: 'achievements', columns: ['id', 'name', 'description', 'icon_url'] },
+  lists: { table: 'achievements', columns: ['id', 'ach_id', 'name', 'description', 'icon_url', 'icon_locked_url', 'hidden', 'group_id'] },
 };
 
 /**
@@ -626,7 +627,8 @@ export const LIBRARY_READS = {
  * back, a count would come by the same number again. A sync that writes a list as it was changes none.
  * `past` is the play of before `since`, the first of a month a while ago: a sync brings play of the last
  * days, so what the years before add up to stands, and only the days since are added again.
- * The rest of what the library-wide answers read has its tokens too (LIBRARY_READS, stats.js libraryMemo).
+ * The rest of what the library-wide answers read has its tokens too (LIBRARY_READS, stats.js libraryMemo and,
+ * for what your marks on games have no part in, unmarkedMemo).
  */
 function trackPlay(db) {
   const month = new Date(); month.setHours(12, 0, 0, 0); month.setDate(1); month.setMonth(month.getMonth() - 2);
