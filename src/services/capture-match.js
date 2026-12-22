@@ -146,7 +146,9 @@ export function captureMatcher(catalog) {
   const order = ['steam','filename','session','copiedName','estimate','day'];
   return (relative,modified) => {
     const parsed = parseCapture(relative);
-    const time = parsed.time ?? modified;
+    // A name dated past tomorrow is a wrong clock or a renamed file: the title still counts, its time does not.
+    const named = parsed.time != null && parsed.time <= Date.now() + 86400000 ? parsed.time : null;
+    const time = named ?? modified;
     const choices = new Map();
     for (const name of [parsed.name,parsed.copied]) {
       for (const id of titles.get(name) || []) choices.set(id,{id,reason:parsed.copied?'copiedName':'filename'});
@@ -165,6 +167,6 @@ export function captureMatcher(catalog) {
       if (!current || order.indexOf(current.reason)>order.indexOf(span.reason)) choices.set(span.id,span);
     }
     const suggestions = [...choices.values()].sort((a,b)=>order.indexOf(a.reason)-order.indexOf(b.reason) || a.id-b.id);
-    return { automatic, time, timeSource:parsed.time != null ? 'filename' : 'modified', suggestions:suggestions.slice(0,12) };
+    return { automatic, time, timeSource:named != null ? 'filename' : 'modified', suggestions:suggestions.slice(0,12) };
   };
 }
