@@ -1112,7 +1112,7 @@ export function statusSuggestSheet(data, { onDone = rerender, selected = false }
     const { game_id, title, status } = items[0];
     return fixSheet({
       title: `Add ${esc(title)} to your backlog?`,
-      lead: 'You’ll find it in Library under Status → Backlog.',
+      lead: 'Open Library and choose Backlog under Status.',
       choices: [{
         id, label:'', cta:'Add to backlog',
         request: fixCall('/statuses/suggestions/apply', { body:{items:[{game_id,status}]} }),

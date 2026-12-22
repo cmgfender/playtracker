@@ -78,7 +78,7 @@ function releaseCard(version, open) {
     <div class="release-actions">
       <button class="btn" type="button" aria-describedby="release-source">Check for updates</button>
       <span class="small muted" id="release-source">Checks GitHub without installing updates.</span>
-      <a class="link small" href="https://charleschuckcharlie.com/releases#vestigo" target="_blank" rel="noopener noreferrer">All releases ↗</a>
+      <a class="link small" href="https://charleschuckcharlie.com/releases#vestigo" target="_blank" rel="noopener noreferrer">All releases${icon('external','ic-inline')}</a>
     </div>
     <div role="status" class="small" data-release-status></div>
     <div class="release-copy"></div>
