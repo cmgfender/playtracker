@@ -14,5 +14,6 @@
 import { ryot } from './ryot.js';
 import { obsidian } from './obsidian.js';
 import { notion } from './notion.js';
+import { neodb } from './neodb.js';
 
-export const targets = [ryot, obsidian, notion];
+export const targets = [ryot, obsidian, notion, neodb];
