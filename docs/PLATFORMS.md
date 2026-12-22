@@ -216,6 +216,19 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 - A session changed or deleted in Questarr after a sync stays as it was read.
 - A game that was read from Questarr first, and from another account later, keeps the sessions already here.
 
+## Chess.com
+
+**Calls per sync:** `GET /pub/player/{name}`, `/games/archives`, and `/games/{year}/{month}` for the months since the last game read (all of them the first time, 60 a sync, 12 on the iPhone). One request at a time, no key.
+
+- **Sessions, not totals:** Chess.com gives no time played, but every live game has a start and an end. Games less than 5 minutes apart are one sitting, and its minutes are the time in games alone.
+- **Left out:** daily games, which last days without being play.
+
+**Limitations:**
+- Puzzles, lessons, bots and analysis are not in what Chess.com publishes.
+- Its lists are refreshed every 12 hours or so.
+
+Vestigo is not affiliated with Chess.com.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:
