@@ -3460,6 +3460,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 html[data-slide] .topbar { view-transition-name: topbar; }
 html[data-slide] .tabbar { view-transition-name: tabbar; }
 html[data-slide]::view-transition { pointer-events: none; }
+html[data-slide] .cover img.ok { transition: none; }
 html[data-slide]::view-transition-group(*) { animation-duration: .35s; }
 html[data-slide]::view-transition-old(root), html[data-slide]::view-transition-new(root) { mix-blend-mode: normal; animation: .35s cubic-bezier(.32, .72, 0, 1) both; }
 html[data-slide=push]::view-transition-old(root) { animation-name: page-under; }
@@ -3485,6 +3486,8 @@ html.native-bars :is(.topbar, .tabbar) { visibility: hidden; }
   html.native-bars .modal.palette { max-height: none; }
   html.native-bars .modal.palette .mb { padding-top: calc(10px + max(env(safe-area-inset-top, 0px), var(--app-cover, 0px))); }
 }
+/* the link is what is held, not the picture in it (iOS has its own idea of a held picture) */
+html.game-menus a[href^="/game/"] img { pointer-events: none; }
 /* the app's bar already has Back */
 html.in-app .tidy-back { display: none; }
 html.in-app .page-h:not(:has(h1)):has(.tidy-back) { display: none; }

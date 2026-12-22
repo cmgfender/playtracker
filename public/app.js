@@ -1381,7 +1381,16 @@ function swapPage(view, move) {
   if (!move || move.done) return;
   move.done = true;
   window.scrollTo({ top: move.y });
-  move.release();
+  coversReady(view).then(move.release);
+}
+/** The covers in sight, drawn before the page slides in: a picture waits for the screen to be drawn, which the move holds. */
+function coversReady(view) {
+  const seen = [...view.querySelectorAll('img[data-fade]')].filter((img) => {
+    const r = img.getBoundingClientRect();
+    return r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+  });
+  const ready = seen.map((img) => { img.loading = 'eager'; return img.decode().then(() => img.classList.add('ok'), () => { /* its placeholder stays */ }); });
+  return Promise.race([Promise.all(ready), new Promise((done) => { setTimeout(done, 150); })]);
 }
 
 let renderSeq = 0;
