@@ -3315,13 +3315,52 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .capture-bar [data-count] { color:var(--muted); margin-inline-start:auto }
 .capture-batch:not([hidden]) { position:sticky; top:72px; z-index:2; padding:10px; background:var(--panel); border-radius:16px; box-shadow:0 5px 24px #0002 }
 .capture-batch[hidden] {display:none}
-.capture-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,136px),1fr)); gap:12px }
+.capture-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr)); gap:12px }
+@media (min-width:900px) { .capture-grid { grid-template-columns:repeat(auto-fill,minmax(210px,1fr)) } }
 .capture-grid article { padding:0; overflow:hidden; min-width:0 }
 .capture-grid button { width:100%; text-align:start; display:grid; gap:4px; background:none; color:inherit; border:0; padding:0; cursor:pointer }
 .capture-grid button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
-.capture-grid img, .capture-video { width:100%; aspect-ratio:16/10; object-fit:cover; background:var(--panel2); display:grid; place-items:center; margin-bottom:6px }
-.capture-video { align-content:center; gap:6px }
-.capture-video svg { width:24px; height:24px }
+.capture-shot { position:relative; display:block; width:100%; aspect-ratio:16/9; background:var(--panel2); overflow:hidden; margin-bottom:6px }
+.capture-shot :is(img, video) { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; transition:transform .25s ease }
+.capture-grid button:is(:hover, :focus-visible) .capture-shot :is(img, video), .capture-strip button:is(:hover, :focus-visible) .capture-shot :is(img, video) { transform:scale(1.04) }
+.capture-video { position:absolute; inset-inline-start:8px; bottom:8px; display:inline-flex; align-items:center; gap:4px; padding:3px 9px 3px 6px; border-radius:99px; background:#000a; color:#fff; font-size:.75rem; font-weight:600 }
+.capture-video svg { width:14px; height:14px; fill:currentColor }
+.capture-month { margin:10px 0 -4px; font-size:1.05rem; letter-spacing:-.01em }
+.capture-memory { display:grid; gap:10px; padding:16px; border-radius:var(--radius); background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--panel)), var(--panel)); border:1px solid var(--line); min-width:0 }
+.capture-memory h3 { margin:0; font-size:1.05rem }
+.capture-strip { display:flex; gap:12px; overflow-x:auto; overscroll-behavior-x:contain; scroll-snap-type:x proximity; padding-bottom:4px; min-width:0 }
+.capture-strip > * { flex:none; width:min(62vw,220px); scroll-snap-align:start; display:grid; gap:2px; text-align:start; background:none; border:0; padding:0; color:inherit; cursor:pointer; text-decoration:none; border-radius:var(--radius-sm) }
+.capture-strip > *:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.capture-strip .capture-shot { border-radius:var(--radius-sm); margin-bottom:4px }
+.capture-strip :is(strong, small) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.capture-strip small { color:var(--muted) }
+.capture-albums { grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr)) }
+@media (min-width:900px) { .capture-albums { grid-template-columns:repeat(auto-fill,minmax(240px,1fr)) } }
+.capture-mosaic { position:relative; display:grid; grid-template-columns:1fr 1fr; gap:2px; width:100%; aspect-ratio:16/10; background:var(--panel2); overflow:hidden; margin-bottom:6px }
+.capture-mosaic img { width:100%; height:100%; min-height:0; object-fit:cover; display:block }
+.capture-mosaic[data-n="1"] { grid-template-columns:1fr }
+.capture-mosaic[data-n="3"] img:first-child { grid-row:span 2 }
+.capture-shelf .capture-strip > * { width:min(46vw,200px) }
+.modal.capture-viewer { width:min(1180px,100%) !important; max-height:min(94dvh,1000px); background:#0b0d12; color:#e8ebf3; border-color:#262c3d }
+.modal.capture-viewer .mh { background:#0b0d12 }
+.modal.capture-viewer .mh .btn { color:#e8ebf3 }
+.capture-view { position:relative; display:grid; gap:12px; min-width:0 }
+.capture-stage { display:grid; place-items:center; min-height:min(40dvh,320px); background:#000; border-radius:12px; overflow:hidden; touch-action:pan-y }
+.capture-stage :is(img, video) { display:block; max-width:100%; max-height:min(68dvh,760px); object-fit:contain }
+.capture-stage img { -webkit-user-drag:none; user-select:none }
+.capture-frame { position:relative; min-width:0 }
+.capture-step { position:absolute; top:calc(50% - 22px); z-index:1; width:44px; height:44px; border-radius:50%; background:#000a; color:#fff; border:1px solid #fff3 }
+.capture-step[data-step="-1"] { inset-inline-start:8px }
+.capture-step[data-step="-1"] svg { transform:scaleX(-1) }
+.capture-step[data-step="1"] { inset-inline-end:8px }
+.capture-step:disabled { display:none }
+.capture-info { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; min-width:0 }
+.capture-what { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere }
+.capture-what a { color:inherit }
+.capture-what small { color:#9aa3b8 }
+.capture-info .btn { color:#e8ebf3 }
+.capture-info .btn.primary { color:var(--on-accent) }
+@media (prefers-reduced-motion: reduce) { .capture-shot :is(img, video) { transition:none } .capture-grid button:is(:hover, :focus-visible) .capture-shot :is(img, video), .capture-strip button:is(:hover, :focus-visible) .capture-shot :is(img, video) { transform:none } }
 .capture-grid strong, .capture-grid small { padding:0 10px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .capture-grid label { padding:10px; min-height:44px; display:flex; gap:8px; align-items:center; cursor:pointer }
 .capture-grid small, .capture-detail small, .capture-choice span { color:var(--muted); font-weight:400 }

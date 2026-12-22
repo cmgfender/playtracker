@@ -1,8 +1,10 @@
-import { api, esc, icon, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard } from '../app.js';
+import { api, esc, icon, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard, fmtMin } from '../app.js';
 
 const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'Session overlap',
   estimate:'Estimated playtime', day:'Played that day' };
 const when = ms => new Date(ms).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'});
+const day = ms => new Date(ms).toLocaleDateString(undefined, {dateStyle:'medium'});
+const monthOf = ms => new Date(ms).toLocaleDateString(undefined, {month:'long',year:'numeric'});
 const media = item => '/api/v1/captures/media/' + encodeURIComponent(item.id);
 // The original console and a network import can have identical game titles.
 const systems = g => g.systems.map(s => s === 'psn' ? 'PlayStation Network (PSN)'
@@ -33,11 +35,13 @@ export async function captures(view, stale) {
   // chooser must not list files or load thumbnails from the server.
   const phone = window.vestigoApp?.mode === 'server' && window.vestigoApp?.captureAlbum === true;
   const queryGame = Number(new URLSearchParams(location.search).get('game'));
+  // (a capture a game page linked to: opened once, when the folder has been read)
+  let wanted = new URLSearchParams(location.search).get('open');
   const activeSession = sessionGuard();
   const picks = new Set();
   let revision = 0;
   const closeButton = phone ? '<button type="button" class="btn ghost" data-folder-close>Close server folder</button>' : '';
-  let data, games, filter = queryGame ? 'game' : 'all', limit = 60, busy = false;
+  let data, games, filter = queryGame ? 'game' : 'all', album = queryGame, limit = 60, busy = false;
   view.innerHTML = `<div class="page-h"><h1>Captures</h1></div>
     ${phone ? `<section class="card capture-setup"><h2>This iPhone</h2>
       <p>Keep your games on the server and use a Photos album on this iPhone. Included with a subscription. No folder setup or uploads.</p>
@@ -54,6 +58,9 @@ export async function captures(view, stale) {
     data = games = undefined;
     picks.clear();
     filter = queryGame ? 'game' : 'all';
+    album = queryGame;
+    wanted = null;
+    clips?.disconnect();
     busy = false;
     count.textContent = '';
     folder.innerHTML = `<p>Free with your server. Files here are shared with anyone who can open your library. This is separate from your iPhone album.</p>
@@ -79,41 +86,165 @@ export async function captures(view, stale) {
       }
       data = response;
       games = new Map(data.games.map(g => [g.id,g]));
-      if (!games.has(queryGame) && filter === 'game') filter = 'all';
+      if (!games.has(album) && filter === 'game') filter = 'all';
       draw();
+      const linked = wanted && data.items.find(f => f.id === wanted);
+      wanted = null;
+      if (linked) look(linked, shown().includes(linked) ? shown() : [linked]);
     } catch (e) {
       if (ticket !== revision || stale() || !activeSession()) return;
       folder.innerHTML = closeButton + `<p role="alert">${esc(e.message)}</p><button class="btn" data-refresh>Try again</button>`;
     }
   }
+  /** The pictures of this day of the year in earlier years, else of the days around it. */
+  function memories() {
+    const now = new Date(), year = now.getFullYear();
+    const near = days => data.items.filter(f => {
+      const d = new Date(f.time);
+      if (d.getFullYear() >= year || f.dismissed) return false;
+      const here = new Date(d.getFullYear(), now.getMonth(), now.getDate());
+      return Math.abs(d - here) < (days + 1) * 86400000 && (days || (d.getMonth() === now.getMonth() && d.getDate() === now.getDate()));
+    });
+    const today = near(0);
+    return today.length ? {title:'On this day', items:today} : {title:'This week in earlier years', items:near(3)};
+  }
+  const shot = f => f.video
+    ? `<span class="capture-shot"><video muted playsinline preload="none" tabindex="-1" data-clip="${media(f)}"></video><span class="capture-video">${icon('play')} Clip</span></span>`
+    : `<span class="capture-shot"><img loading="lazy" decoding="async" alt="" src="${media(f)}"></span>`;
+  function tile(f) {
+    const game = games.get(f.assigned);
+    return `<article class="card"><button type="button" data-open="${f.id}">${shot(f)}
+      <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>
+      ${game?.systems.length ? `<small>${esc(systems(game))}</small>` : ''}<small title="${esc(f.name)}">${game ? esc(day(f.time)) : esc(f.name)}</small></button>
+      <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>
+    </article>`;
+  }
+  /** The captures on screen, in the order the viewer steps through them. */
+  function shown() {
+    const review = data.items.filter(f => !f.assigned && !f.dismissed);
+    return filter === 'game' ? data.items.filter(f => f.assigned === album ||
+      (!f.assigned && !f.dismissed && f.suggestions.some(s => s.id === album))) : filter === 'review' ? review : data.items;
+  }
   function draw() {
     const review = data.items.filter(f => !f.assigned && !f.dismissed);
-    const list = filter === 'game' ? data.items.filter(f => f.assigned === queryGame ||
-      (!f.assigned && !f.dismissed && f.suggestions.some(s => s.id === queryGame))) : filter === 'review' ? review : data.items;
-    count.textContent = `${data.items.length} total · ${review.length} to review`;
+    if (filter === 'game' && !games.has(album)) filter = 'all';
+    const list = shown();
+    const albums = new Map();
+    for (const f of data.items) if (games.has(f.assigned)) albums.set(f.assigned, [...albums.get(f.assigned) || [], f]);
+    count.textContent = `${data.items.length} total · ${albums.size} ${albums.size === 1 ? 'game' : 'games'} · ${review.length} to review`;
     const tab = (key,text) => `<button class="btn ${key === filter ? 'primary':'ghost'}" aria-pressed="${key === filter}" data-filter="${key}">${esc(text)}</button>`;
+    const memory = filter === 'all' ? memories() : {items:[]};
+    const years = f => { const n = new Date().getFullYear() - new Date(f.time).getFullYear(); return n === 1 ? 'A year ago' : n + ' years ago'; };
+    let body;
+    if (filter === 'games') {
+      body = `<div class="capture-grid capture-albums">${[...albums].map(([id,files]) => {
+        const game = games.get(id), stills = files.filter(f => !f.video).slice(0,4);
+        return `<article class="card"><button type="button" data-album="${id}">
+          <span class="capture-mosaic" data-n="${stills.length}">${stills.map(f => `<img loading="lazy" decoding="async" alt="" src="${media(f)}">`).join('')
+            || `<span class="capture-video">${icon('play')} ${files.length === 1 ? 'Clip' : 'Clips'}</span>`}</span>
+          <strong>${esc(game.title)}</strong>${game.systems.length ? `<small>${esc(systems(game))}</small>` : ''}
+          <small>${files.length} ${files.length === 1 ? 'capture' : 'captures'} · ${esc(day(files[0].time))}</small></button></article>`;
+      }).join('')}</div>${!albums.size ? '<p>No captures are matched to a game yet. Open Review to match them.</p>' : ''}`;
+    } else {
+      // newest first, a heading where the month changes
+      let month = null;
+      const parts = [];
+      for (const f of list.slice(0,limit)) {
+        const m = monthOf(f.time);
+        if (m !== month) { if (month !== null) parts.push('</div>'); parts.push(`<h3 class="capture-month">${esc(m)}</h3><div class="capture-grid">`); month = m; }
+        parts.push(tile(f));
+      }
+      if (month !== null) parts.push('</div>');
+      body = parts.join('');
+    }
     folder.innerHTML = closeButton + `<p>Unique game names and Steam IDs match automatically. Confirm time suggestions yourself. Your choices won’t change playtime or files.</p>
       ${data.partial || data.skipped ? '<p role="status">Some files were skipped. Check access or choose a smaller folder.</p>':''}
       ${data.historyPartial ? '<p>Time suggestions use the latest 50,000 play records.</p>':''}
-      <div class="capture-bar">${tab('all','All')}${tab('review','Review ('+review.length+')')}
-      ${games.has(queryGame) ? tab('game',[games.get(queryGame).title,systems(games.get(queryGame))].filter(Boolean).join(' · ')):''}
+      ${memory.items.length ? `<section class="capture-memory" aria-label="${esc(memory.title)}"><h3>${esc(memory.title)}</h3>
+        <div class="capture-strip">${memory.items.slice(0,12).map(f => `<button type="button" data-open="${f.id}" data-from="memory">${shot(f)}
+          <strong>${esc(years(f))}</strong><small>${esc(games.get(f.assigned)?.title || day(f.time))}</small></button>`).join('')}</div></section>` : ''}
+      <div class="capture-bar">${tab('all','All')}${tab('games','Games ('+albums.size+')')}${tab('review','Review ('+review.length+')')}
+      ${games.has(album) ? tab('game',[games.get(album).title,systems(games.get(album))].filter(Boolean).join(' · ')):''}
       <button class="btn ghost" data-refresh>Refresh</button></div>
       <div class="capture-bar capture-batch" hidden><button class="btn primary" data-batch></button>
       <button class="btn" data-clear>Clear</button></div>
       ${!data.games.length ? '<p>Add or sync a game before matching your captures.</p>':''}
-      <div class="capture-grid">${list.slice(0,limit).map(f => {
-        const game = games.get(f.assigned);
-        return `<article class="card"><button type="button" data-open="${f.id}">
-          ${f.video ? `<span class="capture-video">${icon('play')} Open clip</span>` : `<img loading="lazy" alt="" src="${media(f)}">`}
-          <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>
-          ${game?.systems.length ? `<small>${esc(systems(game))}</small>` : ''}<small>${esc(f.name)}</small></button>
-          <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>
-        </article>`;
-      }).join('')}</div>
-      ${!list.length ? `<p>${!data.items.length ? 'No supported files here yet. Add JPG, PNG, WebP, MP4, MOV, M4V or WebM files to the folder and refresh.' :
+      ${body}
+      ${filter !== 'games' && !list.length ? `<p>${!data.items.length ? 'No supported files here yet. Add JPG, PNG, WebP, MP4, MOV, M4V or WebM files to the folder and refresh.' :
         filter === 'review' ? 'All caught up. Open any capture to change its game.' : 'No matches yet. Open All to assign a capture to this game.'}</p>`:''}
-      ${limit < list.length ? '<button class="btn" data-more>Show more</button>':''}`;
+      ${filter !== 'games' && limit < list.length ? '<button class="btn" data-more>Show more</button>':''}`;
     updateSelection();
+    watchClips();
+  }
+  // A clip shows its first frame once it scrolls into view: nothing of it is asked for before.
+  let clips = null;
+  function watchClips() {
+    clips?.disconnect();
+    if (typeof IntersectionObserver !== 'function') return;
+    clips = new IntersectionObserver(seen => {
+      for (const e of seen) {
+        if (!e.isIntersecting) continue;
+        clips.unobserve(e.target);
+        e.target.preload = 'metadata';
+        e.target.src = e.target.dataset.clip + '#t=0.1';
+      }
+    }, {rootMargin:'200px'});
+    folder.querySelectorAll('video[data-clip]').forEach(v => clips.observe(v));
+  }
+  /** One capture at a time, as large as the window allows, with the ones beside it a key or a swipe away. */
+  function look(first, list) {
+    if (!activeSession()) return;
+    const ticket = revision;
+    let at = Math.max(0, list.indexOf(first));
+    modal({title:'Capture', wide:true, cls:'capture-viewer',
+      body:`<div class="capture-view"><div class="capture-frame"><div class="capture-stage" data-stage></div>
+        <button type="button" class="btn icon capture-step" data-step="-1" aria-label="Previous capture">${icon('chevR')}</button>
+        <button type="button" class="btn icon capture-step" data-step="1" aria-label="Next capture">${icon('chevR')}</button></div>
+        <div class="capture-info" data-info aria-live="polite"></div></div>`,
+      onMount(el,close) {
+        const stage = el.querySelector('[data-stage]'), info = el.querySelector('[data-info]');
+        const alive = () => ticket === revision && !stale() && activeSession() && el.isConnected !== false;
+        function show() {
+          const f = list[at], game = games.get(f.assigned);
+          const sitting = f.suggestions.find(s => s.id === f.assigned && s.reason === 'session' && s.start);
+          stage.innerHTML = f.video ? `<video controls playsinline preload="metadata" src="${media(f)}"></video>` : `<img alt="${esc(f.name)}" src="${media(f)}">`;
+          info.innerHTML = `<div class="capture-what">${game ? `<a href="/game/${game.id}" data-link><strong>${esc(game.title)}</strong></a>${game.systems.length ? `<small>${esc(systems(game))}</small>` : ''}`
+              : `<strong>${f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>`}
+            <small>${esc(when(f.time))}${f.timeSource === 'filename' ? '' : ' · file date'}${sitting ? ` · during a ${esc(fmtMin((sitting.end - sitting.start) / 60000))} session` : ''}</small>
+            <small>${esc(f.name)} · ${at + 1} of ${list.length}</small></div>
+            <div class="capture-bar"><button type="button" class="btn ${game ? 'ghost' : 'primary'}" data-change>${game ? 'Change game' : 'Choose game'}</button>
+            <a class="btn ghost" href="${media(f)}" download="${esc(f.name)}">${icon('download')}Save</a></div>`;
+          el.querySelectorAll('[data-step]').forEach(b => { b.disabled = list.length < 2; });
+        }
+        function step(by) {
+          if (list.length < 2) return;
+          at = (at + by + list.length) % list.length;
+          show();
+        }
+        const keys = e => {
+          if (!alive()) { document.removeEventListener('keydown', keys); return; }
+          if (e.target.closest?.('video,input,textarea,select') || e.altKey || e.ctrlKey || e.metaKey) return;
+          if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
+        };
+        document.addEventListener('keydown', keys);
+        let down = null;
+        stage.addEventListener('pointerdown', e => { down = e.target.closest('video') ? null : {x:e.clientX, y:e.clientY}; });
+        stage.addEventListener('pointerup', e => {
+          if (!down) return;
+          const dx = e.clientX - down.x, dy = e.clientY - down.y;
+          down = null;
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+        });
+        el.addEventListener('click', e => {
+          if (!alive()) { close(); return; }
+          const by = e.target.closest('[data-step]');
+          if (by) { step(Number(by.dataset.step)); return; }
+          if (e.target.closest('a[data-link]')) { document.removeEventListener('keydown', keys); close(); return; }
+          if (e.target.closest('[data-change]')) { document.removeEventListener('keydown', keys); close(); open([list[at]]); }
+        });
+        show();
+      },
+    });
   }
   function updateSelection() {
     folder.querySelector('.capture-batch').hidden = picks.size === 0;
@@ -237,7 +368,14 @@ export async function captures(view, stale) {
     if ('folderOpen' in attr) return load(false);
     if ('refresh' in attr) return load(true);
     if (!data) return;
-    if (attr.open) return open(data.items.filter(f=>f.id === attr.open));
+    if (attr.open) {
+      const f = data.items.find(f => f.id === attr.open);
+      if (!f) return;
+      // what still needs a game goes straight to choosing one
+      if (!f.assigned && !f.dismissed) return open([f]);
+      return look(f, attr.from === 'memory' ? memories().items.slice(0,12) : shown());
+    }
+    if (attr.album) { album = Number(attr.album); filter = 'game'; limit = 60; picks.clear(); draw(); return; }
     if ('batch' in attr) return open(data.items.filter(f=>picks.has(f.id)));
     if (attr.filter) { filter = attr.filter; limit = 60; picks.clear(); }
     else if ('clear' in attr) picks.clear();

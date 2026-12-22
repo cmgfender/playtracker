@@ -1,0 +1,143 @@
+// The Captures page in a real browser: the timeline by month, a game's album, the viewer and its
+// keys, "On this day", and the strip on a game's own page. Pictures are made here, of nothing.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, skipReason } from './helpers/ui-e2e-harness.js';
+import { createApp } from '../../src/server.js';
+
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+const pad = (n) => String(n).padStart(2, '0');
+// a 1x1 PNG: enough to be a picture
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+describe('Captures in the browser', { timeout: 120_000, skip: skipReason || false }, () => {
+  let browser; let close; let origin; let ids; let dir;
+  const now = new Date();
+  const stamp = (d, n) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} 20-15-${pad(n)}`;
+  before(async () => {
+    if (skipReason) return;
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'captures-ui-')));
+    const root = path.join(dir, 'captures');
+    fs.mkdirSync(root);
+    const lastYear = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+    const old = new Date(now.getFullYear() - 2, (now.getMonth() + 6) % 12, 5);
+    let n = 0;
+    // (each file its own size: a file is known by its name, size and time)
+    const put = (name) => fs.writeFileSync(path.join(root, name), Buffer.concat([PNG, Buffer.alloc(++n)]));
+    for (let i = 0; i < 3; i++) put(`Hades ${stamp(now, i)}.png`);
+    put(`Hades ${stamp(lastYear, 7)}.png`);
+    put(`Celeste ${stamp(old, 1)}.png`);
+    put('IMG_0001.png');
+    const { VESTIGO_CAPTURES_DIR: was } = process.env;
+    process.env.VESTIGO_CAPTURES_DIR = root;
+    let made;
+    try { made = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false }); } finally { if (was === undefined) delete process.env.VESTIGO_CAPTURES_DIR; else process.env.VESTIGO_CAPTURES_DIR = was; }
+    close = made.close;
+    await new Promise((r) => made.server.listen(0, '127.0.0.1', r));
+    origin = `http://127.0.0.1:${made.server.address().port}`;
+    ids = {};
+    for (const title of ['Hades', 'Celeste', 'Tunic']) {
+      const res = await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, merge: false }) });
+      ids[title] = (await res.json()).id;
+    }
+    browser = await chromium.launch();
+  });
+  after(async () => { await browser?.close(); close?.(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  async function open(url, width = 1280) {
+    const ctx = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`); });
+    await page.goto(origin + url);
+    return { page, errors, done: () => ctx.close() };
+  }
+
+  test('the timeline has a heading a month, newest first, and what needs a game says so', async () => {
+    const { page, errors, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    assert.match(await page.locator('[data-count]').innerText(), /^6 total · 2 games · 1 to review$/);
+    const months = await page.locator('.capture-month').allInnerTexts();
+    assert.equal(months[0], now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
+    assert.equal(months.length, new Set(months).size, 'a month is headed once');
+    assert.ok(months.length >= 3);
+    assert.equal(await page.locator('.capture-grid article', { hasText: 'Needs review' }).count(), 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('On this day shows the same day of earlier years only', async () => {
+    const { page, done } = await open('/captures');
+    await page.waitForSelector('.capture-memory');
+    assert.equal(await page.locator('.capture-memory h3').innerText(), 'On this day');
+    assert.deepEqual(await page.locator('.capture-memory .capture-strip strong').allInnerTexts(), ['A year ago']);
+    await page.locator('.capture-memory [data-open]').click();
+    await page.waitForSelector('.capture-stage img');
+    assert.match(await page.locator('.capture-what').innerText(), /1 of 1/);
+    await done();
+  });
+
+  test('a game is an album; its captures open large and the arrow keys step through them, round the end', async () => {
+    const { page, errors, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('[data-filter="games"]').click();
+    assert.deepEqual(await page.locator('.capture-albums article strong').allInnerTexts(), ['Hades', 'Celeste']);
+    await page.locator('.capture-albums [data-album]').first().click();
+    assert.equal(await page.locator('.capture-grid article').count(), 4);
+    await page.locator('.capture-grid [data-open]').first().click();
+    await page.waitForSelector('.capture-stage img');
+    const what = () => page.locator('.capture-what').innerText();
+    assert.match(await what(), /Hades[\s\S]*1 of 4/);
+    await page.keyboard.press('ArrowRight');
+    assert.match(await what(), /2 of 4/);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    assert.match(await what(), /4 of 4/);
+    await page.locator('.capture-step[data-step="1"]').click();
+    assert.match(await what(), /1 of 4/);
+    assert.match(await page.locator('.capture-info a[download]').getAttribute('href'), /^\/api\/v1\/captures\/media\/[0-9a-f]{64}$/);
+    // from the viewer to another game, and the album follows
+    await page.locator('[data-change]').click();
+    await page.waitForSelector('.capture-detail [data-search]');
+    await page.locator('.capture-detail [data-search]').fill('Tunic');
+    await page.locator('.capture-detail .capture-choice', { hasText: 'Tunic' }).click();
+    await page.waitForSelector('.capture-detail', { state: 'detached' });
+    assert.equal(await page.locator('.capture-grid article').count(), 3);
+    await page.keyboard.press('ArrowRight'); // the viewer is closed: nothing to step, nothing thrown
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('a capture without a game goes straight to choosing one', async () => {
+    const { page, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('.capture-grid article', { hasText: 'IMG_0001' }).locator('[data-open]').click();
+    await page.waitForSelector('.capture-detail [data-search]');
+    assert.equal(await page.locator('.capture-stage').count(), 0);
+    await done();
+  });
+
+  test('a game page shows its captures, and one opens in the viewer; a game with none shows nothing', async () => {
+    const { page, errors, done } = await open(`/game/${ids.Celeste}`, 390);
+    await page.waitForSelector('#g-captures .capture-strip a');
+    assert.equal(await page.locator('#g-captures .capture-strip a').count(), 1);
+    assert.equal(await page.locator('#g-captures .card-h a').innerText(), 'See all 1');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.locator('#g-captures .capture-strip a').click();
+    await page.waitForSelector('.capture-stage img');
+    assert.match(await page.locator('.capture-what').innerText(), /Celeste[\s\S]*1 of 1/);
+    assert.deepEqual(errors, []);
+    await done();
+    const none = await open('/game/' + (await (await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Nothing Here', merge: false }) })).json()).id);
+    await none.page.waitForSelector('#g-log');
+    await none.page.waitForTimeout(400);
+    assert.equal(await none.page.locator('#g-captures').isHidden(), true);
+    assert.deepEqual(none.errors, []);
+    await none.done();
+  });
+});

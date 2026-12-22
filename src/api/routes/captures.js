@@ -175,13 +175,9 @@ export function registerCaptures(router,app) {
     allowed(c);
     return captureCatalog(app.db,{identitiesOnly:c.query.scope==='games',manualLabels:true});
   },{summary:'Visible games and play windows for private capture suggestions'});
-  router.get('/api/v1/captures',async c=>{
-    allowed(c);
-    if (!configured) return {configured:false};
-    if (!root || !path.isAbsolute(configured)) throw unavailable();
-    // Reopen the actual folder on each list request, including nested
-    // albums. Only range reads and corrections reuse the short-lived index.
-    const {files,partial,skipped}=await current(true);
+  /** Every file of the folder with the game it is matched to, newest first. */
+  async function listing(refresh) {
+    const {files,partial,skipped}=await current(refresh);
     await recognize([...files.values()],links());
     const saved=links(), catalog=captureCatalog(app.db,{copies:true}), match=captureMatcher(catalog);
     const valid=new Map(catalog.games.map(g=>[g.id,g]));
@@ -195,9 +191,40 @@ export function registerCaptures(router,app) {
       items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,...prediction});
     }
     items.sort((a,b)=>b.time-a.time || a.name.localeCompare(b.name));
+    return {items,partial,skipped,catalog};
+  }
+  // A game page asks for its own few captures: the folder as it was last read (at most five minutes
+  // ago) and the matches worked out for it, kept for half a minute or until one is changed.
+  let shelf=null;
+  async function shelved() {
+    if (shelf && shelf.index===index && Date.now()-shelf.at<30000) return shelf.items;
+    const {items}=await listing(false);
+    shelf={index,at:Date.now(),items};
+    return items;
+  }
+  router.get('/api/v1/captures',async c=>{
+    allowed(c);
+    if (!configured) return {configured:false};
+    if (!root || !path.isAbsolute(configured)) throw unavailable();
+    // Reopen the actual folder on each list request, including nested
+    // albums. Only range reads and corrections reuse the short-lived index.
+    const {items,partial,skipped,catalog}=await listing(true);
+    shelf={index,at:Date.now(),items};
+    const covers=new Map(app.db.prepare('SELECT id,cover_url FROM games WHERE hidden=0 AND cover_url IS NOT NULL').all().map(g=>[g.id,g.cover_url]));
     return {configured:true,items,partial,historyPartial:catalog.partial,skipped,
-      games:catalog.games.map(({id,title,created,systems,aliases})=>({id,title,created,systems,aliases}))};
+      games:catalog.games.map(({id,title,created,systems,aliases})=>({id,title,created,systems,aliases,cover:covers.get(id) ?? null}))};
   },{summary:'Match files in the configured server folder to games'});
+  router.get('/api/v1/captures/game/:id',async c=>{
+    allowed(c);
+    if (!configured || !root || !path.isAbsolute(configured)) return {configured:false};
+    const id=Number(c.params.id);
+    // (a hidden game has no captures to show, whatever was matched to it)
+    if (!Number.isSafeInteger(id) || !app.db.prepare('SELECT 1 FROM games WHERE id=? AND hidden=0').get(id)) throw new HttpError(404,'Game not found');
+    let items;
+    // A folder that can't be read leaves the game page without its strip, not with an error.
+    try { items=(await shelved()).filter(f=>f.assigned===id); } catch { return {configured:true,total:0,items:[]}; }
+    return {configured:true,total:items.length,items:items.slice(0,12).map(({id,name,video,time})=>({id,name,video,time}))};
+  },{summary:'The newest captures matched to one game'});
   router.get('/api/v1/captures/media/:id',async c=>{
     allowed(c);
     const folder=await current(), file=folder.files.get(c.params.id);
@@ -243,6 +270,7 @@ export function registerCaptures(router,app) {
       else saved[id]={...(selected || {game:null}),content:contents.get(id),stamp:stampOf(files.get(id))};
     }
     app.settings.set({capture_links_v1:saved});
+    shelf=null;
     return {ok:true,versions:ids.map(id=>version(id,saved[id]))};
   },{summary:'Correct a game assignment without editing the media file or sessions'});
 }
