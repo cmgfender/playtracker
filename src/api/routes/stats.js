@@ -7,9 +7,10 @@ import { facts } from '../../services/facts.js';
 import { finishForecast, backlogReality } from '../../services/forecast.js';
 import { milestones, MARKS, CATEGORIES } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
-import { franchiseList, franchiseDetail } from '../../services/franchises.js';
+import { franchiseIndex, franchiseList, franchiseDetail } from '../../services/franchises.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
 import { findings } from '../../services/findings.js';
+import { inTurns } from '../../services/turns.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
 import { BRAND } from '../../brand.js';
@@ -201,9 +202,10 @@ export function register(r, app, ctx) {
     returns: '{ minutes, games, platforms: [{ platform, name, minutes, games }] (most played first), achievements, gamerscore, platinums, completed, '
       + 'rarest: { name, description, icon_url, rarity (%), unlocked_at, game_id, title, platform } | null, top_game: { game_id, title, cover_url, minutes, share } | null }',
   });
-  r.get('/api/v1/stats/milestones', (c) => {
+  r.get('/api/v1/stats/milestones', async (c) => {
     const category = c.query.category || null;
     if (category && !CATEGORIES.includes(category)) throw new HttpError(400, `category must be one of ${CATEGORIES.join(', ')}`);
+    await inTurns([() => franchiseIndex(db)], c.pause); // a second or more on a big library: others are answered halfway
     return milestones(db, { limit: clamp(c.query.limit, 60, 1, 1000), all: c.query.all === 'true', category });
   }, {
     summary: 'Career milestones: the round numbers of your whole history, tracked and estimated, each with the day it was reached as precisely as the evidence allows, and the ones coming up. '

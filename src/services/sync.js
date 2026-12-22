@@ -244,7 +244,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       insSnap.run(entry.id, syncId, now, playtime);
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
       // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
-      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices);
+      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices, extId);
       if (copy) {
         const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
@@ -568,6 +568,7 @@ export class SyncService {
     this.presencePolls = new Map();
     this.confirmedPresence = null; // only a phone requires a new confirmation on each return
     this.presenceState = new Map(); // accountId -> { lastPoll, failures, error }
+    this.refreshEnds = null; // when the iOS app's background refresh runs out of time (syncDue)
     this.presencePaused = false; // the iOS app in the background: no live polls, scheduled syncs only
     this.timer = null;
     this.stopping = false;
@@ -764,6 +765,8 @@ export class SyncService {
       stopped: () => this.stopping || !live() || (optional && this.holdExtras(account)),
       // the iOS app in the background: a refresh has seconds, so a sync reads only a little and saves it
       background: () => this.presencePaused,
+      // how long that refresh still has, when the app said (Infinity: no limit)
+      leftMs: () => this.presencePaused && this.refreshEnds != null ? this.refreshEnds - Date.now() : Infinity,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
       onSteam: (title, gameId) => {
@@ -1640,9 +1643,18 @@ export class SyncService {
    * Run every sync that is due now and wait for them (and any already running) to finish. For a
    * host that is not always on (the iOS app's background refresh, a return to the foreground):
    * the 30-second scheduler only runs while the process does. Presence is polled too unless paused.
+   * `seconds` is how long the host can wait: in the background a sync stops reading in time to
+   * save, and the rest is read by the next one.
+   * @param {{ seconds?: number }} [opts]
    */
-  async syncDue() {
+  async syncDue({ seconds } = {}) {
     if (!this.tickOnce || this.stopping) return { ran: 0 };
+    const ends = Number.isFinite(seconds) ? Date.now() + Math.max(0, seconds) * 1000 : null;
+    this.refreshEnds = ends;
+    try { return await this.runDue(); } finally { if (this.refreshEnds === ends) this.refreshEnds = null; }
+  }
+
+  async runDue() {
     // A presence poll can outlast a library read. Keep those promises even
     // when they leave running before the tick ends. Reused jobs count once.
     const pending = new Set(this.running.values());

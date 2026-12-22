@@ -9,6 +9,8 @@ export class ProviderError extends Error {
     this.final = false;
     /** a network's temporary block (403 page), not a credentials problem */
     this.blocked = false;
+    /** cut short because the caller's own time ran out: says nothing about the platform */
+    this.outOfTime = false;
     /** Steam refused the Web API key itself (wrong, revoked or missing) */
     this.badKey = false;
     this.name = 'ProviderError';
@@ -29,14 +31,17 @@ export class ProviderError extends Error {
 /**
  * @param {string} url
  * @param {RequestInit & { raw?: boolean }} [opts]
- * @param {{ retries?: number, timeoutMs?: number, onResult?: (r: object) => void, maxRetryWaitS?: number, bodyStatus?: (data: unknown) => number }} [how]
+ * `leftMs` says how long the caller can still wait (the iPhone app in the background): the request
+ * ends by then, is not retried past it, and its error carries `outOfTime`.
+ * @param {{ retries?: number, timeoutMs?: number, onResult?: (r: object) => void, maxRetryWaitS?: number, bodyStatus?: (data: unknown) => number, leftMs?: () => number }} [how]
  */
-export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30, bodyStatus } = {}) {
+export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30, bodyStatus, leftMs = () => Infinity } = {}) {
   let lastErr;
   const host = new URL(url).host;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const waitMs = Math.max(0, Math.min(timeoutMs, leftMs()));
+    const timer = setTimeout(() => ctrl.abort(), waitMs);
     const t0 = Date.now();
     try {
       const res = await fetch(url, { ...opts, signal: ctrl.signal, redirect: opts.redirect || 'follow' });
@@ -70,7 +75,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
         lastErr = new ProviderError(`${host} responded ${status}${rateLimited ? ' (rate limited)' : ''}${said ? `: ${said}` : ''}`, { status, rateLimited, retryAfter, resetAt: rate.resetAt });
         // a 429 without a short Retry-After means a quota is used up: retrying now only burns more of it
         if (rateLimited && !header) { lastErr.final = true; throw lastErr; }
-        if (attempt < retries && retryAfter <= maxRetryWaitS) { await sleep(retryAfter * 1000); continue; }
+        if (attempt < retries && retryAfter <= maxRetryWaitS && retryAfter * 1000 < leftMs()) { await sleep(retryAfter * 1000); continue; }
         lastErr.final = true; // waited enough, or told to wait longer than we will: stop here
         throw lastErr;
       }
@@ -83,13 +88,14 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
       if (err instanceof ProviderError && (err.final || !(err.rateLimited || err.status >= 500))) throw err;
       if (err.name === 'AbortError') {
         onResult?.({ url, host, status: 0, ms: Date.now() - t0, ok: false, rateLimited: false });
-        lastErr = new ProviderError(`Request to ${host} timed out after ${timeoutMs / 1000}s`);
+        lastErr = new ProviderError(`Request to ${host} timed out after ${Math.round(waitMs / 100) / 10}s`);
+        if (waitMs < timeoutMs) { lastErr.outOfTime = true; throw lastErr; }
       } else if (!(err instanceof ProviderError)) {
         onResult?.({ url, host, status: 0, ms: Date.now() - t0, ok: false, rateLimited: false });
         lastErr = new ProviderError(`Network error talking to ${host}: ${err.cause?.code || err.message}`);
       } else lastErr = err;
-      if (attempt < retries && !lastErr.rateLimited) { await sleep(2 ** attempt * 1000); continue; }
-      if (attempt < retries && lastErr.rateLimited && (lastErr.retryAfter || 0) <= maxRetryWaitS) { await sleep((lastErr.retryAfter || 2) * 1000); continue; }
+      if (attempt < retries && !lastErr.rateLimited && 2 ** attempt * 1000 < leftMs()) { await sleep(2 ** attempt * 1000); continue; }
+      if (attempt < retries && lastErr.rateLimited && (lastErr.retryAfter || 0) <= maxRetryWaitS && (lastErr.retryAfter || 2) * 1000 < leftMs()) { await sleep((lastErr.retryAfter || 2) * 1000); continue; }
     } finally {
       clearTimeout(timer);
     }
