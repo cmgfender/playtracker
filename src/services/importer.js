@@ -39,47 +39,96 @@ function delimiterOf(src) {
   return n[';'] > n[','] && n[';'] >= n['\t'] ? ';' : n['\t'] > n[','] ? '\t' : ',';
 }
 
+// Recognize common spreadsheet headings without changing the table
+// formats used by GameTrack and Yamtrack.
+function spreadsheetColumn(name) {
+  const match = /^(?:play_?time|time_played|total_play_?time|total)_(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)$/.exec(name);
+  if (match) return match[1][0] === 'h' ? 'playtime_hours' : match[1][0] === 'm' ? 'playtime_minutes' : 'playtime_seconds';
+  if (name === 'play_time') return 'playtime';
+  if (name === 'minutes_played' || name === 'mins') return 'minutes';
+  if (name === 'hrs') return 'hours';
+  if (name === 'seconds' || name === 'secs') return 'playtime_seconds';
+  return name;
+}
+
+// Keep the original property names for callers that read the parsed rows.
+function unitColumn(name) {
+  if (name === 'hours' || name === 'hours_played') return 'playtime_hours';
+  if (name === 'minutes' || name === 'playtime_min') return 'playtime_minutes';
+  if (name === 'seconds_played') return 'playtime_seconds';
+  return name;
+}
+
 export function parseCsv(text, { commaOnly = false } = {}) {
-  const rows = [];
-  let row = []; let cell = ''; let q = false;
   const src = String(text).replace(/^\uFEFF/, '');
   const sep = commaOnly ? ',' : delimiterOf(src);
+  const rows = [];
+  let head, row = [], cell = '', quoted = false, closed = false, line = 1, first = 1;
+  const problem = message => { throw new HttpError(400, `CSV line ${first} · ${message}`); };
+  const endCell = () => {
+    row.push(cell.trim());
+    cell = '';
+    closed = false;
+  };
+  const endRow = () => {
+    endCell();
+    if (row.some(Boolean)) {
+      if (!head) {
+        head = row.map(h => h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
+        if (!commaOnly) head = head.map(spreadsheetColumn);
+        const seen = new Map();
+        head.forEach((name, i) => {
+          if (!name) return;
+          const key = commaOnly ? name : unitColumn(name);
+          if (seen.has(key)) problem(`Columns ${seen.get(key)} and ${i + 1} both read as “${key.slice(0,80)}”. Keep one or rename the other.`);
+          seen.set(key, i + 1);
+        });
+      } else {
+        if (row.length > head.length) {
+          const kind = sep === ',' ? 'commas' : sep === '\t' ? 'tabs' : 'semicolons';
+          problem(`Found ${row.length} fields under ${head.length} column headings. Put quotes around values containing ${kind} or check for an extra separator.`);
+        }
+        // Remove the apostrophe csvEsc put before formula-like cells.
+        rows.push(Object.fromEntries(head.map((h, i) => [h, (row[i] ?? '').replace(/^'(?=[=@+-])/, '')])));
+      }
+    }
+    row = [];
+    first = line + 1;
+  };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
-    if (q) {
-      if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === sep) { row.push(cell); cell = ''; }
-    else if (c === '\n' || c === '\r') {
+    const newline = c === '\n' || c === '\r';
+    if (quoted) {
+      if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') { quoted = false; closed = true; }
+      else cell += c;
+    } else if (c === sep) endCell();
+    else if (newline) {
       if (c === '\r' && src[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += c;
+      endRow();
+    } else if (closed) {
+      if (c.trim()) problem('Unexpected text after a closing quote. Double any quote inside the value.');
+    } else if (c === '"' && !cell.trim()) { cell = ''; quoted = true; }
+    else cell += c;
+    if (newline && !(c === '\r' && quoted && src[i + 1] === '\n')) line++;
   }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  const nonEmpty = rows.filter((r) => r.some((c) => c.trim()));
-  if (!nonEmpty.length) return [];
-  const head = nonEmpty[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
-  // (the apostrophe csvEsc put before a formula-like cell comes off again)
-  const unmark = (c) => (/^'[=@+-]/.test(c) ? c.slice(1) : c);
-  return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, unmark((r[i] ?? '').trim())])));
+  if (quoted) problem('Missing closing quote. Close the value before the next row.');
+  if (cell || row.length || closed) endRow();
+  return rows;
 }
 
 // A number as a person or a spreadsheet writes it: "1,234" and "1 234" are thousands, "12,5" and
 // "1.234,5" use a decimal comma, "1,234.5" a decimal point. Unreadable text is NaN, never a guess.
 export function numberOf(v) {
   if (typeof v === 'number') return v;
-  let s = String(v ?? '').trim().replace(/[\s\u00a0\u202f']/g, '');
+  const s = String(v ?? '').trim();
   if (!s) return NaN;
-  const comma = s.lastIndexOf(','); const dot = s.lastIndexOf('.');
-  if (comma >= 0 && dot >= 0) {
-    // both: the later one is the decimal mark
-    s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
-  } else if (comma >= 0) {
-    s = /^[-+]?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
-  } else if (/^[-+]?\d{1,3}(\.\d{3}){2,}$/.test(s)) {
-    s = s.replace(/\./g, ''); // "1.234.567"
-  }
-  return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
+  // Only remove a separator if every group contains exactly three digits.
+  // A pasted pair of values like "1 2" is not twelve hours.
+  if (/^[-+]?\d{1,3}(?:[ '\u00a0\u202f]\d{3})+(?:[.,]\d+)?$/.test(s)) return Number(s.replace(/[ '\u00a0\u202f]/g,'').replace(',', '.'));
+  if (/^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) return Number(s.replace(/,/g,''));
+  if (/^[-+]?\d{1,3}(?:\.\d{3})+(?:,\d+)$/.test(s) || /^[-+]?\d{1,3}(?:\.\d{3}){2,}$/.test(s)) return Number(s.replace(/\./g,'').replace(',', '.'));
+  return /^[-+]?(\d+[.,]?\d*|[.,]\d+)$/.test(s) ? Number(s.replace(',', '.')) : NaN;
 }
 
 // Report a bounded sample even when every row of a large file uses an unknown format.
@@ -89,14 +138,10 @@ export function noteInvalidPlaytime(report, title) {
   if (examples.length < 5) examples.push(title.slice(0, 80));
 }
 
-function minutesOf(row) {
-  const pick = (...keys) => keys.map(k => row[k]).find(v => v != null && (typeof v !== 'string' || v.trim()));
-  const m = pick('playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes');
-  const value = m ?? pick('playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played');
-  if (value === undefined) return 0; // a library can include games with no recorded time
+function readDuration(value, minutesColumn) {
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim();
-  if (m === undefined) {
+  if (!minutesColumn) {
     // Spreadsheet clocks may exceed 24 hours. Only seconds and minutes wrap.
     const clock = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(text);
     if (clock) return Number(clock[1]) * 60 + Number(clock[2]) + Math.round(Number(clock[3] || 0) / 60);
@@ -105,8 +150,35 @@ function minutesOf(row) {
   }
   const minutes = /(?:m|mins?|minutes?)$/i.test(text);
   const amount = numberOf(text.replace(/(?:m|mins?|minutes?|h|hrs?|hours?)$/i, ''));
-  if (!(amount >= 0) || (m !== undefined && /(?:h|hrs?|hours?)$/i.test(text))) return null;
-  return Math.round(amount * (m !== undefined || minutes ? 1 : 60));
+  if (!(amount >= 0) || (minutesColumn && /(?:h|hrs?|hours?)$/i.test(text))) return null;
+  return Math.round(amount * (minutesColumn || minutes ? 1 : 60));
+}
+
+function minutesOf(row, report, title) {
+  const pick = (...keys) => keys.map(k => row[k]).find(v => v != null && (typeof v !== 'string' || v.trim()));
+  const m = pick('playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes');
+  const h = pick('playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played');
+  const value = m ?? h;
+  if (value === undefined) {
+    const seconds = pick('playtime_seconds', 'seconds_played');
+    if (seconds === undefined) return 0; // a library can include games with no recorded time
+    if (!['number','string'].includes(typeof seconds)) return null;
+    const amount = numberOf(seconds);
+    return amount >= 0 ? Math.round(amount / 60) : null;
+  }
+  const total = readDuration(value, m !== undefined);
+  if (total === null) return null;
+  // An export has exact minutes and hours rounded to a tenth (up to 3 minutes
+  // apart). A homemade sheet can instead mean two parts of the same clock.
+  if (m !== undefined && h !== undefined && total <= MAX_ROW_MINUTES && (report.warnings?.length || 0) < 5) {
+    const hours = readDuration(h, false);
+    if (hours !== null && Math.abs(hours - total) > 3) {
+      const example = hours % 60 === 0 && total < 60 && hours <= MAX_ROW_MINUTES
+        ? `${hours/60}:${String(total).padStart(2,'0')}` : '2:15';
+      (report.warnings ||= []).push(`${title.slice(0,80)} has different hour and minute totals. Using ${total} ${total === 1 ? 'minute' : 'minutes'}. To combine hours and minutes, use one hours column in clock format, like ${example}.`);
+    }
+  }
+  return total;
 }
 
 /**
@@ -392,15 +464,22 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
     return id;
   };
+  const titleOf = row => {
+    for (const value of [row.title, row.name, row.game]) {
+      if (typeof value === 'string' && value.trim()) return value.trim();
+      if (Number.isFinite(value)) return String(value);
+    }
+    return '';
+  };
   const fileHand = new Set();
   for (const row of rows) {
-    if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(str(row.title || row.name || row.game).trim()));
+    if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(titleOf(row)));
   }
 
   return tx(db, () => {
     for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) { res.skipped++; continue; }
-      const title = str(row.title || row.name || row.game).trim();
+      const title = titleOf(row);
       if (!title) { res.skipped++; continue; }
       const platform = canonicalPlatform(String(row.platform || row.source || 'import')) || 'import';
       const norm = normalizeTitle(title);
@@ -415,7 +494,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         (res.warnings ||= []).push(`A row whose title runs over several lines (${title.slice(0, 40).replace(/\s+/g, ' ')}…) was left out: a quote in the file may be left open`);
         res.skipped++; continue;
       }
-      const duration = minutesOf(row);
+      const duration = minutesOf(row, res, title);
       if (duration === null) noteInvalidPlaytime(res, title);
       // Keep usable sessions, metadata and previous hours even if the total is broken.
       const reported = duration ?? 0;
@@ -426,7 +505,20 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // never in the future (a date-only "today" is noon; a later date is no evidence)
       const lp = toTime(row.last_played || row.last_played_at, { span: 'end' });
       let lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;
-      const sessions = Array.isArray(row.sessions) ? row.sessions.filter((x) => x && typeof x === 'object') : [];
+      // Validate once before matching copies. A bad session must not even
+      // influence which copy receives the other rows in this file.
+      const sessions = Array.isArray(row.sessions) ? row.sessions.filter(s => {
+        const value = s?.minutes;
+        const minutes = typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()))
+          ? Math.round(Number(value)) : 0;
+        const start = toTime(s?.started_at || s?.date || s?.start);
+        if (minutes > 0 && minutes <= MAX_ROW_MINUTES && start && endOf(s, start, minutes) <= now + 5 * MIN) return true;
+        res.skipped_sessions = (res.skipped_sessions || 0) + 1;
+        const examples = res.skipped_session_titles ||= [];
+        const example = title.slice(0, 80);
+        if (examples.length < 5 && !examples.includes(example)) examples.push(example);
+        return false;
+      }) : [];
       res.games++;
 
       // a playthrough you typed (Vestigo's own export): a copy of its own again, once
@@ -735,8 +827,6 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const start = toTime(s.started_at || s.date || s.start);
         if (minutes <= 0 || !start) continue;
         const end = endOf(s, start, minutes);
-        // tracked play never lies in the future: its minutes stay in the file's total, as history
-        if (end > now + 5 * MIN) { res.skipped_sessions = (res.skipped_sessions || 0) + 1; continue; }
         const k = `${start}:${minutes}`;
         // joined to hand-logged play: a session mostly covering one you logged is that one
         if (have.has(k)) { replay?.exact(start,minutes); continue; }

@@ -309,7 +309,33 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
 .btn:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); }
 .btn:active { transform: scale(.97); }
 .btn svg { width: 17px; height: 17px; }
-#import > label.btn { white-space: normal; text-align: center; padding-block: 8px; } /* a long label wraps on a narrow phone */
+#import { overflow-wrap:anywhere; }
+#import .imp-intro { margin:0 0 16px; }
+.imp-upload { display:grid; gap:8px; padding:16px; text-align:center; border:1px solid var(--line); background:var(--bg2); border-radius:14px; }
+.imp-upload .btn { min-height:46px; cursor:pointer; }
+.imp-upload .btn:focus-within { outline:2px solid var(--text); outline-offset:3px; }
+#import > details { border-top:1px solid var(--line); }
+#import > details > summary { padding:14px 2px; font-weight:600; cursor:pointer; }
+#import #imp-paste { margin-top:10px; border-top:0; }
+#import #imp-text { width:100%; min-height:100px; font-size:1rem; }
+#import #imp-go { margin-block:10px 16px; }
+.imp-guide { font-size:.91rem; }
+.imp-guide pre { font-size:.84rem; white-space:pre-wrap; padding:12px; border-radius:10px; background:var(--bg2); }
+.imp-guide p { margin:0 0 14px; }
+#imp-r:not(:empty) { margin:6px 0 16px; scroll-margin-top:85px; }
+@media (max-width:860px) {
+  #imp-r:not(:empty), #imp-r .btn, #imp-text, #imp-go {
+    scroll-margin-block:calc(var(--chrome-top) + 12px) calc(var(--nav-h) + var(--safe-b) + 12px);
+  }
+}
+#imp-r .btn { min-height:44px; white-space:normal; }
+#imp-r .card { overflow-wrap:anywhere; }
+.imp-totals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:12px 0 6px; }
+.imp-totals > div { padding:10px; background:var(--bg2); border-radius:10px; font-variant-numeric:tabular-nums; }
+.imp-totals strong { display:block; font-size:1.12rem; }
+.imp-totals > div + div { background:color-mix(in oklab,var(--accent) 12%,var(--bg2)); }
+.imp-totals > div + div strong { color:color-mix(in srgb,var(--text) 70%,var(--accent-ink)); }
+#imp-r { --warn:color-mix(in srgb,var(--text) 58%,#e07a16); --bad:color-mix(in srgb,var(--text) 53%,#f44949); --good:color-mix(in srgb,var(--text) 57%,#00aa72); }
 .btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); box-shadow: 0 8px 20px -10px var(--accent); }
 /* hover moves the fill away from its ink, so the contrast only grows */
 .btn.primary:hover { filter: brightness(.92); }

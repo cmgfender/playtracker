@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
 import { pipeline } from 'node:stream';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { dataVersion } from '../../services/stats.js';
 import path from 'node:path';
 import { importRows, exportChunks, parseCsv } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -26,16 +27,49 @@ import { BRAND } from '../../brand.js';
 export function register(r, app, ctx) {
   const { dry, copyBeforeImport, db, settings, canDownload, NEEDS_PASSWORD } = ctx;
 
-  // Commit the rows, status changes and derived history together. A crash
-  // between those steps used to leave played games on the wish list.
-  function importBatch(c, apply) {
+  // A confirmation belongs to the file and the library the person reviewed.
+  // Keep only short-lived references and digests, never a copy of the upload.
+  const reviews = new Map();
+  let reviewedVersion;
+  const stale = () => { throw new HttpError(412, 'This preview is out of date. No games were imported. Preview again to check what will change.'); };
+  const fingerprint = c => createHash('sha256')
+    .update(JSON.stringify([c.req.url.split('?')[0], c.rawType])).update(c.rawBuffer).digest('hex');
+  // Count what Library counts. A file can contain multiple copies of a game,
+  // excluded hours or a replay of sessions the library already has.
+  const totals = () => db.prepare(`SELECT COUNT(DISTINCT game_id) games,
+    COALESCE(SUM(CASE WHEN excluded=0 THEN playtime_min END),0) minutes,
+    COALESCE(SUM(CASE WHEN excluded=1 THEN playtime_min END),0) excluded_minutes
+    FROM entries`).get();
+  const importQuery = {
+    dry_run: 'true previews changes and returns preview_id',
+    if_preview: 'Send preview_id to confirm the same file against the same library. A stale preview returns 412.',
+  };
+  async function importBatch(c, apply, needsCopy = true) {
     const preview = dry(c);
+    const id = c.query.if_preview;
+    const version = dataVersion(db);
+    // Rolling back a preview also advances SQLite's total_changes. Keep other
+    // tabs valid across those rollbacks, but discard reviews after a real edit.
+    if (version !== reviewedVersion) reviews.clear();
+    const ticket = reviews.get(id);
+    if (id !== undefined && (preview || !ticket || ticket.until <= Date.now() || ticket.digest !== fingerprint(c))) stale();
+    const backup = !preview && needsCopy ? await copyBeforeImport(c) : null;
     const result = tx(db, () => {
+      if (id !== undefined && (reviews.get(id) !== ticket || ticket.until <= Date.now() || reviewedVersion !== dataVersion(db))) stale();
+      const before = totals();
       const out = apply();
       fulfilWishes(db);
-      return out;
+      return { ...out, library: { before, after: totals() } };
     }, { preview });
-    return preview ? { ...result, dry_run:true } : result;
+    if (!preview) {
+      reviews.clear();
+      return { ...result, ...(backup ? { backup: backup.name } : {}) };
+    }
+    reviewedVersion = dataVersion(db);
+    const previewId = randomUUID();
+    if (reviews.size >= 16) reviews.delete(reviews.keys().next().value);
+    reviews.set(previewId, { digest: fingerprint(c), until: Date.now() + 15 * 60_000 });
+    return { ...result, dry_run:true, preview_id:previewId };
   }
 
   // ---------- import / export / backup ----------
@@ -50,40 +84,35 @@ export function register(r, app, ctx) {
     if (rows.length && !rows.some((x) => x && typeof x === 'object' && ['title', 'name', 'game'].some((k) => k in x))) {
       throw new HttpError(400, `This file has no title column. Name the column with the game titles "title" (see Settings › Import for the columns ${BRAND.name} reads).`);
     }
-    // like every import: a copy of the library first, the way back from a file that was wrong
-    const backup = rows.length ? await copyBeforeImport(c) : null;
-    const out = importBatch(c, () => {
+    return importBatch(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
-    });
-    return { ...out, ...(backup ? { backup: backup.name } : {}) };
-  }, { query: { dry_run: 'true = report what would happen without changing anything' }, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
+    }, rows.length > 0);
+  }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
     if (!isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
     const tables = gameTrackTables(readZip(buf));
-    const backup = await copyBeforeImport(c);
-    const out = importBatch(c, () => importGameTrack(db, tables, { settings: settings.all() }));
+    const out = await importBatch(c, () => importGameTrack(db, tables, { settings: settings.all() }));
     // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check
     if (out.matches && !out.dry_run) app.igdb?.kick?.();
-    return { ...out, ...(backup ? { backup: backup.name } : {}) };
-  }, { query: { dry_run: 'true = preview only' }, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip)', bodyType: ['application/zip'], bigBody: true, binary: true });
+    return out;
+  }, { query: importQuery, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip)', bodyType: ['application/zip'], bigBody: true, binary: true });
 
   r.post('/api/v1/import/yamtrack', async (c) => {
     const text = c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : null;
     if (text == null) throw new HttpError(400, 'Send the Yamtrack CSV (Content-Type: text/csv)');
-    const backup = await copyBeforeImport(c);
-    const out = importBatch(c, () => {
+    const out = await importBatch(c, () => {
       const res = importYamtrack(db, text, { settings: settings.all() });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return res;
     });
     if (out.matches && !out.dry_run) app.igdb?.kick?.();
-    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+    return out;
   }, {
-    query: { dry_run: 'true = preview only' }, bodyType: ['text/csv'], bigBody: true,
+    query: importQuery, bodyType: ['text/csv'], bigBody: true,
     summary: 'Import a Yamtrack CSV export (Settings › Import / Export in Yamtrack). Its games join the library like any import (time only grows, empty status / rating / notes filled, untracked hours become dated history); Yamtrack\'s IGDB ids match games IGDB has not. Other media are skipped. A copy of the library is saved first.',
     body: 'the CSV text (Content-Type: text/csv)',
     returns: 'the import summary plus { yamtrack_rows, yamtrack_games, other_media, matches, backup? }',
@@ -93,8 +122,7 @@ export function register(r, app, ctx) {
     if (!isTrueAchievements(c.body)) throw new HttpError(400, 'Send the TrueAchievements collection the TrueAchievements tool copied ({ source: "trueachievements", games: [...] })');
     // ENGINE-12: a file from a newer version of the tool may mean something else by its fields
     if (Number(c.body.version) > 1) throw new HttpError(400, `This TrueAchievements file was made by a newer version of the tool (version ${Number(c.body.version)}). Update ${BRAND.name}, then import it again.`);
-    const backup = await copyBeforeImport(c);
-    const out = importBatch(c, () => {
+    const out = await importBatch(c, () => {
       const res = importTrueAchievements(db, c.body, { settings: settings.all() });
       if (res.import) res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       // (the games it brought back have no time: with "Assume their hours" on they get an estimate,
@@ -103,9 +131,9 @@ export function register(r, app, ctx) {
       return res;
     });
     if (out.created && !out.dry_run) app.igdb?.kick?.();
-    return { ...out, ...(backup ? { backup: backup.name } : {}) };
+    return out;
   }, {
-    query: { dry_run: 'true = preview only' }, bigBody: true,
+    query: importQuery, bigBody: true,
     summary: 'Import your TrueAchievements game collection (copied with public/tools/trueachievements.js). Xbox titles your account syncs gain unlock times and achievements the platform has not listed; played games Xbox no longer lists (its 1000-title limit) become imported Xbox copies with their achievements and time played. A copy of the library is saved first.',
     body: '{ source: "trueachievements", games: [{ title, platform, achievements_won, gamerscore_won, minutes, started, last_win, achievements: [{ ta_id, name, points, unlocked, unlocked_at }] }] }',
     returns: '{ games, matched, matched_by_title, matched_by_score, joined_imported?, created, joined, skipped, achievements_imported, achievements_matched, achievements_updated, history_minutes, created_titles, import, backup? }',
