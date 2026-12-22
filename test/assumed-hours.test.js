@@ -4,7 +4,7 @@
 // as 'assumed' everywhere. Off (the default) leaves nothing behind.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { assume, unlockPlay, MAX_TYPICAL, XBOX_COUNTS_FROM } from '../src/services/assumed.js';
+import { assume, unlockPlay, MAX_TYPICAL, XBOX_COUNTS_FROM, OTHER_BUILDS } from '../src/services/assumed.js';
 import { paceStats } from '../src/services/insights.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession, assertInvariants } from './suite/helpers/sessions-stats-harness.js';
 
@@ -277,6 +277,12 @@ describe('assumed hours beside another build of the same game', () => {
   test('no estimate where another build of the same generation already counts time; a 360 build beside a One build keeps its own', () => {
     assert.deepEqual(sources(), [`assumed:${entry['re-360']}`]);
     assertInvariants(h);
+  });
+
+  test('looking for the other builds reads the game\'s copies, not the whole library once per game', () => {
+    // (3,000 Xbox games took a second to plan and 20,000 took 40: every one of them read every synced entry)
+    const plan = h.db.prepare(`EXPLAIN QUERY PLAN ${OTHER_BUILDS}`).all(1, 'xbox', 2).map((r) => r.detail).join(' ');
+    assert.match(plan, /USING INDEX entries_(platform_)?game /, plan);
   });
 
   test('an estimate made before goes once the other build reports time (the repair on the next sync)', () => {

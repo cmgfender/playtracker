@@ -162,6 +162,11 @@ function xboxGen(e) {
   return devices.map(String).includes('Xbox360') ? '360' : 'modern';
 }
 
+// The game's other copies on the platform that report time. (+account_id: left to itself SQLite reads
+// every synced entry for it, the whole library once per game.)
+export const OTHER_BUILDS = `SELECT id, ext_id, meta FROM entries WHERE game_id = ? AND platform = ? AND id != ? AND +account_id IS NOT NULL
+  AND excluded = 0 AND playtime_min > 0`;
+
 export function planAssumed(db) {
   const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.playtime_min, e.last_played_at, e.first_seen_at, g.status,
       (g.status IN ('beaten', 'completed') OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL) ever_finished,
@@ -179,8 +184,7 @@ export function planAssumed(db) {
     ORDER BY e.id`).all();
   const times = db.prepare('SELECT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at');
   const genresOf = db.prepare("SELECT name FROM game_tags WHERE game_id = ? AND kind = 'genre' ORDER BY name");
-  const timed = db.prepare(`SELECT id, ext_id, meta FROM entries WHERE game_id = ? AND platform = ? AND id != ? AND account_id IS NOT NULL
-    AND excluded = 0 AND playtime_min > 0`);
+  const timed = db.prepare(OTHER_BUILDS);
   const rarestBefore = db.prepare('SELECT MIN(rarity) r FROM achievements WHERE entry_id = ? AND unlocked = 1 AND rarity > 0 AND unlocked_at < ?');
   const items = [];
   let noTypical = 0;
@@ -191,16 +195,14 @@ export function planAssumed(db) {
     // another Xbox build of the game on the same console generation already counts the time (Xbox
     // keeps a title per build, and its count can sit on one while the achievements sit on another:
     // MGS V's 71 h on the PC title, its unlocks on the One title - one play, not two)
-    if (r.platform === 'xbox') {
-      const gen = xboxGen(r);
-      if (gen && timed.all(r.game_id, r.platform, r.id).some((x) => xboxGen(x) === gen)) continue;
-    }
     // Time Xbox does report for an Xbox 360 game is its play on a newer console only: a 360 never
     // reported any. Unlocks from before a newer console could run the game are play that count
     // leaves out (15 achievements over six evenings in 2012, and "31 minutes played"): those
     // years are assumed from those unlocks alone, up to the last of them.
     const earlier = r.playtime_min > 0;
-    if (earlier && xboxGen(r) !== '360') continue;
+    const gen = r.platform === 'xbox' ? xboxGen(r) : null;
+    if (earlier && gen !== '360') continue;
+    if (gen && timed.all(r.game_id, r.platform, r.id).some((x) => xboxGen(x) === gen)) continue;
     const all = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
     const unlocks = earlier ? all.filter((t) => t < XBOX_COUNTS_FROM) : all;
     if (earlier && !unlocks.length) continue;
