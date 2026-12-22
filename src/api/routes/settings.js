@@ -50,7 +50,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
     summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
     returns: '{ enabled, games, minutes (what the library calls for), no_typical (games IGDB has no typical time for), counted_games, counted_minutes (in your totals now), '
-      + 'by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. Each is IGDB\'s typical time for the game x the share of its achievements you unlocked, '
+      + 'by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. Each weighs IGDB\'s typical time for the game x the share of its achievements you unlocked with the days you unlocked them on, '
       + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>, meta.assumed says how it was worked out) and history of basis "assumed".',
   });
 

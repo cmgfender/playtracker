@@ -409,14 +409,14 @@ test('TrueAchievements: an Xbox 360 game it brings back gets assumed hours like 
     reconcileAssumed(d, set);
     const assumed = d.prepare("SELECT * FROM entries WHERE ext_id = ?").get(`assumed:${copy.id}`);
     assert.ok(assumed, 'the copy gets assumed hours');
-    assert.equal(assumed.playtime_min, 600, 'half its achievements of a 20-hour completion');
+    assert.equal(assumed.playtime_min, 250, 'half its achievements of a 20-hour completion, unlocked on two days');
     assert.equal(assumed.game_id, copy.game_id);
     // Xbox lists the title later: the copy becomes the Xbox title, and the estimate follows it (one, not two)
     tx(d, () => applyItems(d, ac, [{ extId: '2', title: 'Halo 3', playtimeMin: 0, lastPlayedAt: NOW - DAY, meta: { devices: ['Xbox360'], beyond_cap: true } }], { settings: set.all(), now: NOW + DAY }));
     reconcileAssumed(d, set);
     const all = d.prepare("SELECT ext_id, playtime_min FROM entries WHERE ext_id LIKE 'assumed:%'").all();
     assert.equal(all.length, 1);
-    assert.equal(all[0].playtime_min, 600);
+    assert.equal(all[0].playtime_min, 250);
     // the setting off: nothing assumed
     set.set({ assumed_hours: false });
     reconcileAssumed(d, set);

@@ -751,7 +751,7 @@ function hoursLine(e, g) {
   const a = e.meta?.assumed;
   if (isAssumed(e)) {
     return `<i class="dot basis-assumed" aria-hidden="true"></i>${a?.floor ? 'A guess: you marked it finished, so its typical main story (IGDB)'
-      : a ? `A guess: ${a.unlocked} of ${a.total} achievements × ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)` : 'A guess from its achievements'}`;
+      : a ? `A guess: ${a.unlocked} of ${a.total} achievements${a.unlock_days ? `, earned on ${plural(a.unlock_days, 'day')}` : ''}, and ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)${a.capped ? ', held to what those days could hold' : ''}` : 'A guess from its achievements'}`;
   }
   const h = e.history;
   const tracked = Math.max(0, e.playtime_min - (h?.minutes || 0));
