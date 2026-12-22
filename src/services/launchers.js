@@ -8,7 +8,8 @@
 // (play, a status, a favourite); the rest are counted in `left_out`.
 // =====================================================================
 import { HttpError } from '../util.js';
-import { parseCsv, MAX_IMPORT_ROWS } from './importer.js';
+import { parseCsv, numberOf, readDuration, MAX_IMPORT_ROWS } from './importer.js';
+import { normalizeTitle } from './titles.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 
 const MAX_FILES = 20_000;
@@ -141,10 +142,11 @@ export function dateReader(values) {
 function together(rows) {
   const by = new Map();
   for (const r of rows) {
-    const k = `${r.platform || ''}|${r.title.toLowerCase()}`;
+    // ("Pokémon" and "Pokemon" are one game to the importer too, which would keep only the longer time)
+    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}`;
     const had = by.get(k);
     if (!had) { by.set(k, { ...r }); continue; }
-    had.playtime_minutes = (had.playtime_minutes || 0) + (r.playtime_minutes || 0);
+    if (had.playtime_minutes != null || r.playtime_minutes != null) had.playtime_minutes = (had.playtime_minutes || 0) + (r.playtime_minutes || 0);
     had.play_count = (had.play_count || 0) + (r.play_count || 0) || undefined;
     if (r.last_played && (!had.last_played || r.last_played > had.last_played)) had.last_played = r.last_played;
     if (r.first_played && (!had.first_played || r.first_played < had.first_played)) had.first_played = r.first_played;
@@ -261,19 +263,22 @@ function playnite(csv) {
   const date = dateReader(csv.flatMap((r) => [r.last_played, r.added]));
   for (const g of csv) {
     const time = String(g.time_played || g.playtime || '').trim();
+    // Playnite counts in seconds ("72,000" and "7200.5" too); a time written out ("12h 30m", "4:05") is read as it says
+    const seconds = numberOf(time);
+    const played = seconds >= 0 ? minutes(seconds) : readDuration(time);
     // the store, unless the game is on a console (an emulated game has no store worth naming)
     const on = String(g.platforms || g.platform || '').split(/[,;|]/)[0];
     const system = platformKey(on);
     const store = platformKey(String(g.sources || g.source || '').split(/[,;|]/)[0]);
     const row = {
       title: g.name || '', platform: (store && (!system || ['pc', 'mac'].includes(system)) ? store : system || store) || 'pc',
-      // Playnite counts in seconds; a time written out ("12h 30m", "4:05") is read as it says
-      ...(/^\d+$/.test(time) ? { playtime_minutes: minutes(time) } : { playtime: time || undefined }),
+      // (one that can't be read goes on as it is, for the importer to name)
+      ...(played != null || !time ? { playtime_minutes: played ?? 0 } : { playtime: time }),
       last_played: date(g.last_played), date_added: date(g.added), status: PLAYNITE_STATUS[lower(g.completion_status)],
       favorite: yes(g.favorite) || undefined, hidden: yes(g.hidden) || undefined, play_count: Number(g.play_count) || undefined,
       rating: Number(g.user_score) > 0 && Number(g.user_score) <= 100 ? Number(g.user_score) / 10 : undefined,
     };
-    if (row.title && (worth(row) || (row.playtime && !/^0/.test(row.playtime)))) rows.push(row); else left++;
+    if (row.title && (worth(row) || row.playtime)) rows.push(row); else left++;
   }
   return { rows, left_out: left };
 }
@@ -452,9 +457,11 @@ export function appJson(j) {
   return null;
 }
 function finish(source_app, out) {
-  const rows = together(out.rows);
+  // (a name with nothing to see in it, only spaces or control characters, is no game's)
+  const read = out.rows.filter((r) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(r.title));
+  const rows = together(read);
   if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This library has ${rows.length.toLocaleString('en-US')} played games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}.`);
-  return { notes: [], ...out, source_app, rows };
+  return { notes: [], ...out, left_out: (out.left_out || 0) + out.rows.length - read.length, source_app, rows };
 }
 
 /** The files of one app ([{ name, text }], names with their folders) as { source_app, rows, left_out, notes }. */

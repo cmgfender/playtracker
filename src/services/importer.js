@@ -138,7 +138,8 @@ export function noteInvalidPlaytime(report, title) {
   if (examples.length < 5) examples.push(title.slice(0, 80));
 }
 
-function readDuration(value, minutesColumn) {
+/** A time as text ("12h 30m", "4:05", "12.5" hours) in minutes; null when it is none. */
+export function readDuration(value, minutesColumn = false) {
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim();
   if (!minutesColumn) {

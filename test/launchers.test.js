@@ -160,6 +160,22 @@ describe('importing', () => {
     assert.equal(new Date(list()[0].last).getMonth(), 2, 'March 4, not April 3');
   });
 
+  test('Playnite CSV: a time is read however it is written, and rows of one game add up', async () => {
+    const { body } = await csv(`Name,Sources,Platforms,Time Played,Last Played,Completion Status
+Grouped,GOG,PC (Windows),"72,000",,
+Decimal,GOG,PC (Windows),7200.5,,
+Written,GOG,PC (Windows),12h 30m,,
+Written,GOG,PC (Windows),2h,,
+Mixed,GOG,PC (Windows),12h 30m,,
+Mixed,GOG,PC (Windows),3600,,
+Pokémon Red,,Nintendo Game Boy,7200,,
+Pokemon Red,,Nintendo Game Boy,3600,,
+Unreadable,GOG,PC (Windows),a while,,
+`);
+    assert.deepEqual(Object.fromEntries(brief().map(([title, , m]) => [title, m])), { Grouped: 1200, Decimal: 120, Written: 870, Mixed: 810, 'Pokémon Red': 180, Unreadable: 0 });
+    assert.deepEqual(body.invalid_playtime_titles, ['Unreadable']);
+  });
+
   test('GOG Galaxy: minutes, one store named, several stores the whole game', async () => {
     steam([{ extId: '620', title: 'Portal 2', playtimeMin: 900, lastPlayedAt: NOW - 100 * DAY }]);
     const { body } = await csv('title\tgameMins\tlastPlayed\tplatformList\nPortal 2\t905\t2024-01-01 10:00:00\t"GOG\tSteam"\nCyberpunk 2077\t4000\t2024-01-01 10:00:00\tGOG\nOwned\t\t\tGOG\n');
