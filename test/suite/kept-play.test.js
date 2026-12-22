@@ -264,7 +264,7 @@ test('the years before stand while recent play changes: 120 changes on either si
       to3(findings(d, { range: '365d', limit: 50 })), to3(findings(d, { range: 'all', limit: 50 })), to3(computeStats(d, { range: 'all', group: 'month' }).hours), to3(yearRace(d)), to3(timeMachine(d, { minMinutes: 1 }))];
     const read = (d, i = 0) => JSON.stringify(i % 3 ? days(d) : [...days(d), ...pages(d)]);
     const to3 = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x));
-    const years = (d) => { const by = {}; for (const x of gameYears(d)) { const y = (by[`${x.game_id} ${x.y}`] ??= { m: 0, d: 0, f: x.f }); y.m += x.m; y.d += x.d; y.l = x.l; } return to3(by); };
+    const years = (d) => { const by = {}; for (const part of gameYears(d)) for (const x of part) { const y = (by[`${x.game_id} ${x.y}`] ??= { m: 0, d: 0, f: x.f }); y.m += x.m; y.d += x.d; y.l = x.l; } return to3(by); };
     const add = db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, kind, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'play', 'sync', ?)");
     const kept = { recent: 0, all: 0 };
     read(db);

@@ -21,12 +21,13 @@ export function playMonths(db) {
 }
 
 /**
- * Each year of each game's play that counts: [{ game_id, y (YYYY), m, e (of them estimated), f (first day),
- * l (last), d (days) }], a game's years in order. A year may come as two rows, its earlier months first:
- * the years before are not added up again for a day of play.
+ * Each year of each game's play that counts: [[{ game_id, y (YYYY), m, e (of them estimated), f (first day),
+ * l (last), d (days) }]], by game then year, in one or two such
+ * lists: the play of before the last few months, not added up again for a day of play, then that since (the
+ * year both have days of is in both).
  */
 export const gameYears = (db) => playMemo(db, 'game-years', () => playParts(db, 'game-years', (where) => db.prepare(`SELECT game_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-  FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY game_id, y ORDER BY game_id, y`).all()).flat());
+  FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY game_id, y ORDER BY game_id, y`).all()));
 
 /** Each game's first and last day of play that counts: Map game id -> { first, last }. */
 export const gameDays = (db) => playMemo(db, 'game-days', () => {

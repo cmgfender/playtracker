@@ -89,11 +89,11 @@ export function careerGames(db, { now = Date.now() } = {}) {
     // (a game only on your wish list is no part of your career: it is left out)
     const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, years: [], dated: 0 }]));
     // dated play, by game and year
-    for (const r of gameYears(db)) {
+    for (const part of gameYears(db)) for (const r of part) {
       const g = games.get(r.game_id);
       if (!g) continue;
       const year = Number(r.y); const y = g.years.at(-1);
-      // (this year's play comes in two rows: gameYears)
+      // (a year with days in both parts)
       if (y?.year === year) { y.minutes += r.m; y.estimated += r.e; y.last = r.l; y.days += r.d; } else g.years.push({ year, minutes: r.m, estimated: r.e, first: r.f, last: r.l, days: r.d });
       g.dated += r.m;
     }
