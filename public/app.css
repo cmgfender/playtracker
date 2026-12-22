@@ -792,7 +792,7 @@ pre.code { padding: 12px; overflow-x: auto; white-space: pre; display: block; }
 .acc-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 0.8125rem; line-height: 1.45; }
 /* Server release notes */
 .server-notes { margin-top: 16px; padding: 0; overflow-wrap: anywhere; scroll-margin-top: 80px; }
-.server-notes > summary { display: flex; align-items: center; gap: 10px; padding: 15px 18px; cursor: pointer; list-style: none; font-weight: 650; border-radius: inherit; }
+.server-notes > summary { display: flex; align-items: center; gap: 10px; padding: 15px 18px; cursor: pointer; list-style: none; font-weight: 600; border-radius: inherit; }
 .server-notes > summary::-webkit-details-marker { display: none; }
 .server-notes > summary svg { width: 18px; height: 18px; flex: none; color: var(--accent-ink); }
 .server-notes > summary svg:last-child { color: var(--muted); }
@@ -1251,7 +1251,7 @@ kbd svg { width: 11px; height: 11px; }
 .first-actions .btn > svg { flex: none; color: var(--accent-ink); }
 .first-actions .btn .grow { overflow-wrap: anywhere; }
 .first-actions .first-connect { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
-.first-detail { display: block; font-size: .8125rem; font-weight: 450; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+.first-detail { display: block; font-size: .8125rem; font-weight: 400; color: var(--muted); margin-top: 3px; line-height: 1.35; }
 .first-protect { margin: 16px 0 0; color: var(--muted); }
 .first-guide { margin-top: 14px; border-top: 1px solid var(--line); }
 .first-guide > summary { color: var(--accent-ink); cursor: pointer; padding-top: 14px; min-height: 44px; }
@@ -3287,7 +3287,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 
 /* Missing copies: make the account and the time at stake readable together. */
 .missing-source,.missing-since { display:block; overflow-wrap:anywhere; line-height:1.45 }
-.missing-source { color:var(--text); font-size:.9rem; font-weight:550; margin-bottom:3px }
+.missing-source { color:var(--text); font-size:.9rem; font-weight:600; margin-bottom:3px }
 .missing-since b { color:var(--accent-ink); font-weight:600 }
 .tidy-todo:has(.missing-source) .grow { min-width:0 }
 @media (max-width:540px) {
@@ -3307,7 +3307,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .bk-tools { flex:none; gap:3px }
 .bk-tools .btn { min-width:44px; padding-inline:8px }
 .bk-title { font-size:.96rem; line-height:1.35 }
-.bk-latest { font-size:.75rem; font-weight:650; color:var(--accent-ink); background:color-mix(in srgb,var(--accent) 13%,transparent); border-radius:6px; padding:2px 6px }
+.bk-latest { font-size:.75rem; font-weight:700; color:var(--accent-ink); background:color-mix(in srgb,var(--accent) 13%,transparent); border-radius:6px; padding:2px 6px }
 .bk-identity { min-width:0; overflow-wrap:anywhere }
 .bk-when,.bk-file { font-size:.84rem; color:var(--muted); line-height:1.45; font-variant-numeric:tabular-nums }
 .bk-when { margin-top:4px }
@@ -3343,7 +3343,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 /* Playtime is explained without opening an editor. */
 .hours-link:not([hidden]) { display:inline-flex; align-items:center; gap:4px; font-size:.875rem; min-height:44px; text-align:left; max-width:100%; line-height:1.35 }
 .hours-link[hidden] { display:none }
-.hours-sheet .hours-total { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 14px; font-weight:650; overflow-wrap:anywhere }
+.hours-sheet .hours-total { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 14px; font-weight:700; overflow-wrap:anywhere }
 .hours-sheet .hours-total b { font-size:1.6rem; font-variant-numeric:tabular-nums; letter-spacing:-.035em }
 .hours-sheet h3 { font-size:1rem; margin:20px 0 8px }
 .hours-sheet .hours-bar { display:flex; border-radius:8px; overflow:hidden; height:8px; margin:10px 0 }
