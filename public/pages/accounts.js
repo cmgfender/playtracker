@@ -2,7 +2,8 @@ import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, modal, confirmBox,
   rerender, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
 } from '../app.js';
-import { WD, emptyState, clockWords } from './shared.js';
+import { WD, emptyState, clockWords, accountLabels } from './shared.js';
+import { exactPlaytime } from '../playtext.js';
 
 import { reviewSave, uncertainSave } from './fix.js';
 import { BRAND } from '../brand.js';
@@ -77,12 +78,12 @@ function capabilityTable(info) {
     ${(c.limitations || []).length ? `<div class="small" style="margin-top:8px"><b>Limitations</b><ul style="margin:6px 0 0;padding-left:18px" class="muted">${c.limitations.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>` : ''}`;
 }
 
-export async function accountModal(platforms, existing = null) {
+export async function accountModal(platforms, existing = null, label = existing?.name) {
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
     const a = existing || { config: {}, name: info.label, enabled: true, schedule: null };
     modal({
-      title: existing ? `Edit ${esc(a.name)}` : `Connect ${esc(info.label)}`,
+      title: existing ? `Edit ${esc(label)}` : `Connect ${esc(info.label)}`,
       body: `<form class="stack" id="acc-f" autocomplete="off">
         ${info.about ? `<p class="small" style="margin:0"><b>What ${BRAND.name} reads:</b> ${esc(info.about)}</p>` : `<p class="small muted" style="margin:0">${esc(info.notes)}</p>`}
         ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.charAt(0).toLowerCase() + info.need.slice(1))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
@@ -257,7 +258,19 @@ export async function accountModal(platforms, existing = null) {
           }
         });
         el.querySelector('#acc-del')?.addEventListener('click', async () => {
-          if (!(await confirmBox(`Unlink ${esc(a.name)}? This removes ${esc(fmtMin(a.minutes || 0))} from this account, plus its sessions, notes on those sessions and achievements. Reconnecting may only restore totals.${!a.push && a.enabled ? ' To stop syncing without deleting anything, cancel and choose Pause.' : ''} Your other accounts and manual plays stay. Games with your status, date, rating, game notes, favorite, custom name or selected IGDB match stay too. This cannot be undone.`, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          // Counted play includes hidden titles. Excluded copies are removed
+          // too, even when this account contributes zero minutes to the total.
+          const time = [
+            a.minutes && `${exactPlaytime(a.minutes)} counted in your totals`,
+            a.excluded_minutes == null ? 'any excluded playtime' :
+              a.excluded_minutes && `${exactPlaytime(a.excluded_minutes)} excluded from totals`,
+          ].filter(Boolean).join(' and ');
+          const hidden = a.hidden_games ? ` This account includes ${plural(a.hidden_games,'hidden game')}.` : '';
+          const pause = !a.push && a.enabled ? ' To stop automatic checks and keep everything, cancel and choose Pause.' : '';
+          const message = `<strong>Unlink <bdi>${esc(label)}</bdi>?</strong> This cannot be undone.${hidden}<br><br>` +
+            `This removes ${time ? `<strong>${time}</strong>, plus ` : ''}this account’s sessions, session notes and achievements. Reconnecting may only restore totals.${pause}<br><br>` +
+            'Your other accounts and manual plays stay. Games with your own status, dates, rating, game notes, favorite, custom name or chosen IGDB match stay too.';
+          if (!(await confirmBox(message, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
           ++revision;
           el.inert=true;
           try {
@@ -308,7 +321,7 @@ function pausedWords(accs) {
     if (enabled.length) return 'Checks while the app is open, and in the background when iOS allows'+paused;
   }
   if (!off) return '';
-  if (off === accs.length) return off === 1 ? 'Paused: it is not checked until you resume it' : `All ${off} accounts are paused: nothing is checked until you resume one`;
+  if (off === accs.length) return off === 1 ? 'Paused: automatic checks are off until you resume it' : `All ${off} accounts are paused: automatic checks are off until you resume one`;
   return `${clockWords(scheduleWords(state.settings?.schedule_label))}, except ${off} paused`;
 }
 
@@ -341,19 +354,25 @@ export async function accounts(view, stale) {
   const quiet = (s) => s.status === 'ok' && !s.sessions_created && !s.games_new && !s.minutes_added && !s.baseline_minutes && !s.initial && !s.error;
   const nQuiet = syncs.filter(quiet).length;
   if (stale()) return;
+  const labels = accountLabels(accs);
   const scheduled = accs.filter(a => !a.push);
-  const schedule = accs.length && !scheduled.length ? 'Your tracker sends reports here. There’s no scheduled import.'
-    : `${esc(pausedWords(scheduled) || clockWords(scheduleWords(state.settings?.schedule_label)))}${scheduled.length < accs.length ? ' · Trackers send their own reports' : ''} · <a href="/settings" data-link class="link">change</a>`;
+  const canSyncAll = scheduled.some(a => a.enabled);
+  const mixed = scheduled.length && scheduled.length < accs.length;
+  const checks = pausedWords(scheduled) || clockWords(scheduleWords(state.settings?.schedule_label));
+  const schedule = accs.length && !scheduled.length
+    ? (accs.length === 1 ? 'Your tracker sends reports here.' : 'Your trackers send reports here.') + ' There’s no scheduled import.'
+    : `${!accs.length ? 'After you connect · ' : ''}${esc(mixed ? checks.replace('Checks every account','Checks linked platforms') : checks)}${mixed ? ' · Trackers send their own reports' : ''} · <a href="/settings" data-link class="link">change</a>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Accounts</h1><p>${schedule}</p></div>
-      <div class="row">${scheduled.length ? `<button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button>` : ''}<button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
+      <div class="row">${canSyncAll ? `<button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button>` : ''}<button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
     ${Array.isArray(historyRows) ? '' : '<p role="alert">Sync history is unavailable. <button id="retry-sync-history" class="btn sm">Try again</button></p>'}
     ${state.runtime === 'ios' && !window.vestigoApp?.demo && accs.some(a => a.enabled && !a.push) ? `<details class="card phone-sync-help" style="margin-bottom:14px"><summary style="cursor:pointer;font-weight:650;padding:10px 0">Will my play count if I close ${BRAND.name}?</summary>
       <p>Your saved games stay on this iPhone. If a service keeps a playtime total, ${BRAND.name} can catch up at the next sync. The exact times of separate sessions may be missing.</p>
       <p>iOS decides when to check in the background. If you swipe ${BRAND.name} away, open it again to resume checks. Tap <b>Sync now</b> below to check an account right away.</p></details>` : ''}
+    ${accs.some(a => labels.get(a.id) !== a.name) ? '<p class="small muted">Use Games to check which library belongs to each account. Choose Edit to give it a name you’ll recognize.</p>' : ''}
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
-        <div class="grow"><h2 class="ellipsis">${esc(a.name)}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'not checked while paused' : esc(clockWords(a.schedule_label))}${a.schedule && a.enabled ? ' <span class="badge">custom</span>' : ''}</div></div>
+        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(clockWords(a.schedule_label))}${a.schedule && a.enabled ? ' <span class="badge">custom</span>' : ''}</div></div>
         ${accountBadge(a)}</div>
       ${a.enabled && a.sign_in?.waiting ? '<div class="small">Your library is here. This sign-in is still coming from iCloud Keychain. Tap <b>Sync now</b> to check again, or edit this account to sign in here.</div>' : ''}
       ${!a.syncing && a.last_status === 'pending' ? `<div class="small muted">${esc(pendingSignIn(a))}</div>` : ''}
@@ -365,10 +384,13 @@ export async function accounts(view, stale) {
         const said = a.sign_in?.problem && a.last_error;
         return `<div class="small row wrap acct-signin" style="gap:8px;color:var(--${n.level === 'bad' ? 'bad' : 'warn'})">${said ? '<span class="grow"></span>' : `<span class="grow">${esc(n.text)}.</span>`}<button class="btn sm primary" data-edit="${a.id}">${icon('key')}${esc(n.act)}</button></div>`;
       })()}
-      ${a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
-      ${!a.push && a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(syncMessage(a.presence.error))}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>${state.runtime === 'ios' ? 'Live while open' : 'Live presence every ' + (Math.round(a.presence.interval_sec / 60) || 1) + ' min'}${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
+      ${a.push && !a.enabled ? '<p class="small muted">Reports are paused. Choose Resume, then send the latest totals from your tracker. Reports sent while paused aren’t saved.</p>' : ''}
+      ${a.enabled && a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
+      ${a.enabled && !a.push && a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(syncMessage(a.presence.error))}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>${state.runtime === 'ios' ? 'Live while open' : 'Live presence every ' + (Math.round(a.presence.interval_sec / 60) || 1) + ' min'}${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
-      <div class="meta"><div><b>${a.games ?? 0}</b><span>games</span></div><div><b>${fmtMin(a.minutes ?? 0, {precise:true})}</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>
+      <div class="meta"><div><b>${a.title_count ?? a.games ?? 0}</b><span>${(a.title_count ?? a.games) === 1 ? 'game' : 'games'}</span></div><div><b>${fmtMin(a.minutes ?? 0, {precise:true})}</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>
+      ${a.hidden_games || a.excluded_minutes ? `<p class="small muted">${[a.hidden_games && plural(a.hidden_games,'hidden game'), a.excluded_minutes && `${fmtMin(a.excluded_minutes,{precise:true})} excluded from totals`].filter(Boolean).join(' · ')}</p>` : ''}
+      ${a.push && a.enabled ? '<div class="small muted">Pause stops incoming reports and live updates. Your saved games stay.</div>' : ''}
       <div class="row wrap acct-acts">
         ${a.push ? '' : `<button class="btn sm${a.syncing ? ' loading' : ''}" data-sync="${a.id}" ${a.syncing ? 'disabled' : ''}>${icon('sync')}<span class="lbl" data-idle="Sync now">${a.syncing ? 'Syncing…' : 'Sync now'}</span></button>`}
         <button class="btn sm ghost" data-edit="${a.id}">${icon('edit')}Edit</button>
@@ -382,7 +404,7 @@ export async function accounts(view, stale) {
     <div class="card${syncs.length ? '' : ' hide'}" style="margin-top:16px"><div class="card-h"><h2>Sync history</h2></div>
       <div class="scroll-x"><table class="tbl stack sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
       ${syncs.map((s) => `<tr${quiet(s) ? ' class="sh-q"' : ''}><td class="nowrap">${fmtDate(s.started_at)} ${fmtTime(s.started_at)}<div class="tiny dim">${esc(s.trigger)}${s.initial ? ' · initial import' : ''}</div></td>
-        <td class="nowrap">${platDot(s.platform || 'custom')} ${esc(s.account_name || '—')}</td>
+        <td class="nowrap">${platDot(s.platform || 'custom')} ${esc(labels.get(s.account_id) || s.account_name || '—')}</td>
         <td>${s.status === 'ok' ? '<span class="badge good">ok</span>' : s.status === 'running' ? '<span class="badge accent pulse">running</span>' : s.status === 'warning' && importing(s.error) != null ? '<span class="badge accent">partial</span>' : `<span class="badge ${s.status === 'warning' ? 'warn' : 'bad'}">${esc(s.status)}</span>`}${s.error ? `<div class="tiny muted" style="max-width:260px">${esc(syncMessage(s.error))}</div>` : ''}</td>
         <td>${s.games_seen}${s.games_new ? ` <span class="tiny muted">(+${s.games_new})</span>` : ''}${s.details?.api ? `<div class="tiny dim">${plural(s.details.api.calls, 'call')}${s.details.api.rate_limited ? ` · ${s.details.api.rate_limited} rate-limited` : ''} · ${((s.duration_ms || 0) / 1000).toFixed(1)}s</div>` : ''}</td><td>${s.sessions_created ? `<a href="/sessions" data-link class="link">${s.sessions_created}</a>` : 0}</td><td>${fmtMin(s.minutes_added)}</td><td class="muted">${s.baseline_minutes ? fmtMin(s.baseline_minutes, { short: true }) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No syncs yet.</td></tr>'}
       </tbody></table></div>
@@ -417,12 +439,12 @@ export async function accounts(view, stale) {
           throw err;
         }
       }
-      if (b.dataset.edit) accountModal(platforms, accs.find((a) => a.id === Number(b.dataset.edit)));
+      if (b.dataset.edit) accountModal(platforms, accs.find((a) => a.id === Number(b.dataset.edit)), labels.get(Number(b.dataset.edit)));
       if (b.dataset.toggle) {
         const a = accs.find((x) => x.id === Number(b.dataset.toggle));
         const set = (account, enabled) => api(accountPath(account), { method: 'PATCH', body: { enabled } });
         const changed = await set(a, !a.enabled);
-        undoToast(`${a.name} ${a.enabled ? 'paused' : 'resumed'}`, () => set(changed, a.enabled), rerender);
+        undoToast(`${labels.get(a.id)} ${a.enabled ? 'paused' : 'resumed'}`, () => set(changed, a.enabled), rerender);
         rerender();
       }
     } catch (err) { fail(err); }

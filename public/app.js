@@ -1864,11 +1864,18 @@ async function syncAll() {
       return;
     }
     if (!r.started) {
-      // paused accounts aren't missing: say they are paused (only push accounts, or none: offer to connect one)
-      const accts = await api('/accounts').catch(() => []);
-      const list = Array.isArray(accts) ? accts : accts?.items || [];
-      if (list.some((a) => !a.enabled)) toast(list.every((a) => !a.enabled) ? 'All your accounts are paused' : 'Nothing to sync: your other accounts are paused', { action: { label: 'Accounts', run: () => navigate('/accounts') } });
-      else toast('No accounts to sync — connect one first', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } });
+      // Starting zero checks can mean there is nothing to pull, or that the
+      // saved accounts aren't available. Only an empty list calls for setup.
+      const accts = await api('/accounts').catch(() => null);
+      const list = Array.isArray(accts) ? accts : accts?.items;
+      const action = { label: 'Accounts', run: () => navigate('/accounts') };
+      if (!Array.isArray(list)) toast('Couldn’t check your accounts. Try again in Accounts.', { action });
+      else if (!list.length) toast('No accounts to sync. Connect one first.', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } });
+      else if (list.every(a => !a.enabled)) toast('All your accounts are paused', { action });
+      else if (list.every(a => a.push || !a.enabled)) {
+        const paused = list.some(a => !a.push);
+        toast(paused ? 'Automatic checks are paused. Trackers send their own reports.' : 'Trackers send their own reports. There’s nothing to sync here.', { action });
+      } else toast('No sync started. Check your accounts and try again.', { action });
       return;
     }
     toast(`Syncing ${plural(r.started, 'account')}…` + (r.waiting ? ` ${plural(r.waiting, 'account')} waiting for iCloud Keychain.` : ''));

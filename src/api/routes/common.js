@@ -77,6 +77,15 @@ export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform,
 export const ESTIMATES = new Set(['include', 'exclude', 'only']);
 export const estimatesParam = (q, settings) => (ESTIMATES.has(q.estimates) ? q.estimates : settings.get('stats_estimates') || 'include');
 
+// An explicit Sync now still works for a platform with scheduled checks
+// disabled. A custom tracker's updates all come from the sender.
+export function requireReportAccount(account) {
+  if (!account) throw new HttpError(404, 'Account not found');
+  if (providers[account.platform]?.push && !account.enabled) {
+    throw new HttpError(409, 'This tracker is paused. Resume it in Accounts, then send the latest totals again.');
+  }
+}
+
 export function requireFields(platform, config) {
   const p = providers[platform];
   if (!p) throw new HttpError(400, `Unknown platform "${platform}". Use one of: ${Object.keys(providers).join(', ')}`);

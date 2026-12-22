@@ -2318,15 +2318,16 @@ describe('Vestigo web UI (no password)', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('"Sync all" with only push accounts explains there is nothing to sync, and offers to add one without leaving the page', async () => {
+  test('"Sync all" with only push accounts explains reports and opens the existing accounts', async () => {
     const h = await visit('/');
     try {
       await h.page.locator('.side #sync-all-btn').click();
-      await toast(h.page, 'No accounts to sync');
+      await toast(h.page, 'Trackers send their own reports');
       assert.equal(new URL(h.page.url()).pathname, '/', 'still on Home');
-      await h.page.locator('#toasts .toast-act', { hasText: 'Add account' }).click();
+      await h.page.locator('#toasts .toast-act', { hasText: 'Accounts' }).click();
       await waitH1(h.page, 'Accounts');
-      await h.page.locator('.modal', { hasText: 'Connect an account' }).waitFor();
+      await h.page.locator('.acct').first().waitFor();
+      assert.equal(await h.page.locator('.modal:visible').count(), 0);
       clean(h);
     } finally { await h.close(); }
   });

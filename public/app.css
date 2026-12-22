@@ -592,6 +592,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .modal { width: min(560px, 100%); max-height: min(86dvh, 900px); overflow: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.8); animation: pop .18s cubic-bezier(.2,.9,.3,1.2); }
 .modal .mh { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 12px; background: var(--panel); }
 .modal .mb { padding: 4px 20px 20px; }
+.modal .mb bdi { overflow-wrap: anywhere; }
 .modal .mf { position: sticky; bottom: 0; display: flex; gap: 10px; justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--line); background: var(--panel); }
 @media (max-width: 600px) {
   .overlay { place-items: end stretch; padding: 0; }
@@ -650,13 +651,14 @@ button.link { background: none; border: 0; padding: 0; font: inherit; cursor: po
 
 /* account cards */
 .acct { display: flex; flex-direction: column; gap: 14px; }
+.acct h2 { overflow-wrap: anywhere; }
 .acct .meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .acct .meta div { background: var(--bg2); border-radius: 10px; padding: 8px 10px; }
 .acct .meta b { display: block; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
 .acct .meta span { font-size: 0.75rem; color: var(--muted); }
 
 /* empty / skeleton */
-.empty { text-align: center; padding: 48px 16px; color: var(--muted); }
+.empty { text-align: center; overflow-wrap: anywhere; padding: 48px 16px; color: var(--muted); }
 #login-error { color: var(--bad-ink); font-weight: 600; }
 #login-error:empty { margin: 0; }
 @media (max-width: 600px) {
@@ -1243,7 +1245,7 @@ kbd svg { width: 11px; height: 11px; }
 .ck-h .small { margin-right: auto; }
 .checklist { list-style: none; max-width: 760px; margin: 12px auto 0; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left; }
 .ck { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg2); }
-.ck > .grow { flex: 1 1 220px; }
+.ck > .grow { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .ck b { display: block; }
 .ck.active { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--bg2)); }
 .ck-n { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--line-strong); color: var(--muted); font-size: 0.8125rem; font-weight: 700; }
@@ -1253,7 +1255,7 @@ kbd svg { width: 11px; height: 11px; }
 .ck.done b { color: var(--muted); font-weight: 600; }
 .ck-acc { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .ck-acc li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.ck-acc li b { display: inline; color: var(--text); }
+.ck-acc li b { display: inline; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .ck-acc li.good span { color: var(--good-ink); }
 .ck-acc li.bad span { color: var(--bad-ink); }
 .checklist-card .ck-h { margin-top: 0; max-width: none; }
@@ -3326,7 +3328,8 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .hours-sheet li strong { margin-left:auto; font-variant-numeric:tabular-nums }
 .hours-sheet li .dot { margin-right:7px }
 .hours-sheet p { color:var(--muted); font-size:.88rem; line-height:1.5; margin:10px 0 0 }
-#lib-count { overflow-wrap:anywhere }
+#lib-count, #lib-private { overflow-wrap:anywhere }
+#lib-private .hours-link { display:block; text-align:left; margin-top:4px; }
 #lib-pills .active-filters { display:contents }
 @media (max-width: 860px) {
   #lib-filters:has(#lib-pills:not(:empty)) { flex-wrap:wrap; mask-image:none; overflow:visible }

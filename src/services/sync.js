@@ -1298,7 +1298,8 @@ export class SyncService {
         // as one sitting instead of a second session beside a hole of five minutes - unless another
         // game was played in between, or the title has no counter (its span is its session already).
         const back = rejoin ? db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1').get(account.id, String(p.extId)) : null;
-        if (back && back.session_id !== 0 && !lapsed.has(back.id) && now - back.ended_at <= rejoin && !account.state?.unmetered?.[back.ext_id]
+        if (back && back.ended_at > (account.state?.presence_resumed_at ?? -Infinity)
+          && back.session_id !== 0 && !lapsed.has(back.id) && now - back.ended_at <= rejoin && !account.state?.unmetered?.[back.ext_id]
           && !db.prepare('SELECT 1 FROM presence WHERE account_id = ? AND ext_id != ? AND COALESCE(ended_at, last_seen_at) > ? LIMIT 1').get(account.id, back.ext_id, back.ended_at)) {
           db.prepare('UPDATE presence SET ended_at = NULL, last_seen_at = ? WHERE id = ?').run(now, back.id);
           this.plog.info(`${account.platform}/${account.name} is back in ${p.title || p.extId}: the same session goes on`);

@@ -274,6 +274,8 @@ curl -X POST http://host:7720/api/v1/sessions -H "Authorization: Bearer vg_…" 
 curl -X POST "http://host:7720/api/v1/accounts/1/sync?wait=true" -H "Authorization: Bearer vg_…"
 ```
 
+**Pausing a custom tracker** keeps the games and hours already in Vestigo. While paused, the tracker’s report, presence and single-entry playtime requests return HTTP 409. Vestigo does not queue them. Resume the account in Accounts, then send the latest lifetime totals once. Send only current activity for presence. Resuming can include playtime earned during the pause because trackers report cumulative totals.
+
 Main endpoints:
 - **Library:** `games`, `games/:id`, `games/:id/merge`, `entries/:id` (exclude, split, move, push playtime)
 - **Achievements:** `games/:id/achievements` (the full list, each with its session), summaries on `games/:id`, `achievements` on every session, `stats/achievements`

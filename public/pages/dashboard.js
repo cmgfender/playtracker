@@ -229,9 +229,14 @@ function libraryOverview(life, headline) {
     return '/library' + (q.size ? '?' + q : '');
   };
   const tag = headline ? 'h1' : 'h2';
-  const total = life.total_minutes ? `${fmtMin(life.total_minutes, { precise:true })} total` : 'No playtime recorded yet';
+  const excludedOnly = !life.total_minutes && life.excluded_minutes > 0;
+  const total = life.total_minutes ? `${fmtMin(life.total_minutes, { precise:true })} total`
+    : excludedOnly ? `${fmtMin(life.excluded_minutes, { precise:true })} excluded from totals`
+    : life.games_played ? 'Hours unknown' : 'No playtime recorded yet';
   const allHidden = life.games > 0 && life.hidden_games === life.games;
   const about = allHidden ? 'All your games are hidden. View them without changing which games are hidden.'
+    : excludedOnly ? 'Your playtime is saved. Check which copies count before adding more hours.'
+    : !life.total_minutes && life.games_played ? 'Your progress counts even without hours. Add the time only if you remember it.'
     : !life.total_minutes ? 'Find a game to add past play, or log your next session.'
     : !life.sessions ? 'Past hours already count. This week shows only tracked sessions.'
     : '';
@@ -316,7 +321,7 @@ export async function dashboard(view, stale) {
     knownPlatNames = platNames;
     const ck = await checklistData(d.accounts, false, { platNames });
     if (stale()) return;
-    view.innerHTML = `<div class="page-h"><div><h1>Welcome to ${BRAND.name}</h1><p>${ck.accounts.length ? 'You can add games by hand while you wait for an import.' : 'Build your play history. Connecting an account is optional.'}</p></div></div>
+    view.innerHTML = `<div class="page-h"><div><h1>Welcome to ${BRAND.name}</h1><p>${ck.accounts.length ? 'You can also add games by hand at any time.' : 'Build your play history. Connecting an account is optional.'}</p></div></div>
       <div class="card onboard fade-in"><div id="checklist">${checklist(ck, { first: true })}</div></div>`;
     bindChecklist(view, false, syncing);
     return;
@@ -378,7 +383,7 @@ export async function dashboard(view, stale) {
       ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
     live: () => (d.playing_now?.length ? `<div class="card live-card"><div class="row wrap">${d.playing_now.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
-    suggest: () => d.lifetime.hidden_games === d.lifetime.games ? '' : '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
+    suggest: () => d.lifetime.hidden_games === d.lifetime.games || !d.lifetime.platforms.length ? '' : '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
     jump: () => (jump.length ? `<div class="card"><div class="card-h"><h2>Jump back in</h2><a href="/library?sort=trending" data-link>See all</a></div>
       <div class="carousel">${jump.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${fmtMin(g.recent_minutes)} in 2 wks</div></a>`).join('')}</div></div>` : ''),
     chart: () => `<div class="card"><div class="card-h"><h2>Last 30 days</h2><a href="/stats" data-link>Activity${arrow()}</a></div>

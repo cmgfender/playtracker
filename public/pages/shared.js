@@ -8,6 +8,19 @@ import { exactPlaytime, findGame } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 import { BRAND } from '../brand.js';
 
+// The display name is editable and need not be unique. Use the stable local
+// account number for lookalikes, including names that mimic a numbered label.
+export function accountLabels(accounts) {
+  const key = a => (a.name || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const counts = new Map();
+  for (const a of accounts) counts.set(key(a), (counts.get(key(a)) || 0) + 1);
+  return new Map(accounts.map(a => {
+    if (!key(a)) return [Number(a.id), `Account ${a.id}`];
+    const numbered = counts.get(key(a)) > 1 || /^account \d+(?: · |$)/.test(key(a));
+    return [Number(a.id), numbered ? `Account ${a.id} · ${a.name}` : a.name];
+  }));
+}
+
 // Explain the numbers already on screen. Opening this sheet is read-only and
 // needs no second request, so all values refer to the same library snapshot.
 export function showHours(life, { title, copies } = {}) {
