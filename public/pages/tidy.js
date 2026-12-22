@@ -80,7 +80,7 @@ export async function tidyPage(view, stale) {
   view.innerHTML = `<div class="page-h"><div><h1>Fill in dates and statuses</h1><p>${BRAND.name} looks over your whole library for what is missing or looks wrong. You see every change before it is made, and one Undo takes a whole batch back.</p></div></div>
     <div class="stack">
       <div class="tidy-find" role="search"><label class="tidy-search">${icon('search')}<span class="sr-only">Check one game</span>
-        <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game: everything ${BRAND.name} knows, and what to fix" aria-controls="tidy-hits"></label>
+        <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game" aria-controls="tidy-hits"></label>
         <div class="tidy-hits list" id="tidy-hits" hidden></div></div>
       <div class="kpis k4 tidy-meters">
         ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}

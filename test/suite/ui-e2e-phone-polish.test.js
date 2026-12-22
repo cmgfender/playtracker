@@ -1,0 +1,152 @@
+// Phone layout of the pages where a side column squeezed the words, or words were cut or ran into
+// their icon: Your plays, Fill in dates and statuses, cover badges, Settings, Duplicates, the
+// achievements list, Add past play, and the accessibility text sizes.
+// Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-phone-polish.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { seedDemo } from '../../src/demo.js';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil } from './helpers/ui-e2e-harness.js';
+
+const UI = { skip: skipReason || false };
+const SE = { width: 375, height: 667 };
+let browser; let guard; let S; let gameId; let doneId;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+  S = await startApp();
+  seedDemo(S.app.db);
+  gameId = S.app.db.prepare("SELECT id FROM games WHERE title = 'Hollow Knight'").get().id;
+  doneId = S.app.db.prepare("SELECT id FROM games WHERE favorite = 1 AND status = 'completed' LIMIT 1").get().id;
+});
+after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
+
+async function inApp(path, { root = 0 } = {}) {
+  const h = await openPage(browser, S.origin, { viewport: SE, colorScheme: 'light' });
+  await h.page.addInitScript((px) => {
+    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {} });
+    if (!px) return;
+    // Dynamic Type: the root size is known before app.js asks for it
+    new MutationObserver((_, o) => {
+      if (!document.documentElement) return;
+      o.disconnect();
+      document.documentElement.style.setProperty('font-size', `${px}px`, 'important');
+    }).observe(document, { childList: true });
+  }, root);
+  await h.page.goto(`${S.origin}${path}`);
+  await waitView(h.page);
+  await h.settle();
+  return h;
+}
+const width = (page, sel) => page.locator(sel).first().evaluate((e) => e.getBoundingClientRect().width);
+const noSideways = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing pushes the page sideways');
+
+describe('phone polish', UI, () => {
+  test('Your plays: the hours share the name\'s line and the details get the full width', async () => {
+    const { page, close } = await inApp(`/game/${gameId}`);
+    try {
+      const r = await page.locator('.play-row').first().evaluate((row) => {
+        const box = (s) => row.querySelector(s).getBoundingClientRect();
+        return { row: row.getBoundingClientRect(), name: box('.play-open'), amt: box('.amt'), what: box('.src-what') };
+      });
+      assert.ok(r.amt.top < r.name.bottom && r.amt.left >= r.name.right, 'hours beside the name');
+      assert.ok(r.what.top >= r.name.bottom - 1, 'details under it');
+      assert.ok(r.what.width > r.row.width * 0.75, `details are ${r.what.width} of ${r.row.width}`);
+      assert.ok(await page.locator('[data-status-guide].linkbtn svg').first().evaluate((e) => parseFloat(getComputedStyle(e).marginRight)) >= 3, 'the icon keeps a space from its words');
+      await noSideways(page);
+    } finally { await close(); }
+  });
+
+  test('Fill in dates and statuses: a suggestion\'s words are not squeezed by its button', async () => {
+    const { page, close } = await inApp('/librarian/checkup');
+    try {
+      const r = await page.locator('.tidy-quick').first().evaluate((e) => ({ all: e.getBoundingClientRect().width, words: e.querySelector('.grow').getBoundingClientRect(), btn: e.querySelector('.btn').getBoundingClientRect() }));
+      assert.ok(r.words.width > r.all * 0.75, `words are ${r.words.width} of ${r.all}`);
+      assert.ok(r.btn.top >= r.words.bottom - 1, 'the button is under them');
+    } finally { await close(); }
+  });
+
+  test('a check has one Back in the app', async () => {
+    const { page, close } = await inApp('/librarian/checkup/check/statuses');
+    try {
+      assert.equal(await page.locator('.top-back').isVisible(), true);
+      assert.equal(await page.locator('.tidy-back').first().isVisible(), false);
+    } finally { await close(); }
+  });
+
+  test('Library: the heart and Completed fit on a small cover', async () => {
+    for (const root of [0, 21]) {
+      const { page, close } = await inApp('/library', { root });
+      try {
+        const cut = await page.locator(`.tile[href="/game/${doneId}"] .flags`).first().evaluate((f) => {
+          const [heart, status] = [...f.querySelectorAll('.badge')];
+          const a = heart.getBoundingClientRect(); const b = status.getBoundingClientRect();
+          return { cut: status.scrollWidth > status.clientWidth + 1, overlap: a.right > b.left && a.bottom > b.top };
+        });
+        assert.deepEqual(cut, { cut: false, overlap: false }, `root ${root || 'default'}`);
+      } finally { await close(); }
+    }
+  });
+
+  test('Settings: a row\'s value is read in full, and the search field has room under it', async () => {
+    const { page, close } = await inApp('/settings');
+    try {
+      const cut = await page.evaluate(() => [...document.querySelectorAll('.set-row .set-val')].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+      assert.deepEqual(cut, []);
+      assert.ok(await page.locator('.set-search').evaluate((e) => parseFloat(getComputedStyle(e).marginBottom)) >= 10);
+    } finally { await close(); }
+  });
+
+  test('Duplicates: every card keeps its distance, with the settled one moved last', async () => {
+    const { page, close } = await inApp('/librarian/duplicates');
+    try {
+      const gaps = await page.locator('.stack:has(> [data-dup])').evaluate((s) => {
+        const r = [...s.children].map((e) => e.getBoundingClientRect()).filter((x) => x.height).sort((a, b) => a.top - b.top);
+        return r.slice(1).map((x, i) => Math.round(x.top - r[i].bottom));
+      });
+      assert.ok(gaps.length && gaps.every((g) => g >= 10), JSON.stringify(gaps));
+    } finally { await close(); }
+  });
+
+  test('Achievements: a wrapped line never starts with the separator', async () => {
+    const { page, close } = await inApp('/achievements');
+    try {
+      const bad = await page.evaluate(() => [...document.querySelectorAll('.ach-sub > span:last-child')].filter((s) => {
+        const n = s.firstChild; const at = n?.data?.indexOf('·') ?? -1;
+        if (at < 0) return false;
+        const g = document.createRange(); g.setStart(n, at); g.setEnd(n, at + 1);
+        return Math.abs(g.getBoundingClientRect().left - s.parentElement.getBoundingClientRect().left) < 2;
+      }).length);
+      assert.equal(bad, 0);
+    } finally { await close(); }
+  });
+
+  test('Add past play grows with the text size', async () => {
+    const size = async (root) => {
+      const { page, close } = await inApp(`/game/${gameId}`, { root });
+      try {
+        await page.getByText('Add past play').first().tap();
+        await page.locator('.ap-opt').first().waitFor();
+        await noSideways(page);
+        return await page.locator('.ap-opt').first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+      } finally { await close(); }
+    };
+    assert.ok(await size(28) >= 26);
+  });
+
+  test('accessibility sizes: names wrap instead of ending in dots, platforms and accounts read as rows', async () => {
+    let h = await inApp('/stats', { root: 28 });
+    try {
+      await waitUntil(() => h.page.locator('.st-plat').count(), { message: 'platforms drawn' });
+      assert.equal(await h.page.locator('.hbar .ellipsis').first().evaluate((e) => e.scrollWidth > e.clientWidth + 1), false);
+      const oneLine = await h.page.locator('.st-plat .grow').evaluateAll((l) => l.every((e) => { const g = document.createRange(); g.selectNodeContents(e); return g.getClientRects().length === 1; }));
+      assert.ok(oneLine, 'a platform\'s name stays on one line');
+      await noSideways(h.page);
+    } finally { await h.close(); }
+    h = await inApp('/accounts', { root: 28 });
+    try {
+      assert.ok(await width(h.page, '.acct .meta div') > 250, 'a figure per row');
+      await noSideways(h.page);
+    } finally { await h.close(); }
+  });
+});

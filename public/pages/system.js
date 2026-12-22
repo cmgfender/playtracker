@@ -182,7 +182,7 @@ export async function system(view, stale) {
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>Error log</h2><div class="row wrap" style="min-width:0;max-width:100%">
         <div class="seg" id="log-lvl" aria-label="Show"><button data-l="error,warn" class="on">Errors &amp; warnings</button><button data-l="error">Errors</button><button data-l="warn">Warnings</button></div>
         <button class="btn sm ghost" id="log-clear">${icon('trash')}Clear</button></div></div>
-      <div class="search" style="margin-bottom:10px">${icon('search')}<input class="input" id="log-q" aria-label="Filter log" placeholder="Filter messages (account, game, error…)"></div>
+      <div class="search" style="margin-bottom:10px">${icon('search')}<input class="input" id="log-q" aria-label="Filter log" placeholder="Filter messages"></div>
       <div id="log-list"></div>
     </div>
     <div class="grid grid-2" style="margin-top:16px">
