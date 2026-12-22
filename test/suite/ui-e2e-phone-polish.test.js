@@ -5,7 +5,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { seedDemo } from '../../src/demo.js';
-import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil } from './helpers/ui-e2e-harness.js';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil, PHONE } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
 const SE = { width: 375, height: 667 };
@@ -21,8 +21,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
-async function inApp(path, { root = 0 } = {}) {
-  const h = await openPage(browser, S.origin, { viewport: SE, colorScheme: 'light' });
+async function inApp(path, { root = 0, viewport = SE } = {}) {
+  const h = await openPage(browser, S.origin, { viewport, colorScheme: 'light' });
   await h.page.addInitScript((px) => {
     window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {} });
     if (!px) return;
@@ -76,7 +76,7 @@ describe('phone polish', UI, () => {
 
   test('Library: the heart and Completed fit on a small cover', async () => {
     for (const root of [0, 21]) {
-      const { page, close } = await inApp('/library', { root });
+      const { page, close } = await inApp('/library', { root, viewport: PHONE });
       try {
         const cut = await page.locator(`.tile[href="/game/${doneId}"] .flags`).first().evaluate((f) => {
           const [heart, status] = [...f.querySelectorAll('.badge')];
