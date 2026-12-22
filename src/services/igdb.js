@@ -8,8 +8,11 @@ import { background } from '../util.js';
 // Matching, per game: a Steam copy's app id is looked up among IGDB's external ids (exact);
 // otherwise the title is searched and the best candidate taken only when its name (or one of
 // its alternative names) is the same title once normalized, preferring main games, the
-// platforms owned here and well-known entries. A game with no safe match is marked 'none' and
-// tried again later; a match chosen by hand (PUT /games/:id/meta) is never replaced.
+// platforms owned here and well-known entries. A title with no match is searched once more among
+// main games of its platforms (the search ranks a game's seasons and bundles above it), and an
+// Xbox 360 title's short name ("Castlevania LoS") is read against Xbox 360 games. A game with no
+// safe match is marked 'none' and tried again later; a match chosen by hand (PUT /games/:id/meta)
+// is never replaced.
 //
 // IGDB allows 4 requests a second: requests here are spaced to ~3 a second, one at a time, and
 // title searches go one to a request. Details are refreshed every 30 days.
@@ -31,13 +34,20 @@ const REFRESH_AFTER = 30 * DAY;     // details of a matched game
 const RETRY_NONE_AFTER = 14 * DAY;  // a game nothing matched
 const MAX_TRIES = 6;                // ... at most this many times
 const SEARCH_BATCH = 50;            // titles searched between progress updates
-const MATCH_VERSION = 4;            // 2: searches one title per request (games nothing matched before are looked up again)
+const MATCH_VERSION = 5;            // 2: searches one title per request (games nothing matched before are looked up again)
                                     // 3: a title match must be a game its platform can hold (stored title matches are checked once)
                                     // 4: a store's own words are left out of the search ("for Xbox Series X|S", "(Game Preview)"): unmatched games are looked up again
+                                    // 5: a title the search buries is searched again among main games of its platforms, and an Xbox 360
+                                    //    title's short name is read ("Castlevania LoS"): unmatched games are looked up again
 const TAGS_VERSION = 2;             // 2: engines and release platforms are kept too (matched games are refreshed to get them)
 const IDS_PER_REQUEST = 200;
 // IGDB platform ids of the platforms tracked here (a candidate on one of them is preferred)
 const PLATFORM_IDS = { steam: [6, 14, 3], xbox: [49, 169, 12, 11], psn: [48, 167, 9, 46, 8] };
+// ... and where a second search looks: those, PC for Xbox (its PC games), the Switches
+const SEARCH_IDS = { ...PLATFORM_IDS, xbox: [...PLATFORM_IDS.xbox, 6], nintendo: [130, 508] };
+const X360 = 12;
+const MAIN_TYPES = [0, 4, 8, 9, 10, 11]; // main, standalone, remake, remaster, expanded, port
+const DEEP_LIMIT = 50;
 const COVER = (id) => `https://images.igdb.com/igdb/image/upload/t_cover_big/${id}.jpg`;
 
 const DETAIL_FIELDS = 'fields *, genres.name, themes.name, game_modes.name, player_perspectives.name, franchises.name, involved_companies.developer, involved_companies.publisher, involved_companies.company.name, game_engines.name, platforms.name, cover.image_id, alternative_names.name, artworks.image_id, screenshots.image_id';
@@ -113,7 +123,7 @@ export function saneTimes({ main = null, extra = null, complete = null } = {}) {
 /** Is an IGDB candidate the main game (not a DLC, bundle, episode, mod...)? Field names changed over time. */
 const isMain = (c) => {
   const t = c.game_type ?? c.category;
-  return t == null || [0, 4, 8, 9, 10, 11].includes(typeof t === 'object' ? t.id : t); // main, standalone, remake, remaster, expanded, port
+  return t == null || MAIN_TYPES.includes(typeof t === 'object' ? t.id : t);
 };
 
 // A title alone names several games: "Whirligig" is a 2016 Steam app and a 1988 Amiga shooter,
@@ -183,6 +193,97 @@ export function matchTitle(title, candidates, platforms = []) {
   const spaced = st.title.replace(/([a-z]{4})(\d)/gi, '$1 $2');
   if (st.title === String(title || '').trim() && spaced === st.title) return null;
   return pickMatch(st.title, candidates, platforms, { year: st.year }) || (spaced !== st.title ? pickMatch(spaced, candidates, platforms, { year: st.year }) : null);
+}
+
+// ---------------------------------------------------------------- short names
+// An Xbox 360 title's name is often not the game's: the subtitle is left off ("Enslaved", "The
+// Bureau"), the series is ("Modern Warfare 2", "The Stick of Truth"), words are run together
+// ("SplinterCellConviction") or cut to their initials ("Castlevania LoS", "Viva Piñata: TIP",
+// "DR2: CASE ZERO", "Call of Duty: WaW"). No search finds a game by those, and no name equals them.
+// (I, V and X are also letters: "Mega Man X" is not "Mega Man 10")
+const ROMAN = { ii: 2, iii: 3, iv: 4, vi: 6, vii: 7, viii: 8, ix: 9 };
+const numberOf = (w) => (/^\d+$/.test(w) ? Number(w) : ROMAN[w] ?? null);
+const plain = (s) => String(s || '').replace(/[™®©℠]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+/** "SplinterCellConviction" as "Splinter Cell Conviction": only a title of one long word with capitals inside it. */
+export const unrun = (title) => {
+  const t = String(title || '').trim();
+  return /^\S{10,}$/.test(t) && /[a-z][A-Z]/.test(t) ? t.replace(/([a-z])([A-Z])/g, '$1 $2') : t;
+};
+// The words of a name: { w (lower case), cut (written with a full stop: "Ult."), caps (two capitals
+// or more: it can be initials, which "Me" and "It" are not), own ("Clancy's"), end (a colon or a
+// dash follows: the name's own break) }
+function wordsOf(name) {
+  const out = [];
+  for (const part of plain(unrun(name)).split(/:\s*|\s+[-–—]\s+/)) {
+    const before = out.length;
+    for (const raw of part.split(/[^\p{L}\p{N}.'’]+/u)) {
+      const w = raw.toLowerCase().replace(/['’.]/g, '');
+      if (w) out.push({ w, cut: /\.$/.test(raw) && w.length >= 2, caps: (raw.match(/\p{Lu}/gu) || []).length >= 2, own: /['’]s$/i.test(raw), end: false });
+    }
+    if (out.length > before) out.at(-1).end = true;
+  }
+  return out;
+}
+// Where the title's words from i on can end in the name's words from j on: a word is itself (or the
+// same number: II, 2), the start of one when written with a full stop, or the initials of the next
+// few (and a number after them: DR2). real: whether a whole word has stood for itself so far.
+function ends(T, i, N, j, real, out) {
+  if (i === T.length) { if (real) out.add(j); return out; }
+  const t = T[i];
+  const n = N[j];
+  if (!n) return out;
+  const same = t.w === n.w || (numberOf(t.w) != null && numberOf(t.w) === numberOf(n.w));
+  if (same) ends(T, i + 1, N, j + 1, real || (t.w.length >= 3 && numberOf(t.w) == null), out);
+  else if (t.cut && n.w.startsWith(t.w)) ends(T, i + 1, N, j + 1, real, out);
+  const short = t.caps && numberOf(t.w) == null ? t.w.match(/^([a-z]{2,6})(\d*)$/) : null;
+  if (short && !same) {
+    const [, letters, digits] = short;
+    let k = 0;
+    while (k < letters.length && N[j + k] && N[j + k].w[0] === letters[k]) k++;
+    if (k === letters.length && (!digits || (N[j + k] && numberOf(N[j + k].w) === Number(digits)))) ends(T, i + 1, N, j + k + (digits ? 1 : 0), real, out);
+  }
+  return out;
+}
+/**
+ * Is `title` a short way of writing `name`? 'whole' (every word of the name is in it, some as
+ * initials), 'part' (the name without its subtitle, or without the series it opens with: what comes
+ * before a colon or dash, or a maker's name: "Tom Clancy's"), or null.
+ */
+export function shortFor(title, name) {
+  const T = wordsOf(title);
+  const N = wordsOf(name);
+  if (!T.length || !N.length || T.length > 12 || N.length > 24) return null;
+  if (ends(T, 0, N, 0, false, new Set()).has(N.length)) return 'whole';
+  if (T.reduce((a, t) => a + t.w.length, 0) < 5) return null;
+  for (const e of ends(T, 0, N, 0, false, new Set())) if (e < N.length && N[e - 1].end) return 'part';
+  for (let s = 1; s < N.length; s++) {
+    if (!(N[s - 1].end || (s >= 2 && N[s - 1].own))) continue;
+    if (ends(T, 0, N, s, false, new Set()).has(N.length)) return 'part';
+  }
+  return null;
+}
+
+/**
+ * The game an Xbox 360 title's short name stands for, among candidates: a main game released on
+ * the Xbox 360 whose name the title is a short way of writing, and the only such game (the whole
+ * name first, then a part of it). Two games it could be is no match.
+ */
+export function matchShort(title, candidates) {
+  const on360 = (c) => (c.platforms || []).some((p) => (typeof p === 'object' ? p?.id === X360 || /xbox 360|^x360$/i.test(p?.name || p?.abbreviation || '') : p === X360));
+  const tiers = { whole: new Map(), part: new Map() };
+  for (const c of candidates || []) {
+    if (!c?.id || !c.name || !isMain(c) || !on360(c)) continue;
+    const how = [c.name, ...(c.alternative_names || []).map((a) => a?.name)].map((n) => shortFor(title, n)).reduce((a, h) => (a === 'whole' || h === 'whole' ? 'whole' : a || h), null);
+    if (!how) continue;
+    const key = normalizeTitle(c.name);
+    const had = tiers[how].get(key);
+    if (!had || (c.total_rating_count || c.rating_count || 0) > (had.total_rating_count || had.rating_count || 0)) tiers[how].set(key, c);
+  }
+  for (const tier of [tiers.whole, tiers.part]) {
+    if (tier.size === 1) return [...tier.values()][0];
+    if (tier.size > 1) return null;
+  }
+  return null;
 }
 
 // Only facts that determine the edition belong here. Time played, ratings
@@ -262,6 +363,49 @@ export class Igdb {
       out.set(x.key, q ? (await this.query('games', `${SEARCH_FIELDS}; search ${quote(q)}; limit 10;`)) || [] : []);
     }
     return out;
+  }
+
+  /**
+   * A second search for a title the first found no match for, among main games only and, when
+   * known, on the platforms the game is owned on. IGDB's search ranks a game's seasons, bundles
+   * and add-ons above it: "For Honor" came back as ten of its seasons, "Assassin's Creed" as ten
+   * other games of the series. An IGDB that refuses the query (400) has found nothing.
+   */
+  async searchMain(text, platforms = []) {
+    const q = searchText(text);
+    if (!q) return [];
+    const ids = [...new Set(platforms)].sort((a, b) => a - b);
+    try {
+      return (await this.query('games', `${SEARCH_FIELDS}; search ${quote(q)}; where game_type = (${MAIN_TYPES.join(',')}) & version_parent = null${ids.length ? ` & platforms = (${ids.join(',')})` : ''}; limit ${DEEP_LIMIT};`)) || [];
+    } catch (err) {
+      if (err.status !== 400) throw err;
+      return [];
+    }
+  }
+
+  /**
+   * The match for a game the plain search found none for: { match, candidates (what was read, for
+   * diagnostics) }. Among main games of its platforms by the same rules; then, for an Xbox 360
+   * title, as a short name among Xbox 360 games, searched by the title, the title without its last
+   * word and without its first (the word that is initials: "Castlevania LoS", "COD: Black Ops II").
+   */
+  async matchDeeper(g) {
+    const platforms = String(g.platforms || '').split(',').filter(Boolean);
+    const families = [...new Set(platforms)];
+    const where = families.length && families.every((f) => SEARCH_IDS[f]) ? families.flatMap((f) => SEARCH_IDS[f]) : [];
+    const title = unrun(storeTitle(g.title).title);
+    const pool = await this.searchMain(searchFor(title), where);
+    const strict = matchTitle(g.title, pool, platforms) || (title !== g.title ? matchTitle(title, pool, platforms) : null);
+    if (strict || !g.x360) return { match: strict, candidates: pool };
+    const seen = new Set(pool.map((c) => c.id));
+    const words = searchText(title).split(/\s+/).filter(Boolean);
+    const tries = words.length > 1 ? [words.slice(0, -1).join(' '), words.slice(1).join(' ')] : [];
+    for (let i = 0; ; i++) {
+      const m = matchShort(title, pool);
+      if (m || i >= tries.length) return { match: m, candidates: pool };
+      if (tries[i].replace(/[^\p{L}\p{N}]/gu, '').length < 4) continue;
+      for (const c of await this.searchMain(tries[i], [X360])) if (!seen.has(c.id)) { seen.add(c.id); pool.push(c); }
+    }
   }
 
   /** IGDB games for Steam app ids: Map(appid -> igdb game id). */
@@ -364,6 +508,9 @@ export class Igdb {
   candidates(limit, now = Date.now()) {
     return this.db.prepare(`SELECT ${MATCH_FIELDS}, m.fetched_at,
         (SELECT GROUP_CONCAT(platform) FROM entries e WHERE e.game_id = g.id) platforms,
+        EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.platform = 'xbox' AND (e.ext_id LIKE 'import:trueachievements 360:%'
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(e.meta) THEN CASE WHEN json_type(e.meta, '$.devices') = 'array' THEN json_extract(e.meta, '$.devices') ELSE '[]' END ELSE '[]' END) d
+            WHERE d.value = 'Xbox360'))) x360,
         (SELECT MIN(CAST(ext_id AS INTEGER)) FROM entries e WHERE e.game_id = g.id AND e.platform = 'steam' AND ext_id GLOB '[0-9]*') steam_appid,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
       FROM games g LEFT JOIN game_meta m ON m.game_id = g.id
@@ -441,9 +588,18 @@ export class Igdb {
         if (retired()) return null;
         for (const g of part) {
           if (!current(g.id)) continue;
-          const cands = found.get(g.id) || [];
+          let cands = found.get(g.id) || [];
           if (cands.length) answered++;
-          const m = matchTitle(g.title, cands, String(g.platforms || '').split(','));
+          let m = matchTitle(g.title, cands, String(g.platforms || '').split(','));
+          if (!m) {
+            // (a title the search buries, or an Xbox 360 title's short name: looked for again)
+            const deeper = await this.matchDeeper(g);
+            if (retired()) return null;
+            if (!current(g.id)) continue;
+            m = deeper.match;
+            if (m) counts.by_second_search = (counts.by_second_search || 0) + 1;
+            if (deeper.candidates.length) cands = cands.length ? [...cands, ...deeper.candidates] : deeper.candidates;
+          }
           // what came back for the last few titles, for diagnostics
           this.state.samples = [{ title: g.title, searched: searchFor(g.title), candidates: cands.slice(0, 5).map((c) => c.name), matched: m ? m.name : null }, ...(this.state.samples || [])].slice(0, 8);
           if (m) ids.set(g.id, [m.id, 'title']); else this.store(g.id, null, 'none');
