@@ -22,11 +22,11 @@ const clean = (h) => {
   assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors');
   assert.deepEqual(h.unexpectedConsole([]), [], 'no unexpected console errors');
 };
-async function onDevice(S, path, viewport = PHONE) {
+async function onDevice(S, path, viewport = PHONE, mode = 'device') {
   const h = await openPage(browser, S.origin, { viewport, colorScheme: 'light' });
-  await h.page.addInitScript(() => {
-    window.vestigoApp = Object.freeze({ mode: 'device', demo: false, server: '', version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} });
-  });
+  await h.page.addInitScript((mode) => {
+    window.vestigoApp = Object.freeze({ mode, demo: false, server: '', version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} });
+  }, mode);
   await h.page.goto(`${S.origin}${path}`);
   await waitView(h.page);
   await h.settle();
@@ -50,7 +50,7 @@ describe('Vestigo web UI: On this iPhone talks like a phone, not a server', UI, 
       const sheet = page.locator('.overlay:not(.closing) .modal');
       await sheet.locator('[data-p="steam"]').waitFor();
       assert.doesNotMatch(await sheet.innerText(), /Custom account|from a script/);
-      assert.match(await sheet.innerText(), /Add games by hand/);
+      assert.match(await sheet.innerText(), /Add games and play by hand/);
       await sheet.locator('[data-p="steam"]').click();
       await page.locator('.modal', { hasText: 'Connect Steam' }).waitFor();
       assert.equal(await page.locator('.modal #acc-own').count(), 0, 'no per-account schedule');
@@ -96,25 +96,49 @@ describe('Vestigo web UI: On this iPhone talks like a phone, not a server', UI, 
   });
 });
 
+describe('Vestigo web UI: the TrueAchievements script is for a browser, not the iPhone app', UI, () => {
+  for (const [name, runtime, mode] of [['the app, library on this iPhone: not mentioned or found', 'ios', 'device'], ['the app, showing a server: not mentioned or found', 'server', 'server'], ['a server in a browser: offered and found', 'server', null]]) {
+    const offered = !mode;
+    test(name, async () => {
+      const S = await startApp({ runtime });
+      const h = mode ? await onDevice(S, '/settings#import', PHONE, mode) : await openPage(browser, S.origin, { viewport: DESKTOP, colorScheme: 'light' });
+      const { page } = h;
+      try {
+        if (offered) { await page.goto(`${S.origin}/settings#import`); await waitView(page); await h.settle(); }
+        const card = page.locator('#import');
+        await card.waitFor();
+        await card.getByText('Moving from another tracker').click();
+        const t = await card.innerText();
+        assert.match(t, /Export in GameTrack/);
+        assert.match(t, /Yamtrack/);
+        assert.equal(/TrueAchievements/.test(t), offered);
+        assert.equal(await page.locator('a[href*="trueachievements"]').count(), offered ? 1 : 0);
+        await page.goto(`${S.origin}/settings`);
+        await waitView(page);
+        await page.locator('#set-q').fill('trueachievements');
+        await page.locator(offered ? '#set-hits .set-hit' : '#set-hits .set-none').first().waitFor();
+        clean(h);
+      } finally { await h.close(); S.close(); }
+    });
+  }
+});
+
 describe('Vestigo web UI: the first minutes with an empty library', UI, () => {
   let S;
   before(async () => { S = await startApp({ runtime: 'ios' }); });
   after(() => { S?.close(); });
 
-  test('"2 hours of Hades last night" offers to add Hades; one tap adds it and the play is ready to save', async () => {
+  test('"2 hours of Hades last night" on an empty library: the button adds Hades with the play, and nothing is added before it', async () => {
     const h = await onDevice(S, '/');
     const { page } = h;
     try {
       await page.locator('#view').getByRole('button', { name: 'Add play' }).first().click();
       const sheet = page.locator('.overlay:not(.closing) .modal');
       await sheet.locator('textarea').fill('2 hours of Hades last night');
-      const add = sheet.locator('[data-add-new]');
-      await add.waitFor();
-      assert.equal((await add.innerText()).trim(), 'Add “Hades” as a new game');
-      assert.match(await sheet.locator('.fx-body').innerText(), /Add “Hades” as a new game above/);
-      await add.click(); // a real tap: the sentence box keeps focus, so nothing moves under it
+      await sheet.getByRole('button', { name: 'Add Hades and play' }).waitFor();
       await waitUntil(async () => !(await sheet.locator('#fx-go').isDisabled()), { message: 'Add play is ready' });
-      assert.equal(await sheet.locator('#add-gp').inputValue(), 'Hades');
+      await sheet.locator('.fx-preview', { hasText: 'new in your library' }).waitFor();
+      assert.equal((await S.ok('/games?hidden=all')).total, 0, 'only looked at so far');
       await sheet.locator('#fx-go').click();
       await waitUntil(async () => (await S.ok('/stats/lifetime')).total_minutes === 120, { message: '2 hours added' });
       const games = (await S.ok('/games?limit=5&hidden=all')).items.map((g) => g.title);

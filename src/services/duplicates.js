@@ -1,6 +1,7 @@
-import { matchScore, normalizeTitle, similarity } from './titles.js';
+import { matchScore, normalizeTitle, numbers, similarity } from './titles.js';
 import { BY_KEY, yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
+import { editionLabel } from './release-evidence.js';
 import { RULES, entryOf } from './franchises/match.js';
 
 // What may follow a game's title and still be that game: an edition (one that names itself in up to two
@@ -85,13 +86,21 @@ export function sameGame(a, b) {
   const sim = similarity(a.norm_title, b.norm_title);
   return sim >= 0.93 ? sim : 0;
 }
+import { pairVersion } from './copy-review.js';
+import { createHash } from 'node:crypto';
+import { HttpError } from '../util.js';
 import { memo } from './stats.js';
 import { familyOf } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
 const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|reloaded|hd)\b/;
 
-const PLATFORM_NAMES = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
+// Keep the split and overlap decisions consistent, even for a library
+// grouped by an older rule. Equal hours are weak evidence of shared play.
+const releaseMark = key => (key.match(REMASTER)?.[0]?.replace(/^remastered$/, 'remaster') || '') +
+  (/(?:^| )x(?: |$)/.test(key) ? ' x' : '');
+
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
 // the least time each of two copies holds for them to count anything twice
@@ -104,45 +113,136 @@ const DOUBLE_MIN = 10;
  *                    playtime (same platform twice, or near-identical totals) - exclude one
  *  - cross_platform: games owned on several platforms/accounts (already grouped)
  */
-export function findDuplicates(db, { threshold = 0.8, limit = 300 } = {}) {
-  return memo(db, `dupes:${threshold}:${limit}`, () => compute(db, threshold, limit));
+export function findDuplicates(db, { threshold = 0.8, limit = 300, includeReviewed = false } = {}) {
+  // A seven-day pause expires without a database write. Keep only the
+  // latest result per query, even if the clock moves back.
+  const now = Date.now();
+  return memo(db, `dupes:${threshold}:${limit}:${includeReviewed}`, () => {
+    const timing = { at:now, until:Infinity };
+    const value = compute(db, threshold, limit, includeReviewed, timing);
+    return { ...timing, value };
+  }, { valid: hit => hit.at <= now && now < hit.until }).value;
+}
+
+// The same two games can appear in the opposite order, or acquire a
+// catalog match later. Respect decisions made under either previous name.
+export function matchReviewKeys(a,b) {
+  const pair = 'merge:' + Math.min(a.id,b.id) + ':' + Math.max(a.id,b.id);
+  return [a,b].flatMap((g,i) => [
+    'lib:' + g.created_at + ':igdb:' + g.id + ':' + (i ? a.id : b.id),
+    'lib:' + g.created_at + ':' + pair,
+  ]);
+}
+
+// A checkbox, preview or open tab may predate a sync or a decision in a
+// second window. Compare only the suggestion the person actually saw.
+// Cache the lookup by the same immutable list, including its expiry time.
+const hiddenKeys = new WeakMap();
+export function reopenDuplicates(db, version) {
+  const current = findDuplicates(db);
+  if (!version || version !== current.ignored_version) {
+    throw new HttpError(409, 'The hidden comparisons changed. Nothing was reopened. Check the current list before trying again.');
+  }
+  db.prepare('DELETE FROM dismissed_duplicates WHERE key IN (SELECT value FROM json_each(?))')
+    .run(JSON.stringify(hiddenKeys.get(current)));
+}
+
+const byKey = new WeakMap();
+export function checkDuplicate(db, review, matches) {
+  const current = findDuplicates(db, { limit:5000 });
+  let index = byKey.get(current);
+  if (!index) {
+    index = new Map();
+    for (const list of [current.suggestions,current.double_counted,current.different_games]) {
+      for (const item of list) index.set(item.key,item);
+    }
+    byKey.set(current,index);
+  }
+  const item = index.get(review?.key);
+  if (!item || item.version !== review.version || !matches(item)) {
+    throw new HttpError(409, 'This suggestion changed. Nothing was saved. Review the current copies before trying again.');
+  }
 }
 
 const wished = (g) => g.status === 'wishlist' && !g.minutes;
 
-// Shared by Duplicates and Library review. Explicit separation and distinct
-// metadata matches take precedence over similar or identical names.
+// The catalog can assign the same ID to a test build, an older release or
+// a sequel. Require independent title evidence before offering to combine
+// automatically matched records. A deliberate pair of manual matches can
+// still name unrelated aliases, unless there is contrary release evidence.
+function compatibleTitles(a, b) {
+  const x = baseOf(a), y = baseOf(b);
+  if (notTheGame(a.title) !== notTheGame(b.title)) return false;
+  if (x === y) return true;
+  // Manual catalog choices can confirm aliases, but not erase a
+  // conflicting sequel, episode or volume number.
+  if (numbers(x) !== numbers(y) || curatedApart(a,b) || releaseMark(x) !== releaseMark(y)) return false;
+  if (!a.igdb_id || a.igdb_id !== b.igdb_id) {
+    return sameGame({ ...a,norm_title:normalizeTitle(a.title) },{ ...b,norm_title:normalizeTitle(b.title) }) > 0;
+  }
+  if (a.matched_by === 'manual' && b.matched_by === 'manual') return true;
+  if (sameGame({ ...a, norm_title:normalizeTitle(a.title) }, { ...b, norm_title:normalizeTitle(b.title) }) >= 0.8) return true;
+  // GTA V / Grand Theft Auto V. Require the same trailing number, and
+  // never expand initials for a series that reused the full title.
+  const acronym = (full, short) => {
+    const m = /^([a-z]{3,}) (\d+)$/.exec(short);
+    if (!m || BY_KEY.get(full)?.length > 1) return false;
+    const words = full.split(' ');
+    return words.pop() === m[2] && words.map(w=>w[0]).join('') === m[1];
+  };
+  return acronym(x,y) || acronym(y,x);
+}
+
+// Shared by Duplicates, Librarian, preview and save. A matching lookup is
+// not an independent release year for two games with the same name.
 export function canSuggestMerge(db, a, b) {
-  if (!a || !b || a.merge_locked || b.merge_locked ||
+  if (!a || !b || a.hidden || b.hidden || a.merge_locked || b.merge_locked ||
       (a.igdb_id && b.igdb_id && a.igdb_id !== b.igdb_id)) return false;
-  // A normalized title alone cannot identify a reboot. Only fetch the
-  // individual copies for a candidate whose name spans multiple releases.
   const left = splitSystem(a.title), right = splitSystem(b.title);
   const key = normalizeTitle(yearless(left.name));
-  if (!(BY_KEY.get(key)?.length > 1) || key !== normalizeTitle(yearless(right.name))) return true;
+  const sameName = key === normalizeTitle(yearless(right.name));
+  if (editionLabel(a.title) !== editionLabel(b.title)) return false;
+  const versions = BY_KEY.get(key);
+  if (!sameName || !(versions?.length > 1)) {
+    const dateTag = name => /\(((?:19|20)\d{2})\)$/.exec(name)?.[1];
+    if (sameName && dateTag(left.name) !== dateTag(right.name)) return false;
+    return compatibleTitles(a,b);
+  }
   const releases = new Set();
-  const copies = db.prepare(`SELECT platform, json_extract(meta,'$.device') device,
+  const copies = db.prepare(`SELECT platform, account_id, json_extract(meta,'$.device') device,
     json_extract(meta,'$.played_on') played_on FROM entries WHERE game_id=?`);
   for (const [g, {name,system}] of [[a,left],[b,right]]) {
-    const year = g.release_date && new Date(g.release_date).getUTCFullYear();
+    const year = g.release_date && (!a.igdb_id || a.igdb_id !== b.igdb_id || g.matched_by === 'manual')
+      ? new Date(g.release_date).getUTCFullYear() : null;
     const matched = releaseOf(name, year, system);
     if (matched) releases.add(matched);
     let found = !!matched;
     for (const e of copies.all(g.id)) {
-      const release = releaseOf(name, null, e.device || e.played_on || e.platform);
+      // A linked Xbox account can include every generation, including PC.
+      const hardware = e.played_on || e.device || (e.account_id == null ? e.platform : null);
+      const release = releaseOf(yearless(name), null, hardware);
       if (release) { releases.add(release); found = true; }
     }
-    if (!found && !(a.igdb_id && a.igdb_id === b.igdb_id)) return false;
+    if (!found) return false;
   }
-  return releases.size <= 1;
+  return releases.size === 1;
 }
 
-function compute(db, threshold, limit) {
-  const dismissed = new Set(db.prepare('SELECT key FROM dismissed_duplicates').all().map((r) => r.key));
-  const games = db.prepare(`SELECT g.id, g.title, g.norm_title, g.cover_url, g.status, g.merge_locked, m.igdb_id, m.release_date,
+function compute(db, threshold, limit, includeReviewed, cache) {
+  const dismissed = new Set();
+  const dismissTimes = new Map();
+  const hidden = [];
+  for (const {key,created_at:until} of db.prepare('SELECT key,created_at FROM dismissed_duplicates').all()) {
+    if (!key.startsWith('lib:')) { dismissed.add(key); dismissTimes.set(key,until); }
+    else if (!until || until > cache.at) {
+      dismissed.add(key);
+      if (until) cache.until = Math.min(cache.until,until);
+    }
+  }
+  const games = db.prepare(`SELECT g.id, g.created_at, g.title, g.norm_title, g.cover_url, g.status, g.hidden, g.merge_locked, m.igdb_id, m.release_date, m.matched_by,
       COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
       GROUP_CONCAT(DISTINCT e.platform) platforms, COUNT(e.id) entries
-    FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id GROUP BY g.id`).all();
+    FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id GROUP BY g.id ORDER BY g.id`).all();
   for (const g of games) g.base = baseOf(g);
 
   // Sorted-neighbourhood comparison: titles that only differ by a suffix (editions,
@@ -152,22 +252,41 @@ function compute(db, threshold, limit) {
   const suggestions = [];
   const seen = new Set();
   let ignoredMerges = 0;
-  const consider = (a, b) => {
-    if (a.id === b.id) return;
-    // scored first: the pair's key is only built for the few that match (a pair both passes
-    // compare is scored twice, which is cheaper than a key for every comparison)
-    if (matchScore(a.norm_title, b.norm_title) < threshold && a.base !== b.base) return; // (cheap: most pairs end here)
-    const score = sameGame(a, b);
-    if (score < threshold || !canSuggestMerge(db,a,b)) return;
-    // a game you only wish for, never played, is not a copy of another game you have: "Fable" (the new
-    // one) and Fable: The Lost Chapters, Call of Duty and Call of Duty: Vanguard, a DLC and its game.
-    // (the same title is merged as it is added; titles that differ say it is another game)
-    if ((wished(a) || wished(b)) && a.norm_title !== b.norm_title) return;
+  const offer = (a,b,score,catalog = false) => {
     const key = `merge:${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
     if (seen.has(key)) return;
-    if (dismissed.has(key)) { seen.add(key); ignoredMerges++; return; }
     seen.add(key);
-    suggestions.push({ key, score: Math.round(score * 100) / 100, games: [a, b].map(slim) });
+    if ((wished(a) || wished(b)) && a.norm_title !== b.norm_title) return;
+    const reviewId = matchReviewKeys(a,b).find(id => dismissed.has(id));
+    if (reviewId && !includeReviewed) return;
+    if (dismissed.has(key)) { hidden.push(key); ignoredMerges++; return; }
+    suggestions.push({ key, ...(reviewId ? {reviewId} : {}), score: Math.round(score * 100) / 100, games: [a, b].map(slim), ...(catalog ? {catalog:true} : {}) });
+  };
+  // Give review, the duplicate counter and explicit regroup the same
+  // candidate list. Each source has one target. A test server arriving
+  // first must not hide the next two compatible copies. Bound the search
+  // even for an import with the same bad ID assigned to every game.
+  const targets = new Map();
+  for (const g of games) {
+    if (!g.igdb_id || g.merge_locked || g.hidden) continue;
+    const group = targets.get(g.igdb_id) || [];
+    const a = group.find(t => canSuggestMerge(db,t,g));
+    if (!a) {
+      if (group.length >= WINDOW) group.shift();
+      group.push(g);
+      targets.set(g.igdb_id,group);
+    } else {
+      // A catalog alias belongs in individual review, never the batch
+      // of strong title matches.
+      const score = a.norm_title === g.norm_title ? 1 : 0.9;
+      if (score >= threshold) offer(a,g,score,true);
+    }
+  }
+  const consider = (a, b) => {
+    if (a.id === b.id) return;
+    if (matchScore(a.norm_title, b.norm_title) < threshold && a.base !== b.base) return;
+    const score = sameGame(a,b);
+    if (score >= threshold && canSuggestMerge(db,a,b)) offer(a,b,score);
   };
   const sweep = (list) => {
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j <= i + WINDOW && j < list.length; j++) consider(list[i], list[j]);
@@ -179,13 +298,18 @@ function compute(db, threshold, limit) {
   suggestions.sort((x, y) => y.score - x.score);
 
   const entries = db.prepare(`WITH multi AS (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)
-    SELECT e.id, e.game_id, e.account_id, e.platform, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at,
-      a.name account_name, g.title game_title, g.cover_url
+    SELECT e.id, e.game_id, e.account_id, e.platform, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at, e.first_seen_at,
+      a.name account_name, g.created_at game_created, g.title game_title, g.cover_url
     FROM multi m JOIN entries e ON e.game_id = m.game_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
-    ORDER BY e.game_id, e.id`).all();
+    WHERE g.hidden=0 ORDER BY e.game_id, e.id`).all();
   const byGame = new Map();
+  const byEntry = new Map();
   for (const e of entries) {
     if (!byGame.has(e.game_id)) byGame.set(e.game_id, []);
+    e.titleKey = normalizeTitle(e.title);
+    e.base = baseOf(e);
+    e.release = releaseMark(e.base);
+    byEntry.set(e.id, e);
     byGame.get(e.game_id).push(e);
   }
 
@@ -196,14 +320,16 @@ function compute(db, threshold, limit) {
     // hours assumed for a copy its platform reports no time for are no second report of the same play
     // (a playthrough you typed is asked about as "Same play?", never listed as a double count)
     const counted = list.filter((e) => !e.excluded && e.platform !== 'manual' && !(e.account_id == null && /^(assumed|playthrough):/.test(String(e.ext_id))));
-    const g = { id: gameId, title: list[0].game_title, cover_url: list[0].cover_url };
+    // The pair being compared may be only part of a game's counted time.
+    const minutes = list.reduce((sum, e) => sum + (e.excluded ? 0 : e.playtime_min), 0);
+    const g = { id: gameId, title: list[0].game_title, cover_url: list[0].cover_url, minutes };
     crossPlatform.push({ game: g, entries: list.map(slimEntry), platforms: [...new Set(list.map((e) => e.platform))] });
     for (let i = 0; i < counted.length; i++) {
       for (let j = i + 1; j < counted.length; j++) {
         const a = counted[i]; const b = counted[j];
         // a copy with no time (or a minute or two) adds nothing to the totals: it counts nothing twice
         // (Xbox keeps a 360 and a One title of one game, Steam a launcher and the game: 0m beside 19h)
-        if (Math.min(a.playtime_min, b.playtime_min) < DOUBLE_MIN) continue;
+        if (a.release !== b.release || Math.min(a.playtime_min, b.playtime_min) < DOUBLE_MIN) continue;
         // Two copies on one platform are not by themselves one play counted twice: Xbox keeps a title
         // per build (Xbox One, Series X|S, PC) and Steam an app per launcher or edition, each with its own
         // playtime, and two people's accounts each hold their own. What does report the same play twice:
@@ -218,13 +344,19 @@ function compute(db, threshold, limit) {
         // (by platform family: a Switch row beside the Nintendo account, a PS5 row beside PSN)
         if (familyOf(a.platform) === familyOf(b.platform) && (imported(a) || imported(b))) kind = 'import';
         else if (near) kind = 'mirrored';
-        if (!kind) continue;
+        // A legacy group can contain a sequel, demo or unrelated release.
+        // Strip platform names before interpreting the X in a title.
+        if (!kind || (a.base !== b.base && !compatibleTitles(a,b))) continue;
         const where = a.platform === b.platform ? `on ${platformName(a.platform)}` : `on ${platformName(a.platform)} and ${platformName(b.platform)}`;
         const reason = kind === 'import'
           ? (imported(a) && imported(b) ? `Imported twice ${where}` : `An import and a synced account both count it ${where}`)
           : `Almost the same playtime twice ${where}`;
-        const key = `double:${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
-        if (dismissed.has(key)) { ignored++; continue; }
+        const oldKey = `double:${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
+        // Preserve active answers made before copy identities were recorded.
+        const legacy = dismissed.has(oldKey) || dismissed.has('lib:' + a.game_created + ':' + oldKey);
+        const key = legacy ? oldKey : oldKey + ':' + pairVersion(a,b);
+        if (!includeReviewed && dismissed.has('lib:' + a.game_created + ':' + key)) continue;
+        if (dismissed.has(key)) { hidden.push(key); ignored++; continue; }
         // Suggest excluding the entry with less information (imports first, then lower playtime)
         const rank = (e) => (e.account_id ? 1 : 0) * 1e9 + e.playtime_min;
         const suggestExclude = rank(a) <= rank(b) ? a.id : b.id;
@@ -238,31 +370,47 @@ function compute(db, threshold, limit) {
   // remaster or remake beside its original (GTA III and its Definitive Edition), Mega Man X beside
   // Mega Man 10. Never split for you: "It's a different game" on the copy does it, with a preview.
   const differentGames = [];
+  let ignoredSplits = 0;
   for (const [gameId, list] of byGame) {
     const groups = new Map();
     for (const e of list) {
-      const k = normalizeTitle(e.title);
+      const k = e.titleKey;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(e);
     }
     if (groups.size < 2) continue;
-    const keys = [...groups.keys()];
-    const apart = keys.filter((k) => keys.some((o) => o !== k && (REMASTER.test(k) !== REMASTER.test(o) || /(?:^| )x(?: |$)/.test(k) !== /(?:^| )x(?: |$)/.test(o))));
-    if (!apart.length) continue;
+    if (new Set(list.map(e => e.release)).size < 2) continue;
+    const apart = [...groups.keys()];
     const key = `split:${gameId}:${apart.sort().join('|')}`;
-    if (dismissed.has(key)) continue;
+    if (!includeReviewed && dismissed.has('lib:' + list[0].game_created + ':' + key)) continue;
+    if (dismissed.has(key)) { hidden.push(key); ignoredSplits++; continue; }
     const g = { id: gameId, title: list[0].game_title, cover_url: list[0].cover_url };
-    differentGames.push({ key, game: g, reason: 'Grouped by an older title rule: a remaster, remake or another game in the series may be a game of its own', copies: apart.flatMap((k) => groups.get(k)).filter((e) => REMASTER.test(normalizeTitle(e.title)) || /(?:^| )x(?: |$)/.test(normalizeTitle(e.title))).map(slimEntry) });
+    differentGames.push({ key, game: g, reason: 'Grouped by an older title rule: a remaster, remake or another game in the series may be a game of its own', copies: apart.flatMap((k) => groups.get(k)).filter(e => e.release).map(slimEntry) });
   }
-  return {
+  // Version only the rows returned. Restore or reconnect can reuse numeric
+  // IDs, so include the identity of each game and entry behind the label.
+  const gameInfo = new Map(games.map(g => [g.id,[g.created_at,g.igdb_id,g.release_date,g.matched_by]]));
+  const page = items => items.slice(0,limit).map(item => {
+    const identity = item.games ? item.games.map(g => gameInfo.get(g.id)) :
+      [gameInfo.get(item.game.id), (item.entries ? item.entries.map(copy => byEntry.get(copy.id)) : byGame.get(item.game.id))
+        .map(e => [e.id,e.account_id,e.ext_id,e.first_seen_at,e.title,e.playtime_min,e.excluded])];
+    // Keep/reopen changes reviewId. It does not change the copies.
+    const version = createHash('sha256').update(JSON.stringify([{ ...item, reviewId:undefined },identity])).digest('hex');
+    return { ...item, version };
+  });
+  const result = {
     counts: { suggestions: suggestions.length, double_counted: doubleCounted.length, cross_platform: crossPlatform.length, different_games: differentGames.length },
-    different_games: differentGames.slice(0, limit),
-    // pairs set aside with Ignore / Not the same that would still be listed (DELETE /duplicates/dismissed brings them back)
-    ignored: { suggestions: ignoredMerges, double_counted: ignored },
-    suggestions: suggestions.slice(0, limit),
-    double_counted: doubleCounted.slice(0, limit),
+    different_games: page(differentGames),
+    // The button promises to reopen just these comparisons. A decision in
+    // another tab, or one about a hidden game, must not be reset silently.
+    ignored_version: hidden.length ? createHash('sha256').update(JSON.stringify(hidden.sort().map(k => [k,dismissTimes.get(k)]))).digest('hex') : undefined,
+    ignored: { suggestions: ignoredMerges, double_counted: ignored, different_games: ignoredSplits },
+    suggestions: page(suggestions),
+    double_counted: page(doubleCounted),
     cross_platform: crossPlatform.slice(0, limit),
   };
+  if (hidden.length) hiddenKeys.set(result,hidden);
+  return result;
 }
 
 const slim = (g) => ({ id: g.id, title: g.title, cover_url: g.cover_url, minutes: g.minutes, platforms: (g.platforms || '').split(',').filter(Boolean), entries: g.entries });

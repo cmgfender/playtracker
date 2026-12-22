@@ -296,8 +296,10 @@ for (const seed of SEEDS) {
         assert.equal(life.total_minutes, sum, `lifetime is the sum of counted entries; ${where}`);
         const all = (await call('GET', '/stats?range=all&estimates=include')).body;
         const undated = one("SELECT COALESCE(SUM(s.minutes), 0) m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.excluded = 0 AND s.kind = 'baseline'").m;
-        assert.ok(Math.abs(all.total_minutes + undated - sum) <= 2, `all-time play + undated history = lifetime (${all.total_minutes} + ${undated} vs ${sum}); ${where}`);
-        all.series.forEach((s, i) => assert.ok(Math.abs(Object.values(all.series_by_basis).reduce((a, v) => a + v[i], 0) - s.minutes) <= 3, `a bucket is the sum of its kinds; ${where}`));
+        assert.equal(all.total_minutes + undated, sum, `all-time play + undated history = lifetime (${all.total_minutes} + ${undated} vs ${sum}); ${where}`);
+        assert.equal(all.series.reduce((a,x)=>a+x.minutes,0),all.total_minutes,`bars match all dated minutes; ${where}`);
+        assert.equal(all.series.reduce((a,x)=>a+x.estimated,0),all.estimated_minutes,`bars match estimated minutes; ${where}`);
+        all.series.forEach((s, i) => assert.equal(Object.values(all.series_by_basis).reduce((a, v) => a + v[i], 0), s.minutes, `a bucket is the sum of its kinds; ${where}`));
         const games = (await call('GET', '/games?limit=5000&hidden=all')).body;
         const rows = games.items || games;
         assert.equal(rows.length, one('SELECT COUNT(*) n FROM games').n, `the library lists every game; ${where}`);

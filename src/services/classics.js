@@ -29,7 +29,7 @@ export const systems = Object.entries(families).flatMap(([family, members]) =>
 // A hand-entered title can describe several games. Use the copy the user
 // named, never the first normalized title. Look up the decorated names we
 // generate on Remember too, so repeat plays find the same game.
-export function manualDestination(db,title,system,igdbId) {
+export function manualDestination(db,title,system,igdbId,{review=false}={}) {
   const {platform,label}=playedOn(system);
   const scoped=platform!=='other';
   const hardware=splitSystem(title);
@@ -39,18 +39,25 @@ export function manualDestination(db,title,system,igdbId) {
   const names=new Set([title,local?.title,local?.library_title].filter(Boolean));
   if (scoped) for (const name of [...names]) names.add(name+' ('+label+')');
   const keys=[...new Set([...names].map(normalizeTitle))];
-  const games=db.prepare(`SELECT g.id,g.title,g.merge_locked,m.igdb_id FROM games g
+  const games=db.prepare(`SELECT g.id,g.title,g.merge_locked,m.igdb_id,m.locked FROM games g
     LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.norm_title IN (${keys.map(()=>'?')})`).all(...keys);
-  const copies=db.prepare('SELECT title,platform,meta FROM entries WHERE game_id=? AND excluded=0');
+  const copies=db.prepare('SELECT title,platform,meta FROM entries WHERE game_id=?'+(review?'':' AND excluded=0'));
   const matches=games.filter(g=>{
-    if (igdbId && g.igdb_id && g.igdb_id!==igdbId) return false;
-    if (!scoped) return !g.merge_locked;
+    if (igdbId && g.igdb_id && g.igdb_id!==igdbId && (!review || g.locked)) return false;
+    if (!scoped) return review || !g.merge_locked;
+    // Even a split or excluded copy should be offered to view. A review
+    // never authorizes adding to that game or changing its metadata.
+    if (review) return copies.all(g.id).some(e=>copyPlatform(e)===platform);
     const entries=copies.all(g.id);
     // A locked, explicitly named console copy may receive another play on
     // that system. Never pick an arbitrary member of a split pair.
     if (g.merge_locked && !splitSystem(g.title).system) return false;
     return entries.some(e=>copyPlatform(e)===platform);
   });
+  if (review && matches.length) return {matches:matches.map(x=>x.id)};
+  // Every candidate has a different, explicitly chosen catalogue ID.
+  // A new edition can be distinct even before the player remembers the console.
+  if (review && !scoped && games.length && igdbId) return {title,separate:true};
   if (matches.length>1 || (!scoped && games.length>1))
     throw new HttpError(409,'There are several copies of '+title+'. Open the one you played in Librarian or enter a more specific title and system.');
   const target=matches[0];
@@ -311,7 +318,7 @@ export function setMemoryYear(e,h,b) {
       b.expected_entry!==e.ext_id || b.expected_minutes!==e.playtime_min || b.expected_platform!==o.platform) {
     throw new HttpError(409,'This play changed. Open the game again to check it.');
   }
-  if (Object.keys(b).some(k=>!['memory_year','expected_year','expected_game','expected_entry','expected_minutes','expected_platform'].includes(k))) {
+  if (Object.keys(b).some(k=>!['memory_year','expected_year','expected_game','expected_entry','expected_minutes','expected_platform','expected_copy'].includes(k))) {
     throw new HttpError(400,'Change the year separately from other details.');
   }
   if (year!==null && (!Number.isInteger(year) || year<o.min || year>o.max)) {
