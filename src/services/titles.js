@@ -37,6 +37,14 @@ export const TITLE_RULES = 1;
 const NORM_CACHE = new Map();
 const NORM_CACHE_MAX = 100_000;
 
+// spaces, controls, zero-width marks, blank letters and braille, and the marks a title is shown without
+const UNSEEN = /[\s\p{Cc}\p{Cf}\u115f\u1160\u2800\u3164\uffa0™®©℠]/gu;
+/** A title as given, trimmed; '' when there is nothing to see in it, which is no name. */
+export function givenTitle(value) {
+  const t = typeof value === 'string' ? value.trim() : '';
+  return t.replace(UNSEEN, '') ? t : '';
+}
+
 export function normalizeTitle(title) {
   const key = typeof title === 'string' ? title : String(title || '');
   const hit = NORM_CACHE.get(key);

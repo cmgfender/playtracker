@@ -9,7 +9,7 @@ import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
 import { findOrCreateGame, cleanTitle } from '../../services/library.js';
-import { normalizeTitle } from '../../services/titles.js';
+import { normalizeTitle, givenTitle } from '../../services/titles.js';
 import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
 import { historyContext, periodStart } from '../../services/histcontext.js';
 import { flushRollups } from '../../services/rollup.js';
@@ -224,7 +224,7 @@ export function register(r, app, ctx) {
   // A game that is not in the library yet, with the play that names it. One write: the game never
   // stays behind on its own, and one Undo takes back both.
   r.post('/api/v1/add-play', (c) => {
-    const title = typeof c.body?.title === 'string' ? c.body.title.trim() : '';
+    const title = givenTitle(c.body?.title);
     if (!title) throw new HttpError(400, 'title is required');
     tooLong(title);
     const { sessions = [], plays = [] } = c.body;
@@ -291,7 +291,7 @@ export function register(r, app, ctx) {
     const now = Date.now();
     // every row is read first: one bad row refuses the batch, saying which
     const read = rows.map((row, i) => {
-      const title = typeof row?.title === 'string' ? row.title.trim() : '';
+      const title = givenTitle(row?.title);
       if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
       tooLong(title);
       try {

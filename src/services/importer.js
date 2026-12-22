@@ -5,7 +5,7 @@ import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
-import { normalizeTitle, importedAccount } from './titles.js';
+import { normalizeTitle, givenTitle, importedAccount } from './titles.js';
 import { scanRows, toTime, launchCount, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
@@ -561,7 +561,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   };
   const titleOf = row => {
     for (const value of [row.title, row.name, row.game]) {
-      if (typeof value === 'string' && value.trim()) return value.trim();
+      if (givenTitle(value)) return givenTitle(value);
       if (Number.isFinite(value)) return String(value);
     }
     return '';
