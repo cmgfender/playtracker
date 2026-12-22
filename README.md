@@ -12,6 +12,8 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Connecting to your server is free on iPhone and iPad. Using an on-device library or watching on Apple TV requires a subscription. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
+**Have an Apple TV? [Help test the app](#help-test-the-apple-tv-app)** before it reaches the App Store. The beta is free.
+
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
 
 - **Platforms:** Steam (Web API), Xbox (OpenXBL), PlayStation (NPSSO), Nintendo Switch (Nintendo Account sign-in, the play history the Nintendo Store app shows), plus **custom accounts** you push totals to over the API (Epic, GOG, emulators, Playnite…). You can also add games by hand and log sessions manually: **Add a game** looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
@@ -80,6 +82,32 @@ On a phone (installable as a web app):
 </p>
 
 <sub>All screenshots come from the built-in demo library (<code>npm run demo</code>), with no real accounts.</sub>
+
+## Help test the Apple TV app
+
+Vestigo on Apple TV puts your play history on the big screen: what you're playing now, your year, your rarest trophies and your eras. Leave it on and **Frame Mode** turns your play into moving art. I'd love a few more people trying it on real TVs before it reaches the App Store.
+
+**[Join the beta on TestFlight](https://testflight.apple.com/join/KudQVe3r)**
+
+<p>
+  <img src="docs/screenshots/tv-now-playing.jpg" alt="Vestigo on Apple TV, Now playing: Elden Ring with a live session timer, this week and all-time hours" width="49%">
+  <img src="docs/screenshots/tv-most-played.jpg" alt="Vestigo on Apple TV, Most played: Baldur's Gate 3 as a gold record, one groove for every 24 hours" width="49%">
+  <img src="docs/screenshots/tv-trophy-case.jpg" alt="Vestigo on Apple TV, Trophy case: 1,284 achievements and trophies unlocked, with the rarest one" width="49%">
+  <img src="docs/screenshots/tv-year.jpg" alt="Vestigo on Apple TV, This year: a calendar of every day played and the top three games" width="49%">
+  <img src="docs/screenshots/tv-eras.jpg" alt="Vestigo on Apple TV, Your eras: a timeline of game chapters with three named eras" width="49%">
+  <img src="docs/screenshots/tv-frame-mode.jpg" alt="Vestigo on Apple TV, Frame Mode: a year of play drawn as a flower" width="49%">
+</p>
+
+<sub>Screenshots show the app's sample library.</sub>
+
+You need an Apple TV on tvOS 18 or later, and an iPhone or iPad to accept the invite.
+
+1. Install **TestFlight** from the App Store on your iPhone or iPad and on your Apple TV, signed in to the same Apple Account on both.
+2. Open the [beta link](https://testflight.apple.com/join/KudQVe3r) on your iPhone or iPad and tap **Accept**.
+3. Open TestFlight on the Apple TV and install **Vestigo Play Tracker**.
+4. Choose **Try the demo** to look around with a sample library. To see your own games, pick a plan (**you are not charged in the beta**), then choose your server and pair it under **Settings → API tokens → Pair a TV**. If you use Vestigo on iPhone without a server, choose your iCloud library instead. A beta plan stops after about a week; pick one again, still free.
+
+**What helps most:** anything slow, cut off or hard to read from the couch, numbers that don't match your server, trouble pairing, and how Frame Mode looks after an hour on your TV. Email help@charleschuckcharlie.com or open a [GitHub issue](https://github.com/cmgfender/playtracker/issues) with your Apple TV model and a photo of the screen.
 
 ## Quick start
 
@@ -433,7 +461,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **Is there an iPhone or Apple TV app?**
-Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription.
+Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription. The Apple TV app is in beta and free to try: see [Help test the Apple TV app](#help-test-the-apple-tv-app).
 
 **Is it free?**
 Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.
