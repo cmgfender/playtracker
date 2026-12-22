@@ -104,6 +104,12 @@ export function copyConsoles(platform, meta) {
     const devs = String(m.device || '').split('+').filter(Boolean);
     return { ...none, keys: devs.length ? devs.map((d) => (/bee|switch ?2|^s2$/i.test(d) ? 'switch2' : 'switch')) : ['switch'] };
   }
+  if (p === 'retroachievements') {
+    // an emulator plays one console's game; the site names which
+    const { platform: key } = playedOn(m.device);
+    if (KEY_GEN.has(key)) return { ...none, keys: [key] };
+    return { ...none, place: NO_CONSOLE.has(key) ? key : p };
+  }
   if (NO_CONSOLE.has(p)) return { ...none, place: p };
   if (NO_PLACE.has(p) || p.startsWith('import')) return { ...none, inherit: true };
   // a console Vestigo does not know, typed by name: a place of its own, no generation

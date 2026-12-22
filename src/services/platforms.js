@@ -23,6 +23,17 @@ export function familyOf(platform) {
 }
 
 /**
+ * The family of a copy. RetroAchievements is a service for many consoles: its SNES game is the same
+ * play as a file's SNES row, so a copy of its goes by the console it names.
+ */
+export function copyFamily(platform, meta) {
+  if (platform !== 'retroachievements') return familyOf(platform);
+  let m = meta;
+  if (typeof m === 'string') { try { m = JSON.parse(m); } catch { m = null; } }
+  return m?.device ? familyOf(playedOn(m.device).platform) : platform;
+}
+
+/**
  * A platform name from a file as one key (ENGINE-4): "Xbox 360", "X360" and "xbox360" are all x360,
  * "PS4" and "PlayStation 4" are ps4, so one console is one console in Legends and Lifetime. Only a
  * name the playthrough list knows, and only within its own family: "PlayStation" (PSN) never becomes

@@ -62,6 +62,7 @@ const ACH_PACE = {
   steam: { played: 25, backfill: 150, calls: 400, every: 5000, stale: 5 },
   psn: { played: 10, backfill: 40, calls: 120, every: 15 * MIN, stale: 3 },
   xbox: { played: 5, backfill: 40, calls: 45, hourlyShare: 0.25, stale: 2 },
+  retroachievements: { played: 25, backfill: 100, calls: 150, every: MIN, stale: 5 },
 };
 
 /** Apply the keys that changed between `before` and `after` to the current stored state. */
@@ -249,7 +250,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       insSnap.run(entry.id, syncId, now, playtime);
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
       // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
-      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices, extId);
+      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta, extId);
       if (copy) {
         const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
@@ -755,7 +756,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -1090,7 +1091,7 @@ export class SyncService {
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }

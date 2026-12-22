@@ -46,7 +46,7 @@ export function periodStart(db, entry, h, start, end) {
   const before = [...(h.anchors || []), h.first_played_at, h.last_played_at].some((t) => realTime(t) != null && t < rel - DAY);
   return before ? start : rel;
 }
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements' };
 const monthKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const fmt = (t) => new Date(t).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -87,7 +87,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
     release && { key: 'release', label: 'Released', at: release, source: e.platform === 'steam' ? 'Steam store' : 'store', use: 'start' },
     // IGDB's date is the first release of what it matched: an early-access game's 1.0, another edition's date
     igdbRelease && (!release || Math.abs(igdbRelease - release) > 30 * DAY) && { key: 'release_igdb', label: 'Released', at: igdbRelease, source: applicable !== meta?.release_date ? 'System release' : `IGDB${meta?.name ? `: ${meta.name}` : ''}`, use: 'start' },
-    realTime(acc.account_created_at) && e.platform === 'steam' && { key: 'account', label: 'Steam account created', at: acc.account_created_at, use: 'start' },
+    realTime(acc.account_created_at) && ['steam', 'retroachievements'].includes(e.platform) && { key: 'account', label: `${PLATFORM[e.platform]} account created`, at: acc.account_created_at, use: 'start' },
     realTime(h.date_added) && { key: 'added', label: 'Added to library', at: h.date_added, source: e.platform === 'steam' ? 'Steam licenses' : 'import', use: 'start' },
     realTime(h.first_played_at) && { key: 'first_played', label: 'First played', at: h.first_played_at, source: where || 'import', use: 'start' },
     pre.length && { key: 'first_unlock', label: 'First achievement', at: pre[0].t, detail: pre[0].name || null, use: 'start' },
@@ -104,7 +104,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
     manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: manual.stretches || null } : null,
     // achievement times are still to be read: an estimate made now may move once they are
-    enrich_pending: !!(e.account_id && ['steam', 'xbox', 'psn'].includes(e.platform) && !e.enriched_at),
+    enrich_pending: !!(e.account_id && ['steam', 'xbox', 'psn', 'retroachievements'].includes(e.platform) && !e.enriched_at),
     marks,
     unlocks: {
       total: counts.n || 0, unlocked: counts.u || 0, before_tracking: pre.length,
