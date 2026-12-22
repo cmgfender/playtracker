@@ -1,5 +1,6 @@
 import { statusGuide } from './statusdates.js';
 import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { nativeMenu } from '../nativemenu.js';
 import { firstImport, emptyState, saveSettings, showHours, accountLabels } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
@@ -464,10 +465,7 @@ export async function library(view, stale) {
     root.querySelector('[data-status-guide]')?.addEventListener('click', statusGuide);
     root.querySelector('[data-status-suggest]')?.addEventListener('click', async () => {
       closeMenu();
-      try {
-        const r = await api('/statuses/suggestions');
-        if (r.total) statusSuggestSheet(r); else toast('No status suggestions right now. You can set a status on any game.');
-      } catch (e) { fail(e); }
+      suggestStatuses();
     });
     root.addEventListener('change', (e) => {
       const i = e.target;
@@ -478,7 +476,39 @@ export async function library(view, stale) {
       root.querySelector(`input[name="${CSS.escape(i.name)}"][value="${CSS.escape(i.value)}"]`)?.focus();
     });
   };
-  const openMenu = (btn) => {
+  // the same choices as menuBody, for iOS's menu
+  const menuItems = (kind) => {
+    const item = (name, value, on, title, group = '') => ({ id: `${name}:${value}`, title, on, group, stay: true });
+    if (kind === 'platform') return [...platList.map((p) => item('platform', p, st.platform.includes(p), plat(p).label)),
+      ...(accounts.length > 1 ? [item('account', '', !st.account, 'Any account', 'Account'), ...accounts.map((a) => item('account', a.id, String(st.account) === String(a.id), accName(a.id), 'Account'))] : [])];
+    if (kind === 'status') return [...Object.entries(STATUSES).map(([k, v]) => ({ ...item('status', k, st.status.includes(k), v.long || v.label), sub: plural(statusCount(k), 'game') })),
+      { id: 'guide', title: 'What do these mean?', symbol: 'info.circle', group: 'help' }, ...(statusCount('unset') ? [{ id: 'suggest', title: 'Suggest statuses', symbol: 'wand.and.stars', group: 'help' }] : [])];
+    if (kind === 'more') return MORE.map(([k, l]) => item('more', k, moreOn(k), l));
+    return null; // (genres and themes: too many names for a menu)
+  };
+  const suggestStatuses = async () => {
+    try {
+      const r = await api('/statuses/suggestions');
+      if (r.total) statusSuggestSheet(r); else toast('No status suggestions right now. You can set a status on any game.');
+    } catch (e) { fail(e); }
+  };
+  const pickMenu = (kind) => (id) => {
+    if (id === 'guide') { statusGuide(); return null; }
+    if (id === 'suggest') { suggestStatuses(); return null; }
+    const at = id.indexOf(':'); const name = id.slice(0, at); const value = id.slice(at + 1);
+    const was = menuItems(kind).find((x) => x.id === id);
+    if (!was) return null;
+    haptic('selection');
+    apply(name, value, name === 'account' ? true : !was.on);
+    return menuItems(kind);
+  };
+  const openMenu = async (btn) => {
+    const kind = btn.dataset.menu;
+    const items = menuItems(kind);
+    if (items && await nativeMenu(btn, items, pickMenu(kind))) return;
+    if (btn.isConnected) openSheetMenu(btn);
+  };
+  const openSheetMenu = (btn) => {
     const kind = btn.dataset.menu;
     if (menu?.btn === btn) return closeMenu(true);
     closeMenu();

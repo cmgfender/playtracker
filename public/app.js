@@ -5,6 +5,7 @@ import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { nativeBars } from './nativebars.js';
+import { dragSheet, swipeRows } from './touch.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
 export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
@@ -831,6 +832,7 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
   };
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);
+  if (window.vestigoApp) dragSheet(m, close, haptic);
   document.addEventListener('keydown', onKey);
   document.body.append(ov);
   $('#app').inert = true;
@@ -2088,8 +2090,15 @@ if (typeof window.vestigoApp?.gameMenu === 'function') {
   document.documentElement.classList.add('game-menus');
   window.vestigoApp.gameMenu(async (input) => (await import('./pages/gamemenu.js')).gameMenu(input));
 }
+if (window.vestigoApp) swipeRows(haptic);
+// iOS's own pull to refresh, where the app has it: it spins until the check has begun
+const nativePull = typeof window.vestigoApp?.pullToRefresh === 'function';
+if (nativePull) {
+  document.documentElement.classList.add('native-refresh');
+  window.vestigoApp.pullToRefresh(async () => { if (!state.needLogin && $('#app .shell') && !$('.overlay:not(.closing)')) await syncAll(); });
+}
 // Pull to refresh in the iOS app: pull a tab's page down past its top (the web view's bounce) and let go to sync every account
-if (window.vestigoApp) {
+if (window.vestigoApp && !nativePull) {
   const PULL = 72;
   let touching = false, armed = false, mark = null;
   const show = () => {
@@ -2443,7 +2452,7 @@ export function paintAccent(accent) {
   const under = [bg, bg2, panel, panel2, mixSrgb(a, panel, 0.18), mixSrgb(a, bg2, 0.16)];
   const toward = light ? text : [1, 1, 1];
   let ink;
-  for (let w = light ? 0.45 : 0.72; ; w = Math.max(0, w - 0.04)) {
+  for (let w = window.vestigoApp ? 1 : light ? 0.45 : 0.72; ; w = Math.max(0, w - 0.04)) { // (in the app, as close to the accent itself as still reads: iOS tints words with it)
     ink = mixOklab(a, toward, w);
     if (w === 0 || Math.min(...under.map((u) => contrastRatio(ink, u))) >= 4.6) break;
   }

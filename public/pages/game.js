@@ -10,6 +10,7 @@ import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { addPlaySteps } from './addplay.js';
 import { expectedGame, editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
+import { nativeMenu } from '../nativemenu.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
 
@@ -620,7 +621,21 @@ export async function game(view, id, stale) {
   });
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
   const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
-  $('#g-more').addEventListener('click', (e) => popover(e.currentTarget, {
+  // quick toggles: made at once, and their toast takes them back
+  const flip = async (key, msg) => {
+    const v = !g[key];
+    try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
+  };
+  const actions = {
+    'g-edit': () => editGame(),
+    'g-merge': () => openFix(g, 'merge'),
+    'g-checkup': () => navigate(`/librarian/checkup/game/${id}`),
+    'g-fixes': () => navigate('/librarian/fixes'),
+    'g-hidden': () => flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')),
+    'g-lock': () => flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')),
+    'g-del': () => deleteGame(),
+  };
+  const moreMenu = (btn) => popover(btn, {
     title: 'Game actions',
     html: `<div role="menu" aria-label="Game actions" class="mlist">
       <button class="mitem" id="g-edit" role="menuitem">${icon('edit')}<span class="grow">Name and cover</span></button>
@@ -631,21 +646,28 @@ export async function game(view, id, stale) {
       <button class="mitem" id="g-fixes" role="menuitem">${icon('undo')}<span class="grow">Recent fixes</span></button>
       <button class="mitem danger" id="g-del" role="menuitem">${icon('trash')}<span class="grow">Delete…</span></button></div>`,
     onMount(el, close) {
-      const on = (sel, fn) => el.querySelector(sel).addEventListener('click', fn);
-      on('#g-edit', () => { close(); editGame(); });
-      on('#g-merge', () => { close(); openFix(g, 'merge'); });
-      on('#g-checkup', () => { close(); navigate(`/librarian/checkup/game/${id}`); });
-      on('#g-fixes', () => { close(); navigate('/librarian/fixes'); });
-      // quick toggles: made at once, and their toast takes them back
-      const flip = (key, msg) => async (ev) => {
-        const b = ev.currentTarget; const v = !g[key];
-        try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; b.setAttribute('aria-checked', String(v)); changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
-      };
-      on('#g-hidden', flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')));
-      on('#g-lock', flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')));
-      on('#g-del', () => { close(); deleteGame(); });
+      for (const [key, run] of Object.entries(actions)) {
+        el.querySelector(`#${key}`).addEventListener('click', async (ev) => {
+          const field = { 'g-hidden': 'hidden', 'g-lock': 'merge_locked' }[key];
+          if (!field) { close(); run(); return; }
+          const b = ev.currentTarget; await run(); b.setAttribute('aria-checked', String(!!g[field]));
+        });
+      }
     },
-  }));
+  });
+  $('#g-more').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (await nativeMenu(btn, [
+      { id: 'g-edit', title: 'Name and cover', symbol: 'pencil' },
+      { id: 'g-merge', title: 'Same game as another…', symbol: 'arrow.triangle.merge' },
+      { id: 'g-checkup', title: 'Check this game', symbol: 'checklist' },
+      { id: 'g-fixes', title: 'Recent fixes', symbol: 'arrow.uturn.backward' },
+      { id: 'g-hidden', title: 'Hide from library', sub: 'Its hours still count', symbol: 'eye.slash', on: g.hidden, group: 'keep' },
+      { id: 'g-lock', title: 'Keep new copies apart', sub: 'A new copy with this title becomes its own game', symbol: 'square.on.square', on: g.merge_locked, group: 'keep' },
+      { id: 'g-del', title: 'Delete…', symbol: 'trash', danger: true, group: 'delete' },
+    ], (key) => { actions[key]?.(); })) return;
+    if (btn.isConnected) moreMenu(btn);
+  });
   const editGame = () => modal({
     title: 'Name and cover',
     body: `<form class="stack" id="ge"><div class="field"><label>Title</label><input class="input" name="title" maxlength="300" value="${esc(g.title)}"></div>
