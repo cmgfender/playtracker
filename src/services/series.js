@@ -3,7 +3,7 @@
 // "Halo 3", "Halo: Reach" and "Halo Infinite" are one series. Inferring from titles is kept
 // cautious: a wrong series ("Journey" with "Journey to the Savage Planet") is worse than none.
 
-import { memo } from './stats.js';
+import { titleMemo } from './stats.js';
 import { normalizeTitle } from './titles.js';
 
 // a shared beginning that ends in one of these is a phrase, not a name ("Call of" Duty / Juarez)
@@ -96,7 +96,7 @@ export function inferSeries(games) {
  * otherwise; names that differ only in how they are written are one series.
  */
 export function seriesOf(db) {
-  return memo(db, 'series-of', () => {
+  return titleMemo(db, 'series-of', () => {
     const games = db.prepare('SELECT id, title FROM games').all();
     const out = new Map();
     const names = new Map(); // normalised name -> the name as first written

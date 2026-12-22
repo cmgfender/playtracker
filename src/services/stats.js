@@ -134,6 +134,20 @@ playMemo.has = (db, key) => !!partOf(db, 'play')?.has(key);
 export const unlockMemo = (db, key, fn) => keptWhile(db, 'unlocks', key, fn);
 /** The same for sessions' own times and the copies they are of. */
 export const sittingMemo = (db, key, fn) => keptWhile(db, 'sittings', key, fn);
+/** The same for achievements' own columns alone, whatever copy they are in. */
+export const listMemo = (db, key, fn) => keptWhile(db, 'lists', key, fn);
+/** The same for games' titles and their tags. */
+export const titleMemo = (db, key, fn) => keptWhile(db, 'titles', key, fn);
+/** The same for copies, their play and their unlocks: nothing of the games they are of. */
+export const ownedMemo = (db, key, fn) => keptWhile(db, 'owned', key, fn);
+/**
+ * The same for everything the library-wide answers read (db.js LIBRARY_READS): kept through a game's note,
+ * a rating, a setting or a sync that finds nothing new. Only for an answer that reads no other column
+ * and no other table, and names in its key whatever else it depends on (a setting, an argument).
+ */
+export const libraryMemo = (db, key, fn) => keptWhile(db, 'library', key, fn);
+/** libraryMemo(), the answer also kept between launches (see memo). */
+export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryMemo(db, key, fn));
 
 /**
  * What `read(where)` makes of the days before the last few months, kept while those stay as they are,
@@ -173,12 +187,14 @@ function keptWhile(db, part, key, fn) {
   remember(c, key, v);
   return v;
 }
-const PARTS = { play: (r) => r.play, past: (r) => r.past, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}` };
+const PARTS = { play: (r) => r.play, past: (r) => r.past, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
+  lists: (r) => r.unlocks, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
+  library: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}` };
 function partOf(db, part) {
   const c = cacheOf(db);
   if (c.state === undefined) {
     // (a library opened by other means than openDb has no tokens: its answers go by memo's rule)
-    try { c.state = db.prepare('SELECT play, past, since, unlocks, copies, (SELECT data_version FROM pragma_data_version) dv FROM temp.play_state'); } catch { c.state = null; }
+    try { c.state = db.prepare('SELECT *, (SELECT data_version FROM pragma_data_version) dv FROM temp.play_state'); } catch { c.state = null; }
     c.parts = {};
   }
   if (!c.state) return null;
@@ -380,7 +396,7 @@ function chartRows(db, f) {
 export function computeStats(db, opts = {}) {
   const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include' } = opts;
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
-  return memo(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
+  return (gameId || opts.now ? memo : libraryMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     if (from === 0) {
@@ -510,7 +526,7 @@ export function computeStats(db, opts = {}) {
 
 export function heatmap(db, { year, gameId, platform, estimates = 'include' } = {}) {
   const y = Number(year) || new Date().getFullYear();
-  return memo(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
+  return (gameId ? memo : libraryMemo)(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
     const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, platform, estimates });
     const days = {}, estimated = {};
     for (const r of chartRows(db,f)) {
@@ -524,11 +540,11 @@ export function heatmap(db, { year, gameId, platform, estimates = 'include' } = 
 // Apply the same evidence rules in Library, Lifetime and the played-game set.
 export const GAME_PLAYED = `EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND (${GAME_HISTORY} OR ${ENTRY_HISTORY}))`;
 export function playedGameIds(db) {
-  return memo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE ${GAME_PLAYED}`).all().map(r => r.id)));
+  return libraryMemo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE ${GAME_PLAYED}`).all().map(r => r.id)));
 }
 
 export function lifetime(db) {
-  return memo(db, 'lifetime', () => {
+  return libraryMemo(db, 'lifetime', () => {
     const tot = db.prepare(`SELECT
         COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) total,
         COUNT(DISTINCT e.game_id) games,
@@ -624,7 +640,7 @@ function yearStory(db, y, { est, newGames, finished }) {
 
 export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include' } = {}) {
   const y = Number(year);
-  return memo(db, `year:${y}:${weekStartsOn}:${estimates}`, () => {
+  return libraryMemo(db, `year:${y}:${weekStartsOn}:${estimates}`, () => {
     const s = computeStats(db, { range: `year:${y}`, group: 'month', weekStartsOn, estimates });
     const from = `${y}-01-01`;
     const to = `${y}-12-31`;
@@ -751,7 +767,7 @@ export function firstPlayedIn(db, { fromDay, toDay, platform = null, gameId = nu
  */
 export function periodHighlights(db, { range = '30d', platform = null, gameId = null, weekStartsOn = 1, now, limit = 12 } = {}) {
   // an explicit `now` is part of the key; without one the answer holds until the next write (or day), like computeStats
-  return memo(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}`, () => {
+  return (gameId || now ? memo : libraryMemo)(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}`, () => {
     const { from, to } = resolveRange(range, now ?? Date.now(), weekStartsOn);
     const fromDay = dayKey(from); const toDay = dayKey(to);
     const pf = platform ? 'AND e.platform = ?' : '';

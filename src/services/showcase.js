@@ -16,7 +16,7 @@ import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
-import { dayKey, keptMemo, memo, filter, playRows, unlockMemo } from './stats.js';
+import { dayKey, keptLibraryMemo, libraryMemo, filter, playRows, unlockMemo } from './stats.js';
 import { gameMonthsTo, playMonthsTo } from './play-months.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
@@ -74,7 +74,7 @@ export function gameArt(db, ids) {
  * after a write), like the trophy case and the records it reads.
  */
 export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) {
-  return keptMemo(db, `showcase-extras:${dayKey(now)}:${weekStartsOn}`, () => {
+  return keptLibraryMemo(db, `showcase-extras:${dayKey(now)}:${weekStartsOn}`, () => {
     const tc = trophyCase(db, { now });
     const rec = recordBasics(db, { range: 'all', estimates: 'exclude', weekStartsOn, now });
     const fr = franchiseList(db, { now, limit: 3 }).items.filter((f) => f.minutes > 0).map((f) => ({
@@ -151,7 +151,7 @@ const monthKeys = (fromKey, toKey) => {
  */
 export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now() } = {}) {
   const today = dayKey(now);
-  return memo(db, `showcase-race:${today}:${estimates}:${limit}`, () => {
+  return libraryMemo(db, `showcase-race:${today}:${estimates}:${limit}`, () => {
     const year = today.slice(0, 4);
     const f = filter('p', { fromDay: `${year}-01-01`, toDay: today, estimates });
     const top = db.prepare(`SELECT p.game_id, SUM(p.minutes) m ${f.sql} AND p.game_id IN (SELECT id FROM games WHERE hidden = 0) GROUP BY p.game_id HAVING m > 0 ORDER BY m DESC, p.game_id LIMIT ?`).all(...f.args, limit);
@@ -188,7 +188,7 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
  * than two years have play.
  */
 export function platformYears(db, { estimates = 'include', now = Date.now() } = {}) {
-  return memo(db, `showcase-platform-years:${dayKey(now)}:${estimates}`, () => {
+  return libraryMemo(db, `showcase-platform-years:${dayKey(now)}:${estimates}`, () => {
     const f = filter('p', { toDay: dayKey(now), estimates });
     const months = estimates === 'include' ? playMonthsTo(db, dayKey(now)) : null;
     const rows = months ? yearsOf(months) : db.prepare(`SELECT CAST(substr(p.day, 1, 4) AS INTEGER) y, COALESCE(p.platform, 'custom') pl, SUM(p.minutes) m ${f.sql} GROUP BY y, pl HAVING m > 0 ORDER BY y, m DESC`).all(...f.args);
@@ -215,7 +215,7 @@ function yearsOf(months) {
 /** Today's tracked play by hour of the day (24 numbers), for a line that grows while you play. */
 export function todayHours(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
-  return memo(db, `showcase-today-hours:${today}`, () => {
+  return libraryMemo(db, `showcase-today-hours:${today}`, () => {
     const f = filter('h', { fromDay: today, toDay: today, estimates: 'exclude' });
     const hours = Array.from({ length: 24 }, () => 0);
     for (const r of playRows(db, `SELECT h.hour, SUM(h.minutes) m ${f.sql} GROUP BY h.hour`, ...f.args)) if (r.hour >= 0 && r.hour < 24) hours[r.hour] = round1(r.m);
@@ -260,7 +260,7 @@ const SEASONS = [{ name: 'Winter', months: [12, 1, 2] }, { name: 'Spring', month
 export function weekDays(db, series = []) {
   const days = series.filter((x) => x.minutes > 0).map((x) => x.key);
   if (!days.length) return [];
-  return memo(db, `week-days:${days.join(',')}`, () => {
+  return libraryMemo(db, `week-days:${days.join(',')}`, () => {
     const tracked = filter('p', { estimates: 'exclude', fromDay: days[0], toDay: days[days.length - 1] });
     const top = new Map();
     for (const x of db.prepare(`SELECT p.day, p.platform, SUM(p.minutes) m ${tracked.sql} GROUP BY p.day, p.platform`).all(...tracked.args)) {
@@ -302,7 +302,7 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
   const today = dayKey(now);
   // Apply the same calendar rule before ranking games and choosing a platform.
   // The date modifier normalizes impossible dates such as 2025-02-29.
-  return memo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
+  return libraryMemo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
     // (asked once a day on record, not once a row of play: almost always no day is impossible)
     const bad = playRows(db, "SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)) WHERE date(day, '+0 days') IS NOT day LIMIT 1").length > 0;
     const dated = `p.excluded = 0 AND p.minutes > 0 AND p.day BETWEEN '1970-01-01' AND ?${bad ? " AND date(p.day, '+0 days') = p.day" : ''}`;
@@ -348,7 +348,7 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
 
 export function lookback(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
-  return keptMemo(db, `showcase-lookback:${today}`, () => {
+  return keptLibraryMemo(db, `showcase-lookback:${today}`, () => {
     const y0 = Number(today.slice(0, 4));
     const m0 = Number(today.slice(5, 7));
     const season = SEASONS.find((s) => s.months.includes(m0));

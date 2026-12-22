@@ -1,7 +1,7 @@
 // Who belongs to which legend: every game of the library with its series, makers, generation, trends
 // and platforms, and how much of it was played in which year. Worked out once until the next write.
 
-import { memo, playMemo, dayKey } from '../stats.js';
+import { libraryMemo, playMemo, dayKey } from '../stats.js';
 import { playMonths } from '../play-months.js';
 import { achievementTotals } from '../ach-totals.js';
 import { franchiseIndex } from '../franchises.js';
@@ -36,7 +36,7 @@ const STUDIO_MIN_GAMES = 3;
  * genEnds: Map generation id -> the day it ended for you (null: still going).
  */
 export function membership(db, { now = Date.now() } = {}) {
-  return memo(db, `legends:members:${dayKey(now)}`, () => {
+  return libraryMemo(db, `legends:members:${dayKey(now)}`, () => {
     const { games, units, seriesNames, seriesSets } = careerGames(db, { now });
     const tags = new Map(); // game id -> { developer: [], publisher: [], platform: [], genre: [], theme: [] }
     for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('developer', 'publisher', 'platform', 'genre', 'theme')").all()) {
@@ -85,7 +85,7 @@ export function membership(db, { now = Date.now() } = {}) {
  * Its games are the same objects membership() hands out (it builds on this), so the two always agree.
  */
 export function careerGames(db, { now = Date.now() } = {}) {
-  return memo(db, `legends:core:${dayKey(now)}`, () => {
+  return libraryMemo(db, `legends:core:${dayKey(now)}`, () => {
     // (a game only on your wish list is no part of your career: it is left out)
     const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, years: [], dated: 0 }]));
     // dated play, by game and year

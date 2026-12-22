@@ -601,6 +601,22 @@ export function openDb(file) {
 }
 
 /**
+ * What the library-wide answers (series, Legends, milestones, findings, stats, records) read besides play and unlocks:
+ * token -> its table and the columns that change it. A column not named here can change without any of
+ * those answers being worked out again (a game's note, a rating, when a sync last looked), so an answer that
+ * comes to read another one needs it here first: test/suite/kept-library.test.js checks what each reads.
+ */
+export const LIBRARY_READS = {
+  titles: { table: 'games', columns: ['id', 'title'] },
+  shelf: { table: 'games', columns: ['cover_url', 'status', 'hidden', 'created_at', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'] },
+  owned: { table: 'entries', columns: ['id', 'account_id', 'game_id', 'platform', 'ext_id', 'title', 'playtime_min', 'last_played_at', 'first_played_at', 'last_session_at', 'first_seen_at', 'baseline_min', 'ach_total', 'excluded', 'meta', 'hist'] },
+  facts: { table: 'game_meta', columns: ['game_id', 'igdb_id', 'name', 'release_date', 'ttb_main', 'ttb_extra', 'ttb_complete', 'cover_image'] },
+  tags: { table: 'game_tags', columns: ['game_id', 'kind', 'name'] },
+  sittings: { table: 'sessions', columns: ['id', 'entry_id', 'sync_id', 'source', 'kind', 'minutes', 'window_start', 'window_end', 'started_at', 'ended_at', 'note', 'created_at', 'confidence', 'device', 'basis'] },
+  lists: { table: 'achievements', columns: ['id', 'name', 'description', 'icon_url'] },
+};
+
+/**
  * Tokens for the state of what the slow answers read most: the play itself (the days of play, and the
  * sessions' own times), the unlocks, and the copies (which game each is of, on what platform, whether it
  * counts). What is worked out from one of them then outlives a save that touches only the others: a
@@ -610,6 +626,7 @@ export function openDb(file) {
  * back, a count would come by the same number again. A sync that writes a list as it was changes none.
  * `past` is the play of before `since`, the first of a month a while ago: a sync brings play of the last
  * days, so what the years before add up to stands, and only the days since are added again.
+ * The rest of what the library-wide answers read has its tokens too (LIBRARY_READS, stats.js libraryMemo).
  */
 function trackPlay(db) {
   const month = new Date(); month.setHours(12, 0, 0, 0); month.setDate(1); month.setMonth(month.getMonth() - 2);
@@ -621,8 +638,9 @@ function trackPlay(db) {
   const differs = (cols) => `WHEN ${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')}`;
   const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
   const copy = ['game_id', 'platform', 'excluded'];
-  db.exec(`CREATE TEMP TABLE play_state(play TEXT NOT NULL, past TEXT NOT NULL, since TEXT NOT NULL, unlocks TEXT NOT NULL, copies TEXT NOT NULL);
-    INSERT INTO temp.play_state VALUES (hex(randomblob(8)), hex(randomblob(8)), '${since}', hex(randomblob(8)), hex(randomblob(8)));
+  const others = Object.keys(LIBRARY_READS);
+  db.exec(`CREATE TEMP TABLE play_state(play TEXT NOT NULL, past TEXT NOT NULL, since TEXT NOT NULL, unlocks TEXT NOT NULL, copies TEXT NOT NULL, ${others.map((k) => `${k} TEXT NOT NULL`).join(', ')});
+    INSERT INTO temp.play_state VALUES (hex(randomblob(8)), hex(randomblob(8)), '${since}', hex(randomblob(8)), hex(randomblob(8)), ${others.map(() => 'hex(randomblob(8))').join(', ')});
     CREATE TEMP TRIGGER play_state_insert AFTER INSERT ON main.play_days ${played(`NEW.day < '${since}'`)};
     CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${played(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
     CREATE TEMP TRIGGER play_state_delete AFTER DELETE ON main.play_days ${played(`OLD.day < '${since}'`)};
@@ -632,7 +650,13 @@ function trackPlay(db) {
     CREATE TEMP TRIGGER play_state_relock AFTER DELETE ON main.achievements ${changed('unlocks')};
     CREATE TEMP TRIGGER play_state_copy AFTER INSERT ON main.entries ${changed('copies')};
     CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${changed('copies')};
-    CREATE TEMP TRIGGER play_state_uncopy AFTER DELETE ON main.entries ${changed('copies')};`);
+    CREATE TEMP TRIGGER play_state_uncopy AFTER DELETE ON main.entries ${changed('copies')};
+    ${others.map((k) => {
+      const { table, columns } = LIBRARY_READS[k];
+      return `CREATE TEMP TRIGGER play_state_${k}_new AFTER INSERT ON main.${table} ${changed(k)};
+        CREATE TEMP TRIGGER play_state_${k}_set AFTER UPDATE OF ${columns.join(', ')} ON main.${table} ${differs(columns)} ${changed(k)};
+        CREATE TEMP TRIGGER play_state_${k}_gone AFTER DELETE ON main.${table} ${changed(k)};`;
+    }).join('\n')}`);
 }
 
 /**

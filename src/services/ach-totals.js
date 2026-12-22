@@ -2,7 +2,7 @@
 // Legends, milestones and the trophy case all need it, often within one request, and counting a big
 // library's list (80,000 rows and more) once for each of them was a good part of what they took.
 
-import { unlockMemo } from './stats.js';
+import { unlockMemo, listMemo } from './stats.js';
 import { scanRows } from '../util.js';
 
 /**
@@ -11,14 +11,17 @@ import { scanRows } from '../util.js';
  *   first (the first unlock time), last, undated (unlocked at no known time), platinum_at }]
  */
 export function achievementTotals(db) {
-  return unlockMemo(db, 'ach-totals', () => db.prepare(`SELECT t.*, e.game_id, e.platform, e.excluded FROM (
-      SELECT entry_id, COUNT(*) total, SUM(unlocked) unlocked, SUM(unlocked = 1) unlocked_n,
+  return unlockMemo(db, 'ach-totals', () => {
+    const copies = new Map(db.prepare('SELECT id, game_id, platform, excluded FROM entries').all().map((e) => [e.id, e]));
+    return counts(db).filter((t) => copies.has(t.entry_id)).map((t) => { const { game_id, platform, excluded } = copies.get(t.entry_id); return { ...t, game_id, platform, excluded }; });
+  });
+}
+const counts = (db) => listMemo(db, 'ach-counts', () => db.prepare(`SELECT entry_id, COUNT(*) total, SUM(unlocked) unlocked, SUM(unlocked = 1) unlocked_n,
         SUM(unlocked = 1 AND grade = 'platinum') platinums, SUM(CASE WHEN unlocked = 1 THEN points END) points,
         MIN(CASE WHEN unlocked = 1 THEN unlocked_at END) first, MAX(unlocked_at) last,
         SUM(unlocked = 1 AND unlocked_at IS NULL) undated,
         MIN(CASE WHEN unlocked = 1 AND grade = 'platinum' THEN unlocked_at END) platinum_at
-      FROM achievements GROUP BY entry_id) t JOIN entries e ON e.id = t.entry_id ORDER BY t.entry_id`).all());
-}
+      FROM achievements GROUP BY entry_id ORDER BY entry_id`).all());
 
 /**
  * Every unlock at a known time, in copies that count, in the order they came (then by id), as columns:

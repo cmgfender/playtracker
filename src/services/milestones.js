@@ -17,7 +17,7 @@
 // career: of each kind, the three highest rungs this player has reached (and every career first).
 
 import { statementRows } from '../util.js';
-import { dayKey, parseDay, streakDays, keptMemo, playMemo, playParts, sittingMemo } from './stats.js';
+import { dayKey, parseDay, streakDays, keptLibraryMemo, playMemo, playParts, sittingMemo } from './stats.js';
 import { achievementTotals, unlockList } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
@@ -228,7 +228,7 @@ const later = (a, b) => (a == null ? b : b == null ? a : a > b ? a : b);
 export function milestones(db, { now = Date.now(), limit = 60, all = false, category = null } = {}) {
   const today = dayKey(now);
   // worked out once (until the next write or day): the highlights, a category and a limit are views of it
-  const m = keptMemo(db, `milestones2:${today}`, () => career(db, now, today));
+  const m = keptLibraryMemo(db, `milestones2:${today}`, () => career(db, now, today));
   const inCat = (x) => !category || x.category === category;
   const shown = (all ? m.reached : m.reached.filter((r) => r.notable)).filter(inCat);
   const { reached, coming, ...rest } = m;

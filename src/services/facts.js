@@ -13,7 +13,7 @@
 // Each fact comes from a fixed template with the numbers behind it, and carries a score: the most
 // notable come first. Tracked play only: estimated history has no days of its own.
 
-import { memo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows } from './stats.js';
+import { libraryMemo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptLibraryMemo, playRows } from './stats.js';
 import { recordBasics } from './insights.js';
 import { backlogReality, spanText } from './forecast.js';
 import { fmtMinutes } from '../util.js';
@@ -53,7 +53,7 @@ const stretch = (days) => (days < 14 ? plural(Math.max(1, days), 'day') : days <
  */
 export function facts(db, { now = Date.now(), weekStartsOn = 1, limit = 6 } = {}) {
   const today = dayKey(now);
-  return memo(db, `facts:${today}:${weekStartsOn}:${limit}`, () => {
+  return libraryMemo(db, `facts:${today}:${weekStartsOn}:${limit}`, () => {
     const ranked = ranking(db, { now, today, weekStartsOn });
     return { day: today, facts: ranked.slice(0, limit), on_this_day: ranked.filter((f) => f.kind === 'on_this_day') };
   });
@@ -72,7 +72,7 @@ export function facts(db, { now = Date.now(), weekStartsOn = 1, limit = 6 } = {}
  */
 export function playedOnThisDay(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
-  return memo(db, `played-this-day:${today}`, () => {
+  return libraryMemo(db, `played-this-day:${today}`, () => {
     const thisYear = Number(today.slice(0, 4));
     const mmdd = today.slice(5);
     const tracked = filter('p', { estimates: 'exclude' });
@@ -132,7 +132,7 @@ export function playedOnThisDay(db, { now = Date.now() } = {}) {
  * shows four and the weekly summary reads six, one after the other on the same page.
  */
 function ranking(db, { now, today, weekStartsOn }) {
-  return keptMemo(db, `facts-ranked:${today}:${weekStartsOn}`, () => {
+  return keptLibraryMemo(db, `facts-ranked:${today}:${weekStartsOn}`, () => {
     const out = [];
     // title_at: where the title starts in the text. A client linking the title cannot search for it:
     // a game called "You" or "A" occurs in the sentence before its title does.

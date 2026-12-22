@@ -3,7 +3,7 @@
 // and franchises, and store ids; for a game of more than one entry, its entries too (see parts.js:
 // they can be different releases of one series entry).
 
-import { dayKey, memo, playMemo, playParts } from '../stats.js';
+import { dayKey, libraryMemo, ownedMemo, playMemo, playParts } from '../stats.js';
 import { achievementTotals } from '../ach-totals.js';
 
 const DAY = 86_400_000;
@@ -16,7 +16,7 @@ const PLAYING_DAYS = 30;
 export function libraryGames(db, now) {
   // the library's rows, read once per data version: the series pages, Legends, milestones and the
   // TV's showcase each ask for them, often within one request; every call still gets its own objects
-  const { games, meta, store, ids, days, ownFirst, sets, tags, entriesOf } = memo(db, 'library-games', () => readLibrary(db));
+  const { games, meta, store, ids, days, ownFirst, sets, tags, entriesOf } = libraryMemo(db, 'library-games', () => readLibrary(db));
   const recent = dayKey(now - PLAYING_DAYS * DAY);
   return games.map((g) => {
     const m = meta.get(g.id);
@@ -55,10 +55,19 @@ function copyDays(db) {
 }
 
 function readLibrary(db) {
-  const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on, COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes,
-      GROUP_CONCAT(DISTINCT e.platform) platforms, MAX(e.last_played_at) last_played
-    FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id`).all();
+  const { totals, ...copies } = ownedMemo(db, 'library-copies', () => readCopies(db));
+  const games = [];
+  for (const g of db.prepare('SELECT id, title, cover_url, status, COALESCE(beaten_on, completed_on) finished_on FROM games ORDER BY id').all()) { const t = totals.get(g.id); if (t) games.push({ ...g, ...t }); }
   const meta = new Map(db.prepare('SELECT game_id, name, release_date FROM game_meta WHERE igdb_id IS NOT NULL').all().map((m) => [m.game_id, m]));
+  const tags = new Map();
+  for (const t of db.prepare("SELECT game_id, name FROM game_tags WHERE kind = 'franchise'").all()) { if (!tags.has(t.game_id)) tags.set(t.game_id, []); tags.get(t.game_id).push(t.name); }
+  return { games, meta, tags, ...copies };
+}
+
+/** What the copies say of their games, whatever the games' own rows hold: it stands when a status or a title changes. */
+function readCopies(db) {
+  const totals = new Map(db.prepare(`SELECT game_id, COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(last_played_at) last_played
+    FROM entries GROUP BY game_id`).all().map(({ game_id, ...t }) => [game_id, t]));
   const store = new Map();
   for (const r of db.prepare("SELECT game_id, MIN(json_extract(hist, '$.release_at')) t FROM entries WHERE json_extract(hist, '$.release_at') > 31536000000 GROUP BY game_id").all()) store.set(r.game_id, r.t);
   const ids = new Map();
@@ -83,8 +92,6 @@ function readLibrary(db) {
     if (!s) sets.set(a.game_id, { total: a.total, unlocked: a.unlocked, plat: a.platinums > 0 ? 1 : 0 });
     else { s.total += a.total; s.unlocked += a.unlocked; if (a.platinums > 0) s.plat = 1; }
   }
-  const tags = new Map();
-  for (const t of db.prepare("SELECT game_id, name FROM game_tags WHERE kind = 'franchise'").all()) { if (!tags.has(t.game_id)) tags.set(t.game_id, []); tags.get(t.game_id).push(t.name); }
   // the entries of games that have more than one: what each says of its hardware and its first play
   const entriesOf = new Map();
   const multi = `SELECT game_id FROM entries WHERE excluded = 0 GROUP BY game_id HAVING COUNT(*) > 1`;
@@ -98,5 +105,5 @@ function readLibrary(db) {
       first_played_at: e.fp, manual_start: e.ms, first_tracked_at: d?.tf ? new Date(`${d.tf}T12:00:00`).getTime() : null, first_day: d?.f || null, last_day: d?.l || null,
     });
   }
-  return { games, meta, store, ids, days, ownFirst, sets, tags, entriesOf };
+  return { totals, store, ids, days, ownFirst, sets, entriesOf };
 }
