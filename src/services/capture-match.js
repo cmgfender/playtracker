@@ -1,7 +1,9 @@
 import { playedOn } from './playedon.js';
 
 // Captures suggest a game. They never create sessions or change playtime.
-export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false}={}) {
+const selectSessions = "SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis AS day";
+const fromSessions = " FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC";
+export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false,spans=false}={}) {
   const games = new Map();
   const params = gameID===null ? [] : [gameID];
   const selectGames = 'SELECT id,title,created_at AS created FROM games WHERE hidden=0' + (params.length ? ' AND id=?' : '');
@@ -31,7 +33,19 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
   // A private album checks every visible identity in one read. No selected
   // title, game ID, file or choice has to be sent back to the server.
   if (identitiesOnly) return {games:[...games.values()],sessions:[],partial:false};
-  const sessions = db.prepare("SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis AS day FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC LIMIT 50001").all();
+  if (spans) {
+    // The server's own folder needs only when each play was and how sure that is: four numbers a
+    // play, worked out by SQLite, so a large library's history fits a small container.
+    const precise = 's.started_at IS NOT NULL AND s.ended_at IS NOT NULL';
+    const rows = db.prepare(`SELECT e.game_id AS id,CASE WHEN ${precise} THEN s.started_at ELSE s.window_start END AS start,
+      CASE WHEN ${precise} THEN s.ended_at ELSE s.window_end END AS end,
+      CASE WHEN s.basis='steam-day' AND (s.started_at IS NULL OR s.started_at=0) THEN 2
+        WHEN ${precise} AND s.kind='play' AND (s.confidence='exact' OR s.source='manual') THEN 0 ELSE 1 END AS reason` + fromSessions + ' LIMIT 50001').all();
+    const partial = rows.length > 50000;
+    if (partial) rows.pop();
+    return { games: [...games.values()], spans: rows, partial };
+  }
+  const sessions = db.prepare(selectSessions + fromSessions + ' LIMIT 50001').all();
   const partial = sessions.length > 50000;
   if (partial) sessions.pop();
   for (const s of sessions) s.day = s.day === 'steam-day' && !s.start;
@@ -83,7 +97,7 @@ export function parseCapture(relative) {
 }
 
 export function captureMatcher(catalog) {
-  const titles = new Map(), steam = new Map(), hours = new Map();
+  const titles = new Map(), steam = new Map();
   function add(map,k,id) {
     if (!k) return;
     if (!map.has(k)) map.set(k,new Set());
@@ -93,18 +107,41 @@ export function captureMatcher(catalog) {
     for (const alias of [g.title,...g.aliases]) add(titles,key(alias),g.id);
     for (const id of g.steamIDs) add(steam,id,g.id);
   }
-  for (const s of catalog.sessions) {
+  // Up to 50,000 spans of play, kept as columns in the order they came (newest first) and found
+  // by their start: none is longer than 26 hours, so a moment's spans start within 26 hours before it.
+  const reasons = ['session','estimate','day'];
+  let size = 0, starts = new Float64Array(1024), ends = new Float64Array(1024), ids = new Float64Array(1024), kinds = new Uint8Array(1024);
+  function keep(id,start,end,reason) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start <= 0 || end <= start || end-start > 26*hour) return;
+    if (size === starts.length) {
+      const wider = (from) => { const next = new from.constructor(size*2); next.set(from); return next; };
+      starts = wider(starts); ends = wider(ends); ids = wider(ids); kinds = wider(kinds);
+    }
+    starts[size] = start; ends[size] = end; ids[size] = id; kinds[size] = reason;
+    size++;
+  }
+  for (const s of catalog.spans || []) keep(s.id,s.start,s.end,s.reason);
+  for (const s of catalog.spans ? [] : catalog.sessions) {
     const precise = s.start != null && s.end != null;
-    const start = precise ? s.start : s.from, end = precise ? s.end : s.to;
-    if (s.minutes <= 0 || !['play','estimate'].includes(s.kind) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)
-        || start <= 0 || end <= start || end-start > 26*hour) continue;
+    if (s.minutes <= 0 || !['play','estimate'].includes(s.kind)) continue;
     const reason = s.day ? 'day'
       : precise && s.kind==='play' && (s.confidence==='exact' || s.source==='manual') ? 'session' : 'estimate';
-    const item = { id:s.game, reason, start, end };
-    for (let h=Math.floor(start/hour);h<=Math.floor(end/hour);h++) {
-      if (!hours.has(h)) hours.set(h,[]);
-      hours.get(h).push(item);
+    keep(s.game,precise ? s.start : s.from,precise ? s.end : s.to,reasons.indexOf(reason));
+  }
+  const byStart = new Uint32Array(size);
+  for (let i=0;i<size;i++) byStart[i] = i;
+  byStart.sort((a,b) => starts[a]-starts[b] || a-b);
+  /** The spans that hold a moment, in the order they came. */
+  function spansAt(time) {
+    let lo = 0, hi = size;
+    while (lo < hi) { const mid = (lo+hi) >> 1; if (starts[byStart[mid]] <= time) lo = mid+1; else hi = mid; }
+    const found = [];
+    for (let i=lo-1; i>=0; i--) {
+      const n = byStart[i];
+      if (time-starts[n] > 26*hour) break;
+      if (time < ends[n]) found.push(n);
     }
+    return found.sort((a,b) => a-b).map(n => ({ id:ids[n], reason:reasons[kinds[n]], start:starts[n], end:ends[n] }));
   }
   const order = ['steam','filename','session','copiedName','estimate','day'];
   return (relative,modified) => {
@@ -122,8 +159,7 @@ export function captureMatcher(catalog) {
     // A known filename must not overrule a different or unresolved Steam ID.
     const conflict = parsed.steam.length > 1 || parsed.steam.some(id => !steam.has(id));
     let automatic = !conflict && !parsed.copied && choices.size === 1 ? choices.keys().next().value : null;
-    for (const span of hours.get(Math.floor(time/hour)) || []) {
-      if (time < span.start || time >= span.end) continue;
+    for (const span of spansAt(time)) {
       if (span.reason==='session' && automatic!==span.id) automatic=null;
       const current=choices.get(span.id);
       if (!current || order.indexOf(current.reason)>order.indexOf(span.reason)) choices.set(span.id,span);

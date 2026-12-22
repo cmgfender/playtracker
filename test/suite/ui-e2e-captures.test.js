@@ -31,6 +31,7 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     put(`Hades ${stamp(lastYear, 7)}.png`);
     put(`Celeste ${stamp(old, 1)}.png`);
     put('IMG_0001.png');
+    put('<img src=x onerror=window.__hit=1>.png');
     const { VESTIGO_CAPTURES_DIR: was } = process.env;
     process.env.VESTIGO_CAPTURES_DIR = root;
     let made;
@@ -39,7 +40,7 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await new Promise((r) => made.server.listen(0, '127.0.0.1', r));
     origin = `http://127.0.0.1:${made.server.address().port}`;
     ids = {};
-    for (const title of ['Hades', 'Celeste', 'Tunic']) {
+    for (const title of ['Hades', 'Celeste', 'Tunic', '<svg onload=window.__hit=2>']) {
       const res = await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, merge: false }) });
       ids[title] = (await res.json()).id;
     }
@@ -47,25 +48,26 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
   });
   after(async () => { await browser?.close(); close?.(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-  async function open(url, width = 1280) {
-    const ctx = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: 'block' });
+  async function open(url, width = 1280, { touch = false, inApp = false } = {}) {
+    const ctx = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: 'block', hasTouch: touch, isMobile: touch });
     const page = await ctx.newPage();
+    if (inApp) await page.addInitScript(() => { window.vestigoApp = { mode: 'server', captureAlbum: true }; });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`); });
     await page.goto(origin + url);
-    return { page, errors, done: () => ctx.close() };
+    return { page, errors, ctx, done: () => ctx.close() };
   }
 
   test('the timeline has a heading a month, newest first, and what needs a game says so', async () => {
     const { page, errors, done } = await open('/captures');
     await page.waitForSelector('.capture-grid article');
-    assert.match(await page.locator('[data-count]').innerText(), /^6 total · 2 games · 1 to review$/);
+    assert.match(await page.locator('[data-count]').innerText(), /^7 total · 2 games · 2 to review$/);
     const months = await page.locator('.capture-month').allInnerTexts();
     assert.equal(months[0], now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
     assert.equal(months.length, new Set(months).size, 'a month is headed once');
     assert.ok(months.length >= 3);
-    assert.equal(await page.locator('.capture-grid article', { hasText: 'Needs review' }).count(), 1);
+    assert.equal(await page.locator('.capture-grid article', { hasText: 'Needs review' }).count(), 2);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.deepEqual(errors, []);
     await done();
@@ -139,5 +141,66 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     assert.equal(await none.page.locator('#g-captures').isHidden(), true);
     assert.deepEqual(none.errors, []);
     await none.done();
+  });
+
+  test('on a phone a swipe steps through the viewer, from the picture or from an arrow, and a drag down does not', async () => {
+    const { page, ctx, errors, done } = await open(`/captures?game=${ids.Hades}`, 390, { touch: true });
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('.capture-grid [data-open]').first().tap();
+    await page.waitForSelector('.capture-stage img');
+    await page.waitForTimeout(700); // the sheet has slid up
+    const what = async () => (await page.locator('.capture-what').innerText()).match(/\d+ of \d+/)[0];
+    const total = Number((await what()).split(' of ')[1]);
+    const box = await page.locator('.capture-stage').boundingBox();
+    const cdp = await ctx.newCDPSession(page);
+    const drag = async (x1, y1, x2, y2) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x1, y: y1 }] });
+      for (let i = 1; i <= 5; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x1 + (x2 - x1) * i / 5, y: y1 + (y2 - y1) * i / 5 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(150);
+    };
+    const mid = box.y + box.height / 2;
+    await drag(box.x + 300, mid - 60, box.x + 100, mid - 60);
+    assert.equal(await what(), `2 of ${total}`);
+    await drag(box.x + 40, mid, box.x + 320, mid); // starts on the Previous arrow
+    assert.equal(await what(), `1 of ${total}`);
+    await drag(box.x + 200, mid - 80, box.x + 215, mid + 80);
+    assert.equal(await what(), `1 of ${total}`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('in the iPhone app the Captures tab keeps the server folder closed, and a link from a game page opens it', async () => {
+    const tab = await open('/captures', 390, { inApp: true });
+    await tab.page.waitForSelector('[data-folder-open]');
+    assert.equal(await tab.page.locator('.capture-grid').count(), 0);
+    await tab.done();
+    const linked = await open(`/captures?game=${ids.Celeste}`, 390, { inApp: true });
+    await linked.page.waitForSelector('.capture-grid article');
+    assert.match(await linked.page.locator('[aria-pressed="true"]').innerText(), /^Celeste/);
+    await linked.page.locator('[data-folder-close]').click();
+    await linked.page.waitForSelector('[data-folder-open]');
+    assert.equal(await linked.page.locator('.capture-grid').count(), 0);
+    assert.deepEqual(linked.errors, []);
+    await linked.done();
+  });
+
+  test('file and game names are shown as text, whatever they hold', async () => {
+    const { page, errors, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('[data-filter="review"]').click();
+    const tile = page.locator('.capture-grid article', { hasText: 'onerror' });
+    assert.equal(await tile.count(), 1);
+    await tile.locator('[data-open]').click();
+    await page.waitForSelector('.capture-detail [data-search]');
+    await page.locator('.capture-detail [data-search]').fill('svg');
+    await page.locator('.capture-detail .capture-choice').first().click();
+    await page.waitForSelector('.capture-detail', { state: 'detached' });
+    await page.locator('[data-filter="games"]').click();
+    await page.waitForSelector('.capture-albums article');
+    assert.equal(await page.evaluate(() => window.__hit || document.querySelectorAll('img[onerror], svg[onload]').length), 0);
+    assert.deepEqual(errors, []);
+    await done();
   });
 });

@@ -11,6 +11,8 @@ const systems = g => g.systems.map(s => s === 'psn' ? 'PlayStation Network (PSN)
   : s === 'PlayStation' ? CONSOLE_NAMES.ps1 : plat(s).label || s).join(' · ');
 const searchKey = text => text.replace(/[\u3000\uff01-\uffef]+/gu,part=>part.normalize('NFKC')).normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu,'$1').normalize('NFC')
   .replace(/['’\u2122\u00ae\u00a9]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
+// Where it was played, under a title: a game added by hand with no console named has nothing to say here.
+const played = g => g.systems.some(s => s !== 'manual') ? systems(g) : '';
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
 const setup = `<div class="card capture-setup"><h2>Connect a server folder</h2>
   <p>Choose a folder containing only screenshots and clips. Anyone who can open this library can see them.</p>
@@ -115,7 +117,7 @@ export async function captures(view, stale) {
     const game = games.get(f.assigned);
     return `<article class="card"><button type="button" data-open="${f.id}">${shot(f)}
       <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>
-      ${game?.systems.length ? `<small>${esc(systems(game))}</small>` : ''}<small title="${esc(f.name)}">${game ? esc(day(f.time)) : esc(f.name)}</small></button>
+      ${game && played(game) ? `<small>${esc(played(game))}</small>` : ''}<small title="${esc(f.name)}">${game ? esc(day(f.time)) : esc(f.name)}</small></button>
       <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>
     </article>`;
   }
@@ -130,7 +132,11 @@ export async function captures(view, stale) {
     if (filter === 'game' && !games.has(album)) filter = 'all';
     const list = shown();
     const albums = new Map();
-    for (const f of data.items) if (games.has(f.assigned)) albums.set(f.assigned, [...albums.get(f.assigned) || [], f]);
+    for (const f of data.items) {
+      if (!games.has(f.assigned)) continue;
+      if (!albums.has(f.assigned)) albums.set(f.assigned, []);
+      albums.get(f.assigned).push(f);
+    }
     count.textContent = `${data.items.length} total · ${albums.size} ${albums.size === 1 ? 'game' : 'games'} · ${review.length} to review`;
     const tab = (key,text) => `<button class="btn ${key === filter ? 'primary':'ghost'}" aria-pressed="${key === filter}" data-filter="${key}">${esc(text)}</button>`;
     const memory = filter === 'all' ? memories() : {items:[]};
@@ -142,7 +148,7 @@ export async function captures(view, stale) {
         return `<article class="card"><button type="button" data-album="${id}">
           <span class="capture-mosaic" data-n="${stills.length}">${stills.map(f => `<img loading="lazy" decoding="async" alt="" src="${media(f)}">`).join('')
             || `<span class="capture-video">${icon('play')} ${files.length === 1 ? 'Clip' : 'Clips'}</span>`}</span>
-          <strong>${esc(game.title)}</strong>${game.systems.length ? `<small>${esc(systems(game))}</small>` : ''}
+          <strong>${esc(game.title)}</strong>${played(game) ? `<small>${esc(played(game))}</small>` : ''}
           <small>${files.length} ${files.length === 1 ? 'capture' : 'captures'} · ${esc(day(files[0].time))}</small></button></article>`;
       }).join('')}</div>${!albums.size ? '<p>No captures are matched to a game yet. Open Review to match them.</p>' : ''}`;
     } else {
@@ -164,7 +170,7 @@ export async function captures(view, stale) {
         <div class="capture-strip">${memory.items.slice(0,12).map(f => `<button type="button" data-open="${f.id}" data-from="memory">${shot(f)}
           <strong>${esc(years(f))}</strong><small>${esc(games.get(f.assigned)?.title || day(f.time))}</small></button>`).join('')}</div></section>` : ''}
       <div class="capture-bar">${tab('all','All')}${tab('games','Games ('+albums.size+')')}${tab('review','Review ('+review.length+')')}
-      ${games.has(album) ? tab('game',[games.get(album).title,systems(games.get(album))].filter(Boolean).join(' · ')):''}
+      ${games.has(album) ? tab('game',[games.get(album).title,played(games.get(album))].filter(Boolean).join(' · ')):''}
       <button class="btn ghost" data-refresh>Refresh</button></div>
       <div class="capture-bar capture-batch" hidden><button class="btn primary" data-batch></button>
       <button class="btn" data-clear>Clear</button></div>
@@ -208,7 +214,7 @@ export async function captures(view, stale) {
           const f = list[at], game = games.get(f.assigned);
           const sitting = f.suggestions.find(s => s.id === f.assigned && s.reason === 'session' && s.start);
           stage.innerHTML = f.video ? `<video controls playsinline preload="metadata" src="${media(f)}"></video>` : `<img alt="${esc(f.name)}" src="${media(f)}">`;
-          info.innerHTML = `<div class="capture-what">${game ? `<a href="/game/${game.id}" data-link><strong>${esc(game.title)}</strong></a>${game.systems.length ? `<small>${esc(systems(game))}</small>` : ''}`
+          info.innerHTML = `<div class="capture-what">${game ? `<a href="/game/${game.id}" data-link><strong>${esc(game.title)}</strong></a>${played(game) ? `<small>${esc(played(game))}</small>` : ''}`
               : `<strong>${f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>`}
             <small>${esc(when(f.time))}${f.timeSource === 'filename' ? '' : ' · file date'}${sitting ? ` · during a ${esc(fmtMin((sitting.end - sitting.start) / 60000))} session` : ''}</small>
             <small>${esc(f.name)} · ${at + 1} of ${list.length}</small></div>
@@ -227,9 +233,12 @@ export async function captures(view, stale) {
           if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
         };
         document.addEventListener('keydown', keys);
+        // (on the whole frame: a swipe that starts on an arrow counts too)
         let down = null;
-        stage.addEventListener('pointerdown', e => { down = e.target.closest('video') ? null : {x:e.clientX, y:e.clientY}; });
-        stage.addEventListener('pointerup', e => {
+        const frame = el.querySelector('.capture-frame');
+        frame.addEventListener('pointerdown', e => { down = e.target.closest('video') ? null : {x:e.clientX, y:e.clientY}; });
+        frame.addEventListener('pointercancel', () => { down = null; });
+        frame.addEventListener('pointerup', e => {
           if (!down) return;
           const dx = e.clientX - down.x, dy = e.clientY - down.y;
           down = null;
@@ -384,7 +393,8 @@ export async function captures(view, stale) {
     draw();
   });
   if (phone) {
-    hideFolder();
+    // (a game page already showed these captures: its link opens the folder; the tab alone does not)
+    if (queryGame || wanted) await load(false); else hideFolder();
     view.querySelector('[data-capture-source]').addEventListener('click',e=>{
       if (e.target.closest('[data-open-album]')) hideFolder();
     });
