@@ -12,7 +12,7 @@ import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
-import { HttpError, routeId, toInt, toTime, background } from '../../util.js';
+import { HttpError, routeId, toInt, toTime, launchCount, background } from '../../util.js';
 import { publicAccount, requireFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -343,7 +343,7 @@ export function register(r, app, ctx) {
         lastPlayedAt: toTime(g.last_played_at),
         firstPlayedAt: toTime(g.first_played_at),
         dateAdded: toTime(g.date_added),
-        playCount: g.play_count != null ? toInt(g.play_count) : null,
+        playCount: launchCount(g.play_count),
         recentMin: g.recent_minutes != null ? toInt(g.recent_minutes) : null, // absent = unknown, not zero
         recentWindowDays: clamp(g.recent_days, 14, 1, 365),
         devices: g.device && playtimeMin != null ? { [String(g.device)]: playtimeMin } : undefined,

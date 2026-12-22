@@ -6,7 +6,7 @@ import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, importedAccount } from './titles.js';
-import { scanRows, toTime, HttpError } from '../util.js';
+import { scanRows, toTime, launchCount, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
@@ -252,6 +252,14 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const flag = (v) => v === true || v === 'true' || v === '1' || v === 1;
   // a session's end as given when it is after its start, else start + its minutes
   const endOf = (s, start, minutes) => { const end = toTime(s.ended_at); return end > start ? end : start + minutes * MIN; };
+  // a session's minutes: never more than its own start and end leave room for (5,000 minutes in an
+  // hour), and none for a number that is no play time (1e15, Infinity), which became the lifetime total
+  const lengthOf = (s, start) => {
+    const minutes = Math.round(Number(s.minutes) || 0);
+    if (!(minutes > 0 && minutes <= MAX_ROW_MINUTES)) return 0;
+    const room = Math.ceil((toTime(s.ended_at) - start) / MIN);
+    return room > 0 && minutes > room + 1 ? room : minutes;
+  };
   // the same session as one already here: they overlap by at least half of the shorter one
   const sameAsLogged = (entryId, start, end) => st.overlapping.all(entryId, end, start)
     .some((o) => Math.min(end, o.e) - Math.max(start, o.s) >= Math.min(end - start, o.e - o.s) / 2);
@@ -309,7 +317,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     // The lower boundary used for charting a year or month is not a known day.
     first_played_precision: String(row.first_played || row.first_played_at || row.started).trim().match(/^\d{4}(?:-\d{2})?$/)?.[0] || 'day',
     date_added: past(row.date_added || row.added || row.purchased || row.acquired || row.date_acquired),
-    play_count: Math.round(numberOf(row.play_count || row.launches || row.sessions_count)) || undefined,
+    play_count: launchCount(numberOf(row.play_count || row.launches || row.sessions_count)) || undefined,
   });
 
   /**
@@ -664,8 +672,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const replay = sessions.length ? sessionReplay(h, existing, sessions) : null;
         const have = new Set(existing.map((x) => `${x.started_at}:${x.minutes}`));
         for (const s of sessions) {
-          const minutes = Math.round(Number(s.minutes) || 0);
           const start = toTime(s.started_at || s.date || s.start);
+          const minutes = lengthOf(s, start);
           if (minutes <= 0 || !start || minutes > room) continue;
           const end = endOf(s, start, minutes);
           if (end > trackedFrom || have.has(`${start}:${minutes}`) || st.overlaps.get(se.id, end, start)) continue;
@@ -692,7 +700,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // 2) a manual / imported entry for this game is already here: join it
       let hand = null;
       if (!separate && !entry && !same && !key) {
-        const spans = sessions.map((s) => { const m = Math.round(Number(s?.minutes)) || 0; const t = toTime(s?.started_at || s?.date || s?.start); return m > 0 && t ? [t, endOf(s, t, m), m] : null; }).filter(Boolean);
+        const spans = sessions.map((s) => { const t = toTime(s?.started_at || s?.date || s?.start); const m = lengthOf(s, t); return m > 0 && t ? [t, endOf(s, t, m), m] : null; }).filter(Boolean);
         hand = handLoggedFor(platform, acc, norm, reported || spans.reduce((a, x) => a + x[2], 0), lastPlayed, fileHand.has(norm), spans);
       }
       if (hand) { entry = st.getEntry.get(hand.id); rememberJoin(hand.id, norm); }
@@ -731,8 +739,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const replay = sessions.length ? sessionReplay(history,existing,sessions) : null;
       let latestNew = 0;
       for (const s of sessions) {
-        const minutes = Math.round(Number(s.minutes) || 0);
         const start = toTime(s.started_at || s.date || s.start);
+        const minutes = lengthOf(s, start);
         if (minutes <= 0 || !start) continue;
         const end = endOf(s, start, minutes);
         // tracked play never lies in the future: its minutes stay in the file's total, as history

@@ -91,7 +91,7 @@ import { familyOf } from './platforms.js';
 // words of a title that name a remaster or remake: a game of its own
 const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|reloaded|hd)\b/;
 
-const PLATFORM_NAMES = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
 // the least time each of two copies holds for them to count anything twice

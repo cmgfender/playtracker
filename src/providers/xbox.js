@@ -427,10 +427,11 @@ export const xbox = {
       throw new ProviderError('This key belongs to a different Xbox profile. Use the original profile’s key or add the other profile as a separate account.', { auth: true });
     }
     if (!Array.isArray(page)) throw new ProviderError('Xbox did not return a title list. Try syncing again later.');
-    let titles = page.slice();
+    // (a row without a title id is no game: it was saved as one called "undefined")
+    let titles = page.filter((t) => t && /^\d+$/.test(String(t.titleId)));
     // Xbox lists only the most recently played titles (1000 at most): at the cap, a title missing
     // from the list may just have dropped off its end, so the report can't show what was removed
-    const capped = titles.length >= (this.titleHistoryCap ?? TITLE_HISTORY_CAP);
+    const capped = page.length >= (this.titleHistoryCap ?? TITLE_HISTORY_CAP);
     // keep ~15% of the hour for presence & retries
     let budget = Math.max(0, (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? this.hourlyLimit(account)) - Math.ceil(this.hourlyLimit(account) * 0.15));
     // the iOS app in the background has about 20 seconds, and a library is saved only when the whole

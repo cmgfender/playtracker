@@ -439,7 +439,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       else if (process.env.LOG_REQUESTS === 'true') apiLog.info(`${req.method} ${pathname} ${ms}ms`);
     } catch (err) {
       const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
-      if (status >= 500) {
+      // an upload its sender gave up on (the tab closed, the network dropped) is no fault of the server's
+      if (req.destroyed && !req.complete) {
+        http_.client_errors++;
+        apiLog.debug(`${req.method} ${pathname}: the upload was cut off`);
+      } else if (status >= 500) {
         http_.errors++;
         // 502 = upstream platform failure (already logged by the sync service)
         if (status !== 502) apiLog.error(`${req.method} ${pathname} failed: ${err.message}`, err);
