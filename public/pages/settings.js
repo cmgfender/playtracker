@@ -440,8 +440,9 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" accept=".csv,.tsv,.json,.txt,.zip,text/csv,text/tab-separated-values,application/json,application/zip"></label>
-            <div class="small muted">CSV, TSV, JSON or a GameTrack ZIP</div>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
+            <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
           <details id="imp-paste"><summary>Paste from a spreadsheet or JSON</summary>
             <p class="small muted">Include your column names in the first row. A title is enough if you don’t know the hours.</p>
@@ -458,7 +459,16 @@ Celeste,PC,1:30</pre>
             <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
             <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
           </details>
+          <details class="imp-guide"><summary>Moving from another app</summary>
+            <p><b>RetroArch</b> · Choose the <code>logs</code> folder inside <code>playlists</code>. Each game’s hours and last play come in.</p>
+            <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
+            <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
+            <p><b>Playnite</b> · Add Library Exporter Advanced, tick Sources, Platforms, Time Played, Last Played and Completion Status, then export with Playnite in English.</p>
+            <p><b>GOG Galaxy</b> · Run the GOG Galaxy Export Script with <code>-a</code> and choose its <code>gameDB.csv</code>.</p>
+            <p><b>Heroic</b> · Choose its <code>heroic</code> folder, in <code>~/.config</code> on Linux. For Flatpak it is in <code>~/.var/app/com.heroicgameslauncher.hgl/config</code>. Only play times and game names are read.</p>
+          </details>
           <details class="imp-guide"><summary>Moving from another tracker</summary>
+            <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
             <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
             <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
             ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
@@ -589,7 +599,9 @@ Celeste,PC,1:30</pre>
   // a preview names what it would add, so a wrong file is seen before it is imported
   const fileNames = (r) => (!r.dry_run || !r.titles?.length ? '' : `<p class="small" style="margin:8px 0 0"><b>${r.games === 1 ? 'The game' : 'The games'}:</b> ${r.titles.map(esc).join(', ')}${r.games > r.titles.length ? ` and ${plural(r.games - r.titles.length, 'more', 'more')}` : ''}</p>`)
     + (!r.dry_run || !r.unread_columns?.length ? '' : `<p class="small" style="margin:6px 0 0;color:var(--warn-ink)">${icon('info', 'ic-inline')} Only the names can be used. This file has nothing about playing: its other columns are ${r.unread_columns.map((x) => `“${esc(x)}”`).join(', ')}. Check that these are games.</p>`);
-  const fileSummary = (r) => `${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
+  const fileSummary = (r) => `${r.source_app ? `<p class="small" style="margin:8px 0 0">Read as a <b>${esc(r.source_app)}</b> library.</p>` : ''}${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
+      ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'game')} with no play left out</span>`)}
+      ${(r.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}
       ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
       ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Librarian.`)}
       ${li(r.sessions_restored, `${plural(r.sessions_restored, 'recorded session')} replace estimates.`)}
@@ -628,6 +640,7 @@ Celeste,PC,1:30</pre>
   };
   const out = $('#imp-r');
   const fileInput = $('#imp-file');
+  const folderInput = $('#imp-folder');
   const pasted = $('#imp-text');
   const previewButton = $('#imp-go');
   const signedIn = sessionGuard();
@@ -641,7 +654,7 @@ Celeste,PC,1:30</pre>
   // moved elsewhere while a request ran, leave their focus alone.
   const revealImport = () => {
     const el = document.activeElement;
-    if (el && el !== document.body && ![out, fileInput, previewButton, pasted].includes(el)) return;
+    if (el && el !== document.body && ![out, fileInput, folderInput, previewButton, pasted].includes(el)) return;
     out.focus({preventScroll:true});
     out.scrollIntoView({block:'start'});
   };
@@ -701,7 +714,7 @@ Celeste,PC,1:30</pre>
         if (!current(id) || importing) return;
         const write = ++selection;
         importing = true;
-        const controls = [fileInput, pasted, previewButton];
+        const controls = [fileInput, folderInput, pasted, previewButton].filter(Boolean);
         controls.forEach(el => { el.disabled = true; });
         out.innerHTML = '<span class="pulse muted">Importing…</span>';
         try {
@@ -782,12 +795,46 @@ Celeste,PC,1:30</pre>
     label: file.name, summary: gameTrackSummary, count: 'gametrack_games', detail: 'imported_titles',
     send: (dry, id) => api(`/import/gametrack${query(dry, id)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
   });
+  const doApp = (label, body, type) => previewThenApply({
+    label, summary: fileSummary,
+    send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
+  });
+  // what the server reads of another app's folder: never a ROM, a save or a sign-in
+  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$/i.test(name);
+  /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
+  const readFiles = async (picked, label, needed) => {
+    const id = ++selection;
+    const files = picked.map((f) => ({ f, name: f.webkitRelativePath || f.name })).filter((x) => needed(x.name));
+    if (!files.length) { showProblem('No play time from an app Vestigo reads was found in this folder. See “Moving from another app” for the folder to choose.'); return; }
+    if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
+    out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
+    let body;
+    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => ({ name: x.name, text: await x.f.text() }))) }); } catch {
+      if (current(id)) showProblem('Couldn’t read these files. Check that they’re downloaded, then choose them again.');
+      return;
+    }
+    if (current(id)) await doApp(label, body, 'application/json');
+  };
+  folderInput?.addEventListener('change', () => {
+    const picked = [...folderInput.files];
+    if (!picked.length || importing) return;
+    folderInput.value = '';
+    return readFiles(picked, picked[0].webkitRelativePath.split('/')[0] || 'this folder', appFile);
+  });
   fileInput.addEventListener('change', async () => {
-    const f = fileInput.files[0];
+    const chosen = [...fileInput.files];
+    const f = chosen[0];
     if (!f || importing) return;
     fileInput.value = '';
+    if (chosen.length > 1 || /\.(xml|lrtl)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
-    if (/\.zip$/i.test(f.name)) return doGameTrack(f);
+    if (/\.zip$/i.test(f.name)) {
+      // the names in a ZIP are written plainly: GameTrack's holds CSV tables only
+      let names = '';
+      try { names = new TextDecoder('latin1').decode(await f.arrayBuffer()); } catch { /* the upload says what is wrong */ }
+      if (!current(id)) return;
+      return /\.lrtl|\.xml|timestamp\.json/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
+    }
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let text;
     try { text = await f.text(); } catch {

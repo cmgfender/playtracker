@@ -101,12 +101,14 @@ export const CONSOLE_NAMES = {
   ps1: 'PlayStation (PS1)', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', psp: 'PSP', vita: 'PS Vita',
   xbox_og: 'Xbox (original)', x360: 'Xbox 360', xone: 'Xbox One', xsx: 'Xbox Series X|S', pc: 'PC', mac: 'Mac', mobile: 'Phone or tablet', arcade: 'Arcade', other: 'Somewhere else',
 };
+// stores and front ends an import names (src/services/launchers.js)
+const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', itch: 'itch.io', retroarch: 'RetroArch' };
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
 const INITIALS = /^(?:pc|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
   if (PLATFORMS[p]) return PLATFORMS[p];
   let h = 0; for (const c of String(p)) h = (h * 31 + c.charCodeAt(0)) % 360;
-  const label = CONSOLE_NAMES[p] || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
+  const label = CONSOLE_NAMES[p] || STORES[p] || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/-/g, ' ').replace(/(^| )\w/g, (c) => c.toUpperCase()));
   return { label, color: `hsl(${h} 70% 60%)`, short: String(p)[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;

@@ -21,6 +21,7 @@ import { backupVersion, snapshotAsync, isBackupName } from '../../services/backu
 import { brief } from '../../services/brief.js';
 import { HttpError } from '../../util.js';
 import { fulfilWishes } from '../../services/status.js';
+import { appCsv, appFiles } from '../../services/launchers.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -84,12 +85,41 @@ export function register(r, app, ctx) {
     if (rows.length && !rows.some((x) => x && typeof x === 'object' && ['title', 'name', 'game'].some((k) => k in x))) {
       throw new HttpError(400, `This file has no title column. Its first line has to name the columns, and the one with the game titles is called "title" (see Settings › Import for the columns ${BRAND.name} reads).`);
     }
+    // a CSV another app wrote (Playnite, GOG Galaxy's export script, Grouvee) means other things by its columns
+    const known = c.rawType === 'csv' || typeof c.body?.csv === 'string' ? appCsv(rows) : null;
+    if (known) return importApp(c, known);
     return importBatch(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return dry(c) ? { ...res, ...describeFile(rows) } : res;
     }, rows.length > 0);
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
+
+  // (left_out: owned or listed there, and never played)
+  const importApp = (c, { rows, source_app, left_out, notes, unread = 0 }) => importBatch(c, () => {
+    const res = importRows(db, rows, { settings: settings.all() });
+    res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
+    return { ...res, source_app, left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
+  }, rows.length > 0);
+
+  r.post('/api/v1/import/apps', (c) => {
+    const buf = c.rawBuffer;
+    let files;
+    if (isZip(buf)) files = [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => ({ name, text: data.toString('utf8') }));
+    else {
+      let body; try { body = JSON.parse(buf.toString('utf8')); } catch { body = null; }
+      files = body?.files;
+      if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || typeof f.text !== 'string')) {
+        throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name');
+      }
+    }
+    return importApp(c, appFiles(files));
+  }, {
+    query: importQuery, bigBody: true, binary: true,
+    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder. Which app it is, is read from the files. Games with no play, status or favourite are left out. (Playnite, GOG Galaxy export script and Grouvee CSVs go to POST /import like any CSV.)',
+    body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] }',
+    returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
+  });
 
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
