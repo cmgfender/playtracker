@@ -34,18 +34,24 @@ test('sample and personal storage messages never assume iCloud is connected', ()
 });
 
 test('sample suggestions have no warning marker or truncated account preview', () => {
-  const src = readFileSync(new URL('../public/pages/dashboard.js', import.meta.url), 'utf8');
-  const start = src.indexOf('<summary>', src.indexOf('class="card fixes'));
-  const end = src.indexOf('</summary>', start);
-  assert.ok(start >= 0 && end > start);
-  const render = new Function('sample', 'attention', 'icon', 'return `' + src.slice(start, end) + '`');
-  const rows = [['/accounts', 'info', 'Your accounts are paused'], ['/duplicates', 'dupes', 'Review duplicates']];
-  const summary = render(true, rows, () => '');
-  assert.match(summary, /Try these features/);
-  assert.doesNotMatch(summary, /fx-dot|accounts are paused|quick fix/i);
-  const normal = render(false, rows, () => '');
-  assert.match(normal, /fx-dot/);
-  assert.match(normal, /2 quick fixes/);
-  assert.match(normal, /Your accounts are paused, and 1 more/);
-  assert.match(render(false, rows.slice(0, 1), () => ''), /One quick fix/);
+  const render = pageFunction('dashboard', 'attentionPanel')({innerWidth:375}, String, () => '', String);
+  const suggestions = [['/duplicates', 'dupes', 'Review duplicates', 'Compare games'], ['/library', 'book', 'Find a game', 'Open Library']];
+  const sample = render(suggestions, true, false);
+  assert.match(sample, /Try these features/);
+  assert.doesNotMatch(sample, /fx-dot|accounts are paused|quick fix|undefined/i);
+  const normal = render(suggestions, false, false);
+  assert.match(normal, /Library suggestions/);
+  assert.match(normal, /<span class="small muted grow">2<\/span>/);
+  assert.doesNotMatch(normal, /fx-dot/);
+  const paused = ['/accounts', 'info', 'Your accounts are paused', 'Resume tracking'];
+  const single = render([paused], false, true);
+  assert.match(single, /dash-alert/);
+  assert.match(single, /Your accounts are paused/);
+  assert.doesNotMatch(single, /<details/);
+  const multiple = render([paused, ['/accounts', 'info', 'Reconnect Steam', 'Sign in', 'bad']], false, true);
+  assert.match(multiple, /<details[^>]* open>/);
+  assert.match(multiple, /fx-dot/);
+  assert.match(multiple, /Account checks/);
+  assert.match(multiple, /Your accounts are paused/);
+  assert.match(multiple, /Reconnect Steam/);
 });

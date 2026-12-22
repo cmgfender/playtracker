@@ -325,6 +325,9 @@ function xuidOf(d) {
 const DEFAULT_HOURLY = 150; // OpenXBL free tier
 // playtime reads in one sync while the iOS app is in the background (a refresh has ~20 s)
 export const BACKGROUND_READS = 12;
+// time kept back in a background refresh to save what was read. Twelve reads can take longer than
+// iOS allows; a sync it stopped there saved nothing (nine in a row on a live phone, Dec 21 2026)
+export const SAVE_MS = 4_000;
 // the iOS app in the foreground: a library is saved only when the whole read is done, and iOS
 // suspends the app the moment the phone locks or the person switches away. A first import of
 // 1,000 titles at the hourly budget (about 130 reads, several minutes) was lost whole each time,
@@ -444,11 +447,12 @@ export const xbox = {
     let backgroundCap = budget < hourly; // held by the app's short read, not by the hour
     // A foreground import may outlive the screen. Finish the current request
     // and commit its answers before suspension, without starting another read.
+    // A background refresh does the same once only the time to save is left.
+    const readMs = () => (ctx.leftMs?.() ?? Infinity) - SAVE_MS;
+    let paused = false;
+    const pause = () => { budget = 0; backgroundCap = true; paused = true; };
     const pauseForLock = () => {
-      if (startedVisible && ctx.background?.() && budget > 0) {
-        budget = 0;
-        backgroundCap = true;
-      }
+      if (budget > 0 && ((startedVisible && ctx.background?.()) || readMs() <= 0)) pause();
     };
     // A real 429 outranks a shorter phone pass, even if the local counter
     // says there are requests to spare. Wait for quota before trying again.
@@ -624,9 +628,10 @@ export const xbox = {
                 groups: ids.map((titleId) => ({ name: 'Hero', titleId })),
                 stats: ids.map((titleId) => ({ name: 'MinutesPlayed', titleId })),
               }),
-            }, { retries: 1, timeoutMs: 60_000, bodyStatus: (r) => envelopeCode(r) === 429 ? 429 : 0 }); // ten titles' worth of work: longer than one title's
+            }, { retries: 1, timeoutMs: 60_000, leftMs: readMs, bodyStatus: (r) => envelopeCode(r) === 429 ? 429 : 0 }); // ten titles' worth of work: longer than one title's
           } catch (err) {
             if (err.auth) throw err;
+            if (err.outOfTime) { pause(); break; }
             if (err.rateLimited) { quotaReached(); break; }
             if (err.status === 400 || err.status === 413) { if (refused(null, err.status, ids)) continue; break; }
             // refused outright (no such endpoint on this plan): per-title reads for a week
@@ -754,12 +759,14 @@ export const xbox = {
       try {
         if (inBatch) minutes = batched.get(extId);
         else {
-          stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, bodyStatus: envelopeCode });
+          stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, leftMs: readMs, bodyStatus: envelopeCode });
           minutes = findMinutesPlayed(stats, xuidNow, extId);
           delete echoedAt[extId]; // answered one at a time: a later batch may ask again
         }
       } catch (err) {
         if (err.auth) throw err;
+        // our time ran out, not Xbox's answer: read next time, not counted as a failure
+        if (err.outOfTime) { deferredIds.push(extId); pause(); continue; }
         if (err.rateLimited) { deferredIds.push(extId); quotaReached(); continue; }
         // A rejected request is not evidence of zero hours. Retry transient
         // errors hourly up to three times. For a refused request wait for
@@ -841,7 +848,7 @@ export const xbox = {
           budget--; pages++;
           let r;
           try {
-            r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 1, bodyStatus: envelopeCode });
+            r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 1, leftMs: readMs, bodyStatus: envelopeCode });
           } catch (err) {
             // (titleHistory was just read with this key: a refusal here is about this list only)
             failure = err;
@@ -893,7 +900,8 @@ export const xbox = {
       }
       // A transient failure on either list leaves its next page eligible
       // on a later sync after an hour. A permanent refusal waits a day.
-      beyondAt = retrySoon ? Date.now() - ACH_TITLES_EVERY + 3_600_000 : Date.now();
+      // (a read the phone had no time for is not a finished day's read either)
+      beyondAt = retrySoon || paused ? Date.now() - ACH_TITLES_EVERY + 3_600_000 : Date.now();
       const first = tries.achievements || {};
       beyondInfo = { pages: first.pages ?? 0, titles: first.titles ?? 0, added: Object.values(tries).reduce((a, x) => a + x.added, 0), ...(first.error ? { error: first.error } : {}), sources: tries };
     }

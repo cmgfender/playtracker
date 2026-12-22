@@ -7,6 +7,7 @@ import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
 import { rememberSeparatePlays } from './platforms.js';
+import { backupVersion } from './backup.js';
 import { BRAND } from '../brand.js';
 
 const tables = ['games','entries','sessions','snapshots','achievements','game_meta','game_tags','suggest_feedback','dismissed_duplicates'];
@@ -227,7 +228,16 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
     const file = backupFile(name);
     const stat = fs.lstatSync(file);
     if (!stat.isFile()) refuse('Select a regular backup file.');
-    const version = () => JSON.stringify([name,stat.size,stat.mtimeMs,dataVersion(db)]);
+    const selected = backupVersion(name,stat,true);
+    if (c.query.if_version !== undefined && c.query.if_version !== selected)
+      refuse('This backup changed. Nothing was restored. Choose a copy from the updated list.');
+    const version = () => JSON.stringify([selected,dataVersion(db)]);
+    // Opening an older copy can take time, and creating a safety copy yields
+    // to rotation. Keep the disk selection and the pinned SQLite reader aligned.
+    const checkFile = () => {
+      const current = fs.lstatSync(file,{throwIfNoEntry:false});
+      if (!current?.isFile() || backupVersion(name,current,true) !== selected) stale();
+    };
     const preview = dry(c);
     if (!preview && (!pending || pending.token !== c.body?.token || pending.until < Date.now() || pending.version !== version())) stale();
     const {source, upgraded, close} = openSource(file, db.prepare('PRAGMA user_version').get().user_version, app.log);
@@ -245,6 +255,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       if (preview) {
         const hash = savedContent();
         const games = readable(() => compareGames(db,source,hash));
+        checkFile();
         pending = { token:randomUUID(), version:version(), until:Date.now()+300000, content:hash.digest() };
         return { before, after, games, token:pending.token, ...(upgraded ? { upgraded:true } : {}) };
       }
@@ -257,6 +268,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       if (!safety) refuse('Could not save a safety copy. Your library is unchanged. Check free space and write access in the backup folder, then preview again.');
       const result = tx(db, () => {
         checkSend();
+        checkFile();
         if (expected.version !== version() || app.sync?.running?.size) stale();
         replace(db,source);
         return { ok:true, safety, after };

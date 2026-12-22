@@ -1,15 +1,15 @@
-import { applyBadges, api, icon, fmtMin, fmtDate, state, plural, esc, plat } from '../app.js';
+import { applyBadges, api, icon, fmtMin, fmtDate, state, plural, esc, gameIdentity } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memorySearch } from '../memories.js';
 import { reviewArt, tools } from './librarian.js';
 import { BRAND } from '../brand.js';
 
 export const sections = [
-  ['review','Library review','book','scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
+  ['review','Check hours','book','library review scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
   ['duplicates','Duplicates','dupes','match counted twice double hours merge copies duplicate games same game two copies split'],
   ['dates','Date old games','history','improve history dates old games before tracking sessions missing dates unknown year timeline'],
   ['remember','Remember old games','library','played before tracking childhood retro consoles retroachievements igdb nintendo playstation xbox old games remember'],
-  ['checkup','Checkup','check','library health status missing dates suggestions games bulk fix start dates checks'],
+  ['checkup','Fill in dates and statuses','check','checkup tidy up library health status missing dates suggestions games bulk fix start dates checks'],
   ['fixes','Recent fixes','undo','undo redo recent changes journal mistake revert last fix'],
 ];
 
@@ -43,10 +43,10 @@ const art = {
 };
 const illustration = slug => slug === 'review' ? reviewArt : `<svg aria-hidden="true" viewBox="0 0 120 96" class="lr-illustration" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${art[slug]}</svg>`;
 const copy = {
-  checkup:'Check dates and playtime. Fix several games at once.',
+  checkup:'See what your platforms already know, and fill in many games at once.',
   review:'Fix wrong hours or see how they add up.',
   duplicates:'Compare copies and spot hours counted twice.',
-  dates:`Tell ${BRAND.name} when you played so your hours appear in charts.`,
+  dates:'Add dates you remember to improve your charts. You can leave the rest blank.',
   remember:'Pick a console and add games you remember. Dates and hours are optional.',
   fixes:'See what changed. Undo a mistake or put it back.',
 };
@@ -58,10 +58,12 @@ export async function librarianHome(view, stale) {
   const allHidden = !summary?.checked && summary?.hidden > 0;
   const empty = summary && !summary.checked && !allHidden;
   if (summary) {
-    const { checked, pending, details, duplicates, dates, date_checks, latest, systems, repairs } = summary;
+    const { checked, details, duplicates, dates, date_checks, latest, systems, repairs, optional_dates = 0 } = summary;
+    const pending = summary.pending - optional_dates;
     info.review = checked ? (pending ? plural(pending, 'suggestion') + ' to review' : details ? plural(details,'optional detail') : 'All caught up') : allHidden ? 'All games hidden' : 'Start with a game';
     info.duplicates = duplicates ? plural(duplicates,'possible match','possible matches') : 'No matches to check';
-    info.dates = dates ? fmtMin(dates) + ' to place' : date_checks ? plural(date_checks,'date') + ' to check' : 'Add a year or a date';
+    info.dates = date_checks > optional_dates ? plural(date_checks - optional_dates,'date') + ' to check'
+      : dates ? fmtMin(dates) + ' already counted' : optional_dates ? plural(optional_dates,'optional date') : 'Add a year or a date';
     info.remember = systems + ' systems';
     info.fixes = repairs ? plural(repairs,'transfer to review','transfers to review') : latest ? 'Last change · ' + fmtDate(latest) : 'Your change history';
     state.badges.dupes = duplicates;
@@ -83,7 +85,7 @@ export async function librarianHome(view, stale) {
     : summary.checked < 25 && !allHidden ? remember : review;
   const order = [lead, ...[review,remember,dates,dupes,checkup,fixes].filter(x => x !== lead)];
   view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
-    ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked${summary.total ? ' · '+exactPlaytime(summary.total)+' of play' : ''}</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
+    ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked${summary.total ? ' · '+exactPlaytime(summary.total)+(summary.hidden ? ' lifetime, including hidden games' : ' of play') : ''}</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
     ${saved?.id ? `<section class="card lr-saved" aria-label="Just saved">
       <span>${icon('check','ic-inline')} Saved to your library</span>
       <strong>${esc(saved.title)} · ${esc(saved.platform)}</strong>
@@ -125,7 +127,7 @@ function finder(view, stale) {
       if (stale() || ticket !== seq) return;
       shelf ??= api('/librarian/classics').catch(() => null);
       const [games, catalog] = await Promise.all([
-        api('/games?'+new URLSearchParams({q,limit:6})).catch(() => null),shelf
+        api('/games?'+new URLSearchParams({q,limit:6,sort:'match',identify:true,close:true})).catch(() => null),shelf
       ]);
       if (stale() || ticket !== seq) return;
       if (!catalog) shelf = null;
@@ -136,7 +138,7 @@ function finder(view, stale) {
       const picks = (catalog?.items || []).filter(match.test);
       const labels = Object.fromEntries((catalog?.systems || []).map(s => [s.key,s.label]));
       const own = [...owned.values()].slice(0,6).map(g => {
-        const meta = g.platforms ? [g.manual_system || g.platforms.map(p=>plat(p).label).join(', '),g.played && !g.minutes ? 'Hours unknown' : exactPlaytime(g.minutes)].filter(Boolean).join(' · ') : [labels[g.platform],g.year].filter(Boolean).join(' · ');
+        const meta = g.platforms ? gameIdentity(g) : [labels[g.platform],g.year].filter(Boolean).join(' · ');
         return row('/librarian/review?game='+g.id, g.title, meta, 'Edit game');
       });
       const add = picks.slice(0,6).map(g => row('/librarian/remember?'+new URLSearchParams({system:g.platform,title:g.title}),
@@ -149,7 +151,7 @@ function finder(view, stale) {
       const hand=new URLSearchParams({add:'1',title:match.title});
       if (match.platform) hand.set('system',match.platform);
       results.innerHTML = (games && catalog ? '' : '<button type="button" class="btn sm" data-retry>Try again</button>') +
-        (own.length ? '<h2>In your library</h2>'+own.join('') : '') +
+        (own.length ? `<h2>${games?.close ? 'Close names in your library' : 'In your library'}</h2>`+own.join('') : '') +
         (add.length ? '<h2>Remember old games</h2>'+add.join('') : '') +
         '<div class="lr-options"><a data-link href="/librarian/remember">Browse by system</a><a data-link href="/librarian/dates?' + esc(String(hand)) + '">Add a game by hand</a></div>';
     },180);

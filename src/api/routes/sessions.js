@@ -3,6 +3,7 @@ import { checkSelectedCopy } from '../../services/copy-review.js';
 import { createHash } from 'node:crypto';
 import { reinferMany } from '../../services/inference.js';
 import { rememberSessionEdit } from '../../services/session-revisions.js';
+import { checkDuplicate } from '../../services/duplicates.js';
 import { correctHours } from './librarian.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
@@ -18,7 +19,7 @@ import { dayOf, compareDates, stampStatusDate, restampStatusDates } from '../../
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
 import { HttpError, recordId, routeId, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
-import { checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
+import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
 function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
   const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
@@ -81,12 +82,24 @@ export function prepareSession(ctx, b, now = Date.now()) {
     fulfilWishes(db, { now });
     return Number(r2.lastInsertRowid);
   };
-  return {gameId, minutes, save};
+  return {gameId, minutes, save, started, ended};
+}
+
+/**
+ * Sessions you logged by hand at the same time as these new ones: a play typed twice counts twice, so
+ * the preview says so. rows: prepareSession's answers.
+ */
+export function loggedAlready(db, rows) {
+  const read = db.prepare(`SELECT s.id, s.minutes, s.started_at, s.ended_at FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE e.game_id = ? AND s.source = 'manual' AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ? ORDER BY s.started_at`);
+  const seen = new Map();
+  for (const r of rows) for (const s of read.all(r.gameId, r.ended, r.started)) seen.set(s.id, s);
+  return [...seen.values()];
 }
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
-  const { clamp, arr, db, sync, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
+  const { clamp, arr, db, sync, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
 
   // ---------- entries ----------
   r.patch('/api/v1/entries/:id', (c) => {
@@ -166,6 +179,10 @@ export function register(r, app, ctx) {
     const ex = flag(c.body.excluded);
     const label = `${ex ? 'Stopped counting' : 'Counted'} ${entryLabel(e)} of ${gameTitle(e.game_id)}${ex ? '' : ' again'}`;
     return fix(c, { kind: ex ? 'exclude' : 'include', label, scope: { games: [e.game_id] } }, () => {
+      if (c.body.review !== undefined) {
+        checkDuplicate(db,c.body.review,x => ex && x.suggest_exclude === id && x.game.id === e.game_id &&
+          x.entries[0].imported !== x.entries[1].imported && x.entries[0].playtime_min === x.entries[1].playtime_min);
+      }
       db.prepare('UPDATE entries SET excluded = ? WHERE id = ?').run(ex, id);
       return getGame(e.game_id);
     });
@@ -177,7 +194,12 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     checkSelectedGame(db, e.game_id, c.body?.expected_game);
     checkSelectedCopy(e, c.body?.expected_copy);
-    return fix(c, { kind: 'split', label: `Made ${entryLabel(e)} of ${gameTitle(e.game_id)} its own game`, scope: { games: [e.game_id] } }, () => getGame(splitEntry(db, id)));
+    return fix(c, { kind: 'split', label: `Made ${entryLabel(e)} of ${gameTitle(e.game_id)} its own game`, scope: { games: [e.game_id] } }, () => {
+      if (c.body?.review !== undefined) {
+        checkDuplicate(db,c.body.review,x => x.game?.id === e.game_id && x.copies?.some(copy => copy.id === id));
+      }
+      return getGame(splitEntry(db,id));
+    });
   }, { summary: 'Detach an entry into its own game (undo a wrong merge)', query: FIX_Q, returns: `the new game.${FIX_RET}` });
 
   r.post('/api/v1/entries/:id/move', (c) => {
@@ -210,7 +232,8 @@ export function register(r, app, ctx) {
       // typed here acted as a platform reading (no Undo), and the next real session vanished under it
       const acct = sync.account(e.account_id);
       // (a tool that reads the platform itself, and says so with as_platform: true, still reports as before)
-      if (acct && !providers[acct.platform]?.push && c.body.as_platform !== true) {
+      requireReportAccount(acct);
+      if (!providers[acct.platform]?.push && c.body.as_platform !== true) {
         throw new HttpError(409, `${providers[acct.platform]?.label || acct.platform} reports this copy's total, so it can't be set here. Add play by hand to the game (POST /sessions), or fix the hours on the game's page.`);
       }
       const res = await sync.report(e.account_id, [{ extId: e.ext_id, title: e.title, playtimeMin: total, lastPlayedAt: toTime(c.body.last_played_at) }]);
@@ -253,7 +276,7 @@ export function register(r, app, ctx) {
       db.prepare('INSERT INTO snapshots(entry_id, taken_at, playtime_min) VALUES (?, ?, ?)').run(id, now, total);
     });
     return { ok: true, delta };
-  }, { summary: 'Report a new lifetime total for one entry; the delta becomes a session. A Steam/Xbox/PlayStation/Nintendo copy is refused (409) unless as_platform: true (a tool reading that platform itself)', body: '{ playtime_minutes, last_played_at?, note?, as_platform? }' });
+  }, { summary: 'Report a new lifetime total for one entry. The delta becomes a session. A paused custom tracker returns 409. A Steam/Xbox/PlayStation/Nintendo copy is refused (409) unless as_platform: true (a tool reading that platform itself)', body: '{ playtime_minutes, last_played_at?, note?, as_platform? }' });
 
   // ---------- sessions ----------
   r.get('/api/v1/sessions', (c) => {
@@ -318,10 +341,13 @@ export function register(r, app, ctx) {
     { summary: 'Get one session', returns: `session: ${SESSION_DOC} plus version for editing or removing it. Eligible Steam sessions include steam_days with a versioned key and two dates for POST /which-days. day_confirmed means a saved date with no clock time. items holds every unlock of the session in unlock order.` });
 
   r.post('/api/v1/sessions', (c) => {
-    const {gameId, minutes, save} = prepareSession(ctx, c.body);
-    return fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } },
+    const row = prepareSession(ctx, c.body);
+    const {gameId, minutes, save} = row;
+    const already = dry(c) ? loggedAlready(db, [row]) : [];
+    const out = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } },
       () => tx(db, save), (id, change) => ({ ...sessionOut(id), change }));
-  }, { summary: 'Log a manual session', body: '{ game_id, expected_game?: { title, created_at? }, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
+    return already.length ? { ...out, already } : out;
+  }, { summary: 'Log a manual session', body: '{ game_id, expected_game?: { title, created_at? }, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}. A preview lists the sessions you logged by hand at the same time: already: [{ id, minutes, started_at, ended_at }].${FIX_RET}` });
 
   // Only manual play owns this timestamp. Preserve independent dates reported by an account or API.
   function updateManualLastPlayed(s) {

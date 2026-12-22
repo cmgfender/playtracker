@@ -2,7 +2,7 @@
 // the library, first and last played, the first and last achievement, the first tracked session -
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
-import { esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
+import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey } from '../memories.js';
 import { changeToast, effectHtml, playedOnList, uncertainSave, reviewSave } from './fix.js';
@@ -531,18 +531,24 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         const q = f.title.value.trim();
         const my = ++seq;
         if (q.length < 2) { sugg.hidden = true; return; }
-        const [lib, found] = await Promise.all([
-          api(`/games?q=${encodeURIComponent(q)}&limit=4&hidden=all`).catch(() => ({ items: [] })),
-          igdbOn && q.length >= 3 ? api(`/igdb/search?q=${encodeURIComponent(q)}`).catch(() => []) : Promise.resolve([]),
-        ]);
+        const remote = igdbOn && q.length >= 3 ? api(`/igdb/search?q=${encodeURIComponent(q)}`).catch(() => []) : Promise.resolve([]);
+        const lib = await api(`/games?q=${encodeURIComponent(q)}&limit=4&hidden=all&sort=match&identify=true&close=true`).catch(() => null);
         if (my !== seq || !el.isConnected) return;
-        const mine = lib.items.map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">Already in your library · ${g.manual_system ? esc(g.manual_system) : g.platforms.map(platDot).join('')} ${g.played && !g.minutes ? 'Hours unknown' : fmtMin(g.minutes)}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
+        const mine = (lib?.items || []).map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${esc(gameIdentity(g))}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
+        const local = !lib ? '<p class="small muted">Couldn’t check your library. We’ll check again when you save.</p>'
+          : mine.length ? `<div class="tiny muted ag-h">${lib.close ? 'Close names in your library' : 'In your library'}</div>${mine.join('')}` : '';
+        sugg.innerHTML = local;
+        sugg.hidden = !local;
+        const found = await remote;
+        if (my !== seq || !el.isConnected) return;
         const theirs = found.slice(0, 6).map((x, i) => `<button type="button" class="item" data-ig="${i}">${x.thumb_url ? `<img src="${esc(x.thumb_url)}" width="34" height="45" alt="" loading="lazy" style="border-radius:6px">` : '<span style="width:34px"></span>'}
             <div class="grow" style="text-align:left"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.platforms.length ? ` · ${esc(x.platforms.slice(0, 5).join(', '))}${x.platforms.length > 5 ? '…' : ''}` : ''}${x.main ? '' : ' · DLC, bundle or edition'}</div></div></button>`);
         for (const x of found) x.release_date = igdbDay(x.release_date);
         sugg._found = found;
-        sugg.innerHTML = (mine.length ? `<div class="tiny muted ag-h">In your library</div>${mine.join('')}` : '') + (theirs.length ? `<div class="tiny muted ag-h">On IGDB</div>${theirs.join('')}` : '');
-        sugg.hidden = !mine.length && !theirs.length;
+        if (theirs.length) {
+          sugg.insertAdjacentHTML('beforeend',`<div class="tiny muted ag-h">On IGDB</div>${theirs.join('')}`);
+          sugg.hidden = false;
+        }
       };
       f.title.addEventListener('input', () => {
         ++seq;
@@ -571,7 +577,37 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         f.played_on.focus();
       });
       let saving = false; // a second click while the first save is out must not add the game twice
-      el.querySelector('#ag-save').addEventListener('click', async () => {
+      const review = (matches,body) => {
+        if (matches.length===1 && matches[0].title.toLowerCase()===body.title.toLowerCase() &&
+          !body.history && !body.cover_url && !body.igdb_id && body.status==='unset' && !matches[0].hidden) {
+          close();
+          navigate('/game/'+matches[0].id);
+          toast('Already in your library. Nothing changed.');
+          return;
+        }
+        const draft=[body.played_on,body.history && exactPlaytime(body.history.minutes),body.status!=='unset' && STATUSES[body.status]?.label].filter(Boolean);
+        modal({
+          title:'Is this already in your library?',
+          body:`<p class="ag-review-note">Nothing has changed. Open an existing game to check it or add play there.</p>
+            <div class="list ag-matches">${matches.map(g=>`<button type="button" class="item" data-existing="${g.id}">${cover(g)}
+              <span class="grow edition-option"><b>${esc(g.title)}</b><span class="sub">${esc(gameIdentity(g))}</span></span>${icon('chevR','ic-inline')}</button>`).join('')}</div>
+            <div class="ag-separate"><b>Another release or copy?</b>
+              <p>Keep <strong>${esc(body.title)}</strong>${draft.length ? ' · '+esc(draft.join(' · ')) : ''} as its own game. Its hours will count separately.</p>
+              <button type="button" class="btn" id="ag-separate">Add as a separate game</button></div>`,
+          foot:'<button type="button" class="btn primary" data-close>Return to my draft</button>',
+          onMount(panel,back) {
+            panel.querySelectorAll('[data-existing]').forEach(b=>b.onclick=()=>{
+              back(); close(); navigate('/game/'+b.dataset.existing);
+            });
+            panel.querySelector('#ag-separate').onclick=()=>{
+              if (saving || !el.isConnected) return;
+              back();
+              save(true);
+            };
+          },
+        });
+      };
+      const save = async (separate=false) => {
         if (saving) return;
         const title = f.title.value.trim();
         if (!title) { toast('Enter a title', { bad: true }); f.title.focus(); return; }
@@ -579,7 +615,8 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         if (past.error && (past.minutes > 0 || !past.missing)) { toast(past.error, { bad: true }); past.at.focus(); return; }
         // dates you set, and no hours for them: say so instead of dropping them
         if (!past.minutes && touched && mode !== 'none') { toast('Enter the hours you played, roughly: the dates are for them', { bad: true }); f.hours.focus(); return; }
-        const body = { title, separate_system:true, ...(picked ? {igdb_id:picked.id} : {}), cover_url: f.cover_url.value, status: f.status.value, played_on: f.played_on.value.trim() || undefined };
+        // merge:false also protects existing records on earlier servers.
+        const body = { title, merge:false, separate_system:true, ...(!separate ? {if_exists:'review'} : {}), ...(picked ? {igdb_id:picked.id} : {}), cover_url: f.cover_url.value, status: f.status.value, played_on: f.played_on.value.trim() || undefined };
         if (past.minutes > 0) {
           body.history = past.year ? {minutes:past.minutes,year:past.year} : { minutes: past.minutes, ...(past.start ? { first_played_at: new Date(past.start).toISOString() } : {}), ...(past.end ? { last_played_at: new Date(past.end).toISOString() } : {}), ...(past.coarse ? { coarse: true } : {}) };
         }
@@ -589,6 +626,12 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         el.inert=true;
         try {
           g = await api('/games', { method: 'POST', body });
+          if (g?.matches?.length) {
+            saving=false;
+            el.inert=false;
+            review(g.matches,body);
+            return;
+          }
           if (!g?.id) throw new Error('Couldn’t confirm the new game. Check Library.');
         } catch (err) {
           el.inert = false;
@@ -600,7 +643,8 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           .catch(() => toast('Game saved. Couldn’t link this edition to IGDB. Check its game details.',{bad:true}));
         close();
         navigate(`/game/${g.id}`);
-      });
+      };
+      el.querySelector('#ag-save').addEventListener('click', () => save());
     },
   });
 }

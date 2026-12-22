@@ -41,7 +41,7 @@ const goals = [
   ['I had a PS2', 'Remember old games','/librarian/remember?system=ps2','PlayStation 2'],
   ['What did I play on Nintendo 64?', 'Remember old games','/librarian/remember?system=n64','Nintendo 64'],
   ['my Nintendo GameCube', 'Remember old games','/librarian/remember?system=gamecube','GameCube'],
-  ['fix my hours','Library review','/librarian/review'],
+  ['fix my hours','Check hours','/librarian/review'],
   ['counted twice','Duplicates','/librarian/duplicates'],
   ['missing dates','Date old games','/librarian/dates'],
   ['undo my last fix','Recent fixes','/librarian/fixes'],
@@ -155,7 +155,7 @@ for (const runtime of ['server','ios']) test('Search only offers available setti
 
 const routes = [
   ['Find the collection', 'Library', null, 'Library'],
-  ['Check hours', 'Librarian', 'Library review', 'Library review'],
+  ['Check hours', 'Librarian', 'Check hours', 'Check hours'],
   ['Revisit a console', 'Librarian', 'Remember old games', 'Remember old games'],
   ['Check for two copies', 'Librarian', 'Duplicates', 'Duplicates'],
   ['Place existing hours', 'Librarian', 'Date old games', 'Date old games'],
@@ -293,7 +293,7 @@ for (const [runtime,width] of [['ios',375],['server',393]]) {
     assert.equal((await app.ok('/games?hidden=only')).items[0].id,id);
     await page.getByRole('navigation',{name:'Tabs'}).getByRole('link',{name:'Librarian',exact:true}).click();
     await page.getByText('Your games are hidden. Their hours still count.',{exact:true}).waitFor();
-    await page.getByRole('link',{name:'Library review',exact:true}).click();
+    await page.getByRole('link',{name:'Check hours',exact:true}).click();
     const inspect = page.getByRole('link',{name:'View hidden games',exact:true});
     await inspect.waitFor();
     assert.equal(await page.getByText(/Your first review|Your review is complete|Private journal/).count(),0);
@@ -322,16 +322,17 @@ test('Unknown time, unknown date and hidden history in Find, covers and list', U
   await memory.waitFor();
   assert.match(await memory.innerText(),/\bPlayed\b/);
   await page.getByRole('button',{name:'Show as a list'}).click();
-  await page.getByText('Never played',{exact:true}).first().waitFor();
+  const waiting = page.getByRole('link').filter({hasText:'Still waiting'}).first();
+  await waiting.getByText('No play recorded',{exact:true}).waitFor();
   for (const title of ['Metroid Prime','Undated import']) {
     const row = page.getByRole('link').filter({hasText:title}).first();
-    assert.doesNotMatch(await row.innerText(),/never played|unplayed/i);
+    assert.doesNotMatch(await row.innerText(),/never played|unplayed|no play recorded/i);
   }
   await page.getByRole('button',{name:/^Search/}).first().click();
   const options = page.getByRole('option');
   await options.filter({hasText:'Metroid Prime'}).waitFor();
   assert.equal(await options.filter({hasText:/Private journal|Still waiting/}).count(),0);
-  assert.doesNotMatch(await options.filter({hasText:'Metroid Prime'}).innerText(),/unplayed/i);
+  assert.doesNotMatch(await options.filter({hasText:'Metroid Prime'}).innerText(),/unplayed|no play recorded/i);
   await page.getByRole('combobox',{name:/Search games/}).fill('Private journal');
   await options.filter({hasText:'Private journal'}).filter({hasText:'Hidden'}).waitFor();
   assert.deepEqual(rec.pageErrors,[]);

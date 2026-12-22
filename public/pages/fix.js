@@ -1,4 +1,4 @@
-import { esc, icon, api, toast, fail, modal, rerender, cover, platDot, ago, plat, navigate } from '../app.js';
+import { esc, icon, api, toast, fail, modal, rerender, cover, ago, plat, navigate, gameIdentity, releaseHint } from '../app.js';
 import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
 import { BRAND } from '../brand.js';
 
@@ -12,11 +12,37 @@ import { BRAND } from '../brand.js';
 
 export const playSource = e => esc(e.account_name || e.meta?.played_on || e.platform_label || plat(e.platform).label);
 
+// A game can contain several plays of the same title on one system. Label
+// each with its own saved release. The game's years describe the set.
+export function playLabels(g) {
+  const groups=new Map(), labels=new Map();
+  for (const e of g.entries) {
+    const release=e.meta?.release;
+    const hint=Number.isInteger(release?.year) ? release.year+' release' :
+      release ? 'Original release' : g.entries.length===1 ? releaseHint(g) : '';
+    const label=playSource(e)+(hint ? ' · '+esc(hint) : '');
+    if (!groups.has(label)) groups.set(label,[]);
+    groups.get(label).push(e.id);
+  }
+  // Assign numbers by saved ID so changing the hours cannot swap them.
+  for (const [label,ids] of groups) {
+    ids.sort((a,b)=>a-b).forEach((id,i)=>labels.set(id,ids.length>1 ? label+' · Copy '+(i+1) : label));
+  }
+  return e=>labels.get(e.id) || playSource(e);
+}
+
 // Only the response actually displayed by fixSheet may authorize a save.
 export function correction(build, cta, fields = {}) {
   let preview;
   return { id: 'correct', cta, ...fields,
     preview(p) {
+      const { total, games } = p?.effect || {};
+      if (p?.dry_run !== true || p.kind !== 'librarian' || !p.version ||
+          !Number.isFinite(total?.before) || !Number.isFinite(total?.after) ||
+          !Array.isArray(games) || !games.length || !games.every(g =>
+            g && typeof g.title === 'string' && (g.before || g.after) &&
+            [g.before,g.after].every(side => side === null || Number.isFinite(side?.minutes))))
+        throw new Error('Couldn’t check the new totals. Try the preview again.');
       preview = p;
       return effectHtml(p.effect, p.kind);
     },
@@ -25,7 +51,14 @@ export function correction(build, cta, fields = {}) {
       if (dry) return api('/librarian/apply?dry_run=true', { method: 'POST', body: { actions } })
         .then(r => ({ ...r, actions }));
       if (!preview?.version || JSON.stringify(actions) !== JSON.stringify(preview.actions)) throw new Error('Review the latest totals first.');
-      return api('/librarian/apply', { method: 'POST', body: { actions, version: preview.version } });
+      const version=preview.version;
+      return api('/librarian/apply', { method:'POST', body:{actions,version} }).then(result=>{
+        if (result?.version!==version || !hasReceipt(result,'librarian')) throw new Error('Unconfirmed correction');
+        return result;
+      }).catch(err=>{
+        if (uncertainSave(err)) err.checkCorrection=true;
+        throw err;
+      });
     },
   };
 }
@@ -35,19 +68,35 @@ export function editPlayHours(g, e, move = false) {
   const minutes = el => Math.round(Number(el.querySelector('#lr-hours').value) * 60) + Number(el.querySelector('#lr-min').value);
   const value = move ? e.baseline_min : e.playtime_min;
   const unknown = !move && !value && e.kind==='playthrough';
+  const fieldHelp=el=>{
+    const fields=[...el.querySelectorAll('.lr-fields input')];
+    for (const f of fields) {
+      if (f.validity.valid) f.removeAttribute('aria-invalid');
+      else f.setAttribute('aria-invalid','true');
+    }
+    const invalid=fields.find(f=>!f.validity.valid);
+    if (invalid?.id==='lr-min') return 'Enter whole minutes from 0 to 59.';
+    if (invalid?.id==='lr-hours') return 'Enter whole hours. Use 0 for less than an hour.';
+    if (invalid?.id==='lr-year') return 'Enter a year from 1950 onward or leave it blank.';
+    if (invalid) return 'Enter the platform you played on.';
+    if (move && minutes(el)>value) return 'You can move up to '+exactPlaytime(value)+' of earlier play.';
+    if (move && !minutes(el)) return 'Enter at least one minute to move.';
+    if (move && !pick.ready(el)) return 'Choose the game to move this time to.';
+    if (!move && minutes(el)===value) return unknown ? 'Enter hours, minutes or both.' : 'Enter a new total to compare.';
+    return '';
+  };
   const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" inputmode="numeric" min="0" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : Math.floor(value / 60)}"></label>
     <label>Minutes<input class="input" id="lr-min" type="number" inputmode="numeric" min="0" max="59" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : value % 60}"></label></div>
     ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
   const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected_game: expectedGame(g), expected_copy: e.copy_version, expected: e.playtime_min, minutes: minutes(el),
     ...(move ? { target: pick.picked(el), expected_target: pick.expected(), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
   fixSheet({ onRefresh:rerender, title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
-    lead: `<b>${esc(g.title)} · ${playSource(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
+    lead: `<b>${esc(g.title)} · ${playLabels(g)(e)}</b><br>` + (move ? `Move up to ${exactPlaytime(value)} to another release. Recorded sessions stay here.` :
       unknown ? (e.meta?.kept_playing ? 'Include time after the ending.' : 'An estimate is fine.') + ' This updates the play you saved. No new session or date.' :
       e.kind==='playthrough' ? 'Enter the total for this play, including any time after the ending. Other plays stay the same.' :
       `Currently ${exactPlaytime(value)}. Enter the total you want. New play adds to it. Your recorded sessions stay as they are.`),
     choices: [correction(build, move ? 'Move play' : 'Save time', { input, mount: pick.mount,
-      ready: el => [...el.querySelectorAll('.lr-fields input')].every(i => i.validity.valid) && (move ? pick.ready(el) && minutes(el) > 0 && minutes(el) <= value : minutes(el) !== value),
-      waiting: move ? 'Choose a destination and up to ' + exactPlaytime(value) + '.' : unknown ? 'Enter hours, minutes or both.' : 'Enter a new total to compare.' })] });
+      ready: el => !fieldHelp(el), waiting: fieldHelp })] });
 }
 
 const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '');
@@ -68,7 +117,7 @@ const BY_HAND = new Set(['log_session', 'playthrough', 'playthroughs']);
 /** What a game's line says besides its hours: copies joined or left, charts, hidden. */
 function gameSub(g, kind) {
   const a = g.before; const b = g.after;
-  if (!a) return 'a game of its own';
+  if (!a) return kind === 'add_game' ? 'new in your library' : 'a game of its own';
   if (!b) return kind === 'delete_game' ? 'deleted, with its sessions' : kind === 'merge' ? 'joins the game above' : 'no longer a game of its own';
   const out = [];
   // play you add by hand goes to the game's "Added by hand" copy, made the first time: to you that is
@@ -130,9 +179,10 @@ export function reviewSave(el, close, button, destination, saved = 0, session = 
   const [where, target] = destination === 'accounts' ? ['Accounts', '/accounts']
     : destination === 'library' ? ['Library', '/library']
     : destination === 'sessions' ? ['Sessions', '/sessions'] : ['recent fixes', '/librarian/fixes'];
-  const path = session ? target + '?game_id=' + encodeURIComponent(session.game_id) +
+  const path = destination==='correction' ? verifyFixes : session ? target + '?game_id=' + encodeURIComponent(session.game_id) +
     (session.kind === 'baseline' ? '&kind=baseline' : '') : target;
   const message = destination === 'accounts' ? 'Couldn’t confirm the change. Check Accounts before trying again.'
+    : destination==='correction' ? 'Couldn’t confirm the save. It may have gone through. Check recent fixes before trying again.'
     : session ? 'Couldn’t confirm your edit. Check this game’s sessions before trying again.'
     : (saved ? `Saved ${saved} ${saved === 1 ? 'change' : 'changes'}. Couldn’t confirm the rest.`
     : 'Couldn’t confirm the save.') + ` Check ${where} before adding it again.`;
@@ -147,6 +197,13 @@ export function reviewSave(el, close, button, destination, saved = 0, session = 
   note.className = 'fx-warn';
   note.setAttribute('role', 'alert');
   note.textContent = message;
+  if (destination === 'correction') {
+    body.querySelector('.fx-undo')?.remove();
+    const preview = body.querySelector('.fx-preview');
+    preview.setAttribute('aria-label', 'Proposed change');
+    preview.querySelector('h3').textContent = 'Proposed change';
+    el.querySelector('.mf [data-close]').textContent = 'Close';
+  }
   body.prepend(note);
   body.scrollTop = 0;
   // Replace the button so Enter cannot invoke the old submit handler.
@@ -162,21 +219,42 @@ export function reviewSave(el, close, button, destination, saved = 0, session = 
 // Verify the game that was shown even if a row ID is reused.
 export const expectedGame = (g) => ({ title: g.title, created_at: g.created_at ?? undefined });
 
+function hasReceipt(result,kind) {
+  return result?.ok===true && result.change?.kind===kind && Number.isSafeInteger(result.change.id) && result.change.id>0;
+}
+
+export const verifyFixes='/librarian/fixes?verify=1';
+export const offersRedo = change => change.redo ?? (change.kind === 'undo');
+export async function reverseChange(id) {
+  const result=await api(`/changes/${id}/undo`,{method:'POST'});
+  if (!hasReceipt(result,'undo')) throw new Error('Unconfirmed change');
+  return result;
+}
+
+export function checkReversal(err, redo=false, done=0) {
+  const uncertain = uncertainSave(err);
+  if (!uncertain && !done) return false;
+  const message = (done ? 'Undid ' + done + '. ' : '') +
+    (uncertain ? 'Couldn’t confirm ' + (redo ? 'Redo' : 'Undo') + '.' : 'Stopped at the next change.');
+  toast(message,{bad:true,ms:20000,action:{label:'Check recent fixes',run:()=>navigate(verifyFixes)}});
+  return true;
+}
+
 /** The toast after a fix: what was done, and Undo (an undo offers Redo). */
 export function changeToast(change, after = rerender, msg = null) {
   if (!change) return toast(msg || 'Saved');
   const text = msg || change.label;
-  const redo = change.redo ?? (change.kind === 'undo');
+  const redo = offersRedo(change);
   if (!change.can_undo) return toast(text);
   return toast(text, {
     action: {
       label: redo ? 'Redo' : 'Undo',
       run: async () => {
         try {
-          const r = await api(`/changes/${change.id}/undo`, { method: 'POST' });
+          const r = await reverseChange(change.id);
           after();
           changeToast(r.change, after, redo ? 'Done again' : `Undone${r.kept ? '. Play added since was kept' : ''}`);
-        } catch (e) { fail(e); }
+        } catch (e) { if (!checkReversal(e,redo)) fail(e); }
       },
     },
   });
@@ -190,7 +268,15 @@ export function changesToast(changes, msg, after = rerender) {
     action: {
       label: 'Undo',
       run: async () => {
-        try { for (const c of [...list].reverse()) await api(`/changes/${c.id}/undo`, { method: 'POST' }); toast('Undone'); after(); } catch (e) { fail(e); }
+        let done=0;
+        try {
+          for (const c of [...list].reverse()) { await reverseChange(c.id); done++; }
+          toast('Undone');
+          after();
+        } catch (e) {
+          if (done) after();
+          if (!checkReversal(e,false,done)) fail(e);
+        }
       },
     },
   });
@@ -201,13 +287,15 @@ export function changesToast(changes, msg, after = rerender) {
  *  title     the question, in plain words ("Is this copy counted twice?")
  *  lead      one or two sentences of context (html)
  *  choices   [{ id, label, desc, cta, danger?, current? (what is so now: shown, not offered), input? (html), ready?(el) (false: not yet), request(dry, el): an api promise, preview?(p) (html for "What changes" from the dry run), done?(res) }]
+ *            cta may be a function: the button says what it would do as things stand
  *            one choice: no cards, the sheet is a review of that one fix
  *  pick      the choice selected first
  *  extra     html under the choices (a link to a related fix)
  *  onDone    after a fix is made (default: re-render the page)
  */
-export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, onRefresh = null, extra = '', intro = '', autofocus = false }) {
+export function fixSheet({ title, lead = '', choices, pick = null, onDone = rerender, onRefresh = null, refreshLabel = 'Review latest hours', extra = '', intro = '', autofocus = false }) {
   const live = choices.filter((c) => !c.current);
+  const ctaOf = (c) => (typeof c.cta === 'function' ? c.cta() : c.cta);
   const single = live.length === 1 && choices.length === 1;
   let sel = live.find((c) => c.id === pick) || (single ? live[0] : null);
   const cards = single ? (live[0].input ? `<div class="fx-input" data-input="${live[0].id}">${live[0].input}</div>` : '') : `<div class="fx-choices" role="radiogroup" aria-label="${esc(title.replace(/<[^>]+>/g, ''))}">${choices.map((c) => `
@@ -224,7 +312,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       <section class="fx-preview" aria-live="polite" aria-label="What changes"><h3>What changes</h3><div class="fx-body">${sel ? '<p class="fx-note pulse">Working it out…</p>' : '<p class="fx-note">Pick what is true to see what it changes.</p>'}</div></section>
       ${extra}
       <p class="fx-undo">${icon('undo', 'ic-inline')}<span>You can undo this right after, or later from <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.</span></p>`,
-    foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" disabled>${sel ? esc(sel.cta) : 'Choose one'}</button>`,
+    foot: `<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fx-go" disabled>${sel ? esc(ctaOf(sel)) : 'Choose one'}</button>`,
     onMount(el, close) {
       const go = el.querySelector('#fx-go');
       const out = el.querySelector('.fx-body');
@@ -234,7 +322,7 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         if (!onRefresh || ![404, 409].includes(e.status)) return false;
         go.disabled = true;
         out.style.minHeight = '';
-        out.innerHTML = `<p class="fx-warn">${esc(e.message)}</p><button type="button" class="btn sm" data-refresh-play>Review latest hours</button>`;
+        out.innerHTML = `<p class="fx-warn">${esc(e.message)}</p><button type="button" class="btn sm" data-refresh-play>${esc(refreshLabel)}</button>`;
         out.querySelector('[data-refresh-play]').addEventListener('click', () => { close(); onRefresh(); });
         return true;
       };
@@ -244,13 +332,13 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         const my = ++seq;
         el.querySelectorAll('[data-choice]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.choice === sel?.id)));
         el.querySelectorAll('[data-input]').forEach((x) => { x.hidden = x.dataset.input !== sel?.id; });
-        go.textContent = sel ? sel.cta : 'Choose one';
+        go.textContent = sel ? ctaOf(sel) : 'Choose one';
         go.className = `btn ${sel?.danger ? 'danger solid' : 'primary'}`;
         const ready = sel && (!sel.ready || sel.ready(el));
         go.disabled = !ready || !sel.open;
         if (!sel) return;
         if (sel.open) { out.innerHTML = `<p class="fx-note">${sel.openNote || 'Next, you pick the dates. You see the change there before saving it.'}</p>`; return; }
-        if (!ready) { out.innerHTML = `<p class="fx-note">${sel.waiting || 'One more step above.'}</p>`; return; }
+        if (!ready) { out.innerHTML = `<p class="fx-note">${typeof sel.waiting==='function' ? esc(sel.waiting(el)) : sel.waiting || 'One more step above.'}</p>`; return; }
         // (the sheet keeps its height while the preview is worked out: the button never jumps)
         out.style.minHeight = `${out.offsetHeight}px`;
         out.innerHTML = '<p class="fx-note pulse">Working it out…</p>';
@@ -305,8 +393,8 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
           changeToast(res.change, onDone);
           (sel.done || onDone)(res);
         } catch (e) {
-          if (e.checkPlay) {
-            reviewSave(el, close, go, 'fixes', e.confirmed);
+          if (e.checkPlay || e.checkCorrection) {
+            reviewSave(el, close, go, e.checkCorrection?'correction':'fixes', e.confirmed);
             return;
           }
           saving = false;
@@ -742,7 +830,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     for (const m of marks) { if (m.start < at) continue; out += esc(text.slice(at, m.start)) + `<mark class="say-${m.kind}">${esc(text.slice(m.start, m.end))}</mark>`; at = m.end; }
     return out + esc(text.slice(at));
   };
-  const GUESS = { only: 'the only console it came out on', launch: 'the only console it was out on then', copy: 'your copy’s console', before: 'as in the play before', vague: 'a rough number for what you said', answer: 'your answer' };
+  const GUESS = { clock: 'read as hours and minutes', only: 'the only console it came out on', launch: 'the only console it was out on then', copy: 'your copy’s console', before: 'as in the play before', vague: 'a rough number for what you said', answer: 'your answer' };
   function render(again) {
     state.text = box.value;
     if (!state.text.trim()) { state.res = null; read.innerHTML = help; return; }
@@ -750,6 +838,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     // a part read before the sentence (the game it names): blanked out, so its words are not read as when or where
     const pre = opts.pre?.(state.text) || { text: state.text, marks: [] };
     const r = (state.res = readPlayText(pre.text, ctx()));
+    opts.read?.(r, state.text);
     if (pre.marks.length) { r.marks = [...pre.marks, ...r.marks].sort((a, b) => a.start - b.start); r.unused = r.unused.filter((x) => !pre.marks.some((m) => state.text.slice(m.start, m.end).toLowerCase().includes(x.toLowerCase()))); }
     // read again for the same words (an answer, the game found): your changes to the fields stay
     if (state.editsFor !== state.text) { state.edits = []; state.editsFor = state.text; }
@@ -785,6 +874,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       if (a.kind === 'duration') return '<p class="say-ask">I found two lengths of play. Give one total, or separate sessions with “then”, like “1h yesterday, then 30m today”.</p>';
       if (a.kind === 'on') return `<div class="say-ask"><span class="small">Where did you play it?</span><div class="chips">${a.options.map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div>${a.options.length ? '' : '<span class="tiny muted">Add “on” and the console to what you typed, like “on PS2”.</span>'}</div>`;
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
+      if (a.kind === 'weekend') return `<div class="say-ask"><span class="small">Which day?</span><div class="chips">${[['sat', a.sat], ['sun', a.sun]].map(([k, d]) => chip(`data-say-weekend="${k}"`, new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))).join('')}${chip('data-say-weekend="both"', 'Half on each day')}</div></div>`;
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
       if (a.kind === 'era') return `<div class="say-ask"><span class="small">When was ${esc(a.name.toLowerCase())}? <span class="muted">Saved as an era of yours, for next time.</span></span><div class="row" style="gap:8px;align-items:center"><input class="input say-era" data-era="${esc(a.name)}" data-end="0" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="From (year)" aria-label="${esc(a.name)} began (year)" style="width:9em"><span class="muted">to</span><input class="input say-era" data-era="${esc(a.name)}" data-end="1" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="To (year)" aria-label="${esc(a.name)} ended (year)" style="width:9em"></div></div>`;
       if (a.kind === 'release_year') return `<div class="say-ask"><span class="small">When did it come out on ${esc(a.on)}? <span class="muted">${BRAND.name}’s date is for another version of it.</span></span><div class="chips">${a.options.map((y) => chip(`data-say-relyear="${y}"`, String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed, like “in 1998”.</span></div>`;
@@ -799,7 +889,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     read.innerHTML = `<p class="say-echo small">${hl(state.text, r.marks)}</p>
       ${r.plays.length ? `<ul class="say-plays${r.plays.length > 1 ? ' many' : ''}">${plays}</ul>` : ''}
       ${why.length ? `<p class="tiny muted">${why.map(esc).join('. ')}.</p>` : ''}
-      ${r.unused.length ? `<p class="tiny muted">Didn’t use: ${r.unused.map((x) => `“${esc(x)}”`).join(', ')}</p>` : ''}
+      ${r.unused.length ? `<p class="tiny muted say-unused">Didn’t use: ${r.unused.map((x) => `“${esc(x)}”`).join(', ')}</p>` : ''}
       ${r.warn.map((x) => `<p class="fx-warn small">${icon('info', 'ic-inline')}${esc(x)}</p>`).join('')}${asks}${swap}`;
     if (again) refresh?.();
   }
@@ -813,12 +903,13 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
   });
   read.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear]');
+    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear],[data-say-weekend]');
     if (!b) return;
     if (b.dataset.sayRelyear) state.answers.release_year = Number(b.dataset.sayRelyear);
     if (b.dataset.sayOn) state.answers.on = b.dataset.sayOn;
     if (b.dataset.sayYear) state.answers.year = Number(b.dataset.sayYear);
     if (b.dataset.sayDays) state.answers.days = b.dataset.sayDays;
+    if (b.dataset.sayWeekend) state.answers.weekend = b.dataset.sayWeekend;
     render(true);
   });
   box.closest('.say-field').addEventListener('click', (e) => {
@@ -881,6 +972,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   const problem = () => {
     if (!state.res) return null;
     if (state.res.asks.some(a => a.kind === 'duration')) return 'Give one total or separate the sessions with “then”.';
+    if (state.res.asks.some((a) => a.kind === 'future')) return 'Pick a day that has already happened.';
     if (state.res.asks.length) return 'Answer the question under what you typed.';
     const ps = edited();
     if (ps.some((p) => !p.on && !p.session)) return 'Say where you played it.';
@@ -920,7 +1012,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   };
 }
 
-/** Add a time you played this game: one sheet, its preview, Undo. Refused with the reason when an account here may already count it. */
+/** Add past play (a time you played this game): one sheet, its preview, Undo. Refused with the reason when an account here may already count it. */
 export function playthroughSheet(g, { onDone = rerender } = {}) {
   const id = 'play';
   const hint = playthroughHints(g);
@@ -928,7 +1020,7 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
   let say = null;
   const sayOn = () => say?.active();
   return fixSheet({
-    title: `Add a time you played ${esc(g.title)}`,
+    title: `Add past play: ${esc(g.title)}`,
     lead: `Where, when and roughly how long. It counts as a play of its own: its hours add to the game, on the dates you give.${replaces}`,
     choices: [{
       id: 'add', label: 'Add it', cta: 'Add this play',
@@ -972,19 +1064,19 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
       let shown = new Map();
       const search = async () => {
         const my = ++s;
-        const r = await api(`/games?q=${encodeURIComponent(input.value)}&limit=12&hidden=all`).catch(() => ({ items: [] }));
+        const r = await api(`/games?q=${encodeURIComponent(input.value.trim())}&limit=12&hidden=all&sort=match&identify=true&close=true`).catch(() => null);
         if (my !== s) return;
-        let items = r.items.filter((x) => !exclude.includes(x.id));
-        let note = '';
-        // nothing by that name: the games played lately, to pick from or to show the search works
-        if (!items.length && input.value.trim()) {
-          const rec = await api('/games?limit=8&sort=recent&hidden=all').catch(() => ({ items: [] }));
-          if (my !== s) return;
-          items = rec.items.filter((x) => !exclude.includes(x.id));
-          note = `<p class="small muted" style="margin:4px 0">No other game is called “${esc(input.value.trim())}”. Played lately:</p>`;
+        if (!r) {
+          list.innerHTML = '<p role="alert">Couldn’t load your games. <button type="button" class="btn sm" data-retry-picks>Try again</button></p>';
+          list.querySelector('[data-retry-picks]').onclick=search;
+          return;
         }
+        const items = r.items.filter((x) => !exclude.includes(x.id));
+        const note = !items.length && input.value.trim()
+          ? `<p class="small muted">No other game matches “${esc(input.value.trim())}”. Try a shorter title or clear the search.</p>`
+          : r.close ? '<p class="small muted">No exact match. Close names:</p>' : '';
         shown = new Map(items.map(x => [x.id, expectedGame(x)]));
-        list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${(x.platforms || []).map(platDot).join('')} ${exactPlaytime(x.minutes)}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
+        list.innerHTML = note + items.map((x) => `<button type="button" class="item fx-pick" role="radio" aria-checked="${String(Number(list.dataset.picked) === x.id)}" data-pick="${x.id}">${cover(x)}<span class="grow"><span class="ttl ellipsis">${esc(x.title)}</span><span class="sub">${esc(gameIdentity(x))}</span></span><span class="fx-radio" aria-hidden="true"></span></button>`).join('') || '<p class="small muted">No other games match.</p>';
       };
       input.addEventListener('input', () => {
         s++;
@@ -1012,14 +1104,29 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
  * look empty. GET /statuses/suggestions says what the platforms already show (every achievement,
  * played lately, owned and never played); you tick what is right and they are set as one fix.
  */
+export const REVIEW_PAGE_SIZE = 12;
 const SUGGEST_GROUPS = [
   ['completed', 'Completed (100%)', 'Every achievement unlocked. Counted as finished on the day the last one unlocked.'],
   ['playing', 'Playing', 'Played in the last 3 weeks (or, from your Backlog or On hold, on several days of them).'],
-  ['backlog', 'Backlog', 'Owned and never played. Not ticked, since bundles and free games land here too: tick the ones you mean to play.'],
+  ['backlog', 'Backlog', 'No play recorded. Choose the games you want to play later.'],
 ];
 export function statusSuggestSheet(data, { onDone = rerender, selected = false } = {}) {
   const id = 'ss';
   const items = data.items || [];
+  // A full library needs title search and a deliberate selection before review.
+  if (!selected && items.length > REVIEW_PAGE_SIZE) return navigate('/librarian/checkup/check/statuses');
+  if (selected && items.length === 1 && items[0].status === 'backlog') {
+    const { game_id, title, status } = items[0];
+    return fixSheet({
+      title: `Add ${esc(title)} to your backlog?`,
+      lead: 'Open Library and choose Backlog under Status.',
+      choices: [{
+        id, label:'', cta:'Add to backlog',
+        request: fixCall('/statuses/suggestions/apply', { body:{items:[{game_id,status}]} }),
+        preview: p => `<p class="small">${esc(p.label)}. Your hours stay the same.</p>`,
+      }], onDone,
+    });
+  }
   const group = ([k, label, about]) => {
     const xs = items.filter((x) => x.status === k);
     if (!xs.length) return '';
@@ -1027,7 +1134,7 @@ export function statusSuggestSheet(data, { onDone = rerender, selected = false }
     const on = selected || k !== 'backlog' ? ' checked data-def="1"' : '';
     return `<fieldset class="ss-group" data-group="${k}"><legend class="row" style="gap:8px;width:100%"><label class="row grow" style="gap:8px"><input type="checkbox" data-all="${k}"${on ? ' checked' : ''}> <b>${label}</b> <span class="small muted">${xs.length}</span></label></legend>
       <p class="tiny muted" style="margin:0 0 6px">${selected && k==='backlog' ? 'These games have no recorded play.' : about}</p>
-      <ul class="fx-list ss-list">${xs.map((x) => `<li class="fx-li"><label class="row grow" style="gap:10px;align-items:center"><input type="checkbox" data-game="${x.game_id}" data-status="${k}"${on}>${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${esc(x.why)}</span></span></label></li>`).join('')}</ul></fieldset>`;
+      <ul class="fx-list ss-list">${xs.map((x) => `<li class="fx-li"><label class="row grow" style="gap:10px;align-items:center"><input type="checkbox" data-game="${x.game_id}" data-status="${k}"${on}>${cover({ title: x.title, cover_url: x.cover_url }, '', 'width:28px;')}<span class="grow"><b>${esc(x.title)}</b> <span class="small muted">${k === 'backlog' ? 'No play recorded' : esc(x.why)}</span></span></label></li>`).join('')}</ul></fieldset>`;
   };
   // turned down (not suggested again): one you unticked, or ticked and then unticked; a backlog
   // game you never touched is only left as it is
@@ -1036,7 +1143,7 @@ export function statusSuggestSheet(data, { onDone = rerender, selected = false }
   const picked = (el) => pairs(el, true);
   return fixSheet({
     title: items.length === 1 ? `Give ${esc(items[0].title)} a status` : `Give ${items.length} games a status`,
-    lead: selected ? 'Only checked games will change. Uncheck a game to keep it for later.' : 'Your platforms already say this much. Untick anything that is wrong and it is not suggested again. Nothing changes until you save, and it can be undone from Recent fixes.',
+    lead: selected ? 'Only checked games will change. Uncheck a game to keep it for later.' : 'Review the checked games before saving. Unchecking a suggestion dismisses it when you save. You can undo this in Recent fixes.',
     choices: [{
       id, label: '', cta: 'Set statuses',
       input: SUGGEST_GROUPS.map(group).join(''),

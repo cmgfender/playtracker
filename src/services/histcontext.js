@@ -25,7 +25,7 @@ export function releaseOf(db, entry, h = JSON.parse(entry.hist || '{}')) {
   if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
   const store = realTime(h.release_at);
   if (store) return { at: store, source: 'store', from: store };
-  const game = db.prepare('SELECT release_date,name FROM game_meta WHERE game_id = ? AND igdb_id IS NOT NULL').get(entry.game_id) || {};
+  const game = db.prepare(`SELECT release_date,name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(entry.game_id) || {};
   const raw = copyRelease(entry,game,h);
   if (raw && raw !== game.release_date) return { at:raw, from:raw, source:'platform' };
   const igdb = igdbDay(raw);
@@ -62,7 +62,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
   const acc = (() => { try { return JSON.parse(e.account_state || '{}'); } catch { return {}; } })();
   const ts = h.tracking_start || e.first_seen_at;
   const where = PLATFORM[e.platform] || null;
-  const meta = db.prepare('SELECT release_date, name FROM game_meta WHERE game_id = ? AND igdb_id IS NOT NULL').get(e.game_id);
+  const meta = db.prepare(`SELECT release_date, name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(e.game_id);
   // unlocks before tracking began (the ones that say when the history was played)
   const unl = db.prepare('SELECT name, unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at').all(entryId)
     .filter((a) => realTime(a.t) != null);

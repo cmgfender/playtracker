@@ -90,7 +90,7 @@ describe('what should I play? on a hand-built library', () => {
       [{ mode: 'quick', minutes: '15' }, 'Pocket', 'fit', 'Sessions here run about 13m, fits in 15m', 13],
       [{ mode: 'keep', minutes: '120' }, 'Current', 'recent', '4h 30m in the last 2 weeks, last played yesterday', 270],
       [{ mode: 'finish', minutes: '60' }, 'Almost', 'finish', '95% of achievements, 1 left', 95],
-      [{ mode: 'new', minutes: '60' }, 'Fresh', 'fresh', 'Never played, in your backlog for 18 months', 0],
+      [{ mode: 'new', minutes: '60' }, 'Fresh', 'fresh', 'No play recorded, in your backlog for 18 months', 0],
       [{ mode: 'rediscover', minutes: '60' }, 'Old Flame', 'dusty', '40h played, untouched for 2 years', 747],
       [{ mode: 'auto', minutes: '120' }, 'Paused Epic', 'momentum', '10h in the last 60 days, nothing in the last 2 weeks', 600],
     ];

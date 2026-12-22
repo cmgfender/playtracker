@@ -1,6 +1,6 @@
 import { yearQuestion, yearAnswer, yearSummary } from '../memories.js';
-import { plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
-import { changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
+import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
+import { uncertainSave, verifyFixes, changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 import { BRAND } from '../brand.js';
 
@@ -46,12 +46,12 @@ export async function historyPage(view, stale) {
         ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>' : ''}
         <div class="row wrap hist-q" style="gap:6px"><span class="small">Mostly played in</span>${chipYears(it).map((y) => `<button type="button" class="chip" data-year="${y}">${y}</button>`).join('')}
           <span class="grow"></span>${it.window && !it.enrich_pending ? `<button class="btn sm" data-confirm>${icon('check')}The guess is right</button>` : ''}
-          <button type="button" class="btn sm ghost" data-more aria-expanded="false">More choices</button></div>
+          <button type="button" class="btn sm ghost" data-more aria-expanded="false">More choices</button>
+          <button type="button" class="btn sm ghost" data-skip>Not now</button></div>
         <div class="row wrap hist-more" style="gap:6px" hidden>${periodPicker(years(it))}
           <button class="btn sm primary" data-answer>${icon('check')}Use this</button>
           <button class="btn sm ghost" data-exact>${icon('edit')}Exact dates…</button>
-          <button class="btn sm ghost" data-undated>Leave out of charts</button>
-          <button class="btn sm ghost" data-skip>Not now</button></div>
+          <button class="btn sm ghost" data-undated>Leave out of charts</button></div>
       </div></div>`;
   };
   // your dates (or estimates you confirmed) that the evidence disagrees with
@@ -66,7 +66,46 @@ export async function historyPage(view, stale) {
           <button class="btn sm ghost" data-auto>Use ${BRAND.name}’s guess</button>
           <button class="btn sm ghost" data-keep>Keep mine</button></div>
       </div></div>`;
-  const good = rev.items.filter((it) => it.window && it.confidence !== 'low' && !it.enrich_pending);
+  const eligible = new Map();
+  const unchecked = new Set();
+  const selected = () => [...eligible.values()].filter(it => !unchecked.has(it.entry_id));
+  function include(items) {
+    const reviewing = eligible.size > 1;
+    for (const it of items) {
+      if (!it.window || !['high','medium'].includes(it.confidence) || it.enrich_pending || eligible.has(it.entry_id)) continue;
+      eligible.set(it.entry_id, it);
+      // Show more must never silently expand a group someone has reviewed.
+      if (reviewing) unchecked.add(it.entry_id);
+    }
+    renderGroup();
+  }
+  function removeGuess(el) {
+    if (eligible.delete(Number(el.dataset.entry))) renderGroup();
+  }
+  function countGroup() {
+    const button = view.querySelector('#hist-keep-good');
+    if (!button) return;
+    const count = selected().length;
+    button.disabled = !count;
+    button.textContent = 'Keep ' + plural(count,'guess','guesses');
+  }
+  function renderGroup() {
+    const box = view.querySelector('#hist-group');
+    if (eligible.size < 2) { box.replaceChildren(); return; }
+    const open = box.querySelector('details')?.open;
+    const month = t => fmtDate(t, {year:'numeric',month:'short'});
+    const lines = [...eligible.values()].map(it => `<label class="row">
+      <input type="checkbox" data-guess="${it.entry_id}" ${unchecked.has(it.entry_id) ? '' : 'checked'}>
+      <span class="grow small"><strong>${esc(it.title)}</strong><br><span class="muted">${esc(it.account_name || plat(it.platform).label)} · ${month(it.window[0])} – ${month(it.window[1])}</span></span>
+    </label>`).join('');
+    box.innerHTML = `<div class="card hist-good" style="margin-top:16px">
+      <h2>Keep estimated dates</h2>
+      <p class="small">Choose which dates look right. They’ll stay in place even if new clues arrive. Your hours stay the same.</p>
+      <details ${open ? 'open' : ''}><summary class="link">Review ${eligible.size} estimates</summary>${lines}</details>
+      <button class="btn sm primary" style="margin-top:12px" id="hist-keep-good"></button>
+      <p class="tiny muted">Undo will reverse only this group.</p></div>`;
+    countGroup();
+  }
   const tabs = [['dates','Review dates'],['add','Add by hand'],...(steam.length ? [['steam','Steam dates']] : [])];
   const params = new URLSearchParams(location.search);
   view.innerHTML = `
@@ -94,10 +133,18 @@ export async function historyPage(view, stale) {
     ${rev.check?.length ? `<div class="card" style="margin-top:16px" data-panel="dates" id="hist-check"><div class="card-h"><h2>Check your dates</h2><span class="tiny muted">${rev.check.length} game${rev.check.length === 1 ? '' : 's'}</span></div>
       <p class="small muted" style="margin-top:-6px">Dates you set (or estimates you confirmed) that achievements or the platform's own dates disagree with. Check them against what is known, let ${BRAND.name} date them from the evidence, or keep yours.</p>
       ${rev.check.map(checkRow).join('')}</div>` : ''}
-    ${good.length > 1 ? `<div class="card hist-good" data-panel="dates" style="margin-top:16px"><div class="row wrap" style="gap:10px"><span class="grow small">${good.length} of these guesses have good clues behind them (achievements, the platform's own dates).</span><button class="btn sm primary" id="hist-keep-good">${icon('check')}Keep those ${good.length} guesses</button></div><p class="tiny muted" style="margin:6px 0 0">One Undo takes them all back.</p></div>` : ''}
+    <div id="hist-group" data-panel="dates"></div>
     <div class="card" data-panel="dates" style="margin-top:16px"><div class="card-h"><h2>Least certain first</h2><span class="tiny muted">${plural(rev.total,'entry','entries')}${rev.uncertain_minutes ? ' · ' + fmtMin(rev.uncertain_minutes) + ' uncertain' : ''}</span></div>
       <div id="hist-list">${rev.items.map(row).join('') || `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>No dates waiting</h2><p>There are no more dates to estimate. <a class="link" href="/librarian/remember" data-link>Remember old games</a></p></div>`}</div>
       ${rev.total > rev.items.length ? '<button class="btn sm ghost" id="hist-more" style="margin-top:10px">Show more</button>' : ''}</div>`;
+  include(rev.items);
+  view.querySelector('#hist-group').onchange = e => {
+    const box = e.target.closest('[data-guess]');
+    if (!box) return;
+    const id = Number(box.dataset.guess);
+    if (box.checked) unchecked.delete(id); else unchecked.add(id);
+    countGroup();
+  };
   const choose = id => {
     for (const tab of view.querySelectorAll('[data-tool]')) tab.setAttribute('aria-pressed', String(tab.dataset.tool === id));
     for (const panel of view.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== id;
@@ -108,13 +155,48 @@ export async function historyPage(view, stale) {
   let offset = rev.items.length;
   // a row answered fades; its toast can take the answer back (and the page then shows it again)
   const done = (el, msg, r) => {
-    if (el.matches('.hist-row') && !el.dataset.done) { el.dataset.done = '1'; offset--; }
+    if (el.matches('.hist-row') && !el.dataset.done) { el.dataset.done = '1'; offset--; removeGuess(el); }
     el.style.opacity = '.45'; el.querySelectorAll('button,select,input').forEach((x) => { x.disabled = true; }); if (msg) changeToast(r?.change, rerender, msg); };
-  const patch = (row, body) => {
+  const lockDates = busy => {
+    for (const panel of view.querySelectorAll('[data-panel=dates]')) panel.inert = busy;
+  };
+  const patch = async (row, body) => {
     const id = row.dataset?.entry ?? row.entry_id;
     const expected_copy = row.dataset?.copy || row.copy_version;
-    return api(`/entries/${id}/history`, { method:'PATCH', body:{ ...body, expected_copy } });
+    lockDates(true);
+    try {
+      const result = await api(`/entries/${id}/history`, { method:'PATCH', body:{ ...body, expected_copy } });
+      const change = result?.change;
+      if (change?.kind !== 'history' || !Number.isSafeInteger(change.id) || change.id <= 0)
+        throw new Error('Unconfirmed date change');
+      return result;
+    } finally { lockDates(false); }
   };
+  function dateError(err, kept = 0) {
+    const uncertain = uncertainSave(err);
+    if (!uncertain && !kept && err.status !== 409) return fail(err);
+    const message = (kept ? 'Kept ' + plural(kept,'guess','guesses') + '. ' : '') +
+      (uncertain ? 'Couldn’t confirm the ' + (kept ? 'next ' : '') + 'date change. Check recent fixes before trying again.' : kept ? 'Stopped at the next game. Review the saved dates before continuing.' : err.message);
+    const check = uncertain || kept > 0;
+    const label = check ? 'Check recent fixes' : 'Review dates again';
+    const run = () => check ? navigate(verifyFixes) : rerender();
+    if (stale()) return toast(message, {bad:true,action:{label,run}});
+    const panels = view.querySelectorAll('[data-panel=dates]');
+    const panel = document.createElement('section');
+    panel.className = 'card';
+    panel.dataset.panel = 'dates';
+    panel.hidden = panels[0].hidden;
+    panel.innerHTML = `<p role="alert">${esc(message)}</p><button class="btn primary">${label}</button>`;
+    panels[0].before(panel);
+    for (const old of panels) {
+      old.inert = true;
+      old.hidden = true;
+      old.removeAttribute('data-panel');
+    }
+    panel.querySelector('button').onclick = run;
+    if (panel.hidden) toast(message, {bad:true,action:{label,run}});
+    else panel.querySelector('button').focus();
+  }
   let revision = 0;
   const invalidateSteam = () => { ++revision; view.querySelector('#lic-res').textContent = ''; };
   view.querySelector('#lic-text')?.addEventListener('input',invalidateSteam);
@@ -124,11 +206,11 @@ export async function historyPage(view, stale) {
     const ck = e.target.closest('.hist-check');
     if (ck && e.target.closest('[data-exact]')) return whenDialog(Number(ck.dataset.entry), { expectedCopy:ck.dataset.copy, onDone: rerender });
     if (ck && e.target.closest('[data-auto]')) {
-      try { done(ck, `Back to ${BRAND.name}’s guess`, await patch(ck, { reset: true })); } catch (err) { fail(err); }
+      try { done(ck, `Back to ${BRAND.name}’s guess`, await patch(ck, { reset: true })); } catch (err) { dateError(err); }
       return undefined;
     }
     if (ck && e.target.closest('[data-keep]')) {
-      try { done(ck, 'Your dates are kept', await patch(ck, { acknowledge: true })); } catch (err) { fail(err); }
+      try { done(ck, 'Your dates are kept', await patch(ck, { acknowledge: true })); } catch (err) { dateError(err); }
       return undefined;
     }
     const el = e.target.closest('.hist-row');
@@ -141,17 +223,17 @@ export async function historyPage(view, stale) {
       try {
         const r = await patch(el, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Dated to ${y}`, r);
-      } catch (err) { fail(err); }
+      } catch (err) { dateError(err); }
       return undefined;
     }
-    if (el && e.target.closest('[data-skip]')) { el.remove(); return undefined; }
+    if (el && e.target.closest('[data-skip]')) { removeGuess(el); el.remove(); return undefined; }
     if (el && e.target.closest('[data-exact]')) return whenDialog(Number(el.dataset.entry), { expectedCopy:el.dataset.copy, onDone: () => done(el) });
     if (el && e.target.closest('[data-confirm]')) {
-      try { done(el, `Kept ${BRAND.name}’s guess`, await patch(el, { confirm: true })); } catch (err) { fail(err); }
+      try { done(el, `Kept ${BRAND.name}’s guess`, await patch(el, { confirm: true })); } catch (err) { dateError(err); }
       return;
     }
     if (el && e.target.closest('[data-undated]')) {
-      try { done(el, 'Left out of charts. Its hours still count', await patch(el, { mode: 'undated' })); } catch (err) { fail(err); }
+      try { done(el, 'Left out of charts. Its hours still count', await patch(el, { mode: 'undated' })); } catch (err) { dateError(err); }
       return;
     }
     if (el && e.target.closest('[data-answer]')) {
@@ -160,17 +242,20 @@ export async function historyPage(view, stale) {
       try {
         const r = await patch(el, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Re-dated to ${fmtDate(start, { year: 'numeric', month: 'short' })} – ${fmtDate(end, { year: 'numeric', month: 'short' })}`, r);
-      } catch (err) { fail(err); }
+      } catch (err) { dateError(err); }
       return undefined;
     }
     if (e.target.closest('#hist-keep-good')) {
-      const btn = e.target.closest('#hist-keep-good'); btn.disabled = true;
+      const choices = selected();
       const made = [];
       try {
-        for (const it of good) made.push((await patch(it, { confirm: true })).change);
-        changesToast(made, `Kept ${made.length} guesses`);
-        rerender();
-      } catch (err) { fail(err); changesToast(made, `Kept ${made.length} guesses before an error`); btn.disabled = false; }
+        for (const it of choices) {
+          if (stale()) break;
+          made.push((await patch(it, { confirm: true })).change);
+        }
+        if (made.length) changesToast(made, 'Kept ' + plural(made.length,'guess','guesses'));
+        if (!stale()) rerender();
+      } catch (err) { dateError(err, made.length); }
       return undefined;
     }
     if (e.target.closest('#hist-more')) {
@@ -182,6 +267,7 @@ export async function historyPage(view, stale) {
         if (stale() || start !== offset) return;
         offset += more.items.length;
         view.querySelector('#hist-list').insertAdjacentHTML('beforeend', more.items.map(row).join(''));
+        include(more.items);
         if (offset >= more.total || !more.items.length) control.remove();
       } catch (err) { fail(err); }
       finally { control.disabled = false; }

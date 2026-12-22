@@ -14,6 +14,7 @@ WORKDIR /app
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+COPY unraid/vestigo.xml ./unraid/vestigo.xml
 
 # Runs as root only long enough to chown /data, then drops to PUID:PGID (Unraid: 99:100).
 RUN mkdir -p /data

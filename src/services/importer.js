@@ -39,47 +39,96 @@ function delimiterOf(src) {
   return n[';'] > n[','] && n[';'] >= n['\t'] ? ';' : n['\t'] > n[','] ? '\t' : ',';
 }
 
+// Recognize common spreadsheet headings without changing the table
+// formats used by GameTrack and Yamtrack.
+function spreadsheetColumn(name) {
+  const match = /^(?:play_?time|time_played|total_play_?time|total)_(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)$/.exec(name);
+  if (match) return match[1][0] === 'h' ? 'playtime_hours' : match[1][0] === 'm' ? 'playtime_minutes' : 'playtime_seconds';
+  if (name === 'play_time') return 'playtime';
+  if (name === 'minutes_played' || name === 'mins') return 'minutes';
+  if (name === 'hrs') return 'hours';
+  if (name === 'seconds' || name === 'secs') return 'playtime_seconds';
+  return name;
+}
+
+// Keep the original property names for callers that read the parsed rows.
+function unitColumn(name) {
+  if (name === 'hours' || name === 'hours_played') return 'playtime_hours';
+  if (name === 'minutes' || name === 'playtime_min') return 'playtime_minutes';
+  if (name === 'seconds_played') return 'playtime_seconds';
+  return name;
+}
+
 export function parseCsv(text, { commaOnly = false } = {}) {
-  const rows = [];
-  let row = []; let cell = ''; let q = false;
   const src = String(text).replace(/^\uFEFF/, '');
   const sep = commaOnly ? ',' : delimiterOf(src);
+  const rows = [];
+  let head, row = [], cell = '', quoted = false, closed = false, line = 1, first = 1;
+  const problem = message => { throw new HttpError(400, `CSV line ${first} · ${message}`); };
+  const endCell = () => {
+    row.push(cell.trim());
+    cell = '';
+    closed = false;
+  };
+  const endRow = () => {
+    endCell();
+    if (row.some(Boolean)) {
+      if (!head) {
+        head = row.map(h => h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
+        if (!commaOnly) head = head.map(spreadsheetColumn);
+        const seen = new Map();
+        head.forEach((name, i) => {
+          if (!name) return;
+          const key = commaOnly ? name : unitColumn(name);
+          if (seen.has(key)) problem(`Columns ${seen.get(key)} and ${i + 1} both read as “${key.slice(0,80)}”. Keep one or rename the other.`);
+          seen.set(key, i + 1);
+        });
+      } else {
+        if (row.length > head.length) {
+          const kind = sep === ',' ? 'commas' : sep === '\t' ? 'tabs' : 'semicolons';
+          problem(`Found ${row.length} fields under ${head.length} column headings. Put quotes around values containing ${kind} or check for an extra separator.`);
+        }
+        // Remove the apostrophe csvEsc put before formula-like cells.
+        rows.push(Object.fromEntries(head.map((h, i) => [h, (row[i] ?? '').replace(/^'(?=[=@+-])/, '')])));
+      }
+    }
+    row = [];
+    first = line + 1;
+  };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
-    if (q) {
-      if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === sep) { row.push(cell); cell = ''; }
-    else if (c === '\n' || c === '\r') {
+    const newline = c === '\n' || c === '\r';
+    if (quoted) {
+      if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') { quoted = false; closed = true; }
+      else cell += c;
+    } else if (c === sep) endCell();
+    else if (newline) {
       if (c === '\r' && src[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += c;
+      endRow();
+    } else if (closed) {
+      if (c.trim()) problem('Unexpected text after a closing quote. Double any quote inside the value.');
+    } else if (c === '"' && !cell.trim()) { cell = ''; quoted = true; }
+    else cell += c;
+    if (newline && !(c === '\r' && quoted && src[i + 1] === '\n')) line++;
   }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  const nonEmpty = rows.filter((r) => r.some((c) => c.trim()));
-  if (!nonEmpty.length) return [];
-  const head = nonEmpty[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
-  // (the apostrophe csvEsc put before a formula-like cell comes off again)
-  const unmark = (c) => (/^'[=@+-]/.test(c) ? c.slice(1) : c);
-  return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, unmark((r[i] ?? '').trim())])));
+  if (quoted) problem('Missing closing quote. Close the value before the next row.');
+  if (cell || row.length || closed) endRow();
+  return rows;
 }
 
 // A number as a person or a spreadsheet writes it: "1,234" and "1 234" are thousands, "12,5" and
 // "1.234,5" use a decimal comma, "1,234.5" a decimal point. Unreadable text is NaN, never a guess.
 export function numberOf(v) {
   if (typeof v === 'number') return v;
-  let s = String(v ?? '').trim().replace(/[\s\u00a0\u202f']/g, '');
+  const s = String(v ?? '').trim();
   if (!s) return NaN;
-  const comma = s.lastIndexOf(','); const dot = s.lastIndexOf('.');
-  if (comma >= 0 && dot >= 0) {
-    // both: the later one is the decimal mark
-    s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
-  } else if (comma >= 0) {
-    s = /^[-+]?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
-  } else if (/^[-+]?\d{1,3}(\.\d{3}){2,}$/.test(s)) {
-    s = s.replace(/\./g, ''); // "1.234.567"
-  }
-  return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
+  // Only remove a separator if every group contains exactly three digits.
+  // A pasted pair of values like "1 2" is not twelve hours.
+  if (/^[-+]?\d{1,3}(?:[ '\u00a0\u202f]\d{3})+(?:[.,]\d+)?$/.test(s)) return Number(s.replace(/[ '\u00a0\u202f]/g,'').replace(',', '.'));
+  if (/^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) return Number(s.replace(/,/g,''));
+  if (/^[-+]?\d{1,3}(?:\.\d{3})+(?:,\d+)$/.test(s) || /^[-+]?\d{1,3}(?:\.\d{3}){2,}$/.test(s)) return Number(s.replace(/\./g,'').replace(',', '.'));
+  return /^[-+]?(\d+[.,]?\d*|[.,]\d+)$/.test(s) ? Number(s.replace(',', '.')) : NaN;
 }
 
 // Report a bounded sample even when every row of a large file uses an unknown format.
@@ -89,14 +138,10 @@ export function noteInvalidPlaytime(report, title) {
   if (examples.length < 5) examples.push(title.slice(0, 80));
 }
 
-function minutesOf(row) {
-  const pick = (...keys) => keys.map(k => row[k]).find(v => v != null && (typeof v !== 'string' || v.trim()));
-  const m = pick('playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes');
-  const value = m ?? pick('playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played');
-  if (value === undefined) return 0; // a library can include games with no recorded time
+function readDuration(value, minutesColumn) {
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim();
-  if (m === undefined) {
+  if (!minutesColumn) {
     // Spreadsheet clocks may exceed 24 hours. Only seconds and minutes wrap.
     const clock = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(text);
     if (clock) return Number(clock[1]) * 60 + Number(clock[2]) + Math.round(Number(clock[3] || 0) / 60);
@@ -105,8 +150,72 @@ function minutesOf(row) {
   }
   const minutes = /(?:m|mins?|minutes?)$/i.test(text);
   const amount = numberOf(text.replace(/(?:m|mins?|minutes?|h|hrs?|hours?)$/i, ''));
-  if (!(amount >= 0) || (m !== undefined && /(?:h|hrs?|hours?)$/i.test(text))) return null;
-  return Math.round(amount * (m !== undefined || minutes ? 1 : 60));
+  if (!(amount >= 0) || (minutesColumn && /(?:h|hrs?|hours?)$/i.test(text))) return null;
+  return Math.round(amount * (minutesColumn || minutes ? 1 : 60));
+}
+
+function minutesOf(row, report, title) {
+  const pick = (...keys) => keys.map(k => row[k]).find(v => v != null && (typeof v !== 'string' || v.trim()));
+  const m = pick('playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes');
+  const h = pick('playtime_hours', 'hours', 'hours_played', 'playtime', 'time_played');
+  const value = m ?? h;
+  if (value === undefined) {
+    const seconds = pick('playtime_seconds', 'seconds_played');
+    if (seconds === undefined) return 0; // a library can include games with no recorded time
+    if (!['number','string'].includes(typeof seconds)) return null;
+    const amount = numberOf(seconds);
+    return amount >= 0 ? Math.round(amount / 60) : null;
+  }
+  const total = readDuration(value, m !== undefined);
+  if (total === null) return null;
+  // An export has exact minutes and hours rounded to a tenth (up to 3 minutes
+  // apart). A homemade sheet can instead mean two parts of the same clock.
+  if (m !== undefined && h !== undefined && total <= MAX_ROW_MINUTES && (report.warnings?.length || 0) < 5) {
+    const hours = readDuration(h, false);
+    if (hours !== null && Math.abs(hours - total) > 3) {
+      const example = hours % 60 === 0 && total < 60 && hours <= MAX_ROW_MINUTES
+        ? `${hours/60}:${String(total).padStart(2,'0')}` : '2:15';
+      (report.warnings ||= []).push(`${title.slice(0,80)} has different hour and minute totals. Using ${total} ${total === 1 ? 'minute' : 'minutes'}. To combine hours and minutes, use one hours column in clock format, like ${example}.`);
+    }
+  }
+  return total;
+}
+
+const TITLE_COLUMNS = ['title', 'name', 'game'];
+const READ_COLUMNS = new Set(['platform', 'account', 'source', 'playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes', 'playtime_hours', 'hours', 'hours_played',
+  'playtime', 'time_played', 'playtime_seconds', 'seconds_played', 'first_played', 'first_played_at', 'last_played', 'last_played_at', 'played_on', 'played_before', 'date_added', 'added',
+  'date_acquired', 'acquired', 'purchased', 'status', 'rating', 'notes', 'favorite', 'cover_url', 'started', 'started_on', 'beaten', 'beaten_on', 'completed', 'completed_on', 'dropped', 'dropped_on',
+  'play_count', 'launches', 'sessions', 'sessions_count', 'history', 'history_start', 'history_end', 'achievements', 'kind', 'hidden', 'excluded', 'copy']);
+
+/**
+ * A plain list, one game per line and no columns, as rows; null when the text is anything else (its
+ * first line names columns, or it is markup, prose or not text at all). Bullets and numbers go.
+ */
+export function plainTitles(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r\n?|\n/).map((x) => x.trim()).filter(Boolean);
+  if (!lines.length || lines.length > MAX_IMPORT_ROWS) return null;
+  const head = lines[0].toLowerCase().replace(/^"|"$/g, '');
+  if (/[,;\t|]/.test(head) || TITLE_COLUMNS.includes(head) || READ_COLUMNS.has(head)) return null;
+  // eslint-disable-next-line no-control-regex
+  if (lines.some((x) => x.length > 120 || /^[<{[]|[\u0000-\u0008\ufffd\t]/.test(x))) return null;
+  if (lines.length > 1 && /\b(?:my|games?|backlog)\b.*\blist\b|:$|^(?:(?:video ?)?games?(?: ?(?:titles?|names?))?|titles|names)$/i.test(lines[0])) lines.shift(); // "my game list", "Games:", "Game title"
+  return lines.map((x) => ({ title: x.replace(/^(?:[-*•–]|\d{1,4}[.)])\s+/, '').replace(/^"(.*)"$/, '$1') }));
+}
+
+/**
+ * What a preview says about a file before anyone trusts it: the first names it would add, and the
+ * file's columns when none of them is about playing (a contact list has names too).
+ */
+export function describeFile(rows) {
+  const titles = []; const columns = new Set();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const title = TITLE_COLUMNS.map((k) => row[k]).find((v) => v != null && String(v).trim());
+    if (title != null && titles.length < 5) titles.push(String(title).trim().slice(0, 80));
+    for (const k of Object.keys(row)) if (columns.size < 40) columns.add(k);
+  }
+  const others = [...columns].filter((k) => k && !TITLE_COLUMNS.includes(k));
+  return { titles, unread_columns: others.some((k) => READ_COLUMNS.has(k)) ? [] : others.slice(0, 5) };
 }
 
 /**
@@ -119,6 +228,13 @@ function minutesOf(row) {
 export const MAX_IMPORT_ROWS = 50_000;
 export const MAX_IMPORT_SESSIONS = 1_000_000;
 export const MAX_ROW_MINUTES = 100 * 366 * 1440; // a hundred years, as the API's own limit
+
+/** A fingerprint of the player an account is signed in as, or null while that is not known. */
+function accountKey({ platform, state }) {
+  let s; try { s = JSON.parse(state || '{}'); } catch { return null; }
+  const id = { xbox: s.xuid, steam: s.steamid64, psn: s.account_id }[platform];
+  return id ? createHash('sha256').update(`${platform}:${id}`).digest('hex').slice(0, 16) : null;
+}
 
 export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
   if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This file lists ${rows.length.toLocaleString('en-US')} games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}. Split it into smaller files.`);
@@ -145,6 +261,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       WHERE g.norm_title=? AND e.account_id IS NULL AND e.platform='manual' ORDER BY e.id`),
     setConsole: db.prepare("UPDATE entries SET meta=json_set(COALESCE(NULLIF(meta,''),'{}'),'$.played_on',?) WHERE id=?"),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
+    linkedById: db.prepare('SELECT * FROM entries WHERE account_id = ? AND platform = ? AND ext_id = ?'),
+    importedById: db.prepare(`SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id LIKE 'import:%'
+      AND json_extract(hist, '$.source.id') = ? AND json_extract(hist, '$.source.account') = ? ORDER BY id`),
     findImported: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id'),
     raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
     insEntry: db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, 0, ?, ?, ?)'),
@@ -194,6 +313,19 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
   };
   const indexed = () => { if (!index) build(); return index; };
+  // Vestigo's own export names each synced copy by its platform's title id, and the account by a
+  // fingerprint of its player id: the same copy is recognised whatever the account is called here
+  // and however many copies share a title.
+  const linkedAccounts = db.prepare('SELECT id, platform, name, state FROM accounts ORDER BY id').all()
+    .map((a) => ({ id: a.id, platform: a.platform, name: String(a.name || '').trim().toLowerCase(), key: accountKey(a) }));
+  const accountsOf = (platform, name, key) => {
+    const mine = linkedAccounts.filter((a) => a.platform === platform);
+    const exact = key ? mine.filter((a) => a.key === key) : [];
+    if (exact.length) return exact.map((a) => ({ ...a, sure: true }));
+    // (two people can both have called their account "Xbox": a different player is never this one)
+    return mine.filter((a) => a.name === name && !(key && a.key));
+  };
+  const usedLinked = new Set(); // synced copies a title id of this file already named
   const usedHere = new Set(); // entries this file already filled: another row is another copy, never the same one
   const wholeGame = new Set(); // titles whose platform-less row stands for every synced copy together
   const syncedFor = (platform, acc, norm, minutes) => {
@@ -400,15 +532,22 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
     return id;
   };
+  const titleOf = row => {
+    for (const value of [row.title, row.name, row.game]) {
+      if (typeof value === 'string' && value.trim()) return value.trim();
+      if (Number.isFinite(value)) return String(value);
+    }
+    return '';
+  };
   const fileHand = new Set();
   for (const row of rows) {
-    if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(str(row.title || row.name || row.game).trim()));
+    if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(titleOf(row)));
   }
 
   return tx(db, () => {
     for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) { res.skipped++; continue; }
-      const title = str(row.title || row.name || row.game).trim();
+      const title = titleOf(row);
       if (!title) { res.skipped++; continue; }
       const platform = canonicalPlatform(String(row.platform || row.source || 'import')) || 'import';
       const norm = normalizeTitle(title);
@@ -417,13 +556,18 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // (an export numbers the second and later entries that share a title, platform and account - two
       // copies the library kept apart - so they arrive as the entries they were, not folded into one)
       const copy = Number.isInteger(Number(row.copy)) && Number(row.copy) >= 2 && Number(row.copy) <= 99 ? Number(row.copy) : 0;
-      const acc = `${str(row.account).trim().toLowerCase()}${copy ? ` (copy ${copy})` : ''}`.trim();
+      const titleId = str(row.vestigo_title_id).trim().slice(0, 200);
+      const named = str(row.account).trim().toLowerCase();
+      const owners = titleId ? accountsOf(platform, named, str(row.vestigo_account).trim()) : [];
+      const owner = owners[0] ?? null;
+      const accName = owner?.name ?? named;
+      const acc = `${accName}${copy ? ` (copy ${copy})` : ''}`.trim();
       // ENGINE-12: a quote left open swallows the rest of the file into one title
       if (title.length > 300 || /[\r\n]/.test(title)) {
         (res.warnings ||= []).push(`A row whose title runs over several lines (${title.slice(0, 40).replace(/\s+/g, ' ')}…) was left out: a quote in the file may be left open`);
         res.skipped++; continue;
       }
-      const duration = minutesOf(row);
+      const duration = minutesOf(row, res, title);
       if (duration === null) noteInvalidPlaytime(res, title);
       // Keep usable sessions, metadata and previous hours even if the total is broken.
       const reported = duration ?? 0;
@@ -434,7 +578,20 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // never in the future (a date-only "today" is noon; a later date is no evidence)
       const lp = toTime(row.last_played || row.last_played_at, { span: 'end' });
       let lastPlayed = lp && lp <= now + DAY ? Math.min(lp, now) : null;
-      const sessions = Array.isArray(row.sessions) ? row.sessions.filter((x) => x && typeof x === 'object') : [];
+      // Validate once before matching copies. A bad session must not even
+      // influence which copy receives the other rows in this file.
+      const sessions = Array.isArray(row.sessions) ? row.sessions.filter(s => {
+        const value = s?.minutes;
+        const minutes = typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()))
+          ? Math.round(Number(value)) : 0;
+        const start = toTime(s?.started_at || s?.date || s?.start);
+        if (minutes > 0 && minutes <= MAX_ROW_MINUTES && start && endOf(s, start, minutes) <= now + 5 * MIN) return true;
+        res.skipped_sessions = (res.skipped_sessions || 0) + 1;
+        const examples = res.skipped_session_titles ||= [];
+        const example = title.slice(0, 80);
+        if (examples.length < 5 && !examples.includes(example)) examples.push(example);
+        return false;
+      }) : [];
       res.games++;
 
       // a playthrough you typed (Vestigo's own export): a copy of its own again, once
@@ -602,6 +759,19 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (key || GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
         : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && (!usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded)))) ?? null);
+      // The title id settles which copy this is. On Xbox an id that is not here is another build of
+      // the game with minutes of its own, never the build that happens to share its title.
+      // (two accounts with one name can hold the same title: each row takes the next one)
+      const held = separate ? [] : owners.map((a) => st.linkedById.get(a.id, platform, titleId)).filter(Boolean);
+      const linked = held.find((e) => !usedLinked.has(e.id)) ?? held[0] ?? null;
+      const apart = !!owner && !linked && platform === 'xbox';
+      if (linked) { entry = null; usedLinked.add(linked.id); }
+      else if (titleId) {
+        const sourceId = (e) => JSON.parse(e?.hist || '{}').source?.id;
+        if (entry && ![undefined, titleId].includes(sourceId(entry))) entry = null;
+        if (sourceId(entry) !== titleId) entry = st.importedById.all(platform, titleId, accName).find((e) => !usedHere.has(e.id)) ?? entry;
+        if (!entry && st.findEntry.get(platform, extId)) extId = `import:${accName} (${titleId}):${norm}`;
+      }
       // Two manually added games both say "manual". Resolve the actual
       // console before considering the title index or a file's copy number.
       if (system) {
@@ -623,9 +793,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (entry && usedHere.has(entry.id) && !samePlatform(entry.platform, platform) && reported > 0) {
         markSame(db, entry.id, { importedMin: reported, platformMin: entry.playtime_min, from: platform, at: now });
       }
-      const indexedEntry = entry || system || separate ? null : indexed().get(`${platform}|${acc}|${norm}`);
+      const indexedEntry = entry || system || separate || linked || apart ? null : indexed().get(`${platform}|${acc}|${norm}`);
       const same = indexedEntry && belongs(key, indexedEntry.game_id) ? indexedEntry : null;
-      const syncedEntry = !separate && !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : key ? null : syncedFor(platform, acc, norm, reported)) : null;
+      const syncedEntry = linked ? linked : !separate && !apart && !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : key ? null : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
         let se = st.getEntry.get(syncedEntry.id);
         bind(key, se.game_id);
@@ -645,14 +815,17 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const fileMinutes = sourceMinutes(se, history.library_adjustment);
         // An earlier snapshot of this very account is not competing
         // evidence of a second play. A spreadsheet may still be one.
-        const older = fromVestigo && acc && syncedEntry.acc === acc && se.platform === platform && fileMinutes <= counted;
+        const older = fromVestigo && (linked || (acc && syncedEntry.acc === acc)) && se.platform === platform && fileMinutes <= counted;
         const acceptsFile = !older && !wholeGame.has(norm) && !['account', 'separate'].includes(overlap?.answered);
-        const surplus = acceptsFile && beyondRounding(fileMinutes, accountMinutes) ? fileMinutes - counted : 0;
+        // The same copy of the same player's account: what it once reported is not a second play to
+        // ask about, and even a few minutes the platform no longer gives are missing here.
+        const certain = !!linked && owner.sure && !overlap && !(hasReading && reading !== reported);
+        const surplus = acceptsFile && (certain ? fileMinutes > counted : beyondRounding(fileMinutes, accountMinutes)) ? fileMinutes - counted : 0;
         if (keepMost && surplus > 0 && !se.excluded && fileMinutes > overlap.imported_min) {
           // Keep the choice and raise the floor for later syncs as well.
           history.same_play = { ...overlap, imported_min: fileMinutes };
           st.setHist.run(JSON.stringify(history), se.id);
-        } else if (acceptsFile && !keepMost && fileMinutes > (overlap?.imported_min || 0)) {
+        } else if (acceptsFile && !certain && !keepMost && fileMinutes > (overlap?.imported_min || 0)) {
           markSame(db, se.id, { importedMin: fileMinutes, platformMin: accountMinutes, from: platform, at: now });
         }
         if (surplus > 0 && !se.excluded) {
@@ -718,8 +891,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (!entry) {
         const r = st.insEntry.run(gameId, platform, extId, title, lastPlayed, now, now);
         if (label) st.setConsole.run(label,r.lastInsertRowid);
-        if (separate || hasReading) {
-          const history = { ...(separate ? { separate_play: true } : {}), ...(hasReading && reported !== reading ? { library_adjustment: reported - reading } : {}) };
+        if (separate || hasReading || titleId) {
+          const history = { ...(titleId && !separate ? { source: { id: titleId, account: accName } } : {}), ...(separate ? { separate_play: true } : {}), ...(hasReading && reported !== reading ? { library_adjustment: reported - reading } : {}) };
           st.setHist.run(JSON.stringify(history), r.lastInsertRowid);
         }
         entry = st.getEntry.get(r.lastInsertRowid);
@@ -743,8 +916,6 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const minutes = lengthOf(s, start);
         if (minutes <= 0 || !start) continue;
         const end = endOf(s, start, minutes);
-        // tracked play never lies in the future: its minutes stay in the file's total, as history
-        if (end > now + 5 * MIN) { res.skipped_sessions = (res.skipped_sessions || 0) + 1; continue; }
         const k = `${start}:${minutes}`;
         // joined to hand-logged play: a session mostly covering one you logged is that one
         if (have.has(k)) { replay?.exact(start,minutes); continue; }
@@ -861,7 +1032,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account'];
 /** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
@@ -887,7 +1058,7 @@ export function* exportChunks(db, format = 'json') {
   };
   const rowQuery = `SELECT g.id source_game,
       EXISTS (SELECT 1 FROM games other WHERE other.norm_title = g.norm_title AND other.id != g.id) siblings,
-      e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name,
+      e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name, a.platform account_platform, a.state account_state,
       g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
@@ -920,6 +1091,14 @@ export function* exportChunks(db, format = 'json') {
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
+  // which copy of which account this is (importRows: linkedById)
+  const keys = new Map();
+  const sourceOf = (r) => {
+    if (r.account_id == null) return {};
+    if (!keys.has(r.account_id)) keys.set(r.account_id, accountKey({ platform: r.account_platform, state: r.account_state }));
+    const key = keys.get(r.account_id);
+    return { vestigo_title_id: r.ext_id, ...(key ? { vestigo_account: key } : {}) };
+  };
   const manualConsole = r => {
     if (r.account_id != null || r.platform !== 'manual') return {};
     const label = JSON.parse(r.meta || '{}').played_on;
@@ -943,7 +1122,7 @@ export function* exportChunks(db, format = 'json') {
       const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
       const copy = (seenCsv.get(key) || 0) + 1;
       seenCsv.set(key, copy);
-      const rec = { ...groupOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
+      const rec = { ...groupOf(r), ...sourceOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
         last_played: iso(r.last_played_at), status: r.status, rating: r.rating, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
@@ -971,7 +1150,7 @@ export function* exportChunks(db, format = 'json') {
     const copy = (seen.get(key) || 0) + 1;
     seen.set(key, copy);
     const rec = {
-      ...groupOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
+      ...groupOf(r), ...sourceOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
       excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({

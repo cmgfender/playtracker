@@ -4,7 +4,7 @@ import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
-import { normalizeTitle } from '../../services/titles.js';
+import { normalizeTitle, closeTitles } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
@@ -16,8 +16,32 @@ import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameD
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { gameStory } from '../../services/gamestory.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
-import { checkSelectedGame, SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, dateHttp, recentFromDay, GAME_LIST, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { checkSelectedGame, SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
+
+// Fetch just the copies in this page and filter. Do not hydrate game detail
+// (sessions, achievements, forecasts) for every search result.
+function identifyGames(db,items,source='',values=[]) {
+  if (!items.length) return items;
+  const rows=db.prepare(`SELECT e.game_id,e.title,e.platform,e.account_id,e.excluded,e.meta,
+      a.name account_name,m.igdb_id,m.release_date,m.locked
+    FROM entries e LEFT JOIN accounts a ON a.id=e.account_id
+    LEFT JOIN game_meta m ON m.game_id=e.game_id
+    WHERE e.game_id IN (SELECT value FROM json_each(?))
+    ${source ? `AND e.id IN (SELECT id FROM entries WHERE ${source})` : ''}
+    ORDER BY e.id`).all(JSON.stringify(items.map(g=>g.id)),...values);
+  const byGame=new Map();
+  for (const e of rows) {
+    if (!byGame.has(e.game_id)) byGame.set(e.game_id,[]);
+    byGame.get(e.game_id).push(e);
+  }
+  return items.map(g=>{
+    const copies=byGame.get(g.id) || [];
+    return {...g,edition:editionInfo(copies,copies[0])};
+  });
+}
+
+const BY_LAST_PLAY = 'COALESCE((SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id), 0) DESC, g.id';
 
 /** Registers this file's routes on r, in the order they have always had. */
 /** cover_url: a web address (or inline image data), or nothing. Any other scheme (javascript:, file:)
@@ -52,28 +76,49 @@ export function register(r, app, ctx) {
   // ---------- games ----------
   // every title, small: the Add play sheet finds the game a sentence names ("2 hours of Hades last night")
   r.get('/api/v1/games/names', () => ({
-    items: db.prepare('SELECT g.id, g.title FROM games g WHERE g.hidden = 0 ORDER BY COALESCE((SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id), 0) DESC, g.id').all(),
+    items: db.prepare(`SELECT g.id, g.title FROM games g WHERE g.hidden = 0 ORDER BY ${BY_LAST_PLAY}`).all(),
   }), { summary: 'Every game’s id and title, most recently played first (for naming a game in a sentence)', returns: '{ items: [{ id, title }] }' });
 
   r.get('/api/v1/games', (c) => {
     const q = c.query;
     const where = [];
     const args = [recentFromDay()];
+    let close = '';
     if (q.q) {
       // also with spaces and marks left out on both sides: "majoras" finds "Majora’s Mask", "nier automata" finds "NieR:Automata"
       const squashed = normalizeTitle(q.q).replace(/ /g, '');
-      where.push(`(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\'${squashed.length >= 3 ? " OR REPLACE(g.norm_title, ' ', '') LIKE ? ESCAPE '\\'" : ''})`);
-      args.push(likeText(q.q), likeText(normalizeTitle(q.q)), ...(squashed.length >= 3 ? [likeText(squashed)] : []));
+      const words = `(g.title LIKE ? ESCAPE '\\' OR g.norm_title LIKE ? ESCAPE '\\'${squashed.length >= 3 ? " OR REPLACE(g.norm_title, ' ', '') LIKE ? ESCAPE '\\'" : ''})`;
+      const wordArgs = [likeText(q.q), likeText(normalizeTitle(q.q)), ...(squashed.length >= 3 ? [likeText(squashed)] : [])];
+      // no game has those words: the names close to them, when the caller can say so ("elden rign", "gow")
+      if (q.close === 'true' && !db.prepare(`SELECT 1 FROM games g WHERE ${words} LIMIT 1`).get(...wordArgs)) {
+        const ids = closeTitles(q.q, memo(db, 'games-titles', () => db.prepare(`SELECT g.id, g.title FROM games g ORDER BY ${BY_LAST_PLAY}`).all()));
+        if (ids.length) close = JSON.stringify(ids);
+      }
+      if (close) { where.push('g.id IN (SELECT value FROM json_each(?))'); args.push(close); } else { where.push(words); args.push(...wordArgs); }
     }
     if (q.status) { where.push(`g.status IN (${q.status.split(',').map(() => '?').join(',')})`); args.push(...q.status.split(',')); }
     if (q.favorite === 'true' || q.favorite === '1') where.push('g.favorite = 1');
     if (q.hidden === 'only') where.push('g.hidden = 1');
     else if (q.hidden !== 'true' && q.hidden !== 'all') where.push('g.hidden = 0');
-    if (q.platform) { where.push(`g.id IN (SELECT game_id FROM entries WHERE platform IN (${q.platform.split(',').map(() => '?').join(',')}))`); args.push(...q.platform.split(',')); }
-    if (q.account_id) { where.push('g.id IN (SELECT game_id FROM entries WHERE account_id = ?)'); args.push(toInt(q.account_id)); }
-    if (q.played === 'true') where.push(IS_PLAYED);
-    if (q.played === 'false') where.push(`NOT ${IS_PLAYED}`);
-    if (q.multi === 'true') where.push('agg.entry_count > 1');
+    const sources = [], values = [];
+    if (q.platform) {
+      const keys = q.platform.split(',');
+      sources.push(`platform IN (${keys.map(() => '?').join(',')})`);
+      values.push(...keys);
+    }
+    if (q.account_id) { sources.push('account_id = ?'); values.push(toInt(q.account_id)); }
+    const source = q.scope === 'source' ? sources.join(' AND ') : '';
+    if (source) args.unshift(...values);
+    else if (sources.length) {
+      for (const condition of sources) where.push(`g.id IN (SELECT game_id FROM entries WHERE ${condition})`);
+      args.push(...values);
+    }
+    const played = source ? 'is_played' : IS_PLAYED;
+    if (q.played === 'true') where.push(played);
+    if (q.played === 'false') where.push(`NOT ${played}`);
+    if (q.multi === 'true') where.push(source
+      ? 'g.id IN (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)'
+      : 'agg.entry_count > 1');
     if (q.recent === 'true') where.push('rec.recent_minutes > 0');
     // tag=genre:Shooter|genre:Indie|mode:Co-operative (IGDB metadata; | apart, as names hold commas):
     // any of the names of a kind, and every kind given
@@ -85,14 +130,25 @@ export function register(r, app, ctx) {
     }
     for (const [kind, list] of byKind) { where.push(`g.id IN (SELECT game_id FROM game_tags WHERE kind = ? AND name IN (${list.map(() => '?').join(',')}))`); args.push(kind, ...list); }
     const sortOf = (k) => (k != null && Object.hasOwn(GAME_SORTS, String(k)) ? GAME_SORTS[String(k)] : null);
-    const order = sortOf(q.sort) || sortOf(settings.get('default_library_sort')) || GAME_SORTS.recent;
+    // Small pickers must find the original even after dozens of sequels.
+    // Rank before pagination and keep explicit Library sorts unchanged.
+    const match = q.sort === 'match' && q.q;
+    const order = match && close ? '(SELECT key FROM json_each(?) WHERE value = g.id)' : match
+      ? `CASE WHEN g.title = ? COLLATE NOCASE THEN 0 WHEN g.norm_title = ? THEN 1 ELSE 2 END, ${GAME_SORTS.recent}`
+      : sortOf(q.sort) || sortOf(settings.get('default_library_sort')) || GAME_SORTS.recent;
+    const rank = match && close ? [close] : match ? [q.q, normalizeTitle(q.q)] : [];
     const limit = Math.min(5000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
-    const base = `${GAME_LIST} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
-    const totals = memo(db, `games-count:${JSON.stringify(args)}:${where.join('|')}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${base})`).get(...args));
-    const items = memo(db, `games:${JSON.stringify(args)}:${where.join('|')}:${order}:${limit}:${offset}`, () => db.prepare(`${base} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset).map(gameRow));
-    return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
+    const base = `${source ? gameListSQL(source) : GAME_LIST} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
+    const cacheKey = JSON.stringify([source, args, where]);
+    const totals = memo(db, `games-count:${cacheKey}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${base})`).get(...args));
+    const identify = q.identify === 'true';
+    const items = memo(db, `games:${cacheKey}:${order}:${limit}:${offset}:${identify}`, () => {
+      const page = db.prepare(`${base} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args,...rank,limit,offset).map(gameRow);
+      return identify ? identifyGames(db,page,source,source ? values : []) : page;
+    });
+    return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 
@@ -117,15 +173,34 @@ export function register(r, app, ctx) {
       if (minutes > 0) past = { minutes, start, end, year:x.year, coarse: x.coarse === true };
     }
     const now = Date.now();
-    const dest = c.body.merge === false ? {title} : manualDestination(db,title,playedOn,c.body.igdb_id);
+    const review = c.body.if_exists === 'review';
+    if (c.body.if_exists != null && !review) throw new HttpError(400,'Unknown matching option.');
+    if (review && c.body.igdb_id!=null && (!Number.isSafeInteger(c.body.igdb_id) || c.body.igdb_id<1))
+      throw new HttpError(400,'Choose a valid game from the search results.');
+    // Review at the point of saving, including if search is still in flight.
+    // No write, change log or subsequent metadata update belongs to a match.
+    const dest = !review && c.body.merge === false ? {title,separate:c.body.separate_system===true}
+      : manualDestination(db,title,playedOn,c.body.igdb_id,{review});
+    if (dest.matches) {
+      const rows=db.prepare(GAME_LIST+' WHERE g.id IN (SELECT value FROM json_each(?)) ORDER BY g.id')
+        .all(recentFromDay(),JSON.stringify(dest.matches)).map(gameRow);
+      return {matches:identifyGames(db,rows)};
+    }
     // Existing API clients use dated history for an additional playthrough
     // under one game. It inserts a new entry and never relabels a session.
     // The Add a Game form explicitly asks for a distinct system copy.
-    if (dest.separate && (past?.start || past?.end) && !c.body.separate_system && !c.body.igdb_id) {
+    if (!review && dest.separate && (past?.start || past?.end) && !c.body.separate_system && !c.body.igdb_id) {
       const grouped=mergeCandidate(db,title);
       if (grouped) dest.target=grouped;
     }
     const target = dest.target;
+    if (target && !dry(c) && !past && !playedOn && !coverUrl && !c.body.igdb_id &&
+        (!c.body.status || c.body.status==='unset')) return getGame(target.id);
+    if (target && c.body.separate_system===true) {
+      // Older Add game forms submit status=unset even when nothing was edited.
+      if (!past && !coverUrl && !c.body.igdb_id && (!c.body.status || c.body.status==='unset')) return getGame(target.id);
+      throw new HttpError(409,'This game is already in your library. Open it to add play, or choose a different system.');
+    }
     return fix(c, { kind: 'add_game', label: `Added ${cleanTitle(title)}`, scope: { games: target ? [target.id] : [] }, extraGames: (gid) => [gid] }, () => tx(db, () => {
       const gid = manualGame(db,dest,coverUrl,now);
       if (past) {
@@ -143,14 +218,14 @@ export function register(r, app, ctx) {
         if (playedOn) db.prepare("UPDATE entries SET meta = json_set(COALESCE(NULLIF(meta, ''), '{}'), '$.played_on', ?) WHERE id = ?").run(playedOn, e.id);
       }
       // (hours played before are no wish: the wish list is for games you don't have)
-      if (c.body.status && STATUSES.includes(c.body.status) && !(past && c.body.status === 'wishlist')) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
+      if (c.body.status && !(target && c.body.status==='unset') && STATUSES.includes(c.body.status) && !(past && c.body.status === 'wishlist')) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(c.body.status, gid);
       if (c.body.status === 'playing') markPlayingNow(db, gid, now);
       return gid;
     }), (gid, change) => ({ ...getGame(gid), change }));
   }, {
     query: FIX_Q,
     summary: 'Add a game manually (Switch, retro, …)',
-    body: '{ title, cover_url?, status?, merge?, separate_system?, played_on? (where: "Nintendo 64"), history?: { minutes (played before adding it), year? or first_played_at?, last_played_at?, coarse? (a period: spread evenly) } }',
+    body: '{ title, cover_url?, status?, merge?, if_exists? ("review" returns matching games without writing), separate_system?, played_on? (where: "Nintendo 64"), history?: { minutes (played before adding it), year? or first_played_at?, last_played_at?, coarse? (a period: spread evenly) } }',
   });
 
 
