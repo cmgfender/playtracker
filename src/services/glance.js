@@ -6,6 +6,7 @@
 import { brief } from './brief.js';
 import { computeStats, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
 import { milestones } from './milestones.js';
+import { finishedIn } from './statusdates.js';
 import { finishForecast } from './forecast.js';
 import { suggest } from './suggest.js';
 import { lookback, secure } from './showcase.js';
@@ -59,7 +60,8 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
     const year = Number(today.slice(0, 4));
     const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now });
     const heat = heatmap(db, { year, estimates: 'exclude' });
-    const finished = db.prepare(`SELECT COUNT(*) n FROM games WHERE hidden = 0 AND (substr(COALESCE(beaten_on, ''), 1, 4) = ? OR substr(COALESCE(completed_on, ''), 1, 4) = ?)`).get(String(year), String(year)).n;
+    // (the games Year in review counts: by the same rule, or a widget and the page disagree)
+    const finished = new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
     const ms = milestones(db, { now, limit: 1 });
     const lb = lookback(db, { now });
     const recent = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, MAX(p.day) last FROM play_days p JOIN games g ON g.id = p.game_id

@@ -84,6 +84,8 @@ export function parseCsv(text, { commaOnly = false } = {}) {
           seen.set(key, i + 1);
         });
       } else {
+        // (empty cells past the last heading, as a spreadsheet leaves on some rows, hold nothing)
+        while (row.length > head.length && !row.at(-1)) row.pop();
         if (row.length > head.length) {
           const kind = sep === ',' ? 'commas' : sep === '\t' ? 'tabs' : 'semicolons';
           problem(`Found ${row.length} fields under ${head.length} column headings. Put quotes around values containing ${kind} or check for an extra separator.`);
@@ -141,12 +143,13 @@ export function noteInvalidPlaytime(report, title) {
 function readDuration(value, minutesColumn) {
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim();
+  if (/^(?:[-–—]+|n\/?a)$/i.test(text)) return 0; // how trackers write "no time recorded"
   if (!minutesColumn) {
     // Spreadsheet clocks may exceed 24 hours. Only seconds and minutes wrap.
     const clock = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(text);
     if (clock) return Number(clock[1]) * 60 + Number(clock[2]) + Math.round(Number(clock[3] || 0) / 60);
-    const units = /^(\d+)\s*(?:h|hrs?|hours?)\s*([0-5]?\d)\s*(?:m|mins?|minutes?)$/i.exec(text);
-    if (units) return Number(units[1]) * 60 + Number(units[2]);
+    const units = /^(\d+)\s*(?:h|hrs?|hours?)\s*([0-5]?\d)\s*(?:(?:m|mins?|minutes?)(?:\s*([0-5]?\d)\s*(?:s|secs?|seconds?))?)?$/i.exec(text);
+    if (units) return Number(units[1]) * 60 + Number(units[2]) + Math.round(Number(units[3] || 0) / 60);
   }
   const minutes = /(?:m|mins?|minutes?)$/i.test(text);
   const amount = numberOf(text.replace(/(?:m|mins?|minutes?|h|hrs?|hours?)$/i, ''));
@@ -293,7 +296,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   let index = null; let synced = null; let byHand = null;
   const build = () => {
     index = new Map(); synced = new Map(); byHand = new Map();
-    for (const e of scanRows(db, "SELECT e.id, e.game_id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id")) {
+    for (const e of scanRows(db, "SELECT e.id, e.game_id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, CASE WHEN e.platform = 'manual' AND json_valid(e.meta) THEN json_extract(e.meta, '$.played_on') END played_on, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id")) {
       // (a playthrough you typed is never a file's or an account's copy)
       if (e.account_id == null && e.ext_id?.startsWith('playthrough:')) continue;
       const norm = normalizeTitle(e.title);
@@ -305,7 +308,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       }
       const keys = [`${e.platform}|${e.acc || ''}|${norm}`];
       if (e.account_id == null && e.ext_id?.startsWith('import:')) keys.push(`${e.platform}|${importedAccount(e.ext_id, e.title)}|${norm}`);
-      for (const k of keys) if (!index.has(k)) index.set(k, e);
+      for (const k of keys) if (!index.has(k)) index.set(k, [e]); else if (e.platform === 'manual') index.get(k).push(e);
       if (e.account_id != null) for (const sk of [`${familyOf(e.platform)}|${norm}`, `*|${norm}`]) {
         if (!synced.has(sk)) synced.set(sk, []);
         synced.get(sk).push(e);
@@ -313,6 +316,17 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
   };
   const indexed = () => { if (!index) build(); return index; };
+  // Games kept apart can each hold a hand-logged copy whose title reads the same ("Celeste" and
+  // "Celeste (PC)", or two games both called "Doom"): the row is the one of its own game, never one
+  // another row of the file already is. Taking only the first of them, or none for the copies an
+  // export numbers, added the row again and counted its hours twice.
+  const sameHere = (platform, acc, norm, { key, copy, title }) => {
+    const at = (who) => (indexed().get(`${platform}|${who}|${norm}`) || []).filter((e) => belongs(key, e.game_id));
+    const own = at(acc);
+    if (platform !== 'manual') return own[0] ?? null;
+    const copies = (own.length || !copy ? own : at('')).filter((e) => !(key || copy) || !usedHere.has(e.id));
+    return copies.find((e) => e.title === title && !e.played_on) ?? copies.find((e) => !e.played_on) ?? copies[0] ?? null;
+  };
   // Vestigo's own export names each synced copy by its platform's title id, and the account by a
   // fingerprint of its player id: the same copy is recognised whatever the account is called here
   // and however many copies share a title.
@@ -793,8 +807,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (entry && usedHere.has(entry.id) && !samePlatform(entry.platform, platform) && reported > 0) {
         markSame(db, entry.id, { importedMin: reported, platformMin: entry.playtime_min, from: platform, at: now });
       }
-      const indexedEntry = entry || system || separate || linked || apart ? null : indexed().get(`${platform}|${acc}|${norm}`);
-      const same = indexedEntry && belongs(key, indexedEntry.game_id) ? indexedEntry : null;
+      const same = entry || system || separate || linked || apart ? null : sameHere(platform, acc, norm, { key, copy, title });
       const syncedEntry = linked ? linked : !separate && !apart && !entry && !(same && same.account_id == null) ? (same?.account_id != null ? same : key ? null : syncedFor(platform, acc, norm, reported)) : null;
       if (syncedEntry) {
         let se = st.getEntry.get(syncedEntry.id);
@@ -897,7 +910,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         }
         entry = st.getEntry.get(r.lastInsertRowid);
         usedHere.add(entry.id);
-        indexed().set(`${platform}|${acc}|${norm}`, { id: entry.id, game_id: gameId, account_id: null });
+        const at = `${platform}|${acc}|${norm}`;
+        const mine = { id: entry.id, game_id: gameId, account_id: null, title, played_on: label };
+        // (a copy the file just made comes first: later rows of its title join it)
+        indexed().set(at, platform === 'manual' ? [mine, ...(indexed().get(at) || [])] : [mine]);
         res.entries_created++;
         // your exclusions only apply to entries the file creates; existing ones keep yours
         if (flag(row.excluded)) { st.exclude.run(entry.id); res.excluded = (res.excluded || 0) + 1; }

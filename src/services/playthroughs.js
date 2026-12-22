@@ -24,10 +24,10 @@ import { BRAND } from '../brand.js';
 const tracked = (e) => { const h = JSON.parse(e.hist || '{}'); return Math.min(h.tracking_start || e.first_seen_at, e.account_created_at || Infinity); };
 
 /**
- * Check a playthrough against the accounts of the game; throws an HttpError when it cannot be added
- * as it is. `p` = { platform, start, end, minutes, separate }.
+ * Refuse play dated after an account here began tracking it: it is counted already. Returns the
+ * game's account copies on the platform's family. Also asked when an added play changes console.
  */
-export function checkPlaythrough(db, gameId, p) {
+export function checkTracked(db, gameId, p) {
   const fam = familyOf(p.platform);
   const synced = db.prepare('SELECT e.*, a.name account_name, a.created_at account_created_at FROM entries e JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.excluded = 0').all(gameId)
     .filter((e) => familyOf(e.platform) === fam);
@@ -36,6 +36,15 @@ export function checkPlaythrough(db, gameId, p) {
   if (after) {
     throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toISOString().slice(0, 10)}, so play after that is already counted. Add play for any it missed.`);
   }
+  return synced;
+}
+
+/**
+ * Check a playthrough against the accounts of the game; throws an HttpError when it cannot be added
+ * as it is. `p` = { platform, start, end, minutes, separate }.
+ */
+export function checkPlaythrough(db, gameId, p) {
+  const synced = checkTracked(db, gameId, p);
   // the account's hours from before tracking may be this very play
   const holds = !p.separate && p.minutes > 0 ? synced.filter((e) => e.baseline_min > 0) : [];
   if (holds.length) {

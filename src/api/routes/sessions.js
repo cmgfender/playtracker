@@ -18,6 +18,8 @@ import { earliestLaunch, knownLaunch, copyPlatform } from '../../services/releas
 import { dayOf, compareDates, stampStatusDate, restampStatusDates } from '../../services/statusdates.js';
 import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
+import { checkTracked } from '../../services/playthroughs.js';
+import { familyOf } from '../../services/platforms.js';
 import { HttpError, recordId, routeId, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
 import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
@@ -142,6 +144,8 @@ export function register(r, app, ctx) {
       if (!pt && e.platform !== 'manual') throw new HttpError(400, 'Only a play you added yourself can name its console');
       const changed=copyPlatform(e,meta)!==on.platform;
       if (changed) {
+        // The same rule as adding the play there: an account that tracks this console counts it already
+        if (pt && !e.excluded && e.playtime_min > 0 && familyOf(on.platform) !== familyOf(e.platform)) checkTracked(db, e.game_id, {platform:on.platform, start:e.first_played_at, end:e.last_played_at});
         const {name,system}=splitSystem(e.title);
         const dest=shelfGame(on.platform,yearless(name));
         const floor=dest?.release_on || (dest && String(dest.year));

@@ -155,7 +155,7 @@ export function register(r, app, ctx) {
         const k = playedOn(b.platform ?? b.played_on).platform;
         const gone = CONSOLE_END[k] && CONSOLE_END[k] < vy;
         const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
-        const y = b.year != null ? Number(b.year) : b.first_played_at != null ? new Date(b.first_played_at).getFullYear() : null;
+        const y = b.year != null ? Number(b.year) : b.first_played_at != null || b.last_played_at != null ? new Date(b.first_played_at ?? b.last_played_at).getFullYear() : null;
         if ((dated && y != null && y < vy) || (!dated && gone)) return readRelease(gid, { ...b, release: 'original' }, now);
       }
       return readDated(gid, b, now);
