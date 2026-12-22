@@ -202,7 +202,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
   const panes = [...view.querySelectorAll('.set-pane')];
   const has = (id) => panes.some((p) => p.id === id);
   const groups = SETTINGS_INDEX.map(([g, rows]) => [g, rows.filter(([id]) => has(id))]).filter(([, rows]) => rows.length);
-  const meta = Object.fromEntries(groups.flatMap(([g, rows]) => rows.map(([id, name, ic, c, kw]) => [id, { id, name, ic, c, kw, group: g }])));
+  const meta = Object.fromEntries(groups.flatMap(([g, rows]) => rows.map(([id, name, ic, c, kw]) => [id, { id, name, ic, c, group: g,
+    kw: window.vestigoApp ? kw.replace('trueachievements ', '') : kw }]))); // its script runs in a computer's browser: not offered in the iPhone app
   const warn = (t) => `<span class="set-val warn">${t}</span>`;
   // what each row says on its right, as iOS shows a setting's value
   const values = (st) => ({
@@ -459,7 +460,7 @@ Celeste,PC,1:30</pre>
           <details class="imp-guide"><summary>Moving from another tracker</summary>
             <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
             <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
-            <p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>
+            ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
           </details>
         </div>
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>

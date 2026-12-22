@@ -22,11 +22,11 @@ const clean = (h) => {
   assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors');
   assert.deepEqual(h.unexpectedConsole([]), [], 'no unexpected console errors');
 };
-async function onDevice(S, path, viewport = PHONE) {
+async function onDevice(S, path, viewport = PHONE, mode = 'device') {
   const h = await openPage(browser, S.origin, { viewport, colorScheme: 'light' });
-  await h.page.addInitScript(() => {
-    window.vestigoApp = Object.freeze({ mode: 'device', demo: false, server: '', version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} });
-  });
+  await h.page.addInitScript((mode) => {
+    window.vestigoApp = Object.freeze({ mode, demo: false, server: '', version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} });
+  }, mode);
   await h.page.goto(`${S.origin}${path}`);
   await waitView(h.page);
   await h.settle();
@@ -94,6 +94,33 @@ describe('Vestigo web UI: On this iPhone talks like a phone, not a server', UI, 
       clean(h);
     } finally { await h.close(); SV.close(); }
   });
+});
+
+describe('Vestigo web UI: the TrueAchievements script is for a browser, not the iPhone app', UI, () => {
+  for (const [name, runtime, mode] of [['the app, library on this iPhone: not mentioned or found', 'ios', 'device'], ['the app, showing a server: not mentioned or found', 'server', 'server'], ['a server in a browser: offered and found', 'server', null]]) {
+    const offered = !mode;
+    test(name, async () => {
+      const S = await startApp({ runtime });
+      const h = mode ? await onDevice(S, '/settings#import', PHONE, mode) : await openPage(browser, S.origin, { viewport: DESKTOP, colorScheme: 'light' });
+      const { page } = h;
+      try {
+        if (offered) { await page.goto(`${S.origin}/settings#import`); await waitView(page); await h.settle(); }
+        const card = page.locator('#import');
+        await card.waitFor();
+        await card.getByText('Moving from another tracker').click();
+        const t = await card.innerText();
+        assert.match(t, /Export in GameTrack/);
+        assert.match(t, /Yamtrack/);
+        assert.equal(/TrueAchievements/.test(t), offered);
+        assert.equal(await page.locator('a[href*="trueachievements"]').count(), offered ? 1 : 0);
+        await page.goto(`${S.origin}/settings`);
+        await waitView(page);
+        await page.locator('#set-q').fill('trueachievements');
+        await page.locator(offered ? '#set-hits .set-hit' : '#set-hits .set-none').first().waitFor();
+        clean(h);
+      } finally { await h.close(); S.close(); }
+    });
+  }
 });
 
 describe('Vestigo web UI: the first minutes with an empty library', UI, () => {
