@@ -496,7 +496,8 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
         if (r.grade in grades) grades[r.grade]++;
       }
     }
-    const rarest = db.prepare(`SELECT a.*, e.platform, e.game_id, gm.title, gm.cover_url FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id
+    // (named one by one, not a.*: a kept answer reads only what changes it)
+    const rarest = db.prepare(`SELECT a.ach_id, a.entry_id, a.name, a.description, a.icon_url, a.icon_locked_url, a.unlocked, a.unlocked_at, a.rarity, a.points, a.grade, a.hidden, a.group_id, e.platform, e.game_id, gm.title, gm.cover_url FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id
       WHERE e.excluded = 0 ${pf} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ? AND a.rarity IS NOT NULL ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT ?`).all(...pa, from, to, limit)
       .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url ?? null }));
 
