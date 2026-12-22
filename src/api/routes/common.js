@@ -86,22 +86,25 @@ export function requireReportAccount(account) {
   }
 }
 
+/** A pasted sign-in without what came along with it (a label, the text around it), as the platform reads it. */
+export const cleanFields = (platform, config) => providers[platform]?.cleanConfig?.(config) ?? config;
+
 export function requireFields(platform, config) {
   const p = providers[platform];
   if (!p) throw new HttpError(400, `Unknown platform "${platform}". Use one of: ${Object.keys(providers).join(', ')}`);
   for (const f of p.fields.filter(x => x.type === 'password')) {
     const value = config[f.key];
     if (value != null && (typeof value !== 'string' || value.includes('••'))) {
-      throw new HttpError(400, 'Paste a new ' + f.label + ' without the hidden characters.');
+      throw new HttpError(400, 'Paste a new ' + f.label + ' without the hidden characters.', { field: f.key });
     }
   }
   if (platform === 'nintendo' && config.sign_in_link?.trim() && config.session_token?.trim()) {
     throw new HttpError(400, 'Use one Nintendo sign-in method. Clear either the link or the session token.');
   }
-  const missing = p.fields.filter((f) => f.required && !String(config[f.key] ?? '').trim()).map((f) => f.label);
-  if (missing.length) throw new HttpError(400, `Missing: ${missing.join(', ')}`);
+  const missing = p.fields.filter((f) => f.required && !String(config[f.key] ?? '').trim());
+  if (missing.length) throw new HttpError(400, `Missing: ${missing.map((f) => f.label).join(', ')}`, { field: missing[0].key });
   const problem = p.checkConfig?.(config);
-  if (problem) throw new HttpError(400, problem);
+  if (problem) throw new HttpError(400, problem.message, { field: problem.field });
 }
 
 // A second client can delete the last game and add another while a sheet is

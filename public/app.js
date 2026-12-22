@@ -40,12 +40,22 @@ export function fmtHours(m, digits = 1) {
   return h >= 100 ? Math.round(h).toLocaleString() : h.toFixed(h >= 10 ? 0 : digits).replace(/\.0$/, '');
 }
 
+// A long time in whole units, the same wherever it is said: months up to two years, then years.
+// (Rounding made 22 months "2 years" in one place and "a year" in another.)
+const longAge = (days) => (days < 730 ? [Math.max(1, Math.floor(days / 30.44)), 'month'] : [Math.floor(days / 365.25), 'year']);
+/** "22 months", "3 years" */
+export const longSpan = (days) => plural(...longAge(days));
+
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 export function ago(t) {
   if (!t) return 'never';
   const diff = t - Date.now();
   const abs = Math.abs(diff);
-  const units = [['year', 31536e6], ['month', 2592e6], ['week', 6048e5], ['day', 864e5], ['hour', 36e5], ['minute', 6e4]];
+  if (abs >= 2592e6) {
+    const [n, u] = longAge(abs / 864e5);
+    return rtf.format(Math.sign(diff) * n, u);
+  }
+  const units = [['week', 6048e5], ['day', 864e5], ['hour', 36e5], ['minute', 6e4]];
   for (const [u, ms] of units) if (abs >= ms) return rtf.format(Math.round(diff / ms), u);
   return diff > 0 ? 'in a moment' : 'just now';
 }
@@ -709,6 +719,23 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
 }
 export const fail = (e) => toast(e?.message || String(e), { bad: true });
 
+/**
+ * What is wrong with one field, said right under it and read aloud, with the field in view and
+ * focused. Without a field it clears the form's earlier one.
+ * @param {Element} form @param {HTMLElement} [field] @param {string} [text]
+ */
+export function fieldProblem(form, field, text) {
+  form.querySelectorAll('.field-bad').forEach((el) => el.remove());
+  form.querySelectorAll('[data-field-bad]').forEach((el) => { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); delete el.dataset.fieldBad; });
+  if (!field) return;
+  field.insertAdjacentHTML('afterend', `<div class="field-bad" role="alert" id="field-bad">${esc(text)}</div>`);
+  field.dataset.fieldBad = '';
+  field.setAttribute('aria-invalid', 'true');
+  field.setAttribute('aria-describedby', 'field-bad');
+  field.focus({ preventScroll: true });
+  field.closest('.field')?.querySelector('.field-bad').scrollIntoView({ block: 'center' });
+}
+
 /** Undo toast: `msg` with an Undo button that runs `undo` and then `after` (e.g. a reload of the list). */
 export function undoToast(msg, undo, after = () => {}) {
   return toast(msg, { action: { label: 'Undo', run: async () => { try { await undo(); toast('Undone'); after(); } catch (e) { fail(e); } } } });
@@ -1115,8 +1142,8 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Library review', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
-  tidy: 'Checkup', tidycheck: 'Checkup', tidygame: 'Game checkup',
+  dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
@@ -2091,7 +2118,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -2115,26 +2142,30 @@ const ACTIONS = () => [
   { label: 'Add a game', kw: 'new game manually by hand without play', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
   { label: 'What should I play?', kw: 'recommend a game next suggestion pick', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
-  { label: 'Sync all', icon: 'sync', run: () => syncAll() },
+  { label: 'Sync all', kw: 'refresh reload update check now accounts new games play', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
   { label: 'Connect an account', kw: 'link account sign in', icon: 'plus', run: () => navigate('/accounts?add=1') },
-  { label: 'Toggle theme', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
+  { label: 'Toggle theme', kw: 'dark light mode colour color night', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
+  ...(state.authEnabled ? [{ label: 'Log out', kw: 'sign out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Could not confirm logout. Check your connection, then try again.', { bad: true })) }] : []),
 ];
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
   ...(state.runtime === 'ios' ? [] : [{ label: 'Release notes', icon: 'book', href: '/system?release-notes', sub: 'System', kw: 'server version updates changelog changes what’s new' }]),
+  { label: 'Hide or delete a game', icon: 'library', href: '/library', sub: 'Open the game, then Fix this game', kw: 'remove delete hide get rid erase unwanted wrong games' },
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
-    ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
+    ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year share picture friends']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
   // a status word opens the library on those games ("backlog", "wishlist", "finished")
   ...Object.entries(STATUSES).filter(([k]) => k !== 'unset').map(([k, v]) => ({ label: `Library: ${v.label}`, icon: 'library', href: `/library?status=${k}`, sub: 'Games with this status', kw: STATUS_WORDS[k] || '' })),
   ...SETTINGS_SECTIONS().map(([id, label, , , kw]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup', kw })),
 ];
 const STATUS_WORDS = { wishlist: 'want to play wish', backlog: 'to play pile shame', beaten: 'finished done', completed: 'finished 100% platinum done', playing: 'now current', dropped: 'abandoned gave up quit', paused: 'on hold' };
+/** A question or an errand, not a title: "how do I cancel", "delete everything". */
+const ASKS = /\?$|^(?:how|why|where|who|help|cancel|delete|remove|change|turn|stop|reset|fix|i (?:want|need|lost|can|forgot|don.?t))\b.*\s/i;
 let paletteOpen = null;
 /** The open palette, not one still sliding away. */
 const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
@@ -2152,7 +2183,7 @@ export function palette() {
     autofocus: true,
     body: `<div class="pal-q"><div class="search grow">${icon('search')}<input class="input" id="pal-q" type="${window.vestigoApp ? 'search' : 'text'}" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="${window.vestigoApp ? 'Games, pages and actions' : 'Search games, series, pages and actions'}" aria-label="Search games, series, pages and actions" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"></div><button class="btn ghost sm" data-close>Cancel</button></div>
       <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
-      <div class="pal-foot tiny muted" aria-hidden="true"><span>${kbd(icon('up', 'ic-inline'))}${kbd(icon('down', 'ic-inline'))} move</span><span>${kbd('Enter')} open</span><span>${kbd('Shift')}+${kbd('Enter')} log a session</span><span>${kbd('Esc')} close</span></div>
+      <div class="pal-foot tiny muted" aria-hidden="true"><span>${kbd(icon('up', 'ic-inline'))}${kbd(icon('down', 'ic-inline'))} move</span><span>${kbd('Enter')} open</span><span>${kbd('Shift')}+${kbd('Enter')} add play</span><span>${kbd('Esc')} close</span></div>
       <div class="vh" aria-live="polite" id="pal-live"></div>`,
     onMount(el, close) {
       el.querySelector('.mh [data-close]')?.remove(); // Cancel sits beside the field
@@ -2188,7 +2219,7 @@ export function palette() {
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all' } : { played: 'true' }), limit: '6', identify:'true', sort: q ? 'match' : 'recent' })}`), series]).then(([r, fr]) => {
+        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all', close: 'true' } : { played: 'true' }), limit: '6', identify:'true', sort: q ? 'match' : 'recent' })}`), series]).then(([r, fr]) => {
           if (my !== seq || !el.isConnected) return;
           // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
           const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
@@ -2198,7 +2229,11 @@ export function palette() {
             href: '/library?' + new URLSearchParams({ q, hidden:'all' }),
           });
           const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
-          draw([{ id: 'games', title: q ? 'Games' : 'Played games', items: games }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
+          if (add.length && ASKS.test(q)) add.unshift({ label: 'Get help', icon: 'mail', href: '/settings#help', sub: 'Questions, problems and contact' });
+          const gameGroup = { id: 'games', title: r.close ? 'Close matches' : q ? 'Games' : 'Played games', items: games };
+          const rest = [{ id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }];
+          // a page or an action by its name comes before a title that is only close to what was typed
+          draw(r.close && (pagesHit.length || actionsHit.length) ? [...rest, gameGroup] : [gameGroup, ...rest]);
         }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
         return pending;
       };

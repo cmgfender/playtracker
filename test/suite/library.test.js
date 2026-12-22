@@ -427,6 +427,24 @@ for (const tz of ['America/New_York', 'Pacific/Auckland', 'UTC']) {
 }
 
 // =====================================================================================
+describe('search with a slip in it (close=true)', () => {
+  let t;
+  before(async () => { t = await startApp(); for (const x of ['Elden Ring', 'God of War', 'Hades', 'Hades II']) await t.createGame(x); });
+  after(() => t.close());
+  const find = async (q, more = '') => { const r = await t.list(`hidden=all&q=${encodeURIComponent(q)}${more}`); return { close: r.close, titles: r.items.map((g) => g.title), total: r.total }; };
+  test('no such words: the closest names, and the answer says they are only close', async () => {
+    assert.deepEqual(await find('elden rign', '&close=true'), { close: true, titles: ['Elden Ring'], total: 1 });
+    assert.deepEqual(await find('gow', '&close=true'), { close: true, titles: ['God of War'], total: 1 });
+  });
+  test('a real match is never widened, and without close=true a slip finds nothing, as before', async () => {
+    const hit = await find('hades', '&close=true');
+    assert.equal(hit.close, undefined);
+    assert.deepEqual(hit.titles.sort(), ['Hades', 'Hades II']);
+    assert.deepEqual(await find('elden rign'), { close: undefined, titles: [], total: 0 });
+    assert.deepEqual(await find('xyzzy', '&close=true'), { close: undefined, titles: [], total: 0 });
+  });
+});
+
 describe('search edge cases', () => {
   let t;
   before(async () => {

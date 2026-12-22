@@ -155,7 +155,7 @@ scenario('Librarian can correct only the later release and undo it',async({p,s,i
   assert.deepEqual(older(),old);
 });
 
-scenario('a mistyped merge target offers no unrelated game and retires the previous selection',async({p,s,ids,go,button})=>{
+scenario('a mistyped merge target offers only close names, says so, and retires the previous selection',async({p,s,ids,go,button})=>{
   await go('/librarian/review?game='+ids.original);
   const before=allRows(s);
   await button('Combine two games').click();
@@ -165,6 +165,10 @@ scenario('a mistyped merge target offers no unrelated game and retires the previ
   await options.filter({hasText:'2018'}).click();
   await p.locator('#fx-go:enabled').waitFor();
   await input.fill('Isalnd Rdeux');
+  await p.getByText('No exact match. Close names:').waitFor();
+  for(const name of await options.allInnerTexts()) assert.match(name,/Island Redux/);
+  assert.equal(await p.locator('#fx-go').isDisabled(),true,'A close name is never chosen for you');
+  await input.fill('Qwzx Vbnm');
   await p.getByText(/No other game matches/).waitFor();
   assert.equal(await options.count(),0);
   assert.equal(await p.locator('#fx-go').isDisabled(),true);

@@ -56,3 +56,18 @@ test('a library keyed under other rules is keyed again on open, once', (t) => {
   assert.equal(titleRules(db), false, 'nothing to do the second time');
   db.close();
 });
+
+test('close names: a slip, a missing space or initials find the game; other games do not', async () => {
+  const { closeTitles } = await import('../src/services/titles.js');
+  const lib = ['Elden Ring', 'God of War', 'Hades', 'Hades II', 'Stardew Valley', 'The Witcher 3: Wild Hunt', 'Portal 2', 'Ring Fit Adventure', 'Halo 3', 'Pokémon Red'].map((title, i) => ({ id: i + 1, title }));
+  const names = (q) => closeTitles(q, lib).map((id) => lib[id - 1].title);
+  assert.equal(names('elden rign')[0], 'Elden Ring');
+  assert.equal(names('eldenring')[0], 'Elden Ring');
+  assert.equal(names('gow')[0], 'God of War');
+  assert.equal(names('stardew vally')[0], 'Stardew Valley');
+  assert.equal(names('witcher wild hunnt')[0], 'The Witcher 3: Wild Hunt');
+  assert.equal(names('hadse')[0], 'Hades');
+  assert.deepEqual(names('ha'), [], 'too short to guess from');
+  assert.deepEqual(names('celeste'), []);
+  assert.ok(!names('halo 4').includes('Halo 3'), 'another number is another game');
+});

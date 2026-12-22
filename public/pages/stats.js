@@ -88,7 +88,7 @@ export async function stats(view, stale) {
     const played = lt.games_played || 0;
     const why = lt.excluded_minutes ? 'Your recorded hours are excluded from totals. Review the copies in Librarian before adding more.'
       : played ? `You’ve played ${plural(played,'game')}. Your library remembers that even without hours. Add past playtime when you know it.`
-      : lt.games ? 'Your games are saved. Log a session or add a past play when you’re ready.'
+      : lt.games ? 'Your games are saved. Add play when you’re ready.'
       : pending?.text || 'Connect an account to import the games and playtime your platform shares.';
     const start = lt.games ? (played || lt.excluded_minutes ? '<a class="btn primary" href="/librarian/review" data-link>Review games</a>' : '')
       : pending?.action || `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`;

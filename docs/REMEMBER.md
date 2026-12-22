@@ -1,6 +1,6 @@
 # Remember old games
 
-Librarian brings together **Library review**, **Remember old games**, **Date old games**, **Duplicates** and **Recent fixes**. The original queue, manual corrections, restore points and undo history remain available. Bookmarks to the original pages still work.
+Librarian brings together **Check hours**, **Remember old games**, **Date old games**, **Duplicates** and **Recent fixes**. The original queue, manual corrections, restore points and undo history remain available. Bookmarks to the original pages still work.
 
 Remember old games has 299 built-in choices across 32 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus PS1, PS2, PS3, handhelds, PC and more. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
 

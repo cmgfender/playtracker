@@ -121,7 +121,7 @@ describe('Vestigo web UI: desktop scan 3 fixes', UI, () => {
     const id = S.db.prepare("SELECT id FROM games WHERE title = 'Baldur''s Gate 3'").get().id;
     const h = await visit(`/game/${id}`, 1440, 900);
     try {
-      await h.page.getByRole('button', { name: /Add a time you played it/ }).click();
+      await h.page.getByRole('button', { name: /Add past play.*On another console/s }).click();
       const from = h.page.locator('.modal input[type="month"]').first();
       await h.page.locator('.modal summary', { hasText: /field by field/ }).click().catch(() => {});
       await from.waitFor({ state: 'attached' });

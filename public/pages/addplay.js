@@ -1,4 +1,4 @@
-// "Add a play": a time you played a game that Vestigo didn't see, one question at a time. Where
+// "Add past play": a time you played a game that Vestigo didn't see, one question at a time. Where
 // (the consoles it was on, the likely one first), when (when it came out, a year or two later, a
 // year you pick, one of your eras, or you don't remember), about how long (its typical times) and whether you
 // finished it, then what your library will show, then Save, with Undo. Nothing is typed unless you
@@ -19,7 +19,7 @@ const thisYear = () => new Date().getFullYear();
 const yearsOf = (a, b) => { const x = a ? new Date(a).getFullYear() : null; const y = b ? new Date(b).getFullYear() : x; return x && y && x !== y ? `${x} – ${y}` : String(x || y || ''); };
 
 /**
- * Open "Add a play" for game g (the game page's data). opts.release: 'original' starts on the
+ * Open "Add past play" for game g (the game page's data). opts.release: 'original' starts on the
  * original's consoles (the button "Played the 2008 release?"); opts.onSame(entryId) is called when
  * the play may be the hours an account already counts from before tracking ("Yes, it's those").
  */
@@ -37,7 +37,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
   const origOn = orel?.consoles || []; const thisOn = trel?.consoles || [];
   const relYear = () => (st.rel === 'original' ? o.year : vYear);
   const option = (attrs, label, small = '', pick = false) => `<button type="button" class="ap-opt${pick ? ' pick' : ''}" ${attrs}><span class="ap-l">${label}</span>${small ? `<small>${small}</small>` : ''}</button>`;
-  const head = (n, q) => `<p class="ap-step">Add a play${n ? ` · ${n} of ${askFin() ? 4 : 3}` : ''}</p><h3 class="ap-q">${q}</h3>`;
+  const head = (n, q) => `<p class="ap-step">Add past play${n ? ` · ${n} of ${askFin() ? 4 : 3}` : ''}</p><h3 class="ap-q">${q}</h3>`;
   const title = esc(o ? o.title.replace(/\s*\((?:19|20)\d{2}\)$/, '') : g.title);
 
   function where() {
@@ -130,7 +130,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
   }
 
   return modal({
-    title: 'Add a play',
+    title: 'Add past play',
     cls: 'fx-sheet ap-sheet',
     body: '<div class="ap-body"></div>',
     foot: '<button class="btn ghost" data-ap-back hidden>Back</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" data-save hidden>Save</button>',

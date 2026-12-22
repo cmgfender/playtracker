@@ -118,7 +118,7 @@ function firstActions(accounts, platforms) {
       ${pending
         ? `<a class="btn first-connect" href="/accounts" data-link aria-label="Check accounts" aria-describedby="first-accounts">${label('Check accounts',pending.text,'accounts')}</a>`
         : `<button class="btn first-connect" data-ck="connect" aria-label="Connect an account" aria-describedby="first-accounts">${label('Connect an account',esc(platList(platforms) || 'Import games and hours'),'accounts')}</button>`}
-      <button class="btn" id="dash-log" aria-label="Add play" aria-describedby="first-plus">${label('Add play','Log a session or add one game','plus')}</button>
+      <button class="btn" id="dash-log" aria-label="Add play" aria-describedby="first-plus">${label('Add play','Say what you played, like “2 hours of Hades”','plus')}</button>
       <a class="btn" href="/librarian/remember" data-link aria-label="Remember old games" aria-describedby="first-book">${label('Remember old games','Pick a console. Dates and hours are optional.','book')}</a>
       <a class="btn" href="/settings#import" data-link aria-label="Import CSV / JSON" aria-describedby="first-upload">${label('Import CSV / JSON','Review a file before saving','upload')}</a>
     </div>`;
@@ -127,6 +127,8 @@ function firstActions(accounts, platforms) {
 /** The steps, each done or not from the data: connect, first import (per account, live), duplicates, history dating, a password. */
 function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { first = false } = {}) {
   const connected = accounts.length > 0;
+  // An account whose first check failed is saved, not connected: its error stays on step 1.
+  const reads = accounts.some((a) => a.push || a.last_sync_at || !['error', 'pending'].includes(a.last_status));
   // A person can build a full library by hand or from a file.
   const manual = hasData && !connected;
   const pendingImport = accounts.some(a => a.enabled &&
@@ -146,12 +148,18 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
   const histMin = rows.reduce((t, r) => t + r.minutes, 0);
   const solid = rows.filter((r) => r.confidence === 'high' || r.confidence === 'medium').reduce((t, r) => t + r.minutes, 0);
   const pctSolid = histMin ? Math.round((solid / histMin) * 100) : 100;
+  const progress = () => `<ul class="ck-acc">${accounts.map((a) => { const [cls, t] = status(a); return `<li class="${cls}">${platDot(a.platform)}<b>${esc(a.name)}</b><span>${esc(t)}</span></li>`; }).join('')}</ul>`;
+  const connect = `<button class="btn sm primary" data-ck="connect">${icon('plus')}Connect an account</button>`;
+  const platforms = esc(platList(platNames) || 'Your game platforms');
+  const later = `${platNames.length ? `With ${platforms} connected, ` : 'Once an account is connected, '}games and new play come in by themselves.`;
   const steps = [
-    ...(manual ? [] : [{ title: 'Connect an account', done: connected,
-      text: connected ? esc(accounts.map((a) => a.name).join(', ')) : `${esc(platList(platNames) || 'Your game platforms')}. Each takes a minute or two, and Connect shows you how.`,
-      act: `<button class="btn sm primary" data-ck="connect">${icon('plus')}Connect an account</button>` },
-    { title: 'First import', done: connected && hasData && !pendingImport,
-      text: connected ? `<ul class="ck-acc">${accounts.map((a) => { const [cls, t] = status(a); return `<li class="${cls}">${platDot(a.platform)}<b>${esc(a.name)}</b><span>${esc(t)}</span></li>`; }).join('')}</ul>` : 'Your library and lifetime hours arrive with the first sync, dated as history.' }]),
+    { title: 'Connect an account', done: reads,
+      text: reads ? esc(accounts.map((a) => a.name).join(', ')) : connected ? progress()
+        : manual ? `Optional. ${later}`
+          : `${platforms}. Each takes a minute or two, and Connect shows you how.`,
+      act: connected ? '<a class="btn sm primary" href="/accounts" data-link>Check accounts</a>' : connect },
+    ...(manual ? [] : [{ title: 'First import', done: connected && hasData && !pendingImport,
+      text: reads ? progress() : 'Your library and lifetime hours arrive with the first sync, dated as history.' }]),
     { title: 'Review duplicates', done: hasData && !!dupes && !nd,
       text: !hasData ? 'Editions and copies on several platforms, looked for after the import.' : !dupes ? 'Couldn’t check for duplicates.' : nd ? `${plural(nd, 'possible duplicate')} found` : 'No possible duplicates found',
       act: hasData && !dupes ? '<a class="btn sm" href="/librarian/duplicates" data-link>Check duplicates</a>' : hasData && nd ? '<a class="btn sm" href="/librarian/duplicates" data-link>Review</a>' : '' },
@@ -161,9 +169,13 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
     ...(state.authEnabled || state.runtime === 'ios' ? [] : [{ title: 'Protect with a password', done: false, text: 'Until you set one, anyone who can reach this server can see and change your data.', act: `<a class="btn sm" href="/settings#security" data-link>${icon('key')}Set a password</a>` }]),
   ];
   const active = steps.findIndex((s) => !s.done);
-  if (manual && active < 0) return '';
   const done = steps.filter((s) => s.done).length;
-  const list = `<div class="ck-h"><h2 id="ck-steps">${first ? 'Account setup' : manual ? 'Library checks' : 'Finish setting up'}</h2><span class="small muted">${done} of ${steps.length} done</span>${first ? '' : '<button class="btn ghost sm" data-ck="dismiss">Dismiss</button>'}</div>
+  // A library made by hand with nothing left to check: only the offer to connect stays, until it is dismissed.
+  if (manual && !first && done === steps.length - 1) {
+    return `<div class="ck-h"><h2 id="ck-steps">${steps[0].title}</h2><span class="small muted">Optional</span><button class="btn ghost sm" data-ck="dismiss">Dismiss</button></div>
+      <div class="row wrap ck-connect"><p class="small muted grow">${later}</p>${connect}</div>`;
+  }
+  const list = `<div class="ck-h"><h2 id="ck-steps">${first ? 'Account setup' : 'Finish setting up'}</h2><span class="small muted">${done} of ${steps.length} done</span>${first ? '' : '<button class="btn ghost sm" data-ck="dismiss">Dismiss</button>'}</div>
     <ol class="checklist" aria-labelledby="ck-steps">${steps.map((s, i) => `<li class="ck${s.done ? ' done' : ''}${i === active ? ' active' : ''}"${i === active ? ' aria-current="step"' : ''}><span class="ck-n" aria-hidden="true">${s.done ? icon('check') : i + 1}</span><div class="grow"><b>${s.title}</b><span class="vh">${s.done ? ', done' : i === active ? ', next' : ''}</span><div class="small muted">${s.text}</div></div>${s.act && !s.done && !(first && i === 0) ? s.act : ''}</li>`).join('')}</ol>`;
   if (!first) return list;
   const security = state.authEnabled || state.runtime === 'ios' ? '' :
@@ -216,6 +228,7 @@ function weekLine(d) {
   let before = 0;
   for (let i = 0; i < days; i++) before += tracked.get(dayKey(today.getTime() - (7 + i) * D)) || 0;
   const diff = Math.round(wk.total_minutes - before);
+  if (!diff && !wk.total_minutes && !wk.sessions) return `${plural(d.lifetime.games, 'game')} in your library`;
   const delta = diff ? `${icon(diff > 0 ? 'up' : 'down', 'ic-inline')}<span class="vh">${diff > 0 ? 'up' : 'down'}</span> ${fmtMin(Math.abs(diff))} vs last week` : 'Same as last week';
   return `${delta} · ${plural(wk.games_played, 'game')} · ${plural(wk.sessions, 'session')}`;
 }
@@ -645,10 +658,10 @@ function briefHead(b, greeting, d, wk) {
   const t = d.today;
   const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
   const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
-  if (!b?.text && !d.lifetime.sessions && d.lifetime.total_minutes) {
-    return `<div class="eyebrow">${greeting}</div><h1>${plural(d.lifetime.games, 'game')} in your library</h1><p>${fmtMin(d.lifetime.total_minutes, { precise:true })} total · Weekly totals start with your first tracked session.${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
+  if (!b?.text && !d.lifetime.sessions && d.lifetime.games) {
+    return `<div class="eyebrow">${greeting}</div><h1>${plural(d.lifetime.games, 'game')} in your library</h1><p>${d.lifetime.total_minutes ? `${fmtMin(d.lifetime.total_minutes, { precise:true })} total` : 'No hours yet'} · Weekly totals start with your first tracked session${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
   }
-  if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${fmtMin(wk.total_minutes)} this week</h1><p>${weekLine(d)}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
+  if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${wk.total_minutes ? `${fmtMin(wk.total_minutes)} this week` : 'Nothing played this week yet'}</h1><p>${weekLine(d)}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
   // (and this week a year ago, when there was one to remember)
   const ago = b.last_year?.parts ? `<p class="brief-ago small muted">${briefText(b.last_year.parts)}</p>` : '';
   return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(b.parts)}</h1><p>${sub}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>${ago}`;

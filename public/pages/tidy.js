@@ -77,7 +77,7 @@ export async function tidyPage(view, stale) {
       <span class="grow"><span class="t">${FINDINGS[id].title}</span><span class="d">${n === 1 && sample?.[0] ? esc(sample[0].title) : FINDINGS[id].why}</span></span>
       ${pill(n, FINDINGS[id].quiet ? '' : 'warn')}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></a>`;
   const tool = (href, ic, t, d, n = 0) => `<a class="fix-item" href="${href}" data-link><span class="fix-ic" aria-hidden="true">${icon(ic)}</span><span class="grow"><span class="t">${t}</span><span class="d">${d}</span></span>${n ? pill(n, 'warn') : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></a>`;
-  view.innerHTML = `<div class="page-h"><div><h1>Checkup</h1><p>${BRAND.name} looks over your whole library for what is missing or looks wrong. You see every change before it is made, and one Undo takes a whole batch back.</p></div></div>
+  view.innerHTML = `<div class="page-h"><div><h1>Fill in dates and statuses</h1><p>${BRAND.name} looks over your whole library for what is missing or looks wrong. You see every change before it is made, and one Undo takes a whole batch back.</p></div></div>
     <div class="stack">
       <div class="tidy-find" role="search"><label class="tidy-search">${icon('search')}<span class="sr-only">Check one game</span>
         <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game: everything ${BRAND.name} knows, and what to fix" aria-controls="tidy-hits"></label>
@@ -145,7 +145,7 @@ const findingName = (id,x) => id === 'gone'
 export async function checkPage(view, id, stale) {
   const r = await api('/librarian/checks/'+encodeURIComponent(id));
   if (stale()) return;
-  const back = '<a class="small link tidy-back" href="/librarian/checkup" data-link>'+icon('back','ic-inline')+'Checkup</a>';
+  const back = '<a class="small link tidy-back" href="/librarian/checkup" data-link>'+icon('back','ic-inline')+'Dates and statuses</a>';
   const {items,kind} = r, fill = kind==='fill', finding = kind==='finding';
   const statuses = kind === 'statuses';
   const backlogOnly = statuses && items.length && items.every(x => x.status === 'backlog');
@@ -155,7 +155,7 @@ export async function checkPage(view, id, stale) {
     : {title:'Review suggested statuses',lead:'Pick games across pages and searches. Review your choices before saving.'});
   const heading = `<div class="page-h"><div>${back}<h1>${esc(F.title)}</h1><p>${esc(F.lead || F.why)}</p></div></div>`;
   if (!items.length) {
-    view.innerHTML = heading + '<section class="empty"><div class="em-ic">'+icon('check')+'</div><h2>All caught up</h2><p>No games need this check.</p><a class="btn" href="/librarian/checkup" data-link>Back to Checkup</a></section>';
+    view.innerHTML = heading + '<section class="empty"><div class="em-ic">'+icon('check')+'</div><h2>All caught up</h2><p>No games need this check.</p><a class="btn" href="/librarian/checkup" data-link>Back to dates and statuses</a></section>';
     return;
   }
   const size = REVIEW_PAGE_SIZE;
@@ -319,7 +319,7 @@ export async function checkPage(view, id, stale) {
       if (kind==='statuses') return statusSuggestSheet({items:picked},{selected:true});
       if (finding) {
         const count = id === 'gone' ? (picked.length === 1 ? '1 copy' : picked.length + ' copies') : plural(picked.length,'game');
-        return fixSheet({onRefresh:rerender,title:id==='gone' ? 'Keep hours for '+count+'?' : 'Mark '+count+' as right?',lead:id === 'gone' ? 'These copies will leave Checkup. Their hours will still count.' : 'These games will leave this check. No play history will change.',
+        return fixSheet({onRefresh:rerender,title:id==='gone' ? 'Keep hours for '+count+'?' : 'Mark '+count+' as right?',lead:id === 'gone' ? 'These copies will leave this list. Their hours will still count.' : 'These games will leave this check. No play history will change.',
           intro:'<ul>'+picked.map(x=>'<li>'+esc(findingName(id,x))+'</li>').join('')+'</ul>',
           choices:[{id:'keep',label:'',cta:id==='gone'?'Keep hours':'Mark reviewed',request:fixCall('/librarian/checks/'+id+'/dismiss',{body:reviewSelection(id,picked)})}]});
       }
@@ -439,7 +439,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   const marks = k.marks.filter((x) => MARK[x.key]);
   const lo = marks[0]?.at; const hi = Math.max(Date.now(), marks.at(-1)?.at || 0);
   const pos = (t) => (hi > lo ? ((t - lo) / (hi - lo)) * 100 : 50);
-  view.innerHTML = `<div class="page-h"><div><a class="small link tidy-back" href="/librarian/checkup" data-link>${icon('back', 'ic-inline')}Checkup</a></div></div>
+  view.innerHTML = `<div class="page-h"><div><a class="small link tidy-back" href="/librarian/checkup" data-link>${icon('back', 'ic-inline')}Dates and statuses</a></div></div>
     <div class="tidy-gh">${cover(g)}<div class="grow"><h1>${esc(g.title)}</h1><p class="muted">Everything ${BRAND.name} knows about this game, where it comes from, and what to fix.</p>
       <div class="row wrap" style="gap:6px">${[...new Set(g.entries.filter((e) => !e.excluded).map((e) => e.platform))].map((p) => `<span class="badge">${platDot(p)} ${esc(plat(p).label)}</span>`).join('')}<span class="badge">${fmtMin(g.minutes)}</span>${todo.length ? `<span class="badge warn">${plural(todo.length, 'thing')} to look at</span>` : '<span class="badge good">All good</span>'}</div></div>
       <a class="btn sm" href="/game/${g.id}" data-link>Open game page</a></div>

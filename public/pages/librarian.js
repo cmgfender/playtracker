@@ -168,7 +168,7 @@ export async function libraryReview(view, stale) {
         : (details ? plural(details,'optional detail') + ' · ' : '') + 'Preview changes before saving.'}</p>
       ${hours ? `<button class="btn primary sm" id="lr-check-hours">Check hours (${hours.toLocaleString()})${icon('chevR','ic-16')}</button>` : ''}</div>`;
   }
-  view.innerHTML = `<div class="page-h"><h1>Library review</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
+  view.innerHTML = `<div class="page-h"><h1>Check hours</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
     ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/librarian/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
     <section class="lr-hero">${heading()}</section>
     <div class="lr-health">
@@ -244,8 +244,8 @@ export async function libraryReview(view, stale) {
     if (!term) return;
     timer = setTimeout(async () => {
       try {
-        const r = await api('/games?hidden=all&limit=10&sort=match&identify=true&q=' + encodeURIComponent(term));
-        if (token === seq && !stale()) q('#lr-results').innerHTML = r.items.map(g => `<button class="item" data-game="${g.id}">${cover(g)}<span class="grow edition-option"><b>${esc(g.title)}</b><span class="sub">${esc(gameIdentity(g))}</span></span></button>`).join('') || '<p>No games found</p>';
+        const r = await api('/games?hidden=all&limit=10&sort=match&identify=true&close=true&q=' + encodeURIComponent(term));
+        if (token === seq && !stale()) q('#lr-results').innerHTML = (r.close ? '<p class="small muted">No exact match. Close names:</p>' : '') + r.items.map(g => `<button class="item" data-game="${g.id}">${cover(g)}<span class="grow edition-option"><b>${esc(g.title)}</b><span class="sub">${esc(gameIdentity(g))}</span></span></button>`).join('') || '<p>No games found</p>';
       } catch (err) { fail(err); }
     }, 180);
   };

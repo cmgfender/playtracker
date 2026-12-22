@@ -1,6 +1,6 @@
 import { backupLabels, backupSize } from './backups.js';
 import {
-  $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
+  $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
@@ -158,7 +158,7 @@ function savedTick(at, what) {
  * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
  */
 export const SETTINGS_INDEX = [
-  ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription icloud device']]],
+  ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
@@ -177,7 +177,7 @@ export const SETTINGS_INDEX = [
   ]],
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify home assistant n8n weekly summary alerts'],
-    ['security', 'Password', 'lock', '#6b7280', 'security login sign in protect reverse proxy'],
+    ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
     ['tokens', 'API tokens & TV', 'key', '#eab308', 'apple tv pair token api scripts home assistant homepage playnite revoke'],
   ]],
   ['Help', [
@@ -377,9 +377,10 @@ export async function settings(view, stale) {
   // Security: first on the page while anyone on the network can open Vestigo, else in its place
   const securityCard = onDevice ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
-          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set — anyone on your network can open ${BRAND.name}. Set one before exposing it through a reverse proxy.</p>`}
-            <div class="field"><label>${auth.auth_enabled ? 'New password (empty = remove)' : 'Password'}</label><input class="input" type="password" name="password" autocomplete="new-password"></div>
-            <div><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Update password' : 'Set password'}</button></div></form>`}
+          <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label for="pw-current">Current password</label><input class="input" id="pw-current" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set — anyone on your network can open ${BRAND.name}. Set one before exposing it through a reverse proxy.</p>`}
+            <div class="field"><label for="pw-new">${auth.auth_enabled ? 'New password' : 'Password'}</label><input class="input" id="pw-new" type="password" name="password" autocomplete="new-password"><div class="help">At least 6 characters.</div></div>
+            <div class="field"><label for="pw-again">${auth.auth_enabled ? 'New password again' : 'Password again'}</label><input class="input" id="pw-again" type="password" name="again" autocomplete="new-password"></div>
+            <div class="row wrap"><button class="btn${auth.auth_enabled ? '' : ' primary'}">${auth.auth_enabled ? 'Change password' : 'Set password'}</button>${auth.auth_enabled ? '<button type="button" class="btn ghost danger" id="pw-remove">Remove password</button>' : ''}</div></form>`}
         </div>`;
   const secFirst = !onDevice && !auth.auth_enabled && auth.password_source !== 'env';
   view.innerHTML = `
@@ -585,7 +586,10 @@ Celeste,PC,1:30</pre>
     const readable = r.unchanged === 1 ? 'The readable row is' : 'All ' + r.unchanged + ' readable rows are';
     return '<li>' + readable + ' already in your library.' + (r.dry_run ? '' : ' No hours were added.') + '</li>';
   };
-  const fileSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
+  // a preview names what it would add, so a wrong file is seen before it is imported
+  const fileNames = (r) => (!r.dry_run || !r.titles?.length ? '' : `<p class="small" style="margin:8px 0 0"><b>${r.games === 1 ? 'The game' : 'The games'}:</b> ${r.titles.map(esc).join(', ')}${r.games > r.titles.length ? ` and ${plural(r.games - r.titles.length, 'more', 'more')}` : ''}</p>`)
+    + (!r.dry_run || !r.unread_columns?.length ? '' : `<p class="small" style="margin:6px 0 0;color:var(--warn-ink)">${icon('info', 'ic-inline')} Only the names can be used. This file has nothing about playing: its other columns are ${r.unread_columns.map((x) => `“${esc(x)}”`).join(', ')}. Check that these are games.</p>`);
+  const fileSummary = (r) => `${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
       ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Librarian.`)}
       ${li(r.sessions_restored, `${plural(r.sessions_restored, 'recorded session')} replace estimates.`)}
@@ -805,9 +809,27 @@ Celeste,PC,1:30</pre>
     if (!text.trim()) { showProblem('Paste a CSV or JSON export to preview it.'); return; }
     return isYamtrack(text) ? doYamtrack(text) : doImport(text);
   });
-  $('#pw-f')?.addEventListener('submit', async (e) => {
+  $('#pw-f')?.addEventListener('input', (e) => fieldProblem(e.currentTarget));
+  const pwForm = $('#pw-f');
+  const savePassword = async (password) => {
+    const r = await api('/auth/password', { method: 'PUT', body: { current: pwForm.current?.value, password } });
+    state.authEnabled = r.auth_enabled;
+    toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} full-access API token${r.tokens_revoked === 1 ? ' was' : 's were'} revoked: make new ones under API tokens` : ''}`);
+    rerender();
+  };
+  pwForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const r = await api('/auth/password', { method: 'PUT', body: { current: e.target.current?.value, password: e.target.password.value } }); state.authEnabled = r.auth_enabled; toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} full-access API token${r.tokens_revoked === 1 ? ' was' : 's were'} revoked: make new ones under API tokens` : ''}`); rerender(); } catch (err) { fail(err); }
+    const { current, password, again } = pwForm;
+    if (current && !current.value) return fieldProblem(pwForm, current, 'Type your current password.');
+    if (!password.value) return fieldProblem(pwForm, password, current ? 'Type a new password. To stop using one, choose Remove password.' : 'Type a password.');
+    if (password.value !== again.value) return fieldProblem(pwForm, again, 'The two passwords are not the same. Type the same one twice.');
+    try { await savePassword(password.value); } catch (err) { fail(err); }
+  });
+  // Removing it opens the library to the whole network, so it is its own button and asks first.
+  $('#pw-remove')?.addEventListener('click', async () => {
+    if (!pwForm.current.value) return fieldProblem(pwForm, pwForm.current, 'Type your current password first.');
+    if (!(await confirmBox(`Anyone who can reach this server will be able to open ${BRAND.name}, and change or delete what is in it.`, { ok: 'Remove password', danger: true, title: 'Remove the password?' }))) return;
+    try { await savePassword(''); } catch (err) { fail(err); }
   });
   // Yamtrack: save and test the sign-in, the auto-send switch, send now, and follow a send while it runs
   let ytTimer;

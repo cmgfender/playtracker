@@ -82,12 +82,24 @@ export function prepareSession(ctx, b, now = Date.now()) {
     fulfilWishes(db, { now });
     return Number(r2.lastInsertRowid);
   };
-  return {gameId, minutes, save};
+  return {gameId, minutes, save, started, ended};
+}
+
+/**
+ * Sessions you logged by hand at the same time as these new ones: a play typed twice counts twice, so
+ * the preview says so. rows: prepareSession's answers.
+ */
+export function loggedAlready(db, rows) {
+  const read = db.prepare(`SELECT s.id, s.minutes, s.started_at, s.ended_at FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE e.game_id = ? AND s.source = 'manual' AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ? ORDER BY s.started_at`);
+  const seen = new Map();
+  for (const r of rows) for (const s of read.all(r.gameId, r.ended, r.started)) seen.set(s.id, s);
+  return [...seen.values()];
 }
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
-  const { clamp, arr, db, sync, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
+  const { clamp, arr, db, sync, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
 
   // ---------- entries ----------
   r.patch('/api/v1/entries/:id', (c) => {
@@ -327,10 +339,13 @@ export function register(r, app, ctx) {
     { summary: 'Get one session', returns: `session: ${SESSION_DOC} plus version for editing or removing it. Eligible Steam sessions include steam_days with a versioned key and two dates for POST /which-days. day_confirmed means a saved date with no clock time. items holds every unlock of the session in unlock order.` });
 
   r.post('/api/v1/sessions', (c) => {
-    const {gameId, minutes, save} = prepareSession(ctx, c.body);
-    return fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } },
+    const row = prepareSession(ctx, c.body);
+    const {gameId, minutes, save} = row;
+    const already = dry(c) ? loggedAlready(db, [row]) : [];
+    const out = fix(c, { kind: 'log_session', label: `Logged ${fmtMins(minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } },
       () => tx(db, save), (id, change) => ({ ...sessionOut(id), change }));
-  }, { summary: 'Log a manual session', body: '{ game_id, expected_game?: { title, created_at? }, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}.${FIX_RET}` });
+    return already.length ? { ...out, already } : out;
+  }, { summary: 'Log a manual session', body: '{ game_id, expected_game?: { title, created_at? }, minutes|hours, started_at?|ended_at?|date?, note?, status? }', query: FIX_Q, returns: `the session, as GET /sessions/{id}. A preview lists the sessions you logged by hand at the same time: already: [{ id, minutes, started_at, ended_at }].${FIX_RET}` });
 
   // Only manual play owns this timestamp. Preserve independent dates reported by an account or API.
   function updateManualLastPlayed(s) {

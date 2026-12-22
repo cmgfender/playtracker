@@ -28,7 +28,7 @@ export async function apidocs(view, stale) {
         <pre class="code">curl -X POST ${esc(origin)}/api/v1/accounts/ID/report \\
   -H "Authorization: Bearer vg_…" -H "Content-Type: application/json" \\
   -d '{"games":[{"id":"zelda-totk","title":"Zelda: TotK","playtime_minutes":5230}]}'</pre></div>
-      <div class="card"><h2>Log a session</h2><pre class="code">curl -X POST ${esc(origin)}/api/v1/sessions -H "Authorization: Bearer vg_…" \\
+      <div class="card"><h2>Add play</h2><pre class="code">curl -X POST ${esc(origin)}/api/v1/sessions -H "Authorization: Bearer vg_…" \\
   -H "Content-Type: application/json" -d '{"game_id":12,"minutes":45,"note":"Chapter 3"}'</pre></div>
       <div class="card"><h2>Dashboards</h2><p class="small muted"><code>GET /api/v1/widget</code> returns flat numbers for Homepage / Homarr / Home Assistant REST sensors. Prometheus metrics live at <code>/metrics</code>.</p>
         <pre class="code">- ${BRAND.name}:

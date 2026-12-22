@@ -5,11 +5,11 @@ import { reviewArt, tools } from './librarian.js';
 import { BRAND } from '../brand.js';
 
 export const sections = [
-  ['review','Library review','book','scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
+  ['review','Check hours','book','library review scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
   ['duplicates','Duplicates','dupes','match counted twice double hours merge copies duplicate games same game two copies split'],
   ['dates','Date old games','history','improve history dates old games before tracking sessions missing dates unknown year timeline'],
   ['remember','Remember old games','library','played before tracking childhood retro consoles retroachievements igdb nintendo playstation xbox old games remember'],
-  ['checkup','Checkup','check','library health status missing dates suggestions games bulk fix start dates checks'],
+  ['checkup','Fill in dates and statuses','check','checkup tidy up library health status missing dates suggestions games bulk fix start dates checks'],
   ['fixes','Recent fixes','undo','undo redo recent changes journal mistake revert last fix'],
 ];
 
@@ -43,7 +43,7 @@ const art = {
 };
 const illustration = slug => slug === 'review' ? reviewArt : `<svg aria-hidden="true" viewBox="0 0 120 96" class="lr-illustration" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${art[slug]}</svg>`;
 const copy = {
-  checkup:'Check dates and playtime. Fix several games at once.',
+  checkup:'See what your platforms already know, and fill in many games at once.',
   review:'Fix wrong hours or see how they add up.',
   duplicates:'Compare copies and spot hours counted twice.',
   dates:'Add dates you remember to improve your charts. You can leave the rest blank.',
@@ -127,7 +127,7 @@ function finder(view, stale) {
       if (stale() || ticket !== seq) return;
       shelf ??= api('/librarian/classics').catch(() => null);
       const [games, catalog] = await Promise.all([
-        api('/games?'+new URLSearchParams({q,limit:6,sort:'match',identify:true})).catch(() => null),shelf
+        api('/games?'+new URLSearchParams({q,limit:6,sort:'match',identify:true,close:true})).catch(() => null),shelf
       ]);
       if (stale() || ticket !== seq) return;
       if (!catalog) shelf = null;
@@ -151,7 +151,7 @@ function finder(view, stale) {
       const hand=new URLSearchParams({add:'1',title:match.title});
       if (match.platform) hand.set('system',match.platform);
       results.innerHTML = (games && catalog ? '' : '<button type="button" class="btn sm" data-retry>Try again</button>') +
-        (own.length ? '<h2>In your library</h2>'+own.join('') : '') +
+        (own.length ? `<h2>${games?.close ? 'Close names in your library' : 'In your library'}</h2>`+own.join('') : '') +
         (add.length ? '<h2>Remember old games</h2>'+add.join('') : '') +
         '<div class="lr-options"><a data-link href="/librarian/remember">Browse by system</a><a data-link href="/librarian/dates?' + esc(String(hand)) + '">Add a game by hand</a></div>';
     },180);

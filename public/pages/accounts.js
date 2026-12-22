@@ -1,5 +1,5 @@
 import {
-  $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, modal, confirmBox,
+  $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, fieldProblem, modal, confirmBox,
   rerender, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
 } from '../app.js';
 import { WD, emptyState, clockWords, accountLabels } from './shared.js';
@@ -160,7 +160,15 @@ export async function accountModal(platforms, existing = null, label = existing?
           form.inert = false;
           reviewSave(el, close, save, 'accounts');
         };
+        // what the server says is wrong with one field is shown at that field, not below the whole form
+        const atField = (e, more = '') => {
+          const field = el.querySelector(`[name="cfg_${e.data?.details?.field}"]`);
+          if (!field) return false;
+          fieldProblem(form, field, `${syncMessage(e.message).replace(/[.\s]*$/, '')}.${more}`);
+          return true;
+        };
         const explain = e => {
+          if (atField(e)) return;
           const out = el.querySelector('#acc-test-r');
           out.innerHTML = `<p role="alert" style="color:var(--bad)">${esc(e.message)}</p>`;
           if (existing && (e.status === 404 || (e.status === 409 && (e.message.includes('This account changed') || e.data?.details?.code === 'unlink_changed')))) {
@@ -180,6 +188,7 @@ export async function accountModal(platforms, existing = null, label = existing?
         const visible=()=>el.isConnected && !el.closest('.closing');
         el.querySelector('#acc-f').addEventListener('input', () => {
           ++revision;
+          fieldProblem(form);
           el.querySelector('#acc-test-r').replaceChildren();
           const sv=el.querySelector('#acc-save');
           if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent='Connect & import'; }
@@ -200,7 +209,7 @@ export async function accountModal(platforms, existing = null, label = existing?
             out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${r.games} games, ${r.played} played, ${fmtHours(r.minutes)}h total.
               <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
-          } catch (e) { if (ticket===revision && visible()) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { if (!form.inert && save.isConnected) b.disabled = false; b.textContent = 'Test'; }
+          } catch (e) { if (ticket===revision && visible() && !atField(e)) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { if (!form.inert && save.isConnected) b.disabled = false; b.textContent = 'Test'; }
         });
         el.querySelector('#acc-save').addEventListener('click', async (ev) => {
           // WEB-2: one request at a time (a double click or a slow network made two accounts)
@@ -228,6 +237,11 @@ export async function accountModal(platforms, existing = null, label = existing?
                 const out = el.querySelector('#acc-test-r');
                 try { await api('/accounts/test', { method: 'POST', body }); } catch (e) {
                   if (!valid()) return;
+                  if (atField(e, ' Nothing was saved.')) {
+                    b.disabled = false;
+                    b.textContent = 'Connect & import';
+                    return;
+                  }
                   const outage=e.status===502 || e.status===503 || e.status===504;
                   out.innerHTML = `<div class="card" role="alert" style="padding:12px;border-color:var(--bad)"><b style="color:var(--bad)">Not connected yet.</b> ${esc(syncMessage(e.message))}<div class="muted">${outage ? 'If '+esc(info.label)+' is down, Connect anyway saves this account and retries later.' : 'Check the details above and try again. Nothing was saved.'}</div></div>`;
                   out.scrollIntoView?.({ block: 'nearest' });
@@ -294,7 +308,7 @@ export async function accountModal(platforms, existing = null, label = existing?
     title: 'Connect an account',
     body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like.</p>
       <div class="plat-pick">${platforms.filter((p) => !p.push).map((p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${esc(p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`).join('')}</div>
-      ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? Add games by hand and log your sessions, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games by hand and log sessions.</p>`).join('')}`,
+      ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? Add games and play by hand, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games and play by hand.</p>`).join('')}`,
     onMount(el, close) { el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { close(); pick(b.dataset.p); })); },
   });
 }
@@ -308,6 +322,12 @@ export function scheduleWords(label) {
   if (/^Manual/.test(label)) return 'Checks your accounts only when you ask';
   return `Checks every account ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
 }
+
+/** One account's schedule on its card. The iPhone keeps no clock: "Daily at 4:00 AM" never came true there. */
+const cardSchedule = (a) => {
+  const label = clockWords(a.schedule_label);
+  return state.runtime === 'ios' && !/^Manual/.test(label) ? 'Checks while the app is open' : label;
+};
 
 /** The header line when accounts are paused: a schedule that checks nothing is not stated as if it ran. */
 function pausedWords(accs) {
@@ -372,7 +392,7 @@ export async function accounts(view, stale) {
     ${accs.some(a => labels.get(a.id) !== a.name) ? '<p class="small muted">Use Games to check which library belongs to each account. Choose Edit to give it a name you’ll recognize.</p>' : ''}
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
-        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(clockWords(a.schedule_label))}${a.schedule && a.enabled ? ' <span class="badge">custom</span>' : ''}</div></div>
+        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(cardSchedule(a))}${a.schedule && a.enabled && state.runtime !== 'ios' ? ' <span class="badge">custom</span>' : ''}</div></div>
         ${accountBadge(a)}</div>
       ${a.enabled && a.sign_in?.waiting ? '<div class="small">Your library is here. This sign-in is still coming from iCloud Keychain. Tap <b>Sync now</b> to check again, or edit this account to sign in here.</div>' : ''}
       ${!a.syncing && a.last_status === 'pending' ? `<div class="small muted">${esc(pendingSignIn(a))}</div>` : ''}

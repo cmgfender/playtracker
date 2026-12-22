@@ -207,7 +207,7 @@ journey('No result, try hand entry and catch an incomplete second line',null,asy
 });
 
 journey('Narrow a large queue to nothing and start again safely',s=>s.ok('/playthroughs/bulk',post({rows:Array.from({length:54},(_,i)=>({title:'Tape '+i,platform:i%2?'ps2':'ps3',year:2008,minutes:75}))})),async({p,link,button})=>{
-  await link('Checkup').click();
+  await link('Fill in dates and statuses').click();
   await p.locator('button[data-quick="start-dates"]').click();
   await button('Select page').click();
   const grid=p.locator('.check-desk');
@@ -269,7 +269,7 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   ]}));
   await s.ok('/playthroughs/bulk',post({rows:[{title:'Summer trip',platform:'ps3',year:2011,minutes:60}]}));
 },async({p,s,link,button,fits})=>{
-  await link('Checkup').click();
+  await link('Fill in dates and statuses').click();
   await p.locator('button[data-quick="start-dates"]').click();
   const desk=p.locator('.check-desk');
   const meleeBox=desk.getByRole('checkbox',{name:'Select '+melee,exact:true});
@@ -290,7 +290,7 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   assert.equal(await desk.locator('#tidy-say').textContent(),melee);
   await fits();
   await button('Add 1 start date').click();
-  await p.getByRole('heading',{name:'Checkup',exact:true,level:1}).waitFor();
+  await p.getByRole('heading',{name:'Fill in dates and statuses',exact:true,level:1}).waitFor();
   const saved=s.db.prepare('SELECT title,started_on FROM games WHERE started_on IS NOT NULL').all();
   assert.deepEqual(saved.map(x=>[x.title,x.started_on]),[[melee,'2001']]);
 });

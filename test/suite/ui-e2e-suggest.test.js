@@ -275,7 +275,7 @@ describe('What should I play?', UI, () => {
     try {
       assert.equal(await mainTitle(page), 'Ori and the Will of the Wisps');
       await card(page).locator('[data-sg-act=log]').click();
-      const dlg = page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Log a session$/ }) });
+      const dlg = page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Add play: exact times$/ }) });
       await dlg.waitFor();
       await modalReady(page);
       assert.match(await dlg.locator('.field').first().innerText(), /Ori and the Will of the Wisps/, 'preselected');

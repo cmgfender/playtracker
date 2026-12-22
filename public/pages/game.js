@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint,
+  undoToast, fail, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint, longSpan,
 } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
@@ -405,7 +405,7 @@ export async function game(view, id, stale) {
         <span class="grow"></span>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
         ${singleMemory ? '<button type="button" class="btn primary" id="g-fill-hours">Add hours</button>' : ''}
-        <button class="btn${singleMemory ? ' ghost' : ' primary'}" id="g-log">${addedOnly ? 'Log a session' : icon('plus')+'Add play'}</button>
+        <button class="btn${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
       </div>
     </div>
     ${strip}
@@ -607,7 +607,7 @@ export async function game(view, id, stale) {
     })),
   }));
   $('#g-log').addEventListener('click', () => addPlaySheet(g));
-  // "Add a play": a time you played it that Vestigo didn't see, one question at a time; the
+  // "Add past play": a time you played it that Vestigo didn't see, one question at a time; the
   // original of a remake, played back then, is a play on this same page (pages/addplay.js)
   const addPlay = (opts = {}) => addPlaySteps(g, { onType: () => addPlaySheet(g), onSame: (eid) => whenDialog(eid, { entry: g.entries.find((x) => x.id === eid), game: g, onDone: rerender }), ...opts }).catch(fail);
   $('#g-release')?.addEventListener('click', (e) => { if (e.target.closest('[data-add-original]')) addPlay({ release: 'original' }); });
@@ -841,7 +841,7 @@ function sourceRow(e, g) {
 
 /**
  * "Your plays": every copy and every play you added, one row each (where, how it was counted, how
- * long), under the release each is when the game holds two. A row opens its fix; "Add a play" adds
+ * long), under the release each is when the game holds two. A row opens its fix; "Add past play" adds
  * one, one question at a time (pages/addplay.js).
  */
 function sourcesCard(g) {
@@ -860,7 +860,7 @@ function sourcesCard(g) {
     g.entries.some(e=>e.kind==='playthrough' && e.history?.mode==='undated') && '<span>Hours without dates count toward your total only.</span>',
     g.entries.some(e=>e.history && e.kind!=='playthrough' && !isAssumed(e)) && '<span><i class="dot hatch-dot"></i>Earlier play can include estimated dates.</span>',
     g.entries.some(isAssumed) && '<span title="The platform reports no playtime for this game: the hours are a guess from its achievements, the dates come from the unlocks"><i class="dot basis-assumed"></i>Assumed: guessed hours</span>'].filter(Boolean);
-  return `<div class="card" id="g-plays"><div class="card-h"><h2>Your plays</h2><span class="row" style="gap:6px">${warn ? `<a class="btn sm" href="#g-fix" id="g-fix-jump">${icon('info')}Dates to check</a>` : ''}<button type="button" class="btn sm" id="g-add-play" title="On another console, or years ago? Add that play.">${icon('plus')}Add a play</button></span></div>
+  return `<div class="card" id="g-plays"><div class="card-h"><h2>Your plays</h2><span class="row" style="gap:6px">${warn ? `<a class="btn sm" href="#g-fix" id="g-fix-jump">${icon('info')}Dates to check</a>` : ''}<button type="button" class="btn sm" id="g-add-play" title="On another console, or years ago? Add that play.">${icon('plus')}Add past play</button></span></div>
       <div class="list">${rows}</div>
       ${kinds.length ? `<div class="legend" style="margin-top:10px">${g.summary?.tracked_minutes ? '<span><i class="dot" style="background:var(--accent-mark)"></i>Tracked: measured</span>' : ''}${kinds.join('')}</div>` : ''}
       ${parts ? `<p class="small muted" style="margin:8px 0 0">Totals are summed; the series counts each release played, with its own time.</p>`
@@ -916,7 +916,7 @@ function fixPanel(g) {
     const h = e.history;
     const warn = !!(h.conflicts?.length && !h.acknowledged && h.mode !== 'undated');
     return row(`hist:${e.id}`, icon('history'), `${e.kind==='playthrough' ? exactPlaytime(h.minutes) : fmtMin(h.minutes, { short: h.minutes >= 600 })} ${e.kind === 'playthrough' ? '' : 'from before tracking '}· ${esc(entryName(e))}`, datedLine(e), { warn });
-  }).concat(row('addpt', icon('plus'), 'Add a time you played it', 'On another console, at release, years ago: where, when, roughly how long'))
+  }).concat(row('addpt', icon('plus'), 'Add past play', 'On another console, at release, years ago: where, when, roughly how long'))
     .concat(g.dates ? [row('dates', icon('trophy'), 'When you started, beat or 100% it', DATE_ROWS.filter((r) => g.dates[r.kind]?.on).map((r) => `${r.label} ${esc(dateWords(g.dates[r.kind].on))}`).join(' · ') || 'No dates yet')] : [])]);
   // the game itself
   groups.push(['The game itself', [
@@ -1134,8 +1134,11 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   let saidSince = false;
   // where it stands
   // (the hours themselves are the big figure just below: not said twice)
-  if (st?.rank === 1 && st.of > 1) out.push(`<b>Your most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
-  else if (st?.rank && st.rank <= 10 && st.of >= 10) out.push(`<b>Your ${ORD(st.rank)} most played game</b>${yrs(sp?.first_day, sp?.last_day)}.`);
+  // (the rank is over everything you ever played, the years are only this game's)
+  const span = yrs(sp?.first_day, sp?.last_day);
+  const played = span && `, played${span}`;
+  if (st?.rank === 1 && st.of > 1) out.push(`<b>Your most played game</b> of all time${played}.`);
+  else if (st?.rank && st.rank <= 10 && st.of >= 10) out.push(`<b>Your ${ORD(st.rank)} most played game</b> of all time${played}.`);
   else if (total && sp?.first_day && !['completed', 'beaten'].includes(g.status)) {
     if (g.status === 'playing') out.push(`Playing, since ${sp.first_day.slice(0, 4)}.`);
     else { out.push(`Played${yrs(sp.first_day, sp.last_day)}${long ? ', not since' : ''}.`); saidSince = long; }
@@ -1150,14 +1153,11 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   } else if (fc?.available && fc.state === 'idle' && !long) {
     // how far from the end, and how long it has been quiet ("about": the hours played are mostly assumed)
     const about = fc.assumed_minutes * 2 >= fc.played_minutes && fc.played_minutes > 0;
-    const quiet = idle != null && idle > 35 ? `, not played for ${idle < 61 ? `${Math.round(idle / 7)} weeks` : `${Math.round(idle / 30.44)} months`}` : ', and not played in four weeks';
+    const quiet = idle != null && idle > 35 ? `, not played for ${idle < 61 ? `${Math.round(idle / 7)} weeks` : longSpan(idle)}` : ', and not played in four weeks';
     out.push(`${about ? 'About ' : ''}${fmtMin(fc.remaining_minutes, { short: about })} from the end${quiet}.`);
   } else if (g.status === 'dropped') out.push('Set aside.');
   else if (!total && typical) out.push(`Not started. It usually takes about ${fmtMin(typical, { short: true })}.`);
-  else if (long && !saidSince) {
-    const y = Math.floor(idle / 365.25);
-    out.push(`Last played ${y <= 1 ? 'a year' : `${y} years`} ago.`);
-  }
+  else if (long && !saidSince) out.push(`Last played ${longSpan(idle)} ago.`);
   // one more figure, when there is room
   if (out.length < 2 && ach?.total && ach.unlocked && !ach.completed) out.push(`${Math.round(ach.percent || 0)}% of its achievements unlocked.`);
   return out.slice(0, 2).join(' ');
