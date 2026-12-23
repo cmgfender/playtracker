@@ -51,7 +51,7 @@ export const homeassistant = {
   snapshot: true, // one state, not a list of games
   live: true,     // also goes when a game starts or stops
   fields: [{ key: 'url', label: 'Your Home Assistant link', secret: true, placeholder: 'http://homeassistant.local:8123/api/webhook/...',
-    help: 'Install the Vestigo integration in Home Assistant with HACS, add it under Settings › Devices & services, and copy the link it shows.' }],
+    help: 'In HACS, add github.com/cmgfender/vestigo-homeassistant as a custom repository and install Vestigo. Then add it under Settings › Devices & services, and copy the link it shows.' }],
   notes: [
     'Home Assistant gets the games being played now, your hours today, in the last 7 days and in all, your streak, and the last game you played.',
     'Hidden games are never sent as being played or last played. Their hours count in the totals, as they do here.',
