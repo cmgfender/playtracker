@@ -112,7 +112,9 @@ export const activitywatch = {
       const upto = Math.min(now, spell(latest)?.end || time(latest?.timestamp) || 0);
       const spells = [];
       const from = Math.max(FIRST, Math.min(...Object.values(at)));
-      const wanted = `(?i)^(?:${programs.map((p) => p.program.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|')})$`;
+      // (its two servers read a backslash in a query differently, so none is used: a special character is
+      // asked for as "any character", and the names are compared exactly below)
+      const wanted = `(?i)^(?:${programs.map((p) => p.program.replace(/[\\^$.*+?()[\]{}|"]/g, '.')).join('|')})$`;
       for (let a = from; a < upto; a += YEAR) {
         if (a + YEAR < w.created && a + YEAR < upto) continue; // (events can be older than their bucket by a little, not by a year)
         const r = await ask('/query/', { query: [`events = query_bucket(${quoted(w.id)});`, `events = filter_keyvals_regex(events, "app", ${quoted(wanted)});`, 'RETURN = events;'], timeperiods: [`${new Date(a).toISOString()}/${new Date(Math.min(a + YEAR, upto + 1000)).toISOString()}`] });

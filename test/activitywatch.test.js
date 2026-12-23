@@ -26,6 +26,7 @@ function pc() {
     assert.equal(path, '/query/');
     const b = JSON.parse(o.body); s.asked.push(b);
     assert.equal(b.query[0], `events = query_bucket("${BUCKET}");`);
+    assert.ok(!b.query[1].includes('\\'), 'its two servers read a backslash differently');
     const re = JSON.parse(/"app", (".*")\);$/.exec(b.query[1])[1]);
     const [from, to] = b.timeperiods[0].split('/').map((x) => Date.parse(x));
     const match = new RegExp(re.replace('(?i)', ''), 'i');
