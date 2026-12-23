@@ -1,7 +1,7 @@
 // Reporting play sessions to Questarr, against a stand-in written from its source.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { library } from './reporting-library.mjs';
+import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { questarr } from '../src/reporting/questarr.js';
 
@@ -59,4 +59,13 @@ test('a new session with the id of a removed one is sent, and a lost answer does
   // (Questarr saved it, but its answer never came)
   play(g, T + 600 * MIN, 20); s.lose = 1; await assert.rejects(r.send('questarr')); assert.equal(s.got.length, 3);
   await r.send('questarr'); assert.equal(s.got.length, 3); assert.equal(r.status('questarr').pending, 0);
+});
+
+test('whatever Questarr answers, a session is there once in the end', async () => {
+  await damaged(async (spoil, what) => {
+    const s = server(); const { add, play, r } = start(s); const g = add('Hades', { platform: 'xbox' }); play(g, T, 30); play(g, T + 100 * MIN, 30);
+    connect(r); r.fetch = spoil(s.fetch);
+    await r.send('questarr').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
+    r.fetch = s.fetch; await r.send('questarr'); assert.equal(s.got.length, 2, what);
+  });
 });

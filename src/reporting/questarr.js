@@ -16,7 +16,7 @@ export const questarr = {
   label: 'Questarr',
   about: 'Your own Questarr server gets your play sessions, with the time each one started and ended.',
   site: 'https://github.com/Doezer/Questarr',
-  onPhone: true,
+  onPhone: false, // (Questarr also finds and downloads games, which an App Store app should not lead to)
   unit: 'session',
   fields: [
     { key: 'url', label: 'Your Questarr address', placeholder: 'http://192.168.1.20:5000', help: 'The address you open Questarr at.' },
@@ -55,7 +55,7 @@ export const questarr = {
     const library = await ask(config, 'GET', '/library?includeHidden=true', { fetch });
     if (!Array.isArray(library?.games)) throw new ReportError('That address answered, but not as Questarr does');
     const byTitle = new Map(); const bySteam = new Map();
-    for (const g of library.games) {
+    for (const g of library.games.filter((x) => x?.id)) {
       const t = normalizeTitle(g.title || '');
       if (t && !byTitle.has(t)) byTitle.set(t, g.id);
       if (g.steamAppId) bySteam.set(Number(g.steamAppId), g.id);
