@@ -21,7 +21,7 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 
 - **GitHub**, only when you choose **Check for updates** in System. Your server requests the public release notes. GitHub sees the server’s IP address. Vestigo sends no library data, account details or installed version.
 - **Your Vestigo server**, at the address you give it or the one it finds on your home network.
-- **The platforms you connect**, to read your own library and playtime: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, Lichess, Chess.com and ArenaNet (Guild Wars 2). Each has its own privacy policy.
+- **The platforms you connect**, to read your own library and playtime: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, Lichess, Chess.com, GameScrobbler and ArenaNet (Guild Wars 2). Each has its own privacy policy.
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
 - **Apple**, for iCloud (your library copy) and the App Store (subscriptions).
 

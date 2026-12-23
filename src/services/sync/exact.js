@@ -12,9 +12,13 @@ import { RETELLS } from '../platforms.js';
  *
  * A platform with no such ids gives `key` instead (text that names the session): the ones written are
  * kept as short marks in hist.exact_seen.
+ *
+ * `it.beforeMin` is play the platform counts but has no session for, and comes in as history. A
+ * session that turns up later but ended before the total was last read (`it.countedAt`) was part of
+ * it, so its minutes move from that history to the session.
  */
 export function placeExact(env, entry, it, { first = false, joined = false, metaJson = null } = {}) {
-  const { db, account, now, syncId, source, initial, stats, insSnap, insSession, addHistory, setHist, touchEntry, keepEntry, checkedEntry, play, toInfer } = env;
+  const { db, account, now, syncId, source, initial, stats, insSnap, insSession, addHistory, setHist, touchEntry, keepEntry, checkedEntry, play, toInfer, history } = env;
   const hist = safeJson(entry.hist, {});
   const known = hist.exact_id ?? 0;
   const seen = new Set(hist.exact_seen ? hist.exact_seen.match(/.{7}/g) : []);
@@ -25,7 +29,9 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
     keepEntry.run(null, metaJson, entry.id, null, metaJson);
   }
   checkedEntry.run(now, entry.id);
-  if (!fresh.length) return;
+  const placed = hist.exact_before ?? 0;
+  const untimed = it.beforeMin ?? placed;
+  if (!fresh.length && untimed <= placed) return;
 
   // the same sitting under another of this account's copies of the game (a file added to the
   // server again gets a new id), or in a file joined to this copy
@@ -43,13 +49,25 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   let room = joined || waiting ? entry.baseline_min : 0;
   let replaced = 0;
   let written = 0;
+  if (untimed > placed) {
+    // (in a copy that joined a file it is part of the total already)
+    const more = untimed - placed;
+    platform += more;
+    const inside = joined ? more : waiting ? Math.max(0, Math.min(more, total - (hist.library_adjustment || 0) - (platform - more))) : 0;
+    history(entry, more - inside, it);
+    total += more - inside;
+  }
+  let left = first ? 0 : Math.min(placed, entry.baseline_min ?? 0); // history a session can still turn up for
+  let moved = 0;
   for (const s of fresh) {
     platform += s.minutes;
     if (twin.get(entry.game_id, account.id, entry.id, entry.id, s.start, entry.id, s.end, s.start) || told?.get(entry.game_id, s.end, s.start)) continue;
     // while "Same play?" waits, the total only grows once the platform's own is past the file's
     const covered = joined ? s.minutes : waiting ? Math.max(0, Math.min(s.minutes, total - (hist.library_adjustment || 0) - (platform - s.minutes))) : 0;
-    const inside = Math.min(room, covered);
-    room -= inside; replaced += inside;
+    let inside = Math.min(room, covered);
+    room -= inside;
+    if (s.end <= (it.countedAt ?? 0)) { const own = Math.min(left, s.minutes - inside); left -= own; moved += own; inside += own; }
+    replaced += inside;
     total += s.minutes - inside;
     const device = s.device || null;
     if (!initial && s.end > (account.created_at ?? 0)) {
@@ -62,11 +80,13 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   }
   if (replaced) { addHistory.run(-replaced, entry.id); toInfer.add(entry.id); }
   for (const s of fresh) if (s.key != null) seen.add(markOf(s.key));
-  setHist(entry.id, { ...(fresh[0].key != null ? { exact_seen: [...seen].join('') } : { exact_id: Math.max(...fresh.map((s) => s.id)) }), ...(waiting ? { same_play: { ...waiting, platform_min: platform } } : {}) });
-  db.prepare('UPDATE entries SET playtime_min = ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), first_played_at = MIN(COALESCE(first_played_at, ?), ?) WHERE id = ?')
+  setHist(entry.id, { ...(!fresh.length ? {} : fresh[0].key != null ? { exact_seen: [...seen].join('') } : { exact_id: Math.max(...fresh.map((s) => s.id)) }),
+    ...(it.beforeMin != null || moved ? { exact_before: Math.max(untimed, placed) - moved } : {}), ...(waiting ? { same_play: { ...waiting, platform_min: platform } } : {}) });
+  if (!fresh.length) db.prepare('UPDATE entries SET playtime_min = ? WHERE id = ?').run(total, entry.id);
+  else db.prepare('UPDATE entries SET playtime_min = ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), first_played_at = MIN(COALESCE(first_played_at, ?), ?) WHERE id = ?')
     .run(total, Math.max(...fresh.map((s) => s.end)), fresh[0].start, fresh[0].start, entry.id);
   if (!first) insSnap.run(entry.id, syncId, now, it.playtimeMin);
-  if (written && !first) stats.games_changed++;
+  if ((written || untimed > placed) && !first) stats.games_changed++;
   flushRollups(db);
 }
 

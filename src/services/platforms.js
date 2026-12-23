@@ -28,7 +28,7 @@ export const MANY_CONSOLES = new Set(['retroachievements', 'romm']);
 export const CONSOLE_META = `CASE WHEN e.platform IN (${[...MANY_CONSOLES].map((p) => `'${p}'`).join(', ')}) THEN e.meta END meta`;
 
 /** Trackers that other apps report play to: the same sitting can be in one of your accounts as well. */
-export const RETELLS = new Set(['questarr', 'activitywatch']);
+export const RETELLS = new Set(['questarr', 'activitywatch', 'gamescrobbler']);
 
 /**
  * The family of a copy. RetroAchievements and RomM are services for many consoles: their SNES game

@@ -26,7 +26,7 @@ export const isConsole = (key) => KEY_GEN.has(key);
 /** Where play is on no console: a computer, a phone (the place is the copy's own platform). */
 const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'gamevault', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr', 'lichess', 'guildwars2', 'chesscom', 'activitywatch']);
 /** Where the copy says nothing of the console: the game's other copies and IGDB decide. */
-const NO_PLACE = new Set(['manual', 'import', 'custom', 'questarr', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
+const NO_PLACE = new Set(['manual', 'import', 'custom', 'questarr', 'gamescrobbler', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
 
 const XBOX_DEVICE = (d) => {
   const s = String(d).toLowerCase().replace(/[^a-z0-9]/g, '');

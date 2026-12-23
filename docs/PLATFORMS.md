@@ -257,6 +257,21 @@ Vestigo is not affiliated with Chess.com.
 - A game left open in front, paused, counts as played.
 - While the PC is off nothing is read. The next sync catches up.
 
+## GameScrobbler
+
+**Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.
+
+- **Sessions** are written once, with their real start and end. One GameScrobbler marks as not counting is left out.
+- **Time with no session:** what a game's total holds beyond its sessions was played before GameScrobbler watched. It comes in as history without dates. After the first sync, a change to it counts once two daily readings agree.
+- **Estimated times:** a session whose times GameScrobbler estimated counts the same way, without dates.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM or GameVault reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- Personal tokens always expire: after 90 days, unless you choose longer.
+- GameScrobbler's API terms are a draft. It says apps cannot send play to it yet, so Vestigo only reads.
+
+Data from GameScrobbler. Vestigo is not affiliated with it.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:
