@@ -1,7 +1,7 @@
 import { $, esc, state, fmtMin, fmtDate, plat, cover, icon, api, navigate, plural, setTitle, MARK } from '../app.js';
 import { topList, mountCharts } from '../charts.js';
 import { dateWords } from './statusdates.js';
-import { emptyState, fmtRarity, shareButton, bindShare } from './shared.js';
+import { emptyState, fmtRarity, shareButton, bindShare, addPlaySheet } from './shared.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -44,8 +44,8 @@ export async function month(view, asked, stale) {
   if (!w.total_minutes) {
     const to = w.prev_month || w.next_month;
     view.innerHTML = `<div class="wr">${head}${finishedCard(w, name) || `<div class="card">${emptyState('trail', `No play in ${name}`,
-      est === 'exclude' ? `No tracked play in ${name}. Turn on “Hours before ${BRAND.name}” to see play dated from before tracking began.` : 'Nothing is dated in this month.',
-      to ? `<a class="btn primary" href="/wrapped/${to}${q}" data-link>See ${esc(monthName(to))}</a>` : '<a class="btn primary" href="/library" data-link>Open library</a>')}</div>`}</div>`;
+      est === 'exclude' ? `No tracked play in ${name}. Turn on “Hours before ${BRAND.name}” to see play dated from before tracking began.` : `${BRAND.name} knows of no play in this month. If you did play, add it and it shows up here.`,
+      `${to ? `<a class="btn primary" href="/wrapped/${to}${q}" data-link>See ${esc(monthName(to))}</a>` : ''}<button type="button" class="btn${to ? '' : ' primary'}" id="wr-add">${icon('plus')}Add play</button>`)}</div>`}</div>`;
     bind();
     return;
   }
@@ -75,6 +75,7 @@ export async function month(view, asked, stale) {
   bind();
   function bind() {
     bindShare(view);
+    $('#wr-add')?.addEventListener('click', () => addPlaySheet());
     $('#wr-est').addEventListener('change', (e) => navigate(`/wrapped/${key}${e.target.checked ? '' : '?estimates=exclude'}`, { replace: true }));
   }
 }
