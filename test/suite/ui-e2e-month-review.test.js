@@ -1,0 +1,102 @@
+// Month in review (/wrapped/2025-05): its figures, moving between months, the ways in, the picture, and a phone.
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil, overflow, labelViolations, sampleContrasts, PHONE } from './helpers/ui-e2e-harness.js';
+
+describe('Vestigo web UI, month in review', { skip: skipReason || false }, () => {
+  let S; let browser; let guard;
+  before(async () => {
+    guard = installFetchGuard();
+    browser = await chromium.launch();
+    S = await startApp();
+    const ids = [];
+    for (const title of ['Alpha Quest', 'Beta Racer', 'Gamma Tactics: The Very Long Subtitle Edition']) { const g = await S.ok('/games', { method: 'POST', body: { title } }); ids.push(g.id ?? g.game?.id); }
+    const play = (i, day, minutes) => S.ok('/sessions', { method: 'POST', body: { game_id: ids[i], started_at: new Date(`${day}T14:00:00`).getTime(), minutes } });
+    await play(0, '2025-03-10', 100);
+    await play(0, '2025-05-01', 60); await play(1, '2025-05-02', 240); await play(1, '2025-05-03', 30); await play(2, '2025-05-17', 125);
+    await play(0, '2025-06-08', 45);
+    await S.ok(`/games/${ids[1]}/dates`, { method: 'PATCH', body: { beaten_on: '2025-05-17' } });
+  });
+  after(async () => { S?.close(); await browser?.close(); guard?.restore(); });
+  const clean = (h) => { assert.deepEqual(h.rec.pageErrors, []); assert.deepEqual(h.unexpectedConsole([]), []); };
+
+  test('the figures, the calendar and the months beside it', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/wrapped/2025-05`);
+      await waitView(page);
+      assert.equal(await page.locator('#view h1').innerText(), 'May 2025 in review');
+      assert.equal(await page.title(), 'May 2025 in review · Vestigo');
+      assert.equal(await page.locator('.wcard.g1 .big').innerText(), '7h 35m');
+      assert.match(await page.locator('.wcard.g2').innerText(), /Game of the month\s+Beta Racer/);
+      assert.match(await page.locator('.wcard.g3').innerText(), /3 days/);
+      assert.equal(await page.locator('.wr-cal i').count(), 31);
+      assert.equal(await page.locator('.wr-cal i[class]:not([class=""])').count(), 4, 'four days with play');
+      assert.match(await page.locator('.wr-cal i.l4').getAttribute('title'), /May 2, 2025: 4h/);
+      assert.match(await page.locator('#wr-finished').innerText(), /Beta Racer/);
+      // April had no play: Back steps to March
+      await page.locator('.wr-years a[href="/wrapped/2025-03"]').click();
+      await waitUntil(async () => (await page.locator('#view h1').innerText()) === 'March 2025 in review', { message: 'March' });
+      await waitView(page);
+      await page.locator('.wr-years a[href="/wrapped/2025-05"]').click();
+      await waitUntil(async () => (await page.locator('#view h1').innerText()) === 'May 2025 in review', { message: 'May again' });
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('the ways in: a year lists its months, You opens the last full one, a month to come opens the latest', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/wrapped/2025`);
+      await waitView(page);
+      assert.deepEqual(await page.locator('.wr-mlinks a').allInnerTexts(), ['Mar', 'May', 'Jun']);
+      await page.locator('.wr-mlinks a').nth(1).click();
+      await waitUntil(() => new URL(page.url()).pathname === '/wrapped/2025-05', { message: 'May' });
+      await waitView(page);
+      await page.goto(`${S.origin}/you`);
+      await waitView(page);
+      await page.locator('a[href="/wrapped/month"]').click();
+      await waitUntil(() => new URL(page.url()).pathname === '/wrapped/2025-06', { message: 'the last month with play' });
+      await page.goto(`${S.origin}/wrapped/2099-01`);
+      await waitView(page);
+      assert.equal(new URL(page.url()).pathname, '/wrapped/2025-06');
+      await page.goto(`${S.origin}/wrapped/2025-04`);
+      await waitView(page);
+      assert.match(await page.locator('#view .empty').innerText(), /No play in April 2025/);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('Share makes a picture', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/wrapped/2025-05`);
+      await waitView(page);
+      const [d] = await Promise.all([page.waitForEvent('download'), page.locator('[data-share]').click()]);
+      assert.equal(d.suggestedFilename(), 'my-may-2025-in-games.png');
+      if (process.env.SHOTS) await d.saveAs(`${process.env.SHOTS}/share.png`);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  for (const colorScheme of ['dark', 'light']) {
+    test(`on a phone, ${colorScheme}: nothing runs off the side, everything has a name, the calendar can be read`, async () => {
+      const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme });
+      const { page } = h;
+      try {
+        await page.goto(`${S.origin}/wrapped/2025-05`);
+        await waitView(page);
+        assert.equal((await overflow(page, PHONE.width)).culprit, null);
+        assert.deepEqual(await labelViolations(page), []);
+        const specs = ['.wr-cal i.l1', '.wr-cal i.l3', '.wr-cal i.l4', '.wr-cal i:not(.l1):not(.l2):not(.l3):not(.l4)'].map((sel) => ({ sel }));
+        const got = await sampleContrasts(page, specs);
+        got.forEach((x, i) => assert.ok((x?.ratio ?? x) >= 4.5, `${specs[i].sel} ${JSON.stringify(x)}`));
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/phone-${colorScheme}.png`, fullPage: true });
+        clean(h);
+      } finally { await h.close(); }
+    });
+  }
+});
