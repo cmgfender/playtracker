@@ -6,7 +6,7 @@ import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { upcomingReleases } from '../../services/upcoming.js';
 import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
 import { HttpError, routeId, toInt } from '../../util.js';
-import { estimatesParam } from './common.js';
+import { estimatesParam, namedParam, HIDDEN_Q } from './common.js';
 import { playOptions, playLookupTitles } from '../../services/playoptions.js';
 import { BRAND } from '../../brand.js';
 
@@ -90,9 +90,9 @@ export function register(r, app, ctx) {
     return out;
   }, { summary: 'Forget a game\'s metadata: it is matched again automatically', query: matchQuery, returns: `{ ok }.${FIX_RET}` });
 
-  r.get('/api/v1/stats/records', (c) => records(db, { range: c.query.range || 'all', group: groupParam(c.query.group, ['month', 'year']), estimates: estimatesParam(c.query, settings), ...insightOpts(c) }), {
+  r.get('/api/v1/stats/records', (c) => records(db, { range: c.query.range || 'all', group: groupParam(c.query.group, ['month', 'year']), estimates: estimatesParam(c.query, settings), named: namedParam(c.query), ...insightOpts(c) }), {
     summary: 'Records and highlights: longest session, biggest day, best week / month, longest streak, most played game per period, first tracked session',
-    query: { range: `${RANGE_Q} (default all)`, group: 'month|year for most_played_by (default: year for ranges over 400 days, else month)', game_id: '', platform: '', estimates: `${EST_Q} - most played only; the other records are tracked play` },
+    query: { range: `${RANGE_Q} (default all)`, group: 'month|year for most_played_by (default: year for ranges over 400 days, else month)', game_id: '', platform: '', estimates: `${EST_Q} - most played only; the other records are tracked play`, hidden: HIDDEN_Q },
     returns: `{ range: { from, to, label }, estimates, tracked_minutes, estimated_minutes, sessions, days_played, games_played, longest_session: ${SESSION_REF_DOC} | null, first_session: (same) | null, `
       + 'biggest_day: { day, minutes } | null, best_week: { key, from, to (days; weeks start on week_starts_on), minutes } | null, best_month: { key, minutes } | null, '
       + 'longest_streak: { days, from, to } | null (in the range), current_streak (days, ending today or yesterday), '

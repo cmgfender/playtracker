@@ -68,8 +68,8 @@ export async function month(view, asked, stale) {
     </div>
     ${finishedCard(w, name)}
     <div class="grid grid-2" style="margin-top:16px">
-      <div class="card"><div class="card-h"><h2>Top games</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>
-      <div class="card"><div class="card-h"><h2>New this month</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || '<p class="muted">No game was new to you this month.</p>'}</div></div>
+      ${w.top_games.length ? `<div class="card"><div class="card-h"><h2>Top games</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>` : ''}
+      <div class="card"><div class="card-h"><h2>New this month</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || `<p class="muted">${w.new_games ? '—' : 'No game was new to you this month.'}</p>`}</div></div>
     </div></div>`;
   mountCharts(view);
   bind();

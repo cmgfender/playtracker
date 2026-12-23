@@ -15,8 +15,8 @@ export async function wrapped(view, year, stale) {
   const opt = (u) => api(u).catch(() => null);
   const [w, years, ach, tl, pc, rec] = await Promise.all([
     api(`/stats/year/${y}?estimates=${est}`), opt('/stats/years'),
-    opt(`/stats/achievements?range=year:${y}&limit=5`), opt(`/stats/timeline?range=year:${y}&group=month&estimates=${est}`),
-    opt(`/stats/punchcard?range=year:${y}`), opt(`/stats/records?range=year:${y}&estimates=${est}`),
+    opt(`/stats/achievements?range=year:${y}&limit=5&hidden=unnamed`), opt(`/stats/timeline?range=year:${y}&group=month&estimates=${est}&hidden=unnamed`),
+    opt(`/stats/punchcard?range=year:${y}`), opt(`/stats/records?range=year:${y}&estimates=${est}&hidden=unnamed`),
   ]);
   if (stale()) return;
   const finishYears = w.finished_years || [];
@@ -43,7 +43,7 @@ export async function wrapped(view, year, stale) {
   const head = `<div class="wr-head">
       <span class="brand-mark wr-mark">${MARK}</span>
       <div class="grow"><h1>${y} in review</h1>
-        <p>${w.total_minutes ? `The trail you left in ${y}: <b>${fmtMin(w.total_minutes,{precise:true})}</b>${parts.length > 1 ? ` · ${parts.join(' + ')}` : parts.length ? ` · ${parts[0]}` : ''}.` : w.finished_list?.length ? `${plural(w.finished, 'game')} finished. No hours in this view.` : `No hours to show for ${y}.`}</p>
+        <p>${w.total_minutes ? `The trail you left in ${y}: <b>${fmtMin(w.total_minutes,{precise:true})}</b>${parts.length > 1 ? ` · ${parts.join(' + ')}` : parts.length ? ` · ${parts[0]}` : ''}.` : w.finished ? `${plural(w.finished, 'game')} finished. No hours in this view.` : `No hours to show for ${y}.`}</p>
         ${w.story?.parts ? `<p class="wr-story">${storyText(w.story.parts)}</p>` : ''}</div>
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Year">${step(prev, 'prev')}<span class="wr-y" aria-current="page">${y}</span>${step(next, 'next')}</nav>
@@ -51,7 +51,7 @@ export async function wrapped(view, year, stale) {
         <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before ${BRAND.name} started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Hours before ${BRAND.name}</label>
       </div>
     </div>`;
-  if (!w.total_minutes && w.finished_list?.length) {
+  if (!w.total_minutes && w.finished) {
     view.innerHTML = `<div class="wr">${head}${finishedCard(w, y)}</div>`;
     bindWrapped();
     return;
@@ -96,11 +96,11 @@ export async function wrapped(view, year, stale) {
         ${rarest ? `<div class="wr-rare">${achIcon(rarest, { size: 30 })}<div style="min-width:0"><div class="ellipsis"><b>${esc(rarest.name || 'Hidden achievement')}</b></div><div class="small muted">${esc(rarest.title)} · the rarest, ${fmtRarity(rarest.rarity ?? 0)} of players</div></div></div>` : ''}</div>` : ''}
     </div>
     ${monthLinks(w, y, q)}
-    ${tl?.eras?.length ? `<div class="card wr-eras" style="margin-top:16px"><div class="card-h"><h2>The reigns of ${y}</h2><span class="tiny muted">who led each month</span></div>${eraStrip(tl, { through: `${y}-12` })}</div>` : ''}
+    ${tl?.eras?.some((e) => e.kind === 'game') ? `<div class="card wr-eras" style="margin-top:16px"><div class="card-h"><h2>The reigns of ${y}</h2><span class="tiny muted">who led each month</span></div>${eraStrip(tl, { through: `${y}-12` })}</div>` : ''}
     ${finishedCard(w, y)}
     ${ach?.completed?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Every achievement in ${y}</h2><span class="tiny muted">from the platforms</span></div><div class="list">${ach.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { month: 'long', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div></div>` : ''}
     <div class="grid grid-2" style="margin-top:16px">
-      <div class="card"><div class="card-h"><h2>Top 10</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>
+      ${w.top_games.length ? `<div class="card"><div class="card-h"><h2>Top 10</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>` : ''}
       <div class="card"><div class="card-h"><h2>New this year</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || '<p class="muted">No game was new to you this year.</p>'}</div></div>
     </div></div>`;
   mountCharts(view);
@@ -122,7 +122,7 @@ function finishedCard(w, y) {
   const KIND = { beaten: ['Beaten', ''], completed: ['100%', 'good'] };
   const items = list.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${esc(dateWords(x.on))}${x.from === 'achievements' ? ' · the day the last achievement unlocked' : ''}</div></div><span class="badge ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span></a>`).join('');
   return `<div class="card" id="wr-finished" style="margin-top:16px"><div class="card-h"><h2>Finished in ${y}</h2><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}Beaten or 100%?</button></div>
-    ${items ? `<div class="list">${items}</div>` : `<p class="muted">No game has a beaten or completed date in ${y}.</p>`}
+    ${items ? `<div class="list">${items}</div>` : `${w.finished ? '' : `<p class="muted">No game has a beaten or completed date in ${y}.</p>`}`}
     ${undated ? `<p class="small muted" style="margin:10px 0 0">${plural(undated, 'finished game')} ${undated === 1 ? 'has' : 'have'} no date yet, so ${undated === 1 ? 'it counts' : 'they count'} in no year. Add one on each game’s page, under Your progress: a year is enough.</p>` : ''}</div>`;
 }
 

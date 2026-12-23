@@ -705,8 +705,9 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
  * game ruled, what took its last months, and the new games and finishes. "2026 opened with The Witcher 3
  * and Stardew Valley. Forza Horizon 5 ruled March, and Baldur's Gate 3 took the autumn. 6 new games, 3
  * finished." Parts as a finding's: text, { g, t } a game, { b } a figure. Null for a year too thin to tell.
+ * `unnamed` games count in every month and are not named; nothing is said of what one of them led.
  */
-function yearStory(db, y, { est, newGames, finished }) {
+function yearStory(db, y, { est, newGames, finished, unnamed }) {
   const rows = db.prepare(`SELECT substr(p.day, 6, 2) mo, p.game_id, g.title, SUM(p.minutes) m FROM play_days p JOIN games g ON g.id = p.game_id
     WHERE p.excluded = 0 AND p.estimated ${est} AND p.day BETWEEN ? AND ? GROUP BY mo, p.game_id`).all(`${y}-01-01`, `${y}-12-31`);
   const months = new Map(); // month index -> { total, games: [{ id, title, m }] most first }
@@ -731,21 +732,20 @@ function yearStory(db, y, { est, newGames, finished }) {
   const parts = [];
   // the opening: the first month with play, its game (and a second one that held a good share)
   const first = months.get(played[0]);
-  const [o1, o2] = first.games;
-  named.add(o1.id);
-  parts.push(`${y} opened with `, G(o1));
-  if (o2 && o2.m >= first.total * 0.3) { parts.push(' and ', G(o2)); named.add(o2.id); }
-  parts.push(played[0] > 0 ? ` in ${MONTH_NAMES[played[0]]}.` : '.');
+  const opened = first.games.slice(0, 2).filter((g, i) => (i === 0 || g.m >= first.total * 0.3) && !unnamed.has(g.id));
+  for (const g of opened) named.add(g.id);
+  parts.push(opened.length ? `${y} opened with ` : `${y} began`, ...opened.flatMap((g, i) => (i ? [' and ', G(g)] : [G(g)])));
+  parts.push(played[0] > 0 || !opened.length ? ` in ${MONTH_NAMES[played[0]]}.` : '.');
   // a month one game ruled (more than half of it), not the opening's game, the most commanding one
   const ruled = played.slice(1, -3).map((i) => ({ i, g: months.get(i).games[0], share: months.get(i).games[0].m / months.get(i).total }))
-    .filter((x) => x.share >= 0.5 && !named.has(x.g.id)).sort((a, b) => b.share - a.share || a.i - b.i)[0];
+    .filter((x) => x.share >= 0.5 && !named.has(x.g.id) && !unnamed.has(x.g.id)).sort((a, b) => b.share - a.share || a.i - b.i)[0];
   // the close: the game of the last three months with play
   const last = played.slice(-3);
   const close = new Map();
   for (const i of last) for (const g of months.get(i).games) close.set(g.id, { ...g, m: (close.get(g.id)?.m || 0) + g.m });
   const c = [...close.values()].sort((a, b) => b.m - a.m || a.id - b.id)[0];
   const season = (ms) => { const k = ms.join(','); return { '2,3,4': 'the spring', '5,6,7': 'the summer', '8,9,10': 'the autumn', '9,10,11': 'the end of the year' }[k] || `${MONTH_NAMES[ms[0]]} to ${MONTH_NAMES[ms.at(-1)]}`; };
-  const closing = c && !named.has(c.id) && (ruled ? c.id !== ruled.g.id : true);
+  const closing = c && !named.has(c.id) && !unnamed.has(c.id) && (ruled ? c.id !== ruled.g.id : true);
   if (ruled) { parts.push(' ', G(ruled.g), ` ruled ${MONTH_NAMES[ruled.i]}`); named.add(ruled.g.id); }
   // (a year still going has no end yet: its last months are "lately")
   const now = new Date();
@@ -758,10 +758,12 @@ function yearStory(db, y, { est, newGames, finished }) {
   return { parts: parts.flat() };
 }
 
+/** (It is made to be shown to others: games you hid count in every figure and are not named.) */
 export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include' } = {}) {
   const y = Number(year);
   return libraryMemo(db, `year:${y}:${weekStartsOn}:${estimates}`, () => {
-    const s = computeStats(db, { range: `year:${y}`, group: 'month', weekStartsOn, estimates });
+    const s = computeStats(db, { range: `year:${y}`, group: 'month', weekStartsOn, estimates, named: true });
+    const unnamed = hiddenGames(db);
     const from = `${y}-01-01`;
     const to = `${y}-12-31`;
     // first-ever play day per game, restricted to games played this year
@@ -806,15 +808,15 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       longest_streak: longestStreak,
       weekday: s.weekday,
       new_games: firstPlays.length,
-      new_game_list: firstPlays.slice(0, 20).map((r) => ({ ...r, first: parseDay(r.first) })),
+      new_game_list: firstPlays.filter((r) => !unnamed.has(r.game_id)).slice(0, 20).map((r) => ({ ...r, first: parseDay(r.first) })),
       completed: new Set(done.filter((x) => x.kind === 'completed').map((x) => x.game_id)).size,
       beaten: new Set(done.filter((x) => x.kind === 'beaten').map((x) => x.game_id)).size,
       finished: finishedList.length,
-      finished_list: done.slice(0, 50),
+      finished_list: done.filter((x) => !unnamed.has(x.game_id)).slice(0, 50),
       finished_years: [...finishYears].sort((a, b) => b - a),
       // finished games with no date at all: not counted in any year until you give one
       finished_undated: undatedFinished(db),
-      story: yearStory(db, y, { est, newGames: firstPlays.length, finished: finishedList.length }),
+      story: yearStory(db, y, { est, newGames: firstPlays.length, finished: finishedList.length, unnamed }),
     };
   });
 }
@@ -885,9 +887,10 @@ export function firstPlayedIn(db, { fromDay, toDay, platform = null, gameId = nu
  * history counts as played, so a game tracked only lately is not "new"), achievements unlocked
  * (with the rarest) and the day with the most different games.
  */
-export function periodHighlights(db, { range = '30d', platform = null, gameId = null, weekStartsOn = 1, now, limit = 12 } = {}) {
+export function periodHighlights(db, { range = '30d', platform = null, gameId = null, weekStartsOn = 1, now, limit = 12, named = false } = {}) {
+  const unnamed = unnamedGames(db, named); // (named: the rarest achievement and the new games leave out hidden games, the counts do not)
   // an explicit `now` is part of the key; without one the answer holds until the next write (or day), like computeStats
-  return (gameId || now ? memo : libraryMemo)(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}`, () => {
+  return (gameId || now ? memo : libraryMemo)(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}${namedKey(unnamed)}`, () => {
     const { from, to } = resolveRange(range, now ?? Date.now(), weekStartsOn);
     const fromDay = dayKey(from); const toDay = dayKey(to);
     const pf = platform ? 'AND e.platform = ?' : '';
@@ -899,11 +902,11 @@ export function periodHighlights(db, { range = '30d', platform = null, gameId = 
     const ach = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.points), 0) points, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 ${pf} ${gf}`).get(from, to, ...pargs);
     const rarest = ach.n ? db.prepare(`SELECT a.name, a.rarity, a.grade, a.unlocked_at, g.title, g.id game_id FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ${pf} ${gf} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to, ...pargs) || null : null;
+      WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ${unnamed.size ? 'AND g.hidden = 0' : ''} ${pf} ${gf} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to, ...pargs) || null : null;
     const varied = db.prepare(`SELECT p.day, COUNT(DISTINCT p.game_id) games FROM play_days p
       WHERE p.excluded = 0 AND p.estimated = 0 AND p.day >= ? AND p.day <= ? ${platform ? 'AND p.platform = ?' : ''} ${gameId ? 'AND p.game_id = ?' : ''} GROUP BY p.day ORDER BY games DESC, p.day DESC LIMIT 1`).get(fromDay, toDay, ...pargs) || null;
     return {
-      new_games: { count: fresh.length, items: fresh.slice(0, limit).map((g) => ({ game_id: g.game_id, title: g.title, cover_url: g.cover_url, first_day: g.first })) },
+      new_games: { count: fresh.length, items: fresh.filter((g) => !unnamed.has(g.game_id)).slice(0, limit).map((g) => ({ game_id: g.game_id, title: g.title, cover_url: g.cover_url, first_day: g.first })) },
       achievements: { unlocked: ach.n, points: ach.points, games: ach.games, rarest },
       most_varied_day: varied && varied.games > 1 ? { day: varied.day, games: varied.games } : null,
     };

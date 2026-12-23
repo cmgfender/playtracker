@@ -108,11 +108,62 @@ test('the Apple TV shows neither its name, its cover nor its art, and every figu
   assert.ok(tv.unlocks.length === 5 && tv.unlocks.every((u) => u.title === 'Hades'));
   // the figures are the same
   const figures = (s) => [s.week.total_minutes, s.year_stats.total_minutes, s.year_stats.games_played, s.trophy_case.minutes, s.trophy_case.games, s.trophy_case.achievements, s.trophy_case.completed,
-    s.achievements.unlocked, s.achievements.completed_count, s.records.biggest_day, s.records.best_week, s.rarity, s.clock, s.heatmap, s.chapters.map((c) => [c.from, c.to, c.minutes])];
+    s.achievements.unlocked, s.achievements.completed_count, s.records.biggest_day, s.records.best_week, s.rarity, s.clock, s.heatmap, s.chapters.map((c) => [c.from, c.to, c.total_minutes])];
   assert.deepEqual(figures(tv), figures(open));
   // a chapter it led is one of varied play
   const led = tv.chapters.find((c) => c.from === open.chapters.find((x) => x.title === SECRET).from);
   assert.deepEqual([led.kind, led.title, led.name, led.cover], ['variety', null, null, null]);
   // the pages inside Vestigo still name it
   assert.equal((await h.get('/stats/trophy-case')).top_game.title, SECRET);
+});
+
+test('Year and Month in review do not name it, and every figure counts it', async () => {
+  await hide(false);
+  // it is new and finished in 2026, and the most played game of both years
+  await h.patch(`/games/${id}/dates`, { completed_on: '2026-06-11' });
+  const asks = ['/stats/year/2026', '/stats/year/2027', '/stats/month/2026-06', '/stats/month/2027-06'];
+  // what the page asks beside the year (it says so: other pages name every game)
+  const beside = ['/stats/achievements?range=year:2027', '/stats/timeline?range=year:2027&group=month', '/stats/records?range=year:2027'];
+  const read = async (list) => { const out = []; for (const u of list) out.push(await h.get(u)); return out; };
+  const open = await read(asks);
+  const openBeside = await read(beside);
+  for (const x of [...open, ...openBeside]) assert.ok(JSON.stringify(x).includes(SECRET), '(named while it is not hidden)');
+  await hide(true);
+  const now = await read(asks);
+  const nowBeside = await read(beside.map((u) => `${u}&hidden=unnamed`));
+  for (const x of [...now, ...nowBeside]) for (const s of [SECRET, 'Secret feat', `"game_id":${id},`, `"g":${id},`]) assert.ok(!JSON.stringify(x).includes(s), s);
+  const figures = (x) => ['total_minutes', 'tracked_minutes', 'estimated_minutes', 'sessions', 'games_played', 'days_played', 'longest_streak', 'busiest_day', 'new_games', 'finished', 'completed', 'platforms', 'months', 'days', 'best_month', 'previous']
+    .map((k) => x[k]).concat(x.achievements ? [x.achievements.unlocked, x.achievements.games, x.achievements.points] : []);
+  assert.deepEqual(now.map(figures), open.map(figures));
+  assert.equal(now[0].finished, 1);
+  assert.deepEqual(now[0].finished_list, []);
+  for (const x of now) assert.equal(x.top_games[0].title, 'Hades');
+  assert.equal(nowBeside[0].unlocked, openBeside[0].unlocked);
+  assert.equal(nowBeside[0].rarest[0].name, 'Escaped 0');
+  assert.equal(nowBeside[2].longest_session.title, 'Hades');
+  const all = (t) => t.eras.reduce((a, e) => a + e.total_minutes, 0);
+  assert.equal(all(nowBeside[1]), all(openBeside[1]));
+  const lanes = (t) => [...t.games, t.others].reduce((a, g) => a + [...g.tracked, ...g.estimated].reduce((x, y) => x + y, 0), 0);
+  assert.equal(lanes(nowBeside[1]), lanes(openBeside[1]));
+  // Insights still names it
+  assert.ok(JSON.stringify(await h.get(beside[2])).includes(SECRET));
+});
+
+test('the opening of the year says nothing of what a hidden game led', async () => {
+  const at = (m, d) => new Date(2024, m, d, 20).getTime();
+  const games = {};
+  for (const t of [SECRET, 'Celeste', 'Doom']) games[t] = (await h.post('/games', { title: `${t} 24`, merge: false })).id;
+  const play = (t, m, minutes) => h.post('/sessions', { game_id: games[t], minutes, started_at: at(m, 10) });
+  // January and March were the hidden game's, Celeste had a good part of January; autumn was Doom's
+  await play(SECRET, 0, 300); await play('Celeste', 0, 200);
+  await play(SECRET, 2, 400);
+  for (const m of [8, 9, 10]) await play('Doom', m, 200);
+  const words = async () => (await h.get('/stats/year/2024')).story.parts.map((p) => (typeof p === 'string' ? p : p.t || p.b)).join('');
+  assert.match(await words(), /^2024 opened with Secret Tool 24 and Celeste 24\. Doom 24 took the autumn\./);
+  await h.patch(`/games/${games[SECRET]}`, { hidden: true });
+  assert.match(await words(), /^2024 opened with Celeste 24\. Doom 24 took the autumn\. 3 new games\.$/);
+  await h.patch(`/games/${games.Celeste}`, { hidden: true });
+  assert.match(await words(), /^2024 began in January\. Doom 24 took the autumn\. 3 new games\.$/);
+  await h.patch(`/games/${games.Doom}`, { hidden: true });
+  assert.equal(await words(), '2024 began in January. 3 new games.');
 });

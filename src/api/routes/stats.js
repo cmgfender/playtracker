@@ -13,7 +13,7 @@ import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LE
 import { findings } from '../../services/findings.js';
 import { inTurns } from '../../services/turns.js';
 import { HttpError, routeId, toInt } from '../../util.js';
-import { estimatesParam, platformParam } from './common.js';
+import { estimatesParam, namedParam, HIDDEN_Q, platformParam } from './common.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -47,14 +47,14 @@ export function register(r, app, ctx) {
     returns: '{ year, total_minutes, ..., completed (games completed (100%) in the year), beaten (games beaten in it), finished (beaten or completed, a game once), '
       + 'finished_years (years with a dated finish, newest first, including years without playtime), '
       + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
-      + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
+      + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited. Hidden games count in every figure and are not named in it' });
   r.get('/api/v1/stats/month/:month', (c) => {
     const month = c.params.month === 'latest' ? latestMonth(db) : c.params.month;
     return monthInReview(db, month, { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
   }, { summary: 'Month in review. `month` is YYYY-MM, or `latest`: the last month that is over and has play (else this one)', query: { estimates: 'include|exclude' },
     returns: '{ month, current (still running: numbers so far), total_minutes, tracked_minutes, estimated_minutes, sessions, games_played, days_played, top_games, platforms, days: [{ day, minutes (tracked) }], '
       + 'busiest_day, longest_session, longest_streak (days in a row inside the month), new_games, new_game_list, achievements: { unlocked, points, games, rarest }, finished, finished_list (as /stats/year; a finish dated only by its year is in no month), '
-      + 'previous: { month, total_minutes, games_played, days_played } | null (the month before, to the same day while this one is running; null before tracking began), prev_month, next_month (nearest months with play, YYYY-MM or null) }' });
+      + 'previous: { month, total_minutes, games_played, days_played } | null (the month before, to the same day while this one is running; null before tracking began), prev_month, next_month (nearest months with play, YYYY-MM or null) }. Hidden games count in every figure and are not named in it' });
   r.get('/api/v1/stats/years', () => {
     // years with play that counts (an excluded entry's play is in no stats)
     const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)').get().d;
@@ -71,10 +71,10 @@ export function register(r, app, ctx) {
   });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');
-    return achievementStats(db, { range: c.query.range, group: c.query.group, platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100) });
+    return achievementStats(db, { range: c.query.range, group: c.query.group, platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100), named: namedParam(c.query) });
   }, {
     summary: 'Achievement / trophy stats for a range: unlocks per period, rarest unlocks, games completed, totals, completion of played games',
-    query: { range: '7d|30d|90d|365d|week|month|year|all|year:2026|month:2026-05 (default 30d)', group: 'day|week|month|year (default: by the range\'s length, as /stats)', platform: 'steam|xbox|psn', limit: 'rarest / completed list length (default 10, max 100)' },
+    query: { range: '7d|30d|90d|365d|week|month|year|all|year:2026|month:2026-05 (default 30d)', group: 'day|week|month|year (default: by the range\'s length, as /stats)', platform: 'steam|xbox|psn', limit: 'rarest / completed list length (default 10, max 100)', hidden: HIDDEN_Q },
     returns: '{ range: { from, to, label, group }, unlocked, points (gamerscore), grades: { platinum, gold, silver, bronze } - all unlocked in the range (all time: also those with no date, counted in undated); undated; '
       + 'series: [{ key, unlocked, points }] per group; rarest: [achievement + { game_id, title, cover_url }] unlocked in the range, rarest first; '
       + 'completed: [{ entry_id, game_id, title, cover_url, platform, total, unlocked, platinum, completed_at }] completed in the range, newest first; completed_count; '
@@ -113,10 +113,10 @@ export function register(r, app, ctx) {
       + 'totals: { tracked: number[keys], estimated: number[keys] } }',
   });
   r.get('/api/v1/stats/timeline', (c) => timeline(db, {
-    range: c.query.range || '365d', group: groupParam(c.query.group), limit: clamp(c.query.limit, 10, 1, 50), estimates: estimatesParam(c.query, settings), ...insightOpts(c),
+    range: c.query.range || '365d', group: groupParam(c.query.group), limit: clamp(c.query.limit, 10, 1, 50), estimates: estimatesParam(c.query, settings), named: namedParam(c.query), ...insightOpts(c),
   }), {
     summary: '"When did I play what": the top games of a range with minutes per week / month (swimlanes), the most played game of each month, and the range in eras',
-    query: { range: `${RANGE_Q} (default 365d)`, group: 'week|month (default: week up to 200 days, else month; day|year also accepted)', limit: 'games (default 10, max 50)', platform: '', estimates: EST_Q },
+    query: { range: `${RANGE_Q} (default 365d)`, group: 'week|month (default: week up to 200 days, else month; day|year also accepted)', limit: 'games (default 10, max 50)', platform: '', estimates: EST_Q, hidden: HIDDEN_Q },
     returns: '{ range: { from, to, label, group }, estimates, keys: string[], games_played, '
       + 'games: [{ game_id, title, cover_url, minutes, estimated_minutes, first_day, last_day (in the range), tracked: number[keys], estimated: number[keys] }] (most played first), '
       + 'others: { tracked: number[keys], estimated: number[keys] } (every other game together), '

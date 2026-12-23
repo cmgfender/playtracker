@@ -18,7 +18,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 import { assumedSql } from './assumed.js';
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, unnamedGames, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
+import { memo, unnamedGames, namedKey, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -370,8 +370,17 @@ export function platformSeries(db, { range = '30d', group, by = 'platform', game
 // =====================================================================================
 // 4. timeline: top games per bucket (swimlanes) + the most played game per month (eras)
 // =====================================================================================
-export function timeline(db, { range = '365d', group, limit = 10, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return keptUnmarkedMemo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}`, () => {
+/** An era as told when `unnamed` games are not named: one that such a game led is a stretch of varied play. */
+export const quietEra = (unnamed) => (e) => {
+  const seen = (list) => list.filter((g) => !unnamed.has(g.game_id));
+  if (e.kind === 'game' && unnamed.has(e.game_id)) return { ...e, kind: 'variety', game_id: null, title: null, cover_url: null, minutes: e.total_minutes, share: null, ordinal: null, color_index: null, alongside: [], games: seen(e.alongside) };
+  return { ...e, alongside: seen(e.alongside), games: seen(e.games) };
+};
+
+/** named: hidden games are in `others`, and lead no month or era by name. */
+export function timeline(db, { range = '365d', group, limit = 10, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), named: quiet = false } = {}) {
+  const unnamed = unnamedGames(db, quiet);
+  return keptUnmarkedMemo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}${namedKey(unnamed)}`, () => {
     const p = period(db, { range, now, weekStartsOn, platform, estimates });
     const g = ['day', 'week', 'month', 'year'].includes(group) ? group : (p.span <= 200 ? 'week' : 'month');
     const keys = emptySeries(p.from, p.to, g, weekStartsOn);
@@ -382,7 +391,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     // (the whole career: added up from the months Legends has read, when it has)
     const kept = range === 'all' && !platform && estimates === 'include' ? gameMonthsTo(db, p.toDay, { ifRead: true }) : null;
     const { games, leaders: months, span, segments: segs } = kept ? summarizePeriods(kept, monthsOf(p)) : gamePeriods(db, f, p);
-    const top = games.slice(0, limit);
+    const top = (unnamed.size ? games.filter((x) => !unnamed.has(x.game_id)) : games).slice(0, limit);
     const ids = top.map((t) => t.game_id);
     const lanes = new Map(top.map((t) => [t.game_id, { tracked: zeros(keys.length), estimated: zeros(keys.length) }]));
     if (ids.length) {
@@ -403,7 +412,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
 
     // the leader of each calendar month in the range
     const info = gameInfo(db, [...new Set([...ids, ...months.map((x) => x.game_id)])]);
-    const monthRows = months.map((x) => ({ month: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), month_minutes: r(x.total), share: share(x.m, x.total) }));
+    const monthRows = months.filter((x) => !unnamed.has(x.game_id)).map((x) => ({ month: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), month_minutes: r(x.total), share: share(x.m, x.total) }));
     const more = new Set(segs.flatMap((e) => [e.game_id, ...e.alongside.map((g) => g.game_id), ...e.games.map((g) => g.game_id)]).filter((id) => id != null && !info.has(id)));
     for (const [id, g] of gameInfo(db, [...more])) info.set(id, g);
     const named = (g) => ({ game_id: g.game_id, ...info.get(g.game_id), ...g });
@@ -419,7 +428,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
       })),
       others: { tracked: others.tracked.map((m) => Math.max(0, r(m))), estimated: others.estimated.map((m) => Math.max(0, r(m))) },
       months: monthRows,
-      eras,
+      eras: unnamed.size ? eras.map(quietEra(unnamed)) : eras,
       era_range: { from: span[0], to: span.at(-1), months: span.length },
     };
   });
@@ -843,8 +852,10 @@ export function recordBasics(db, { range = 'all', gameId = null, platform = null
   return { longest_session: longest, biggest_day: d.biggest_day, best_week: d.best_week, highlights: [favoriteWeekday(d.weekday, d.nights), timeOfDay(d.hours)].filter(Boolean) };
 }
 
-export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return (gameId ? keptMemo : keptUnmarkedMemo)(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
+/** named: no record is told of a hidden game by name (the longest session and most played are the first of a game that is not hidden). */
+export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), named = false } = {}) {
+  const unnamed = unnamedGames(db, named);
+  return (gameId ? keptMemo : keptUnmarkedMemo)(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}${namedKey(unnamed)}`, () => {
     const days = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
     const { p, all, inRange, weekday, nights, hours, streak } = days;
 
@@ -863,7 +874,7 @@ export function records(db, { range = 'all', group, gameId = null, platform = nu
     const g = group === 'month' || group === 'year' ? group : (p.span > 400 ? 'year' : 'month');
     const years = g === 'year' && !gameId && p.span > 365 && gameYears(db, p, { platform, estimates });
     const { games, leaders: per } = years ? summarizePeriods(years) : gamePeriods(db, f, p, g === 'year' ? 4 : 7);
-    const topRow = games[0];
+    const topRow = unnamed.size ? games.find((x) => !unnamed.has(x.game_id)) : games[0];
     const totals = { m: games.reduce((a, x) => a + x.m, 0), e: games.reduce((a, x) => a + x.e, 0), games: games.length };
     const info = gameInfo(db, [...new Set([topRow?.game_id, ...per.map((x) => x.game_id)].filter(Boolean))]);
 
@@ -875,15 +886,15 @@ export function records(db, { range = 'all', group, gameId = null, platform = nu
       sessions,
       days_played: [...inRange.values()].filter((m) => m >= 1).length,
       games_played: totals.games,
-      longest_session: days.longest_session,
-      first_session: firstS,
+      longest_session: unnamed.has(days.longest_session?.game_id) ? longestSession(db, days.p, { gameId, platform, named }) : days.longest_session,
+      first_session: unnamed.has(firstS?.game_id) ? null : firstS,
       biggest_day: days.biggest_day,
       best_week: days.best_week,
       best_month: days.best_month,
       longest_streak: streak.longest ? { days: streak.longest, from: addDays(streak.longest_end, -(streak.longest - 1)), to: streak.longest_end } : null,
       current_streak: days.current,
       most_played: topRow ? { game_id: topRow.game_id, ...info.get(topRow.game_id), minutes: r(topRow.m), estimated_minutes: r(topRow.e), share: share(topRow.m, totals.m) } : null,
-      most_played_by: { group: g, items: per.map((x) => ({ key: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), share: share(x.m, x.total) })) },
+      most_played_by: { group: g, items: per.filter((x) => !unnamed.has(x.game_id)).map((x) => ({ key: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), share: share(x.m, x.total) })) },
       weekday: weekday.map(r),
       hours: hours.map(r),
     };

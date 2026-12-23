@@ -1,7 +1,8 @@
 // Month in review (GET /stats/month/:month): Year in review for one month. Same rules as the year:
 // history from before tracking counts in the total and is told apart, days, streaks and sessions
-// rest on tracked play, and a finish counts by its date, never by when the record was edited.
-import { memo, computeStats, comparePeriod, periodHighlights, firstPlayedIn, dayKey, parseDay } from './stats.js';
+// rest on tracked play, a finish counts by its date, never by when the record was edited, and games
+// you hid count in every figure and are not named.
+import { memo, computeStats, hiddenGames, comparePeriod, periodHighlights, firstPlayedIn, dayKey, parseDay } from './stats.js';
 import { finishedIn } from './statusdates.js';
 import { HttpError } from '../util.js';
 
@@ -32,8 +33,9 @@ export function monthInReview(db, month, { weekStartsOn = 1, estimates = 'includ
   if (month > cur) throw new HttpError(400, 'That month has not started yet');
   return memo(db, `month:${month}:${weekStartsOn}:${estimates}`, () => {
     const range = `month:${month}`;
-    const s = computeStats(db, { range, group: 'day', weekStartsOn, estimates });
-    const h = periodHighlights(db, { range, weekStartsOn });
+    const s = computeStats(db, { range, group: 'day', weekStartsOn, estimates, named: true });
+    const h = periodHighlights(db, { range, weekStartsOn, named: true });
+    const unnamed = hiddenGames(db);
     const from = `${month}-01`;
     const to = `${month}-31`; // (days compare as text: past the end of a shorter month is harmless)
     const est = estimates === 'exclude' ? '= 0' : 'IN (0, 1)';
@@ -59,10 +61,10 @@ export function monthInReview(db, month, { weekStartsOn = 1, estimates = 'includ
       longest_session: s.longest_session,
       longest_streak: longestRun(days.filter((x) => x.minutes >= 1).map((x) => x.day)),
       new_games: fresh.length,
-      new_game_list: fresh.slice(0, 20).map((g) => ({ game_id: g.game_id, title: g.title, cover_url: g.cover_url, first: parseDay(g.first) })),
+      new_game_list: fresh.filter((g) => !unnamed.has(g.game_id)).slice(0, 20).map((g) => ({ game_id: g.game_id, title: g.title, cover_url: g.cover_url, first: parseDay(g.first) })),
       achievements: h.achievements,
       finished: new Set(done.map((x) => x.game_id)).size,
-      finished_list: done.slice(0, 50),
+      finished_list: done.filter((x) => !unnamed.has(x.game_id)).slice(0, 50),
       // the month before, like for like (a running month against the same part of the last one); null when
       // tracking had not begun, since that month holds less than was played
       previous: p && !p.before_tracking && p.total_minutes > 0 ? { month: p.range.fromDay.slice(0, 7), total_minutes: p.total_minutes, games_played: p.games_played, days_played: p.days_played } : null,
