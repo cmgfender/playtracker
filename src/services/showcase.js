@@ -16,7 +16,7 @@ import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
-import { dayKey, isKept, keptLibraryMemo, filter, playRows, playRange, playParts, playMemo, unlockMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
+import { dayKey, isKept, keptLibraryMemo, filter, playRows, playRange, playParts, playMemo, unlockMemo, unmarkedMemo, keptUnmarkedMemo, hiddenGames } from './stats.js';
 import { gameMonthsTo, playMonthsTo } from './play-months.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
@@ -73,14 +73,15 @@ const extrasKey = (now, weekStartsOn) => `showcase-extras:${dayKey(now)}:${weekS
 /** Are the TV's extra parts there already (isKept)? */
 export const extrasKept = (db, { weekStartsOn = 1, now = Date.now() } = {}) => isKept(db, extrasKey(now, weekStartsOn));
 /**
+ * What the TV shows is seen by the whole room: hidden games count in its figures and are never named.
  * The TV's extra parts: { trophy_case, records, series, comparisons }. Worked out once a day (or
  * after a write), like the trophy case and the records it reads.
  */
 export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) {
   return keptLibraryMemo(db, extrasKey(now, weekStartsOn), () => {
-    const tc = trophyCase(db, { now });
-    const rec = recordBasics(db, { range: 'all', estimates: 'exclude', weekStartsOn, now });
-    const fr = franchiseList(db, { now, limit: 3 }).items.filter((f) => f.minutes > 0).map((f) => ({
+    const tc = trophyCase(db, { now, named: true });
+    const rec = recordBasics(db, { range: 'all', estimates: 'exclude', weekStartsOn, now, named: true });
+    const fr = franchiseList(db, { now, limit: 3, named: true }).items.filter((f) => f.minutes > 0).map((f) => ({
       id: f.id, name: f.name, games: f.games, played: f.played, finished: f.finished, minutes: f.minutes,
       first_year: f.first_day ? Number(f.first_day.slice(0, 4)) : null, last_year: f.last_day ? Number(f.last_day.slice(0, 4)) : null, covers: f.covers.map(bigCover),
     }));
@@ -111,7 +112,7 @@ export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) 
     // the newest unlocks, every platform, with their icons
     const unlocks = db.prepare(`SELECT a.name, a.icon_url, a.rarity, a.unlocked_at, a.grade, a.points, e.platform, e.game_id, g.title FROM achievements a
       JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.unlocked_at IS NOT NULL AND a.unlocked_at <= ? ORDER BY a.unlocked_at DESC LIMIT 12`).all(now)
+      WHERE a.unlocked = 1 AND e.excluded = 0 AND g.hidden = 0 AND a.unlocked_at IS NOT NULL AND a.unlocked_at <= ? ORDER BY a.unlocked_at DESC LIMIT 12`).all(now)
       .map((u) => ({ ...u, icon_url: secure(u.icon_url), rarity: u.rarity != null ? Math.round(u.rarity * 10) / 10 : null }));
     return { trophy_case: tc, records: rec, series: fr, comparisons: comparisons(tc.minutes), clock, unlocks, rarity: raritySpread(db, { now }) };
   });
@@ -171,7 +172,7 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
     // led by a game outside the race still names the right game. Ties go to the lower id.
     const leaders = [];
     const lead = new Map();
-    const hidden = new Set(db.prepare('SELECT id FROM games WHERE hidden <> 0').all().map((g) => g.id));
+    const hidden = hiddenGames(db);
     for (const r of playRange(db, 'p', range, (from) => `SELECT substr(p.day, 1, 7) k, p.game_id, SUM(p.minutes) m ${from} GROUP BY k, p.game_id HAVING m > 0 ORDER BY k, m DESC, p.game_id`)) if (!lead.has(r.k) && !hidden.has(r.game_id)) lead.set(r.k, r);
     for (const k of months) {
       const r = lead.get(k);
@@ -379,11 +380,12 @@ export function lookback(db, { now = Date.now() } = {}) {
       if (m === m0 && y < y0) add(month, y, r.game_id, r.m);
       if (season.months.includes(m)) { const sy = seasonYear(y, m); if (sy < thisSeason) add(seas, sy, r.game_id, r.m); }
     }
+    const hidden = hiddenGames(db);
     const game = db.prepare('SELECT g.id, g.title, g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
     const shape = (map, extra) => [...map].sort((a, b) => b[0] - a[0]).map(([y, g]) => {
       const ranked = [...g].filter(([, m]) => m >= 1).sort((a, b) => b[1] - a[1]);
       const minutes = Math.round(ranked.reduce((a, [, m]) => a + m, 0));
-      const top = ranked.slice(0, 3).map(([id, m]) => { const x = game.get(id); return x ? { game_id: id, title: x.title, minutes: Math.round(m), cover: bigCover(x.cover_url) || (x.cover_image ? IGDB('t_1080p', x.cover_image) : null) } : null; }).filter(Boolean);
+      const top = ranked.filter(([id]) => !hidden.has(id)).slice(0, 3).map(([id, m]) => { const x = game.get(id); return x ? { game_id: id, title: x.title, minutes: Math.round(m), cover: bigCover(x.cover_url) || (x.cover_image ? IGDB('t_1080p', x.cover_image) : null) } : null; }).filter(Boolean);
       return { year: y, ...extra(y), minutes, games: ranked.length, top };
     }).filter((x) => x.minutes >= 10 && x.top.length).slice(0, 6);
     return {
@@ -401,7 +403,7 @@ export function lookback(db, { now = Date.now() } = {}) {
  *   chapters: [{ kind: game | variety | break, game_id, title, name ("The Witcher 3 months"; null unless game), cover, from, to (YYYY-MM), months, minutes, total_minutes, share, ordinal, games }] (the career's timeline eras, the last 12) }
  */
 export function legendsShowcase(db, settings, { now = Date.now() } = {}) {
-  const L = legends(db, settings, { now });
+  const L = legends(db, settings, { now, named: true });
   const total = L.career?.minutes || 0;
   const covers = (c) => (c || []).map(bigCover).filter(Boolean).slice(0, 3);
   const named = L.eras.filter((e) => e.minutes > 0).map((e) => ({ id: e.id, name: e.name, from_day: e.from_day, to_day: e.to_day || null, minutes: e.minutes, games: e.played, top: e.top, covers: covers(e.covers), suggested: false }));
@@ -412,11 +414,15 @@ export function legendsShowcase(db, settings, { now = Date.now() } = {}) {
   const out = [...gens, ...pick(L.trends, 1), ...pick(L.genres, 2), ...pick(L.makers, 1)]
     .map((c) => ({ kind: c.kind, id: c.id, name: c.name, tagline: c.tagline || null, minutes: c.minutes, games: c.played, from: c.from, to: c.to, top: c.top, covers: covers(c.covers), share: total ? Math.round((c.minutes / total) * 1000) / 10 : null }));
   // the career in chapters: the run of months a game led (or a varied stretch, or a break), oldest first
+  // (a chapter a hidden game led is one of varied play: its hours stay, its name does not)
+  const hidden = hiddenGames(db);
+  const seen = (list) => (list || []).filter((g) => !hidden.has(g.game_id));
+  const quiet = (e) => (e.kind === 'game' && hidden.has(e.game_id) ? { ...e, kind: 'variety', game_id: null, title: null, cover_url: null, ordinal: null, games: e.alongside } : e);
   const t = timeline(db, { range: 'all', group: 'month', limit: 1, now });
-  const chapters = (t.eras || []).filter((e) => e.kind !== 'break' || e.months >= 3).slice(-12).map((e) => ({
+  const chapters = (t.eras || []).map(quiet).filter((e) => e.kind !== 'break' || e.months >= 3).slice(-12).map((e) => ({
     kind: e.kind, game_id: e.game_id, title: e.title, name: e.kind === 'game' ? eraName(e.title, e.months) : null, cover: bigCover(e.cover_url), from: e.from, to: e.to, months: e.months,
     minutes: e.minutes, total_minutes: e.total_minutes, share: e.share, ordinal: e.ordinal,
-    games: (e.kind === 'game' ? e.alongside : e.games).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes, cover: bigCover(g.cover_url) })),
+    games: seen(e.kind === 'game' ? e.alongside : e.games).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes, cover: bigCover(g.cover_url) })),
   }));
   return { eras, legends: out, chapters };
 }

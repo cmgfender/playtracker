@@ -5,7 +5,7 @@
 // figures the read-only paths already show. Covers come at a widget's size, not a TV's.
 import { facts, playedOnThisDay, PLAYED_MIN } from './facts.js';
 import { brief } from './brief.js';
-import { computeStats, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
+import { computeStats, hiddenGames, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
 import { milestones } from './milestones.js';
 import { finishedIn } from './statusdates.js';
 import { finishForecast } from './forecast.js';
@@ -85,16 +85,16 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
   const cover = db.prepare('SELECT g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
   const coverOf = (id) => { const c = id == null ? null : cover.get(id); return c ? widgetCover(c.cover_url, c.cover_image) : null; };
   const b = brief(db, { now });
-  const live = nowPlaying.find((p) => p.game_id != null) || null;
+  const live = nowPlaying.find((p) => p.game_id != null && !hiddenGames(db).has(p.game_id)) || null;
 
   // the slower parts change only with the data or the day
   const daily = memo(db, `glance:${today}:${weekStartsOn}`, () => {
     const year = Number(today.slice(0, 4));
-    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now });
+    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now, named: true });
     const heat = heatmap(db, { year, estimates: 'exclude' });
     // (the games Year in review counts: by the same rule, or a widget and the page disagree)
     const finished = new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
-    const ms = milestones(db, { now, limit: 1 });
+    const ms = milestones(db, { now, limit: 1, named: true });
     const lb = lookback(db, { now });
     // Match the TV's priority. A trophy can stand on its own without inventing minutes.
     const anniversaries = facts(db, { now, weekStartsOn }).on_this_day.filter(f => f.title?.trim());

@@ -55,3 +55,40 @@ test('after a restart the TV showcase is put together from what was kept', async
     s.app.close();
   } finally { s?.app.close(); s?.app.server.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a game hidden before or after a restart is never named by what was kept', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-showcase-'));
+  const file = path.join(dir, 'vestigo.db');
+  const day = (ago) => dayKey(Date.now() - ago * 86_400_000);
+  const names = async (s, title) => JSON.stringify(await s.get('/showcase')).includes(title);
+  let s;
+  try {
+    s = await open(file, `${file}.answers`);
+    await s.send('POST', '/import', { games: ['Halo 3', 'Portal 2', 'Hades'].map((title, i) => ({
+      title, platform: i % 2 ? 'switch' : 'pc', playtime_minutes: 3000 - i * 900, sessions: [{ date: day(1 + i), minutes: 300 - i * 90 }, { date: day(500 + i), minutes: 400 - i * 90 }] })) });
+    assert.ok(await names(s, 'Halo 3') && await names(s, 'Portal 2'), 'both are named while neither is hidden');
+    const id = (title) => s.db.prepare('SELECT id FROM games WHERE title = ?').get(title).id;
+    const [halo, portal] = [id('Halo 3'), id('Portal 2')];
+
+    // hidden, and restarted before anything is read again
+    await s.send('PATCH', `/games/${halo}`, { hidden: true });
+    s.app.close();
+    s = await open(file, `${file}.answers`);
+    assert.equal(await names(s, 'Halo 3'), false, 'not from what was kept while it was seen');
+    // a second one, with answers kept while the first was hidden
+    await s.send('PATCH', `/games/${portal}`, { hidden: true });
+    s.app.close();
+    s = await open(file, `${file}.answers`);
+    assert.equal(await names(s, 'Halo 3') || await names(s, 'Portal 2'), false, 'nor what was kept with one hidden');
+    s.app.close();
+    s = await open(file, `${file}.answers`);
+    assert.equal(await names(s, 'Halo 3') || await names(s, 'Portal 2'), false, 'nor what was kept with both hidden');
+
+    // and shown again
+    await s.send('PATCH', `/games/${halo}`, { hidden: false });
+    s.app.close();
+    s = await open(file, `${file}.answers`);
+    assert.ok(await names(s, 'Halo 3'), 'back once it is shown again');
+    assert.equal(await names(s, 'Portal 2'), false);
+  } finally { s?.app.close(); s?.app.server.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -179,7 +179,7 @@ function chapters(db, today, byPlace) {
  * ended for you (legends/members.js); without them, by the platform each copy is on. Not the ones an era of yours already covers, nor those set aside.
  * [{ key, name, from (YYYY-MM-DD), to (YYYY-MM-DD | null: still going), minutes, why, game?: { id, title, cover_url } }]
  */
-export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, consoleEnds = null, limit = 4 } = {}) {
+export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, consoleEnds = null, limit = 4, unnamed = null } = {}) {
   const { months, gameRuns } = chapters(db, today, !!places);
   if (!months.size) return [];
   const nowYm = ym(today.slice(0, 7));
@@ -187,6 +187,7 @@ export function suggestEras(db, settings, { today, platformName = (p) => p, plac
   const title = db.prepare('SELECT id, title, cover_url FROM games WHERE id = ?');
   const seen = new Set();
   for (const c of gameRuns) {
+    if (unnamed?.has(c.game_id)) continue; // (such an era is called after its game)
     const g = title.get(c.game_id);
     if (!g) continue;
     const { months: n, mine, all, played, led } = c;
