@@ -425,9 +425,9 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
 function heatColor(max) {
   const levels = [0, 0.15, 0.35, 0.6, 1];
   return (m) => {
-    if (!m) return 'var(--bg2)';
+    if (!m) return 'var(--track)';
     const lvl = levels.findIndex((l) => m / max <= l);
-    return `color-mix(in srgb, var(--accent-mark) ${[0, 30, 50, 75, 100][lvl < 0 ? 4 : lvl]}%, var(--bg2))`;
+    return `color-mix(in srgb, var(--accent-mark) ${[0, 30, 50, 75, 100][lvl < 0 ? 4 : lvl]}%, var(--track))`;
   };
 }
 
@@ -471,7 +471,7 @@ export function donut(segments, { label = '', sub = '', title = 'Share' } = {}) 
     return el;
   }).join('');
   const aria = `${title}: ${segments.map((s) => `${s.label} ${Math.round((s.value / total) * 100)}%`).join(', ')}`;
-  return `<svg viewBox="0 0 140 140" role="img" aria-label="${esc(aria)}"><circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--bg2)" stroke-width="16"/>${arcs}
+  return `<svg viewBox="0 0 140 140" role="img" aria-label="${esc(aria)}"><circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--track)" stroke-width="16"/>${arcs}
     <text x="70" y="68" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="800">${esc(label)}</text>
     <text x="70" y="86" text-anchor="middle" fill="var(--muted)" font-size="12">${esc(sub)}</text></svg>`;
 }
@@ -668,7 +668,7 @@ registerChart('lanes', ({ labels, rows }, opts, box) => {
     const room = rowH - 10;
     const max = r.others ? peak(r) : gmax;
     const t = r.title.length > fit ? `${r.title.slice(0, fit - 1).trimEnd()}…` : r.title;
-    lanes += `<rect x="${x0}" y="${y + 2}" width="${r1(plotW)}" height="${rowH - 4}" rx="5" fill="var(--bg2)"/><text class="lane-t${r.others ? ' others' : ''}" x="0" y="${r1(y + rowH / 2 + 4)}">${esc(t)}</text>`;
+    lanes += `<rect x="${x0}" y="${y + 2}" width="${r1(plotW)}" height="${rowH - 4}" rx="5" fill="var(--track)"/><text class="lane-t${r.others ? ' others' : ''}" x="0" y="${r1(y + rowH / 2 + 4)}">${esc(t)}</text>`;
     for (let i = 0; i < n; i++) {
       const tr = r.tracked[i] || 0; const es = r.estimated[i] || 0;
       if (tr + es <= 0) continue;
