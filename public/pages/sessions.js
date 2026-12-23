@@ -1,4 +1,4 @@
-import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, fail, state, plural } from '../app.js';
+import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, fail, state, plural, outdated } from '../app.js';
 import { sessionItem, sessionRows, sameLaunches, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
 
@@ -201,6 +201,7 @@ export async function sessions(view, stale) {
       cursor = null;
       if (selecting) $('#s-bulk-n').textContent = '0 selected';
       list.inert = true;
+      if (all.length) outdated(true, list, $('#s-count'));
     }
     try { r = initial ?? await fetchPage(reset); }
     catch (err) {
@@ -215,7 +216,7 @@ export async function sessions(view, stale) {
       showRetry();
       fail(err);
       return;
-    } finally { if (my === seq) loading = false; }
+    } finally { if (my === seq) { loading = false; outdated(false, list, $('#s-count')); } }
     if (my !== seq || stale()) return;
     const more = !reset && all.length;
     retry = null;

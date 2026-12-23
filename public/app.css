@@ -1274,6 +1274,11 @@ kbd svg { width: 11px; height: 11px; }
 .pal-opt .sub { display: flex; white-space: normal; overflow-wrap: anywhere; }
 .pal-opt.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 2px var(--accent-ink); }
 .pal-none { padding: 22px 8px; color: var(--muted); text-align: center; }
+.pal-wait { opacity: 0; animation: arrive .2s .3s forwards; } /* (only when the answer takes a moment) */
+@keyframes arrive { to { opacity: 1; } }
+/* results from before a new search or filter, while the server is slow to answer it (app.js, outdated) */
+.outdated { animation: outdated .2s .3s forwards; }
+@keyframes outdated { to { opacity: .35; } }
 .pal-foot { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 8px 2px; border-top: 1px solid var(--line); margin-top: 8px; }
 .pal-foot span { display: inline-flex; align-items: center; gap: 4px; }
 @media (max-width: 600px) {
