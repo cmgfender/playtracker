@@ -35,9 +35,6 @@ export function fmtMin(m, { short = false, precise = false } = {}) {
   return r ? `${hours}h ${r}m` : `${hours}h`;
 }
 
-// A time drawn as a big figure: the numbers lead and their h and m sit back. It still reads "1h 30m".
-export const bigTime = (text) => String(text).replace(/(\d)([hm])\b/g, '$1<small class="u">$2</small>');
-
 /** "1 session", "3 sessions" (or a custom plural: plural(n, 'entry', 'entries')). */
 export const plural = (n, word, many = `${word}s`) => `${typeof n === 'number' ? n.toLocaleString() : n} ${n === 1 ? word : many}`;
 
@@ -45,6 +42,9 @@ export function fmtHours(m, digits = 1) {
   const h = (Number(m) || 0) / 60;
   return h >= 100 ? Math.round(h).toLocaleString() : h.toFixed(h >= 10 ? 0 : digits).replace(/\.0$/, '');
 }
+
+// A time drawn as a big figure: the numbers lead and their h and m sit back. It still reads "1h 30m".
+export const bigTime = (text) => String(text).replace(/(\d)([hm])\b/g, '$1<small class="u">$2</small>');
 
 // A long time in whole units, the same wherever it is said: months up to two years, then years.
 // (Rounding made 22 months "2 years" in one place and "a year" in another.)
