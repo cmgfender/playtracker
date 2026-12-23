@@ -247,7 +247,9 @@ document.addEventListener('error', (e) => {
   IMG_FAIL[t.dataset.fail]?.(t);
 }, true);
 document.addEventListener('load', (e) => {
-  if (e.target?.tagName === 'IMG' && 'fade' in e.target.dataset) e.target.classList.add('ok');
+  if (e.target?.tagName !== 'IMG' || !('fade' in e.target.dataset)) return;
+  e.target.classList.add('ok');
+  drawn.add(e.target.getAttribute('src'));
 }, true);
 // buttons and links that used inline onclick: data-reload, data-back (history back when there is one)
 document.addEventListener('click', (e) => {
@@ -261,11 +263,14 @@ document.addEventListener('click', (e) => {
   else navigate(el.getAttribute('href') || '/library', { replace: true });
 }, true);
 
+/** Covers this page has drawn: the browser still holds them, so a page drawn again shows them at once, with no fade from their placeholders. */
+const drawn = new Set();
 /** Cover art, or a tinted placeholder (colours from app.css, per theme) with the title and a monogram. */
 export function cover(g, cls = '', style = '') {
   const title = g.title || '';
   const full = title.length > 28 ? title.split(/\s+/).slice(0, 4).join(' ') : title;
-  const img = g.cover_url ? `<img loading="lazy" decoding="async" ${imgSrc(g.cover_url)} alt="" data-fade data-fail="remove">` : '';
+  const how = drawn.has(sized(g.cover_url)) ? 'class="ok" decoding="sync"' : 'loading="lazy" decoding="async"';
+  const img = g.cover_url ? `<img ${how} ${imgSrc(g.cover_url)} alt="" data-fade data-fail="remove">` : '';
   return `<div class="cover ${cls}" style="--ph-h:${coverHue(title)};${style}"><div class="ph"><span class="full">${esc(full)}</span><span class="ini">${esc(monogram(title))}</span></div>${img}</div>`;
 }
 
@@ -507,6 +512,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
 // each answer (IndexedDB), for when the server is out of reach. The library on the iPhone needs none.
 const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
 let offlineDb = null;
+let offlineOpened = false;
 const gameRequest = globalThis.vestigoGameRequests();
 
 // Read only matching lists and detail variants, in a single transaction.
@@ -637,7 +643,7 @@ function openOffline() {
     try {
       const r = indexedDB.open('vestigo-offline', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('answers');
-      r.onsuccess = () => resolve(r.result);
+      r.onsuccess = () => { offlineOpened = true; resolve(r.result); };
       r.onerror = r.onblocked = () => resolve(null);
     } catch { resolve(null); }
   });
@@ -657,11 +663,14 @@ async function offlineCopy(path) {
   if (!library) return null;
   // A network timeout cannot interrupt a stalled IndexedDB open or read.
   // Let the user retry even if WebKit never completes the storage request.
+  // The first open after a cold start can take seconds on a busy phone: giving
+  // up on it early would lock a library that is saved.
+  const limit = offlineOpened ? 2000 : 6000;
   let timer;
   try {
     return await Promise.race([
       readOfflineCopy(path, library),
-      new Promise(resolve => { timer = setTimeout(() => resolve(null), 2000); }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), limit); }),
     ]);
   } finally { clearTimeout(timer); }
 }
@@ -995,6 +1004,11 @@ const bigType = () => document.documentElement.classList.toggle('big-type', pars
 bigType();
 addEventListener('resize', bigType);
 document.addEventListener('visibilitychange', bigType); // Dynamic Type changed in Settings while the app was away
+// ... or over the open app, from Control Center: nothing is told, but a box one rem wide changes its size
+if (window.vestigoApp && typeof ResizeObserver === 'function') {
+  const rem = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'rem', ariaHidden: 'true' }));
+  new ResizeObserver(bigType).observe(rem);
+}
 // WebKit on iOS shows :active (the pressed look of buttons, tabs and cards) only once a touch listener exists
 document.addEventListener('touchstart', () => {}, { passive: true });
 export const state = { needLogin: false, authEnabled: false, settings: null, syncing: false, syncNames: [], view: null, offline: null, badges: {}, latestYear: new Date().getFullYear(), installPrompt: null };
@@ -1095,10 +1109,10 @@ async function switchTab(href) {
 
 async function returnToPage(y) {
   const pending = route({ focus:true });
-  const revision = renderSeq;
+  const revision = routed; // (renderSeq only moves once a slide has begun)
   await pending;
-  if (revision === renderSeq && window.vestigoApp && !state.needLogin && y != null) {
-    window.scrollTo({ top:y });
+  if (revision === routed && window.vestigoApp && !state.needLogin && y != null) {
+    scrollBack(y);
     keepPlace();
   }
 }
@@ -1338,8 +1352,12 @@ function backLabel() {
 }
 /** In the iOS app: a page below a tab's first page (Back in the bar; no section chips or in-page Back). */
 const isPushed = (name) => !!window.vestigoApp && !!name && (!ROOT_VIEWS.has(name) || (history.state?.n || 0) > 0);
-function appChrome(name) {
-  if (!window.vestigoApp) return;
+let chromeAt = null; // the page the bar speaks for
+const chromeKey = () => `${current()} ${history.state?.tab} ${history.state?.n || 0}`;
+/** `loading`: the page is still on its way in, with only its placeholder on screen. */
+function appChrome(name, loading = false) {
+  if (!window.vestigoApp || (loading && chromeAt === chromeKey())) return;
+  chromeAt = chromeKey();
   const bar = $('#app .topbar');
   if (!bar) return;
   const pushed = isPushed(name);
@@ -1349,7 +1367,8 @@ function appChrome(name) {
   // as an iOS navigation bar: no logo, the page's name once its large heading has scrolled away
   title.hidden = false;
   bar.querySelector('.brand').hidden = true;
-  title.textContent = barTitle();
+  // (a game or series says its name once it is here)
+  title.textContent = loading && name !== 'dashboard' && name !== 'wrapped' && !PAGE_TITLES[name] ? '' : barTitle();
   bar.classList.toggle('pushed', pushed);
   bar.classList.toggle('under', window.scrollY > 2);
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
@@ -1419,12 +1438,21 @@ async function startMove() {
   return move;
 }
 let lastMove = null;
+/** To a place the page was left at. Rows off screen only guess their height, so all are measured first, or it lands rows away. */
+function scrollBack(y) {
+  const view = $('#view');
+  if (y) {
+    view?.classList.add('measured');
+    requestAnimationFrame(() => requestAnimationFrame(() => view?.classList.remove('measured')));
+  }
+  window.scrollTo({ top: y });
+}
 /** Put the new page in place, at the scroll it opens at when it slides in. */
 function swapPage(view, move) {
   showView(view);
   if (!move || move.done) return;
   move.done = true;
-  window.scrollTo({ top: move.y });
+  scrollBack(move.y);
   coversReady(view).then(move.release);
 }
 /** The covers in sight, drawn before the page slides in: a picture waits for the screen to be drawn, which the move holds. */
@@ -1438,8 +1466,10 @@ function coversReady(view) {
 }
 
 let renderSeq = 0;
+let routed = 0; // pages asked for, counted at once
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
+  routed++;
   if (state.needLogin) { slide = null; return render(); }
   const move = slide ? await startMove() : null;
   if (state.needLogin) { move?.release(); return render(); } // (signed out while the move began)
@@ -1485,6 +1515,7 @@ export async function route({ focus = false } = {}) {
       if (stale()) return;
       if (!view.firstElementChild) view.innerHTML = skeleton(name);
       swapPage(view, move);
+      appChrome(name, true);
     }, 150);
     const load = loadingView = { live: false, saved: false };
     try {
@@ -1657,7 +1688,7 @@ export function rerender() {
         field.dispatchEvent(new Event('input', {bubbles:true}));
       }
     }
-    window.scrollTo({ top: y });
+    scrollBack(y);
     if (!key || document.activeElement?.closest('.overlay')) return;
     const view = $('#view');
     const same = [...view.querySelectorAll(key.sel)].find((x) => key.text === undefined || x.textContent.trim() === key.text);

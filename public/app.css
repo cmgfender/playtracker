@@ -83,7 +83,8 @@
 [hidden] { display: none !important; } /* `hidden` beats any display rule (e.g. .list) */
 /* type is in rem, so it follows the reader's own text size: the browser's setting on the web, and
    Dynamic Type inside the iOS app (html.in-app takes the system body size) */
-html { font-size: 100%; }
+/* (turning an iPhone sideways and back would leave some words enlarged) */
+html { font-size: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html.in-app { font: -apple-system-body; }
 /* inside the iOS app: fields at 16px or more (iOS zooms into smaller ones), no double-tap zoom, and
    controls that don't select their label or open a callout on a long press (text you read still can) */
@@ -527,6 +528,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .item .sub { font-size: 0.7812rem; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* long lists: rows off screen skip layout and paint; the inline padding keeps focus rings inside the row's paint box */
 .list > .item { content-visibility: auto; contain-intrinsic-block-size: auto 48px; padding-inline: 4px; margin-inline: -4px; }
+.measured .list > .item { content-visibility: visible; } /* (app.js scrollBack) */
 /* A game shows at most ten recent sessions. Lay them out immediately so
    wrapped dates and badges don't move the content below when scrolling. */
 #g-sessions > .item { content-visibility: visible; }
@@ -1219,8 +1221,8 @@ kbd svg { width: 11px; height: 11px; }
 .hero-split .legend { margin-top: 8px; gap: 4px 10px; }
 .hero-split .legend b { color: var(--text); font-variant-numeric: tabular-nums; }
 .hero-act { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--line) 80%, transparent); }
-.hero-act #g-status-sel { width: auto; min-width: 140px; }
-@media (max-width: 600px) { .hero-act .grow { display: none; } .hero-act #g-log { flex: 1 1 100%; } }
+.hero-act select { width: auto; min-width: 140px; }
+@media (max-width: 600px) { .hero-act .grow { display: none; } .hero-act .g-log { flex: 1 1 100%; } }
 .kpis.k2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .kpis.k2 .kpi:first-child { grid-column: auto; }
 :is(.kpis.k4, .kpis.k2).strip { gap: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 16px; overflow: hidden; }
@@ -2973,7 +2975,7 @@ html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-
 html.read-only :is(a[href^="/librarian"], #g-fix, #g-fix-jump, #dash-custom3, #lo-dismiss, #acc-add, [data-sync], .acct [data-edit], .acct [data-toggle],
   #sys-reinfer, #log-clear, #lg-edit, #lg-del, #lg-suggested, #lg-eras:has(> .lg-empty), [data-era-add], [data-add-game], .sg-act [data-sg-act]:not([data-sg-act="again"]),
   .set-row:not([data-open="ios-app"], [data-open="export"], [data-open="help"])) { display: none !important; }
-html.read-only .card:has(> #g-notes:placeholder-shown) { display: none; }
+html.read-only :is(.card:has(> #g-notes:placeholder-shown), .onboard) { display: none; }
 html.read-only .set-group:not(:has([data-open="ios-app"], [data-open="export"], [data-open="help"])) { display: none; }
 html.read-only .tabbar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 html.read-only :is(.play-row, #g-status-sel, #g-stars, #g-fav, .sd-row, .ach-gh-link[data-edit-session]) { pointer-events: none; }
@@ -4037,5 +4039,24 @@ html.in-app .input:is([type="date"], [type="time"], [type="datetime-local"]) { -
 html.in-app .input::-webkit-date-and-time-value { text-align: left; }
 /* a sitting's launches go below its time before they are cut */
 html.in-app:not(.big-type) .sess .sub:has(.badge.launches) { flex-wrap: wrap; row-gap: 2px; }
+/* an app's words aren't picked up by a held finger, as a web page's are; what's typed or worth copying is */
+html.in-app body { -webkit-user-select: none; user-select: none; }
+html.in-app :is(input, textarea, code, pre, .mono, [contenteditable]) { -webkit-user-select: text; user-select: text; }
+/* on its side, an iPhone's camera and rounded corners stay clear of the menu and the page */
+@media (min-width: 861px) {
+  html.in-app .shell { grid-template-columns: calc(240px + env(safe-area-inset-left, 0px)) minmax(0, 1fr); }
+  html.in-app .side { padding-left: max(14px, env(safe-area-inset-left)); }
+  html.in-app .main { padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
+  html.in-app .offline-bar { left: calc(240px + env(safe-area-inset-left, 0px)); padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
+}
+@media (hover: none) { html.in-app .side-search kbd { display: none; } } /* (no keyboard to press it on) */
+/* the largest text: two covers across, so names and badges have room, and a page's line never outgrows its title */
+@media (max-width: 600px) { html.in-app.big-type .lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+html.in-app.big-type .page-h p { font-size: min(.9375rem, 28px); }
+html.in-app.big-type .tile .flags .badge { font-size: min(.6875rem, 18px); }
+/* a link tapped has no gray box, and no underline left on it: those are a browser's */
+html.in-app a { -webkit-tap-highlight-color: transparent; }
+@media (hover: none) { html.in-app :is(.sg-title a, .lo-go nav a, .ach-gh-link, .era-t > a, .wk7-top a, .rec a.rv, .hlc a.rv, .lr-matches a):hover { text-decoration: none; } }
+.rem { position: absolute; top: 0; left: 0; width: 1rem; height: 0; visibility: hidden; } /* (app.js: the text size, watched) */
 /* iOS draws the pull to refresh */
 html.native-refresh .ptr { display: none; }

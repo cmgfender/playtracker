@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
   esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
-  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
@@ -690,7 +690,8 @@ function quickLog(game, onDone) {
     }
     const platforms = (g.platforms || []).filter(p => p !== 'manual' || g.platforms.length === 1);
     return { id: g.id, title: g.title, platform: g.manual_system || platforms.map(p => plat(p).label).join(' · '),
-      time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite };
+      time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite,
+      ...(/^https:\/\//.test(g.cover_url || '') ? { cover: sized(g.cover_url, 128) } : {}) };
   };
   let closed = false;
   const expired = { error: 'Your library changed. Close this sheet and reopen Add play.', blocked: true };

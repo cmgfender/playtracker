@@ -42,6 +42,8 @@ describe('the iPhone app draws the bars', UI, () => {
       assert.deepEqual(s.tabs.map((t) => t.label), ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You']);
       assert.deepEqual(s.tabs.filter((t) => t.active).map((t) => t.id), ['/library']);
       assert.deepEqual(s.buttons.map((b) => b.id), ['add', 'search', 'settings']);
+      assert.match(s.ground, /^#[0-9a-f]{6}$/);
+      assert.notEqual(s.ground, s.tint);
       assert.equal(s.back, null);
       assert.equal(s.covered, false);
       assert.equal(s.dark, false);

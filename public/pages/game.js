@@ -411,7 +411,7 @@ export async function game(view, id, stale) {
         ${singleMemory ? '<button type="button" class="btn primary" id="g-fill-hours">Add hours</button>' : ''}
         <span class="hero-play">
           ${state.runtime !== 'ios' ? `<a class="btn ghost" href="/captures?game=${g.id}" data-link>${icon('captures')}Captures</a>` : ''}
-          <button class="btn${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
+          <button class="btn g-log${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
         </span>
       </div>
     </div>

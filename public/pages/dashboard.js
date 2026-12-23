@@ -334,7 +334,7 @@ export async function dashboard(view, stale) {
     knownPlatNames = platNames;
     const ck = await checklistData(d.accounts, false, { platNames });
     if (stale()) return;
-    view.innerHTML = `<div class="page-h"><div><h1>Welcome to ${BRAND.name}</h1><p>${ck.accounts.length ? 'You can also add games by hand at any time.' : 'Build your play history. Connecting an account is optional.'}</p></div></div>
+    view.innerHTML = `<div class="page-h"><div><h1>Welcome to ${BRAND.name}</h1><p>${window.vestigoApp?.readOnly ? 'No games here yet. Subscribe to start your library.' : ck.accounts.length ? 'You can also add games by hand at any time.' : 'Build your play history. Connecting an account is optional.'}</p></div></div>
       <div class="card onboard fade-in"><div id="checklist">${checklist(ck, { first: true })}</div></div>`;
     bindChecklist(view, false, syncing);
     return;
