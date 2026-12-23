@@ -165,7 +165,8 @@ test('no kept answer reads a column its rule does not name', { skip: typeof Data
   const copies = all('entries', ['id', 'game_id', 'platform', 'excluded']);
   const counted = ['session_id', 'entry_id', 'day', 'minutes', 'estimated', 'excluded', 'platform', 'basis', 'ends'];
   const may = {
-    playMemo: play, unlockMemo: [...unlocks, ...copies], sittingMemo: [...play, ...copies], listMemo: unlocks, sessionMemo: of('sittings'), titleMemo: of('titles', 'tags'), ownedMemo: [...play, ...unlocks, ...of('owned')],
+    playMemo: play, unlockMemo: [...unlocks, ...copies], sittingMemo: [...play, ...copies], listMemo: unlocks, sessionMemo: [...of('sittings'), 'sessions.sort_time'], titleMemo: of('titles', 'tags'), ownedMemo: [...play, ...unlocks, ...of('owned')],
+    // (sort_time is worked out by SQLite from columns the rule names)
     // (of these the days of play too: what tells no game from another names none, a copy's own days not whether it counts)
     daysMemo: all('play_days', ['session_id', 'entry_id', 'day', 'minutes', 'estimated', 'excluded']), countedMemo: [...play, ...all('play_days', counted)],
     countedSittingMemo: [...play, ...all('entries', ['id', 'platform', 'excluded']), ...all('play_days', counted), ...all('play_hours', ['session_id', 'hour'])],
