@@ -67,7 +67,7 @@ export const tetrio = {
     }
     if (r?.success === false && /no such user|not exist|not found/i.test(r.error?.msg ?? '')) throw missing();
     const me = r?.data;
-    if (r?.success !== true || !me?._id) throw new ProviderError('TETR.IO did not answer with your profile. Your saved time is unchanged. Try syncing again later.');
+    if (r?.success !== true || !/^[\w-]{1,100}$/.test(typeof me?._id === 'string' ? me._id : '')) throw new ProviderError('TETR.IO did not answer with your profile. Your saved time is unchanged. Try syncing again later.');
     const id = String(me._id);
     const was = account.state?.user_id;
     const state = { ...account.state, user_id: id, persona: text(me.username, 40), account_created_at: time(me.ts) ?? undefined };
