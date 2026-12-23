@@ -254,7 +254,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
       const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices, extId);
       if (copy) {
-        const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap });
+        const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap, extId });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
         continue;
       }
