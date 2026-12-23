@@ -35,9 +35,9 @@ function client(config, fetch) {
   return async function ask(method, path, body, also = []) {
     const { status, data } = await request(`${config.api}/api/docs/${config.doc}${path}`, { name: 'Grist', method, body, fetch, also: [400, 401, 403, 404, ...also], headers: { Authorization: `Bearer ${config.token}` } });
     const says = String(data?.error || '').slice(0, 200).replace(/[.\s]+$/, '');
-    if (status === 401 || (status === 400 && /api key/i.test(says))) throw new ReportError('Grist turned down the API key');
-    if (status === 403) throw new ReportError('Grist does not let this API key change that document. It needs to be an editor or the owner');
-    if (status === 404 && !also.includes(404)) throw new ReportError('Grist has no document at that link, or this API key can’t see it');
+    if (status === 401 || (status === 400 && /api key/i.test(says))) throw new ReportError('Grist turned down the API key', { field: 'token' });
+    if (status === 403) throw new ReportError('Grist does not let this API key change that document. It needs to be an editor or the owner', { field: 'token' });
+    if (status === 404 && !also.includes(404)) throw new ReportError('Grist has no document at that link, or this API key can’t see it', { field: 'link' });
     if (status === 400 && !also.includes(400)) throw new ReportError(`Grist did not accept that${says ? `: ${says}` : ''}`);
     return { status, data, says };
   };
@@ -89,7 +89,7 @@ export const grist = {
     const u = new URL(whole);
     // https://team.getgrist.com/<document>/<name>, http://server/o/<team>/<document>/<name>, or /doc/<document>
     const m = /^(.*?\/o\/[^/]+|)\/(?:doc\/)?([A-Za-z0-9~_-]{6,80})(?:\/|$)/.exec(u.pathname);
-    if (!m || /^(?:o|p|ws|api|account|admin|login|signin)$/i.test(m[2])) throw new ReportError('That is not a link to a Grist document. Open the document first, then copy the address', { status: 400 });
+    if (!m || /^(?:o|p|ws|api|account|admin|login|signin)$/i.test(m[2])) throw new ReportError('That is not a link to a Grist document. Open the document first, then copy the address', { status: 400, field: 'address' });
     return { link: whole, api: `${u.origin}${m[1]}`, doc: m[2], token: String(config.token || '').replace(/^Bearer\s+/i, '') };
   },
   where: (config) => `${new URL(config.link).host}, document ${config.doc.slice(0, 12)}`,

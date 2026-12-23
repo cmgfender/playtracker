@@ -39,7 +39,7 @@ export function snapshot(db, { playing = [], from = 'server', now = Date.now() }
 /** Our integration says so in its answer. Home Assistant itself answers "fine" to any webhook, also a wrong one. */
 async function post(config, body, fetch) {
   const answer = await request(config.url, { name: 'Home Assistant', fetch, body });
-  if (answer?.vestigo !== true) throw new ReportError(`${hostOf(config.url)} answered, but not the Vestigo integration. Check that it is added in Home Assistant, and copy its link again`);
+  if (answer?.vestigo !== true) throw new ReportError(`${hostOf(config.url)} answered, but not the Vestigo integration. Check that it is added in Home Assistant, and copy its link again`, { field: 'url' });
 }
 
 export const homeassistant = {
@@ -62,7 +62,7 @@ export const homeassistant = {
   check(config) {
     const url = address(config.url);
     const u = new URL(url);
-    if (!/\/api\/webhook\/[^/]+$/.test(u.pathname) && !(u.hostname === 'hooks.nabu.casa' && u.pathname.length > 1)) throw new ReportError('A Home Assistant link has /api/webhook/ in it. Copy it from the Vestigo integration again', { status: 400 });
+    if (!/\/api\/webhook\/[^/]+$/.test(u.pathname) && !(u.hostname === 'hooks.nabu.casa' && u.pathname.length > 1)) throw new ReportError('A Home Assistant link has /api/webhook/ in it. Copy it from the Vestigo integration again', { status: 400, field: 'url' });
     return { url };
   },
   where: (config) => new URL(config.url).host,

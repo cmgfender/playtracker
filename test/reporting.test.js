@@ -79,6 +79,25 @@ test('a failed try names the box it is about', async () => {
   await assert.rejects(r.test('shelf', { url: 'https://shelf.test' }), (err) => err.field === 'token');
 });
 
+test('what is wrong with the details of a real service is said at its own box', async () => {
+  const { db, settings } = library(); let answer = () => Response.json({});
+  const r = new Reporting({ db, settings, fetch: async (url) => answer(new URL(url)) });
+  const at = (id, config) => r.test(id, config).then(() => assert.fail(`${id} passed`), (err) => err.field);
+  assert.equal(await at('homeassistant', { url: 'http://ha.test:8123' }), 'url');
+  assert.equal(await at('homeassistant', { url: 'http://ha.test:8123/api/webhook/gone' }), 'url');
+  assert.equal(await at('airtable', { base: 'https://airtable.com/', token: 'T' }), 'base');
+  assert.equal(await at('discord', { link: 'https://example.test/x' }), 'link');
+  assert.equal(await at('slack', { link: 'https://example.test/x' }), 'link');
+  assert.equal(await at('romm', { url: 'http://romm.test', token: 'two words' }), 'token');
+  const matrix = { url: 'http://m.test', room: '#games:m.test', token: 'T' };
+  assert.equal(await at('matrix', { ...matrix, room: 'games' }), 'room');
+  answer = (u) => (u.pathname.endsWith('/whoami') ? Response.json({ user_id: '@me:m.test' }) : Response.json({ errcode: 'M_NOT_FOUND' }, { status: 404 }));
+  assert.equal(await at('matrix', matrix), 'room');
+  const grist = { link: 'https://docs.getgrist.com/abcdefghijkl/Games', token: 'T' };
+  assert.equal(await at('grist', { ...grist, link: 'https://docs.getgrist.com' }), 'link');
+  for (const [status, box] of [[401, 'token'], [403, 'token'], [404, 'link']]) { answer = () => Response.json({}, { status }); assert.equal(await at('grist', grist), box); }
+});
+
 test('a saved token is kept, hidden, and never goes to another address', async () => {
   const { db, add, settings } = library(); add('A'); const t = shelf();
   const r = new Reporting({ db, settings, targets: [t] });

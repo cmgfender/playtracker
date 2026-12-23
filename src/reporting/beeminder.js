@@ -62,7 +62,7 @@ export const beeminder = {
   },
   async test({ config, fetch }) {
     const { status, data } = await request(`${goalPath(config)}.json?auth_token=${encodeURIComponent(config.token)}`, { name: 'Beeminder', method: 'GET', fetch, also: [404] });
-    if (status === 404) throw new ReportError('Beeminder has no goal at that address');
+    if (status === 404) throw new ReportError('Beeminder has no goal at that address', { field: 'goal' });
     if (typeof data?.slug !== 'string') throw new ReportError('Beeminder gave an answer Vestigo does not know');
     if (data.autodata && data.autodata !== 'api') throw new ReportError('That goal gets its data from another app. Pick one you add data to yourself', { field: 'goal' });
     return data.gunits && !/^(h|hrs?|hours?)$/i.test(data.gunits) ? `Beeminder answered. That goal counts ${String(data.gunits).slice(0, 40)}, and Vestigo sends hours.` : 'Beeminder answered. Your hours can be sent.';
