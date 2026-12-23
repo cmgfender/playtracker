@@ -38,9 +38,18 @@ const CHANNEL = {
   gotify: { name: 'Gotify', url: ['Server address', 'http://gotify.local:8080', ''], token: ['App token', 'In Gotify, open Apps and create an application.'] },
   telegram: { name: 'Telegram', token: ['Bot token', 'Message @BotFather in Telegram, send /newbot and copy the token.'], chat: ['Chat ID', '123456789', 'Send your new bot a message first. A bot such as @userinfobot tells you your ID.'] },
 };
+/** What is wrong with the details typed for a channel, and at which box: null when they can be tried. */
+export function channelProblem(kind, { url = '', token = '', chat = '' }) {
+  if (kind === 'webhook') return !url || /^https?:\/\/[^/]/.test(url) ? null : { at: '#nt-hook', text: 'Paste the whole webhook URL. It starts with https://' };
+  if (kind === 'ntfy' && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(url)) return { at: '#nt-url', text: 'Type the server and the topic, such as https://ntfy.sh/your-topic' };
+  if (kind === 'gotify' && !/^https?:\/\/[^/]/.test(url)) return { at: '#nt-url', text: 'Type the address you open Gotify at, starting with http:// or https://' };
+  if (!token && kind !== 'ntfy') return { at: '#nt-token', text: kind === 'telegram' ? 'Paste the token @BotFather gave you.' : 'Paste the app token from Gotify.' };
+  if (kind === 'telegram' && !/^(-?\d+|@\w+)$/.test(chat)) return { at: '#nt-chat', text: 'The chat ID is a number, such as 123456789. A channel’s is its @name.' };
+  return null;
+}
 function channelForm(kind, s) {
   const c = CHANNEL[kind];
-  if (!c) return `<div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with Home Assistant, n8n…</div></div>`;
+  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…"><div class="help">A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
   const saved = s.webhook_kind === kind;
   const field = (id, [label, placeholder, help], value) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false">${help ? `<div class="help">${help}</div>` : ''}</div>`;
   return `<form class="stack" autocomplete="off">
@@ -559,8 +568,9 @@ Celeste,PC,1:30</pre>
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
           <p class="small muted" style="margin-top:-6px">${onDevice ? `Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this ${DEVICE} checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.` : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ` Alerts on this ${DEVICE} are set in the ${DEVICE} app section.` : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
-          <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[['webhook', 'Discord, Slack or webhook'], ...Object.entries(CHANNEL).map(([k, c]) => [k, c.name])].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[['webhook', 'Discord, Slack or other'], ...Object.entries(CHANNEL).map(([k, c]) => [k, c.name])].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
           <div id="nt-to">${channelForm(s.webhook_kind, s)}</div>
+          ${s.webhook_ready ? '' : '<p class="small muted" id="nt-none">Nothing is sent until this is filled in. The choices below apply from then on.</p>'}
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
           ${sw('alert_completed', 'Games at 100%', 'When you unlock the last achievement, or earn the platinum')}
           ${sw('alert_milestones', 'Milestones', 'When you reach one, such as 1,000 hours or your 100th game')}
@@ -1012,14 +1022,18 @@ Celeste,PC,1:30</pre>
   });
   const channelBox = $('#nt-to');
   let channel = s; // as last saved
+  // what is missing or mistyped is said at its own box, before anything is sent
+  const wrongIn = (p) => { fieldProblem(channelBox, p && $(p.at), p?.text); return !!p; };
   $('#nt-kind').addEventListener('change', (e) => { channelBox.innerHTML = channelForm(e.target.value, channel); });
-  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]')) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
+  channelBox.addEventListener('input', () => fieldProblem(channelBox));
+  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]') && !wrongIn(channelProblem('webhook', { url: e.target.value.trim() }))) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
   channelBox.addEventListener('submit', async (e) => {
     e.preventDefault();
     const kind = $('#nt-kind').value;
     const b = $('#nt-save');
     const body = { webhook_kind: kind, webhook_url: $('#nt-url')?.value.trim() || '', webhook_chat: $('#nt-chat')?.value.trim() || '' };
     if ($('#nt-token').value.trim()) body.webhook_token = $('#nt-token').value.trim();
+    if (wrongIn(channelProblem(kind, { url: body.webhook_url, chat: body.webhook_chat, token: body.webhook_token || (channel.webhook_kind === kind && channel.webhook_token_set) }))) return;
     b.disabled = true;
     try {
       // sent first, saved only once it went through
