@@ -11,6 +11,7 @@ test('a note the engine saved is put into plain words', () => {
     ['12 achievement/trophy unlock times', 'Dated by 12 achievements'],
     ['1 launches reported', 'Started 1 time'],
     ['7 launches reported', 'Started 7 times'],
+    ['An achievement unlocked long after the platform\'s last played date: one sitting then, the rest up to that date', 'An achievement came long after the platform’s last played date, so one session is placed there'],
     ['Clamped to release date', 'Not before the release date'],
     ['Played before the account creation date - not bounded by it', 'Played before the account was made'],
   ]) assert.equal(dateReason(note), words);

@@ -890,6 +890,7 @@ const DATE_REASONS = [
   [/^Only the last played date is known$/, () => 'Only the last day played is known'],
   [/^(\d+) launches reported$/, (m) => `Started ${m[1]} ${m[1] === '1' ? 'time' : 'times'}`],
   [/^Achievements unlocked after the platform's last played date/, () => 'Achievements came after the platform’s last played date, so play runs to the last one'],
+  [/^An achievement unlocked long after the platform's last played date/, () => 'An achievement came long after the platform’s last played date, so one session is placed there'],
   [/^Played before the (release|account creation) date/, (m) => (m[1] === 'release' ? 'Played before the release date' : 'Played before the account was made')],
   [/^Clamped to release date$/, () => 'Not before the release date'],
 ];
