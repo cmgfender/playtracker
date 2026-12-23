@@ -251,6 +251,16 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       assert.ok(twin.bottom <= 430 && twin.top >= 0, 'header action on screen');
       await h.page.evaluate(() => document.activeElement.blur());
       assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector('.overlay .modal .mh-go')).display), 'none', 'gone when not typing');
+      // one real press (down, then up) reaches the sheet's action: the field keeps the focus until the click
+      await h.page.evaluate(() => { const go = document.querySelector('.overlay .modal .mf .btn.primary'); go.disabled = false; go.addEventListener('click', (e) => { e.stopImmediatePropagation(); e.preventDefault(); window.pressed = true; }, true); });
+      await h.page.locator('.overlay .modal textarea, .overlay .modal input[type=text], .overlay .modal input:not([type])').first().focus();
+      await waitUntil(() => h.page.locator('.overlay .modal .mh-go').isEnabled(), { message: 'the top button follows' });
+      const top = await h.page.locator('.overlay .modal .mh-go').boundingBox();
+      await h.page.mouse.move(top.x + top.width / 2, top.y + top.height / 2);
+      await h.page.mouse.down();
+      await h.page.waitForTimeout(50);
+      await h.page.mouse.up();
+      assert.equal(await h.page.evaluate(() => window.pressed), true, 'pressed once, done once');
     } finally { await h.close(); }
   });
 

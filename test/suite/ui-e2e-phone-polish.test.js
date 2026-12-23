@@ -234,6 +234,9 @@ describe('phone polish', UI, () => {
       try {
         assert.match(await page.locator('.page-h p').textContent(), /No games here yet/);
         assert.equal(await page.locator('#view .card:visible').count(), 0);
+        await page.goto(`${empty.origin}/library`);
+        await page.locator('#lib-items', { hasText: 'Subscribe to start your library' }).waitFor();
+        assert.equal(await page.locator('#lib-items :is(.btn, a):visible').count(), 0, 'nothing offered that could only fail');
       } finally { await close(); }
     } finally { empty.close(); }
   });

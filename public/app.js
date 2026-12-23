@@ -915,6 +915,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; };
     copy();
     new MutationObserver(copy).observe(go, { attributes: true, childList: true, characterData: true, subtree: true });
+    twin.addEventListener('mousedown', (e) => e.preventDefault()); // it shows only while a field has the focus: keep it there until the click
     twin.addEventListener('click', () => { if (!go.disabled) { document.activeElement?.blur?.(); go.click(); } });
     m.querySelector('.mh [data-close]')?.before(twin);
   }
