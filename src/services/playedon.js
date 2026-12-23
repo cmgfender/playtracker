@@ -43,6 +43,8 @@ const ALIAS = {
   mastersystemmarkiii: 'sms', markiii: 'sms', segamarkiii: 'sms', nintendo64dd: 'n64', '64dd': 'n64', dmg: 'gb', supergameboy: 'gb', gameboypocket: 'gb', gameboyadvancesp: 'gba', gameboymicro: 'gba',
   dsi: 'nds', nintendodsi: 'nds', dslite: 'nds', newnintendo3ds: '3ds', '2ds': '3ds', nintendo2ds: '3ds', new3ds: '3ds', dc: 'dreamcast', sat: 'saturn', switchlite: 'switch', switcholed: 'switch',
   xboxclassic: 'xbox_og', microsoftxbox: 'xbox_og', firstxbox: 'xbox_og', ps5pro: 'ps5', ps4pro: 'ps4', pstv: 'vita', pspgo: 'psp', playstationtv: 'vita', playstationvr: 'ps4', playstationvr2: 'ps5',
+  snesna: 'snes', sufami: 'snes', sufamiturbo: 'snes', n64dd: 'n64', gameboyplayer: 'gba',
+  mame: 'arcade', fbneo: 'arcade', finalburnneo: 'arcade', fbneoarcadegames: 'arcade', fbalpha: 'arcade', arcademachine: 'arcade', cps1: 'arcade', cps2: 'arcade', cps3: 'arcade',
   ...MORE_ALIASES,
 };
 const MAKERS = /^(?:nintendo|sega|atari|sony|microsoft|nec|snk|bandai|commodore|sinclair|mattel|philips|panasonic)\s*[-:]?\s+/i;
@@ -54,7 +56,7 @@ function nameOf(raw) {
 }
 /**
  * The console a name stands for, or null. A name can carry its maker ("Sega Game Gear", "Nintendo - Game
- * Boy"), a second name after a slash or in brackets ("NES/Famicom", "Super Nintendo (SNES)") or a region
+ * Boy"), a second name after a slash, a dash or in brackets ("NES/Famicom", "Super Nintendo (SNES)") or a region
  * ("Mega Drive (Europe)"): its parts are read when the whole is not known, and count only when they agree
  * ("PS4/PS5" is no one console).
  */
@@ -62,8 +64,8 @@ export function consoleKey(text) {
   const raw = String(text ?? '').trim().slice(0, 120);
   const whole = nameOf(raw) || nameOf(raw.replace(MAKERS, ''));
   if (whole) return whole;
-  if (!/[/()[\]|,]/.test(raw)) return null;
-  const parts = raw.split(/[/()[\]|,]+/).map((x) => x.trim()).filter(Boolean);
+  if (!/[/()[\]|,]|\s-\s/.test(raw)) return null;
+  const parts = raw.split(/[/()[\]|,]+|\s-\s/).map((x) => x.trim()).filter(Boolean);
   const keys = new Set(parts.map((x) => nameOf(x) || nameOf(x.replace(MAKERS, ''))).filter((k) => k && k !== 'other'));
   return keys.size === 1 ? [...keys][0] : null;
 }

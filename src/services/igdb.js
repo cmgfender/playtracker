@@ -416,6 +416,7 @@ export function consoleInSearch(text) {
 // IGDB's short names of older machines are no names people use ("Atari2600", "SFAM", "Genesis/MegaDrive"):
 // Vestigo's own are shown. The newer ones' (PS2, X360) stay.
 const OWN_NAMES = new Set(['nes', 'snes', 'genesis', 'sms', 'saturn', 'atari2600', ...MORE_CONSOLES.map((c) => c.key)]);
+const OLD_IDS = ['n64', 'gb', 'gbc', 'ps1', 'dreamcast', ...OWN_NAMES].flatMap((k) => CONSOLE_IDS[k]);
 const platformName = (p) => (OWN_NAMES.has(KEY_OF_ID.get(p.id)) ? PLAYED_ON[KEY_OF_ID.get(p.id)] : p.abbreviation || p.name);
 
 export class Igdb {
@@ -792,6 +793,8 @@ export class Igdb {
     const typed = consoleInSearch(title);
     const plain = (await this.search([{ key: 'x', title }])).get('x') || [];
     const main = await this.searchMain(searchFor(typed ? typed.title : title), typed ? CONSOLE_IDS[typed.key] : []);
+    // (a list cut at its limit, "Sonic the Hedgehog", "Pac-Man": what came out on the older machines is asked for on its own)
+    if (!typed && main.length >= DEEP_LIMIT) main.push(...await this.searchMain(searchFor(title), OLD_IDS));
     const called = (c, name) => [c.name, ...(c.alternative_names || []).map((a) => a?.name)].some((n) => n && light(n) === light(name));
     const fame = (c) => c.total_rating_count || c.rating_count || 0;
     const ranked = (list, name) => {

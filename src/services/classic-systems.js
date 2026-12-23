@@ -455,11 +455,11 @@ export const moreGames = {
   ],
   intellivision: [
     [1980,'Major League Baseball','A controller with a plastic overlay'],
-    [1980,'NFL Football','Choosing the play on a keypad'],
-    [1980,'Las Vegas Poker & Blackjack','A dealer with shifty eyes'],
+    [1979,'NFL Football','Choosing the play on a keypad'],
+    [1979,'Las Vegas Poker & Blackjack','A dealer with shifty eyes'],
     [1981,'Astrosmash','Rocks that never stop falling'],
     [1982,'Night Stalker','Robots, bats and a spider'],
-    [1982,'Utopia','Two islands and a hurricane'],
+    [1981,'Utopia','Two islands and a hurricane'],
     [1983,'BurgerTime','Peppering a hot dog']
   ],
   gamewatch: [

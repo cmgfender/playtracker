@@ -123,7 +123,7 @@ const BADGE = {
   '3do': '3DO', virtualboy: 'VB', c64: 'C64', msx: 'MSX', cd32: 'CD32', cdi: 'CD-i', arcade: 'ARC', pc: 'PC', mac: 'Mac',
 };
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
-const INITIALS = /^(?:pc|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
+const INITIALS = /^(?:pc|dos|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
   if (PLATFORMS[p]) return PLATFORMS[p];
   let h = 0; for (const c of String(p)) h = (h * 31 + c.charCodeAt(0)) % 360;

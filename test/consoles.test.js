@@ -34,6 +34,12 @@ describe('a console by any of its names', () => {
       assert.equal(consoleKey(n), key, n);
     }
   });
+  test('the names emulators and their front ends use', () => {
+    const names = { 'Nintendo - Super Nintendo Entertainment System': 'snes', 'Sega - Mega Drive - Genesis': 'genesis', 'NEC - PC Engine CD - TurboGrafx-CD': 'tg16', 'Coleco - ColecoVision': 'colecovision',
+      'The 3DO Company - 3DO': '3do', 'Atari - 2600': 'atari2600', 'SNK - Neo Geo Pocket Color': 'ngp', snesna: 'snes', pcengine: 'tg16', MAME: 'arcade', 'FBNeo - Arcade Games': 'arcade', cdimono1: 'cdi' };
+    for (const [n, k] of Object.entries(names)) assert.deepEqual([playedOn(n).platform, canonicalPlatform(n)], [k, k], n);
+    assert.equal(consoleKey('SNES - Genesis'), null, 'two consoles are no one console');
+  });
   test('the accounts keep their own names, and a name that is no console stays as it was', () => {
     for (const n of ['steam', 'xbox', 'psn', 'nintendo', 'manual', 'import']) assert.equal(canonicalPlatform(n), n);
     assert.equal(canonicalPlatform('PlayStation'), 'playstation', 'PSN or the first one: not told');
@@ -76,6 +82,28 @@ describe('a library saved before the names were known', () => {
     assert.equal(repairPlatforms(db), 0, 'once');
     db.close();
   });
+});
+
+test('a play added before the names were known can still be undone after them', async () => {
+  const { createApp } = await import('../src/server.js');
+  const inst = createApp({ dbFile: ':memory:', password: '', log: { info() {}, warn() {}, error() {}, debug() {} }, scheduler: false });
+  await new Promise((r) => inst.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${inst.server.address().port}/api/v1`;
+  const post = async (path, body) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+  try {
+    const { db } = inst.app;
+    const added = await post('/playthroughs/bulk', { rows: [{ title: 'R-Type', platform: 'TurboGrafx-16', minutes: 90, year: 1991, status: 'beaten' }] });
+    // (as a version that did not know the console stored it: the copy, and what Undo compares)
+    db.prepare("UPDATE entries SET platform = 'turbografx16'").run();
+    db.prepare(`UPDATE changes SET data = replace(replace(data, '"platform":"tg16"', '"platform":"turbografx16"'), '\\"platform\\":\\"tg16\\"', '\\"platform\\":\\"turbografx16\\"')`).run();
+    assert.ok(db.prepare('SELECT data FROM changes').get().data.includes('turbografx16'));
+    db.prepare("DELETE FROM settings WHERE key = 'platform_names'").run();
+    assert.equal(repairPlatforms(db), 1);
+    assert.equal(db.prepare('SELECT platform FROM entries').get().platform, 'tg16');
+    const undone = await post(`/changes/${added.body.change.id}/undo`, {});
+    assert.equal(undone.status, 200, JSON.stringify(undone.body));
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM entries').get().n, 0);
+  } finally { inst.server.closeAllConnections(); inst.close(); }
 });
 
 const g = (id, name, platforms, year, votes = 10, more = {}) => ({ id, name, category: 0, platforms: platforms.map(([pid, pname, abbreviation]) => ({ id: pid, name: pname, abbreviation })), first_release_date: Date.UTC(year, 5, 1) / 1000, total_rating_count: votes, ...more });
@@ -128,6 +156,16 @@ describe('the search', () => {
     assert.equal(r[0].id, 20);
     assert.equal(r[0].played_on, 'Genesis / Mega Drive');
     assert.deepEqual(r[0].platforms, ['Genesis / Mega Drive']);
+  });
+  test('a list cut at its limit asks for the older machines too', async () => {
+    const asked = [];
+    const igdb = Object.create(Igdb.prototype);
+    const many = Array.from({ length: 50 }, (_, i) => g(100 + i, `Pac-Man Party ${i}`, [PS4], 2015));
+    igdb.search = async () => new Map([['x', many.slice(0, 10)]]);
+    igdb.searchMain = async (t, on) => { asked.push(on); return on.length ? [g(40, 'Pac-Man', [A26], 1982, 30)] : many.slice(); };
+    assert.equal((await igdb.lookup('Pac-Man'))[0].id, 40);
+    assert.equal(asked.length, 2);
+    assert.ok(asked[1].includes(59) && asked[1].includes(19) && !asked[1].includes(48));
   });
   test('the older machines by the names people use, the newer as IGDB has them', async () => {
     const { find } = lookup([g(30, 'Pitfall!', [A26, PS4, PC], 1982)], []);
