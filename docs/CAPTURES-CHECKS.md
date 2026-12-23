@@ -13,6 +13,8 @@ The original checks below used a 1.0.11 server base with synthetic libraries. Th
 
 ## Review on the 1.0.13 base
 
+- Opening any page could stop before sign-in. Captures built its search index while the app was still loading its page registry. It now reads console names when the Captures page opens. The new `test/captures-startup.test.js` imports the real entry point in an isolated process and checks that startup reaches the sign-in status request without fetching captures. It reproduced the initialization error before the fix and passed afterward. The combined host run on Node 26 passed 142 checks including this one.
+
 - The initial compatibility checks found that the PlayTracker Unraid template lacked the optional Captures fields. Both templates now offer an empty, read-only mount and an optional folder variable. A temporary two-folder test verifies the old variable works and an explicit Vestigo path wins.
 - The web UI check found four literal symbols. Search still ignores trademark, copyright and registered marks. Video cards use the existing play icon and an **Open clip** label. The browser requests the clip when its review opens.
 - The local phone-to-server check crashed in the native SQLite iterator on Node 23.9. Catalog reads now use `all()` and reuse session rows. A regression checks the 50,000-session boundary, the partial history indicator, daily estimates and game-only reads.
