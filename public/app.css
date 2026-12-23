@@ -1,6 +1,6 @@
 :root {
   --bg: #0b0d12;
-  --bg2: #10131a;
+  --bg2: #10131a; --track: var(--bg2); /* (--track: what a bar or a chart's empty day is drawn on) */
   --panel: #151922;
   --panel2: #1b2030;
   --line: #262c3d;
@@ -4189,10 +4189,14 @@ html.big-type .memories .mem-quick { display: grid; grid-template-columns: repea
 .dc-order { gap: 16px; }
 .stack.dc-order > * + * { margin-top: 0; }
 
+/* bars: what is left of one shows too, and its end is round */
+:is(.hbar .track, .split-bar, .meter, .mbar, .ms-bar) { background: var(--track); }
+.meter > i:last-child, .mbar > i:last-child, .split-bar > i:last-child { border-radius: 0 99px 99px 0; }
+
 /* ---------- the iPhone app's look: iOS's own surfaces, fills and controls ----------
    (last in the file: it restates what the web look above says) */
 :root.in-app {
-  --bg: #0f0f11; --bg2: #1c1c1e; --panel: #1c1c1e; --panel2: #2c2c2e; --line: #38383a; --line-strong: #7c7c82;
+  --track: var(--panel2); --bg: #0f0f11; --bg2: #1c1c1e; --panel: #1c1c1e; --panel2: #2c2c2e; --line: #38383a; --line-strong: #7c7c82;
   --text: #fff; --muted: #a1a1a8; --dim: #98989f;
   --radius: 20px; --radius-sm: 12px; --shadow-card: none;
 }
