@@ -2,7 +2,7 @@ import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
   undoToast, fail, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint, longSpan,
 } from '../app.js';
-import { exactPlaytime } from '../playtext.js';
+import { exactPlaytime, dateReason } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
 import { startTimer } from './timer.js';
@@ -883,7 +883,7 @@ function sourceRow(e, g) {
         ${what ? `<div class="sub src-line src-what">${what}</div>` : ''}
         ${e.year_options ? `<button class="link linkbtn memory-year" type="button" data-play="year:${e.id}">${e.year_options.year?'Change year':'Add year'}</button>` : ''}
         ${dated ? `<div class="sub src-line">${dated}</div>` : ''}
-        ${h && !isAssumed(e) && !added && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map(esc).join(' · ')}</div>` : ''}
+        ${h && !isAssumed(e) && !added && (h.reasons || []).length ? `<div class="tiny muted">${h.reasons.map((r) => esc(dateReason(r))).join(' · ')}</div>` : ''}
         ${facts && !added ? `<div class="sub">${facts}</div>` : ''}
         ${chips.length && !added ? `<details class="src-ev"><summary class="tiny muted">What the dates go by</summary><div class="evidence">${chips.map(([k, v]) => `<span class="badge">${k}: ${esc(v)}</span>`).join('')}</div></details>` : ''}</div>
       <div class="amt">${added ? (e.playtime_min ? exactPlaytime(e.playtime_min) : 'Hours unknown') : fmtMin(e.playtime_min, { precise:true })}

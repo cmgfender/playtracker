@@ -15,10 +15,10 @@ const quota = '25 titles deferred to stay within the OpenXBL hourly limit - fetc
 const xbox = { id: 1, enabled: true, name: 'Xbox', last_status: 'warning', last_sync_at: Date.now() };
 const steam = { id: 2, enabled: true, name: 'Steam', last_status: 'warning', last_error: 'Sign in again', last_sync_at: Date.now() };
 
-function view() {
+function view(runtime = 'ios') {
   const notices = [];
   const code = `
-    const state = { runtime: 'ios' };
+    const state = { runtime: '${runtime}' };
     let phoneBatch = null;
     let syncSince = Date.now();
     let phoneChecks = new Map(accounts.map(a => [a.id, 0]));
@@ -158,6 +158,9 @@ test('a service that failed is explained in words, with what it said for itself'
   assert.match(say('Network error talking to lichess.org: ENOTFOUND'), /Check your internet connection/);
   assert.equal(say('xbl.io responded 503: Maintenance until 5 PM'), 'xbl.io is having trouble (it answered 503). Try again later. It said: Maintenance until 5 PM');
   assert.equal(say('api.chess.com responded 500: {}'), 'api.chess.com is having trouble (it answered 500). Try again later.');
+  // the same on a server, where a timeout was once shown as it was written for the log
+  const server = view('server')([]).syncMessage;
+  for (const raw of ['Network error talking to lichess.org: ENOTFOUND', 'Request to lichess.org timed out after 30s']) assert.equal(server(raw), 'Couldn’t reach the service. Check that this server is online, and try again.');
   assert.match(say('lichess.org returned invalid JSON: login'), /sent a web page/);
   assert.match(say('lichess.org responded 401 (check credentials / privacy settings): no'), /refused to answer.*It said: no$/);
   assert.equal(say('xbl.io responded 429 (rate limited)'), 'xbl.io responded 429 (rate limited)');
