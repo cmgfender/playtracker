@@ -207,7 +207,7 @@ describe('What should I play?', UI, () => {
       assert.equal((await S.ok('/suggest/feedback')).outcomes.wanted, 1);
       assert.equal((await S.ok(`/games/${D.ids.ori}`)).status, 'backlog');
       await waitUntil(async () => (await card(page).locator('[data-sg-act=manage]').count()) === 1, { message: 'a way to what came of it' });
-      assert.equal(await card(page).locator('[data-sg-act=manage]').innerText(), 'Picks you took up');
+      assert.equal(await card(page).locator('[data-sg-act=manage]').innerText(), 'How picks turned out');
       await card(page).locator('[data-sg-act=manage]').click();
       const list = page.locator('.modal', { hasText: 'Set aside' });
       assert.equal(await list.locator('[data-fb-came]').innerText(), 'You took up 1 pick. None started yet.');

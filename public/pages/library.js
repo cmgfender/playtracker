@@ -331,6 +331,17 @@ export async function library(view, stale) {
   const shelves = async () => {
     const host = $('#lib-shelves');
     const my = ++shelfSeq;
+    // the wish list by itself: the games on it you would likely enjoy most, when your ratings can say
+    if (host && !st.q && st.status.length === 1 && st.status[0] === 'wishlist' && activeCount() === 1) {
+      const r = await api('/suggest/wishlist').catch(() => null);
+      if (my !== shelfSeq || stale()) return;
+      const items = (r?.items || []).filter((g) => g.likely).slice(0, 12);
+      host.innerHTML = items.length ? `<section class="shelf" data-shelf="wish-likely" aria-label="Likely favorites"><div class="shelf-h"><h2>Likely favorites</h2></div>
+        <p class="small muted" style="margin:-4px 0 10px">Going by the ${r.forecast.ratings} games you rated. A guess, not a rating.</p>
+        <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.game_id}" data-link title="${esc(g.reason)}">${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span><span class="m">About ${Math.round(g.forecast) / 2} of 5</span></a>`).join('')}</div></section>` : '';
+      rowArrows(host);
+      return;
+    }
     if (!host || !plain()) { if (host) host.innerHTML = ''; return; }
     const small = platforms.games < SHELF_MIN;
     const rows = await Promise.all(SHELVES.map(([k, , q]) => (small && !SMALL_SHELVES.has(k) ? null : api(`/games?${new URLSearchParams({ ...q, limit: '12', offset: '0' })}`).catch(() => null))));

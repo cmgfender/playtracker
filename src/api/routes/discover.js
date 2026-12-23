@@ -3,7 +3,7 @@ import { checkDuplicate, findDuplicates, reopenDuplicates } from '../../services
 import { records } from '../../services/insights.js';
 import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
-import { suggest, feedbackList, setFeedback, MODES } from '../../services/suggest.js';
+import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
 import { playOptions, playLookupTitles } from '../../services/playoptions.js';
@@ -131,12 +131,18 @@ export function register(r, app, ctx) {
       + 'Signals (each 0..1, weighed per mode): fit (typical session vs the time given), recent (tracked play in 14 days), momentum (60 days of play, none in the last 14), finish (achievement completion, few left), '
       + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). What is installed is unknown.',
   });
+  r.get('/api/v1/suggest/wishlist', () => wishlistRanked(db), {
+    summary: 'The wish list, the games you would likely rate highest first',
+    returns: '{ forecast: the summary GET /suggest gives | null (under 40 ratings, or when a forecast does no better than your usual rating: the list is then newest wish first), '
+      + 'items: [{ game_id, title, cover_url, forecast (0-10, a guess, never stored as a rating) | null, likely (clearly above your usual rating), reason (an English line) | null, commitment: { minutes (the typical main story from IGDB) } | null }] }',
+  });
   r.get('/api/v1/suggest/feedback', () => feedbackList(db), {
     summary: 'Games left out of the picker, to list and undo, and what came of the picks you took up',
     returns: '{ items: [{ game_id, title, cover_url, action: snooze | never | less, until (snooze: suggested again from then) | null, created_at }], snoozed, never, not_for_me (expired snoozes are left out), '
       + 'wanted: [{ game_id, title, cover_url, action: wanted, created_at, status, rating, outcome: { minutes, days (tracked play since that day, never an estimate), started, '
       + 'stuck (2h of it, or a third of a typical main story when that is less, on 2 days or more), finished (started, and now beaten or completed), liked (started, rated 8 of 10 or more), bounced (started, under 1h, nothing for 30 days) } }], '
-      + 'outcomes: { wanted, started, stuck, finished, liked, bounced } (games counted) }',
+      + 'outcomes: { wanted, started, stuck, finished, liked, bounced } (games counted), '
+      + 'forecasts: { saved (the forecast first shown for a game is kept), graded (of those, games you rated by hand since), error, usual_error (0-10: the average miss on the graded ones, and that of always answering your usual rating) | null } }',
   });
   r.post('/api/v1/suggest/feedback', (c) => setFeedback(db, c.body), {
     summary: 'What a status cannot say about a pick: not now, never, not for me, or that you took it up',

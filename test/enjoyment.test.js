@@ -3,7 +3,8 @@
 // from it, it orders games that are otherwise close and no more, and it never becomes a rating.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, local, startApp, guardNetwork, restoreNetwork } from './suite/helpers/sessions-stats-harness.js';
+import { clock, local, startApp, guardNetwork, restoreNetwork, DAY } from './suite/helpers/sessions-stats-harness.js';
+import { dataVersion } from '../src/services/stats.js';
 import { learn, MIN_RATINGS } from '../src/services/enjoyment.js';
 
 const NOW = local(2026, 3, 18, 15);
@@ -158,5 +159,57 @@ describe('in What should I play?', () => {
     const b = await pick({ mode: 'new' });
     assert.equal(b.forecast.ratings, a.forecast.ratings + 1);
     assert.equal(b.picks.find((p) => p.game_id === ids.planned).forecast, null);
+  });
+
+  test('the forecast first shown for a game is kept, and graded by the stars you give it later', async () => {
+    h.db.exec('DELETE FROM game_forecasts'); // (the tests above showed picks too)
+    const ver = dataVersion(h.db);
+    const r = await pick({ mode: 'new', seed: '5' });
+    const shown = r.picks.filter((p) => p.forecast != null);
+    assert.ok(shown.length >= 3);
+    assert.equal(dataVersion(h.db), ver, 'keeping it does not make every page work its numbers out again');
+    const kept = () => new Map(h.db.prepare('SELECT game_id, value, usual, shown_at FROM game_forecasts').all().map((f) => [f.game_id, f]));
+    const first = kept();
+    assert.deepEqual([...first.keys()].sort(), shown.map((p) => p.game_id).sort());
+    assert.equal(Math.round(first.get(ids.great).value * 10) / 10, shown.find((p) => p.game_id === ids.great).forecast);
+    assert.deepEqual((await h.get('/suggest/feedback')).forecasts, { saved: shown.length, graded: 0, error: null, usual_error: null });
+    // shown again after more ratings: the first one stands
+    clock.advance(DAY);
+    await h.patch(`/games/${ids.rated}`, { rating: 2 });
+    await pick({ mode: 'new', seed: '5' });
+    assert.deepEqual(kept().get(ids.great), first.get(ids.great));
+    // rated by hand afterwards: graded, against always answering the usual rating of that day
+    await h.patch(`/games/${ids.great}`, { rating: 9 });
+    await h.patch(`/games/${ids.poor}`, { rating: 5 });
+    const f = first.get(ids.great); const p = first.get(ids.poor);
+    const mean = (a, b) => Math.round(((a + b) / 2) * 10) / 10;
+    assert.deepEqual((await h.get('/suggest/feedback')).forecasts, { saved: shown.length, graded: 2, error: mean(Math.abs(9 - f.value), Math.abs(5 - p.value)), usual_error: mean(Math.abs(9 - f.usual), Math.abs(5 - p.usual)) });
+    // a rating that arrives without a day of its own (an import) grades nothing; one taken back no longer counts
+    h.db.prepare('UPDATE games SET rating = 8 WHERE id = ?').run(ids.hyped);
+    await h.patch(`/games/${ids.poor}`, { rating: null });
+    assert.equal((await h.get('/suggest/feedback')).forecasts.graded, 1);
+    // rated before it was ever shown: nothing to grade
+    const early = add('Rated Before Shown', { score: 90, votes: 500 });
+    await h.patch(`/games/${early}`, { rating: 8 });
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM game_forecasts WHERE game_id = ?').get(early).n, 0);
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM rating_dates WHERE game_id = ?').get(early).n, 1);
+  });
+
+  test('the wish list: the games you would likely rate highest first', async () => {
+    const wish = { low: add('Wish Low', { score: 60, votes: 500, status: 'wishlist' }), none: add('Wish Unknown', { status: 'wishlist' }), high: add('Wish High', { score: 94, votes: 900, status: 'wishlist' }), mid: add('Wish Mid', { score: 72, votes: 500, status: 'wishlist' }) };
+    const r = await h.get('/suggest/wishlist');
+    assert.deepEqual(r.items.map((x) => x.title), ['Wish High', 'Wish Mid', 'Wish Low', 'Wish Unknown']);
+    assert.deepEqual(r.items.map((x) => x.likely), [true, false, false, false]);
+    assert.match(r.items[0].reason, /^You might give it about (4\.5|5) of 5: IGDB has it at 94, and you often agree$/);
+    assert.equal(r.items[3].forecast, null);
+    assert.ok(r.forecast.error < r.forecast.usual_error);
+    assert.equal(h.db.prepare("SELECT COUNT(*) n FROM game_forecasts f JOIN games g ON g.id = f.game_id WHERE g.status = 'wishlist'").get().n, 0, 'a list is not a pick: nothing kept');
+    // a wished game is still never a pick
+    assert.ok(!(await pick({ mode: 'new' })).picks.some((p) => p.game_id === wish.high));
+    // no forecast to go by: the wishes as they were made, newest first
+    h.db.exec("UPDATE games SET rating = NULL WHERE status = 'beaten'");
+    const plain = await h.get('/suggest/wishlist');
+    assert.equal(plain.forecast, null);
+    assert.deepEqual(plain.items.map((x) => [x.title, x.forecast, x.likely]), [['Wish Mid', null, false], ['Wish High', null, false], ['Wish Unknown', null, false], ['Wish Low', null, false]]);
   });
 });
