@@ -380,7 +380,8 @@ html.has-timer { --under-bars: 100px; }
 .btn.loading svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* a tap the server hasn't answered yet (app.js, tapWaits): the button's words make room for a spinner */
-[data-waits] { position: relative; cursor: progress; }
+[data-waits] { cursor: progress; }
+:where([data-waits]) { position: relative; } /* (a button placed some other way stays where it is) */
 [data-waits] > * { opacity: .45; }
 [data-waits="button"] { color: transparent !important; }
 [data-waits="button"] > * { opacity: 0; }
