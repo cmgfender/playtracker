@@ -83,7 +83,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await time.getAttribute('aria-label'), 'Time you have');
       assert.equal(await time.locator('[aria-checked=true]').innerText(), '1h');
       assert.equal(await card(page).locator('[data-sg-mode]').getAttribute('aria-label'), 'Mood');
-      assert.deepEqual(await card(page).locator('[data-sg-mode] option').allInnerTexts(), ['Best match', 'Quick fix', 'Keep going', 'Finish something', 'Start something new', 'Rediscover', 'Surprise me']);
+      assert.deepEqual(await card(page).locator('[data-sg-mode] option').allInnerTexts(), ['Best match', 'Quick fix', 'Keep going', 'Finish something', 'Start something new', 'Give it a real try', 'Rediscover', 'Surprise me']);
       assert.match(await card(page).locator('.sg-foot').innerText(), /Picks include games you may need to install/);
       assert.match(await card(page).locator('[data-sg-count]').innerText(), /^\d+ games considered$/);
       assert.equal(await card(page).locator('[aria-live=polite]').count(), 1, 'a live region for rerolls');
@@ -188,6 +188,57 @@ describe('What should I play?', UI, () => {
       assert.match(await dlg.innerText(), /Nothing is set aside/);
       await page.keyboard.press('Escape');
       await waitUntil(async () => (await mainTitle(page)) === 'Ori and the Will of the Wisps', { message: 'suggested again' });
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('More: a status says most of it and is set for you; Not for me and a pick you took up are kept', async () => {
+    const h = await home({}, { minutes: 60, mode: 'new' });
+    const { page } = h;
+    const ORI = 'Ori and the Will of the Wisps';
+    const more = async () => { await card(page).locator('[data-sg-act=tell]').click(); const d = page.locator('.modal', { hasText: 'More about this pick' }); await d.waitFor(); return d; };
+    try {
+      assert.equal(await mainTitle(page), ORI);
+      // I want to play this: already in the backlog, so it is only noted, and the card leads to what came of it
+      let dlg = await more();
+      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not for me'], 'never opened, no length known: nothing about trying it or its length');
+      await dlg.locator('[data-fb-say=want]').click();
+      assert.match(await toast(page, 'Noted'), /Ori and the Will of the Wisps is one you want to play/);
+      assert.equal((await S.ok('/suggest/feedback')).outcomes.wanted, 1);
+      assert.equal((await S.ok(`/games/${D.ids.ori}`)).status, 'backlog');
+      await waitUntil(async () => (await card(page).locator('[data-sg-act=manage]').count()) === 1, { message: 'a way to what came of it' });
+      assert.equal(await card(page).locator('[data-sg-act=manage]').innerText(), 'Picks you took up');
+      await card(page).locator('[data-sg-act=manage]').click();
+      const list = page.locator('.modal', { hasText: 'Set aside' });
+      assert.equal(await list.locator('[data-fb-came]').innerText(), 'You took up 1 pick. None started yet.');
+      await page.keyboard.press('Escape');
+      await S.ok('/suggest/feedback', { method: 'POST', body: { game_id: D.ids.ori, action: 'reset' } });
+      // Not for me: left out, listed, undone from the toast
+      dlg = await more();
+      await dlg.locator('[data-fb-say=less]').click();
+      await toast(page, 'is left out, and games much like it move down');
+      await waitUntil(async () => (await mainTitle(page)) !== ORI);
+      assert.deepEqual((await S.ok('/suggest/feedback')).items.map((x) => [x.game_id, x.action]), [[D.ids.ori, 'less']]);
+      assert.equal(await card(page).locator('[data-sg-act=manage]').innerText(), '1 game set aside');
+      await page.locator('#toasts .toast-act', { hasText: 'Undo' }).click();
+      await waitUntil(async () => (await mainTitle(page)) === ORI, { message: 'back after Undo' });
+      assert.deepEqual((await S.ok('/suggest/feedback')).items, []);
+      // I played this already: asks how it went, sets that status, then offers a rating
+      dlg = await more();
+      await dlg.locator('[data-fb-say=played]').click();
+      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['Finished it', 'Did everything', 'Dropped it', 'Still playing it']);
+      await dlg.locator('[data-fb-say=beaten]').click();
+      await toast(page, 'is marked Beaten');
+      const rate = page.locator('.modal', { hasText: 'How was it?' });
+      await rate.waitFor();
+      await rate.locator('[data-fb-star="8"]').click();
+      await toast(page, 'Rated 4 of 5');
+      const g = await S.ok(`/games/${D.ids.ori}`);
+      assert.deepEqual([g.status, g.rating, g.beaten_on ?? null], ['beaten', 8, null], 'no date is made up');
+      assert.deepEqual((await S.ok('/suggest/feedback')).items, [], 'nothing of it is kept apart from the game');
+      await page.keyboard.press('Escape');
+      await waitUntil(async () => (await mainTitle(page)) !== ORI, { message: 'no longer offered' });
+      await S.ok(`/games/${D.ids.ori}`, { method: 'PATCH', body: { status: 'backlog', rating: null } });
       clean(h);
     } finally { await h.close(); }
   });
