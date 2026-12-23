@@ -2660,7 +2660,8 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 .sp-done svg { width: 14px; height: 14px; stroke-width: 3; }
 .sp-plus { position: absolute; right: 6px; top: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--muted); border: 1px solid var(--line-strong); }
 .sp-plus svg { width: 12px; height: 12px; }
-.sp-cap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; font-size: 0.8125rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.sp-cap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; font-size: 0.8125rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; hyphens: auto; hyphenate-limit-chars: 10 4 4; }
+.sp-cap.on-art { display: none; }
 .sp-t:not(.played) .sp-cap { color: var(--muted); }
 .sp-sub { display: block; margin-top: 2px; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (hover: hover) { .sp-t .sp-art { transition: transform .16s ease-out; } .sp-t:not(.bare):hover .sp-art { transform: translateY(-3px); } button.sp-t:hover .sp-plus { color: var(--text); border-color: var(--text); } }
@@ -2813,7 +2814,7 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
   .sp-hero { padding: 20px 18px 16px; border-radius: 18px; }
   .sp-hero-in { flex-direction: column-reverse; align-items: flex-start; gap: 16px; }
   .sp-fan { padding: 0 0 0 44px; } .sp-fan img { width: 84px; margin-left: -44px; }
-  .sp-facts { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 12px 10px; } .sp-facts dd { font-size: 1.25rem; white-space: nowrap; } .sp-facts dd small { font-size: 0.8125rem; }
+  .sp-facts { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 12px 8px; } .sp-facts dt { overflow-wrap: break-word; } .sp-facts dd { font-size: min(1.25rem, 5.4vw); white-space: nowrap; } .sp-facts dd small { font-size: 0.8125rem; }
   .sp-steps { gap: 3px; }
   .sp-row, .sp-branches .sp-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .sp-rh { flex-direction: row; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; padding-top: 0; }
@@ -2823,7 +2824,38 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
   .sp-grid tbody th { width: 116px; min-width: 116px; padding-right: 8px; } .sp-grid tbody th .nt { display: none; }
   .sp-grid thead th { width: 82px; min-width: 82px; }
   .sp-nums, .sp-wall { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 16px 12px; }
+  /* (clear of the mark in the other corner) */
+  .sp-kind { left: 4px; padding: 2px 5px; max-width: calc(100% - 34px); font-size: 0.625rem; letter-spacing: -.01em; }
 }
+/* a series page and the series list at the accessibility text sizes: the words keep the width, not the covers */
+html.big-type .sp-hero-in { flex-direction: column-reverse; align-items: stretch; }
+html.big-type .sp-hero h1 { font-size: min(1.75rem, 12vw); }
+html.big-type .sp-hero .eyebrow { letter-spacing: 0; }
+html.big-type .sp-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr)); gap: 12px; }
+html.big-type .sp-facts dd { font-size: min(1.125rem, 13vw); }
+html.big-type .sp-hero .lg-stand .badge { display: block; padding: 6px 14px; border-radius: 16px; text-align: left; white-space: normal; }
+html.big-type .sl-card .ttl { max-width: none; font-size: min(1.3125rem, 11vw); }
+html.big-type .sl-next { -webkit-line-clamp: none; }
+/* the games stand in a list: a small cover, and its name beside it */
+html.big-type :is(.sp-wall, .sp-nums) { grid-template-columns: minmax(0, 1fr); }
+html.big-type :is(.sp-wall, .sp-nums) .sp-t { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 14px; align-content: start; }
+html.big-type :is(.sp-wall, .sp-nums) .sp-art { grid-row: 1 / 4; align-self: start; }
+html.big-type :is(.sp-wall, .sp-nums) .sp-t > :not(.sp-art) { grid-column: 2; }
+html.big-type .sp-kind { position: static; padding: 2px 10px; font-size: 0.6875rem; display: inline-block; max-width: 100%; margin-top: 6px; }
+html.big-type .sp-cap, html.big-type .sp-cap.on-art { display: block; margin-top: 0; }
+html.big-type .sp-t:has(> .on-art) .sp-mark { visibility: hidden; }
+html.big-type .sp-rh > * { min-width: 0; }
+html.big-type .sp-cells > li { flex-basis: min(6.5rem, 72vw); }
+html.big-type .sp-cells > li::before { display: none; }
+html.big-type .sp-cells .sp-art { width: 96px; margin-bottom: 8px; }
+/* the table keeps room for its games beside the names of its rows */
+html.big-type .sp-grid thead th { width: 128px; min-width: 128px; }
+html.big-type .sp-grid tbody th { width: 150px; min-width: 150px; }
+html.big-type .sp-grid :is(tbody th b, .sp-n, .sp-cap, .sp-sub) { font-size: min(0.8125rem, 19px); }
+html.big-type .sp-pick { flex-direction: column; }
+html.big-type .sp-pick-t { font-size: min(1.0625rem, 11vw); }
+html.big-type .sp-map h2 { font-size: min(1.25rem, 12vw); }
+html.big-type .sp-era .fr-era-h { grid-template-columns: minmax(0, 1fr); }
 
 /* "Your plays" on a game page: one line per time you played it, and Add a play */
 .play-row { cursor: pointer; }

@@ -346,4 +346,30 @@ describe('Vestigo web UI: legends and series', UI, () => {
       clean(h);
     } finally { await h.close(); }
   });
+
+  test('the largest text sizes: nothing at the top is cut off, and every game has its name beside its cover', async () => {
+    const h = await openPage(browser, S.origin, { viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      for (const id of ['halo', 'zelda', 'final-fantasy']) {
+        for (const size of ['28px', '53px']) {
+          await page.goto(`${S.origin}/legend/series/${id}`);
+          await waitView(page);
+          await page.evaluate((v) => { document.documentElement.style.fontSize = v; window.dispatchEvent(new Event('resize')); }, size);
+          await page.locator('html.big-type').waitFor();
+          const out = await page.evaluate(() => {
+            const hero = document.querySelector('.sp-hero').getBoundingClientRect();
+            const cut = [...document.querySelectorAll('.sp-hero :is(h1, p, dt, dd, .eyebrow, .badge)')].filter((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().right > hero.right; }).map((e) => e.textContent);
+            const unnamed = [...document.querySelectorAll('.sp-wall .sp-t')].filter((e) => !e.querySelector('.sp-cap')?.getClientRects().length).length;
+            const row = document.querySelector('.sp-grid tbody th');
+            return { cut, unnamed, row: row ? row.offsetWidth / row.closest('.sp-grid-w').clientWidth : 0 };
+          });
+          assert.deepEqual(out.cut, [], `${id} at ${size}`);
+          assert.equal(out.unnamed, 0, `${id} at ${size}`);
+          assert.ok(out.row < 0.6, `the names of the rows leave room for the games: ${id} at ${size}, ${out.row}`);
+        }
+      }
+      clean(h);
+    } finally { await h.close(); }
+  });
 });
