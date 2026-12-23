@@ -10,6 +10,8 @@ import { unmemoized } from './stats.js';
 import { tx } from '../db.js';
 
 const MIN = 60_000;
+/** A field's name inside a sentence ("API key" keeps its capitals). */
+const inside = (label) => (/^[A-Z]{2}/.test(label) ? label : label[0].toLowerCase() + label.slice(1));
 
 export class Reporting {
   constructor({ db, settings, log = null, fetch: f = undefined, runtime = 'server', targets = ALL, playing = () => [] }) {
@@ -57,13 +59,13 @@ export class Reporting {
     for (const f of t.fields) {
       if (next[f.key]) continue;
       if (f.secret && had?.[f.key]) next[f.key] = had[f.key];
-      else if (!f.optional) throw new ReportError(`Add ${f.label[0].toLowerCase() + f.label.slice(1)}`, { status: 400, field: f.key });
+      else if (!f.optional) throw new ReportError(`Add ${/^The |^Your /.test(f.label) ? '' : 'the '}${inside(f.label)}`, { status: 400, field: f.key });
     }
     const whole = t.check(next);
     // SEC: a saved token goes only to the server it was saved for
     const moved = had && open.some((f) => (whole[f.key] || '') !== (had[f.key] || ''));
     const kept = t.fields.find((f) => f.secret && !typed[f.key] && had?.[f.key]);
-    if (moved && kept) throw new ReportError(`Type ${kept.label.toLowerCase()} again for the new address`, { status: 400, field: kept.key });
+    if (moved && kept) throw new ReportError(`Type the ${inside(kept.label)} again for the new address`, { status: 400, field: kept.key });
     return whole;
   }
 
@@ -219,6 +221,8 @@ export class Reporting {
       if (t.snapshot) await this.sending.get(t.id)?.catch(() => {}); // (that one may have left before the latest change)
       if (this.stopped || !this.saved(t.id)?.on || this.sending.has(t.id) || now < (this.retry.get(t.id)?.at || 0)) continue;
       if (t.snapshot && !this.status(t.id).pending) continue; // (the same state again: nothing to note)
+      const last = this.settings.get('reporting_last')?.[t.id];
+      if (t.every && last?.ok && last.sent && now >= last.at && now - last.at < t.every) continue;
       try { await this.send(t.id); } catch { /* kept in reporting_last, tried again later */ }
     }
   }

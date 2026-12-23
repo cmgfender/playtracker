@@ -4,11 +4,12 @@ import { addressProblem, baseUrl } from '../providers/address.js';
 export class ReportError extends Error {
   /**
    * @param {string} message
-   * @param {{ status?: number, retryAfter?: number, unsure?: boolean, field?: string }} [info] status: what our own API answers with;
+   * @param {{ status?: number, retryAfter?: number, unsure?: boolean, field?: string, page?: boolean }} [info] status: what our own API answers with;
    *   field: the box it is about, by its key, or 'address' or 'sign-in' for the one the service has for that;
-   *   unsure: it may have arrived all the same (no answer, or one from something in between)
+   *   unsure: it may have arrived all the same (no answer, or one from something in between);
+   *   page: a web page came back where an answer should be
    */
-  constructor(message, { status = 502, retryAfter, unsure = false, field } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; this.unsure = unsure; this.field = field; }
+  constructor(message, { status = 502, retryAfter, unsure = false, field, page = false } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; this.unsure = unsure; this.field = field; this.page = page; }
 }
 
 /** The host of an address, for messages: a webhook's path is its password, so it is never repeated. */
@@ -53,7 +54,7 @@ export async function request(url, { method = 'POST', headers = {}, body, name, 
   if (res.status === 404) throw new ReportError(`${name} was not found at that address`);
   if (res.status === 429) throw new ReportError(`${name} asked to slow down`, { retryAfter: Number(res.headers.get('retry-after')) || undefined });
   if (!res.ok) throw new ReportError(`${name} answered with an error (${res.status})`, { unsure: res.status >= 500 && res.status !== 503 });
-  if (/text\/html/i.test(res.headers.get('content-type') || '')) throw new ReportError(`${hostOf(url)} answered with a web page, not ${name}. A sign-in page may be in front of it`);
+  if (/text\/html/i.test(res.headers.get('content-type') || '')) throw new ReportError(`${hostOf(url)} answered with a web page, not ${name}. A sign-in page may be in front of it`, { page: true });
   return also ? { status: res.status, data: data() } : data();
 }
 

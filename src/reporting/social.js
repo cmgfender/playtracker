@@ -29,10 +29,10 @@ function checkTags(text) {
 }
 
 /** What the post says. */
-export function words(g, tags = []) {
+export function words(g, tags = [], as = (s) => s) {
   const hours = g.hours >= 10 ? Math.round(g.hours) : g.hours;
   const title = g.title.length > 120 ? `${g.title.slice(0, 119).trimEnd()}…` : g.title;
-  return [`I finished ${title}${hours >= 1 ? ` after ${hours} ${hours === 1 ? 'hour' : 'hours'}` : ''}.`, g.rating ? ` My rating: ${g.rating}/10.` : '', tags.length ? `\n\n${tags.map((t) => `#${t}`).join(' ')}` : ''].join('');
+  return [`I finished ${as(title)}${hours >= 1 ? ` after ${hours} ${hours === 1 ? 'hour' : 'hours'}` : ''}.`, g.rating ? ` My rating: ${g.rating}/10.` : '', tags.length ? `\n\n${tags.map((t) => `#${t}`).join(' ')}` : ''].join('');
 }
 
 /**
@@ -205,3 +205,52 @@ export const bluesky = {
   },
   async test({ config, fetch }) { await signIn(config, fetch); return 'Bluesky answered. The next game you finish is posted.'; },
 };
+
+/** Text that Discord shows as it is: a title is no bold, link or mention. */
+const plainText = (s) => s.replace(/[\\*_~`|>#@:[\]()<-]/g, '\\$&');
+
+export const discord = {
+  id: 'discord',
+  label: 'Discord',
+  about: 'A short message in a Discord channel when you finish a game.',
+  site: 'https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks',
+  onPhone: true, fromNow: true,
+  unit: 'post',
+  fields: [
+    { key: 'link', label: 'Webhook link', secret: true, placeholder: 'https://discord.com/api/webhooks/...', help: 'In a server you manage, open the channel’s settings, choose Integrations › Webhooks, make one and copy its link. Anyone with the link can post there.' },
+  ],
+  notes: [...NOTES.slice(0, -1), 'Messages about syncs and milestones are something else: those are under Notifications.', NOTES.at(-1)],
+
+  check(config) {
+    const m = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{5,25})\/([\w-]{20,200})\/?(?:\?.*)?$/.exec(String(config.link || '').trim());
+    if (!m) throw new ReportError('That is not a Discord webhook link. It starts with https://discord.com/api/webhooks/', { status: 400 });
+    return { link: `https://discord.com/api/webhooks/${m[1]}/${m[2]}` };
+  },
+  where: (config) => `webhook ${config.link.split('/').at(-2)}`,
+  rows: finished('discord'),
+
+  batch: 3,
+  async send(rows, { config, fetch, trying }) {
+    await hook(config, fetch); // (asked first: a server that is off leaves no post in doubt)
+    return each(rows, async (r) => {
+      if (r.left) return; // (it may be there: Discord can't be asked)
+      trying?.([{ key: r.key, sig: r.sig }]);
+      try {
+        await request(`${config.link}?wait=true`, { name: 'Discord', fetch, body: { content: words(r.game, [], plainText), allowed_mentions: { parse: [] } } });
+      } catch (err) {
+        if (!err.unsure && !err.page) trying?.([{ key: r.key, sig: '{"no":1}' }]);
+        throw err;
+      }
+    });
+  },
+  async test({ config, fetch }) {
+    const { name } = await hook(config, fetch);
+    return `Discord answered. Messages come from “${String(name || 'the webhook').slice(0, 80)}”.`;
+  },
+};
+async function hook(config, fetch) {
+  const { status, data } = await request(config.link, { name: 'Discord', method: 'GET', fetch, also: [401, 404] });
+  if (status !== 200) throw new ReportError('Discord no longer knows that webhook. Make a new one and paste its link');
+  if (!data?.id || !data.channel_id) throw new ReportError('That address answered, but not as Discord does');
+  return data;
+}

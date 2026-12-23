@@ -60,7 +60,7 @@ export const obsidian = {
   label: 'Obsidian',
   about: 'Your Obsidian vault gets a note for each game, with its status, hours, dates and rating as properties. What you write in a note is left alone.',
   site: 'https://obsidian.md/plugins?id=obsidian-local-rest-api',
-  onPhone: true,
+  onPhone: false, // (the plugin runs in Obsidian on a computer, which a phone rarely finds open and in reach)
   fields: [
     { key: 'url', label: 'Address of the Local REST API plugin', placeholder: 'http://192.168.1.20:27123',
       help: 'In Obsidian on your computer, install the Local REST API plugin and turn on its HTTP server. For another device to reach it, set its binding host to 0.0.0.0. The key then crosses your home network unencrypted.' },
@@ -73,7 +73,7 @@ export const obsidian = {
     'A note you already had for a game keeps your own values. Only its hours, last day and empty properties are filled in.',
     'The properties are the ones the Game Tracker plugin uses. Your wishlist is not sent.',
     'You can move or rename a note. A note you delete is made again when the game changes.',
-    'Vestigo on your phone and on a server can share a vault. Give each its own folder, or the first one to write a game’s note keeps it.',
+    'Two Vestigo libraries can share a vault. Give each its own folder, or the first one to write a game’s note keeps it.',
   ],
 
   check(config) {
