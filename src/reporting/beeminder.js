@@ -47,7 +47,7 @@ export const beeminder = {
     const days = new Map(db.prepare(`SELECT p.day, SUM(p.minutes) m FROM play_days p JOIN games g ON g.id = p.game_id
       WHERE p.excluded = 0 AND g.hidden = 0 AND p.estimated = 0 AND p.day >= ? AND p.day <= ? GROUP BY p.day`).all(first, today).map((r) => [r.day, r.m]));
     // (a day sent before whose play was since removed)
-    for (const { key } of db.prepare("SELECT key FROM reports_sent WHERE target = 'beeminder' AND key >= ?").all(first)) if (!days.has(key)) days.set(key, 0);
+    for (const { key } of db.prepare("SELECT key FROM reports_sent WHERE target IN ('beeminder', 'beeminder:trying') AND key >= ?").all(first)) if (!days.has(key)) days.set(key, 0);
     return { rows: [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, m]) => { const hours = +(m / 60).toFixed(2); return { key: day, sig: String(hours), title: day, hours }; }) };
   },
 
