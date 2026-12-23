@@ -221,7 +221,7 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 - **Sessions, not totals:** each one has a start and an end, and is written once at those times. Sessions from Questarr's timer, ones added by hand and ones Playnite sent are read.
 - **Left out:** the sessions Questarr works out from Steam's or another store's totals. They are guesses, with no real times.
-- **Nothing twice:** a game that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here is left to that account. A sitting that overlaps one the game already has is the same sitting.
+- **Nothing twice:** a game that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account. A sitting that overlaps one the game already has is the same sitting.
 - **Your changes stay:** a session you edit or delete in Vestigo is not written again.
 
 **Sign-in:** your Questarr username and password. Its API keys cannot read play sessions.
@@ -250,7 +250,7 @@ Vestigo is not affiliated with Chess.com.
 - **Your list decides:** only programs you name are asked for. No other window, title or website leaves ActivityWatch.
 - **Sessions, not totals:** the time a game's window was in front. Leaving it for up to 5 minutes does not end the sitting, and the minutes are those in front alone. A sitting is written once it has been over for 10 minutes.
 - **A program added later** brings its whole history with it.
-- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here is left to that account, and a sitting that overlaps one the game already has is the same sitting.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account, and a sitting that overlaps one the game already has is the same sitting.
 
 **Reaching it:** ActivityWatch only answers its own PC until you set its server's address to `0.0.0.0` in its settings file. Anyone on your network can then read it, unless you also give it an API key.
 
@@ -267,7 +267,7 @@ Vestigo is not affiliated with Chess.com.
 - **Sessions** are written once, with their real start and end. One GameScrobbler marks as not counting is left out.
 - **Time with no session:** what a game's total holds beyond its sessions was played before GameScrobbler watched. It comes in as history without dates. After the first sync, a change to it counts once two daily readings agree.
 - **Estimated times:** a session whose times GameScrobbler estimated counts the same way, without dates.
-- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here is left to that account, and a session that overlaps one the game already has is the same session.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account, and a session that overlaps one the game already has is the same session.
 
 **Limitations:**
 - Personal tokens always expire: after 90 days, unless you choose longer.
@@ -295,6 +295,19 @@ Vestigo is not affiliated with TETR.IO.
 **Limitations:**
 - **Only play started from the Drop app**, and only games still in your Drop library.
 - An older Drop server that does not share play time says so when you connect.
+
+## Gaseous (your own server)
+
+**Calls per sync:** sign in, who you are, the consoles in your library, 1 per console for the games you have played, and 1 per played game (`GET /api/v1.1/Statistics/Games/{id}`).
+
+- **Counting:** while a game runs, its page adds a minute every minute. A sync compares each game's total with the last one.
+- **One console at a time:** a game kept for two consoles shows the play time of only one of them in Gaseous's full list, so Vestigo asks per console and then takes the game's own total.
+- **Sign-in:** your username and password there. A refused one is not tried again until you change it, because Gaseous locks a user after several wrong tries.
+
+**Limitations:**
+- **Only matched games.** Gaseous gives no play time for a file it has not matched to a game.
+- **Matched again to another game:** it shows up in Vestigo as another game.
+- A user with two-step sign-in, or one that signs in only through another service, cannot be used.
 
 ## Custom accounts / API push
 
