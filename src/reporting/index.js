@@ -35,5 +35,6 @@ import { grist } from './grist.js';
 import { baserow } from './baserow.js';
 import { memos } from './memos.js';
 import { trilium } from './trilium.js';
+import { savepoint } from './savepoint.js';
 
-export const targets = [homeassistant, romm, ryot, obsidian, trilium, notion, airtable, grist, baserow, memos, neodb, questarr, beeminder, mastodon, bluesky, discord, slack, matrix];
+export const targets = [homeassistant, romm, ryot, obsidian, trilium, notion, airtable, grist, baserow, memos, neodb, savepoint, questarr, beeminder, mastodon, bluesky, discord, slack, matrix];

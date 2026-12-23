@@ -1,7 +1,7 @@
 // =====================================================================
 // Libraries other launchers and front ends keep in files: RetroArch, Batocera / ES-DE, LaunchBox,
 // Playnite, GOG Galaxy (its export script), Heroic, Lutris, Cemu, Prism / MultiMC, NX Activity Log,
-// Grouvee, Gamery and HowLongToBeat. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
+// Grouvee, Gamery, HowLongToBeat and Savepoint. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
 // total, time only grows, and importing a newer copy of the file adds only what is new.
 //
 // A front end lists every ROM and every game you own. Only games with something to say come in
@@ -435,6 +435,31 @@ function gamery(csv) {
   return { rows: rows.filter((r) => r.title), left_out: 0 };
 }
 
+/** Savepoint's export (Settings › Export there, or GET /api/export). Hours Vestigo itself wrote there stay out. */
+function savepoint(games) {
+  const STATUS = { playing: 'playing', finished: 'beaten', on_hold: 'paused', dropped: 'dropped', want_to_play: 'backlog' };
+  const rows = []; let left_out = 0;
+  const when = (y, m) => (Number.isInteger(y) ? `${y}${Number.isInteger(m) ? `-${String(m).padStart(2, '0')}` : ''}` : undefined);
+  for (const g of games) {
+    if (!g || typeof g !== 'object' || g.status === 'not_interested') { left_out++; continue; } // (turned down there, never a game of yours)
+    const spans = (Array.isArray(g.periods) ? g.periods : []).filter((p) => p && typeof p === 'object' && p.note !== 'From Vestigo');
+    const starts = spans.map((p) => when(p.start_year, p.start_month)).filter(Boolean).sort();
+    const ends = spans.filter((p) => !p.ongoing).map((p) => when(p.end_year, p.end_month)).filter(Boolean).sort();
+    const on = [...new Set(spans.map((p) => String(p.platform || '').trim()).filter(Boolean))];
+    const status = STATUS[g.status]; const last = ends.at(-1);
+    rows.push({
+      title: String(g.title || ''), platform: on.length === 1 ? platformKey(on[0]) || 'import' : 'import',
+      playtime_minutes: Math.round(spans.reduce((n, p) => n + (Number(p.hours) > 0 ? Number(p.hours) * 60 : 0), 0)),
+      status, rating: Number(g.rating) > 0 && Number(g.rating) <= 5 ? Number(g.rating) * 2 : undefined,
+      notes: [g.review, g.liked && `Liked: ${g.liked}`, g.disliked && `Disliked: ${g.disliked}`, g.notes, ...spans.map((p) => p.note)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
+      ...(g.favorite === true ? { favorite: true } : {}),
+      ...(starts[0] ? { started_on: starts[0] } : {}),
+      ...(last && status === 'beaten' ? { beaten_on: last } : {}), ...(last && status === 'dropped' ? { dropped_on: last } : {}),
+    });
+  }
+  return { rows: rows.filter((r) => r.title), left_out };
+}
+
 // ---------- which app a file is from ----------
 
 const has = (row, ...keys) => keys.every((k) => k in row);
@@ -449,11 +474,12 @@ export function appCsv(csv) {
   if (has(r, 'name') && (has(r, 'completion_status') || has(r, 'sources')) && (has(r, 'time_played') || has(r, 'playtime') || has(r, 'last_played'))) return finish('Playnite', playnite(csv));
   return null;
 }
-/** JSON another app wrote (lutris -lj, NX Activity Log's export), or null. */
+/** JSON another app wrote (lutris -lj, NX Activity Log's export, Savepoint's), or null. */
 export function appJson(j) {
   const g = Array.isArray(j) ? j[0] : null;
   if (g && typeof g === 'object' && has(g, 'name', 'slug', 'runner', 'playtime', 'lastplayed')) return finish('Lutris', lutris(j));
   if (j && Array.isArray(j.users) && has(j, 'exportTimestamp', 'exportVersion')) return finish('NX Activity Log', switchLog(j.users));
+  if (j?.app === 'savepoint' && Array.isArray(j.games)) return finish('Savepoint', savepoint(j.games));
   return null;
 }
 function finish(source_app, out) {

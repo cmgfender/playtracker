@@ -76,7 +76,7 @@ export function register(r, app, ctx) {
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
     let rows;
-    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log
+    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log, Savepoint
     if (other) return importApp(c, other);
     if (c.rawType === 'csv') rows = plainTitles(c.rawBody) || parseCsv(appHeader(c.rawBody));
     else if (Array.isArray(c.body)) rows = c.body;
@@ -118,7 +118,7 @@ export function register(r, app, ctx) {
     return importApp(c, appFiles(files));
   }, {
     query: importQuery, bigBody: true, binary: true,
-    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris and NX Activity Log, go to POST /import.)',
+    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log and Savepoint, go to POST /import.)',
     body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] }',
     returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
   });

@@ -525,6 +525,7 @@ Celeste,PC,1:30</pre>
             <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
             <p><b>Gamery</b> · Export your library as CSV and choose the file as it is, without opening it in a spreadsheet first. It has progress, scores and reviews, but no hours.</p>
             <p><b>HowLongToBeat</b> · Export your games from your profile and choose the CSV file.</p>
+            <p><b>Savepoint</b> · On its Agents page, choose Export JSON and select the file here. Status, ratings, hours and what you wrote come in.</p>
             <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
             <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
             ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
