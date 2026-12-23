@@ -863,6 +863,8 @@ pre.code { padding: 12px; overflow-x: auto; white-space: pre; display: block; }
 @container wr (min-width: 536px) and (max-width: 811.98px) { .wrapped > .wcard:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 .wcard { border-radius: 22px; padding: 22px; min-height: 160px; position: relative; overflow: hidden; border: 1px solid var(--line); background: var(--panel); }
 .wcard .big { font-size: 2.75rem; font-weight: 800; letter-spacing: -.04em; line-height: 1; margin: 10px 0 6px; font-variant-numeric: tabular-nums; }
+/* a big time's h and m sit back, so the numbers are what's read */
+:is(.hero .big, .wcard .big, .kpi .value, .rv, .tc-fig) small.u { font-size: .62em; font-weight: 600; letter-spacing: 0; margin-left: 1px; color: color-mix(in srgb, currentColor 72%, transparent); }
 /* the end mixes in pink at 55%: the accent's own ink still reaches 4.5:1 there for every preset */
 .wcard.g1 { background: linear-gradient(140deg in oklab, var(--accent), color-mix(in oklab, var(--accent) 55%, #db2777)); border: 0; color: var(--on-accent); }
 /* the game of the year in the colours of its own cover; the streak lit by an ember. Dark in every theme, so white reads on both */
@@ -1617,6 +1619,7 @@ a.wcard:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); 
 }
 .side-search .grow { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .kpis.k4.strip .kpi .value { font-size: 1.375rem; white-space: nowrap; }
+html.big-type .card .kpis.k4.strip .kpi .value { white-space: normal; } /* (at the largest text its minutes ran off the screen) */
 .ach-row .sub .dot { margin-right: 6px; vertical-align: 1px; }
 /* three across: a last row of two closes the gap (the last card spans two columns) */
 @media (min-width: 1180px) { .wr .wrapped { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wr .wrapped > :last-child:nth-child(3n+2) { grid-column: span 2; } }
