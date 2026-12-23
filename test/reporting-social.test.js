@@ -214,7 +214,7 @@ for (const [id, { target, make, config, said }] of Object.entries(CHATS)) {
 test('slack and matrix say what is wrong', async () => {
   const s = slackRoom(); let l = library(); let r = new Reporting({ db: l.db, settings: l.settings, fetch: s.fetch, targets: [slack] });
   assert.throws(() => r.configure('slack', { config: { link: HOOK.replace('slack.com', 'slack.com.evil.test') } }), /not a Slack webhook link/);
-  await assert.rejects(r.test('slack', { link: HOOK.replace('abc', 'xyz') }), /no longer knows that webhook/);
+  await assert.rejects(r.test('slack', { link: HOOK.replace('xxx', 'yyy') }), /no longer knows that webhook/);
   s.gone = 'channel_is_archived'; await assert.rejects(r.test('slack', { link: HOOK }), /gone or archived/);
   const m = matrixServer(); l = library(); r = new Reporting({ db: l.db, settings: l.settings, fetch: m.fetch, targets: [matrix] }); const ok = CHATS.matrix.config;
   await assert.rejects(r.test('matrix', { ...ok, token: 'no' }), /turned down the access token/);
