@@ -648,6 +648,34 @@ export function evidenceFor(entry, account, trackingStart) {
   };
 }
 
+// Dated history you took out of the charts (hist.left_out: [[start, end]], the span of each row): its
+// minutes still count, on no day. Kept with the copy, because its rows are made anew whenever it is
+// dated again; what falls mostly in one of those spans is left out again.
+// A note or times you gave a row are kept the same way (hist.row_edits: [[start, end, { note?, started_at?, ended_at? }]]).
+const KEEP_SPANS = 500;
+const covers = ([a, b], c) => Math.min(b, c.end) - Math.max(a, c.start) >= Math.min(b - a, c.end - c.start) / 2 && a <= c.end && b >= c.start;
+const isLeftOut = (spans, c) => spans.some((x) => covers(x, c));
+const changeHist = (db, id, change) => {
+  const h = JSON.parse(db.prepare('SELECT hist FROM entries WHERE id = ?').get(id)?.hist || '{}');
+  change(h);
+  db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+};
+const hasSpan = (s) => s.source === 'inferred' && s.window_start != null && s.window_end != null;
+/** Remember that this row of dated history (a session of source 'inferred') stays out of the charts. */
+export function leaveOut(db, s) {
+  if (!hasSpan(s) || s.kind !== 'estimate') return;
+  changeHist(db, s.entry_id, (h) => { h.left_out = [...(h.left_out || []), [s.window_start, s.window_end]].slice(-KEEP_SPANS); });
+}
+/** Remember the note or times (`edit`: what you changed) given to this row of dated history. */
+export function keepRowEdit(db, s, edit) {
+  if (!hasSpan(s) || !Object.keys(edit).length) return;
+  changeHist(db, s.entry_id, (h) => {
+    const mine = (x) => x[0] === s.window_start && x[1] === s.window_end;
+    const was = (h.row_edits || []).find(mine)?.[2];
+    h.row_edits = [...(h.row_edits || []).filter((x) => !mine(x)), [s.window_start, s.window_end, { ...was, ...edit }]].slice(-KEEP_SPANS);
+  });
+}
+
 /**
  * Replace an entry's inferred history sessions (estimates + undated baseline) based on
  * its stored evidence. Safe to call repeatedly (e.g. after enrichment adds anchors).
@@ -662,8 +690,9 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   if (manual?.confirmed && !manual.chunks) {
     const rows = prepared(db, "SELECT kind, minutes, window_start, window_end, note FROM sessions WHERE entry_id = ? AND source = 'inferred' ORDER BY id").all(entryId);
     if (rows.some((r) => r.kind === 'estimate') && rows.reduce((a, r) => a + r.minutes, 0) === entry.baseline_min) {
-      manual.chunks = rows.filter((r) => r.kind === 'estimate').map((r) => [r.window_start, r.window_end, r.minutes, r.note === 'Recent play before tracking' ? 'recent' : 'history']);
-      manual.undated = rows.filter((r) => r.kind === 'baseline').reduce((a, r) => a + r.minutes, 0);
+      // (a row taken out of the charts is one of them: it keeps its span)
+      manual.chunks = rows.filter((r) => r.window_start != null).map((r) => [r.window_start, r.window_end, r.minutes, r.note === 'Recent play before tracking' ? 'recent' : 'history']);
+      manual.undated = rows.filter((r) => r.window_start == null).reduce((a, r) => a + r.minutes, 0);
     }
   }
   prepared(db, "DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
@@ -699,16 +728,31 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     const reasons = [`Played in ${manual.stretches.length} stretches you set`];
     res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
   } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
-  shared?.add(res.chunks);
+  const charted = h.left_out?.length ? res.chunks.filter((c) => !isLeftOut(h.left_out, c)) : res.chunks;
+  const out = charted === res.chunks ? null : new Set(res.chunks.filter((c) => !charted.includes(c)));
+  shared?.add(charted);
   const now = Date.now();
   // hours assumed for a game its platform reports no time for (services/assumed.js): the dates may
   // be good, the hours are a guess, and every chart says so
   const assumed = entry.account_id == null && String(entry.ext_id).startsWith('assumed:');
   const ins = prepared(db, `INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, confidence, note, basis, created_at)
     VALUES (?, 'inferred', ?, ?, ?, ?, ?, ?, ?, ?)`);
-  for (const c of res.chunks) ins.run(entryId, 'estimate', c.minutes, c.start, c.end, c.confidence, assumed ? 'Hours assumed from achievements' : c.why === 'recent' ? 'Recent play before tracking' : 'Estimated from history', assumed ? 'assumed' : c.basis ?? null, now);
+  for (const c of res.chunks) ins.run(entryId, out?.has(c) ? 'baseline' : 'estimate', c.minutes, c.start, c.end, c.confidence, assumed ? 'Hours assumed from achievements' : c.why === 'recent' ? 'Recent play before tracking' : 'Estimated from history', assumed ? 'assumed' : c.basis ?? null, now);
   if (res.undated > 0) ins.run(entryId, 'baseline', res.undated, null, ev.trackingStart, null, 'Undated history', null, now);
-  h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated, estimated: res.chunks.reduce((a, c) => a + c.minutes, 0), at: now };
+  if (h.row_edits?.length) {
+    const rows = prepared(db, "SELECT id, window_start start, window_end end FROM sessions WHERE entry_id = ? AND source = 'inferred' AND window_start IS NOT NULL ORDER BY window_start, id").all(entryId);
+    const put = prepared(db, "UPDATE sessions SET note = NULLIF(COALESCE(?, note), ''), started_at = ?, ended_at = ? WHERE id = ?");
+    for (const x of h.row_edits) {
+      // (its own row, else the first that covers its span: one row, one edit)
+      const i = rows.findIndex((c) => c.start === x[0] && c.end === x[1]);
+      const at = i >= 0 ? i : rows.findIndex((c) => covers(x, c));
+      if (at < 0) continue;
+      const [row] = rows.splice(at, 1);
+      put.run(x[2].note ?? null, x[2].started_at ?? null, x[2].ended_at ?? null, row.id);
+    }
+  }
+  const estimated = charted.reduce((a, c) => a + c.minutes, 0);
+  h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated + res.chunks.reduce((a, c) => a + c.minutes, 0) - estimated, estimated, at: now };
   prepared(db, 'UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
   return res;
 }

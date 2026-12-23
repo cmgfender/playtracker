@@ -288,4 +288,67 @@ describe('Dated history deleted by hand stays deleted', () => {
     assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 1200);
     adds(h);
   });
+
+  test('history of a synced game taken out of the charts stays out, and Undo puts it back', async () => {
+    const acc = (await h.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id;
+    const report = (minutes) => h.post(`/accounts/${acc}/report`, { games: [{ id: 'c', title: 'Celeste', playtime_minutes: minutes, first_played_at: local(2023, 3, 1), last_played_at: local(2024, 6, 1) }] });
+    await report(3000);
+    const rows = (kind) => q(h, "SELECT s.id, s.minutes, s.window_start a FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = 'Celeste' AND s.source = 'inferred' AND s.kind = ? ORDER BY s.minutes DESC, s.window_start", kind);
+    const charted = () => Math.round(q(h, "SELECT SUM(p.minutes) m FROM play_days p JOIN entries e ON e.id = p.entry_id WHERE e.title = 'Celeste'")[0].m);
+    const entry = q(h, "SELECT id, game_id FROM entries WHERE title = 'Celeste'")[0];
+    const total = async () => (await h.get(`/games/${entry.game_id}`)).summary.total_minutes;
+    assert.equal(charted(), 3000);
+    const [one, two] = rows('estimate');
+    await h.del(`/sessions/${one.id}`);
+    const first = lastChange(h);
+    await h.post('/sessions/bulk', { ids: [two.id], action: 'baseline' });
+    const second = lastChange(h);
+    const out = 3000 - one.minutes - two.minutes;
+    assert.equal(charted(), out);
+    // dated again, by a new version or a learned style, and with its estimate confirmed
+    await h.post('/history/reinfer', {});
+    assert.equal(charted(), out);
+    assert.deepEqual(rows('baseline').map((r) => r.a), [one.a, two.a]);
+    await h.patch(`/entries/${entry.id}/history`, { confirm: true });
+    await h.post('/history/reinfer', {});
+    assert.equal(charted(), out);
+    // each is undone by itself, the older one first
+    await h.post(`/changes/${first}/undo`, {});
+    assert.equal(charted(), 3000 - two.minutes);
+    await h.post(`/changes/${second}/undo`, {});
+    assert.equal(charted(), 3000);
+    assert.equal(rows('baseline').length, 0);
+    // new dates for the whole game start from nothing left out
+    await h.del(`/sessions/${rows('estimate')[0].id}`);
+    assert.ok(charted() < 3000);
+    await h.patch(`/entries/${entry.id}/history`, { first_played_at: local(2022, 1, 1), last_played_at: local(2022, 12, 31) });
+    assert.equal(charted(), 3000);
+    assert.equal(await total(), 3000);
+    adds(h);
+  });
+
+  test('a note and times given to a row of history last, and each is undone by itself', async () => {
+    const acc = (await h.post('/accounts', { platform: 'custom', name: 'Laptop', config: {} })).id;
+    await h.post(`/accounts/${acc}/report`, { games: [{ id: 'p', title: 'Portal 2', playtime_minutes: 3000, first_played_at: local(2023, 3, 1), last_played_at: local(2024, 6, 1) }] });
+    const rows = () => q(h, "SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = 'Portal 2' AND s.source = 'inferred' ORDER BY s.window_start");
+    const [one, two] = rows();
+    const now = (r) => { const x = rows().find((y) => y.window_start === r.window_start); return [x.note, x.started_at, x.ended_at]; };
+    const start = local(2023, 2, 20, 20); const end = start + one.minutes * 60_000;
+    await h.patch(`/sessions/${one.id}`, { note: 'With Sam' });
+    const noted = lastChange(h);
+    await h.patch(`/sessions/${one.id}`, { started_at: start, ended_at: end });
+    const timed = lastChange(h);
+    await h.patch(`/sessions/${two.id}`, { note: 'The co-op part' });
+    await h.post('/history/reinfer', {});
+    assert.deepEqual(now(one), ['With Sam', start, end]);
+    assert.deepEqual(now(two), ['The co-op part', null, null]);
+    assert.ok(q(h, "SELECT 1 FROM play_days p JOIN entries e ON e.id = p.entry_id WHERE e.title = 'Portal 2' AND p.day = '2023-02-20'").length, 'on the day it was given');
+    await h.post(`/changes/${timed}/undo`, {});
+    assert.deepEqual(now(one), ['With Sam', null, null]);
+    await h.post(`/changes/${noted}/undo`, {});
+    assert.deepEqual(now(one), [one.note, null, null]);
+    assert.deepEqual(now(two), ['The co-op part', null, null]);
+    assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 3000);
+    adds(h);
+  });
 });

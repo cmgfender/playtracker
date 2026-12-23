@@ -1,7 +1,7 @@
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Entries (a game on one account) and sessions.
 import { createHash } from 'node:crypto';
-import { reinferMany } from '../../services/inference.js';
+import { keepRowEdit, leaveOut, reinferMany } from '../../services/inference.js';
 import { rememberSessionEdit } from '../../services/session-revisions.js';
 import { checkDuplicate } from '../../services/duplicates.js';
 import { correctHours } from './librarian.js';
@@ -393,6 +393,7 @@ export function register(r, app, ctx) {
       if (!['play', 'baseline'].includes(patch.kind)) throw new HttpError(400, 'kind must be play or baseline');
       // history is never recorded as play: it can only leave the stats
       if (patch.kind === 'play' && s.source === 'inferred') throw new HttpError(400, 'pre-tracking history cannot be counted as tracked play');
+      if (patch.kind === 'baseline') leaveOut(db, s);
       sets.push('kind = ?'); args.push(patch.kind);
     }
     let st = 'started_at' in patch ? timeField(patch, 'started_at') : s.started_at;
@@ -438,6 +439,7 @@ export function register(r, app, ctx) {
       if (s.source === 'sync' && st && en) sets.push("confidence = 'exact'");
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
+    if (s.source === 'inferred') keepRowEdit(db, s, { ...(note !== s.note ? { note: note ?? '' } : {}), ...(times ? { started_at: st, ended_at: en } : {}) });
     if (local && (times || 'minutes' in patch || 'kind' in patch)) {
       rememberSessionEdit(db,s,db.prepare('SELECT * FROM sessions WHERE id=?').get(id));
     }
@@ -451,6 +453,7 @@ export function register(r, app, ctx) {
       // Lifetime playtime comes from the platform, so a synced session (or the dated history
       // of a synced game) can only be dropped from period stats (converted to baseline), not
       // truly deleted: a lower total would come back as new play on the next sync.
+      leaveOut(db, s);
       db.prepare("UPDATE sessions SET kind = 'baseline', note = COALESCE(note, 'Removed from stats') WHERE id = ?").run(id);
       return 'baseline';
     }

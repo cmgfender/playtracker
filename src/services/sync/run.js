@@ -147,6 +147,8 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     // A later copy of the same file must respect edits and deletions
     // even after the local entry has become part of a linked account.
     if (h.session_revisions) setHist(entry.id, { session_revisions: h.session_revisions });
+    // (and what you said of single rows of its dated history)
+    for (const k of ['left_out', 'row_edits']) if (h[k]) setHist(entry.id, { [k]: h[k] });
     // (a title known only from its achievements, past the cap, reports no time: 0 is "unknown",
     // not a different count, so there is no "Same play?" to ask)
     if (fileMinutes > 0 && !(unknown && !playtime)) {
