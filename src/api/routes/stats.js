@@ -55,15 +55,15 @@ export function register(r, app, ctx) {
     returns: '{ month, current (still running: numbers so far), total_minutes, tracked_minutes, estimated_minutes, sessions, games_played, days_played, top_games, platforms, days: [{ day, minutes (tracked) }], '
       + 'busiest_day, longest_session, longest_streak (days in a row inside the month), new_games, new_game_list, achievements: { unlocked, points, games, rarest }, finished, finished_list (as /stats/year; a finish dated only by its year is in no month), '
       + 'previous: { month, total_minutes, games_played, days_played } | null (the month before, to the same day while this one is running; null before tracking began), prev_month, next_month (nearest months with play, YYYY-MM or null) }. Hidden games count in every figure and are not named in it' });
-  r.get('/api/v1/stats/years', () => {
+  r.get('/api/v1/stats/years', (c) => {
     // years with play that counts (an excluded entry's play is in no stats)
     const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)').get().d;
     const ys = [];
     if (first) for (let y = new Date().getFullYear(); y >= Number(first.slice(0, 4)); y--) if (db.prepare('SELECT 1 FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ? AND day <= ? LIMIT 1').get(`${y}-01-01`, `${y}-12-31`)) ys.push(y);
     const cur = new Date().getFullYear();
-    if (!ys.includes(cur)) ys.unshift(cur);
+    if (!ys.includes(cur) && c.query.played !== 'true') ys.unshift(cur);
     return ys;
-  }, { summary: 'Years that have play data' });
+  }, { summary: 'Years that have play data, newest first, and this year', query: { played: 'true leaves this year out until it has play' } });
   r.get('/api/v1/achievements/overview', (c) => memo(db, `ach-overview:${c.query.limit || ''}`, () => achievementOverview(db, { limit: clamp(c.query.limit, 12, 1, 50) })), {
     summary: 'Every achievement and trophy across games: lifetime totals and per platform (Gamerscore, platinums), the latest and the rarest unlocks, the games closest to 100% and the ones completed',
     query: { limit: 'list length (default 12, max 50)' },

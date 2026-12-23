@@ -1,4 +1,4 @@
-import { esc, icon, api, state, plural, fmtMin } from '../app.js';
+import { esc, icon, api, state, plural, fmtMin, refreshYear } from '../app.js';
 import { prose, emptyState, checkFirstImport } from './shared.js';
 
 
@@ -15,6 +15,7 @@ export async function you(view, stale) {
     api(`/stats/findings?range=${early ? '365d' : 'year'}&limit=3`).catch(() => null),
     api('/stats/milestones?limit=1').catch(() => null),
     api('/stats/lifetime').catch(() => null),
+    state.playedYears ? null : refreshYear(), // (opened first: which year has play)
   ]);
   if (stale()) return;
   const year = state.latestYear || new Date().getFullYear();

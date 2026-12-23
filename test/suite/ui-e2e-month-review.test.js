@@ -61,6 +61,29 @@ describe('Vestigo web UI, month in review', { skip: skipReason || false }, () =>
     }
   });
 
+  test('the first days of January: Year in review is the year just over, offered on Today when it has play', async () => {
+    // (this library has play in 2025 only)
+    for (const [day, year, offered] of [['2026-01-01T00:10:00', 2025, true], ['2025-12-20T18:00:00', 2025, true], ['2027-01-05T12:00:00', 2025, false], ['2024-12-20T12:00:00', 2025, false]]) {
+      const h = await openPage(browser, S.origin, { viewport: PHONE });
+      const { page } = h;
+      try {
+        await page.clock.setFixedTime(new Date(day));
+        await page.goto(`${S.origin}/`);
+        await waitView(page);
+        await h.settle();
+        assert.deepEqual(await page.locator('#view .dash-year').allInnerTexts(), offered ? [`Your ${year} in review is ready`] : [], day);
+        await page.goto(`${S.origin}/you`);
+        await waitView(page);
+        await h.settle();
+        assert.deepEqual([...new Set(await page.locator('a[href^="/wrapped/2"]').evaluateAll((all) => all.map((a) => a.getAttribute('href'))))].filter((x) => !/-/.test(x)), [`/wrapped/${year}`], day);
+        await page.goto(`${S.origin}/wrapped`);
+        await waitView(page);
+        assert.equal(new URL(page.url()).pathname, `/wrapped/${year}`, day);
+        clean(h);
+      } finally { await h.close(); }
+    }
+  });
+
   test('the ways in: a year lists its months, You opens the last full one, a month to come opens the latest', async () => {
     const h = await openPage(browser, S.origin, {});
     const { page } = h;

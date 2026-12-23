@@ -1643,7 +1643,10 @@ export async function route({ focus = false } = {}) {
   if (state.needLogin) { move?.release(); return render(); } // (signed out while the move began)
   document.body.classList.remove('fab-away');
   // a year in review without its year (typed, or an old bookmark): the latest one
-  if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
+  if (/^\/wrapped\/?$/.test(location.pathname)) {
+    if (!state.playedYears) await refreshYear();
+    history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
+  }
   // Old bookmarks, transfer reviews and direct game corrections stay reachable.
   // Keep bookmarks to the original Checkup pages inside Tidy up.
   if (/^\/tidy(?:\/|$)/.test(current())) {
@@ -2375,10 +2378,11 @@ async function refreshDupeBadge() {
   applyBadges();
 }
 
-/** Year in review points at the latest year with play. */
-async function refreshYear() {
+/** Year in review points at the latest year with play: in the first days of January, the year just over. */
+export async function refreshYear() {
   try {
-    const y = (await api('/stats/years'))[0];
+    state.playedYears = await api('/stats/years?played=true');
+    const y = state.playedYears[0];
     if (!y || y === state.latestYear) return;
     state.latestYear = y;
     $$('[data-nav="/wrapped"]').forEach((a) => a.setAttribute('href', `/wrapped/${y}`));
