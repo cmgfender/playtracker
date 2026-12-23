@@ -6,6 +6,7 @@
 import { dayKey, libraryMemo, ownedMemo, SMALL } from '../stats.js';
 import { achievementTotals } from '../ach-totals.js';
 import { gameDays, copyDays } from '../play-months.js';
+import { releasedAt } from '../release-evidence.js';
 
 const DAY = 86_400_000;
 // finished: marked Beaten or Completed, or with a date you beat or completed it (a replay, or a game
@@ -64,7 +65,7 @@ function readCopies(db) {
   const totals = new Map(db.prepare(`SELECT game_id, COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(last_played_at) last_played
     FROM entries GROUP BY game_id`).all().map(({ game_id, ...t }) => [game_id, t]));
   const store = new Map();
-  for (const r of db.prepare("SELECT game_id, MIN(json_extract(hist, '$.release_at')) t FROM entries WHERE json_extract(hist, '$.release_at') > 31536000000 GROUP BY game_id").all()) store.set(r.game_id, r.t);
+  for (const r of db.prepare("SELECT game_id, MIN(json_extract(hist, '$.release_at')) t FROM entries WHERE json_extract(hist, '$.release_at') > 31536000000 GROUP BY game_id").all()) store.set(r.game_id, releasedAt(r.t));
   const ids = new Map();
   for (const r of db.prepare('SELECT game_id, platform, ext_id FROM entries').all()) { if (!ids.has(r.game_id)) ids.set(r.game_id, []); ids.get(r.game_id).push(`${r.platform}:${r.ext_id}`); }
   const days = gameDays(db);

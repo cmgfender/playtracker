@@ -5,6 +5,7 @@
 
 import { itemOf } from '../achievements.js';
 import { dayKey, keptMemo } from '../stats.js';
+import { releasedAt } from '../release-evidence.js';
 
 const DAY = 86_400_000;
 const noon = (k) => new Date(`${k}T12:00`).getTime();
@@ -29,7 +30,7 @@ export function launchOf(proof, g) {
   const r = g.year && g.uid === String(g.id) ? proof.get(g.id) : null;
   if (!r) return null;
   // (IGDB's release is a calendar day at midnight UTC; the store's is a moment)
-  const days = [r.store ? dayKey(r.store) : null, r.igdb > REAL ? new Date(r.igdb).toISOString().slice(0, 10) : null].filter((k) => k && Number(k.slice(0, 4)) === g.year);
+  const days = [r.store ? dayKey(releasedAt(r.store)) : null, r.igdb > REAL ? new Date(r.igdb).toISOString().slice(0, 10) : null].filter((k) => k && Number(k.slice(0, 4)) === g.year);
   if (!days.length) return null;
   const released = days.sort()[0];
   // (a day early: it opened the evening before where you are)
