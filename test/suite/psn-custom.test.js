@@ -930,7 +930,7 @@ describe('PSN live presence (basicPresences)', () => {
     const t = await fresh(tc);
     fakePsn(A());
     const on = await linkPsn(t, { name: 'On' });
-    const off = await linkPsn(t, { name: 'Off', presence: 'off' });
+    const off = await linkPsn(t, { npsso: `${NPSSO}2`, name: 'Off', presence: 'off' });
     assert.equal((await accountRow(t, on.id)).presence.enabled, true);
     assert.equal((await accountRow(t, off.id)).presence.enabled, false);
     const p = await t.api('PATCH', `/accounts/${on.id}`, { config: { presence: 'off' } });
@@ -1760,9 +1760,10 @@ describe('Account management: CRUD, schedules, enable/disable, delete', () => {
 
   test('changing the global schedule re-plans accounts without an override and leaves overrides alone', async (tc) => {
     const t = await fresh(tc);
-    fakePsn(psnTitle({ id: 'PPSA91002_00', name: 'Global', minutes: 100, first: T0 - 9 * DAY, last: T0 - DAY, count: 2 }));
+    const psn = fakePsn(psnTitle({ id: 'PPSA91002_00', name: 'Global', minutes: 100, first: T0 - 9 * DAY, last: T0 - DAY, count: 2 }));
     const plain = await linkPsn(t, { name: 'Plain' });
-    const own = await linkPsn(t, { name: 'Own', schedule: { schedule_mode: 'weekly', schedule_weekday: 6, schedule_time: '10:00' } });
+    psn.validNpsso.add(`${NPSSO}2`);
+    const own = await linkPsn(t, { npsso: `${NPSSO}2`, name: 'Own', schedule: { schedule_mode: 'weekly', schedule_weekday: 6, schedule_time: '10:00' } });
     assert.equal((await t.syncNow(plain.id)).status, 200);
     assert.equal((await t.syncNow(own.id)).status, 200);
     assert.equal((await accountRow(t, own.id)).next_sync_at, local(2026, 3, 7, 10, 0));
