@@ -466,8 +466,12 @@ export function register(r, app, ctx) {
   });
 
   // suggested statuses (a new library has none): what the platforms already say, for you to accept
-  r.get('/api/v1/statuses/suggestions', () => memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db)), {
+  r.get('/api/v1/statuses/suggestions', (c) => {
+    const all = memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db));
+    return c.query.summary === 'true' ? { ...all, items: all.items.filter((x) => x.from) } : all;
+  }, {
     summary: `Statuses ${BRAND.name} would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played); and Playing for a Backlog or On hold game played on 3+ days in the last 3 weeks (from: its status now). Nothing is stored`,
+    query: { summary: 'true = the counts, and only the items that have a status already (from): what the home page asks' },
     returns: '{ items: [{ game_id, title, cover_url, status, from?, why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }',
   });
   r.post('/api/v1/statuses/suggestions/apply', (c) => {

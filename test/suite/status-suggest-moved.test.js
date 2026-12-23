@@ -33,6 +33,15 @@ test('Backlog and On hold games played lately are suggested as Playing; acceptin
     assert.match(by[resumed].why, /^On hold/);
     for (const id of [twice, old, hidden]) assert.equal(by[id], undefined);
     assert.equal(s.counts.playing, 2);
+    // what the home page asks: the same counts, and only the games it may name
+    const fresh = (await h.post('/games', { title: 'Hades' })).body.id;
+    await h.post('/sessions', { game_id: fresh, minutes: 45, ended_at: new Date(at(19, 21)).toISOString() });
+    const all = await h.get('/statuses/suggestions'); const brief = await h.get('/statuses/suggestions?summary=true');
+    assert.deepEqual({ counts: brief.counts, total: brief.total }, { counts: all.counts, total: all.total });
+    assert.deepEqual(brief.items, all.items.filter((i) => i.from));
+    assert.equal(brief.items.length, 2);
+    assert.ok(all.items.some((i) => i.game_id === fresh), 'the whole list also has games with no status');
+    await h.patch(`/games/${fresh}`, { hidden: true });
     // accept one, turn down the other
     const r = await h.post('/statuses/suggestions/apply', { items: [{ game_id: taken, status: 'playing' }], skip: [{ game_id: resumed, status: 'playing' }] });
     assert.equal(r.status, 200, r.text);
