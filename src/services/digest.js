@@ -1,7 +1,7 @@
 // The weekly summary: last week's play in a few lines, sent through the notification webhook on
 // the first day of the next week and shown on Home. Tracked play only (no estimated history).
 
-import { computeStats, dayKey, parseDay, resolveRange, memo, firstPlayedIn } from './stats.js';
+import { computeStats, hiddenGames, dayKey, parseDay, resolveRange, memo, firstPlayedIn } from './stats.js';
 import { fmtMinutes, background } from '../util.js';
 import { destination } from './webhook.js';
 import { BRAND } from '../brand.js';
@@ -46,7 +46,7 @@ function summarize(db, { from, next, end, now, weeksAgo, weekStartsOn }) {
     WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND g.hidden = 0 AND a.grade = 'platinum' ORDER BY a.unlocked_at`).all(from, to).map((r) => r.title);
   // first played ever (estimated history included, so a game tracked only recently is not "new")
   const fromDay = dayKey(from); const toDay = dayKey(to);
-  const hidden = new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id));
+  const hidden = hiddenGames(db);
   const fresh = firstPlayedIn(db, { fromDay, toDay }).filter((g) => !hidden.has(g.game_id));
 
   const delta = prev.tracked_minutes ? Math.round(((week.tracked_minutes - prev.tracked_minutes) / prev.tracked_minutes) * 100) : null;

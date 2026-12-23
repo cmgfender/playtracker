@@ -92,10 +92,10 @@ export function windowPlays(db, games, fromDay, toDay) {
   });
 }
 
-/** What the home page shows of a legend: { games, played, minutes, from (year), to (year), top: title, covers: [url] }. */
-export function brief(plays) {
+/** What the home page shows of a legend: { games, played, minutes, from (year), to (year), top: title, covers: [url] }. `unnamed`: ids that are counted and not shown. */
+export function brief(plays, unnamed = null) {
   const played = plays.filter((p) => p.minutes > 0);
-  const top = [...played].sort((a, b) => b.minutes - a.minutes);
+  const top = played.filter((p) => !unnamed?.has(p.game.id)).sort((a, b) => b.minutes - a.minutes);
   const firsts = plays.map((p) => p.first).filter(Boolean).sort();
   const lasts = plays.map((p) => p.last).filter(Boolean).sort();
   return {

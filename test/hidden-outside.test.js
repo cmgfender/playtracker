@@ -79,3 +79,40 @@ test('the message after a sync lists the other games', async () => {
   assert.ok(!JSON.stringify(sent[0]).includes(SECRET));
   assert.match(sent[0].text, /2 sessions, 1h 30m played\n• Hades/);
 });
+
+test('the Apple TV shows neither its name, its cover nor its art, and every figure counts it', async () => {
+  const day = (k) => clock.now - k * DAY;
+  const put = h.db.prepare(`INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, sort, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, 0, 0)`);
+  const copy = h.db.prepare('SELECT id FROM entries WHERE game_id = ?');
+  const hades = h.db.prepare("SELECT id FROM games WHERE title = 'Hades'").get().id;
+  for (const [g, name, rarity] of [[id, 'Secret feat', 0.5], [hades, 'Escaped', 5]]) {
+    for (let i = 0; i < 5; i++) put.run(copy.get(g).id, `a${i}`, `${name} ${i}`, day(i + 1), rarity + i, i);
+    h.db.prepare('UPDATE games SET cover_url = ? WHERE id = ?').run(`https://covers.test/${g}.jpg`, g);
+  }
+  await hide(false);
+  const open = await h.get('/showcase');
+  assert.equal(open.trophy_case.top_game.title, SECRET, '(named while it is not hidden)');
+  assert.equal(open.trophy_case.rarest.title, SECRET);
+  assert.equal(open.records.longest_session.title, SECRET);
+  assert.ok(open.chapters.some((c) => c.title === SECRET));
+  await hide(true);
+  const tv = await h.get('/showcase');
+  const text = JSON.stringify(tv);
+  for (const s of [SECRET, 'Secret feat', `covers.test/${id}.jpg`, `"game_id":${id},`]) assert.ok(!text.includes(s), s);
+  assert.equal(tv.art[id], undefined);
+  assert.equal(tv.trophy_case.top_game.title, 'Hades');
+  assert.equal(tv.trophy_case.rarest.name, 'Escaped 0');
+  assert.deepEqual(tv.trophy_case.shelf.map((x) => x.title), ['Hades']);
+  assert.equal(tv.records.longest_session.title, 'Hades');
+  assert.deepEqual(tv.week.top_games.map((g) => g.title), ['Hades']);
+  assert.ok(tv.unlocks.length === 5 && tv.unlocks.every((u) => u.title === 'Hades'));
+  // the figures are the same
+  const figures = (s) => [s.week.total_minutes, s.year_stats.total_minutes, s.year_stats.games_played, s.trophy_case.minutes, s.trophy_case.games, s.trophy_case.achievements, s.trophy_case.completed,
+    s.achievements.unlocked, s.achievements.completed_count, s.records.biggest_day, s.records.best_week, s.rarity, s.clock, s.heatmap, s.chapters.map((c) => [c.from, c.to, c.minutes])];
+  assert.deepEqual(figures(tv), figures(open));
+  // a chapter it led is one of varied play
+  const led = tv.chapters.find((c) => c.from === open.chapters.find((x) => x.title === SECRET).from);
+  assert.deepEqual([led.kind, led.title, led.name, led.cover], ['variety', null, null, null]);
+  // the pages inside Vestigo still name it
+  assert.equal((await h.get('/stats/trophy-case')).top_game.title, SECRET);
+});
