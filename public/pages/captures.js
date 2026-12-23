@@ -1,4 +1,4 @@
-import { api, esc, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard } from '../app.js';
+import { api, esc, icon, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard } from '../app.js';
 
 const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'Session overlap',
   estimate:'Estimated playtime', day:'Played that day' };
@@ -8,7 +8,7 @@ const media = item => '/api/v1/captures/media/' + encodeURIComponent(item.id);
 const systems = g => g.systems.map(s => s === 'psn' ? 'PlayStation Network (PSN)'
   : s === 'PlayStation' ? CONSOLE_NAMES.ps1 : plat(s).label || s).join(' · ');
 const searchKey = text => text.replace(/[\u3000\uff01-\uffef]+/gu,part=>part.normalize('NFKC')).normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu,'$1').normalize('NFC')
-  .replace(/['’™®©]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
+  .replace(/['’\u2122\u00ae\u00a9]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
 const nicknames = new Map(Object.entries(CONSOLE_NAMES).map(([id,title])=>[searchKey(title),id]));
 nicknames.set('playstation','ps1');
 function gameTerms(game) {
@@ -18,9 +18,10 @@ function gameTerms(game) {
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
 const setup = `<div class="card capture-setup"><h2>Connect a server folder</h2>
   <p>Choose a folder containing only screenshots and clips. Anyone who can open this library can see them.</p>
-  <ol><li>In Unraid or Docker, mount that folder read-only at <code>/captures</code>.</li>
-  <li>Set <code>VESTIGO_CAPTURES_DIR</code> to <code>/captures</code>. Running Node directly? Use the full path to your folder instead.</li>
-  <li>Restart Vestigo, then refresh here. Your originals stay where they are.</li></ol>
+  <ul><li><strong>Unraid</strong> · In Advanced View, set Game captures to your folder. Keep it read-only and set Captures folder to <code>/captures</code>.</li>
+  <li><strong>Docker</strong> · Mount that folder read-only at <code>/captures</code> and set <code>VESTIGO_CAPTURES_DIR</code> to <code>/captures</code>.</li>
+  <li><strong>Node</strong> · Set <code>VESTIGO_CAPTURES_DIR</code> to the full path of your folder.</li></ul>
+  <p>Restart Vestigo, then refresh here. Your originals stay where they are.</p>
   <p>Keep Steam’s remote folder structure for the best matches. Xbox filenames with the game name work too.</p>
   <button class="btn" data-refresh>Refresh folder</button></div>`;
 
@@ -101,7 +102,7 @@ export async function captures(view, stale) {
       <div class="capture-grid">${list.slice(0,limit).map(f => {
         const game = games.get(f.assigned);
         return `<article class="card"><button type="button" data-open="${f.id}">
-          ${f.video ? `<span class="capture-video">▶ Play clip</span>` : `<img loading="lazy" alt="" src="${media(f)}">`}
+          ${f.video ? `<span class="capture-video">${icon('play')} Open clip</span>` : `<img loading="lazy" alt="" src="${media(f)}">`}
           <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>
           ${game?.systems.length ? `<small>${esc(systems(game))}</small>` : ''}<small>${esc(f.name)}</small></button>
           <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>

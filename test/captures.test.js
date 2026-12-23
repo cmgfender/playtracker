@@ -6,16 +6,23 @@ import {join} from 'node:path';
 import {Writable} from 'node:stream';
 import {finished} from 'node:stream/promises';
 import {createApp} from '../src/server.js';
-import {captureMatcher, parseCapture} from '../src/services/capture-match.js';
+import {captureCatalog, captureMatcher, parseCapture} from '../src/services/capture-match.js';
 import {byteRange} from '../src/api/routes/captures.js';
 import {glance} from '../src/services/glance.js';
 
-function app(t, root='', options={}) {
-  const saved=process.env.VESTIGO_CAPTURES_DIR;
-  process.env.VESTIGO_CAPTURES_DIR=root;
-  const inst=createApp({dbFile:':memory:',password:'',scheduler:false,...options});
-  if (saved===undefined) delete process.env.VESTIGO_CAPTURES_DIR;
-  else process.env.VESTIGO_CAPTURES_DIR=saved;
+function app(t, root='', options={}, legacy='') {
+  const {VESTIGO_CAPTURES_DIR, PLAYTRACKER_CAPTURES_DIR}=process.env;
+  let inst;
+  try {
+    process.env.VESTIGO_CAPTURES_DIR=root;
+    process.env.PLAYTRACKER_CAPTURES_DIR=legacy;
+    inst=createApp({dbFile:':memory:',password:'',scheduler:false,...options});
+  } finally {
+    for (const [name,value] of Object.entries({VESTIGO_CAPTURES_DIR, PLAYTRACKER_CAPTURES_DIR})) {
+      if (value===undefined) delete process.env[name];
+      else process.env[name]=value;
+    }
+  }
   t.after(()=>inst.close());
   async function call(path,body,headers={}) {
     const req={url:'/api/v1'+path,method:body?'POST':'GET',socket:{remoteAddress:'127.0.0.1'},
@@ -108,6 +115,15 @@ test('safe defaults for a missing mount and a signed-out visitor',async t=>{
   for(const path of ['/captures','/captures/library','/captures/media/nope']) {
     assert.equal((await locked.call(path)).status,401);
   }
+});
+test('legacy Unraid folders work with an empty Vestigo variable and a new setting replaces them',async t=>{
+  const legacy=folder(t), current=folder(t);
+  writeFileSync(join(legacy,'Legacy.png'),'old');
+  writeFileSync(join(current,'Current.png'),'new');
+  const old=await app(t,'',{},legacy).ok('/captures');
+  assert.deepEqual(old.items.map(item=>item.name),['Legacy.png']);
+  const updated=await app(t,current,{},legacy).ok('/captures');
+  assert.deepEqual(updated.items.map(item=>item.name),['Current.png']);
 });
 test('folder ignores symlinks, dotfiles and thumbs, serves only indexed media and supports video seeking',async t=>{
   const root=folder(t);
@@ -338,6 +354,32 @@ test('the maximum 500 selections round-trip with revisions and 501 are rejected 
   assert.equal(assigned.filter(f=>f.assigned===game.id).length,500);
   await h.ok('/captures/assign',{ids:first.ids,versions:result.versions,reset:true});
   assert.ok((await h.ok('/captures')).items.every(f=>!f.manual));
+});
+
+test('large album catalogs keep the newest 50,000 sessions and leave game-only refreshes small',async t=>{
+  const h=app(t);
+  const id=await h.add('Orion');
+  const entry=h.db.prepare('SELECT id FROM entries WHERE game_id=?').get(id).id;
+  h.db.prepare(`WITH RECURSIVE times(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM times WHERE i<50000)
+    INSERT INTO sessions(entry_id,source,kind,minutes,started_at,ended_at,created_at)
+    SELECT ?, 'manual', 'play', 1, i*60000, (i+1)*60000, i*60000 FROM times`).run(entry);
+  const exact=captureCatalog(h.db);
+  assert.equal(exact.partial,false);
+  assert.equal(exact.sessions.length,50000);
+  assert.equal(exact.sessions.at(-1).start,60000);
+  h.db.prepare(`INSERT INTO sessions(entry_id,source,kind,minutes,basis,window_start,window_end,created_at)
+    VALUES (?, 'steam','estimate',30,'steam-day',?,?,?)`).run(entry,time-86400000,time,time);
+  const recent=captureCatalog(h.db);
+  assert.equal(recent.partial,true);
+  assert.equal(recent.sessions.length,50000);
+  assert.equal(recent.sessions[0].day,true);
+  assert.equal(recent.sessions[1].day,false);
+  assert.equal(recent.sessions.at(-1).start,120000);
+  assert.equal('basis' in recent.sessions[0],false);
+  const slim=captureCatalog(h.db,{identitiesOnly:true});
+  assert.deepEqual(slim.sessions,[]);
+  assert.equal(slim.partial,false);
+  assert.equal(slim.games[0].id,id);
 });
 
 test('an album can validate visible releases without requesting play history, notes or private files',async t=>{
