@@ -25,8 +25,8 @@ const DAY_MS = 86_400_000;
  */
 export function signInNote(a, now = Date.now()) {
   if (!a?.enabled || a.sign_in?.waiting) return null;
-  const keyed = ['steam', 'retroachievements', 'romm', 'guildwars2', 'questarr', 'gamescrobbler', 'drop'].includes(a.platform);
-  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : keyed ? `check the ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : a.platform === 'guildwars2' ? 'API key' : a.platform === 'questarr' ? 'username and password' : 'Web API key'}` : 'sign in again';
+  const keyed = ['steam', 'retroachievements', 'romm', 'guildwars2', 'questarr', 'gamescrobbler', 'drop', 'gaseous'].includes(a.platform);
+  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : keyed ? `check the ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : a.platform === 'guildwars2' ? 'API key' : ['questarr', 'gaseous'].includes(a.platform) ? 'username and password' : 'Web API key'}` : 'sign in again';
   const todo = `${what.charAt(0).toUpperCase()}${what.slice(1)} to keep syncing`;
   if (a.sign_in?.problem) {
     const title = `${a.name} turned down the saved ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : keyed ? 'key' : 'sign-in'}`;
@@ -98,7 +98,7 @@ function whatHappens(info) {
 // mean nothing to someone new.
 const FOR = {
   retroachievements: 'Retro games in an emulator', lichess: 'Chess', chesscom: 'Chess', guildwars2: 'One online game', tetrio: 'One online puzzle game',
-  gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', questarr: 'Any game',
+  gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', gaseous: 'Retro games in the browser', questarr: 'Any game',
   activitywatch: 'Any PC game, by the program that runs',
 };
 export function pickGroups(list) {

@@ -773,7 +773,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -899,7 +899,7 @@ export class SyncService {
       onDevice: () => this.onDevice,
       // is this game in another of your accounts that reads it from where it was played?
       elsewhere: (title) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
-        WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN ('steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop') LIMIT 1`).get(normalizeTitle(title), account.id)),
+        WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN ('steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous') LIMIT 1`).get(normalizeTitle(title), account.id)),
       onSteam: (title, gameId) => {
         if (!live()) return false;
         steamTitles ??= steamLaunches(this.db);
@@ -1124,7 +1124,7 @@ export class SyncService {
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }

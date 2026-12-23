@@ -51,7 +51,7 @@ export const gamescrobbler = {
     achievements: null,
     rate_limit: '120 requests a minute',
     limitations: [
-      'Games that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here are left to that account.',
+      'Games that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here are left to that account.',
       'Time from before GameScrobbler watched a game has no dates.',
       'Sessions whose times GameScrobbler estimated count in the total, without dates.',
     ],

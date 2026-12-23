@@ -250,7 +250,7 @@ export const MAX_ROW_MINUTES = 100 * 366 * 1440; // a hundred years, as the API'
 /** A fingerprint of the player an account is signed in as, or null while that is not known. */
 function accountKey({ platform, state }) {
   let s; try { s = JSON.parse(state || '{}'); } catch { return null; }
-  const id = { xbox: s.xuid, steam: s.steamid64, psn: s.account_id, retroachievements: s.ulid, romm: s.romm_user, gamevault: s.gamevault_user, lichess: s.user_id, guildwars2: s.gw2_id, questarr: s.questarr_user, gamescrobbler: s.gamescrobbler_user, chesscom: s.user_id, tetrio: s.user_id, drop: s.drop_user }[platform];
+  const id = { xbox: s.xuid, steam: s.steamid64, psn: s.account_id, retroachievements: s.ulid, romm: s.romm_user, gamevault: s.gamevault_user, lichess: s.user_id, guildwars2: s.gw2_id, questarr: s.questarr_user, gamescrobbler: s.gamescrobbler_user, chesscom: s.user_id, tetrio: s.user_id, drop: s.drop_user, gaseous: s.gaseous_user }[platform];
   return id ? createHash('sha256').update(`${platform}:${id}`).digest('hex').slice(0, 16) : null;
 }
 
