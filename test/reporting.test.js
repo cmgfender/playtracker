@@ -164,9 +164,34 @@ test('Ryot over the API: tested, saved, sent, and its link never shown', async (
     }
     answer = () => new Response('', { status: 202 }); got.length = 0;
     assert.equal((await call('POST', '/ryot/send')).body.last.sent, 1);
-    assert.equal(got[0].metadata[0].identifier, '77');
-    await call('POST', '/ryot/send?all=true'); assert.equal(got.length, 1);
+    assert.deepEqual(got[0], { metadata: [] }, 'asked for an answer before a game that may go once');
+    assert.equal(got[1].metadata[0].identifier, '77');
+    await call('POST', '/ryot/send?all=true'); assert.equal(got.length, 2);
     assert.equal((await call('PUT', '/nowhere', {})).status, 404);
     assert.equal((await call('DELETE', '/ryot')).body.configured, false);
   } finally { globalThis.fetch = prev; close(); }
+});
+
+test('Ryot: a finished game whose answer is lost is never added twice', async () => {
+  const { db, add, settings } = library();
+  add('Done', { status: 'beaten', igdb: 7, beaten_on: '2025-03-09' });
+  const there = { seen: 0, listed: 0 }; let fault = null;
+  const fetch = async (_url, { body }) => {
+    const { metadata } = JSON.parse(body);
+    const f = metadata.length || fault === 'off' ? fault : null;
+    if (f === 'off') throw new TypeError('fetch failed');
+    if (f === 'refused') return new Response('no', { status: 400 });
+    for (const m of metadata) { there.seen += m.seen_history.length; there.listed += m.collections.filter((c) => c.collection_name === 'Completed').length; }
+    if (f === 'lost') throw new TypeError('fetch failed');
+    return f === 'gateway' ? new Response('', { status: 502 }) : Response.json('ok');
+  };
+  const r = new Reporting({ db, settings, targets: [ryot], fetch });
+  const again = () => { r.remove('ryot'); r.configure('ryot', { config: { url: LINK }, on: true }); Object.assign(there, { seen: 0, listed: 0 }); };
+  for (const [how, sent] of [['off', { seen: 1, listed: 0 }], ['refused', { seen: 1, listed: 0 }], ['lost', { seen: 1, listed: 1 }], ['gateway', { seen: 1, listed: 1 }]]) {
+    again();
+    fault = how; await assert.rejects(r.send('ryot'));
+    fault = null; await r.send('ryot'); await r.send('ryot', { all: true });
+    assert.equal(there.seen, sent.seen, `${how}: added once`);
+    assert.equal(there.listed > 0, sent.listed > 0, how);
+  }
 });

@@ -3,8 +3,9 @@
 //  - Posts are public, so nothing from before it was turned on ever goes (fromNow), only a game with a
 //    finish date in the last week does, and at most three for one day: marking or importing a whole
 //    library must not fill your followers' feeds.
-//  - One post per game, also when its answer never came: Mastodon gets the same Idempotency-Key again,
-//    and a Bluesky post has a fixed name that is looked up first.
+//  - One post per game, also when its answer never came: Mastodon gets the same Idempotency-Key again
+//    while it still knows it (an hour), and after that the post is taken to be there. A Bluesky post has
+//    a fixed name that is looked up first.
 import { createHash } from 'node:crypto';
 import { ReportError, address, each, request } from './common.js';
 import { libraryGames } from './library.js';
@@ -13,6 +14,7 @@ import { dayKey } from '../services/stats.js';
 
 const DAYS = 7;
 const PER_DAY = 3;
+const KNOWS_KEY = 50 * 60_000; // (Mastodon keeps an Idempotency-Key for an hour)
 
 /** "#gaming, vestigo" as ["gaming", "vestigo"]; null when one can't be a tag. */
 function tagsOf(text) {
@@ -41,6 +43,7 @@ const finished = (target) => ({ db, all = false }) => {
   const from = new Date(); from.setDate(from.getDate() - DAYS);
   const first = dayKey(from.getTime()); const today = dayKey(Date.now());
   const perDay = new Map(); const rows = new Map();
+  const left = new Map(db.prepare("SELECT key, sent_at FROM reports_sent WHERE target = ? AND sig = 'left'").all(`${target}:trying`).map((r) => [r.key, r.sent_at]));
   const known = new Map(db.prepare('SELECT key, sig FROM reports_sent WHERE target = ?').all(target).map((r) => [r.sig, r.key]));
   for (const g of libraryGames(db, { wishlist: false }).sort((a, b) => a.id - b.id)) {
     if (!g.finished || g.finished < first || g.finished > today) continue;
@@ -48,7 +51,7 @@ const finished = (target) => ({ db, all = false }) => {
     if (rows.has(key)) continue;
     const n = perDay.get(g.finished) || 0; if (n >= PER_DAY && !all) continue;
     perDay.set(g.finished, n + 1);
-    rows.set(key, { key, sig: String(g.id), once: true, title: g.title, finished: g.finished, game: g });
+    rows.set(key, { key, sig: String(g.id), once: true, title: g.title, finished: g.finished, left: left.get(key) ?? null, game: g });
   }
   return { rows: [...rows.values()] };
 };
@@ -86,9 +89,16 @@ export const mastodon = {
   rows: finished('mastodon'),
 
   batch: 3,
-  send: (rows, { config, fetch }) => each(rows, async (r) => {
+  send: (rows, { config, fetch, trying }) => each(rows, async (r) => {
+    if (r.left && Date.now() - r.left > KNOWS_KEY) return; // (it may be there, and asking again could post it twice)
     const key = createHash('sha256').update(`vestigo ${config.url} ${r.key}`).digest('hex').slice(0, 32);
-    await request(`${config.url}/api/v1/statuses`, { name: 'Mastodon', fetch, body: { status: words(r.game, tagList(config)), visibility: config.visibility }, headers: { Authorization: `Bearer ${config.token}`, 'Idempotency-Key': key } });
+    if (!r.left) trying?.([{ key: r.key, sig: 'left' }]);
+    try {
+      await request(`${config.url}/api/v1/statuses`, { name: 'Mastodon', fetch, body: { status: words(r.game, tagList(config)), visibility: config.visibility }, headers: { Authorization: `Bearer ${config.token}`, 'Idempotency-Key': key } });
+    } catch (err) {
+      if (!err.unsure && !r.left) trying?.([{ key: r.key, sig: 'refused' }]);
+      throw err;
+    }
   }),
   async test({ config, fetch }) {
     const app = await request(`${config.url}/api/v1/apps/verify_credentials`, { name: 'Mastodon', method: 'GET', fetch, headers: { Authorization: `Bearer ${config.token}` } });

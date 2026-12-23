@@ -75,3 +75,19 @@ test('hashtags are marked in bytes, and what can’t work is refused before anyt
   r.configure('mastodon', { config: CONFIG.mastodon }); assert.match((await r.test('mastodon')).message, /next game/);
   s.scopes = ['read']; await assert.rejects(r.test('mastodon'), /can’t post/);
 });
+
+test('changed details post nothing again, and a post whose answer was lost is not made twice after Mastodon forgets its key', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const s = net(); const { db, add, r } = start(s); const a = add('Hades'); const b = add('Celeste'); const c = add('Gris');
+  r.configure('mastodon', { config: CONFIG.mastodon, on: true }); beat(db, a); await r.send('mastodon'); assert.equal(s.posts.size, 1);
+  assert.equal(r.configure('mastodon', { config: { ...CONFIG.mastodon, tags: '#gaming' } }).pending, 0);
+  // the server is off: nothing was sent, so it goes later
+  beat(db, c); r.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); };
+  await assert.rejects(r.send('mastodon')); t.mock.timers.tick(3 * 3_600_000);
+  r.fetch = s.fetch; await r.send('mastodon'); assert.equal(s.posts.size, 2);
+  // the answer is lost, and later the key with it
+  beat(db, b); r.fetch = async (...x) => { await s.fetch(...x); return Response.json({}, { status: 502 }); };
+  await assert.rejects(r.send('mastodon')); assert.equal(s.posts.size, 3); t.mock.timers.tick(3 * 3_600_000);
+  let asked = 0; r.fetch = async (...x) => { asked++; return s.fetch(...x); };
+  await r.send('mastodon'); assert.equal(asked, 0); assert.equal(r.status('mastodon').pending, 0);
+});

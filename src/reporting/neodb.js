@@ -69,8 +69,8 @@ export const neodb = {
       looking.delete(spot);
       const had = await ask('GET', `/me/shelf/item/${id}`, { also: [302, 404] });
       const mark = had.status === 404 ? null : had.data;
-      // (a mark is written whole, so one that can't be read is left alone: your comment is in it)
-      if (had.status !== 404 && (typeof mark?.shelf_type !== 'string' || !Number.isInteger(mark.visibility))) throw new ReportError('NeoDB gave an answer Vestigo does not know');
+      // (a mark is written whole, so one that can't be read waits: your comment is in it)
+      if (had.status !== 404 && (typeof mark?.shelf_type !== 'string' || !Number.isInteger(mark.visibility))) return false;
       const same = mark?.shelf_type === r.shelf;
       const when = same ? mark.created_time : r.shelf === 'complete' && r.finished ? noon(r.finished) : null;
       const sent = await ask('POST', `/me/shelf/item/${id}`, { also: [307], body: {
