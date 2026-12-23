@@ -457,6 +457,8 @@ export function register(r, app, ctx) {
     rememberSessionEdit(db,s,null);
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     changeDuration(s, -s.minutes, pending);
+    // (these minutes were history too: left in it, the next time it is dated they would be back)
+    if (s.source === 'inferred') db.prepare('UPDATE entries SET baseline_min = MAX(0, baseline_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
     updateManualLastPlayed(s);
     return 'deleted';
   }
