@@ -3589,6 +3589,9 @@ html.in-app :is(.set-row, .set-hit) { position: relative; border-top-color: tran
 html.in-app .card.pad-0 > :is(.set-row, .set-hit):not(:first-child)::before { content: ""; position: absolute; top: -1px; left: 54px; right: 0; height: .5px; background: var(--line); }
 html.in-app .set-row .ttl { font-size: 1.0625rem; font-weight: 400; }
 html.in-app .set-row .set-val { font-size: .9375rem; color: var(--muted); }
+/* short of room, a value wraps first, down to its longest word; then the name does, and neither is cut */
+html.in-app:not(.big-type) .set-row > .ttl { flex: 1 1 auto; min-width: 0; white-space: normal; }
+html.in-app:not(.big-type) .set-row > .set-val { flex: 0 1000 auto; min-width: min-content; }
 html.in-app :is(.set-row, .set-hit, .more-row, .mitem):active { background: var(--panel2); }
 /* messages: a small capsule, as iOS says "Copied" */
 html.in-app .toast { border-radius: 99px; background: var(--panel2); color: var(--text); font-weight: 500; box-shadow: 0 8px 30px rgb(0 0 0 / .22); }

@@ -93,6 +93,15 @@ describe('phone polish', UI, () => {
     try {
       const cut = await page.evaluate(() => [...document.querySelectorAll('.set-row .set-val')].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
       assert.deepEqual(cut, []);
+      // a longer name wraps: neither it nor its value is cut, and they never meet
+      const long = await page.locator('.set-row:has(.set-val)').evaluateAll((rows) => rows.filter((r) => r.offsetParent).map((r) => {
+        const [t, v] = [r.querySelector('.ttl'), r.querySelector('.set-val')];
+        const was = t.textContent; t.textContent = 'API tokens, TV & calendar';
+        const ok = t.scrollWidth <= t.clientWidth + 1 && v.scrollWidth <= v.clientWidth + 1 && t.getBoundingClientRect().right <= v.getBoundingClientRect().left;
+        t.textContent = was;
+        return ok ? null : v.textContent;
+      }).filter(Boolean));
+      assert.deepEqual(long, []);
       assert.ok(await page.locator('.set-search').evaluate((e) => parseFloat(getComputedStyle(e).marginBottom)) >= 10);
     } finally { await close(); }
   });
