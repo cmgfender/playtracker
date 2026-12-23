@@ -546,9 +546,10 @@ visit('library mix • the only played game is private and the visible backlog c
   await go('/library');
   await s.ok('/games/'+g.id,change({hidden:false}));
   await p.reload();
-  await view.locator('#lib-jump').click();
+  await tileNames(view).first().waitFor();
+  assert.equal(await view.locator('#lib-jump').count(),0,'one waiting game is a line: nothing to skip');
+  assert.ok((await view.locator('#lib-items a').first().boundingBox()).y<667-80,'the played game is on the first screen');
   assert.deepEqual(await tileNames(view).allInnerTexts(),['Harvest Moon 64']);
-  assert.equal(await p.locator('#lib-items a:focus').count(),1);
 });
 
 visit('library mix • pause a real tracker card, reject new reports, resume and catch up once',async({s,p,go,view})=>{

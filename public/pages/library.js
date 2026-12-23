@@ -461,11 +461,13 @@ export async function library(view, stale) {
     ['wishlist', 'Want to play', { status: 'wishlist', sort: 'added' }, 1, () => { st.status = ['wishlist']; }],
   ];
   // a small library shows only the games waiting to be played (backlog, wishlist): they have no hours,
-  // so they sit at the end of the grid where a new library's owner would never find them
+  // so they sit at the end of the grid where a new library's owner would never find them. There, and
+  // wherever few wait, one line says so: a row of covers for one game pushed the library down the screen
   const SMALL_SHELVES = new Set(['backlog', 'wishlist']);
   const plain = () => !st.q && !activeCount() && st.sort === (state.settings?.default_library_sort || 'recent');
   // a small library is the grid below, whole: shelves over it would show most games two or three times
   const SHELF_MIN = 40;
+  const WAIT_MIN = 4;
   let shelfSeq = 0;
   const shelves = async () => {
     const host = $('#lib-shelves');
@@ -488,11 +490,18 @@ export async function library(view, stale) {
     const sub = (g) => (g.minutes ? fmtMin(g.minutes, { precise:true }) : g.last_played_at ? ago(g.last_played_at) : displayTime(g));
     const html = SHELVES.map(([k, title, , min], i) => {
       const items = rows[i]?.items || [];
-      if (items.length < (small ? 1 : min)) return '';
+      const waiting = SMALL_SHELVES.has(k);
+      if (items.length < (waiting ? 1 : min)) return '';
+      const n = rows[i].total || items.length;
+      if (waiting && (small || n < WAIT_MIN)) {
+        return `<section class="shelf shelf-line" data-shelf="${k}" aria-label="${title}"><span class="shelf-line-c" aria-hidden="true">${items.slice(0, 3).map((g) => cover(g)).join('')}</span>
+          <div class="grow"><h2><button type="button" data-shelf-all="${k}">${title}</button></h2><div class="small muted ellipsis">${n === 1 ? esc(items[0].title) : `${n.toLocaleString()} games`}</div></div>${icon('chevR', 'ic-16')}</section>`;
+      }
       return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
         <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span>${system(g)}<span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
     }).join('');
-    host.innerHTML = html ? `<button class="btn ghost sm" id="lib-jump">Skip to ${playedFilter() ? 'played' : 'all'} games ${icon('down', 'ic-14')}</button>${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';
+    // lines alone are short enough to need no way past them
+    host.innerHTML = html && !html.includes('shelf-row') ? html : html ? `<button class="btn ghost sm" id="lib-jump">Skip to ${playedFilter() ? 'played' : 'all'} games ${icon('down', 'ic-14')}</button>${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';
     syncShelfJump();
     rowArrows(host);
   };

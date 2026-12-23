@@ -255,7 +255,7 @@ for (const [runtime,width] of [['ios',375],['server',393]]) {
     await openLibrary(h);
     const all = page.getByRole('button',{name:'Show all visible games'});
     await all.waitFor();
-    await page.getByRole('region',{name:'Want to play'}).getByRole('button',{name:/See all/}).click();
+    await page.getByRole('region',{name:'Want to play'}).getByRole('button',{name:'Want to play'}).click();
     await page.getByText(/^15 games ·/).waitFor();
     const field = page.getByRole('searchbox',{name:'Search library'});
     await field.fill('Someday 21');

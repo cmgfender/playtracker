@@ -242,16 +242,30 @@ export async function milestonesPage(view, stale) {
     const list = m.reached.filter((x) => (!st.cat || x.category === st.cat) && (st.every || x.notable));
     const years = new Map();
     for (const x of list) { const y = x.day ? x.day.slice(0, 4) : 'unknown'; if (!years.has(y)) years.set(y, []); years.get(y).push(x); }
+    // the years open until about a screen or two of trophies; an older year opens when asked
+    const room = matchMedia('(max-width: 600px)').matches ? 12 : 40;
+    let shown = 0;
+    const open = (xs) => { const yes = !shown || shown + xs.length <= room; shown += xs.length; return yes; };
     host.innerHTML = `<div class="row wrap between" style="gap:10px;margin-bottom:14px">
         <div class="chips" role="group" aria-label="Category"><button class="chip${st.cat ? '' : ' on'}" data-cat="" aria-pressed="${!st.cat}">All <span class="dim">${m.total}</span></button>${CATS.filter(([k]) => m.categories[k]).map(([k, l]) => `<button class="chip${st.cat === k ? ' on' : ''}" data-cat="${k}" aria-pressed="${st.cat === k}">${l} <span class="dim">${m.categories[k]}</span></button>`).join('')}</div>
         <div class="seg" aria-label="Show"><button data-every="0" class="${st.every ? '' : 'on'}">Highlights</button><button data-every="1" class="${st.every ? 'on' : ''}">Everything</button></div></div>
-      ${list.length ? [...years].map(([y, xs]) => `<section class="ms-year" data-year="${y}"><div class="ms-yh"><h2>${y === 'unknown' ? 'Date unknown' : y}</h2><span class="tiny muted">${plural(xs.length, 'trophy', 'trophies')}${y !== 'unknown' && xs.every((x) => x.basis === 'estimated') ? ' · before tracking' : ''}</span></div>
-          <div class="ms-grid">${[...xs].sort((a, b) => rank(a) - rank(b)).map(badge).join('')}</div></section>`).join('')
+      ${list.length ? [...years].map(([y, xs]) => `<details class="ms-year" data-year="${y}"${open(xs) ? ' open' : ''}><summary class="ms-yh"><h2>${y === 'unknown' ? 'Date unknown' : y}</h2><span class="tiny muted">${plural(xs.length, 'trophy', 'trophies')}${y !== 'unknown' && xs.every((x) => x.basis === 'estimated') ? ' · before tracking' : ''}</span>${icon('chevR', 'ic-16')}</summary>
+          <div class="ms-grid${xs.length > 14 ? ' cut' : ''}">${[...xs].sort((a, b) => rank(a) - rank(b)).map(badge).join('')}</div>${xs.length > 14 ? `<button type="button" class="btn sm ms-all">Show all ${xs.length}</button>` : ''}</details>`).join('')
         : `<div class="card"><p class="muted" style="margin:0">Nothing here yet${st.every ? '' : ': the highlights are the highest rungs of each kind, and Everything shows the rest'}.</p></div>`}
       <p class="tiny muted">Dated from tracked play, achievement unlocks and the platforms’ dates to the day; from estimated history to the month or the year it most likely was (shown hatched). The metal is set by effort: 2,500 hours, 100 days in a row or 50 platinums is gold, whoever you are. Streaks, days and sessions count tracked play only.</p>`;
   };
   paint();
   host.addEventListener('click', (e) => {
+    const all = e.target.closest('.ms-all'); // (phone: a year's first dozen, the rest when asked)
+    if (all) {
+      const grid = all.previousElementSibling;
+      const next = grid.children[12];
+      grid.classList.remove('cut');
+      all.remove();
+      next.tabIndex = -1;
+      next.focus({ preventScroll: true });
+      return;
+    }
     const c = e.target.closest('[data-cat]');
     const v = e.target.closest('[data-every]');
     if (!c && !v) return;
