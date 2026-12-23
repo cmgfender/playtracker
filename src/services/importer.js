@@ -262,7 +262,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     setConsole: db.prepare("UPDATE entries SET meta=json_set(COALESCE(NULLIF(meta,''),'{}'),'$.played_on',?) WHERE id=?"),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
     linkedById: db.prepare('SELECT * FROM entries WHERE account_id = ? AND platform = ? AND ext_id = ?'),
-    sourced: db.prepare(`SELECT id, platform, json_extract(hist, '$.source.id') source, json_extract(hist, '$.source.account') account
+    sourced: db.prepare(`SELECT id, json_extract(hist, '$.source.id') source, json_extract(hist, '$.source.account') account
       FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%' AND json_extract(hist, '$.source.id') IS NOT NULL ORDER BY id`),
     raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
     insEntry: db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, 0, ?, ?, ?)'),
@@ -316,11 +316,11 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   // a copy of no account: read once, then kept up with what this file adds. Asked of the table for every
   // row, each read every imported copy: twice the file took four times as long.
   let bySource = null;
-  const sourceKey = (platform, id, account) => JSON.stringify([platform, id, account]);
-  const addSource = (platform, id, account, entryId) => { const k = sourceKey(platform, id, account); if (!bySource.has(k)) bySource.set(k, []); bySource.get(k).push(entryId); };
+  const sourceKey = (id, account) => JSON.stringify([id, account]);
+  const addSource = (id, account, entryId) => { const k = sourceKey(id, account); if (!bySource.has(k)) bySource.set(k, []); bySource.get(k).push(entryId); };
   const importedById = (platform, id, account) => {
-    if (!bySource) { bySource = new Map(); for (const e of st.sourced.all()) addSource(e.platform, e.source, e.account, e.id); }
-    return (bySource.get(sourceKey(platform, id, account)) || []).map((entryId) => st.getEntry.get(entryId)).filter(Boolean);
+    if (!bySource) { bySource = new Map(); for (const e of st.sourced.all()) addSource(e.source, e.account, e.id); }
+    return (bySource.get(sourceKey(id, account)) || []).map((entryId) => st.getEntry.get(entryId)).filter((e) => e?.platform === platform);
   };
   const localPlatforms = new Set(db.prepare('SELECT DISTINCT platform FROM entries WHERE account_id IS NULL').all().map((e) => e.platform));
   const importedInFamily = (platform, extId) => [...localPlatforms].filter((p) => familyOf(p) === familyOf(platform))
@@ -912,7 +912,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (separate || hasReading || titleId) {
           const history = { ...(titleId && !separate ? { source: { id: titleId, account: accName } } : {}), ...(separate ? { separate_play: true } : {}), ...(hasReading && reported !== reading ? { library_adjustment: reported - reading } : {}) };
           st.setHist.run(JSON.stringify(history), r.lastInsertRowid);
-          if (history.source && bySource) addSource(platform, titleId, accName, Number(r.lastInsertRowid));
+          if (history.source && bySource) addSource(titleId, accName, Number(r.lastInsertRowid));
         }
         entry = st.getEntry.get(r.lastInsertRowid);
         usedHere.add(entry.id);
