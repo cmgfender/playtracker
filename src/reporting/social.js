@@ -101,7 +101,7 @@ export const mastodon = {
   fields: [
     { key: 'url', label: 'Your Mastodon server', placeholder: 'https://mastodon.social', help: 'The site you sign in to.' },
     { key: 'token', label: 'Access token', secret: true, placeholder: '', help: 'On that site, open Preferences › Development › New application, tick only write:statuses, and copy “Your access token”.' },
-    { key: 'visibility', label: 'Who sees it', optional: true, placeholder: '', options: [['public', 'Everyone'], ['unlisted', 'Everyone, but left out of public timelines'], ['private', 'Followers only']], help: '' },
+    { key: 'visibility', label: 'Who sees it', optional: true, options: [['public', 'Everyone'], ['unlisted', 'Everyone, but not in public timelines'], ['private', 'Followers only']], help: 'Who can see each post.' },
     TAGS,
   ],
   notes: NOTES,

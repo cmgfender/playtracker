@@ -1,10 +1,10 @@
 // Settings › Report to other apps: one card per service Vestigo can send what you play to (GET /reporting).
-import { $, $$, esc, ago, icon, api, toast, fail, modal, confirmBox, plural, state } from '../app.js';
+import { $, $$, esc, ago, icon, api, toast, fail, modal, confirmBox, fieldProblem, plural, state } from '../app.js';
 import { BRAND } from '../brand.js';
 import { bindAddressHints } from '../addresshint.js';
 
 export function reportBadge(st) {
-  if (!st.configured) return '<span class="badge">Not set up</span>';
+  if (!st.configured) return '';
   if (st.busy) return '<span class="badge accent">Sending…</span>';
   if (st.last && !st.last.ok) return '<span class="badge bad">Not sent</span>';
   if (!st.on) return '<span class="badge">Off</span>';
@@ -48,21 +48,44 @@ function form(st) {
 
 function card(st) {
   const when = state.runtime === 'ios' ? 'After each sync while the app is open.' : 'A minute after a sync. Changes you make by hand go within half an hour.';
+  const notes = st.notes.length ? `<details style="margin-top:12px"><summary class="small" style="cursor:pointer">How it works</summary><ul class="small muted" style="margin:8px 0 0;padding-left:18px">${st.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>` : '';
+  const link = `<a class="link" href="${esc(st.site)}" target="_blank" rel="noopener">About ${esc(st.label)}</a>`;
+  // one not in use is a line that opens: its name and what it does
+  if (!st.configured) {
+    return `<details class="rep rep-off" data-rep="${esc(st.id)}"><summary><span class="grow"><h3>${esc(st.label)}</h3><span class="small muted">${esc(st.about)}</span></span><span data-rep-badge></span>${icon('chevR', 'ic-16 chev')}</summary>
+      <div class="rep-set">${form(st)}${notes}<p class="small" style="margin:12px 0 0">${link}</p></div></details>`;
+  }
   return `<section class="rep" data-rep="${esc(st.id)}" aria-labelledby="rep-h-${esc(st.id)}">
     <div class="card-h"><h3 id="rep-h-${esc(st.id)}">${esc(st.label)}</h3><span data-rep-badge>${reportBadge(st)}</span></div>
-    <p class="small muted" style="margin-top:-6px">${esc(st.about)} <a class="link" href="${esc(st.site)}" target="_blank" rel="noopener">About ${esc(st.label)}</a></p>
-    ${st.configured ? `<details class="yt-acct"><summary><span class="grow"><span class="t">Connected</span><span class="d mono">${esc(st.where)}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary><div style="margin-top:12px">${form(st)}</div></details>
+    <p class="small muted" style="margin-top:-6px">${esc(st.about)} ${link}</p>
+    <details class="yt-acct"><summary><span class="grow"><span class="t">Connected</span><span class="d mono">${esc(st.where)}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary><div style="margin-top:12px">${form(st)}</div></details>
       <div class="setting" style="margin-top:6px"><div><div class="t">Send automatically</div><div class="d">${when}</div></div><label class="switch"><input type="checkbox" data-rep-on ${st.on ? 'checked' : ''} aria-label="Send to ${esc(st.label)} automatically"><span></span></label></div>
-      <div class="small" style="margin-top:10px" data-rep-line aria-live="polite">${progress(st)}</div>`
-    : `<details class="yt-acct"><summary><span class="grow"><span class="t">Set up ${esc(st.label)}</span></span>${icon('chevR', 'ic-16 chev')}</summary><div style="margin-top:12px">${form(st)}</div></details>`}
-    ${st.notes.length ? `<details style="margin-top:12px"><summary class="small" style="cursor:pointer">How it works</summary><ul class="small muted" style="margin:8px 0 0;padding-left:18px">${st.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>` : ''}
+      <div class="small" style="margin-top:10px" data-rep-line aria-live="polite">${progress(st)}</div>
+    ${notes}
   </section>`;
+}
+
+// What the ones not in use are for, so a long list can be read at a glance. One not named here goes last.
+const GROUPS = [
+  ['Keep a list of your games', ['notion', 'airtable', 'obsidian', 'neodb', 'ryot']],
+  ['Post when you finish a game', ['mastodon', 'bluesky', 'discord']],
+  ['Goals, smart home and your own servers', ['beeminder', 'homeassistant', 'romm', 'questarr']],
+];
+/** The ones you use first, then the rest by what they are for. */
+function cards(list) {
+  const used = list.filter((t) => t.configured);
+  const off = list.filter((t) => !t.configured);
+  const groupOf = (t) => { const i = GROUPS.findIndex(([, ids]) => ids.includes(t.id)); return i < 0 ? GROUPS.length - 1 : i; };
+  return used.map(card).join('') + GROUPS.map(([name], i) => {
+    const mine = off.filter((t) => groupOf(t) === i);
+    return mine.length ? `<div class="rep-group" role="group" aria-label="${name}"><p class="rep-for">${name}</p>${mine.map(card).join('')}</div>` : '';
+  }).join('');
 }
 
 export function reportingPane(list) {
   return `<div class="card set-pane" id="reporting"><div class="card-h"><h2>Report to other apps</h2></div>
-    <p class="small muted" style="margin-top:-6px">${BRAND.name} can send what you play to other apps you use. Each one stays off until you set it up and turn it on.</p>
-    <div data-rep-list>${list ? [...list].sort((a, b) => Number(b.configured) - Number(a.configured)).map(card).join('') : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
+    <p class="small muted" style="margin-top:-6px">${BRAND.name} can send what you play to other apps you already use. All of this is optional, and nothing is sent until you set one up and turn it on.</p>
+    <div data-rep-list>${list ? cards(list) : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
 }
 
 /** Games are waiting as it is turned on: 'all' sends them, 'now' starts with later changes, null leaves it off. */
@@ -119,6 +142,9 @@ export function bindReporting(list, stale) {
       const v = f.elements[x.key].value.trim();
       if (v || !x.secret) config[x.key] = v;
     }
+    const empty = now.get(id).fields.find((x) => !x.optional && !(x.secret && x.set) && !config[x.key]);
+    fieldProblem(f, empty && f.elements[empty.key], empty && 'Fill this in first.');
+    if (empty) return;
     const b = f.querySelector('button.primary');
     const label = b.innerHTML;
     b.disabled = true;
@@ -130,6 +156,7 @@ export function bindReporting(list, stale) {
       toast(r.message);
     } catch (err) { fail(err); b.disabled = false; b.innerHTML = label; }
   });
+  box.addEventListener('input', (e) => { const f = e.target.closest('[data-rep-form]'); if (f) fieldProblem(f); });
   box.addEventListener('change', async (e) => {
     const el = e.target.closest('[data-rep-on]');
     if (!el) return;
