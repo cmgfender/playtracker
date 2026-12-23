@@ -2,8 +2,12 @@
 import { addressProblem, baseUrl } from '../providers/address.js';
 
 export class ReportError extends Error {
-  /** @param {string} message @param {{ status?: number, retryAfter?: number }} [info] status: what our own API answers with */
-  constructor(message, { status = 502, retryAfter } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; }
+  /**
+   * @param {string} message
+   * @param {{ status?: number, retryAfter?: number, unsure?: boolean }} [info] status: what our own API answers with;
+   *   unsure: it may have arrived all the same (no answer, or one from something in between)
+   */
+  constructor(message, { status = 502, retryAfter, unsure = false } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; this.unsure = unsure; }
 }
 
 /** The host of an address, for messages: a webhook's path is its password, so it is never repeated. */
@@ -31,14 +35,15 @@ export async function request(url, { method = 'POST', headers = {}, body, name, 
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch (err) {
-    throw new ReportError(err?.name === 'TimeoutError' ? `${name} at ${hostOf(url)} took too long to answer` : `Could not reach ${name} at ${hostOf(url)}`);
+    const unsure = !/ECONNREFUSED|ENOTFOUND/.test(err?.cause?.code || '');
+    throw new ReportError(err?.name === 'TimeoutError' ? `${name} at ${hostOf(url)} took too long to answer` : `Could not reach ${name} at ${hostOf(url)}`, { unsure });
   }
   const text = await res.text().catch(() => '');
   if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new ReportError(`${hostOf(url)} sent ${name}'s address somewhere else. Use the address it ends up at`);
   if (res.status === 401 || res.status === 403) throw new ReportError(`${name} turned down the sign-in`);
   if (res.status === 404) throw new ReportError(`${name} was not found at that address`);
   if (res.status === 429) throw new ReportError(`${name} asked to slow down`, { retryAfter: Number(res.headers.get('retry-after')) || undefined });
-  if (!res.ok) throw new ReportError(`${name} answered with an error (${res.status})`);
+  if (!res.ok) throw new ReportError(`${name} answered with an error (${res.status})`, { unsure: res.status >= 500 && res.status !== 503 });
   if (/text\/html/i.test(res.headers.get('content-type') || '')) throw new ReportError(`${hostOf(url)} answered with a web page, not ${name}. A sign-in page may be in front of it`);
   try { return text ? JSON.parse(text) : null; } catch { return text; }
 }
