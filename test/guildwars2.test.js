@@ -61,7 +61,7 @@ test('an incomplete answer changes nothing', async () => {
   const { svc, id, entry } = service();
   await on(s, async () => {
     await svc.sync(id);
-    for (const bad of [null, {}, [{ name: 'Tybalt' }]]) {
+    for (const bad of [null, {}, [{ name: 'Tybalt' }], [{ ...s.characters[0], created: undefined }]]) {
       const good = s.characters; s.characters = bad;
       await svc.sync(id).catch(() => {});
       assert.equal(entry().playtime_min, 6000);
