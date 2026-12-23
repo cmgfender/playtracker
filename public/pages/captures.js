@@ -2,7 +2,8 @@ import { api, esc, icon, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard,
 import { thumb, watchThumbs } from './capture-thumbs.js';
 import { DEVICE } from '../device.js';
 
-const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'Session overlap',
+const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'You were playing it',
+  tracked:'Played around then', near:'Played close to this time', similar:'Similar name · check the title',
   estimate:'Estimated playtime', day:'Played that day' };
 const when = ms => new Date(ms).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'});
 const day = ms => new Date(ms).toLocaleDateString(undefined, {dateStyle:'medium'});
@@ -128,19 +129,30 @@ export async function captures(view, stale) {
   function tile(f) {
     const game = games.get(f.assigned);
     return `<article class="card"><button type="button" data-open="${f.id}">${shot(f)}
-      <strong>${game ? esc(game.title) : f.dismissed ? 'No game' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>
+      <strong>${game ? esc(game.title) : f.dismissed ? 'No game' : f.hidden ? 'From a hidden game' : games.has(f.likely) ? 'Maybe ' + esc(games.get(f.likely).title) : 'Needs review'}</strong>
       ${game && played(game) ? `<small>${esc(played(game))}</small>` : ''}<small title="${esc(f.name)}">${game ? esc(day(f.time)) : esc(f.name)}</small></button>
       <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>
     </article>`;
   }
+  const unsorted = f => !f.assigned && !f.dismissed && !f.hidden;
+  /** What still needs a game and probably has one, by that game, most captures first. */
+  function guesses() {
+    const by = new Map();
+    for (const f of data.items) {
+      if (!unsorted(f) || !games.has(f.likely)) continue;
+      if (!by.has(f.likely)) by.set(f.likely, []);
+      by.get(f.likely).push(f);
+    }
+    return [...by].sort((a,b) => b[1].length - a[1].length || games.get(a[0]).title.localeCompare(games.get(b[0]).title));
+  }
   /** The captures on screen, in the order the viewer steps through them. */
   function shown() {
-    const review = data.items.filter(f => !f.assigned && !f.dismissed && !f.hidden);
+    const review = data.items.filter(unsorted);
     return filter === 'game' ? data.items.filter(f => f.assigned === album ||
-      (!f.assigned && !f.dismissed && !f.hidden && f.suggestions.some(s => s.id === album))) : filter === 'review' ? review : data.items;
+      (unsorted(f) && f.suggestions.some(s => s.id === album))) : filter === 'review' ? review : data.items;
   }
   function draw() {
-    const review = data.items.filter(f => !f.assigned && !f.dismissed && !f.hidden);
+    const review = data.items.filter(unsorted);
     if (filter === 'game' && !games.has(album)) filter = 'all';
     const list = shown();
     const albums = new Map();
@@ -175,7 +187,8 @@ export async function captures(view, stale) {
       if (month !== null) parts.push('</div>');
       body = parts.join('');
     }
-    folder.innerHTML = closeButton + `<p>Captures are matched to your games by their file names. Open the ones under Review to say which game they show. Your files and playtime stay as they are.</p>
+    const maybe = filter === 'review' ? guesses() : [];
+    folder.innerHTML = closeButton + `<p>Captures are matched to your games by their file names and when you were playing. Open the ones under Review to say which game they show. Your files and playtime stay as they are.</p>
       ${data.partial || data.skipped ? '<p role="status">Some files were skipped. Check access or choose a smaller folder.</p>':''}
       ${leftOut(data.unsupported)}
       ${data.historyPartial ? '<p>Time suggestions use the latest 50,000 play records.</p>':''}
@@ -187,6 +200,9 @@ export async function captures(view, stale) {
       <button class="btn ghost" data-refresh>Refresh</button></div>
       <div class="capture-bar capture-batch" hidden><button class="btn primary" data-batch></button>
       <button class="btn" data-clear>Clear</button></div>
+      ${maybe.length ? `<section class="card capture-guesses" aria-label="Probable games"><h3>Probably these games</h3>
+        <p>Going by the name or the time. Check a group, then give it its game in one go.</p>
+        <div class="capture-bar">${maybe.slice(0,24).map(([id,files]) => `<button type="button" class="btn" data-guess="${id}">${esc(games.get(id).title)} · ${files.length}</button>`).join('')}</div></section>` : ''}
       ${!data.games.length ? '<p>Add or sync a game before matching your captures.</p>':''}
       ${body}
       ${filter !== 'games' && !list.length ? `<p>${!data.items.length ? 'No supported files here yet. Add JPG, PNG, WebP, MP4, MOV, M4V or WebM files to the folder and refresh.' :
@@ -238,7 +254,7 @@ export async function captures(view, stale) {
           const sitting = f.suggestions.find(s => s.id === f.assigned && s.reason === 'session' && s.start);
           stage.innerHTML = f.video ? `<video controls playsinline preload="metadata" src="${media(f)}"></video>` : `<img alt="${esc(f.name)}" src="${media(f)}">`;
           info.innerHTML = `<div class="capture-what">${game ? `<a href="/game/${game.id}" data-link><strong>${esc(game.title)}</strong></a>${played(game) ? `<small>${esc(played(game))}</small>` : ''}`
-              : `<strong>${f.dismissed ? 'No game' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>`}
+              : `<strong>${f.dismissed ? 'No game' : f.hidden ? 'From a hidden game' : games.has(f.likely) ? 'Maybe ' + esc(games.get(f.likely).title) : 'Needs review'}</strong>`}
             <small>${esc(when(f.time))}${f.timeSource === 'filename' ? '' : ' · file date'}${sitting ? ` · during a ${esc(fmtMin((sitting.end - sitting.start) / 60000))} session` : ''}</small>
             <small>${esc(f.name)} · ${at + 1} of ${list.length}</small></div>
             <div class="capture-bar"><button type="button" class="btn ${game ? 'ghost' : 'primary'}" data-change>${game ? 'Change game' : 'Choose game'}</button>
@@ -294,7 +310,10 @@ export async function captures(view, stale) {
     const current = games.get(one?.assigned);
     const choice = (game, detail) => `<button class="item capture-choice" data-game="${game.id}">
       <strong>${label(game)}</strong><span>${esc(detail)}</span></button>`;
+    const shared = !one && games.get(items[0].likely) && items.every(f => unsorted(f) && f.likely === items[0].likely) ? games.get(items[0].likely) : null;
     const hints = one?.suggestions.filter(s => games.has(s.id) && s.id !== current?.id) || [];
+    // a moment is one time, a session two
+    const span = s => !s.start || s.reason === 'day' ? '' : ' · ' + when(s.start) + (s.end > s.start ? ' – ' + when(s.end) : '');
     modal({title:one ? 'Which game is this?' : 'Which game are these '+items.length+' captures from?',wide:true,
       body:`<div class="capture-detail">${one ? `${one.video ?
         `<video controls playsinline preload="metadata" src="${media(one)}"></video>` :
@@ -303,9 +322,11 @@ export async function captures(view, stale) {
         <p>${one.timeSource === 'filename' ? 'Time from the file’s name' : 'Time the file was last saved, which may not be when it was taken'} · ${esc(when(one.time))}</p>
         ${current ? `<p>${one.manual ? 'You chose' : 'Matched automatically'} · <a href="/game/${current.id}" data-link>${label(current)}</a></p>` : ''}
         ${hints.length ? '<h3>Is this the game?</h3>' : ''}
-        ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] +
-          (s.start && s.reason !== 'day' ? ' · '+when(s.start)+' – '+when(s.end) : ''))).join('')}` :
-          '<p>This changes the game for every selected item, including previous matches.</p>'}
+        ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] + span(s))).join('')}` :
+          `${shared ? `<div class="capture-strip">${items.slice(0,60).map(f => `<span title="${esc(f.name)}">${shot(f)}<small>${esc(when(f.time))}</small></span>`).join('')}</div>
+          ${items.length > 60 ? `<p>The first 60 of ${items.length} are shown.</p>` : ''}
+          <h3>Are these all from this game?</h3>${choice(shared,'Yes, all '+items.length)}`
+          : '<p>This changes the game for every selected item, including previous matches.</p>'}`}
         <label>Choose a game<input class="input" type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
         <div data-results></div>
         <div class="capture-bar"><button class="btn ghost" data-unlink>Not from a game</button>
@@ -313,6 +334,7 @@ export async function captures(view, stale) {
         <p role="alert" data-error></p>
         <button type="button" class="btn primary" data-reload-review hidden>Refresh folder</button></div>`,
       onMount(el,close) {
+        if (shared) { watchThumbs(el); el.querySelectorAll('video[data-clip]').forEach(v => clips?.observe(v)); }
         const input = el.querySelector('[data-search]');
         const results = el.querySelector('[data-results]');
         const index = [...data.games].sort((a,b) => Number(b.id===queryGame)-Number(a.id===queryGame)
@@ -413,10 +435,11 @@ export async function captures(view, stale) {
       const f = data.items.find(f => f.id === attr.open);
       if (!f) return;
       // what still needs a game goes straight to choosing one
-      if (!f.assigned && !f.dismissed && !f.hidden) return open([f]);
+      if (unsorted(f)) return open([f]);
       return look(f, attr.from === 'memory' ? memories().items.slice(0,12) : shown());
     }
     if (attr.album) { album = Number(attr.album); filter = 'game'; limit = 60; picks.clear(); draw(); return; }
+    if (attr.guess) return open((guesses().find(([id]) => id === Number(attr.guess))?.[1] || []).slice(0,500));
     if ('batch' in attr) return open(data.items.filter(f=>picks.has(f.id)));
     if (attr.filter) { filter = attr.filter; limit = 60; picks.clear(); }
     else if ('clear' in attr) picks.clear();

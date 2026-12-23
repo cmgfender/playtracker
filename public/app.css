@@ -3950,6 +3950,10 @@ img[data-thumb]:not([src]) { visibility:hidden }
 .capture-unshown { margin:auto; padding:24px; text-align:center; color:var(--muted) }
 .capture-strip :is(strong, small) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .capture-strip small { color:var(--muted) }
+.capture-guesses { display:grid; gap:10px; min-width:0 }
+.capture-guesses :is(h3, p) { margin:0 }
+.capture-guesses .btn { max-width:100%; white-space:normal; text-align:start }
+.capture-detail .capture-strip > span { cursor:default }
 .capture-albums { grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr)) }
 @media (min-width:900px) { .capture-albums { grid-template-columns:repeat(auto-fill,minmax(240px,1fr)) } }
 .capture-mosaic { position:relative; display:grid; grid-template-columns:1fr 1fr; gap:2px; width:100%; aspect-ratio:16/10; background:var(--panel2); overflow:hidden; margin-bottom:6px }

@@ -164,7 +164,7 @@ function capturesPane(onDevice) {
     <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How matching works</summary>
       <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
         <li><b>By name:</b> a file named after its game, as Xbox, PlayStation and most recorders do, is matched for you. So is a Steam screenshot, by its game’s number.</li>
-        <li><b>By time:</b> when only the time is known, the games you were playing then are suggested. You confirm.</li>
+        <li><b>By time:</b> when the name says nothing, a tracked session or an achievement earned within minutes decides. When it’s less certain, the likely game is suggested and you confirm.</li>
         <li><b>By you:</b> your choice always wins, and you can change it from the picture at any time.</li>
       </ul></details></div>`;
 }
