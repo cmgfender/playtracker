@@ -3622,5 +3622,20 @@ html.in-app .input:is([type="date"], [type="time"], [type="datetime-local"]) { -
 html.in-app .input::-webkit-date-and-time-value { text-align: left; }
 /* a sitting's launches go below its time before they are cut */
 html.in-app:not(.big-type) .sess .sub:has(.badge.launches) { flex-wrap: wrap; row-gap: 2px; }
+/* an app's words aren't picked up by a held finger, as a web page's are; what's typed or worth copying is */
+html.in-app body { -webkit-user-select: none; user-select: none; }
+html.in-app :is(input, textarea, code, pre, .mono, [contenteditable]) { -webkit-user-select: text; user-select: text; }
+/* on its side, an iPhone's camera and rounded corners stay clear of the menu and the page */
+@media (min-width: 861px) {
+  html.in-app .shell { grid-template-columns: calc(240px + env(safe-area-inset-left, 0px)) minmax(0, 1fr); }
+  html.in-app .side { padding-left: max(14px, env(safe-area-inset-left)); }
+  html.in-app .main { padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
+  html.in-app .offline-bar { left: calc(240px + env(safe-area-inset-left, 0px)); padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
+}
+@media (hover: none) { html.in-app .side-search kbd { display: none; } } /* (no keyboard to press it on) */
+/* the largest text: two covers across, so names and badges have room, and a page's line never outgrows its title */
+@media (max-width: 600px) { html.in-app.big-type .lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+html.in-app.big-type .page-h p { font-size: min(.9375rem, 28px); }
+html.in-app.big-type .tile .flags .badge { font-size: min(.6875rem, 18px); }
 /* iOS draws the pull to refresh */
 html.native-refresh .ptr { display: none; }

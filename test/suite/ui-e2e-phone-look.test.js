@@ -151,6 +151,44 @@ describe('the iPhone app answers as iOS does', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('the bar speaks for a page as it slides in, not for the one it left', async () => {
+    const h = await inApp('/library');
+    try {
+      let go; const held = new Promise((r) => { go = r; });
+      await h.page.route(`**/api/v1/games/${gameId}*`, async (route) => { await held; await route.continue(); });
+      await h.page.evaluate((id) => { document.querySelector(`#lib-items a[href="/game/${id}"]`).click(); }, gameId);
+      await waitUntil(() => h.page.evaluate(() => { const b = document.querySelector('.top-back'); return !b.hidden && b.textContent === 'Library'; }), { message: 'Back is there while the game loads' });
+      assert.equal(await h.page.evaluate(() => document.querySelector('.top-title').textContent), '', 'no other page\'s name');
+      go();
+      await h.page.waitForSelector('#g-more');
+      await waitUntil(() => h.page.evaluate(() => /ELDEN/.test(document.querySelector('.top-title').textContent)), { message: 'then its own' });
+    } finally { await h.close(); }
+  });
+
+  test('a page drawn again keeps its covers', async () => {
+    S.app.db.prepare("UPDATE games SET cover_url = '/icon-192.png'").run();
+    const h = await inApp('/library');
+    try {
+      await h.page.waitForSelector('#lib-items img.ok');
+      await h.page.evaluate(() => {
+        window.bare = 0;
+        new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) window.bare += n.querySelectorAll?.('img[data-fade]:not(.ok)').length || 0; }).observe(document.querySelector('#app'), { childList: true, subtree: true });
+      });
+      await h.page.evaluate(async () => (await import('/app.js')).rerender());
+      assert.equal(await h.page.evaluate(() => window.bare), 0);
+      assert.ok(await h.page.locator('#lib-items img.ok').count() > 3);
+    } finally { S.app.db.prepare('UPDATE games SET cover_url = NULL').run(); await h.close(); }
+  });
+
+  test('a held finger picks up no words, but what is typed can be selected', async () => {
+    const h = await inApp(`/game/${gameId}`);
+    try {
+      assert.equal(await h.page.locator('#view h1').evaluate((e) => getComputedStyle(e).userSelect), 'none');
+      await h.page.goto(`${S.origin}/library`);
+      assert.equal(await h.page.locator('#view input').first().evaluate((e) => getComputedStyle(e).userSelect), 'text');
+    } finally { await h.close(); }
+  });
+
   test('a chosen button keeps its own ink on the accent', async () => {
     const h = await inApp('/librarian/duplicates');
     try {

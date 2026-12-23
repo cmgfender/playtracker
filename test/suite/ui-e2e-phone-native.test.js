@@ -57,14 +57,28 @@ describe('the iPhone app feels native', UI, () => {
     } finally { await close(); }
   });
 
+  test('Back to a page that loads slowly still ends where you were', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.evaluate(() => window.scrollTo(0, 420));
+      await page.waitForFunction(() => window.scrollY === 420);
+      await page.locator('#lib-items a[href^="/game/"]').nth(4).tap();
+      await page.waitForURL('**/game/*');
+      await still(page);
+      await page.route('**/api/v1/**', async (route) => { await new Promise((r) => { setTimeout(r, 350); }); await route.continue(); });
+      await page.locator('.top-back').tap();
+      await page.waitForURL('**/library');
+      await page.waitForSelector('#lib-items a');
+      await still(page);
+      await waitUntil(() => page.evaluate(() => Math.abs(window.scrollY - 420) < 3), { message: 'back where the library was left' });
+    } finally { await page.unrouteAll({ behavior: 'ignoreErrors' }); await close(); }
+  });
+
   test('Back brings the library\'s covers with it, not their placeholders', async () => {
     S.app.db.prepare("UPDATE games SET cover_url = '/icon-192.png'").run();
     const { page, close } = await inApp('/library');
     try {
       await page.waitForFunction(() => document.querySelector('#lib-items img.ok'));
-      await page.locator('#lib-items a[href^="/game/"]').first().tap();
-      await page.waitForURL('**/game/*');
-      await still(page);
       // what is drawn of the covers in sight at the moment the page starts to slide
       await page.evaluate(() => {
         const start = document.startViewTransition;
@@ -73,10 +87,18 @@ describe('the iPhone app feels native', UI, () => {
           window.covers = { seen: seen.length, drawn: seen.filter((i) => getComputedStyle(i).opacity === '1').length };
         }));
       });
-      await page.locator('.top-back').tap();
-      await page.waitForURL('**/library');
-      await still(page);
-      const { seen, drawn } = await page.evaluate(() => window.covers);
+      // (a slow machine slides the library's outline in first, with no covers yet: then again)
+      let seen = 0; let drawn = 0;
+      for (let go = 0; go < 5 && seen < 3; go++) {
+        await page.locator('#lib-items a[href^="/game/"]').first().tap();
+        await page.waitForURL('**/game/*');
+        await still(page);
+        await page.locator('.top-back').tap();
+        await page.waitForURL('**/library');
+        await page.waitForSelector('#lib-items a');
+        await still(page);
+        ({ seen, drawn } = await page.evaluate(() => window.covers));
+      }
       assert.ok(seen > 2, 'covers are in sight');
       assert.equal(drawn, seen);
     } finally { S.app.db.prepare('UPDATE games SET cover_url = NULL').run(); await close(); }

@@ -209,7 +209,9 @@ document.addEventListener('error', (e) => {
   IMG_FAIL[t.dataset.fail]?.(t);
 }, true);
 document.addEventListener('load', (e) => {
-  if (e.target?.tagName === 'IMG' && 'fade' in e.target.dataset) e.target.classList.add('ok');
+  if (e.target?.tagName !== 'IMG' || !('fade' in e.target.dataset)) return;
+  e.target.classList.add('ok');
+  drawn.add(e.target.getAttribute('src'));
 }, true);
 // buttons and links that used inline onclick: data-reload, data-back (history back when there is one)
 document.addEventListener('click', (e) => {
@@ -223,11 +225,14 @@ document.addEventListener('click', (e) => {
   else navigate(el.getAttribute('href') || '/library', { replace: true });
 }, true);
 
+/** Covers this page has drawn: the browser still holds them, so a page drawn again shows them at once, with no fade from their placeholders. */
+const drawn = new Set();
 /** Cover art, or a tinted placeholder (colours from app.css, per theme) with the title and a monogram. */
 export function cover(g, cls = '', style = '') {
   const title = g.title || '';
   const full = title.length > 28 ? title.split(/\s+/).slice(0, 4).join(' ') : title;
-  const img = g.cover_url ? `<img loading="lazy" decoding="async" ${imgSrc(g.cover_url)} alt="" data-fade data-fail="remove">` : '';
+  const how = drawn.has(sized(g.cover_url)) ? 'class="ok" decoding="sync"' : 'loading="lazy" decoding="async"';
+  const img = g.cover_url ? `<img ${how} ${imgSrc(g.cover_url)} alt="" data-fade data-fail="remove">` : '';
   return `<div class="cover ${cls}" style="--ph-h:${coverHue(title)};${style}"><div class="ph"><span class="full">${esc(full)}</span><span class="ini">${esc(monogram(title))}</span></div>${img}</div>`;
 }
 
@@ -1054,9 +1059,9 @@ async function switchTab(href) {
 
 async function returnToPage(y) {
   const pending = route({ focus:true });
-  const revision = renderSeq;
+  const revision = routed; // (renderSeq only moves once a slide has begun)
   await pending;
-  if (revision === renderSeq && window.vestigoApp && !state.needLogin && y != null) {
+  if (revision === routed && window.vestigoApp && !state.needLogin && y != null) {
     window.scrollTo({ top:y });
     keepPlace();
   }
@@ -1294,8 +1299,12 @@ function backLabel() {
 }
 /** In the iOS app: a page below a tab's first page (Back in the bar; no section chips or in-page Back). */
 const isPushed = (name) => !!window.vestigoApp && !!name && (!ROOT_VIEWS.has(name) || (history.state?.n || 0) > 0);
-function appChrome(name) {
-  if (!window.vestigoApp) return;
+let chromeAt = null; // the page the bar speaks for
+const chromeKey = () => `${current()} ${history.state?.tab} ${history.state?.n || 0}`;
+/** `loading`: the page is still on its way in, with only its placeholder on screen. */
+function appChrome(name, loading = false) {
+  if (!window.vestigoApp || (loading && chromeAt === chromeKey())) return;
+  chromeAt = chromeKey();
   const bar = $('#app .topbar');
   if (!bar) return;
   const pushed = isPushed(name);
@@ -1305,7 +1314,8 @@ function appChrome(name) {
   // as an iOS navigation bar: no logo, the page's name once its large heading has scrolled away
   title.hidden = false;
   bar.querySelector('.brand').hidden = true;
-  title.textContent = barTitle();
+  // (a game or series says its name once it is here)
+  title.textContent = loading && name !== 'dashboard' && name !== 'wrapped' && !PAGE_TITLES[name] ? '' : barTitle();
   bar.classList.toggle('pushed', pushed);
   bar.classList.toggle('under', window.scrollY > 2);
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
@@ -1394,8 +1404,10 @@ function coversReady(view) {
 }
 
 let renderSeq = 0;
+let routed = 0; // pages asked for, counted at once
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
+  routed++;
   if (state.needLogin) { slide = null; return render(); }
   const move = slide ? await startMove() : null;
   if (state.needLogin) { move?.release(); return render(); } // (signed out while the move began)
@@ -1440,6 +1452,7 @@ export async function route({ focus = false } = {}) {
       if (stale()) return;
       if (!view.firstElementChild) view.innerHTML = skeleton(name);
       swapPage(view, move);
+      appChrome(name, true);
     }, 150);
     const load = loadingView = { live: false, saved: false };
     try {
