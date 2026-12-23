@@ -60,7 +60,7 @@ export const activitywatch = {
     rate_limit: 'none (your own PC)',
     limitations: [
       'A game left open in front, paused, counts as played.',
-      'Games that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM or GameVault reads here are left to that account.',
+      'Games that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here are left to that account.',
       'While your PC is off nothing is read. The next sync catches up.',
     ],
   },

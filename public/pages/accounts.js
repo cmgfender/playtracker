@@ -23,12 +23,12 @@ const DAY_MS = 86_400_000;
  */
 export function signInNote(a, now = Date.now()) {
   if (!a?.enabled || a.sign_in?.waiting) return null;
-  const keyed = ['steam', 'retroachievements', 'romm', 'guildwars2', 'questarr', 'gamescrobbler'].includes(a.platform);
-  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : keyed ? `check the ${['romm', 'gamescrobbler'].includes(a.platform) ? 'token' : a.platform === 'guildwars2' ? 'API key' : a.platform === 'questarr' ? 'username and password' : 'Web API key'}` : 'sign in again';
+  const keyed = ['steam', 'retroachievements', 'romm', 'guildwars2', 'questarr', 'gamescrobbler', 'drop'].includes(a.platform);
+  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : keyed ? `check the ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : a.platform === 'guildwars2' ? 'API key' : a.platform === 'questarr' ? 'username and password' : 'Web API key'}` : 'sign in again';
   const todo = `${what.charAt(0).toUpperCase()}${what.slice(1)} to keep syncing`;
   if (a.sign_in?.problem) {
-    const title = `${a.name} turned down the saved ${['romm', 'gamescrobbler'].includes(a.platform) ? 'token' : keyed ? 'key' : 'sign-in'}`;
-    return { level: 'bad', title, todo, text: `${title}: ${what} to keep syncing`, act: a.platform === 'romm' ? 'Check the token' : keyed ? 'Check the key' : 'Sign in again' };
+    const title = `${a.name} turned down the saved ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : keyed ? 'key' : 'sign-in'}`;
+    return { level: 'bad', title, todo, text: `${title}: ${what} to keep syncing`, act: ['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'Check the token' : keyed ? 'Check the key' : 'Sign in again' };
   }
   const end = a.sign_in?.expires_at;
   if (!end || end - now > 10 * DAY_MS) return null;

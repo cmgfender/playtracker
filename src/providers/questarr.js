@@ -44,7 +44,7 @@ export const questarr = {
     achievements: null,
     rate_limit: 'none (your own server)',
     limitations: [
-      'Games that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM or GameVault reads here are left to that account.',
+      'Games that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here are left to that account.',
       'Sessions Questarr works out from a store’s totals are left out: they have no real times.',
       'A session you change or delete in Questarr after a sync stays here as it was read.',
     ],
