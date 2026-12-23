@@ -40,3 +40,18 @@ test('eras are the same from columns as from objects', () => {
     assert.deepEqual(segmentEras(columns), segmentEras(plain));
   }
 });
+
+test('one field at a time, and two lists as one, give what the rows give', () => {
+  const spec = { id: 'int', at: 'num', name: 'text', day: 'text' };
+  const a = [{ id: 1, at: 1.5, name: 'x', day: '2020-01' }, { id: 4, at: -2, name: 'y', day: '2020-02' }, { id: 9, at: 0.1, name: 'x', day: '2021-01' }];
+  const b = [{ id: 4, at: 7, name: 'z', day: '2020-02' }, { id: 5, at: 8, name: 'x', day: '2026-12' }];
+  const [ca, cb] = [new Columns(spec, a), new Columns(spec, b)];
+  for (const k of Object.keys(spec)) { const read = ca.field(k); assert.deepEqual(a.map((_, n) => read(n)), a.map((r) => r[k]), k); }
+  const both = Columns.merged(ca, cb, [0, 1, ~0, ~1, 2]);
+  assert.deepEqual([...both], [a[0], a[1], b[0], b[1], a[2]]);
+  both.add({ id: 10, at: 3, name: 'z', day: 'new' });
+  assert.deepEqual(both.at(5), { id: 10, at: 3, name: 'z', day: 'new' });
+  assert.deepEqual([[...ca], [...cb]], [a, b], 'the two are left as they were');
+  assert.deepEqual([...Columns.merged(new Columns(spec), cb, [~1, ~0])], [b[1], b[0]]);
+  assert.deepEqual([...Columns.merged(ca, new Columns(spec), [])], []);
+});

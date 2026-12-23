@@ -7,11 +7,12 @@ const KIND = { int: Int32Array, num: Float64Array, text: Uint32Array };
 // (No destructuring and no small functions in here: on the iPhone JavaScript runs without a compiler, and
 // the milestones or the legends of a big library read a million of these cells.)
 export class Columns {
-  #names; #texty; #place = {}; #blocks; #length = 0;
+  #spec; #names; #texty; #place = {}; #blocks; #length = 0;
   #texts = []; #textAt = new Map();
 
   /** `spec`: { field: 'int' | 'num' | 'text' }, `rows`: anything to go through, each with those fields. */
   constructor(spec, rows = []) {
+    this.#spec = spec;
     this.#names = Object.keys(spec);
     this.#texty = this.#names.map((f) => spec[f] === 'text');
     this.#names.forEach((f, i) => { this.#place[f] = i; });
@@ -29,10 +30,16 @@ export class Columns {
       const v = row[names[i]];
       if (!texty[i]) { blocks[i][n] = v; continue; }
       let at = this.#textAt.get(v);
-      if (at === undefined) { at = this.#texts.length; this.#textAt.set(v, at); this.#texts.push(v); }
+      if (at === undefined) at = this.#text(v);
       blocks[i][n] = at;
     }
     this.#length = n + 1;
+  }
+
+  #text(t) {
+    let at = this.#textAt.get(t);
+    if (at === undefined) { at = this.#texts.length; this.#textAt.set(t, at); this.#texts.push(t); }
+    return at;
   }
 
   get length() { return this.#length; }
@@ -45,11 +52,39 @@ export class Columns {
     return row;
   }
 
+  /**
+   * A reader of one field: row number -> its value. For a loop over many rows that wants a few of their
+   * fields: at() makes an object of the whole row each time.
+   */
+  field(name) {
+    const i = this.#place[name];
+    const block = this.#blocks[i]; const texts = this.#texts;
+    return this.#texty[i] ? (n) => texts[block[n]] : (n) => block[n];
+  }
+
   /** One field of row `n`. */
   get(n, field) {
     const i = this.#place[field];
     const v = this.#blocks[i][n];
     return this.#texty[i] ? this.#texts[v] : v;
+  }
+
+  /**
+   * Two lists of the same fields as one, `order` saying which row comes next: n for the first's row n,
+   * ~n (that is, -1 - n) for the second's. Copied a column at a time: no row is made an object of.
+   */
+  static merged(a, b, order) {
+    const out = new Columns(a.#spec);
+    out.#length = order.length;
+    out.#texts = [...a.#texts]; out.#textAt = new Map(a.#textAt);
+    const textOf = Uint32Array.from(b.#texts, (t) => out.#text(t)); // (a text both have is kept once)
+    out.#blocks = a.#blocks.map((from, i) => {
+      const also = a.#texty[i] ? b.#blocks[i].map((v) => textOf[v]) : b.#blocks[i];
+      const block = new from.constructor(order.length);
+      for (let n = 0; n < order.length; n++) block[n] = order[n] < 0 ? also[~order[n]] : from[order[n]];
+      return block;
+    });
+    return out;
   }
 
   * [Symbol.iterator]() { for (let n = 0; n < this.#length; n++) yield this.at(n); }

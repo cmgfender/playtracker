@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dataVersion, lifetime, memo, sessionMemo } from '../../services/stats.js';
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
@@ -291,13 +291,17 @@ export function register(r, app, ctx) {
     const sessions = db.prepare(`SELECT COUNT(*) n, MAX(id) last, json_group_array(json_array(${columns})) rows FROM (
       SELECT * FROM sessions WHERE entry_id = ? AND id > ? ORDER BY id LIMIT 250)`);
     for (const entry of entries) {
-      let cursor = Number.MIN_SAFE_INTEGER;
-      for (;;) {
-        const part = sessions.get(entry.id, cursor);
-        if (part.n) hash.update(part.rows);
-        if (part.n < 250) break;
-        cursor = part.last;
-      }
+      // (kept until a session changes: a status or a note of the game is no reason to read them all again)
+      hash.update(sessionMemo(db, `sessions-version:${entry.id}`, () => {
+        const own = createHash('sha256');
+        let cursor = Number.MIN_SAFE_INTEGER;
+        for (;;) {
+          const part = sessions.get(entry.id, cursor);
+          if (part.n) own.update(part.rows);
+          if (part.n < 250) return own.digest('hex');
+          cursor = part.last;
+        }
+      }));
     }
     return hash.digest('hex');
   };

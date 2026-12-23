@@ -7,7 +7,7 @@ import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
 import { copyPlatform } from '../../services/release-evidence.js';
-import { memo } from '../../services/stats.js';
+import { memo, holdingMemo } from '../../services/stats.js';
 import { validateSettings } from '../../services/settings.js';
 import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -38,8 +38,8 @@ export function register(r, app, ctx) {
   // Only data unlink would remove belongs in its confirmation. A session
   // note can change without affecting totals. A game note survives unlinking.
   // Group in SQLite to avoid sending one JS object per session over the
-  // embedded bridge. Keep only the digest between library writes.
-  const removal = a => memo(db, 'unlink:' + a.id, () => {
+  // embedded bridge. Keep only the digest, until something it names changes.
+  const removal = a => holdingMemo(db, 'unlink:' + stamp([version(a), a.minutes, a.games]), () => {
     let token = stamp([version(a), a.minutes, a.games]);
     const read = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.playtime_min, e.excluded,
       (SELECT COUNT(*) FROM achievements WHERE entry_id = e.id AND unlocked = 1) AS unlocked,
