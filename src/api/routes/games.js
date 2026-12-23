@@ -15,6 +15,7 @@ import { earliestLaunch } from '../../services/release-evidence.js';
 import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { gameStory } from '../../services/gamestory.js';
+import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
 import { checkSelectedGame, SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
@@ -339,6 +340,9 @@ export function register(r, app, ctx) {
     return db.prepare('SELECT taken_at, playtime_min, sync_id FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC LIMIT ?').all(routeId(c.params.id), limit);
   }, { summary: 'Raw playtime snapshots for an entry (newest first)', query: { limit: 'max 10000' } });
 
+  // what services/assumed.js reads of a game as finished, and whether hours are guessed for a copy of it
+  const finished = (g) => !!(g && (['beaten', 'completed'].includes(g.status) || g.beaten_on || g.completed_on));
+  const guessable = (id) => !!db.prepare(`SELECT 1 FROM entries e WHERE e.game_id = ? AND ${assumedSql('e')} LIMIT 1`).get(id);
   r.patch('/api/v1/games/:id', (c) => {
     const id = routeId(c.params.id);
     checkSelectedGame(db, id, c.body?.expected_game);
@@ -412,6 +416,9 @@ export function register(r, app, ctx) {
       // An unrelated successful save must not bless an unseen session change.
       const current = b.delete_version && b.delete_version === deleteVersion(id);
       const stamped = run();
+      // Finished says more of the hours guessed for a copy (its main story at least): the guess follows
+      // at once, as it does for a fix, and not at the next sync.
+      if (finished(cur) !== finished(db.prepare('SELECT * FROM games WHERE id = ?').get(id)) && guessable(id)) ctx.assumeInStep(id);
       return { ...getGame(id), stamped, ...(current ? { delete_version: deleteVersion(id) } : {}) };
     }
     const was = gameTitle(id);

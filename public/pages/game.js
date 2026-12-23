@@ -560,6 +560,8 @@ export async function game(view, id, stale) {
     let res;
     try { res = await patchDetail(g, { status: st }); } catch (e) { showStatus(was); return fail(e); }
     redrawDates(res);
+    // hours guessed for a copy follow what you say of the game: every figure here is said anew
+    if (res.minutes !== g.minutes) rerender();
     const row = DATE_ROWS.find((r) => r.col === res.stamped);
     const msg = row ? `${STATUSES[st]?.label || st}, on ${dateWords(res.dates[row.kind].on)} (your last play)` : `Status: ${STATUSES[st]?.label || st}`;
     undoToast(msg, async () => {
@@ -568,6 +570,7 @@ export async function game(view, id, stale) {
       const oldCol = ['beaten', 'completed', 'dropped'].includes(was) ? `${was}_on` : null;
       const back = await patchDetail(g, { status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) });
       showStatus(was); redrawDates(back);
+      if (back.minutes !== res.minutes) rerender();
     });
     // moved down from Completed (not a replay): its 100% date still counts (Year in review, Legends),
     // and that is most often a correction - one tap clears it (a fix: its own Undo)
