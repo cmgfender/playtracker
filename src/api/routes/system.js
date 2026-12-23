@@ -1,7 +1,7 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
+import { computeStats, hiddenGames, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { destination } from '../../services/webhook.js';
@@ -104,11 +104,11 @@ export function register(r, app, ctx) {
     // meanwhile is answered between them. Each part is remembered, and the answer below reads them.
     const warm = { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam({}, settings) };
     await inTurns([
-      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude' }),
-      () => computeStats(db, { range: 'year', group: 'month', ...warm }),
+      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude', named: true }),
+      () => computeStats(db, { range: 'year', group: 'month', ...warm, named: true }),
       () => franchiseIndex(db),
-      () => milestones(db, { limit: 5 }),
-      () => trophyCase(db),
+      () => milestones(db, { limit: 5, named: true }),
+      () => trophyCase(db, { named: true }),
       () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
       () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
       () => yearRace(db, { estimates: warm.estimates }),
@@ -120,7 +120,7 @@ export function register(r, app, ctx) {
       () => topSeries(db),
       () => letGo(db, 'franchises:'),
       () => membership(db),
-      () => legends(db, settings),
+      () => legends(db, settings, { named: true }),
       () => legendsShowcase(db, settings),
       // (every part above keeps its own answer: what they were worked from is most of a small server's memory)
       () => letGo(db, 'legends:members:', 'legends:core:', 'franchises:'),
@@ -134,11 +134,12 @@ export function register(r, app, ctx) {
     // like the dashboard: today and this week are tracked play only; the year and the heatmap
     // follow the estimates setting
     const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
-    const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
-    const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
+    const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude', named: true });
+    const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates, named: true });
     const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
-    const ms = milestones(db, { limit: 5 });
-    const playing = ctx.nowPlaying();
+    const ms = milestones(db, { limit: 5, named: true });
+    const hidden = hiddenGames(db);
+    const playing = ctx.nowPlaying().filter((p) => !hidden.has(p.game_id));
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
@@ -162,7 +163,7 @@ export function register(r, app, ctx) {
       heatmap: heatmap(db, { year, estimates }),
       playing_now: playing,
       recent_games: recent,
-      achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
+      achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5, named: true }),
       facts: todaysFacts,
       played_on_this_day: playedToday,
       time_machine: timeMachine(db, { now: now.getTime() }),
@@ -174,7 +175,7 @@ export function register(r, app, ctx) {
     };
   }, {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
-      + 'achievements of the last 30 days, facts for today, recent and coming milestones',
+      + 'achievements of the last 30 days, facts for today, recent and coming milestones. Hidden games count in the figures and are never named',
     tag: 'stats',
     returns: '{ generated_at, year, reporting_day, reporting_hour, reporting_zone, reporting_offset (minutes east of UTC), lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '

@@ -18,7 +18,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 import { assumedSql } from './assumed.js';
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
+import { memo, unnamedGames, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -159,12 +159,13 @@ function keyer(g, weekStartsOn) {
 }
 
 // ---------------------------------------------------------------- tracked play sessions in a range
-function sessionWhere(p, { gameId, platform, exact }) {
+function sessionWhere(p, { gameId, platform, exact, named }) {
   const where = ["s.kind = 'play'", 's.minutes > 0', 'e.excluded = 0', 's.sort_time >= ?', 's.sort_time <= ?'];
   const args = [p.from, p.to];
   if (gameId) { where.push('e.game_id = ?'); args.push(gameId); }
   if (platform) { where.push('e.platform = ?'); args.push(platform); }
   if (exact) where.push(EXACT);
+  if (named) where.push('e.game_id NOT IN (SELECT id FROM games WHERE hidden = 1)');
   return { where: where.join(' AND '), args };
 }
 
@@ -834,10 +835,12 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
 /**
  * The records the facts of the day read, as records() gives them: the longest session, the
  * biggest day, the best week, and the favourite weekday and time of day among `highlights`.
+ * named: the longest session is the longest of a game that is not hidden.
  */
-export function recordBasics(db, { range = 'all', gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
+export function recordBasics(db, { range = 'all', gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), named = false } = {}) {
   const d = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
-  return { longest_session: d.longest_session, biggest_day: d.biggest_day, best_week: d.best_week, highlights: [favoriteWeekday(d.weekday, d.nights), timeOfDay(d.hours)].filter(Boolean) };
+  const longest = unnamedGames(db, named).has(d.longest_session?.game_id) ? longestSession(db, d.p, { gameId, platform, named }) : d.longest_session;
+  return { longest_session: longest, biggest_day: d.biggest_day, best_week: d.best_week, highlights: [favoriteWeekday(d.weekday, d.nights), timeOfDay(d.hours)].filter(Boolean) };
 }
 
 export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {

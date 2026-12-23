@@ -21,7 +21,7 @@
 // when you played the 2019 remake; Halo 3 is in your library through The Master Chief Collection.
 
 import { normalizeTitle } from './titles.js';
-import { dayKey, keptLibraryMemo } from './stats.js';
+import { dayKey, unnamedGames, keptLibraryMemo } from './stats.js';
 import { seriesOf } from './series.js';
 import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
@@ -92,8 +92,8 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
   });
 }
 
-const summary = (r) => {
-  const covers = [...r.items].filter((it) => it.game?.cover_url).sort((a, b) => b.game.minutes - a.game.minutes).slice(0, 4).map((it) => it.game.cover_url);
+const summary = (r, unnamed = null) => {
+  const covers = [...r.items].filter((it) => it.game?.cover_url && !unnamed?.has(it.game.id)).sort((a, b) => b.game.minutes - a.game.minutes).slice(0, 4).map((it) => it.game.cover_url);
   const era = r.your_era != null ? r.eras[r.your_era] : null;
   return { id: r.id, name: r.name, curated: r.curated, look: r.def?.look || null, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null,
     // where each main game stands, in release order, a letter each; what its page suggests first
@@ -108,13 +108,18 @@ const dated = (r) => {
   return r.your_order.games.map((g) => ({ id: g.id, uid: uid.get(g.key), year: g.year }));
 };
 
-/** Every franchise with a game of yours, most played first. `q` filters by name. */
-export function franchiseList(db, { q = '', limit = 500, now = Date.now() } = {}) {
+/**
+ * Every franchise with a game of yours, most played first. `q` filters by name. named: no cover of a hidden
+ * game, and no series all of whose games are hidden.
+ */
+export function franchiseList(db, { q = '', limit = 500, now = Date.now(), named = false } = {}) {
+  const unnamed = unnamedGames(db, named);
+  const seen = (r) => !unnamed.size || r.items.some((it) => [it.game, ...(it.others || [])].some((g) => g && !unnamed.has(g.id)));
   const want = normalizeTitle(q);
-  const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && (!want || normalizeTitle(r.name).includes(want)));
+  const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && seen(r) && (!want || normalizeTitle(r.name).includes(want)));
   all.sort((a, b) => b.totals.minutes - a.totals.minutes || b.totals.games - a.totals.games || a.name.localeCompare(b.name));
   const there = launchTally(db, now, () => [...franchiseIndex(db, { now }).values()].map((r) => [r.id, dated(r)]));
-  return { total: all.length, curated: all.filter((r) => r.curated).length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r), launch_days: there.by[r.id] || 0 })) };
+  return { total: all.length, curated: all.filter((r) => r.curated).length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r, unnamed), launch_days: there.by[r.id] || 0 })) };
 }
 
 const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });

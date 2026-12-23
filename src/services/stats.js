@@ -472,11 +472,22 @@ function chartRows(db, f) {
   return rows;
 }
 
+/**
+ * The ids of the games you hid. What is read outside Vestigo's own pages (messages, widgets, the Apple TV)
+ * asks with `named: true`: they count in every figure there and are never named.
+ */
+export const hiddenGames = (db) => unmarkedMemo(db, 'hidden-games', () => new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id)));
+const NOBODY = new Set();
+/** Those an answer asked for with `named` leaves unnamed, and what its memo's key says of it: nothing hidden, the same answer. */
+export const unnamedGames = (db, named) => (named ? hiddenGames(db) : NOBODY);
+export const namedKey = (unnamed) => (unnamed.size ? ':named' : '');
+
 export function computeStats(db, opts = {}) {
   const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include', named = false } = opts;
   // named: top_games and longest_session leave out hidden games (their minutes still count in every figure)
+  const unnamed = unnamedGames(db, named);
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
-  return (gameId || opts.now ? memo : range === 'all' ? libraryMemo : unmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${named}:${opts.now ?? ''}`, () => {
+  return (gameId || opts.now ? memo : range === 'all' ? libraryMemo : unmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}${namedKey(unnamed)}:${opts.now ?? ''}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     if (from === 0) {
@@ -545,7 +556,6 @@ export function computeStats(db, opts = {}) {
     // per-game totals; SUM(ends) counts sessions ending in range (a session spanning the range start counts once, where it ends)
     const perGame = db.prepare(`SELECT p.game_id, SUM(p.minutes) minutes, SUM(p.minutes * p.estimated) est, SUM(p.ends) sessions, GROUP_CONCAT(DISTINCT p.platform) platforms, MAX(p.day) last_day
       ${f.sql} GROUP BY p.game_id ORDER BY minutes DESC, p.game_id`).all(...f.args);
-    const unnamed = new Set(named ? db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id) : []);
     const top = (unnamed.size ? perGame.filter((g) => !unnamed.has(g.game_id)) : perGame).slice(0, topLimit);
     const sessionCount = perGame.reduce((a, x) => a + x.sessions, 0);
     const gameInfo = db.prepare('SELECT title, cover_url FROM games WHERE id = ?');

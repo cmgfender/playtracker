@@ -15,7 +15,7 @@
 //   3. else none
 
 import { scanRows, prepared } from '../util.js';
-import { listMemo, SMALL, unmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
+import { unnamedGames, namedKey, listMemo, SMALL, unmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
 export const ACH_SLACK = 10 * 60_000;
@@ -463,8 +463,9 @@ const bucketOf = (p) => (p <= 0 ? 0 : p >= 100 ? 5 : p < 25 ? 1 : p < 50 ? 2 : p
  * Achievement stats for a range: unlocks (and gamerscore) per group of the range, the rarest
  * unlocks, games completed in it, all-time totals and how complete the played games are.
  */
-export function achievementStats(db, { range = '30d', group, platform = null, weekStartsOn = 1, now = Date.now(), limit = 10 } = {}) {
-  return unmarkedMemo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}`, () => {
+export function achievementStats(db, { range = '30d', group, platform = null, weekStartsOn = 1, now = Date.now(), limit = 10, named = false } = {}) {
+  const unnamed = unnamedGames(db, named); // (named: rarest and completed leave out hidden games, the counts do not)
+  return unmarkedMemo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}${namedKey(unnamed)}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     const pf = platform ? 'AND e.platform = ?' : '';
@@ -500,7 +501,7 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
     }
     // (named one by one, not a.*: a kept answer reads only what changes it)
     const rarest = db.prepare(`SELECT a.ach_id, a.entry_id, a.name, a.description, a.icon_url, a.icon_locked_url, a.unlocked, a.unlocked_at, a.rarity, a.points, a.grade, a.hidden, a.group_id, e.platform, e.game_id, gm.title, gm.cover_url FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id
-      WHERE e.excluded = 0 ${pf} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ? AND a.rarity IS NOT NULL ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT ?`).all(...pa, from, to, limit)
+      WHERE e.excluded = 0 ${pf} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ? AND a.rarity IS NOT NULL ${unnamed.size ? 'AND gm.hidden = 0' : ''} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT ?`).all(...pa, from, to, limit)
       .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url ?? null }));
 
     // per entry: completion, all-time totals, games completed in the range
@@ -542,7 +543,7 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
       grades,
       series: [...series.values()],
       rarest,
-      completed: completed.slice(0, limit),
+      completed: completed.filter((x) => !unnamed.has(x.game_id)).slice(0, limit),
       completed_count: completed.length,
       totals,
       completion: { entries: played, games: playedGames.size, average_percent: played ? Math.round((pctSum / played) * 10) / 10 : 0, buckets },
