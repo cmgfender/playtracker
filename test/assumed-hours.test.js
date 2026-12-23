@@ -180,6 +180,8 @@ describe('the scale a library\'s own games give its guesses', () => {
     assert.equal(ownScale(of(300, 0.5)), 0.55);
     assert.equal(ownScale(of(300, 0.1)), 0.5);
     assert.equal(ownScale(of(300, 9)), 2);
+    assert.equal(ownScale(of(300, 2.05), NaN), 1.9, 'a damaged scale in use is none, not the most');
+    assert.equal(ownScale([...of(19, 0.2), ...of(21, 1.6)]), 1.3, 'the middle of an even count is its two middle games');
     assert.equal(ownScale(of(300, 1.5)), 1.45);
     assert.deepEqual([0.88, 0.95, 1, 1.05, 1.15].map((r) => ownScale(of(300, r))), [1, 1, 1, 1, 1], 'a library\'s own halves disagree this much');
     assert.equal(ownScale(of(300, 0.8)), 0.8);
@@ -781,5 +783,18 @@ describe('assumed hours tuned to a large library: the whole of it speaks, not it
     h.db.prepare("UPDATE entries SET excluded = 1 WHERE account_id IS NOT NULL AND title LIKE 'Long Ago %' AND CAST(substr(title, 10) AS INTEGER) >= 300").run();
     h.inst.app.sync.assume();
     assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 300 }]);
+  });
+
+  test('an estimate from before there was a scale counts as none in use; the games read are guessed by their own rarest achievement', async () => {
+    const { db } = h;
+    const old = db.prepare("SELECT id, meta FROM entries WHERE account_id IS NULL AND ext_id LIKE 'assumed:%'").get();
+    const meta = JSON.parse(old.meta); delete meta.assumed.own;
+    db.prepare('UPDATE entries SET meta = ? WHERE id = ?').run(JSON.stringify(meta), old.id);
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.9, games: 300 }], '300 games at twice the guess say 1.9; from 1.85 that was no move, from none it is');
+    // rare achievements in the games read: each is guessed longer, so they ran less over the guess
+    db.prepare("UPDATE achievements SET rarity = 5 WHERE entry_id IN (SELECT id FROM entries WHERE account_id IS NOT NULL AND excluded = 0 AND playtime_min > 0)").run();
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.5, games: 300 }]);
   });
 });
