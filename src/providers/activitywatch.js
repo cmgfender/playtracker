@@ -101,6 +101,7 @@ export const activitywatch = {
     const watchers = Object.entries(buckets).filter(([, b]) => b?.type === 'currentwindow').map(([id, b]) => ({ id, created: time(b.created) || FIRST }));
     if (!watchers.length) throw new ProviderError('ActivityWatch has no window watcher running, so it does not know which game was open.', { field: 'url' });
 
+    const unknown = () => new ProviderError('ActivityWatch gave an answer Vestigo does not know. Your saved games are unchanged.');
     const now = Date.now();
     const read = {}; // { watcher: { program: how far it was read } }, for the programs still named
     const games = new Map();
@@ -108,7 +109,9 @@ export const activitywatch = {
       const was = account.state?.read?.[w.id] || {};
       const at = read[w.id] = {};
       for (const p of programs) at[p.program.toLowerCase()] = was[p.program.toLowerCase()] || 0;
-      const [latest] = await ask(`/buckets/${encodeURIComponent(w.id)}/events?limit=1`) || [];
+      const list = await ask(`/buckets/${encodeURIComponent(w.id)}/events?limit=1`);
+      if (!Array.isArray(list)) throw unknown();
+      const [latest] = list;
       const upto = Math.min(now, spell(latest)?.end || time(latest?.timestamp) || 0);
       const spells = [];
       const from = Math.max(FIRST, Math.min(...Object.values(at)));
@@ -118,7 +121,7 @@ export const activitywatch = {
       for (let a = from; a < upto; a += YEAR) {
         if (a + YEAR < w.created && a + YEAR < upto) continue; // (events can be older than their bucket by a little, not by a year)
         const r = await ask('/query/', { query: [`events = query_bucket(${quoted(w.id)});`, `events = filter_keyvals_regex(events, "app", ${quoted(wanted)});`, 'RETURN = events;'], timeperiods: [`${new Date(a).toISOString()}/${new Date(Math.min(a + YEAR, upto + 1000)).toISOString()}`] });
-        if (!Array.isArray(r?.[0])) throw new ProviderError('ActivityWatch gave an answer Vestigo does not know. Your saved games are unchanged.');
+        if (!Array.isArray(r?.[0])) throw unknown();
         spells.push(...r[0].map(spell).filter(Boolean));
       }
       const byTitle = new Map();
