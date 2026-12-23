@@ -67,8 +67,8 @@ export function seriesTile(it, f, { label = null, numeral = null, bare = false, 
   const shown = src || numeral ? null : face(it, f);
   const art = `<span class="sp-art">${src ? `<img ${imgSrc(src)} alt="" loading="lazy" data-ph="sp-ph" data-h="${coverHue(it.title)}" data-mono="${esc(monogram(name))}" data-fail="vg">` : numeral ? '' : shown.html}${numeral ? `<span class="sp-numeral">${esc(numeral)}</span>` : ''}${it.state === 'finished' ? `<span class="sp-done">${icon('check')}</span>` : ''}${!id ? `<span class="sp-plus">${icon('plus')}</span>` : ''}</span>`;
   if (bare) return `<span class="sp-t bare s-${it.state}${PLAYED.has(it.state) ? ' played' : ''}">${art}</span>`;
-  // (a name written on the cover is not said again under it)
-  const text = `${shown && !shown.num ? '' : `<span class="sp-cap">${esc(name)}</span>`}<span class="sp-sub">${esc(label ?? String(it.year ?? ''))}${minutes && !label ? ` · ${fmtMin(minutes, { short: minutes >= 600 })}` : ''}</span>`;
+  // (a name written on the cover is not said again under it, but at the largest text sizes it stands beside it: app.css)
+  const text = `<span class="sp-cap${shown && !shown.num ? ' on-art' : ''}">${esc(name)}</span><span class="sp-sub">${esc(label ?? String(it.year ?? ''))}${minutes && !label ? ` · ${fmtMin(minutes, { short: minutes >= 600 })}` : ''}</span>`;
   const cls = `sp-t s-${it.state}${PLAYED.has(it.state) ? ' played' : ''}${it.kind !== 'main' ? ` k-${it.kind}` : ''}`;
   const said = `${it.title}, ${it.year ?? ''}: ${stateWords(it)}`;
   // (read out after what is written on it, so that saying what is seen finds it)
@@ -299,7 +299,7 @@ export function franchiseBody(view, f) {
     return `<ol class="sp-wall">${shown.map((it) => {
       const vs = fold ? versionsOf(it) : [];
       const more = vs.length ? `<button type="button" class="sp-more" data-versions="${esc(it.key)}">+${plural(vs.length, 'version')}<span class="sr-only"> of ${esc(it.title)}</span></button>` : '';
-      return `<li>${seriesTile(it, f, { more })}${it.kind !== 'main' && KIND[it.kind] && !more ? `<span class="sp-kind">${it.play ? PLAY[it.play] : KIND[it.kind]}</span>` : ''}</li>`;
+      return `<li>${seriesTile(it, f, { more })}${it.kind !== 'main' && KIND[it.kind] && !more ? `<span class="sp-kind">${(it.play ? PLAY[it.play] : KIND[it.kind]).replace('-', '\u2011')}</span>` : ''}</li>`;
     }).join('')}</ol>`;
   };
   const paint = () => {
