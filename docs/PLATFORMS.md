@@ -272,6 +272,16 @@ Vestigo is not affiliated with Chess.com.
 
 Data from GameScrobbler. Vestigo is not affiliated with it.
 
+## TETR.IO
+
+**Calls per sync:** 1. `GET https://ch.tetr.io/api/users/{name}`, the public TETRA CHANNEL API. No key.
+
+- **One game:** `gametime` is the seconds played in all modes, on and offline. A sync compares it with the last one.
+- **Hidden play time** (`-1`) is an error that says so, never 0 minutes.
+- **When it was played:** TETR.IO does not say, so play is placed between two syncs.
+
+Vestigo is not affiliated with TETR.IO.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:

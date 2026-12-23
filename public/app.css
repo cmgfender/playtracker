@@ -42,6 +42,7 @@
   --chesscom: #8fbf5a;
   --activitywatch: #7dd3c8;
   --gamescrobbler: #f0abfc;
+  --tetrio: #c4b5fd;
   --custom: #f59e0b;
   --manual: #c084fc;
   --import: #94a3b8;
@@ -71,7 +72,7 @@
   --good: #047857; --warn: #b45309; --bad: #b91c1c;
   --good-ink: #065f46; --warn-ink: #92400e; --bad-ink: #991b1b;
   --star: #b45309; --fav: #db2777;
-  --steam: #1d9bd6; --psn: #1e3a8a; --xbox: #2e9a2e; --nintendo: #d6001c; --retroachievements: #8a6d00; --romm: #0f766e; --gamevault: #be185d; --lichess: #7c5a3a; --guildwars2: #a3271b; --questarr: #4f46e5; --chesscom: #4a7327; --activitywatch: #1f6f68; --gamescrobbler: #a21caf; --custom: #d97706; --manual: #a855f7; --import: #64748b;
+  --steam: #1d9bd6; --psn: #1e3a8a; --xbox: #2e9a2e; --nintendo: #d6001c; --retroachievements: #8a6d00; --romm: #0f766e; --gamevault: #be185d; --lichess: #7c5a3a; --guildwars2: #a3271b; --questarr: #4f46e5; --chesscom: #4a7327; --activitywatch: #1f6f68; --gamescrobbler: #a21caf; --tetrio: #7c3aed; --custom: #d97706; --manual: #a855f7; --import: #64748b;
   --shadow: 0 10px 30px -14px rgba(20, 24, 36, .25);
   --shadow-card: 0 1px 2px rgba(20, 24, 36, .06), 0 2px 8px -4px rgba(20, 24, 36, .08);
   color-scheme: light;
