@@ -55,7 +55,7 @@ export const romm = {
   label: 'RomM',
   about: 'Your RomM server gets play sessions it didn’t see itself, such as retro games you timed or logged in Vestigo.',
   site: 'https://github.com/rommapp/romm',
-  onPhone: true,
+  onPhone: false,
   unit: 'session',
   offer: 'Only those whose game is in your RomM library are added.',
   keep: true,

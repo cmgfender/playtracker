@@ -124,3 +124,11 @@ test('a lost answer, a refusal and a start from now', async () => {
   two.play('Example Quest', { platform: 'snes', igdb: 11, start: T0 + 2 * DAY });
   await two.r.tick(); assert.equal(s.sessions.length, 2);
 });
+
+test('RomM is offered on a server, not in the iPhone app', () => {
+  const db = openDb(':memory:'); const settings = new Settings(db);
+  const offered = (runtime) => new Reporting({ db, settings, runtime }).list().map((t) => t.id);
+  assert.ok(offered('server').includes('romm'));
+  assert.ok(!offered('ios').includes('romm'));
+  assert.ok(offered('ios').includes('ryot'));
+});
