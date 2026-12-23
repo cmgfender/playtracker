@@ -179,7 +179,7 @@ export function registerCaptures(router,app) {
   async function listing(refresh) {
     const {files,partial,skipped}=await current(refresh);
     await recognize([...files.values()],links());
-    const saved=links(), catalog=captureCatalog(app.db,{copies:true}), match=captureMatcher(catalog);
+    const saved=links(), catalog=captureCatalog(app.db,{copies:true,spans:true}), match=captureMatcher(catalog);
     const valid=new Map(catalog.games.map(g=>[g.id,g]));
     const holders=new Map(); // copy -> the games that hold it
     for (const g of catalog.games) for (const copy of g.copies) holders.set(copy,[...holders.get(copy) || [],g]);
@@ -196,11 +196,20 @@ export function registerCaptures(router,app) {
   // A game page asks for its own few captures: the folder as it was last read (at most five minutes
   // ago) and the matches worked out for it, kept for half a minute or until one is changed.
   let shelf=null;
+  /** What each game's page needs of its captures, newest first: far smaller than the whole list. */
+  function shelve(items) {
+    const games=new Map();
+    for (const {id,name,video,time,assigned} of items) {
+      if (assigned==null) continue;
+      if (!games.has(assigned)) games.set(assigned,[]);
+      games.get(assigned).push({id,name,video,time});
+    }
+    shelf={index,at:Date.now(),games};
+    return games;
+  }
   async function shelved() {
-    if (shelf && shelf.index===index && Date.now()-shelf.at<30000) return shelf.items;
-    const {items}=await listing(false);
-    shelf={index,at:Date.now(),items};
-    return items;
+    if (shelf && shelf.index===index && Date.now()-shelf.at<30000) return shelf.games;
+    return shelve((await listing(false)).items);
   }
   router.get('/api/v1/captures',async c=>{
     allowed(c);
@@ -209,7 +218,7 @@ export function registerCaptures(router,app) {
     // Reopen the actual folder on each list request, including nested
     // albums. Only range reads and corrections reuse the short-lived index.
     const {items,partial,skipped,catalog}=await listing(true);
-    shelf={index,at:Date.now(),items};
+    shelve(items);
     const covers=new Map(app.db.prepare('SELECT id,cover_url FROM games WHERE hidden=0 AND cover_url IS NOT NULL').all().map(g=>[g.id,g.cover_url]));
     return {configured:true,items,partial,historyPartial:catalog.partial,skipped,
       games:catalog.games.map(({id,title,created,systems,aliases})=>({id,title,created,systems,aliases,cover:covers.get(id) ?? null}))};
@@ -217,13 +226,13 @@ export function registerCaptures(router,app) {
   router.get('/api/v1/captures/game/:id',async c=>{
     allowed(c);
     if (!configured || !root || !path.isAbsolute(configured)) return {configured:false};
-    const id=Number(c.params.id);
+    const id=/^[1-9]\d{0,15}$/.test(c.params.id) ? Number(c.params.id) : NaN;
     // (a hidden game has no captures to show, whatever was matched to it)
     if (!Number.isSafeInteger(id) || !app.db.prepare('SELECT 1 FROM games WHERE id=? AND hidden=0').get(id)) throw new HttpError(404,'Game not found');
     let items;
     // A folder that can't be read leaves the game page without its strip, not with an error.
-    try { items=(await shelved()).filter(f=>f.assigned===id); } catch { return {configured:true,total:0,items:[]}; }
-    return {configured:true,total:items.length,items:items.slice(0,12).map(({id,name,video,time})=>({id,name,video,time}))};
+    try { items=(await shelved()).get(id) || []; } catch { return {configured:true,total:0,items:[]}; }
+    return {configured:true,total:items.length,items:items.slice(0,12)};
   },{summary:'The newest captures matched to one game'});
   router.get('/api/v1/captures/media/:id',async c=>{
     allowed(c);

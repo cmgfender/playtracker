@@ -625,7 +625,7 @@ test('a game page gets its own newest captures, and nothing for a hidden or unkn
   assert.deepEqual((await h.ok('/captures/game/'+forza)).items.map(f=>f.name),['IMG_0001.png']);
   h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(forza);
   assert.equal((await h.call('/captures/game/'+forza)).status,404);
-  for (const bad of ['0','999999','abc','1.5','-1',String(2**60)]) assert.equal((await h.call('/captures/game/'+bad)).status,404,bad);
+  for (const bad of ['0','999999','abc','1.5','-1',String(2**60),'1e0','0x1','%201','01']) assert.equal((await h.call('/captures/game/'+bad)).status,404,bad);
 });
 
 test('a game page asks quietly when no folder is set or the folder has gone',async t=>{
@@ -641,4 +641,41 @@ test('a game page asks quietly when no folder is set or the folder has gone',asy
   const gone=await h.call('/captures/game/'+halo);
   assert.equal(gone.status,200);
   assert.equal(gone.body.configured,true);
+});
+
+test('the compact history gives the same suggestions as the full one, play for play',async t=>{
+  const h=app(t);
+  let seed=7;
+  const rnd=n=>{ seed=(seed*1103515245+12345)%2147483648; return seed%n; };
+  const hourMs=3600000, base=Date.UTC(2025,0,1);
+  const ids=[];
+  for (let i=0;i<12;i++) ids.push(await h.add('Game '+i));
+  const entry=h.db.prepare('SELECT id FROM entries WHERE game_id=? LIMIT 1');
+  const put=h.db.prepare('INSERT INTO sessions (entry_id,kind,source,confidence,started_at,ended_at,window_start,window_end,minutes,basis,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,1)');
+  for (let i=0;i<600;i++) {
+    const start=base+rnd(24*60)*hourMs/6, long=[1,2,5,25,27,0][rnd(6)]*hourMs+rnd(3)*60000, end=start+long;
+    const shape=rnd(5);
+    put.run(entry.get(ids[rnd(ids.length)]).id,['play','play','estimate'][rnd(3)],['manual','sync','sync'][rnd(3)],['exact','window','low'][rnd(3)],
+      shape<3 ? start : shape===3 ? null : 0, shape<3 ? end : null, shape<2 ? null : start, shape<2 ? null : end,
+      [0,5,60][rnd(3)],['steam-day',null,'x'][rnd(3)]);
+  }
+  const full=captureCatalog(h.db,{copies:true}), compact=captureCatalog(h.db,{copies:true,spans:true});
+  assert.equal(compact.sessions,undefined);
+  assert.deepEqual(compact.games,full.games);
+  assert.equal(compact.partial,full.partial);
+  const a=captureMatcher(full), b=captureMatcher(compact);
+  // (and against the plainest reading of the rule: every play that holds the moment)
+  const plain=time=>full.sessions.filter(s=>{
+    const precise=s.start!=null && s.end!=null, from=precise ? s.start : s.from, to=precise ? s.end : s.to;
+    return Number.isSafeInteger(from) && Number.isSafeInteger(to) && from>0 && to>from && to-from<=26*hourMs && time>=from && time<to;
+  }).map(s=>s.game);
+  let seen=0;
+  for (let i=0;i<3000;i++) {
+    const time=base-2*hourMs+rnd(24*60+300)*hourMs/6+rnd(2);
+    const one=a('IMG_'+i+'.png',time), two=b('IMG_'+i+'.png',time);
+    assert.deepEqual(two,one);
+    assert.deepEqual(new Set(one.suggestions.map(s=>s.id)),new Set(plain(time)));
+    seen+=one.suggestions.length;
+  }
+  assert.ok(seen>1000,'the moments fell inside plays: '+seen);
 });

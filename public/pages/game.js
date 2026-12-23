@@ -509,6 +509,10 @@ export async function game(view, id, stale) {
         <div class="capture-strip">${r.items.map((f) => `<a href="/captures?game=${g.id}&open=${f.id}" data-link aria-label="${esc(`Open ${f.name}`)}"><span class="capture-shot">${f.video
           ? `<video muted playsinline preload="metadata" tabindex="-1" src="${src(f)}#t=0.1"></video><span class="capture-video">${icon('play')} Clip</span>`
           : `<img loading="lazy" decoding="async" alt="" src="${src(f)}">`}</span></a>`).join('')}</div></div>`;
+      // A capture that has left the folder since it was listed drops out; the card goes with the last one.
+      for (const el of box.querySelectorAll('img, video')) {
+        el.addEventListener('error', () => { el.closest('a').hidden = true; if (!box.querySelector('.capture-strip a:not([hidden])')) box.hidden = true; }, { once: true });
+      }
       box.hidden = false;
     }).catch(() => {});
   }
