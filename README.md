@@ -243,7 +243,8 @@ How matching works:
 
 - Steam games are matched by their app id. Others are matched by title, and only when IGDB has the same title (or an alternative name of it). An Xbox 360 game's shortened name is read too ("Castlevania LoS", "Enslaved"), when only one Xbox 360 game fits it.
 - Games without a safe match are tried again later. **Wrong game?** on a game page lets you pick the match yourself, and that choice is kept.
-- Only titles and Steam app ids are sent to IGDB. Requests stay under IGDB's limit of 4 a second.
+- **Also look on Wikidata** (Settings › Game details, off until you turn it on) looks for the games IGDB's search does not find through [Wikidata](https://www.wikidata.org), which lists a game's names in many languages and its Steam and IGDB ids. A game is matched only when one game alone has that name.
+- Only titles and Steam app ids are sent to IGDB, and to Wikidata when you turn that on. Requests stay under IGDB's limit of 4 a second.
 - An IGDB cover is used only for games that have none.
 
 ## How sessions are computed

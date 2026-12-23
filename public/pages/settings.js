@@ -541,6 +541,7 @@ Celeste,PC,1:30</pre>
         </div>
         ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
           <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
+          ${ig.credentials ? sw('igdb_wikidata', 'Also look on Wikidata', 'For games IGDB’s search does not find, such as one sold under another name in your country. Their titles and Steam app ids then go to Wikidata too.') : ''}
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
             <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" spellcheck="false"></div>
             <div class="field"><label for="ig-secret">Client secret</label><input class="input" id="ig-secret" type="password" placeholder="${s.igdb_secret_set ? 'Saved (type a new one to replace it)' : ''}" spellcheck="false"></div>

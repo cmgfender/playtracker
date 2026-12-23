@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS = {
   igdb_client_id: '',
   igdb_client_secret: '',    // never sent to the browser (igdb_secret_set says whether there is one)
   igdb_enabled: true,
+  igdb_wikidata: false,      // games IGDB has no match for are looked for through Wikidata too
 
   // Yamtrack (services/yamtrack.js): your server, and a send of your games to it after each sync
   yamtrack_url: '',
