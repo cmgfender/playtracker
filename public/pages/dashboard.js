@@ -609,7 +609,7 @@ function recapCard(w) {
   ].filter(Boolean);
   return `<div class="card recap"><div class="card-h"><h2>Week of ${fmtDate(day(w.week.start_day))}</h2><a href="/sessions?from=${w.week.start_day}&to=${w.week.end_day}" data-link>${span}${arrow()}</a></div>
     ${w.minutes ? `<div class="recap-b">
-      <div><div class="kpis k4 strip">
+      <div class="strip-box"><div class="kpis k4 strip">
         ${kpi('Played', hoursVal(w.minutes), change)}
         ${kpi('Sessions', String(w.sessions), plural(w.days_played, 'day'))}
         ${kpi('Games', String(w.games_played), w.new_games.length ? `${w.new_games.length} new` : '')}

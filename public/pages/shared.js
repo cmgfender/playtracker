@@ -273,7 +273,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
+      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when${sourceBadge(s) ? ' has-b' : ''}">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>

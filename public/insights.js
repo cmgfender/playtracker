@@ -136,7 +136,7 @@ export async function insights(view, stale) {
       : none('No tracked sessions in this range.');
     return `<div class="grid grid-2 ins-grid">
       <div class="card"><div class="card-h"><h3>Weekday and hour</h3><span class="tiny muted">${esc(pc.range.label)}</span></div>${punch}</div>
-      <div class="card"><div class="card-h"><h3>Session length</h3><span class="tiny muted">${esc(sl.range.label)}</span></div>${lengths}</div></div>`;
+      <div class="card strip-box"><div class="card-h"><h3>Session length</h3><span class="tiny muted">${esc(sl.range.label)}</span></div>${lengths}</div></div>`;
   }
 
   async function what() {

@@ -312,7 +312,13 @@ html.has-timer { --under-bars: 100px; }
 
 /* KPI tiles */
 .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+/* a tablet's width: three in a row, and five fill two rows (two, then three) instead of leaving a hole */
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 701px) and (max-width: 1100px) {
+  .kpis:not(.k4, .k2) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .kpis:not(.k4, .k2) > .kpi { grid-column: span 2; }
+  .kpis:not(.k4, .k2) > .kpi:first-child:nth-last-child(5), .kpis:not(.k4, .k2) > .kpi:nth-child(2):nth-last-child(4) { grid-column: span 3; }
+}
 @media (max-width: 600px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .kpis .kpi:first-child { grid-column: span 2; }
@@ -447,6 +453,8 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .chips.more-r, .seg.more-r, .lib-row2.more-r { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .seg .sm { display: none; }
 @media (max-width: 600px) { .seg .sm { display: inline; } .seg .lg { display: none; } }
+/* a tablet's width: the short names keep the whole filter bar on one line */
+@media (max-width: 1100px) { :is(#st-range, #in-range) .sm { display: inline; } :is(#st-range, #in-range) .lg { display: none; } }
 .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); font-size: 0.8125rem; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .chip.on { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
 .chip.on .dot { box-shadow: 0 0 0 1.5px var(--on-accent); }
@@ -560,8 +568,10 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .sess .when-c { display: none; }
 .sess .sub .badge .sm { display: none; text-transform: none; }
 @media (max-width: 600px) { .sess .sub .badge .sm { display: inline; } }
-/* a long "sometime between…" wraps beside its platform dot in a narrow card, never under it */
-.sess .sub .when { flex: 0 1 auto; min-width: 0; }
+/* a long "sometime between…" wraps beside its platform dot in a narrow card, never under it; before a
+   badge (≈) the limit keeps room on the line for that too */
+.sess .sub .when { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 14px); }
+.sess .sub .when.has-b { max-width: calc(100% - 52px); }
 /* a split sync's launches, folded under one row; its "2 of 3 launches" wraps under the time, never cut to a stub */
 .sess .sub .badge.launches { flex: none; }
 .sess-group .sub, .list.dated > .sess-group .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
@@ -808,6 +818,8 @@ pre.code { padding: 12px; overflow-x: auto; white-space: pre; display: block; }
 
 /* wrapped */
 .wrapped { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+/* two to a row: a last card on its own fills the row */
+@media (min-width: 601px) and (max-width: 840px), (min-width: 861px) and (max-width: 1100px) { .wrapped > .wcard:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 .wcard { border-radius: 22px; padding: 22px; min-height: 160px; position: relative; overflow: hidden; border: 1px solid var(--line); background: var(--panel); }
 .wcard .big { font-size: 2.75rem; font-weight: 800; letter-spacing: -.04em; line-height: 1; margin: 10px 0 6px; font-variant-numeric: tabular-nums; }
 /* the end mixes in pink at 55%: the accent's own ink still reaches 4.5:1 there for every preset */
@@ -997,7 +1009,7 @@ select.input.sm { padding-right: 26px; }
 .sg-why li svg { margin-top: 1px; color: var(--good); }
 .sg-why li.neg { color: var(--muted); }
 .sg-why li.neg svg { color: var(--muted); }
-.sg-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; }
+.sg-act { grid-area: act; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .sg-act-go, .sg-act-more { display: flex; flex-wrap: wrap; gap: 8px; }
 .sg-alts { border-left: 1px solid var(--line); padding-left: 20px; min-width: 0; }
 .sg-alt-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
@@ -1014,6 +1026,14 @@ select.input.sm { padding-right: 26px; }
 .linkbtn.tiny { font-size: 0.75rem; }
 .linkbtn.small { font-size: 0.8125rem; }
 .sg-dialog .sg-body { grid-template-columns: minmax(0, 1fr) minmax(200px, 250px); }
+/* beside the sidebar a tablet or a small laptop has no room for two columns: the buttons stood one or two to a row */
+@media (min-width: 901px) and (max-width: 1280px) {
+  .sg-body { grid-template-columns: minmax(0, 1fr); }
+  .sg-body > .sg-alts { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+  .sg-alt-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sg-dialog .sg-alts { border-left: 1px solid var(--line); padding-left: 20px; border-top: 0; padding-top: 0; }
+  .sg-dialog .sg-alt-list { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 900px) {
   .sg-body, .sg-dialog .sg-body { grid-template-columns: minmax(0, 1fr); }
   .sg-alts { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
@@ -1051,6 +1071,8 @@ select.input.sm { padding-right: 26px; }
 .lo-stats { font-weight:600; font-variant-numeric:tabular-nums }
 .lo-summary p { margin:8px 0 0; line-height:1.45; max-width:46ch }
 .lo-go { min-width:0; flex:1 1 300px; max-width:460px }
+/* beside the figures, its buttons keep clear of the card's close button */
+@media (min-width:601px) and (max-width:1100px) { .lo-go { margin-right:28px } }
 .lo-actions, .lo-go nav { display:flex; flex-wrap:wrap; gap:8px }
 .lo-actions .btn { flex:1 1 130px; white-space:normal; line-height:1.25; height:auto; min-height:44px; padding:10px 6px; text-align:center }
 .lo-go nav { gap:0 16px; margin:4px 0 -9px }
@@ -1262,6 +1284,13 @@ kbd svg { width: 11px; height: 11px; }
 @media (max-width: 700px) {
   .kpis.k4.strip .kpi:nth-child(odd) { border-left: 0; }
   .kpis.k4.strip .kpi:nth-child(n+3) { border-top: 1px solid var(--line); }
+}
+/* four figures in a card too narrow for them go two by two, so no label breaks ("SESSIO NS") and no number is cut */
+.strip-box { container-type: inline-size; }
+@container (max-width: 540px) {
+  .strip-box .kpis.k4.strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .strip-box .kpis.k4.strip .kpi:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .strip-box .kpis.k4.strip .kpi:nth-child(n+3) { border-top: 1px solid var(--line); }
 }
 
 /* ---------- achievements ---------- */
@@ -1499,6 +1528,7 @@ kbd svg { width: 11px; height: 11px; }
 .wr-head h1 { font-size: 2.125rem; line-height: 1.1; }
 /* a month's name is longer than a year: the controls go below it before it breaks over three lines */
 .wr-head .wr-named { flex-basis: min(100%, 420px); }
+@media (min-width: 601px) and (max-width: 1100px) { .wr-head > .grow { flex-basis: calc(100% - 60px); } }
 .wr-head p { margin: 6px 0 0; color: var(--muted); }
 .wr-head p b { color: var(--text); }
 .wr-head p.wr-story { color: var(--text); max-width: 62ch; line-height: 1.45; }
@@ -1516,6 +1546,12 @@ kbd svg { width: 11px; height: 11px; }
 .wr-months span { font-size: 0.75rem; line-height: 1; color: var(--muted); }
 .wr-mlinks { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .wr-mlinks > span { margin-right: 6px; }
+/* a tablet's width: the twelve months on one line under their label, not eleven and a stray December */
+@media (min-width: 601px) and (max-width: 1100px) {
+  .wr-mlinks { gap: 2px; }
+  .wr-mlinks > span { flex: 1 0 100%; margin: 0; }
+  .wr-mlinks > :not(span) { flex: 1 1 0; padding-inline: 0; justify-content: center; }
+}
 .wr-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 12px; max-width: 320px; }
 .wr-cal b { font-size: 0.75rem; font-weight: 600; text-align: center; color: var(--muted); }
 .wr-cal i { font-style: normal; font-size: 0.75rem; line-height: 1; font-variant-numeric: tabular-nums; display: grid; place-items: center; height: 28px; border-radius: 7px; color: var(--muted); background: color-mix(in srgb, var(--text) 5%, transparent); }
@@ -2002,6 +2038,7 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 .tc-recs { display: flex; flex-wrap: wrap; }
 .tc-recs > .tc-rec { flex: 1 1 150px; }
 .tc-recs > .tc-rec-hero { flex: 2 1 300px; }
+@media (min-width: 561px) and (max-width: 1100px) { .tc-recs > .tc-rec-hero { flex-basis: 100%; } }
 @media (max-width: 560px) {
   .tc-recs > .tc-rec { flex-basis: 140px; }
   .tc-recs > .tc-rec-hero { flex-basis: 100%; }
@@ -2080,7 +2117,9 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 /* links that are addresses or paths break anywhere at every size */
 :is(#view, .modal) a:is([href^="http"], [href^="/tools/"]) { overflow-wrap: anywhere; }
 /* Accounts: on a phone the card's four actions sit in an even grid */
-@media (max-width: 600px) { .acct-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .acct-acts .btn { justify-content: flex-start; } }
+/* the buttons line up along the bottom of cards side by side, and stand two by two where four don't fit */
+.acct-acts { margin-top: auto; }
+@media (max-width: 1100px) { .acct-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .acct-acts .btn { justify-content: flex-start; } }
 /* Settings › Yamtrack: the saved sign-in as one row that opens to change it */
 .yt-acct > summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; min-height: 44px; }
 .yt-acct > summary::-webkit-details-marker { display: none; }
@@ -3014,6 +3053,8 @@ html.big-type .sp-era .fr-era-h { grid-template-columns: minmax(0, 1fr); }
 .play-row .memory-year { min-height:44px; padding-block:6px; font-size:.875rem; }
 html.read-only :is(.memory-time, .memory-year) { display:none; }
 .hero-play { display:contents; }
+/* where the header's buttons take two rows, Captures and Add play move down together, to the right edge */
+@media (min-width:601px) and (max-width:1100px) { .hero-play { display:flex; gap:10px; margin-left:auto; } }
 @media (max-width:600px) {
   .hero-act #g-fill-hours, .hero-act #g-fill-hours + .hero-play #g-log { flex:1 1 114px; padding-inline:8px; }
   .hero-act .hero-play:has(a[href^="/captures"], [data-open-album]) {
