@@ -47,7 +47,8 @@ describe('phone polish', UI, () => {
     try {
       const r = await page.locator('.play-row').first().evaluate((row) => {
         const box = (s) => row.querySelector(s).getBoundingClientRect();
-        return { row: row.getBoundingClientRect(), name: box('.play-open'), amt: box('.amt'), what: box('.src-what') };
+        const words = (s) => { const r = document.createRange(); r.selectNodeContents(row.querySelector(s)); return r.getBoundingClientRect(); }; // (the name's touch area reaches past its words)
+        return { row: row.getBoundingClientRect(), name: words('.play-open'), amt: box('.amt'), what: box('.src-what') };
       });
       assert.ok(r.amt.top < r.name.bottom && r.amt.left >= r.name.right, 'hours beside the name');
       assert.ok(r.what.top >= r.name.bottom - 1, 'details under it');
