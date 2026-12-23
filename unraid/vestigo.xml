@@ -26,7 +26,33 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.16 (2026-12-22)&#xD;
+  <Changes>### 1.1.0 (2026-12-22)&#xD;
+- Play timer: start it when you sit down with a game no platform reports, and stop it on any device. The time is saved as a session.&#xD;
+- Captures: point Vestigo at a read-only folder and see your screenshots and clips by month or by game, full screen, and on each game's page.&#xD;
+- Connect a RetroAchievements account to sync the retro games you play in an emulator, with play time and achievements.&#xD;
+- Connect your own RomM, GameVault, Drop or Questarr server to bring in the time you play there.&#xD;
+- Connect Lichess, Chess.com or TETR.IO with only your username, or Guild Wars 2 with a key from ArenaNet.&#xD;
+- Connect ActivityWatch on your PC to bring in play sessions for any PC game you name.&#xD;
+- Once you have rated 40 games, "What should I play?" can put unplayed games you are likely to enjoy first, and says why.&#xD;
+- Connect GameScrobbler to bring in play from Epic, GOG, EA, Ubisoft and Battle.net, for games no other account of yours tracks.&#xD;
+- Report to other apps, off until you set it up: Ryot, Notion, Airtable, NeoDB and Obsidian get your games, RomM and Questarr get your play sessions, and a Beeminder goal gets your hours a day. Mastodon, Bluesky or a Discord channel can get a post when you finish a game.&#xD;
+- Ready-made widgets for the Homarr and Homepage dashboards.&#xD;
+- Import from RetroArch, Batocera, ES-DE, LaunchBox, Heroic, Playnite, GOG Galaxy, Lutris, Cemu, Prism Launcher, HowLongToBeat and more. The preview shows the hours before anything is saved.&#xD;
+- A GameTrack export now comes in whole: every game, played or not, with each platform's hours, statuses, notes, reviews and diary sessions.&#xD;
+- Select many games in Library and change their status, rating or favorite at once, with one Undo.&#xD;
+- Big series have pages of their own: a map of how the games connect, and what to play next with the reason.&#xD;
+- Month in review, for any month, with a picture to share.&#xD;
+- Notifications through ntfy, Gotify and Telegram, for milestones, games at 100% and a PlayStation sign-in about to end. An existing webhook gets these too. Each has a switch in Settings.&#xD;
+- A private calendar link shows your play sessions in Apple Calendar, Google Calendar or Outlook. A second link shows when games on your Steam or Vestigo wishlist come out.&#xD;
+- If you use Games with no hours, the guesses are worked out again from when you unlocked achievements. Hours for those games can go up or down. Hours a platform reported do not change.&#xD;
+- More games find their cover, genres and release date, including Xbox 360 games with shortened names. This needs IGDB set up.&#xD;
+- Older consoles go by their full names, such as Super Nintendo, Mega Drive and Game Gear, in imports, searches and matching.&#xD;
+- Librarian is now Tidy up, a section of the Library page. Old links to it still work.&#xD;
+- Pages open faster after a sync or an edit, and large libraries need less memory. Manual only now stops every automatic check.&#xD;
+- Importing your own export no longer doubles games you logged by hand, and spreadsheets with a stray comma are read.&#xD;
+- Before this update, Vestigo saves a copy of your library in its backups folder. Version 1.0.16 cannot open the updated library, so to go back, restore that copy.&#xD;
+&#xD;
+### 1.0.16 (2026-12-22)&#xD;
 - Release notes are now in System, linked from the version in Settings. Check for updates tells you when a newer version is out.&#xD;
 - Your first visit shows where your games are and how to connect an account. Add play asks which game you mean when a name is unclear, and can add a new game with its first play.&#xD;
 - Search finds a game when its name has a typo.&#xD;
