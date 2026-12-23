@@ -37,5 +37,6 @@ import { memos } from './memos.js';
 import { trilium } from './trilium.js';
 import { savepoint } from './savepoint.js';
 import { floppy } from './floppy.js';
+import { habitica } from './habitica.js';
 
-export const targets = [homeassistant, romm, ryot, obsidian, trilium, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, questarr, beeminder, mastodon, bluesky, discord, slack, matrix];
+export const targets = [homeassistant, romm, ryot, obsidian, trilium, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, questarr, beeminder, mastodon, bluesky, discord, slack, matrix, ...(habitica.creator ? [habitica] : [])];
