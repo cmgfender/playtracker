@@ -112,7 +112,8 @@ function howItWorks(platNames) {
 
 function firstActions(accounts, platforms) {
   const pending = firstImport(accounts);
-  const label = (name, detail, symbol) => `${icon(symbol)}<span class="grow"><strong>${name}</strong><span class="first-detail" id="first-${symbol}">${detail}</span></span>${icon('chevR','ic-16')}`;
+  const tile = { accounts: 'var(--accent)', plus: '#22c55e', book: '#f59e0b', upload: '#0ea5e9' }; // Import's is the one it has in Settings
+  const label = (name, detail, symbol) => `<span class="mi set-ic" style="--c:${tile[symbol]}" aria-hidden="true">${icon(symbol)}</span><span class="grow"><strong>${name}</strong><span class="first-detail" id="first-${symbol}">${detail}</span></span>${icon('chevR','ic-16')}`;
   return `<h2 id="ck-title">Getting started</h2>
     <div class="first-actions">
       ${pending
@@ -181,7 +182,7 @@ function checklist({ accounts, hasData, syncs, dupes, hist, platNames = [] }, { 
   const security = state.authEnabled || state.runtime === 'ios' ? '' :
     '<p class="small first-protect">Anyone who can reach this server can change your library. <a class="link" href="/settings#security" data-link>Set a password</a></p>';
   return firstActions(accounts,platNames) + security + (connected ? list :
-    `<details class="first-guide"><summary>How account setup works</summary>${list}${howItWorks(platNames)}</details>`);
+    `<details class="first-guide"><summary>How account setup works${icon('chevR', 'ic-16')}</summary>${list}${howItWorks(platNames)}</details>`);
 }
 
 /** Connect opens the dialog right here, Dismiss hides the checklist for good; while an import runs the checklist follows it. */

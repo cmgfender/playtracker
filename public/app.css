@@ -1337,17 +1337,23 @@ kbd svg { width: 11px; height: 11px; }
 .lib-grid .tile .m:has(.manual-system), .lib-list .row:has(.manual-system) { flex-wrap: wrap; row-gap: 2px; }
 .first-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
 .first-actions .btn { min-height: 60px; padding: 11px 12px; height: auto; white-space: normal; text-align: left; gap: 12px; justify-content: flex-start; }
-.first-actions .btn > svg { flex: none; color: var(--accent-ink); }
+.first-actions .btn > svg { flex: none; color: var(--dim); }
 .first-actions .btn .grow { overflow-wrap: anywhere; }
+.first-actions strong { color: var(--text); }
 .first-actions .first-connect { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
 .first-detail { display: block; font-size: .8125rem; font-weight: 400; color: var(--muted); margin-top: 3px; line-height: 1.35; }
 .first-protect { margin: 16px 0 0; color: var(--muted); }
 .first-guide { margin-top: 14px; border-top: 1px solid var(--line); }
-.first-guide > summary { color: var(--accent-ink); cursor: pointer; padding-top: 14px; min-height: 44px; }
+.first-guide > summary { display: flex; align-items: center; gap: 6px; color: var(--accent-ink); cursor: pointer; padding-top: 14px; min-height: 44px; list-style: none; }
+.first-guide > summary::-webkit-details-marker { display: none; }
+.first-guide > summary svg { transition: transform 150ms ease-out; }
+.first-guide[open] > summary svg { transform: rotate(90deg); }
 @media (max-width: 650px) {
   /* (not a grid of one column: turned sideways and back, an iPhone kept every row as tall as the tallest) */
-  .first-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-  .first-actions .btn { padding: 9px 10px; gap: 8px; }
+  .first-actions { display: flex; flex-direction: column; align-items: stretch; gap: 0; margin-top: 6px; }
+  /* one list, as Settings has: the lines start at the words */
+  .first-actions .btn, html.in-app .first-actions .btn { position: relative; padding: 12px 0; gap: 12px; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); }
+  .first-actions .btn + .btn::before { content: ""; position: absolute; top: 0; left: 42px; right: 0; border-top: 1px solid var(--line); }
 }
 .hiw ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .hiw li { display: flex; gap: 10px; align-items: flex-start; }
@@ -2497,7 +2503,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .set-val { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.8125rem; }
 .set-val.warn { color: var(--warn-ink); font-weight: 600; }
 .set-none { padding: 14px 4px; }
-.set-alert { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; margin: 10px 0 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 12%, var(--panel)); color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
+.set-alert { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; margin: 10px 0 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 12%, var(--panel)); color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
 .set-alert svg { flex: none; margin-top: 2px; color: var(--warn-ink); }
 .set-panes { min-width: 0; max-width: 820px; }
 .set-pane:not(.on) { display: none; }
