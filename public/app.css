@@ -379,6 +379,14 @@ html.has-timer { --under-bars: 100px; }
 .btn[disabled] { opacity: .5; pointer-events: none; }
 .btn.loading svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* a tap the server hasn't answered yet (app.js, tapWaits): the button's words make room for a spinner */
+[data-waits] { position: relative; cursor: progress; }
+[data-waits] > * { opacity: .45; }
+[data-waits="button"] { color: transparent !important; }
+[data-waits="button"] > * { opacity: 0; }
+[data-waits]::after { content: ""; position: absolute; inset: calc(50% - 8px) 12px auto auto; width: 16px; height: 16px; border: 2px solid var(--waits); border-right-color: transparent; border-radius: 50%; }
+[data-waits="button"]::after { right: calc(50% - 8px); }
+@media (prefers-reduced-motion: no-preference) { [data-waits]::after { animation: spin .9s linear infinite; } }
 .fab { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(var(--nav-h) + var(--safe-b) + 16px); z-index: 25; width: 56px; height: 56px; border-radius: 18px; border: 0; background: var(--accent-grad); color: var(--on-accent); display: none; place-items: center; box-shadow: 0 14px 30px -10px var(--accent); cursor: pointer; }
 .fab svg { width: 26px; height: 26px; }
 /* the play timer: over the page at the bottom, above the tabs on a phone; the page and the + make room */

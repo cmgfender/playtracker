@@ -407,6 +407,45 @@ export function sessionGuard() {
   return () => generation === sessionGeneration;
 }
 
+// ---------- a tap the server hasn't answered yet ----------
+// Most choices in a sheet or menu change nothing on screen until their save is confirmed, and some sheets open
+// only once their contents are here. With a server far away that looked like a missed tap, so the button itself
+// says it is waiting.
+const TAP_WAIT = 300;
+let tap = null;
+window.addEventListener('click', (e) => {
+  const el = e.target.closest?.('button, [role="button"], [role="menuitem"]');
+  tap = el ? { el, at: performance.now(), was: el.outerHTML, open: 0 } : null;
+}, true);
+/**
+ * Marks the button whose tap sent this request, once that has taken a moment. Returns what to call when it's over.
+ * A tap can save two things in a row (`save`): the second follows right after the first.
+ */
+function tapWaits(save) {
+  const t = tap;
+  if (!t || performance.now() - ((save && t.saved) || t.at) > 100) return () => {};
+  const { el } = t;
+  t.open++;
+  t.timer ??= setTimeout(() => {
+    // gone, disabled, already different or under a sheet that opened: it has shown that it heard you
+    const over = [...document.querySelectorAll('.overlay:not(.closing) .modal, .fmenu')].at(-1);
+    if (!t.open || !el.isConnected || el.disabled || el.outerHTML !== t.was || (over && !over.contains(el))) return;
+    el.style.setProperty('--waits', getComputedStyle(el).color);
+    el.dataset.waits = el.offsetWidth > 200 ? 'row' : 'button';
+    el.setAttribute('aria-busy', 'true');
+  }, TAP_WAIT);
+  return () => {
+    t.open--;
+    if (save) t.saved = performance.now();
+    setTimeout(() => {
+      if (t.open || !el.dataset.waits) return;
+      delete el.dataset.waits;
+      el.removeAttribute('aria-busy');
+      el.style.removeProperty('--waits');
+    }, save ? 40 : 0);
+  };
+}
+
 export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
   if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only. Subscribe to make changes.'), { status: 403 });
@@ -429,6 +468,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   const restore = method === 'POST' && /^\/backups\/[^/?]+\/restore(?:\?|$)/.test(path)
     && !/[?&]dry_run=(?:1|true)(?:&|$)/.test(path);
   const finishRestore = restore && prepareOfflineRestore();
+  const answered = tapWaits(method !== 'GET');
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
@@ -444,6 +484,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     setOffline(copy.at);
     return copy.data;
   } finally {
+    answered();
     if (restore) {
       const refused = res?.status >= 400 && res.status < 500;
       if (finishRestore) finishRestore(refused);
