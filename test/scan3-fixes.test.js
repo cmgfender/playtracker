@@ -6,7 +6,7 @@
 process.env.TZ = process.env.TZ || 'America/New_York';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, local, startApp, guardNetwork, restoreNetwork, totalsMismatch, rollupMismatch, DAY, HOUR } from './suite/helpers/sessions-stats-harness.js';
+import { clock, local, startApp, guardNetwork, restoreNetwork, totalsMismatch, rollupMismatch, DAY, HOUR, MIN } from './suite/helpers/sessions-stats-harness.js';
 import { toTime } from '../src/util.js';
 
 const q = (h, sql, ...a) => h.db.prepare(sql).all(...a);
@@ -30,18 +30,59 @@ describe('Undo takes back only what its fix did', () => {
     adds(h);
   });
 
-  test('a removed session whose id another session took is not put back onto it, and its minutes go', async () => {
+  test('a removed session whose id another session took comes back beside it, with its minutes', async () => {
     const g = (await h.post('/games', { title: 'DARK SOULS III', merge: false })).id;
     await h.post('/sessions', { game_id: g, minutes: 81, started_at: clock.now - 20 * HOUR });
     const sid = q(h, 'SELECT MAX(id) m FROM sessions')[0].m;
     await h.del(`/sessions/${sid}`);
     const deleted = lastChange(h);
     // a new session of another game takes the freed id
+    clock.advance(MIN);
     const other = (await h.post('/games', { title: 'Celeste', merge: false })).id;
     await h.post('/sessions', { game_id: other, minutes: 45, started_at: clock.now - 3 * HOUR });
     assert.equal(q(h, 'SELECT MAX(id) m FROM sessions')[0].m, sid, '(the id was reused)');
     await h.post(`/changes/${deleted}/undo`, {});
     assert.deepEqual(q(h, 'SELECT entry_id, minutes FROM sessions WHERE id = ?', sid).map((r) => r.minutes), [45], 'Celeste keeps its session');
+    const mine = () => q(h, 'SELECT minutes FROM sessions WHERE entry_id IN (SELECT id FROM entries WHERE game_id = ?)', g).map((r) => r.minutes);
+    assert.deepEqual(mine(), [81], 'and the session deleted by mistake is back');
+    assert.equal((await h.get(`/games/${g}`)).summary.total_minutes, 81);
+    adds(h);
+    // the undo can itself be undone, and undone again
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    assert.deepEqual(mine(), []);
+    adds(h);
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    assert.deepEqual(mine(), [81]);
+    assert.deepEqual(q(h, 'SELECT minutes FROM sessions WHERE id = ?', sid).map((r) => r.minutes), [45]);
+    adds(h);
+  });
+});
+
+describe('Undo of a tracked session split into days', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('undone and done again after dated history took its id, the session is still tracked play', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'a', config: {} });
+    const report = (minutes) => h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'a', title: 'Hades', playtime_minutes: minutes, last_played_at: clock.now - HOUR }] });
+    await report(267);
+    clock.advance(6 * DAY);
+    await report(591);
+    const item = (await h.get('/which-days?all=1')).items[0];
+    await h.post('/which-days', { key: item.key, days: { [item.days.at(-2).day]: 324 } });
+    const sid = q(h, "SELECT id FROM sessions WHERE source = 'sync'")[0].id;
+    const copy = () => q(h, "SELECT playtime_min, baseline_min, last_session_at FROM entries WHERE ext_id = 'a'")[0];
+    const after = copy();
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    const undone = lastChange(h);
+    // old play of another game is dated, and its rows take the freed id
+    await h.post('/add-play', { title: 'Tetris', plays: [{ platform: 'NES', year: 1995, minutes: 300 }] });
+    assert.equal(q(h, 'SELECT source FROM sessions WHERE id = ?', sid)[0]?.source, 'inferred', '(the id was reused)');
+    await h.post(`/changes/${undone}/undo`, {});
+    assert.deepEqual(q(h, "SELECT minutes FROM sessions WHERE source = 'sync'").map((r) => r.minutes), [324]);
+    assert.deepEqual(copy(), after);
+    assert.equal(q(h, "SELECT SUM(s.minutes) m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = 'Tetris'")[0].m, 300);
     adds(h);
   });
 });
