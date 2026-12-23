@@ -4,6 +4,9 @@
 // What Ryot does with it decides what is sent:
 //  - A finished game is added as a completed entry, and sent again it is added again. So each one goes
 //    ONCE, with its whole time and dates, and never a second time.
+//    When the answer to one is lost, nothing can tell whether it arrived: it goes on the "Completed"
+//    list instead, which does no harm twice. So Ryot is asked for an answer just before, and a server
+//    that is off leaves nothing in doubt.
 //  - The time on an entry can't be changed later. So a game still being played sends no time: it goes
 //    on Ryot's "In Progress" list, and its hours follow when it is finished.
 //  - An entry without an end date is dated today. So a finished game whose day is unknown only goes on
@@ -42,6 +45,7 @@ export const ryot = {
     help: 'In Ryot, open Settings › Integrations, add “Generic Json”, and copy the link it gives you.' }],
   notes: [
     'Each finished game is sent once, because Ryot would add it again. If its hours change later, change them in Ryot.',
+    'If the connection drops just as a finished game is sent, it goes on Ryot’s Completed list instead of being added twice. Check its hours there.',
     'Games you are still playing go on Ryot’s In Progress list. Their hours follow when you finish them.',
     'Ryot finds games through IGDB, so IGDB must be set up in Ryot, and a game needs a match in Vestigo.',
   ],
@@ -60,13 +64,16 @@ export const ryot = {
       FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id
       WHERE g.hidden = 0 AND g.status IN ('beaten', 'completed', 'playing', 'backlog', 'wishlist')
       GROUP BY g.id ORDER BY g.title COLLATE NOCASE`).all();
+    // finished games that left without an answer, and may be there
+    const doubt = new Set(db.prepare(`SELECT key FROM reports_sent t WHERE target = 'ryot:trying' AND sig = 'left'
+      AND NOT EXISTS (SELECT 1 FROM reports_sent s WHERE s.target = 'ryot' AND s.key = t.key)`).all().map((r) => r.key));
     const rows = new Map();
     let unmatched = 0;
     for (const g of all) {
       if (!g.igdb_id) { unmatched++; continue; }
       const item = { lot: 'video_game', source: 'igdb', source_id: g.title, identifier: String(g.igdb_id), reviews: [], collections: [], seen_history: [] };
       const done = g.status === 'beaten' || g.status === 'completed';
-      const ended = done ? finishedAt(g) : null;
+      const ended = done && !doubt.has(`done:${g.igdb_id}`) ? finishedAt(g) : null;
       if (ended) {
         const started = midday(g.started_on);
         item.seen_history.push({
@@ -89,8 +96,16 @@ export const ryot = {
   },
 
   batch: 50,
-  async send(rows, { config, fetch }) {
-    await request(config.url, { name: 'Ryot', fetch, body: { metadata: rows.map((r) => r.item) } });
+  async send(rows, { config, fetch, trying }) {
+    const go = (metadata) => request(config.url, { name: 'Ryot', fetch, body: { metadata } });
+    const finished = rows.filter((r) => r.once);
+    const note = (sig) => { if (finished.length) trying?.(finished.map((r) => ({ key: r.key, sig }))); };
+    if (finished.length) await go([]);
+    note('left');
+    try { await go(rows.map((r) => r.item)); } catch (err) {
+      if (!err.unsure) note('refused'); // (it said no: they can go again)
+      throw err;
+    }
     return rows.map((r) => r.key);
   },
   async test({ config, fetch }) {
