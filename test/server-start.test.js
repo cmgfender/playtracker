@@ -26,7 +26,8 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     return r;
   };
   const answers = { getAllKeys: () => request([...db.keys()]), delete: k => db.delete(k), get: k => stall === 'read' ? {} : request(db.get(k)), put: (v,k) => db.set(k,v), clear: () => db.clear() };
-  const indexedDB = { open: () => stall === 'open' ? {} : request({ transaction: () => {
+  const slowly = value => { const r = { result: value }; setTimeout(() => r.onsuccess?.(), 3000); return r; };
+  const indexedDB = { open: () => stall === 'open' ? {} : (stall === 'slow' ? slowly : request)({ transaction: () => {
     const tx = { objectStore: () => answers };
     setImmediate(() => tx.oncomplete?.());
     return tx;
@@ -54,6 +55,16 @@ test('startup without an auth answer does not assume sign-in or start library re
     assert.ok(c.calls.every(p => p === '/auth/status'));
     assert.match(c.main.innerHTML, /Try again/);
   }
+});
+
+test('a saved library still opens when the phone takes three seconds to open its store', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const c = client({...stores, send:ok});
+  await c.boot();
+  await tick();
+  const cold = client({...stores, stall:'slow', send:offline});
+  await cold.boot();
+  assert.equal(cold.main.innerHTML, 'library');
 });
 
 test('an authenticated offline launch works until logout, even with a late in-flight read', async () => {
@@ -204,7 +215,7 @@ test('a denial in the Settings status check returns to sign-in even when it arri
   }
 });
 
-test('offline startup offers a working retry if opening or reading the saved library hangs', { timeout: 8000 }, async () => {
+test('offline startup offers a working retry if opening or reading the saved library hangs', { timeout: 12000 }, async () => {
   const stores = {db:new Map(), storage:new Map()};
   await client({...stores,send:ok}).boot();
   await tick();

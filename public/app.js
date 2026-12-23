@@ -473,6 +473,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
 // each answer (IndexedDB), for when the server is out of reach. The library on the iPhone needs none.
 const OFFLINE_COPIES = window.vestigoApp?.mode === 'server' && typeof indexedDB !== 'undefined';
 let offlineDb = null;
+let offlineOpened = false;
 const gameRequest = globalThis.vestigoGameRequests();
 
 // Read only matching lists and detail variants, in a single transaction.
@@ -603,7 +604,7 @@ function openOffline() {
     try {
       const r = indexedDB.open('vestigo-offline', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('answers');
-      r.onsuccess = () => resolve(r.result);
+      r.onsuccess = () => { offlineOpened = true; resolve(r.result); };
       r.onerror = r.onblocked = () => resolve(null);
     } catch { resolve(null); }
   });
@@ -623,11 +624,14 @@ async function offlineCopy(path) {
   if (!library) return null;
   // A network timeout cannot interrupt a stalled IndexedDB open or read.
   // Let the user retry even if WebKit never completes the storage request.
+  // The first open after a cold start can take seconds on a busy phone: giving
+  // up on it early would lock a library that is saved.
+  const limit = offlineOpened ? 2000 : 6000;
   let timer;
   try {
     return await Promise.race([
       readOfflineCopy(path, library),
-      new Promise(resolve => { timer = setTimeout(() => resolve(null), 2000); }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), limit); }),
     ]);
   } finally { clearTimeout(timer); }
 }
