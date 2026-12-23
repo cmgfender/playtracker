@@ -3372,7 +3372,7 @@ img[data-thumb]:not([src]) { visibility:hidden }
 .capture-grid label { padding:10px; min-height:44px; display:flex; gap:8px; align-items:center; cursor:pointer }
 .capture-grid small, .capture-detail small, .capture-choice span { color:var(--muted); font-weight:400 }
 .capture-detail video, .capture-detail img { width:100%; max-height:42vh; object-fit:contain; background:#111; border-radius:10px }
-.capture-choice { width:100%; background:none; border:none; text-align:start; color:inherit; cursor:pointer; flex-wrap:wrap; min-height:46px; justify-content:space-between }
+.capture-choice { width:100%; background:none; border:none; text-align:start; color:inherit; cursor:pointer; flex-wrap:nowrap; min-height:46px; justify-content:space-between }
 .capture-choice { border-bottom:1px solid var(--line) }
 .capture-choice:hover, .capture-choice:focus-visible { background:var(--panel2) }
 .capture-detail input { margin-top:6px; min-height:44px }

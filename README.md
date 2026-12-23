@@ -278,7 +278,7 @@ Use JPG, PNG, WebP, MP4, M4V, MOV or WebM. Playback depends on the browser and c
 Steam `remote/<app id>/screenshots` structure when copying files. Vestigo also recognizes game titles
 in filenames from Xbox, PlayStation, NVIDIA and Windows. Nintendo Switch files carry only a time. Check **Review** for ambiguous releases and timing suggestions. A modified date can
 change when you copy a file. Time alone never assigns a game. Choose **Select** on several items
-to assign them together. **Leave unassigned** keeps the item in **All** and removes it from
+to assign them together. **Not from a game** keeps the item in **All** and removes it from
 **Review** until you restore automatic matching. Search by title and platform together,
 such as **GoldenEye N64**. If someone changes one of your selected matches, refresh the
 folder and review the selection again. A changed game or platform also stops the entire batch. Use **Refresh folder** to see the latest entries.
