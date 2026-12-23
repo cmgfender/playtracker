@@ -58,6 +58,9 @@ function client(config, fetch) {
   };
 }
 const unshared = () => new ReportError('Notion can’t see that page. Open it in Notion and add your connection under ••• › Connections');
+const unknown = () => new ReportError('Notion gave an answer Vestigo does not know');
+/** The list in an answer. Anything else stops the send: taken for an empty list, it would add everything twice. */
+const results = (data) => { if (!Array.isArray(data?.results)) throw unknown(); return data.results; };
 
 /** The database on the page: its rows' source and the columns of ours it still has; made when it is not there. */
 async function table(ask, config) {
@@ -65,19 +68,22 @@ async function table(ask, config) {
   for (let cursor = ''; !found;) {
     const { status, data } = await ask('GET', `/blocks/${config.page}/children?page_size=100${cursor && `&start_cursor=${encodeURIComponent(cursor)}`}`, undefined, [404]);
     if (status === 404) throw unshared();
-    found = data.results.find((b) => b.type === 'child_database' && b.child_database?.title === TITLE)?.id;
-    if (!data.has_more) break;
+    found = results(data).find((b) => b?.type === 'child_database' && b.child_database?.title === TITLE)?.id;
+    if (found || !data.has_more) break;
+    if (!data.next_cursor || data.next_cursor === cursor) throw unknown();
     cursor = data.next_cursor;
   }
   const db = found ? await ask('GET', `/databases/${found}`)
     : await ask('POST', '/databases', { parent: { type: 'page_id', page_id: config.page }, title: text(TITLE), icon: { type: 'emoji', emoji: '🎮' }, initial_data_source: { properties: COLUMNS } });
-  const source = db.data_sources?.[0]?.id;
-  if (!source) throw new ReportError('Notion gave an answer Vestigo does not know');
-  const { properties } = await ask('GET', `/data_sources/${source}`);
-  const has = (name) => properties?.[name]?.type === Object.keys(COLUMNS[name])[0];
+  const source = db?.data_sources?.[0]?.id;
+  if (!source) throw unknown();
+  const properties = (await ask('GET', `/data_sources/${source}`))?.properties;
+  if (!properties || typeof properties !== 'object') throw unknown();
+  const has = (name) => properties[name]?.type === Object.keys(COLUMNS[name])[0];
   if (!has(ID)) throw new ReportError(`The ${TITLE} database in Notion lost its “${ID}” column. Put it back as a number, or delete the database to have it made again`);
   // (the title can be called anything: it is always there)
-  const title = Object.keys(properties).find((k) => properties[k].type === 'title');
+  const title = Object.keys(properties).find((k) => properties[k]?.type === 'title');
+  if (!title) throw unknown();
   return { source, title, columns: Object.keys(COLUMNS).filter((n) => n !== 'Name' && has(n)) };
 }
 
@@ -113,7 +119,7 @@ export const notion = {
     const ask = client(config, fetch);
     const { source, title, columns } = await table(ask, config);
     const there = await ask('POST', `/data_sources/${source}/query`, { page_size: 100, filter: { or: rows.map((r) => ({ property: ID, number: { equals: r.game.id } })) } });
-    const pages = new Map(there.results.map((p) => [p.properties?.[ID]?.number, p.id]));
+    const pages = new Map(results(there).filter((p) => p?.id).map((p) => [p.properties?.[ID]?.number, p.id]));
     let refused = 0;
     const done = await each(rows, async (r) => {
       const v = values(r.game);
@@ -132,7 +138,7 @@ export const notion = {
   async test({ config, fetch }) {
     const { status, data } = await client(config, fetch)('GET', `/blocks/${config.page}/children?page_size=1`, undefined, [404]);
     if (status === 404) throw unshared();
-    if (!Array.isArray(data?.results)) throw new ReportError('Notion gave an answer Vestigo does not know');
+    results(data);
     return 'Notion answered, and the page is shared with your connection.';
   },
 };

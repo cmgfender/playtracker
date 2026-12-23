@@ -15,3 +15,24 @@ export function library() {
   };
   return { db, add, settings: new Settings(db) };
 }
+
+const DAMAGE = {
+  'an empty body': () => new Response(''), 'null': () => Response.json(null), 'an empty object': () => Response.json({}), 'an empty list': () => Response.json([]),
+  'words': () => new Response('it works!'), 'a web page': () => new Response('<p>Sign in</p>', { headers: { 'content-type': 'text/html' } }),
+  'half an answer': async (res) => { const t = await res.text(); return new Response(t.slice(0, Math.floor(t.length / 2))); },
+  'a list of nothing': () => Response.json({ results: [null], games: [null], has_more: true }), 'an error': () => Response.json({}, { status: 500 }),
+  'no answer': () => { throw new TypeError('fetch failed'); },
+};
+/**
+ * Runs `send` once for each request it makes and each way that answer can go wrong. The service still
+ * did what it was asked; only its answer is damaged. `go(fetchWrapper, what)` builds a fresh world.
+ */
+export async function damaged(go) {
+  for (const [kind, spoil] of Object.entries(DAMAGE)) {
+    for (let at = 1; ; at++) {
+      let n = 0; let hit = false;
+      await go((f) => async (...a) => { const res = await f(...a); if (++n !== at) return res; hit = true; return spoil(res); }, `${kind} for request ${at}`);
+      if (!hit) break;
+    }
+  }
+}
