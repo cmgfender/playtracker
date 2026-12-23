@@ -67,6 +67,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **A list of your games:** a [Notion](https://www.notion.com) database, an [Airtable](https://airtable.com) or [Grist](https://www.getgrist.com) table, or a note per game in [Obsidian](https://obsidian.md) (through its Local REST API plugin, from a server only; what you write in a note is left alone).
   - **Other trackers:** [Ryot](https://github.com/IgnisDA/ryot) gets each finished game once, with its hours, dates and rating, and the games you are playing or plan to play; only games with an IGDB match can be sent. [NeoDB](https://neodb.net) gets your shelves and ratings, visible only to you until you say otherwise.
   - **Your play sessions:** [RomM](https://github.com/rommapp/romm) gets the ones it didn't see itself, for games in its library, and [Questarr](https://github.com/Doezer/Questarr) gets them with their real start and end (both from a server only).
+  - **A journal:** [Memos](https://usememos.com) gets a private note for each day you played, with the games, the time and what you finished. What you add to a note is left alone.
   - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
   - **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Slack](https://slack.com) or [Matrix](https://matrix.org), never for anything from before you turned it on.
 - **API-first:**

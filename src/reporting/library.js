@@ -48,6 +48,7 @@ export function gameNames({ db, settings }) {
   const names = new Map(db.prepare('SELECT id, created_at FROM games').all().map((g) => [g.id, `${lib}-${g.id}-${Math.trunc(g.created_at).toString(36)}`]));
   const live = new Set(names.values());
   return {
+    library: lib,
     of: (id) => names.get(id),
     /** 'here': a game in this library; 'gone': one that was; 'elsewhere': another library's. */
     where: (name) => (live.has(name) ? 'here' : String(name).startsWith(`${lib}-`) ? 'gone' : 'elsewhere'),

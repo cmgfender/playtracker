@@ -72,7 +72,7 @@ function card(st) {
 const GROUPS = [
   ['Keep a list of your games', ['notion', 'airtable', 'grist', 'obsidian', 'neodb', 'ryot']],
   ['Post when you finish a game', ['mastodon', 'bluesky', 'discord', 'slack', 'matrix']],
-  ['Goals, smart home and your own servers', ['beeminder', 'homeassistant', 'romm', 'questarr']],
+  ['Goals, smart home and your own servers', ['beeminder', 'memos', 'homeassistant', 'romm', 'questarr']],
 ];
 /** The ones you use first, then the rest by what they are for. */
 function cards(list) {
