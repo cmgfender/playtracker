@@ -1074,10 +1074,10 @@ function tabOf(path) {
 export function keepPlace() {
   if (!window.vestigoApp) return;
   const y = Math.round(window.scrollY);
-  // Returning to a long list needs the same number of rows before WebKit
-  // can restore the old scroll offset. Save a count, never game data.
-  const rows = current() === '/library' ? $('#lib-items')?.firstElementChild?.childElementCount : undefined;
-  history.replaceState({ ...history.state, y, rows }, '');
+  // Returning to a long list needs it as long as it was before WebKit can restore the old scroll
+  // offset. Save how many games it held and how tall each page of them was, never game data.
+  const list = current() === '/library' ? state.libraryList?.() : undefined;
+  history.replaceState({ ...history.state, y, list }, '');
   const tab = history.state?.tab || tabOf(current());
   const n = history.state?.n || 0;
   const stack = (tabStacks[tab] ||= []);
@@ -1085,7 +1085,7 @@ export function keepPlace() {
   // Only persist Settings anchors and the two navigation hints used by
   // Back. Arbitrary URL fragments and transient page state can be private.
   const hash = current() === '/settings' && /^#[a-z][a-z0-9-]*$/.test(location.hash) ? location.hash : '';
-  const entry = { p: location.pathname + location.search + hash, y, rows, t: barTitle() };
+  const entry = { p: location.pathname + location.search + hash, y, list, t: barTitle() };
   if (hash && history.state?.set === hash.slice(1)) entry.set = history.state.set;
   if (current().startsWith('/librarian/') && history.state?.lrHome) entry.lrHome = true;
   stack[n] = entry;
@@ -1106,8 +1106,8 @@ async function switchTab(href) {
   slide = null;
   const stack = (tabStacks[href] || []).filter(Boolean);
   if (!stack.length) { navigate(href, { root: true }); return; }
-  stack.forEach(({ p, y, rows, set, lrHome }, n) => {
-    const page = { n, tab: href, y, rows };
+  stack.forEach(({ p, y, list, set, lrHome }, n) => {
+    const page = { n, tab: href, y, list };
     if (set) page.set = set;
     if (lrHome) page.lrHome = true;
     if (n === 0) history.replaceState(page, '', p);
@@ -1743,6 +1743,7 @@ function focusKey(el) {
 /** Render the current page again in place: scroll position and keyboard focus stay where they were. */
 export function rerender() {
   const y = window.scrollY;
+  if (state.view === 'library') keepPlace(); // (its games are drawn again as far down as they were)
   const key = focusKey(document.activeElement);
   // Keep a Tidy up search through a save or reversal on this same page.
   // A different page or login must never receive the previous title.

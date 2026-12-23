@@ -29,8 +29,8 @@ function libState() {
 
 export async function library(view, stale) {
   const st = libState();
-  const restoreRows = window.vestigoApp && history.state?.y > 0 && Number.isSafeInteger(history.state.rows)
-    ? history.state.rows : 0;
+  const back = window.vestigoApp && history.state?.y > 0 && Number.isSafeInteger(history.state.list?.games)
+    ? { ...history.state.list, y: history.state.y } : null;
   const [platforms, linked, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => null), api('/tags').catch(() => [])]);
   const accounts = linked || [];
   if (stale()) return;
@@ -125,6 +125,53 @@ export async function library(view, stale) {
   const picked = new Map(); // id -> the game as listed
   const listed = new Map(); // every game drawn since the page opened
   const tiles = () => [...(box.firstElementChild?.querySelectorAll(':scope > [data-game]') || [])];
+  // ---- Back in the app, to a long list: only the pages in sight are read and drawn. Each page above
+  // them is a gap of the height it had, filled when it comes near.
+  const gaps = () => [...(box.firstElementChild?.querySelectorAll(':scope > .lib-gap') || [])];
+  /** What decides how tall a page of games is: a list left at another one is drawn whole. */
+  const shape = () => [window.innerWidth, getComputedStyle(document.documentElement).fontSize,
+    document.documentElement.dataset.covers, document.documentElement.dataset.coverTitles, st.view].join('/');
+  state.libraryList = () => {
+    const grid = box.firstElementChild;
+    if (stale() || !loaded || !tiles().length) return undefined;
+    const list = { games: loaded };
+    const style = getComputedStyle(grid);
+    // (a page ends its last row only when the columns divide it)
+    if (view.hidden || first || (st.view === 'grid' && PAGE % style.gridTemplateColumns.split(' ').length)) return list;
+    const starts = [];
+    for (let i = 0; i < grid.children.length; i += grid.children[i].matches('.lib-gap') ? 1 : PAGE) starts.push(grid.children[i].getBoundingClientRect().top);
+    const space = parseFloat(style.rowGap) || 0;
+    return { ...list, shape: shape(), space, top: Math.round(starts[0] + window.scrollY), tall: starts.slice(1).map((y, i) => Math.round((y - starts[i] - space) * 100) / 100) };
+  };
+  /** The pages of a list left at `back` that were in sight, as [first, last], or null when all are needed. */
+  const inSight = () => {
+    if (!back?.tall?.length || back.shape !== shape()) return null;
+    let y = back.top; let from = 0;
+    while (from < back.tall.length && y + back.tall[from] < back.y - 300) y += back.tall[from++] + back.space;
+    let to = from;
+    while (to < back.tall.length && y + back.tall[to] < back.y + window.innerHeight + 300) y += back.tall[to++] + back.space;
+    return [from, to];
+  };
+  const fill = async (gap) => {
+    if (gap.dataset.busy) return;
+    gap.dataset.busy = '1';
+    const my = seq;
+    try {
+      const r = await api(`/games?${params(Number(gap.dataset.page) * PAGE)}`);
+      if (my !== seq || stale() || !gap.isConnected) return;
+      const next = gap.nextElementSibling;
+      const y = next.getBoundingClientRect().top;
+      render(r.items, 'beforebegin', gap);
+      gap.remove();
+      // games below it stay where they are on the screen, whatever the page's height is now
+      const moved = next.getBoundingClientRect().top - y;
+      if (moved && y <= window.innerHeight) window.scrollBy(0, moved);
+    } catch (error) {
+      if (my !== seq || stale() || state.needLogin) return;
+      gap.innerHTML = `<div><span role="status">${error.offline ? 'These games need a connection.' : 'Couldn’t load these games.'}</span> <button type="button" class="btn sm">Try again</button></div>`;
+      gap.querySelector('button').onclick = () => { gap.replaceChildren(); delete gap.dataset.busy; fill(gap); };
+    }
+  };
   const mark = (a) => {
     if (!selecting) { a.removeAttribute('role'); a.removeAttribute('aria-checked'); return; }
     a.setAttribute('role', 'checkbox');
@@ -170,7 +217,7 @@ export async function library(view, stale) {
     const id = Number(a.dataset.game);
     const on = !picked.has(id);
     const row = tiles();
-    const from = e.shiftKey && lastPick != null ? row.findIndex((x) => Number(x.dataset.game) === lastPick) : -1;
+    const from = e.shiftKey && lastPick != null && !gaps().length ? row.findIndex((x) => Number(x.dataset.game) === lastPick) : -1;
     const to = row.indexOf(a);
     for (const x of from < 0 ? [a] : row.slice(Math.min(from, to), Math.max(from, to) + 1)) { pick(Number(x.dataset.game), on); mark(x); }
     lastPick = id;
@@ -249,8 +296,7 @@ export async function library(view, stale) {
         (v) => applyBulk({ rating: v ? Number(v) : null }, (x) => (v ? `${x} rated ${Number(v) / 2} of 5` : `Rating cleared on ${x}`)));
     }
   });
-  const render = (items, where = 'beforeend') => {
-    const host = box.firstElementChild;
+  const render = (items, where = 'beforeend', host = box.firstElementChild) => {
     for (const g of items) { listed.set(g.id, g); if (picked.has(g.id)) picked.set(g.id, g); }
     host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-game="${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
@@ -330,7 +376,7 @@ export async function library(view, stale) {
   const syncShelfJump = () => {
     for (const el of view.querySelectorAll('#lib-jump, .shelf-all-h')) el.hidden = !total;
   };
-  const load = async (offset = 0, resume = 0) => {
+  const load = async (offset = 0, resume = 0, sight = null) => {
     paused = false;
     sentinel.replaceChildren();
     earlier.hidden = true;
@@ -339,8 +385,12 @@ export async function library(view, stale) {
     loading = true;
     let r, hasVisible = false, inHidden = 0;
     try {
-      r = await api(`/games?${params(offset)}`);
+      const pages = await Promise.all(sight
+        ? Array.from({ length: sight[1] - sight[0] + 1 }, (_, i) => api(`/games?${params((sight[0] + i) * PAGE)}`))
+        : [api(`/games?${params(offset)}`)]);
+      r = { ...pages.at(-1), items: pages.flatMap((p) => p.items) };
       if (my !== seq || stale()) return;
+      if (sight && !r.items.length) return load(0, resume);
       if (offset && !r.items.length) return load();
       if (my !== seq || stale()) return;
       if (!r.total && platforms.games && !st.q && !activeCount() && playedFilter()) {
@@ -363,7 +413,7 @@ export async function library(view, stale) {
     } finally { if (my === seq) loading = false; }
     if (my !== seq || stale()) return;
     first = offset; earlier.hidden = !first;
-    total = r.total; loaded = first + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
+    total = r.total; loaded = first + (sight ? sight[0] * PAGE : 0) + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
     syncShelfJump();
     if (selecting) drawBulk();
     $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes, { precise:true })} total`;
@@ -440,11 +490,12 @@ export async function library(view, stale) {
       box.querySelector('[data-first-game]')?.addEventListener('click', () => addGameModal({title:st.q}).catch(fail));
       return;
     }
-    box.innerHTML = st.view === 'grid' ? '<div class="lib-grid"></div>' : '<div class="card pad-0 lib-list"></div>';
+    const above = sight ? back.tall.slice(0, sight[0]).map((h, i) => `<div class="lib-gap" data-page="${i}" style="height:${h}px"></div>`).join('') : '';
+    box.innerHTML = `<div class="${st.view === 'grid' ? 'lib-grid' : 'card pad-0 lib-list'}">${above}</div>`;
     render(r.items);
     // Only replay the pages this tab actually visited. Keep the regular
     // request keys so previously loaded pages also reopen offline.
-    while (my === seq && !stale() && !paused && loaded < Math.min(total, resume)) {
+    while (!sight && my === seq && !stale() && !paused && loaded < Math.min(total, resume)) {
       const previous = loaded;
       await more(true);
       if (loaded === previous) break;
@@ -763,8 +814,11 @@ export async function library(view, stale) {
   const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
   const rows = shelves();
   const offset = Number.isSafeInteger(place?.offset) && place.offset > 0 && place.offset % PAGE === 0 ? place.offset : 0;
-  await load(offset, restoreRows);
-  if (restoreRows) await rows;
+  await load(offset, back?.games, inSight());
+  if (back) await rows;
+  // (once the page is at its place: at the top, where it begins, every gap would be near)
+  const near = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !stale()) fill(e.target); }, { rootMargin: '1200px 0px' });
+  setTimeout(() => { for (const gap of gaps()) near.observe(gap); }, 300);
   if (place) {
     const my = seq;
     // Late shelves change the position of everything below them. Never take

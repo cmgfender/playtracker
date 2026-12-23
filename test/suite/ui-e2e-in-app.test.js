@@ -389,14 +389,14 @@ test('phone library • retry a failed page, return to the same cover and filter
     await page.locator('#lib-more button').waitFor();
     assert.equal(await items.count(),120);
     await page.locator('#lib-more button').click();
-    const card = items.nth(167);
-    await card.scrollIntoViewIfNeeded();
-    const title = await card.locator('.t').innerText();
+    await items.nth(167).scrollIntoViewIfNeeded();
+    const title = await items.nth(167).locator('.t').innerText();
+    const card = items.filter({hasText:title});
     const y = await page.evaluate(() => scrollY);
     const returned = async () => {
-      await page.locator('#lib-items .tile').nth(167).waitFor();
+      await card.waitFor();
       await h.settle();
-      assert.equal(await card.locator('.t').innerText(),title);
+      assert.ok(await card.isVisible());
       assert.ok(Math.abs(await page.evaluate(() => scrollY)-y)<=2);
     };
     await card.click();
