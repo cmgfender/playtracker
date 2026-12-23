@@ -1276,7 +1276,7 @@ Celeste,PC,1:30</pre>
     onClose() { if (made) rerender(); },
     title: 'Spreadsheet link',
     body: `<p>See your library in Google Sheets or Excel. It is read again each time the spreadsheet refreshes, so it stays up to date.</p>
-      <div class="field"><label for="sheet-shows">Show</label><select class="input" id="sheet-shows"><option value="sheet-games">Your games, with status, hours and rating</option><option value="sheet-plays">Your play, day by day</option></select></div>
+      <div class="field"><label for="sheet-shows">Show</label><select class="input" id="sheet-shows"><option value="sheet-games">Your games: status, hours, rating</option><option value="sheet-plays">Your play, day by day</option></select></div>
       <p class="small muted">Anyone with the link can see this table. Your notes and hidden games stay out, and you can revoke the link here at any time.</p><div id="sheet-out"></div>`,
     foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="sheet-go">Make the link</button>',
     onMount(el) {

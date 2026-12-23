@@ -212,6 +212,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
       <div class="field"><label for="h-sh${i}">Hours</label><input class="input" id="h-sh${i}" type="number" min="0" step="0.5" inputmode="decimal" data-h value="${mins != null ? Math.round((mins / 60) * 10) / 10 : ''}" placeholder="the rest"></div>
       <button type="button" class="btn ghost icon" data-str-del aria-label="Remove this stretch">${icon('x')}</button></div>`;
   const nowLine = nowDated({ ...ctx, confidence: ctx.confidence });
+  const clueCount = ctx.marks.filter((x) => x.key !== 'tracking' && x.key !== 'account').length;
   const m = modal({
     title: byHand ? 'When did you play it before adding it?' : `When did you play these ${hrsShort(ctx.minutes)}?`,
     wide: true,
@@ -227,7 +228,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
         <div id="h-one" ${stretches0 ? 'hidden' : ''}>
         <div class="grid grid-2"><div class="field"><label for="h-s">Started playing</label><input class="input" id="h-s" type="date" name="s" value="${dateValue(cur[0])}"></div>
         <div class="field"><label for="h-e">Last played</label><input class="input" id="h-e" type="date" name="e" value="${dateValue(cur[1])}" max="${dateValue(ctx.tracking_start)}"></div></div>
-        ${span ? `<div class="row wrap" style="gap:8px"><button type="button" class="btn sm" id="h-fit">${icon('check')}Use the evidence: ${fmtDate(span[0], MONF)} – ${fmtDate(span[1], MONF)}</button><span class="tiny muted">${esc(span[2])}</span></div>` : ''}
+        ${span ? `<div class="row wrap hx-fit"><button type="button" class="btn sm" id="h-fit">${icon('check')}Use the evidence: ${fmtDate(span[0], MONF)} – ${fmtDate(span[1], MONF)}</button><span class="tiny muted">${esc(span[2])}</span></div>` : ''}
         ${byHand ? '' : `<button type="button" class="link linkbtn fx-more" id="h-split">${icon('history', 'ic-inline')}Played it in more than one stretch?${icon('chevR', 'ic-inline')}</button>`}
         </div>
         ${byHand ? '' : `<fieldset class="hx-strs" id="h-strs" ${stretches0 ? '' : 'hidden'}><legend>Your stretches</legend>
@@ -238,12 +239,12 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
         <div id="h-conf" aria-live="polite">${conflictList(ctx.conflicts)}</div>
       </form>
       <section class="fx-preview" id="h-fx" aria-live="polite" aria-label="What changes" hidden><h3>What changes</h3><div class="fx-body"></div></section>
-      <details class="hx-clues"${byHand ? '' : ' open'}><summary>The clues${ctx.marks.length ? ` (${ctx.marks.filter((x) => x.key !== 'tracking' && x.key !== 'account').length})` : ''}</summary>
+      <details class="hx-clues"${byHand ? '' : ' open'}><summary>The clues${clueCount ? ` (${clueCount})` : ''}</summary>
         <div id="h-strip">${evidenceStrip(ctx, cur)}</div>
         ${ctx.marks.length ? `<div class="hm-list">${ctx.marks.map(markRow).join('')}</div>` : ''}
         ${ctx.unlocks.before_tracking ? `<p class="tiny muted" style="margin:6px 0 0">${esc(unlockLine(ctx.unlocks))}</p>` : ''}
         ${others}</details>
-      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a class="link" href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
+      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}<span>You can undo this after, here or in <a class="link" href="/librarian/fixes" data-link>Recent fixes</a>.</span></p>`,
     // (a game added by hand has no evidence to date it from: automatic would leave it undated)
     foot: `${manual && !byHand ? `<button class="btn ghost" id="h-reset">Go back to ${BRAND.name}’s guess</button>` : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
     onMount(el, close) {
