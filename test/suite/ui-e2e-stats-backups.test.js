@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import {
   chromium, installFetchGuard, startApp, openPage, waitView, waitUntil, toast, overflow, DESKTOP, PHONE_SMALL, skipReason,
 } from './helpers/ui-e2e-harness.js';
@@ -164,7 +165,7 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       const rows = box.locator('.item');
       assert.equal(await rows.count(), 1);
       const name = await rows.first().locator('[data-bk-del]').getAttribute('data-bk-del');
-      assert.match(name, /^vestigo-\d{4}-\d\d-\d\d-\d{6}\.db$/);
+      assert.match(name, /^vestigo-\d{4}-\d\d-\d\d-\d{6}\.db\.gz$/);
       assert.ok(fs.existsSync(path.join(dir, 'backups', name)));
       // the schedule control saves
       await page.locator('[data-seg=backup_mode] [data-v=weekly]').click();
@@ -207,7 +208,7 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       const got = page.waitForEvent('download',{timeout:8000});
       await download.click();
       const saved = await got;
-      assert.equal(saved.suggestedFilename(),name);
+      assert.equal(saved.suggestedFilename(),name.replace(/\.gz$/,''));
       assert.equal(new URL(saved.url()).searchParams.get('if_version'),newest.read_version);
       // Verify the URL handed to the browser and all bytes, independent of
       // the OS download manager. Only this tiny synthetic fixture is buffered.
@@ -216,7 +217,7 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
         if (!response.ok) throw Error('Download returned '+response.status);
         return Array.from(new Uint8Array(await response.arrayBuffer()));
       },saved.url());
-      assert.deepEqual(Buffer.from(bytes),fs.readFileSync(file));
+      assert.deepEqual(Buffer.from(bytes),zlib.gunzipSync(fs.readFileSync(file)));
       await remove.click();
       await confirm(newest.version,200);
       await waitUntil(() => !fs.existsSync(file), { message: 'deleted' });

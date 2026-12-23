@@ -346,7 +346,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   if (!settings.get('accounts_folded')) {
     try { foldDuplicateAccounts(db, { log: log.scoped('accounts') }); settings.set({ accounts_folded: true }); } catch (e) { log.warn?.(`Folding accounts linked twice failed: ${e.message}`); }
   }
-  const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
+  const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });

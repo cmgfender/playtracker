@@ -14,6 +14,7 @@ import { computeStats, comparePeriod, periodHighlights, memo } from '../src/serv
 import { similarity, normalizeTitle } from '../src/services/titles.js';
 import { createLogger } from '../src/logger.js';
 import { openDb } from '../src/db.js';
+import { openBackup } from './helpers/backup.js';
 
 const MIN = 60_000;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -138,7 +139,7 @@ test('a backup through the API is copied off the main thread: the server keeps a
     const out = await res.json();
     assert.equal(res.status, 200, JSON.stringify(out));
     assert.ok(out.bytes > 40 * 1048576, `a complete copy (${out.bytes} bytes)`);
-    const copy = new DatabaseSync(path.join(app.backups.dir, out.name), { readOnly: true });
+    const copy = openBackup(path.join(app.backups.dir, out.name));
     assert.equal(copy.prepare('SELECT COUNT(*) n FROM filler').get().n, 12000);
     copy.close();
     assert.ok(!fs.readdirSync(app.backups.dir).some((f) => f.endsWith('.partial')));
