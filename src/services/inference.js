@@ -652,7 +652,7 @@ export function evidenceFor(entry, account, trackingStart) {
 // minutes still count, on no day. Kept with the copy, because its rows are made anew whenever it is
 // dated again; what falls mostly in one of those spans is left out again.
 // A note or times you gave a row are kept the same way (hist.row_edits: [[start, end, { note?, started_at?, ended_at? }]]).
-const KEEP_SPANS = 500;
+export const KEEP_SPANS = 500;
 const covers = ([a, b], c) => Math.min(b, c.end) - Math.max(a, c.start) >= Math.min(b - a, c.end - c.start) / 2 && a <= c.end && b >= c.start;
 const isLeftOut = (spans, c) => spans.some((x) => covers(x, c));
 const changeHist = (db, id, change) => {

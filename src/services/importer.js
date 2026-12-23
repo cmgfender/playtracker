@@ -10,7 +10,7 @@ import { scanRows, toTime, launchCount, HttpError, safeJson } from '../util.js';
 import { playerOf } from './accountmerge.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
-import { mergeEvidence, reinferMany } from './inference.js';
+import { mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
 import { loggedSince, newDays, savedFile } from './newer-file.js';
 import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
@@ -564,6 +564,13 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     play_count: launchCount(numberOf(row.play_count || row.launches || row.sessions_count)) || undefined,
   });
 
+  // a list in a JSON export, or in one cell of a CSV one; anything else is no list
+  const listOf = (v, max) => {
+    let list = v;
+    if (typeof v === 'string' && v.trim().startsWith('[')) { try { list = JSON.parse(v); } catch { return []; } }
+    return Array.isArray(list) ? list.slice(0, max) : [];
+  };
+
   /**
    * Your history choice from the file (Don't chart / a first-played window / a confirmed
    * estimate), for an entry that has history and no choice of its own here. True if applied.
@@ -586,10 +593,45 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const chunks = Array.isArray(x.chunks) ? x.chunks.map((c) => (Array.isArray(c) ? [past(c[0]), past(c[1]), Number(c[2]), c[3] === 'recent' ? 'recent' : 'history'] : null)) : [];
     const exact = mode !== 'undated' && x.confirmed === true && chunks.length > 0 && chunks.every((c) => c && c[0] && c[1] >= c[0]
       && Number.isSafeInteger(c[2]) && c[2] > 0 && c[2] <= (c[1] - c[0]) / MIN + 1 && (!start || c[0] >= start) && (!end || c[1] <= end));
-    if (start || end) h.manual = { start, end, ...(exact ? { confirmed: true, chunks, undated: Math.max(0, Math.round(Number(x.undated) || 0)) } : {}) };
+    // (hours you gave to separate stretches of it, while they still add up to it)
+    const list = listOf(x.stretches ?? row.history_stretches, 12).map((c) => (Array.isArray(c) ? [past(c[0]), past(c[1]), Number(c[2])] : []));
+    const parts = mode !== 'undated' && list.length > 1 && list.every((c, i) => c[0] && c[1] >= c[0] && Number.isSafeInteger(c[2]) && c[2] >= 0 && (!i || c[0] > list[i - 1][1]))
+      && list.reduce((a, c) => a + c[2], 0) === e.baseline_min;
+    if (parts) h.manual = { start: list[0][0], end: list.at(-1)[1], stretches: list };
+    else if (start || end) h.manual = { start, end, ...(exact ? { confirmed: true, chunks, undated: Math.max(0, Math.round(Number(x.undated) || 0)) } : {}) };
     st.setHist.run(JSON.stringify(h), entryId);
     toInfer.add(entryId);
     res.history_choices = (res.history_choices || 0) + 1;
+    return true;
+  };
+
+  /**
+   * What you changed on single rows of the history the file has (taken out of the charts, a note, times of
+   * your own), for an entry with none of its own here, dated as it was there. True if any was applied.
+   */
+  const fillRows = (entryId, row, { typed = false } = {}) => {
+    const out = []; const edits = [];
+    for (const x of listOf(row.history_rows, KEEP_SPANS)) {
+      const from = past(x?.from); const to = past(x?.to);
+      if (!from || !(to >= from)) continue;
+      if (x.left_out === true) out.push([from, to]);
+      const start = past(x.started_at); const end = past(x.ended_at);
+      const edit = { ...(typeof x.note === 'string' ? { note: x.note.slice(0, 2000) } : {}), ...(start && end > start ? { started_at: start, ended_at: end } : {}) };
+      if (Object.keys(edit).length) edits.push([from, to, edit]);
+    }
+    if (!out.length && !edits.length) return false;
+    const e = st.getEntry.get(entryId);
+    const h = JSON.parse(e?.hist || '{}');
+    if (!e?.baseline_min || h.left_out || h.row_edits) return false;
+    // other dates chosen here: the file's rows are not these
+    const x = row.history && typeof row.history === 'object' && !Array.isArray(row.history) ? row.history : {};
+    const same = (h.mode === 'undated') === (str(x.mode ?? row.history_mode).toLowerCase() === 'undated')
+      && (h.manual?.start || null) === (past(x.start ?? row.history_start) || null) && (h.manual?.end || null) === (past(x.end ?? row.history_end, 'end') || null);
+    if (!typed && !same) return false;
+    if (out.length) h.left_out = out;
+    if (edits.length) h.row_edits = edits;
+    st.setHist.run(JSON.stringify(h), entryId);
+    toInfer.add(entryId);
     return true;
   };
 
@@ -817,6 +859,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           const id = insertPlaythrough(db, gid, p, { now, settings, trackingStart, undated, playId });
           if (playId) plays.set(playKey(p.platform, playId), id);
           if (undated) res.history_choices = (res.history_choices || 0) + 1;
+          fillRows(id, row, { typed: true });
           usedHere.add(id);
           if (flag(row.excluded)) { st.exclude.run(id); res.excluded = (res.excluded || 0) + 1; }
           res.entries_created++; res.playthroughs = (res.playthroughs || 0) + 1;
@@ -991,8 +1034,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (restored) { st.addHistory.run(-restored, se.id); res.tracked_minutes += restored; }
         if (restored || filled) toInfer.add(se.id);
         const chose = fillChoice(se.id, row);
+        const kept = fillRows(se.id, row);
         res.merged_synced++;
-        if (restored || filled || details || chose || (surplus > 0 && !se.excluded)) res.synced_updated++; else res.unchanged++;
+        if (restored || filled || details || chose || kept || (surplus > 0 && !se.excluded)) res.synced_updated++; else res.unchanged++;
         continue;
       }
 
@@ -1134,6 +1178,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
       }
       if (fillChoice(entry.id, row)) changed = true;
+      if (fillRows(entry.id, row)) changed = true;
       if (existed) { if (changed) res.entries_updated++; else res.unchanged++; }
     }
     for (const id of lock) st.lock.run(id);
@@ -1184,7 +1229,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'history_rows', 'history_stretches'];
 /** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
@@ -1232,7 +1277,7 @@ export function* exportChunks(db, format = 'json') {
     const m = h.manual;
     const win = m && (m.start || m.end) ? { start: iso(m.start), end: iso(m.end) } : {};
     const choice = h.mode === 'undated' ? { mode: 'undated', ...win }
-      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}) }
+      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(m.stretches?.length ? { stretches: m.stretches.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
         : null;
     // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
     // history from the same evidence, never into weeks Vestigo was already watching)
@@ -1241,6 +1286,13 @@ export function* exportChunks(db, format = 'json') {
       ...(h.library_adjustment ? { vestigo_source_minutes: r.playtime_min - h.library_adjustment } : {}),
       ...(h.file ? { app_file: h.file } : {}),
       first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
+  };
+  // what you changed on single rows of that history: taken out of the charts, a note, times of your own
+  const rowsOf = (r) => {
+    const h = JSON.parse(r.hist || '{}');
+    const list = [...(h.left_out || []).map(([a, b]) => ({ from: iso(a), to: iso(b), left_out: true })),
+      ...(h.row_edits || []).map(([a, b, x]) => ({ from: iso(a), to: iso(b), ...(x.note != null ? { note: x.note } : {}), ...(x.started_at && x.ended_at ? { started_at: iso(x.started_at), ended_at: iso(x.ended_at) } : {}) }))];
+    return list.length ? { history_rows: list } : {};
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
@@ -1281,6 +1333,9 @@ export function* exportChunks(db, format = 'json') {
         started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
       const hx = historyOf(r);
       Object.assign(rec, { separate_play: hx.separate_play, vestigo_source_minutes: hx.vestigo_source_minutes, first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
+      const changed = rowsOf(r).history_rows;
+      if (changed) rec.history_rows = JSON.stringify(changed);
+      if (hx.history?.stretches) rec.history_stretches = JSON.stringify(hx.history.stretches);
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
       if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
@@ -1305,7 +1360,7 @@ export function* exportChunks(db, format = 'json') {
     const rec = {
       ...groupOf(r), ...sourceOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
-      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
+      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...rowsOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({
         started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end),
         minutes: s.minutes, source: s.source, note: s.note, ...sessionOrigin(revisions,s),

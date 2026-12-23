@@ -352,3 +352,78 @@ describe('Dated history deleted by hand stays deleted', () => {
     adds(h);
   });
 });
+
+describe('an export carries what you changed on history from before tracking', () => {
+  let h; let fresh; let synced; let acc;
+  const rowsOf = (x) => q(x, `SELECT e.title, s.kind, s.minutes, s.window_start a, s.window_end b, s.note, s.started_at, s.ended_at FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE s.source = 'inferred' ORDER BY e.title, s.window_start, s.id`).map((r) => ({ ...r }));
+  const charted = (x) => q(x, 'SELECT SUM(minutes) m FROM play_days WHERE excluded = 0')[0].m;
+  const games = () => [
+    { id: 'c', title: 'Celeste', playtime_minutes: 3000, first_played_at: local(2023, 3, 1), last_played_at: local(2024, 6, 1) },
+    { id: 'h', title: 'Hades', playtime_minutes: 2400, first_played_at: local(2022, 3, 1), last_played_at: local(2024, 2, 1) },
+  ];
+  const link = async (x) => { const id = (await x.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id; await x.post(`/accounts/${id}/report`, { games: games() }); return id; };
+  before(async () => {
+    guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp();
+    acc = await link(h);
+    // a copy no account reads, and a playthrough typed by hand
+    await h.post('/import', [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 1800, first_played: '2021-02-01', last_played: '2022-08-01' }]);
+    const g = (await h.post('/games', { title: 'Ico', merge: false })).id;
+    await h.post(`/games/${g}/playthroughs`, { platform: 'ps2', minutes: 600, first_played_at: '2004-03-01', last_played_at: '2004-05-31' });
+    const of = (title) => rowsWithId(title);
+    const [one, two, three] = of('Celeste');
+    await h.del(`/sessions/${one.id}`);
+    await h.patch(`/sessions/${two.id}`, { note: 'With Sam, "co-op"\nand = more' });
+    const start = local(2023, 2, 20, 9);
+    await h.patch(`/sessions/${three.id}`, { started_at: start, ended_at: start + three.minutes * 60_000 });
+    await h.post('/sessions/bulk', { ids: [of('Portal 2')[0].id], action: 'baseline' });
+    await h.patch(`/sessions/${of('Ico')[0].id}`, { note: 'Borrowed' });
+    // hours given to separate stretches
+    const hades = q(h, "SELECT id FROM entries WHERE title = 'Hades'")[0].id;
+    await h.patch(`/entries/${hades}/history`, { stretches: [{ first_played_at: '2022-04-01', last_played_at: '2022-05-31', minutes: 2000 }, { first_played_at: '2023-11-01', last_played_at: '2023-11-30' }] });
+    await h.post('/history/reinfer', {});
+  });
+  const rowsWithId = (title) => q(h, "SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = ? AND s.source = 'inferred' AND s.kind = 'estimate' ORDER BY s.window_start", title);
+  after(async () => { await h?.close(); await fresh?.close(); await synced?.close(); clock.uninstall(); restoreNetwork(); });
+
+  for (const format of ['json', 'csv']) {
+    test(`${format}: into an empty library, and into one its account already filled`, async () => {
+      const file = format === 'csv' ? await (await fetch(`${h.base}/api/v1/export?format=csv`)).text() : await h.get('/export');
+      const send = (x) => x.ok('POST', '/import', file);
+      const want = rowsOf(h);
+      assert.ok(want.some((r) => r.kind === 'baseline' && r.a) && want.some((r) => r.started_at) && want.some((r) => /With Sam/.test(r.note)));
+      fresh = await startApp();
+      await send(fresh);
+      assert.deepEqual(rowsOf(fresh), want);
+      assert.equal(charted(fresh), charted(h));
+      adds(fresh);
+      const again = await send(fresh);
+      assert.equal(again.entries_updated || 0, 0, 'the same file again changes nothing');
+      assert.deepEqual(rowsOf(fresh), want);
+      synced = await startApp();
+      await link(synced);
+      await send(synced);
+      assert.deepEqual(rowsOf(synced), want);
+      adds(synced);
+      await fresh.close(); await synced.close(); fresh = synced = null;
+    });
+  }
+
+  test('rows that make no sense are left out, and dates chosen here stand', async () => {
+    fresh = await startApp();
+    const row = (history_rows, more = {}) => [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 1800, first_played: '2021-02-01', last_played: '2022-08-01', history_rows, ...more }];
+    const entry = () => q(fresh, 'SELECT * FROM entries')[0];
+    await fresh.post('/import', row([null, 7, 'x', {}, { from: '2022-01-01', to: '2021-01-01', left_out: true }, { from: '2090-01-01', to: '2091-01-01', left_out: true }, { from: '2021-03-01', to: '2021-04-01', left_out: 'yes', note: { a: 1 }, started_at: '2021-03-02', ended_at: '2021-03-01' }],
+      { history: { stretches: [['2021-03-01', '2021-04-01', -5], ['2021-03-15', '2021-05-01', 1805]] } }));
+    const before = JSON.parse(entry().hist);
+    assert.deepEqual([before.left_out, before.row_edits, before.manual], [undefined, undefined, undefined]);
+    assert.equal(charted(fresh), 1800);
+    for (const bad of ['[', '{}', '[1,', 'nonsense', 5, { from: 1 }]) await fresh.post('/import', row(bad, { history_stretches: bad }));
+    assert.equal(charted(fresh), 1800);
+    await fresh.patch(`/entries/${entry().id}/history`, { first_played_at: local(2022, 1, 1), last_played_at: local(2022, 6, 1) });
+    await fresh.post('/import', row([{ from: '2021-02-01', to: '2022-08-01', left_out: true }]));
+    assert.equal(charted(fresh), 1800);
+    assert.equal(JSON.parse(entry().hist).left_out, undefined);
+    adds(fresh);
+  });
+});
