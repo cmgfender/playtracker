@@ -13,7 +13,7 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 - **Your library**: games, playtime, play sessions, stats, notes, and the platform accounts you connect.
   - With a Vestigo server, it is stored on that server, which you run yourself.
   - With "On this iPhone", it is stored on the device and saved to your private iCloud database (CloudKit) so it reaches your other devices. Apple holds that copy under your Apple Account. The developer cannot read it.
-- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session, a RetroAchievements web API key): stored with your library in the same place, and used only to read your own play activity from those services. They are part of the library file, so they travel with it: into your private iCloud copy, into the read-only copy an Apple TV signed in to the same iCloud opens, and into backups and exports you make.
+- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session, a RetroAchievements web API key, a Guild Wars 2 API key, a RomM token, or the username and password of your own GameVault or Questarr server): stored with your library in the same place, and used only to read your own play activity from those services. They are part of the library file, so they travel with it: into your private iCloud copy, into the read-only copy an Apple TV signed in to the same iCloud opens, and into backups and exports you make.
 - **Screenshots and clips**, only if you turn on Captures. With a server folder, the files stay in the folder you choose and the server only reads them. Anyone who can open your library can see them. With an iPhone album, the photos stay in Photos: their names, times and the games you match them to are kept on the phone and are not sent to your server or to us.
 - **App settings**: the mode you chose, your server's address, and whether you've seen the introduction, kept on the device.
 - **On Apple TV**: the TV only reads. It opens your library from your server (with a read-only token you approve) or from your private iCloud, and shows a summary in Top Shelf on the Home screen. It stores the last showcase on the TV so it can show it while the server is unreachable.
@@ -22,19 +22,20 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 
 - **GitHub**, only when you choose **Check for updates** in System. Your server requests the public release notes. GitHub sees the server’s IP address. Vestigo sends no library data, account details or installed version.
 - **Your Vestigo server**, at the address you give it or the one it finds on your home network.
-- **The platforms you connect**, to read your own library and playtime: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo and RetroAchievements. Each has its own privacy policy. A RomM server you connect is your own, at the address you give.
+- **The platforms you connect**, to read your own library and playtime: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess and ArenaNet (Guild Wars 2). Each has its own privacy policy. A RomM, GameVault or Questarr server you connect is your own, at the address you give.
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
 - **Apple**, for iCloud (your library copy) and the App Store (subscriptions).
 
 ### Images
 
-Game covers, achievement icons and platform art load straight from where they are hosted: Valve's, Microsoft's, Sony's, Nintendo's and RetroAchievements' image servers, and IGDB's. That happens in the browser, on the iPhone and on the Apple TV, so those services see your device's IP address when an image loads, as they would on their own sites. A cover address that comes from a file you import loads from whatever site that file names.
+Game covers, achievement icons and platform art load straight from where they are hosted: Valve's, Microsoft's, Sony's, Nintendo's and RetroAchievements' image servers, and IGDB's. That happens in the browser, on the iPhone and on the Apple TV, so those services see your device's IP address when an image loads, as they would on their own sites. A cover address that comes from a file you import, or from a RomM, GameVault or Questarr server you connect, loads from whatever site it names.
 
 ### Optional services you set up
 
 Only if you turn them on in Settings, the server also talks to:
 
 - **Your Yamtrack server**, at the address you give, to send your games and playtime there.
+- **Apps you choose to report to**, only after you set one up: Ryot (finished games with their hours, dates and rating, and the names of games you are playing or plan to play), RomM (play sessions with their start and end) or Home Assistant (what you are playing now, the last game you played, and your totals and streak). Each is sent to the address you give. Hidden games are never named.
 - **Notifications**, through a webhook you choose (for example Discord or Slack), ntfy, Gotify or Telegram. The service you pick receives sync results, a weekly summary, milestones, games you took to 100% and a reminder that a sign-in is about to end: game titles, play time and the name you gave the account, never the sign-in itself. ntfy.sh and Telegram are run by other companies, with their own privacy policies.
 - **A calendar app**, if you make a calendar link. Anyone who has the link can read your last two years of play sessions: game titles, times and platforms, not your notes. Google Calendar and Outlook.com keep their copy on their own servers. You can revoke the link in Settings, but a calendar may keep what it has already read.
 
