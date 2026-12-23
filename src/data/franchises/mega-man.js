@@ -23,7 +23,7 @@ export default {
       ['Mega Man', 'Robot Masters, and Dr. Wily', ['Mega Man', 'Mega Man 2', 'Mega Man 3', 'Mega Man 4', 'Mega Man 5', 'Mega Man 6', 'Mega Man 7', 'Mega Man 8', 'Mega Man & Bass', 'Mega Man 9', 'Mega Man 10', 'Mega Man 11'], 'trunk'],
       ['Mega Man X', 'A century on, reploids go wrong', ['Mega Man X', 'Mega Man X2', 'Mega Man X3', 'Mega Man X4', 'Mega Man X5', 'Mega Man X6', 'Mega Man X7', 'Mega Man X8', 'Mega Man X: Command Mission'], 'trunk'],
       ['Zero and ZX', 'Long after X', ['Mega Man Zero', 'Mega Man Zero 2', 'Mega Man Zero 3', 'Mega Man Zero 4', 'Mega Man ZX', 'Mega Man ZX Advent'], 'trunk'],
-      ['Legends', 'The far future, under the sea', ['Mega Man Legends', 'The Misadventures of Tron Bonne', 'Mega Man Legends 2'], 'trunk'],
+      ['Legends', 'The far future, when the sea covers most of the world', ['Mega Man Legends', 'The Misadventures of Tron Bonne', 'Mega Man Legends 2'], 'trunk'],
       ['Battle Network', 'Another world, where everything is online', ['Mega Man Battle Network', 'Mega Man Battle Network 2', 'Mega Man Battle Network 3', 'Mega Man Battle Network 4', 'Mega Man Battle Network 5', 'Mega Man Battle Network 6'], 'branch'],
       ['Star Force', 'About 200 years after Battle Network', ['Mega Man Star Force', 'Mega Man Star Force 2', 'Mega Man Star Force 3'], 'branch'],
     ],

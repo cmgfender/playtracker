@@ -22,8 +22,8 @@ export default {
     kind: 'lanes', title: 'Three ways to run',
     note: 'Sonic has always been a side-scroller, a 3D game or a handheld game, and rarely two at once.',
     rows: [
-      ['Side to side', 'Mega Drive, and back to it', ['Sonic the Hedgehog', 'Sonic the Hedgehog 2', 'Sonic CD', 'Sonic the Hedgehog 3', 'Sonic & Knuckles', 'Sonic 3D Blast', 'Sonic the Hedgehog 4: Episode I', 'Sonic the Hedgehog 4: Episode II', 'Sonic Mania', 'Sonic Superstars']],
-      ['In 3D', 'From Adventure to Frontiers', ['Sonic Adventure', 'Sonic Adventure 2', 'Sonic Heroes', 'Sonic the Hedgehog (2006)', 'Sonic Unleashed', 'Sonic Colors', 'Sonic Generations', 'Sonic Lost World', 'Sonic Forces', 'Sonic Frontiers']],
+      ['Side to side', 'Mega Drive, and back to it', ['Sonic the Hedgehog', 'Sonic the Hedgehog 2', 'Sonic CD', 'Sonic the Hedgehog 3', 'Sonic & Knuckles', 'Sonic the Hedgehog 4: Episode I', 'Sonic the Hedgehog 4: Episode II', 'Sonic Mania', 'Sonic Superstars']],
+      ['In 3D', 'Seen from above first, then from Adventure to Frontiers', ['Sonic 3D Blast', 'Sonic Adventure', 'Sonic Adventure 2', 'Sonic Heroes', 'Sonic the Hedgehog (2006)', 'Sonic Unleashed', 'Sonic Colors', 'Sonic Generations', 'Sonic Lost World', 'Sonic Forces', 'Sonic Frontiers']],
       ['In your hands', 'Game Boy Advance and DS', ['Sonic Advance', 'Sonic Advance 2', 'Sonic Advance 3', 'Sonic Rush', 'Sonic Rush Adventure']],
       ['At the wheel', 'Racing', ['Sonic Riders', 'Sonic & Sega All-Stars Racing', 'Sonic & All-Stars Racing Transformed', 'Team Sonic Racing', 'Sonic Racing: CrossWorlds']],
     ],
