@@ -184,6 +184,7 @@ describe('the scale a library\'s own games give its guesses', () => {
     assert.deepEqual([0.88, 0.95, 1, 1.05, 1.15].map((r) => ownScale(of(300, r))), [1, 1, 1, 1, 1], 'a library\'s own halves disagree this much');
     assert.equal(ownScale(of(300, 0.8)), 0.8);
     assert.equal(ownScale(of(300, 1.3)), 1.25);
+    assert.deepEqual([ownScale(of(300, 1.2)), ownScale(of(300, 0.74), 0.65)], [1.2, 0.75], 'a sixth off, from none or from the scale in use, is past the 15%');
   });
 
   test('the usual game decides, not the few played for a thousand hours, and nonsense is no game', () => {
@@ -709,5 +710,14 @@ describe('assumed hours tuned to a large library: the whole of it speaks, not it
     db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, 0, 0)').run(e, 'a0', 'A0', local(2025, 5, 1, 20));
     assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
     assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 201 }]);
+  });
+
+  test('up to 300 games are all read; 350 are too many, so every second one is', async () => {
+    h.db.prepare("UPDATE entries SET excluded = 1 WHERE account_id IS NOT NULL AND (title LIKE 'Lately %' OR title = 'One More' OR (title LIKE 'Long Ago %' AND CAST(substr(title, 10) AS INTEGER) >= 350))").run();
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 175 }]);
+    h.db.prepare("UPDATE entries SET excluded = 1 WHERE account_id IS NOT NULL AND title LIKE 'Long Ago %' AND CAST(substr(title, 10) AS INTEGER) >= 300").run();
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 300 }]);
   });
 });
