@@ -2331,9 +2331,9 @@ const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.clos
 /**
  * Search games, series, pages and actions in one box (a dialog; a full-height sheet on a phone). A
  * combobox over a listbox of groups: arrow keys move the active option, Enter opens it, Shift+Enter
- * on a game logs a session for it.
+ * on a game logs a session for it. `text`: what to look for from the start.
  */
-export function palette() {
+export function palette(text = '') {
   if (livePalette()) return paletteOpen;
   let seq = 0; let timer = null; let active = 0; let opts = []; let pending = Promise.resolve();
   const m = modal({
@@ -2428,6 +2428,7 @@ export function palette() {
       list.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps focus
       list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) run(opts[Number(o.dataset.i)], e.shiftKey); });
       list.addEventListener('mousemove', (e) => { const o = e.target.closest('[role=option]'); if (o && Number(o.dataset.i) !== active) setActive(Number(o.dataset.i)); });
+      input.value = text;
       search();
     },
   });
