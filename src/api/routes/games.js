@@ -70,7 +70,7 @@ export function register(r, app, ctx) {
     const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => publicAccount(a, sync));
     const pending = db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play' AND sort_time > ? AND created_at > ?").get(Date.now() - 30 * 86_400_000, Date.now() - 86_400_000).n;
     const errors24h = db.prepare("SELECT COUNT(*) n FROM logs WHERE level = 'error' AND time > ?").get(Date.now() - 86_400_000).n;
-    return { lifetime: lifetime(db), today, week, month, recent_sessions: recent, now_playing: nowPlaying, playing_now: sync.nowPlaying(), accounts, new_sessions_24h: pending, errors_24h: errors24h };
+    return { lifetime: lifetime(db), today, week, month, recent_sessions: recent, now_playing: nowPlaying, playing_now: ctx.nowPlaying(), accounts, new_sessions_24h: pending, errors_24h: errors24h };
   }, { summary: 'Everything the dashboard needs in one call' });
 
   // ---------- games ----------

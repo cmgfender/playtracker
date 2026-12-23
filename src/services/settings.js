@@ -136,6 +136,7 @@ export class Settings {
     delete s.igdb_tags_v;
     delete s.legend_eras; // your own eras: GET /legends, not a setting
     delete s.legend_eras_dismissed;
+    delete s.play_timer; // GET /timer
     return s;
   }
 }

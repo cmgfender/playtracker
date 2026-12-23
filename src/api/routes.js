@@ -12,6 +12,7 @@ import { reconcileAssumed } from '../services/assumed.js';
 import { stillPlaying } from '../services/status.js';
 import { gameDates } from '../services/statusdates.js';
 import { whichDays } from '../services/gaps.js';
+import { timerPlaying } from '../services/timer.js';
 import { memoryYearOptions } from '../services/classics.js';
 import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/playthroughs.js';
 import { gameFranchise } from '../services/franchises.js';
@@ -22,6 +23,7 @@ import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
 import { register as sessionsRoutes } from './routes/sessions.js';
+import { register as timerRoutes } from './routes/timer.js';
 import { register as statsRoutes } from './routes/stats.js';
 import { register as discoverRoutes } from './routes/discover.js';
 import { register as accountsRoutes } from './routes/accounts.js';
@@ -183,7 +185,14 @@ function context(app) {
   const insightOpts = (c) => ({ gameId: toInt(c.query.game_id), platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on') });
   const SESSION_REF_DOC = '{ session_id, minutes, game_id, title, cover_url, platform, started_at (null unless exact), ended_at, day (local, of the end), precise }';
 
-  return { clamp, preview, copyBeforeImport, arr, assumeInStep, db, settings, sync, auth, version, revision, runtime, offered, signIns, isLoopback, canDownload, NEEDS_PASSWORD, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame, RANGE_Q, EST_Q, groupParam, insightOpts, SESSION_REF_DOC };
+  // what is being played now: seen by a platform, or timed with the play timer
+  const nowPlaying = () => {
+    const live = sync.nowPlaying();
+    const timed = timerPlaying(db, live);
+    return timed ? [...live, timed] : live;
+  };
+
+  return { nowPlaying, clamp, preview, copyBeforeImport, arr, assumeInStep, db, settings, sync, auth, version, revision, runtime, offered, signIns, isLoopback, canDownload, NEEDS_PASSWORD, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame, RANGE_Q, EST_Q, groupParam, insightOpts, SESSION_REF_DOC };
 }
 
 export function registerRoutes(r, app) {
@@ -192,6 +201,7 @@ export function registerRoutes(r, app) {
   metaRoutes(r, app, ctx);
   gamesRoutes(r, app, ctx);
   sessionsRoutes(r, app, ctx);
+  timerRoutes(r, app, ctx);
   statsRoutes(r, app, ctx);
   discoverRoutes(r, app, ctx);
   accountsRoutes(r, app, ctx);

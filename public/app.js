@@ -1,7 +1,7 @@
 import './offline-edits.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
-import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
+import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 
@@ -1136,6 +1136,7 @@ function shell() {
     </header>
     <div class="offline-bar" id="offline-bar" role="status"></div>
     <main class="main" id="view" tabindex="-1"></main>
+    <section class="timer-bar" id="timer-bar" aria-label="Play timer"></section>
     <nav class="tabbar" aria-label="Tabs">
       ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}<span>${n.label}</span>${n.badge === 'dupes' ? '<i class="lr-pip hide" aria-hidden="true"></i>' : ''}`)).join('')}
     </nav>
@@ -1376,6 +1377,7 @@ export async function route({ focus = false } = {}) {
     $('#app').innerHTML = shell();
     applyBadges();
     paintOffline();
+    paintTimer();
   }
   markNav(p);
   // Keep the action under the pointer while a fresh #view is still loading.
@@ -2156,6 +2158,7 @@ function download(href) {
 }
 const ACTIONS = () => [
   { label: 'Add play', kw: 'log a session record time minutes hours played yesterday manually', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
+  { label: 'Start a timer', kw: 'time play stopwatch now playing session record live', icon: 'clock', sub: 'Time a game while you play it', run: () => startTimerSheet() },
   { label: 'Add a game', kw: 'new game manually by hand without play', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
   { label: 'What should I play?', kw: 'recommend a game next suggestion pick', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
@@ -2483,6 +2486,7 @@ async function boot({ focus = false, afterLogin = false } = {}) {
   watchSync({ refresh: true });
   refreshDupeBadge();
   refreshYear();
+  refreshTimer();
 }
 
 // offline support needs a secure context: HTTPS, or localhost / 127.0.0.1

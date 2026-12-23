@@ -35,7 +35,7 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
     "const sessionStorage = localStorage, location = window.location, current = () => location.pathname, route = () => { main.innerHTML = 'library'; };",
-    'const watchSync = () => {}, refreshYear = () => {}, refreshDupeBadge = () => {};',
+    'const watchSync = () => {}, refreshYear = () => {}, refreshTimer = () => {}, paintTimer = () => {}, refreshDupeBadge = () => {};',
     'const document = {documentElement:{classList:{toggle() {}}}};',
     apiSource, bootSource, 'return {api, boot, state};',
   ].join('\n');
