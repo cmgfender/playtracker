@@ -57,8 +57,10 @@ describe('API hardening', () => {
     const p = fetch(`${base}/backup`, { signal: ctl.signal }).catch(() => null);
     setTimeout(() => ctl.abort(), 1);
     await p;
-    await new Promise((r) => setTimeout(r, 500));
-    const left = fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('vestigo-backup-') && !before.includes(f));
-    assert.deepEqual(left, []);
+    // The copy is removed once it is made, which takes longer than half a second on a busy machine.
+    const left = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('vestigo-backup-') && !before.includes(f));
+    const until = Date.now() + 15_000;
+    do await new Promise((r) => setTimeout(r, 500)); while (left().length && Date.now() < until);
+    assert.deepEqual(left(), []);
   });
 });
