@@ -7,7 +7,7 @@ import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // query here is an indexed SQL aggregate, so stats stay fast with millions of sessions.
 
 import { finishedIn, undatedFinished } from './statusdates.js';
-import { scanRows, HttpError } from '../util.js';
+import { HttpError } from '../util.js';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -122,6 +122,132 @@ export function memo(db, key, fn, { keep = false, valid } = {}) {
   return v;
 }
 
+// A server given very little memory (`node --max-old-space-size=64`, a tiny container) has no room for the
+// answers of every page at once: there the library's are dropped by the next write, as any other answer.
+const heap = typeof process !== 'undefined' ? process.getBuiltinModule?.('node:v8')?.getHeapStatistics().heap_size_limit : 0;
+export const SMALL = heap > 0 && heap < 200 * 1024 * 1024;
+
+/**
+ * memo() for what is worked out from the days of play alone (play_days, play_hours, and the sessions'
+ * own times: db.js trackPlay): kept until play changes, not until anything does. Never for a query that
+ * reads another table, even in a subquery.
+ */
+export const playMemo = (db, key, fn) => keptWhile(db, 'play', key, fn);
+/** Is this answer there already? */
+playMemo.has = (db, key) => !!partOf(db, 'play')?.has(key);
+/** The same for the unlocks and the copies they are in: achievements' unlocked, unlocked_at, rarity, points and grade; entries' game_id, platform and excluded. */
+export const unlockMemo = (db, key, fn) => keptWhile(db, 'unlocks', key, fn);
+/** The same for sessions' own times and the copies they are of. */
+export const sittingMemo = (db, key, fn) => keptWhile(db, 'sittings', key, fn);
+/** The same for achievements' own columns alone, whatever copy they are in. */
+export const listMemo = (db, key, fn) => keptWhile(db, 'lists', key, fn);
+/** The same for sessions' own columns alone, those of no minutes too. */
+export const sessionMemo = (db, key, fn) => keptWhile(db, 'sessions', key, fn);
+/** The same for games' titles and their tags. */
+export const titleMemo = (db, key, fn) => keptWhile(db, 'titles', key, fn);
+/** The same for copies, their play and their unlocks: nothing of the games they are of. */
+export const ownedMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile(db, 'owned', key, fn));
+/**
+ * The same for everything the library-wide answers read (db.js LIBRARY_READS): kept through a game's note,
+ * a rating, a setting or a sync that finds nothing new. Only for an answer that reads no other column
+ * and no other table, and names in its key whatever else it depends on (a setting, an argument).
+ */
+export const libraryMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile(db, 'library', key, fn));
+/**
+ * The same for those that read nothing of how you marked your games (their status, the dates you started
+ * and finished them): marking one leaves them, and what you played is most of what is worked out.
+ */
+export const unmarkedMemo = (db, key, fn) => (SMALL ? memo(db, key, fn) : keptWhile(db, 'unmarked', key, fn));
+/** unmarkedMemo(), the answer also kept between launches (see memo). */
+export const keptUnmarkedMemo = (db, key, fn) => keptMemo(db, key, () => unmarkedMemo(db, key, fn));
+/** libraryMemo(), the answer also kept between launches (see memo). */
+export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryMemo(db, key, fn));
+
+/**
+ * What `read(where)` makes of the days before the last few months, kept while those stay as they are,
+ * and what it makes of the days since: [past, recent]. `where(alias)` is the condition on a play_days row;
+ * `ofSittings(column)` (a sitting's id) the one that keeps a sitting whole, in the recent part when any of it is (its days
+ * are always written together, so one that changes sides changes the past too). One part holding
+ * everything when there is nothing to tell them apart by, or no room to hold the past beside the whole.
+ */
+export function playParts(db, key, read) {
+  const past = SMALL ? null : partOf(db, 'past');
+  if (!past) return [read(() => '1', () => '1')];
+  const { since } = cacheOf(db).state.get();
+  const late = `(SELECT session_id FROM play_days WHERE excluded IN (0, 1) AND estimated IN (0, 1) AND day >= '${since}')`;
+  return [
+    keptWhile(db, 'past', key, () => read((p) => `${p}.day < '${since}'`, (id) => `${id} NOT IN ${late}`)),
+    // (estimated named too, so that the index by day is searched for these days, not read through)
+    read((p) => `${p}.estimated IN (0, 1) AND ${p}.day >= '${since}'`, (id) => `${id} IN ${late}`),
+  ];
+}
+
+/**
+ * What `read(from, to, past)` makes of the sittings before the last few months (kept while those and the copies
+ * they are of stay as they are), and of those since, given the first: [past, recent]. By sort_time: from <= it < to, either null.
+ */
+export function sittingParts(db, key, read) {
+  if (SMALL || !partOf(db, 'early')) return [read(null, null, null)];
+  const since = startOfDay(parseDay(cacheOf(db).state.get().since));
+  const past = keptWhile(db, 'early', key, () => read(null, since, null));
+  return [past, read(since, null, past)];
+}
+
+/**
+ * The rows of a query over a range of days of every game (`opts` as filter() takes them; sql(from): the query,
+ * given its FROM and WHERE), kept as playRows keeps them, and those of before the last few months for as long
+ * as these stand. The two come one after the other, so a group with days in both has a row of each: only for
+ * a query whose groups are of one month at most, or a caller that adds the rows up.
+ */
+export function playRange(db, alias, opts, sql) {
+  const ask = (o) => { const f = filter(alias, o); return [sql(f.sql), f.args]; };
+  const past = SMALL || opts.gameId || opts.accountId ? null : partOf(db, 'past');
+  const since = past && cacheOf(db).state.get().since;
+  if (!since || (opts.fromDay && opts.fromDay >= since) || (opts.toDay && opts.toDay < since)) { const [q, args] = ask(opts); return playRows(db, q, ...args); }
+  const [q, args] = ask({ ...opts, toDay: dayKey(parseDay(since) - DAY) });
+  const [late, lateArgs] = ask({ ...opts, fromDay: since });
+  return [...keptWhile(db, 'past', `rows:${q}:${JSON.stringify(args)}`, () => db.prepare(q).all(...args)), ...playRows(db, late, ...lateArgs)];
+}
+
+const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_(?!id\b)\w+|events)\b/i;
+/** More rows than this are read again rather than kept: a long list of them is most of what a small server has to hold. */
+const KEEP_ROWS = SMALL ? 500 : 2500;
+/** The rows of a query of play_days or play_hours, kept until play changes (one that reads another table too, or gives a great many rows, is just run). */
+export function playRows(db, sql, ...args) {
+  const read = () => db.prepare(sql).all(...args);
+  if (OTHER_TABLES.test(sql)) return read();
+  let rows = null;
+  const kept = playMemo(db, `rows:${sql}:${JSON.stringify(args)}`, () => { rows = read(); return rows.length > KEEP_ROWS ? null : rows; });
+  return kept ?? rows ?? read();
+}
+
+function keptWhile(db, part, key, fn) {
+  const c = partOf(db, part);
+  if (!c) return memo(db, key, fn);
+  if (c.has(key)) return c.get(key);
+  const v = FREEZE ? deepFreeze(fn()) : fn();
+  remember(c, key, v);
+  return v;
+}
+const PARTS = { play: (r) => r.play, past: (r) => r.past, early: (r) => `${r.past}|${r.copies}`, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
+  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
+  unmarked: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}`,
+  library: (r) => `${PARTS.unmarked(r)}|${r.marks}` };
+function partOf(db, part) {
+  const c = cacheOf(db);
+  if (c.state === undefined) {
+    // (a library opened by other means than openDb has no tokens: its answers go by memo's rule)
+    try { c.state = db.prepare('SELECT *, (SELECT data_version FROM pragma_data_version) dv FROM temp.play_state'); } catch { c.state = null; }
+    c.parts = {};
+  }
+  if (!c.state) return null;
+  const r = c.state.get();
+  const ver = `${PARTS[part](r)}|${r.dv}`;
+  const p = (c.parts[part] ??= { ver: null, map: null });
+  if (p.ver !== ver) { p.ver = ver; p.map = new Map(); }
+  return p.map;
+}
+
 /** memo(), the answer also kept between launches: for the slow answers of a whole library. */
 export const keptMemo = (db, key, fn) => memo(db, key, fn, { keep: true });
 
@@ -216,10 +342,12 @@ export function filter(alias, { fromDay, toDay, gameId, platform, accountId, est
 
 /** Minutes per local day (whole history) - used for streaks. */
 export function dailyTotals(db, { gameId, platform } = {}) {
-  return memo(db, `daily:${gameId}:${platform}`, () => {
+  return playMemo(db, `daily:${gameId}:${platform}`, () => {
     // streaks only count real, tracked play - never inferred history
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
-    return new Map(db.prepare(`SELECT p.day, SUM(p.minutes) m ${f.sql} GROUP BY p.day`).all(...f.args).map((r) => [r.day, r.m]));
+    const read = (where) => db.prepare(`SELECT p.day, SUM(p.minutes) m ${f.sql} AND ${where('p')} GROUP BY p.day`).all(...f.args);
+    const parts = gameId ? [read(() => '1')] : playParts(db, `daily:${platform}`, read);
+    return new Map(parts.flat().map((r) => [r.day, r.m]));
   });
 }
 
@@ -238,23 +366,34 @@ function needsBothDates({ window_start: from, window_end: to, total }) {
  * daily shares. Other windows count on the day with the most minutes
  * unless both dates are required. Map day -> minutes. */
 export function streakDays(db, { gameId, platform } = {}) {
-  return memo(db, `streakdays:${gameId}:${platform}`, () => {
+  return playMemo(db, `streakdays:${gameId}:${platform}`, () => {
     // the tracked days (indexed, already spread), then only the few sittings without real times
     // re-placed: a window's minutes moved onto its largest day
     const out = new Map(dailyTotals(db, { gameId, platform }));
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     // A platform predicate can make SQLite rescan the entire date index per sitting.
     // Probe by session on the sessions-first path, keeping the game index for single games.
-    const rows = scanRows(db, `SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end, s.basis = 'gap' gap
-      ${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
-        -- (+kind: a scan of the table beats the kind index, which would look up every play row)
-        AND +s.kind = 'play' AND (s.basis = 'gap' OR s.started_at IS NULL OR s.ended_at IS NULL) ORDER BY p.session_id, p.day`, ...f.args); // (read as it goes: a big library has 100k+)
+    // a gap's spread stands: it goes by what the platform says about those days (sync.js step
+    // G) and is asked about when long. Leaving it out broke the streak of everyone who opens the
+    // iPhone app every other day
+    // (+kind: a scan of the table beats the kind index, which would look up every play row)
+    const from = `${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
+        AND +s.kind = 'play' AND s.basis IS NOT 'gap' AND (s.started_at IS NULL OR s.ended_at IS NULL)`;
+    // A window long enough to hold the sitting, and at most about twice it, may need both of its dates
+    // (needsBothDates decides): read one by one. Every other one goes onto its fullest day (the earlier
+    // of two alike), summed by day where the rows are, so that a big library's 100k+ are never read out.
+    const span = '(s.window_end - s.window_start)'; const need = `(s.minutes * ${MIN})`;
+    const close = `(COALESCE(s.window_start, 0) <> 0 AND COALESCE(s.window_end, 0) <> 0 AND ${span} BETWEEN ${need} AND 2 * (${need} - ${MIN}))`;
+    // (whole and shares summed apart, and the last digits dropped: a day of exactly one minute counts,
+    // and must not come out a hair under it)
+    const moved = (own) => db.prepare(`SELECT day, SUM(CASE k WHEN 1 THEN total ELSE 0 END) whole, SUM(minutes) shares FROM (
+        SELECT p.day day, p.minutes minutes, s.minutes total, ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.minutes DESC, p.day) k ${from} AND ${own} AND NOT ${close}) GROUP BY day`).all(...f.args);
+    const parts = gameId ? [moved('1')] : playParts(db, `moved:${platform}`, (where, ofSittings) => moved(ofSittings('s.id')));
+    for (const r of parts.flat()) out.set(r.day, Math.round(((out.get(r.day) || 0) - r.shares + r.whole) * 1e9) / 1e9);
+    const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end ${from} AND ${close} ORDER BY p.session_id, p.day`).all(...f.args);
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
     for (const r of rows) {
-      // a gap's spread stands: it goes by what the platform says about those days (sync.js step
-      // G) and is asked about when long. Leaving it out broke the streak of everyone who opens the
-      // iPhone app every other day
-      if (r.gap || needsBothDates(r)) continue;
+      if (needsBothDates(r)) continue;
       out.set(r.day, (out.get(r.day) || 0) - r.minutes);
       const t = top.get(r.sid);
       if (!t || r.minutes > t[1]) top.set(r.sid, [r.day, r.minutes, r.total]);
@@ -290,9 +429,9 @@ export function firstPlayDay(db, opts = {}) {
 // Whole minutes must be the same at each zoom level and in the heatmap.
 // Keep the exact amounts for measures such as the busiest day and streaks.
 function chartRows(db, f) {
-  const rows = db.prepare(`SELECT p.day, p.platform, p.estimated, p.basis, SUM(p.minutes) m ${f.sql}
+  const rows = playRows(db, `SELECT p.day, p.platform, p.estimated, p.basis, SUM(p.minutes) m ${f.sql}
     GROUP BY p.estimated, p.basis, p.platform, p.day
-    ORDER BY p.estimated, p.basis, p.platform, p.day`).all(...f.args);
+    ORDER BY p.estimated, p.basis, p.platform, p.day`, ...f.args).map((r) => ({ ...r })); // (rounded in place)
   roundChartMinutes(rows);
   return rows;
 }
@@ -300,7 +439,7 @@ function chartRows(db, f) {
 export function computeStats(db, opts = {}) {
   const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include' } = opts;
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
-  return memo(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
+  return (gameId || opts.now ? memo : range === 'all' ? libraryMemo : unmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     if (from === 0) {
@@ -375,9 +514,8 @@ export function computeStats(db, opts = {}) {
     const platforms = [...platformMinutes].map(([platform, minutes]) => ({ platform, minutes }))
       .sort((a,b) => b.minutes - a.minutes || (a.platform < b.platform ? -1 : 1));
 
-    const fh = filter('h', range_);
     const hours = Array(24).fill(0);
-    for (const r of db.prepare(`SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`).all(...fh.args)) hours[r.hour] = r.m;
+    for (const r of playRange(db, 'h', range_, (from) => `SELECT h.hour, SUM(h.minutes) m ${from} GROUP BY h.hour`)) hours[r.hour] += r.m;
 
     // longest session: walk sessions by minutes (index) for long ranges, by time for short ones
     const lwhere = ["s.kind = 'play'", 'e.excluded = 0', 's.sort_time >= ?', 's.sort_time <= ?'];
@@ -430,7 +568,7 @@ export function computeStats(db, opts = {}) {
 
 export function heatmap(db, { year, gameId, platform, estimates = 'include' } = {}) {
   const y = Number(year) || new Date().getFullYear();
-  return memo(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
+  return (gameId ? memo : unmarkedMemo)(db, `heat:${y}:${gameId}:${platform}:${estimates}`, () => {
     const f = filter('p', { fromDay: `${y}-01-01`, toDay: `${y}-12-31`, gameId, platform, estimates });
     const days = {}, estimated = {};
     for (const r of chartRows(db,f)) {
@@ -444,11 +582,11 @@ export function heatmap(db, { year, gameId, platform, estimates = 'include' } = 
 // Apply the same evidence rules in Library, Lifetime and the played-game set.
 export const GAME_PLAYED = `EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND (${GAME_HISTORY} OR ${ENTRY_HISTORY}))`;
 export function playedGameIds(db) {
-  return memo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE ${GAME_PLAYED}`).all().map(r => r.id)));
+  return libraryMemo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE ${GAME_PLAYED}`).all().map(r => r.id)));
 }
 
 export function lifetime(db) {
-  return memo(db, 'lifetime', () => {
+  return libraryMemo(db, 'lifetime', () => {
     const tot = db.prepare(`SELECT
         COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) total,
         COUNT(DISTINCT e.game_id) games,
@@ -544,7 +682,7 @@ function yearStory(db, y, { est, newGames, finished }) {
 
 export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include' } = {}) {
   const y = Number(year);
-  return memo(db, `year:${y}:${weekStartsOn}:${estimates}`, () => {
+  return libraryMemo(db, `year:${y}:${weekStartsOn}:${estimates}`, () => {
     const s = computeStats(db, { range: `year:${y}`, group: 'month', weekStartsOn, estimates });
     const from = `${y}-01-01`;
     const to = `${y}-12-31`;
@@ -671,7 +809,7 @@ export function firstPlayedIn(db, { fromDay, toDay, platform = null, gameId = nu
  */
 export function periodHighlights(db, { range = '30d', platform = null, gameId = null, weekStartsOn = 1, now, limit = 12 } = {}) {
   // an explicit `now` is part of the key; without one the answer holds until the next write (or day), like computeStats
-  return memo(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}`, () => {
+  return (gameId || now ? memo : libraryMemo)(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}`, () => {
     const { from, to } = resolveRange(range, now ?? Date.now(), weekStartsOn);
     const fromDay = dayKey(from); const toDay = dayKey(to);
     const pf = platform ? 'AND e.platform = ?' : '';

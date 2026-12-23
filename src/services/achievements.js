@@ -15,7 +15,7 @@
 //   3. else none
 
 import { scanRows } from '../util.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
+import { listMemo, SMALL, unmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
 export const ACH_SLACK = 10 * 60_000;
@@ -212,6 +212,8 @@ export function importAchievements(db, entryId, items, { now = Date.now(), sourc
 
 // ---------------------------------------------------------------- summaries
 const pct = (n, total) => (total ? Math.floor((n * 1000) / total) / 10 : 0);
+/** More copies than this asked for at once are most of a library. */
+const MANY = 200;
 const SUMMARY = `SELECT a.entry_id, COUNT(*) total, SUM(a.unlocked) unlocked,
     SUM(a.points) points_total, SUM(CASE WHEN a.unlocked = 1 THEN a.points ELSE 0 END) points,
     MAX(CASE WHEN a.unlocked = 1 THEN a.unlocked_at END) last_unlocked_at,
@@ -248,6 +250,10 @@ export function summaryOf(r, fetchedAt = null, reported = null) {
   };
 }
 
+const summaryRows = (db, where, ...args) => new Map(db.prepare(`${SUMMARY} ${where} GROUP BY a.entry_id`).all(...args).map((r) => [r.entry_id, r]));
+/** Every list's aggregate row, added up once until one changes (each time on a very small heap: a row a copy is a lot to hold there): Map entry id -> row. */
+const everySummary = (db) => (SMALL ? summaryRows(db, '') : listMemo(db, 'ach-summaries', () => summaryRows(db, '')));
+
 /**
  * Summaries for entries (rows with id, ach_v, ach_at, ach_total, meta): Map(entry id -> summary | null). null =
  * never read (or the platform has no achievements, or its read failed: none stored though the
@@ -256,7 +262,8 @@ export function summaryOf(r, fetchedAt = null, reported = null) {
 export function entrySummaries(db, entries) {
   const list = [...entries];
   if (!list.length) return new Map();
-  const rows = new Map(db.prepare(`${SUMMARY} WHERE a.entry_id IN (SELECT value FROM json_each(?)) GROUP BY a.entry_id`).all(JSON.stringify(list.map((e) => e.id))).map((r) => [r.entry_id, r]));
+  // a library's worth at once is counted for every copy, and kept until a list changes
+  const rows = list.length > MANY ? everySummary(db) : summaryRows(db, 'WHERE a.entry_id IN (SELECT value FROM json_each(?))', JSON.stringify(list.map((e) => e.id)));
   return new Map(list.map((e) => [e.id, rows.has(e.id) || (e.ach_v > 0 && !reportsUnlocks(e)) ? summaryOf(rows.get(e.id), e.ach_at ?? null, e.ach_total ?? null) : null]));
 }
 
@@ -457,7 +464,7 @@ const bucketOf = (p) => (p <= 0 ? 0 : p >= 100 ? 5 : p < 25 ? 1 : p < 50 ? 2 : p
  * unlocks, games completed in it, all-time totals and how complete the played games are.
  */
 export function achievementStats(db, { range = '30d', group, platform = null, weekStartsOn = 1, now = Date.now(), limit = 10 } = {}) {
-  return memo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}`, () => {
+  return unmarkedMemo(db, `ach-stats:${range}:${group}:${platform}:${weekStartsOn}:${limit}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     const pf = platform ? 'AND e.platform = ?' : '';
@@ -491,13 +498,16 @@ export function achievementStats(db, { range = '30d', group, platform = null, we
         if (r.grade in grades) grades[r.grade]++;
       }
     }
-    const rarest = db.prepare(`SELECT a.*, e.platform, e.game_id, gm.title, gm.cover_url FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id
+    // (named one by one, not a.*: a kept answer reads only what changes it)
+    const rarest = db.prepare(`SELECT a.ach_id, a.entry_id, a.name, a.description, a.icon_url, a.icon_locked_url, a.unlocked, a.unlocked_at, a.rarity, a.points, a.grade, a.hidden, a.group_id, e.platform, e.game_id, gm.title, gm.cover_url FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games gm ON gm.id = e.game_id
       WHERE e.excluded = 0 ${pf} AND a.unlocked = 1 AND a.unlocked_at BETWEEN ? AND ? AND a.rarity IS NOT NULL ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT ?`).all(...pa, from, to, limit)
       .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url ?? null }));
 
     // per entry: completion, all-time totals, games completed in the range
-    const per = db.prepare(`SELECT s.*, e.game_id, e.platform, e.ach_at, e.ach_total, gm.title, gm.cover_url, ${PLAYED_SQL.replace(/(playtime_min|last_played_at)/g, 'e.$1')} played
-      FROM (${SUMMARY} GROUP BY a.entry_id) s JOIN entries e ON e.id = s.entry_id JOIN games gm ON gm.id = e.game_id WHERE e.excluded = 0 ${pf}`).all(...pa);
+    // (every list is added up once until one changes; the copies they are of are read each time)
+    const lists = everySummary(db);
+    const per = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ach_at, e.ach_total, gm.title, gm.cover_url, ${PLAYED_SQL.replace(/(playtime_min|last_played_at)/g, 'e.$1')} played
+      FROM entries e JOIN games gm ON gm.id = e.game_id WHERE e.excluded = 0 ${pf} ORDER BY e.id`).all(...pa).flatMap((e) => (lists.has(e.id) ? [{ ...lists.get(e.id), ...e }] : []));
     const totals = { unlocked: 0, total: 0, percent: 0, points: 0, points_total: 0, grades: Object.fromEntries(GRADES.map((x) => [x, 0])), entries: 0, completed: 0 };
     const buckets = BUCKETS.map(([min, max, lbl]) => ({ label: lbl, min, max, count: 0 }));
     const completed = [];

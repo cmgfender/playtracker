@@ -27,7 +27,7 @@
 
 import { knownLaunch, localDay } from './release-evidence.js';
 import { tx, libraryLease } from '../db.js';
-import { HttpError } from '../util.js';
+import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay } from './stats.js';
 
@@ -633,21 +633,21 @@ export function evidenceFor(entry, account, trackingStart) {
  * its stored evidence. Safe to call repeatedly (e.g. after enrichment adds anchors).
  */
 export function reinferEntry(db, entryId, { account = null, load = null, settings = null, style } = {}) {
-  const entry = db.prepare('SELECT * FROM entries WHERE id = ?').get(entryId);
+  const entry = prepared(db, 'SELECT * FROM entries WHERE id = ?').get(entryId);
   if (!entry) return null;
   const h = JSON.parse(entry.hist || '{}');
   // "looks right" keeps the confirmed estimate exactly: its rows are saved with the answer the
   // first time it is re-dated, and put back as they are while they still add up to the history
   const manual = h.manual;
   if (manual?.confirmed && !manual.chunks) {
-    const rows = db.prepare("SELECT kind, minutes, window_start, window_end, note FROM sessions WHERE entry_id = ? AND source = 'inferred' ORDER BY id").all(entryId);
+    const rows = prepared(db, "SELECT kind, minutes, window_start, window_end, note FROM sessions WHERE entry_id = ? AND source = 'inferred' ORDER BY id").all(entryId);
     if (rows.some((r) => r.kind === 'estimate') && rows.reduce((a, r) => a + r.minutes, 0) === entry.baseline_min) {
       manual.chunks = rows.filter((r) => r.kind === 'estimate').map((r) => [r.window_start, r.window_end, r.minutes, r.note === 'Recent play before tracking' ? 'recent' : 'history']);
       manual.undated = rows.filter((r) => r.kind === 'baseline').reduce((a, r) => a + r.minutes, 0);
     }
   }
-  db.prepare("DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
-  const acc = account || (entry.account_id ? db.prepare('SELECT state FROM accounts WHERE id = ?').get(entry.account_id) : null);
+  prepared(db, "DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
+  const acc = account || (entry.account_id ? prepared(db, 'SELECT state FROM accounts WHERE id = ?').get(entry.account_id) : null);
   const accountObj = acc ? { state: typeof acc.state === 'string' ? JSON.parse(acc.state || '{}') : acc.state } : null;
   const ev = evidenceFor(entry, accountObj, entry.first_seen_at);
   // Keep the original file intact for review. Only bound automatic estimates
@@ -684,12 +684,12 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   // hours assumed for a game its platform reports no time for (services/assumed.js): the dates may
   // be good, the hours are a guess, and every chart says so
   const assumed = entry.account_id == null && String(entry.ext_id).startsWith('assumed:');
-  const ins = db.prepare(`INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, confidence, note, basis, created_at)
+  const ins = prepared(db, `INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, confidence, note, basis, created_at)
     VALUES (?, 'inferred', ?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const c of res.chunks) ins.run(entryId, 'estimate', c.minutes, c.start, c.end, c.confidence, assumed ? 'Hours assumed from achievements' : c.why === 'recent' ? 'Recent play before tracking' : 'Estimated from history', assumed ? 'assumed' : c.basis ?? null, now);
   if (res.undated > 0) ins.run(entryId, 'baseline', res.undated, null, ev.trackingStart, null, 'Undated history', null, now);
   h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated, estimated: res.chunks.reduce((a, c) => a + c.minutes, 0), at: now };
-  db.prepare('UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
+  prepared(db, 'UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
   return res;
 }
 
@@ -705,8 +705,11 @@ export function createDayLoad(db, batchIds, { dailyCap = 720 } = {}) {
   const rows = db.prepare(`SELECT day, SUM(minutes) m FROM play_days WHERE excluded = 0
     AND NOT (estimated = 1 AND entry_id IN (SELECT value FROM json_each(?))) GROUP BY day`).all(JSON.stringify([...batchIds]));
   for (const r of rows) map.set(r.day, r.m);
+  // (asked for the same days again for every game: their names are worked out once)
+  const names = new Map();
+  const nameOf = (t) => { let k = names.get(t); if (!k) names.set(t, k = dayKeyOf(t)); return k; };
   return {
-    room: (t) => Math.max(0, dailyCap - (map.get(dayKeyOf(t)) || 0)),
+    room: (t) => Math.max(0, dailyCap - (map.get(nameOf(t)) || 0)),
     add: (chunks) => {
       // spread exactly as the chart rollups will spread the estimate rows
       for (const c of chunks) {
@@ -781,7 +784,7 @@ export function reinferPending(db, { limit = 100000, log, settings = null } = {}
 
 /** Merge new evidence into an entry's hist JSON (without re-inferring). */
 export function mergeEvidence(db, entryId, patch) {
-  const row = db.prepare('SELECT hist FROM entries WHERE id = ?').get(entryId);
+  const row = prepared(db, 'SELECT hist FROM entries WHERE id = ?').get(entryId);
   if (!row) return;
   const h = JSON.parse(row.hist || '{}');
   for (const [k, v] of Object.entries(patch)) {
@@ -790,5 +793,5 @@ export function mergeEvidence(db, entryId, patch) {
     if (k === 'anchors') h.anchors = [...new Set([...(h.anchors || []), ...v])].sort((a, b) => a - b).slice(-500);
     else h[k] = v;
   }
-  db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), entryId);
+  prepared(db, 'UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), entryId);
 }

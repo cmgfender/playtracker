@@ -25,6 +25,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../../src/server.js';
 import { openDb } from '../../src/db.js';
 import { resolveDbFile } from '../../src/env.js';
+import { servedPage as page } from './helpers/served-page.js';
 import * as H from './helpers/server-db-harness.js';
 import { buildLegacyV1, LEGACY, LEGACY_TOKEN } from './helpers/server-db-legacy.js';
 
@@ -36,6 +37,7 @@ const NOW = Date.now(); // captured once; every relative time below derives from
 after(() => H.cleanupTmp());
 
 const readPublic = (f) => fs.readFileSync(path.join(H.PUBLIC, f));
+const servedPage = () => Buffer.from(page());
 const ok = (r, what) => { assert.equal(r.status, 200, `${what}: HTTP ${r.status} ${r.text?.slice(0, 300)}`); return r.json; };
 
 // =====================================================================================
@@ -45,7 +47,7 @@ describe('SPA and static files (real server process)', () => {
   before(async () => {
     const dir = H.tmpDir();
     srv = await H.startServer({ env: { PORT: String(await H.freePort()), PLAYTRACKER_DATA: dir, TZ: 'UTC' } });
-    index = readPublic('index.html');
+    index = servedPage();
   });
   after(async () => { await srv?.stop(); });
 
@@ -89,7 +91,7 @@ describe('SPA and static files (real server process)', () => {
   });
 
   test('every file the shell, the manifest and the scripts reference exists with the right type and exact content', async () => {
-    const html = index.toString();
+    const html = readPublic('index.html').toString();
     const refs = new Set([...html.matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1]));
     const manifest = JSON.parse(readPublic('manifest.webmanifest').toString());
     for (const i of manifest.icons) refs.add(i.src);
@@ -129,6 +131,23 @@ describe('SPA and static files (real server process)', () => {
     }
   });
 
+  test('the page names each script by its content: those are kept for good, and an old name gets the file of today, unkept', async () => {
+    const page = (await H.rawRequest(srv.port, '/library')).body.toString();
+    const map = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(page)[1]).imports;
+    assert.ok(page.indexOf('importmap') < page.indexOf('modulepreload'), 'the map comes before anything that loads a module');
+    assert.ok(!map['/sw.js'], 'the worker keeps its one address');
+    const preloads = [...page.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => m[1]);
+    assert.ok(preloads.length > 30 && !preloads.some((p) => p.startsWith('/sharecard.js')), 'the opening scripts, not the ones that wait');
+    for (const p of [...preloads, ...[...page.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1])]) {
+      const r = await H.rawRequest(srv.port, p);
+      assert.equal(r.status, 200, p);
+      assert.match(r.headers['cache-control'], /immutable/, p);
+      assert.deepEqual(r.body, readPublic(p.slice(1).split('?')[0]), p);
+      if (p.includes('.js')) assert.equal(map[p.split('?')[0]], p, 'preloaded under the name it is imported by');
+    }
+    for (const p of ['/app.js?v=old', '/app.js?v=', '/sw.js?v=x', '/index.html?v=x', '/library?v=x']) assert.doesNotMatch((await H.rawRequest(srv.port, p)).headers['cache-control'], /immutable/, p);
+  });
+
   test('a matching ETag gets 304 with no body; a stale one gets the full file', async () => {
     for (const p of ['/app.js', '/', '/icon-192.png']) {
       const first = await H.rawRequest(srv.port, p);
@@ -158,7 +177,7 @@ describe('SPA and static files (real server process)', () => {
 
   test('brotli is preferred, gzip is the fallback, identity otherwise - and every body decodes to the exact file', async () => {
     for (const f of ['app.js', 'pages.js', 'pages/game.js', 'app.css', 'index.html', 'icon.svg', 'manifest.webmanifest']) {
-      const want = readPublic(f);
+      const want = f === 'index.html' ? servedPage() : readPublic(f);
       const url = f === 'index.html' ? '/' : `/${f}`;
       const br = await H.rawRequest(srv.port, url, { headers: { 'accept-encoding': 'gzip, deflate, br' } });
       assert.equal(br.headers['content-encoding'], 'br', `${f} br`);
@@ -822,7 +841,7 @@ describe('restarts and durability (password-protected real server)', () => {
   test('with a password the app shell still loads (login screen) but data needs credentials', async () => {
     const shell = await H.rawRequest(srv.port, '/library');
     assert.equal(shell.status, 200);
-    assert.deepEqual(shell.body, readPublic('index.html'));
+    assert.deepEqual(shell.body, servedPage());
     assert.equal((await H.rawRequest(srv.port, '/app.js')).status, 200);
     assert.equal((await srv.api('/api/v1/games')).status, 401);
     assert.equal((await srv.api('/api/v1/stats')).status, 401);

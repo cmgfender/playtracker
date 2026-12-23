@@ -63,13 +63,28 @@ function matchKey(key, g, igdbKey) {
   return d < 0 && named ? { hit: best, how: 'title' } : null;
 }
 
+const HUB_IDS = new Set(WITH_HUBS.flatMap((f) => f.hubs.flatMap((hub) => [...hub.idset])));
+const NOWHERE = Symbol('nowhere');
+const placed = new Map(); // what a title was found to be (findEntry), by all that decides it: the same every time
+
 /**
  * What a game is in the curated franchises: { f, e, how: title|version|test|bonus } or
  * { f, hub, how: 'hub' }, or null. `g`: { title, igdb_name, release_year, ids: ['steam:1938090', …] }.
  */
 export function entryOf(g) {
   const ids = g.ids || [];
-  for (const f of WITH_HUBS) for (const hub of f.hubs) if (ids.some((id) => hub.idset.has(id))) return { f, hub, how: 'hub' };
+  if (ids.some((id) => HUB_IDS.has(id))) for (const f of WITH_HUBS) for (const hub of f.hubs) if (ids.some((id) => hub.idset.has(id))) return { f, hub, how: 'hub' };
+  const played = g.played_from ?? (g.first_day ? Number(g.first_day.slice(0, 4)) : null);
+  const key = JSON.stringify([g.title, g.igdb_name, g.release_year, played, new Date().getFullYear()]);
+  let hit = placed.get(key);
+  if (hit === undefined) {
+    if (placed.size >= 10_000) placed.clear();
+    placed.set(key, hit = findEntry(g) ?? NOWHERE);
+  }
+  return hit === NOWHERE ? null : hit;
+}
+
+function findEntry(g) {
   const igdbKey = g.igdb_name ? normalizeTitle(yearless(g.igdb_name)) : null;
   const as = (m, how) => m && { f: m.hit.f, e: m.hit.e, how: how || m.how };
   const title = yearless(g.title);

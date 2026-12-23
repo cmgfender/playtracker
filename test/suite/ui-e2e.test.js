@@ -1369,7 +1369,7 @@ describe('Vestigo web UI (no password)', UI, () => {
         assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#yt-f .btn.primary')).color), 'rgb(11, 13, 18)', 'dark text on a cyan button');
         clean(h);
         // reload with app.js blocked: only the pre-paint script in index.html runs, and it already has the dark ink
-        await page.route('**/app.js', (r) => r.abort());
+        await page.route('**/app.js*', (r) => r.abort());
         await page.reload();
         const pre = await root(page);
         assert.deepEqual({ ...pre, ink: /^#[0-9a-f]{6}$/.test(pre.ink) }, { accent: '#22d3ee', on: 'dark', onAccent: '#0b0d12', ink: true }, 'no white flash before the app starts');

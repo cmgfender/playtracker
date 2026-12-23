@@ -1,7 +1,9 @@
 // Who belongs to which legend: every game of the library with its series, makers, generation, trends
 // and platforms, and how much of it was played in which year. Worked out once until the next write.
 
-import { memo, dayKey } from '../stats.js';
+import { libraryMemo, dayKey } from '../stats.js';
+import { playMonths, gameYears } from '../play-months.js';
+import { achievementTotals } from '../ach-totals.js';
 import { franchiseIndex } from '../franchises.js';
 import { libraryGames } from '../franchises/library.js';
 import { slug } from '../franchises/catalog.js';
@@ -34,7 +36,7 @@ const STUDIO_MIN_GAMES = 3;
  * genEnds: Map generation id -> the day it ended for you (null: still going).
  */
 export function membership(db, { now = Date.now() } = {}) {
-  return memo(db, `legends:members:${dayKey(now)}`, () => {
+  return libraryMemo(db, `legends:members:${dayKey(now)}`, () => {
     const { games, units, seriesNames, seriesSets } = careerGames(db, { now });
     const tags = new Map(); // game id -> { developer: [], publisher: [], platform: [], genre: [], theme: [] }
     for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('developer', 'publisher', 'platform', 'genre', 'theme')").all()) {
@@ -83,21 +85,22 @@ export function membership(db, { now = Date.now() } = {}) {
  * Its games are the same objects membership() hands out (it builds on this), so the two always agree.
  */
 export function careerGames(db, { now = Date.now() } = {}) {
-  return memo(db, `legends:core:${dayKey(now)}`, () => {
+  return libraryMemo(db, `legends:core:${dayKey(now)}`, () => {
     // (a game only on your wish list is no part of your career: it is left out)
     const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, years: [], dated: 0 }]));
     // dated play, by game and year
-    for (const r of db.prepare(`SELECT game_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-        FROM play_days WHERE excluded = 0 GROUP BY game_id, y ORDER BY game_id, y`).all()) {
+    for (const part of gameYears(db)) for (const r of part) {
       const g = games.get(r.game_id);
       if (!g) continue;
-      g.years.push({ year: Number(r.y), minutes: r.m, estimated: r.e, first: r.f, last: r.l, days: r.d });
+      const year = Number(r.y); const y = g.years.at(-1);
+      // (a year with days in both parts)
+      if (y?.year === year) { y.minutes += r.m; y.estimated += r.e; y.last = r.l; y.days += r.d; } else g.years.push({ year, minutes: r.m, estimated: r.e, first: r.f, last: r.l, days: r.d });
       g.dated += r.m;
     }
     // lifetime minutes by platform, and achievements unlocked
     for (const g of games.values()) { g.plat = new Map(); g.unlocked = 0; }
     for (const r of db.prepare('SELECT game_id, platform, SUM(playtime_min) m FROM entries WHERE excluded = 0 GROUP BY game_id, platform').all()) games.get(r.game_id)?.plat.set(r.platform, r.m);
-    for (const r of db.prepare('SELECT e.game_id, SUM(a.unlocked) u FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 GROUP BY e.game_id').all()) { const g = games.get(r.game_id); if (g) g.unlocked = r.u || 0; }
+    for (const r of achievementTotals(db)) { const g = r.excluded ? null : games.get(r.game_id); if (g) g.unlocked += r.unlocked || 0; }
     const seriesSets = new Map();
     const put = (_kind, id, gameId) => { if (!seriesSets.has(id)) seriesSets.set(id, []); seriesSets.get(id).push(gameId); };
     const sets = { series: seriesSets };
@@ -226,12 +229,11 @@ const dayOf = (ms) => { if (ms == null) return null; const d = new Date(ms); ret
  */
 function placeGenerations(db, games, tags, sets) {
   const months = new Map(); // entry id -> [{ ym, m, e, f, l, d }]
-  for (const r of db.prepare(`SELECT entry_id, substr(day, 1, 7) ym, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-      FROM play_days WHERE excluded = 0 GROUP BY entry_id, ym ORDER BY entry_id, ym`).all()) {
+  for (const r of playMonths(db)) {
     if (!months.has(r.entry_id)) months.set(r.entry_id, []);
     months.get(r.entry_id).push(r);
   }
-  const unlocks = new Map(db.prepare('SELECT entry_id, SUM(unlocked) u FROM achievements GROUP BY entry_id').all().map((r) => [r.entry_id, r.u || 0]));
+  const unlocks = new Map(achievementTotals(db).map((r) => [r.entry_id, r.unlocked || 0]));
   const byGame = new Map();
   for (const e of db.prepare('SELECT id, game_id, platform, meta, playtime_min, last_played_at FROM entries WHERE excluded = 0').all()) {
     if (!games.has(e.game_id)) continue;

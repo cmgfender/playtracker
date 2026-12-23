@@ -4,6 +4,7 @@
 // left out, as everywhere), hidden games included: hiding a game takes it out of the library view,
 // not out of what you earned.
 import { entrySummaries, itemOf } from './achievements.js';
+import { unlockMemo } from './stats.js';
 
 /**
  * { totals: { unlocked, total, percent, points, points_total, platinum, games (with a list), games_unlocked (with an unlock), completed },
@@ -61,21 +62,22 @@ export function achievementOverview(db, { limit = 12 } = {}) {
   completed.length = 0;
   completed.push(...byGame.values());
   completed.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0));
-  const rows = (where, order) => db.prepare(`SELECT a.*, e.platform, e.game_id, g.title, g.cover_url FROM achievements a
+  const rows = (where, order, ...args) => db.prepare(`SELECT a.*, e.platform, e.game_id, g.title, g.cover_url FROM achievements a
     JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-    WHERE e.excluded = 0 AND a.unlocked = 1 ${where} ORDER BY ${order} LIMIT ?`).all(limit)
+    WHERE e.excluded = 0 AND a.unlocked = 1 ${where} ORDER BY ${order} LIMIT ?`).all(...args, limit)
     .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url }));
   return {
     totals,
     platforms,
     recent: rows('AND a.unlocked_at IS NOT NULL', 'a.unlocked_at DESC, a.id DESC'),
     // the rarest: at most two from one game, or one big list (a 360 city builder) fills the whole card
-    rarest: db.prepare(`SELECT * FROM (SELECT a.*, e.platform, e.game_id, g.title, g.cover_url,
+    // (which ones they are stands until an unlock or a copy changes; what they say is read each time)
+    rarest: unlockMemo(db, `ach-rarest:${limit}`, () => db.prepare(`SELECT id FROM (SELECT a.id, a.rarity, a.unlocked_at,
         ROW_NUMBER() OVER (PARTITION BY e.game_id ORDER BY a.rarity ASC, a.unlocked_at DESC, a.id) per_game
-      FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
+      FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND a.unlocked = 1 AND a.rarity IS NOT NULL) WHERE per_game <= 2
-      ORDER BY rarity ASC, unlocked_at DESC, id LIMIT ?`).all(limit)
-      .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url })),
+      ORDER BY rarity ASC, unlocked_at DESC, id LIMIT ?`).all(limit).map((r) => r.id))
+      .flatMap((id) => rows('AND a.id = ?', 'a.id', id)),
     closest: closest.slice(0, limit),
     completed: completed.slice(0, limit * 2),
   };

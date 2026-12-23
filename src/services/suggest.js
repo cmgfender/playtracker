@@ -18,7 +18,9 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // with seeded weights instead. The aggregates come from indexed SQL (entries, the per-day rollup,
 // achievements, session-length frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
-import { memo, dayKey, parseDay, addDays, playedGameIds } from './stats.js';
+import { memo, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
+import { achievementTotals } from './ach-totals.js';
+import { gameDays } from './play-months.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -74,7 +76,15 @@ function hash01(seed, n) {
 function libraryRows(db, now) {
   return memo(db, `suggest-rows:${dayKey(now)}`, () => {
     const d60 = dayKey(addDays(now, -59)); const d14 = dayKey(addDays(now, -13)); const d3 = dayKey(addDays(now, -2));
-    const rows = db.prepare(`WITH e AS (
+    // what your copies, their play and their unlocks add up to, a game; the games themselves are read each time
+    const sums = ownedMemo(db, `suggest-sums:${dayKey(now)}`, () => {
+      const days = gameDays(db); const lists = new Map();
+      for (const a of achievementTotals(db)) {
+        if (a.excluded) continue;
+        const l = lists.get(a.game_id);
+        if (l) { l.total += a.total; l.unlocked += a.unlocked; } else lists.set(a.game_id, { total: a.total, unlocked: a.unlocked });
+      }
+      return new Map(db.prepare(`WITH e AS (
         SELECT game_id, MIN(excluded) all_excluded,
           SUM(CASE WHEN excluded = 0 THEN playtime_min ELSE 0 END) minutes,
           GROUP_CONCAT(DISTINCT CASE WHEN excluded = 0 THEN platform END) platforms,
@@ -84,30 +94,33 @@ function libraryRows(db, now) {
         FROM entries GROUP BY game_id),
       r AS (SELECT game_id, SUM(minutes) m60, SUM(CASE WHEN day >= ? THEN minutes ELSE 0 END) m14,
           SUM(CASE WHEN day >= ? THEN minutes ELSE 0 END) m3, MAX(day) last_tracked
-        FROM play_days WHERE excluded = 0 AND estimated = 0 AND day >= ? GROUP BY game_id),
-      d AS (SELECT game_id, MAX(day) last_day FROM play_days INDEXED BY play_days_game WHERE excluded = 0 GROUP BY game_id),
-      a AS (SELECT en.game_id, COUNT(*) total, SUM(ac.unlocked) unlocked FROM achievements ac JOIN entries en ON en.id = ac.entry_id WHERE en.excluded = 0 GROUP BY en.game_id)
-      SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at, COALESCE(g.beaten_on, g.completed_on) finished_on,
-        e.all_excluded, e.minutes, e.platforms, e.lp, e.added, e.steam_app,
-        COALESCE(r.m60, 0) m60, COALESCE(r.m14, 0) m14, COALESCE(r.m3, 0) m3, r.last_tracked, d.last_day,
-        a.total ach_total, a.unlocked ach_unlocked, gm.ttb_main
-      FROM games g JOIN e ON e.game_id = g.id LEFT JOIN r ON r.game_id = g.id LEFT JOIN d ON d.game_id = g.id LEFT JOIN a ON a.game_id = g.id
-        LEFT JOIN game_meta gm ON gm.game_id = g.id`).all(d14, d3, d60);
+        FROM play_days WHERE excluded = 0 AND estimated = 0 AND day >= ? GROUP BY game_id)
+      SELECT e.*, COALESCE(r.m60, 0) m60, COALESCE(r.m14, 0) m14, COALESCE(r.m3, 0) m3, r.last_tracked
+      FROM e LEFT JOIN r ON r.game_id = e.game_id`).all(d14, d3, d60)
+      .map(({ game_id, ...sum }) => [game_id, { ...sum, last_day: days.get(game_id)?.last ?? null, ach_total: lists.get(game_id)?.total ?? null, ach_unlocked: lists.get(game_id)?.unlocked ?? null }]));
+    });
+    const rows = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at,
+        COALESCE(g.beaten_on, g.completed_on) finished_on, gm.ttb_main
+      FROM games g LEFT JOIN game_meta gm ON gm.game_id = g.id ORDER BY g.id`).all()
+      .flatMap((g) => (sums.has(g.id) ? [{ ...g, ...sums.get(g.id) }] : []));
     // typical session length: tracked sessions with real times or a sync window of a day or so
     // (a weekly sync's delta is a week of play, not a session), one row per distinct length
-    const freq = db.prepare(`SELECT e.game_id, s.minutes m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id
-      WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
-        AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ?)
-      GROUP BY e.game_id, s.minutes ORDER BY e.game_id, s.minutes`).all(30 * HOUR);
-    const byGame = new Map(); const all = new Map();
-    for (const f of freq) {
-      let l = byGame.get(f.game_id);
-      if (!l) byGame.set(f.game_id, l = []);
-      l.push([f.m, f.n]);
-      all.set(f.m, (all.get(f.m) || 0) + f.n);
-    }
-    const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
-    const overall = median([...all].sort((a, b) => a[0] - b[0]));
+    const { lengths, overall } = sittingMemo(db, 'suggest-lengths', () => {
+      const freq = db.prepare(`SELECT e.game_id, s.minutes m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id
+        WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
+          AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ?)
+        GROUP BY e.game_id, s.minutes ORDER BY e.game_id, s.minutes`).all(30 * HOUR);
+      const byGame = new Map(); const all = new Map();
+      for (const f of freq) {
+        let l = byGame.get(f.game_id);
+        if (!l) byGame.set(f.game_id, l = []);
+        l.push([f.m, f.n]);
+        all.set(f.m, (all.get(f.m) || 0) + f.n);
+      }
+      const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
+      const overall = median([...all].sort((a, b) => a[0] - b[0]));
+      return { lengths, overall };
+    });
     const played = playedGameIds(db);
     const conflicts=catalogConflicts(db);
     for (const row of rows) {

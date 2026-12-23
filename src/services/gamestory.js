@@ -3,7 +3,7 @@
 // `parts` the page links and formats: text, { g, t } a game, { l, t } a link, { d, p } a date, { b } a figure.
 // Play dated from history before tracking is told by the month, with "around".
 
-import { memo, dayKey, playedGameIds } from './stats.js';
+import { libraryMemo, dayKey, playedGameIds } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { fmtMinutes } from '../util.js';
@@ -21,7 +21,7 @@ const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStat
 
 /** Every game's place: by lifetime minutes, by the minutes of each year, by the minutes on each platform. */
 function places(db, now) {
-  return memo(db, `gamestory:places:${dayKey(now)}`, () => {
+  return libraryMemo(db, `gamestory:places:${dayKey(now)}`, () => {
     const m = careerGames(db, { now });
     const played = [...m.games.values()].filter((g) => g.minutes > 0).sort((a, b) => b.minutes - a.minutes || a.id - b.id);
     const rank = new Map(played.map((g, i) => [g.id, i + 1]));

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
 import { openDb, plannerStats } from '../src/db.js';
-import { memo, dayKey, dataVersion } from '../src/services/stats.js';
+import { memo, libraryMemo, dayKey, dataVersion } from '../src/services/stats.js';
 import { libraryGames } from '../src/services/franchises/library.js';
 import { historyContext } from '../src/services/histcontext.js';
 
@@ -164,6 +164,7 @@ describe('slow reads are prepared again after a change', () => {
       const p = f.app.prepare;
       const timed = async (fn) => { const t = performance.now(); await fn(); return performance.now() - t; };
       p.begin(); p.end(); // a request just came in
+      assert.ok(await timed(() => p.holdBack({ quiet: 60_000, most: 30_000 })(100)) < 1500, 'an answer that takes little in all is not held');
       assert.ok(await timed(() => p.holdBack({ quiet: 200, most: 2000 })(500)) >= 150, 'waits until the page has what it asked for');
       p.begin(); p.end();
       assert.ok(await timed(() => p.holdBack({ quiet: 60_000, most: 100 })(500)) < 1500, 'a busy server still answers it');
@@ -203,7 +204,7 @@ describe('slow reads are prepared again after a change', () => {
       f.app.rebuildRollups();
       assert.equal(await p.run(), true);
       let computed = false;
-      memo(f.db, `gamestory:places:${dayKey(Date.now())}`, () => { computed = true; return null; });
+      libraryMemo(f.db, `gamestory:places:${dayKey(Date.now())}`, () => { computed = true; return null; });
       assert.equal(computed, false, 'warmed: the places every game page shares are ready');
       // and a game page answers the same as it would have
       const id = f.db.prepare('SELECT game_id FROM entries').get().game_id;

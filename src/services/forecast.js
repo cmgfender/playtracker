@@ -3,7 +3,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // would take. Both rest on IGDB's typical time to beat, scaled by how this player's finished games
 // compared with it (see paceStats), and on tracked play only: estimated history has no pace.
 
-import { memo, filter, dayKey } from './stats.js';
+import { memo, libraryMemo, filter, dayKey } from './stats.js';
 import { paceStats } from './insights.js';
 import { fmtMinutes } from '../util.js';
 import { assumedSql } from './assumed.js';
@@ -139,7 +139,7 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
  * many games a month are added and how many finished.
  */
 export function backlogReality(db, { now = Date.now() } = {}) {
-  return memo(db, `backlog-reality:${dayKey(now)}`, () => {
+  return libraryMemo(db, `backlog-reality:${dayKey(now)}`, () => {
     const pace = paceRatio(db);
     const rows = db.prepare(`SELECT g.id, m.ttb_main, m.ttb_extra,
         (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes

@@ -17,7 +17,7 @@ import { copyVersion, absenceVersion } from './copy-review.js';
 // A game's own checkup (gameCheckup) is every fill and finding for that one game, plus what
 // Vestigo knows about it and where each fact comes from.
 // =====================================================================
-import { keptMemo, playedGameIds } from './stats.js';
+import { keptMemo, playedGameIds, keptUnmarkedMemo } from './stats.js';
 import { dayOf, compareDates, checkDates, DATE_FIELDS } from './statusdates.js';
 import { entrySummaries, combineSummaries } from './achievements.js';
 import { lastPlayOf, stillPlaying } from './status.js';
@@ -67,7 +67,7 @@ function playthroughStart(e) {
  */
 export function firstPlays(db, { gameId = null } = {}) {
   const one = gameId != null;
-  return keptMemo(db, `lib-first-plays:${gameId}`, () => {
+  return (one ? keptMemo : keptUnmarkedMemo)(db, `lib-first-plays:${gameId}`, () => {
     const w = one ? 'AND e.game_id = ?' : '';
     const args = one ? [gameId] : [];
     const entries = db.prepare(`SELECT e.id, e.game_id, e.account_id, e.ext_id, e.platform, e.title, e.playtime_min, e.baseline_min, e.first_played_at, e.last_played_at, e.first_seen_at, e.meta, e.hist
