@@ -13,7 +13,7 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { dayKey, playedGameIds, keptMemo, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
+import { dayKey, isKept, playedGameIds, keptMemo, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
 import { franchiseIndex, franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership, unitGame, careerGames } from './legends/members.js';
@@ -105,10 +105,14 @@ function offConsole(places, total) {
  */
 export const topSeries = (db, { now = Date.now() } = {}) => libraryMemo(db, `legends:series-top:${dayKey(now)}`, () => franchiseList(db, { now, limit: 8 }));
 
+const homeKey = (today, eras, settings) => `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`;
+/** Is the Legends page's answer there already (isKept)? */
+export const legendsKept = (db, settings, { now = Date.now() } = {}) => isKept(db, homeKey(dayKey(now), listEras(settings), settings));
+
 export function legends(db, settings, { now = Date.now() } = {}) {
   const today = dayKey(now);
   const eras = listEras(settings);
-  return keptLibraryMemo(db, `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`, () => {
+  return keptLibraryMemo(db, homeKey(today, eras, settings), () => {
     // (the games first, then the series, whose index can go before the rest: on a very small server they do not all fit)
     careerGames(db, { now });
     const fr = topSeries(db, { now });

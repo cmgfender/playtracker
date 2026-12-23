@@ -6,7 +6,7 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { achievementOverview } from '../../services/achoverview.js';
 import { facts } from '../../services/facts.js';
 import { finishForecast, backlogReality } from '../../services/forecast.js';
-import { milestones, MARKS, CATEGORIES } from '../../services/milestones.js';
+import { milestones, milestonesKept, MARKS, CATEGORIES } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex, franchiseList, franchiseDetail } from '../../services/franchises.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
@@ -213,7 +213,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/stats/milestones', async (c) => {
     const category = c.query.category || null;
     if (category && !CATEGORIES.includes(category)) throw new HttpError(400, `category must be one of ${CATEGORIES.join(', ')}`);
-    await inTurns([() => franchiseIndex(db)], c.pause); // a second or more on a big library: others are answered halfway
+    if (!milestonesKept(db)) await inTurns([() => franchiseIndex(db)], c.pause); // a second or more on a big library: others are answered halfway
     return milestones(db, { limit: clamp(c.query.limit, 60, 1, 1000), all: c.query.all === 'true', category });
   }, {
     summary: 'Career milestones: the round numbers of your whole history, tracked and estimated, each with the day it was reached as precisely as the evidence allows, and the ones coming up. '
