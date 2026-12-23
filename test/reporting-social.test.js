@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
-import { mastodon, bluesky, words } from '../src/reporting/social.js';
+import { mastodon, bluesky, discord, words } from '../src/reporting/social.js';
 import { dayKey } from '../src/services/stats.js';
 import { importRows } from '../src/services/importer.js';
 
@@ -120,3 +120,43 @@ for (const id of ['mastodon', 'bluesky']) {
     }
   });
 }
+
+const LINK = 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_0123456789-ABCD';
+function channel() {
+  const s = { said: [] };
+  s.fetch = async (url, o) => {
+    assert.equal(o.redirect, 'manual');
+    if (o.method === 'GET') return url === LINK ? Response.json({ id: '1', channel_id: '2', name: 'Games' }) : Response.json({ code: 10015 }, { status: 404 });
+    assert.equal(url, `${LINK}?wait=true`); const b = JSON.parse(o.body); assert.deepEqual(b.allowed_mentions, { parse: [] });
+    s.said.push(b.content); return Response.json({ id: '9' });
+  };
+  return s;
+}
+const discordOf = (s) => { const l = library(); return { ...l, r: new Reporting({ db: l.db, settings: l.settings, fetch: s.fetch, targets: [discord] }) }; };
+
+test('discord: one message per finished game, its title shown as it is', async () => {
+  const s = channel(); const { db, add, r } = discordOf(s); add('Before', { status: 'beaten', beaten_on: ago(0) });
+  const a = add('*Asterix* & @everyone_', { minutes: 120 });
+  assert.match((await r.test('discord', { link: LINK.replace('discord.com/api', 'canary.discord.com/api/v10') })).message, /“Games”/);
+  r.configure('discord', { config: { link: LINK }, on: true }); beat(db, a); await r.send('discord'); await r.send('discord');
+  assert.deepEqual(s.said, ['I finished \\*Asterix\\* & \\@everyone\\_ after 2 hours.']);
+  const st = r.status('discord'); assert.ok(!JSON.stringify(st).includes('abcdefghijkl'), 'the link is a password');
+  for (const link of ['https://discord.com.evil.test/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz', 'http://discord.com/api/webhooks/1/2', 'x']) assert.throws(() => r.configure('discord', { config: { link } }), /not a Discord webhook link/);
+  await assert.rejects(r.test('discord', { link: LINK.replace('abc', 'xyz') }), /no longer knows that webhook/);
+});
+
+test('discord: whatever it answers, a game is never told twice', async () => {
+  await damaged(async (spoil, what) => {
+    const s = channel(); const { db, add, r } = discordOf(s); r.configure('discord', { config: { link: LINK }, on: true }); beat(db, add('A')); beat(db, add('B'));
+    r.fetch = spoil(s.fetch); await r.send('discord').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
+    r.fetch = s.fetch; await r.send('discord'); await r.send('discord');
+    assert.equal(new Set(s.said).size, s.said.length, what); assert.ok(s.said.length >= 1, what);
+  });
+});
+
+test('a choice is one of what is offered, and the first one unless picked', async () => {
+  const s = net(); const { r } = start(s); const field = () => r.status('mastodon').fields.find((f) => f.key === 'visibility');
+  assert.equal(field().options[0][0], 'public'); r.configure('mastodon', { config: CONFIG.mastodon }); assert.equal(field().value, 'public');
+  for (const [v] of field().options) { r.configure('mastodon', { config: { ...CONFIG.mastodon, visibility: v } }); assert.equal(field().value, v); }
+  assert.throws(() => r.configure('mastodon', { config: { ...CONFIG.mastodon, visibility: 'everyone' } }));
+});

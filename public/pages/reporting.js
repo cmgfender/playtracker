@@ -1,6 +1,7 @@
 // Settings › Report to other apps: one card per service Vestigo can send what you play to (GET /reporting).
 import { $, $$, esc, ago, icon, api, toast, fail, modal, confirmBox, plural, state } from '../app.js';
 import { BRAND } from '../brand.js';
+import { bindAddressHints } from '../addresshint.js';
 
 export function reportBadge(st) {
   if (!st.configured) return '<span class="badge">Not set up</span>';
@@ -37,9 +38,10 @@ function progress(st) {
 function form(st) {
   const id = (k) => `rep-${st.id}-${k}`;
   return `<form class="stack" data-rep-form autocomplete="off">
-    ${st.fields.map((f) => `<div class="field"><label for="${id(f.key)}">${esc(f.label)}${f.optional ? ' <span class="muted">(optional)</span>' : ''}</label>
-      <input class="input" id="${id(f.key)}" name="${esc(f.key)}" type="${f.secret ? 'password' : 'text'}" value="${esc(f.value)}" placeholder="${esc(f.secret && f.set ? 'Saved' : f.placeholder || '')}" autocomplete="${f.secret ? 'new-password' : 'off'}" autocapitalize="none" spellcheck="false" aria-describedby="${id(f.key)}-d">
-      <div class="help" id="${id(f.key)}-d">${f.secret && f.set ? 'Saved. Paste a new one to replace it. ' : ''}${esc(f.help || '')}</div></div>`).join('')}
+    ${st.fields.map((f) => `<div class="field"><label for="${id(f.key)}">${esc(f.label)}${f.optional && !f.options ? ' <span class="muted">(optional)</span>' : ''}</label>
+      ${f.options ? `<select class="input" id="${id(f.key)}" name="${esc(f.key)}"${f.help ? ` aria-describedby="${id(f.key)}-d"` : ''}>${f.options.map(([v, says]) => `<option value="${esc(v)}" ${(f.value || f.options[0][0]) === v ? 'selected' : ''}>${esc(says)}</option>`).join('')}</select>`
+        : `<input class="input" ${f.key === 'url' ? 'data-address inputmode="url" ' : ''} id="${id(f.key)}" name="${esc(f.key)}" type="${f.secret ? 'password' : 'text'}" value="${esc(f.value)}" placeholder="${esc(f.secret && f.set ? 'Saved' : f.placeholder || '')}" autocomplete="${f.secret ? 'new-password' : 'off'}" autocapitalize="none" spellcheck="false" aria-describedby="${id(f.key)}-d">`}
+      <div class="help" id="${id(f.key)}-d">${f.secret && f.set ? 'Saved. Paste a new one to replace it. ' : ''}${esc(f.help || '')}</div>${f.key === 'url' ? `<div class="help" id="${id(f.key)}-hint" aria-live="polite"></div>` : ''}</div>`).join('')}
     <div class="row wrap"><button class="btn primary">${icon('check')}Save &amp; test</button>${st.configured ? '<button type="button" class="btn ghost danger" data-rep-off>Disconnect</button>' : ''}</div>
   </form>`;
 }
@@ -60,7 +62,7 @@ function card(st) {
 export function reportingPane(list) {
   return `<div class="card set-pane" id="reporting"><div class="card-h"><h2>Report to other apps</h2></div>
     <p class="small muted" style="margin-top:-6px">${BRAND.name} can send what you play to other apps you use. Each one stays off until you set it up and turn it on.</p>
-    <div data-rep-list>${list ? list.map(card).join('') : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
+    <div data-rep-list>${list ? [...list].sort((a, b) => Number(b.configured) - Number(a.configured)).map(card).join('') : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
 }
 
 /** Games are waiting as it is turned on: 'all' sends them, 'now' starts with later changes, null leaves it off. */
@@ -102,7 +104,9 @@ export function bindReporting(list, stale) {
     const st = (await api('/reporting').catch(() => null))?.find((t) => t.id === id);
     if (st) show(st);
   };
-  const redraw = (st) => { if (!stale() && root(st.id)) { root(st.id).outerHTML = card(st); show(st); } };
+  const hints = (id) => { const f = root(id)?.querySelector('[data-rep-form]'); if (f) bindAddressHints(f, now.get(id).label); };
+  const redraw = (st) => { if (!stale() && root(st.id)) { root(st.id).outerHTML = card(st); show(st); hints(st.id); } };
+  for (const t of list) hints(t.id);
   const put = (id, body) => api(url(id), { method: 'PUT', body });
 
   box.addEventListener('submit', async (e) => {

@@ -72,8 +72,8 @@ test('a saved token is kept, hidden, and never goes to another address', async (
   assert.equal(settings.public().reporting, undefined);
   assert.equal(settings.public().reporting_last, undefined);
   assert.equal(r.configure('shelf', { config: { url: 'https://shelf.test' } }).pending, 0, 'the same place: still sent');
-  assert.throws(() => r.configure('shelf', { config: { url: 'https://other.test' } }), /Type token again/);
-  await assert.rejects(r.test('shelf', { url: 'https://other.test' }), /Type token again/);
+  assert.throws(() => r.configure('shelf', { config: { url: 'https://other.test' } }), /Type the token again/);
+  await assert.rejects(r.test('shelf', { url: 'https://other.test' }), /Type the token again/);
   assert.equal(r.configure('shelf', { config: { url: 'https://other.test', token: 'U' } }).pending, 1, 'another place has nothing yet');
   r.remove('shelf');
   assert.equal(r.status('shelf').configured, false);
