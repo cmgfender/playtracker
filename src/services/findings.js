@@ -6,7 +6,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // text, { g: game id, t: title }, { d: day, p: day|month|year }, { b: a figure }, { l: href, t: text }.
 // The most telling come first; one that the range cannot support is left out, never guessed.
 
-import { dayKey, resolveRange, parseDay, keptLibraryMemo, playRows, sittingMemo } from './stats.js';
+import { dayKey, resolveRange, parseDay, keptLibraryMemo, playRows, playRange, sittingMemo } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
@@ -207,8 +207,12 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     // comfort games: the ones you keep going back to, month after month (tracked play)
     const ids2 = played.filter((x) => x.minutes >= 60).map((x) => x.game.id);
     if (ids2.length) {
-      const rot = playRows(db, `SELECT game_id, COUNT(*) months, SUM(m) m, MAX(m) top FROM (SELECT game_id, substr(day, 1, 7) ym, SUM(minutes) m FROM play_days
-          WHERE excluded = 0 AND estimated = 0 AND day <= ? AND game_id IN (SELECT value FROM json_each(?)) GROUP BY game_id, ym HAVING m >= 30) GROUP BY game_id`, toDay, JSON.stringify(ids2))
+      const mine = new Set(ids2); const months = new Map();
+      for (const x of playRange(db, 'p', { toDay, estimates: 'exclude' }, (from) => `SELECT game_id, COUNT(*) months, SUM(m) m, MAX(m) top FROM (SELECT p.game_id, substr(p.day, 1, 7) ym, SUM(p.minutes) m ${from} GROUP BY p.game_id, ym HAVING m >= 30) GROUP BY game_id`)) {
+        const was = months.get(x.game_id); // (its months before the last few)
+        if (mine.has(x.game_id)) months.set(x.game_id, was ? { ...x, months: was.months + x.months, m: was.m + x.m, top: Math.max(was.top, x.top) } : x);
+      }
+      const rot = [...months.values()]
         // (a game binged in one month and then dipped into is not a comfort game: no month holds most of it)
         .filter((x) => x.months >= 8 && x.top <= x.m * 0.4).sort((a, b) => b.months - a.months || b.m - a.m || a.game_id - b.game_id);
       const c = rot[0] && games.get(rot[0].game_id);

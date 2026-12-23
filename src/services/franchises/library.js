@@ -5,6 +5,7 @@
 
 import { dayKey, libraryMemo, ownedMemo, playMemo, playParts, SMALL } from '../stats.js';
 import { achievementTotals } from '../ach-totals.js';
+import { gameDays } from '../play-months.js';
 
 const DAY = 86_400_000;
 // finished: marked Beaten or Completed, or with a date you beat or completed it (a replay, or a game
@@ -78,7 +79,7 @@ function readCopies(db) {
   for (const r of db.prepare("SELECT game_id, MIN(json_extract(hist, '$.release_at')) t FROM entries WHERE json_extract(hist, '$.release_at') > 31536000000 GROUP BY game_id").all()) store.set(r.game_id, r.t);
   const ids = new Map();
   for (const r of db.prepare('SELECT game_id, platform, ext_id FROM entries').all()) { if (!ids.has(r.game_id)) ids.set(r.game_id, []); ids.get(r.game_id).push(`${r.platform}:${r.ext_id}`); }
-  const days = playMemo(db, 'game-days', () => new Map(db.prepare('SELECT game_id, MIN(day) first, MAX(day) last FROM play_days WHERE excluded = 0 GROUP BY game_id').all().map((r) => [r.game_id, r])));
+  const days = gameDays(db);
   // the first day of a game's own release: a play you added of its original (MGS4 on PS3 in 2008, on
   // the Master Collection's page) is not when this release came out
   // (few games have such a play: for every other one it is the first day already read above, so the

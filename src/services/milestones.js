@@ -18,7 +18,7 @@
 
 import { createHash } from 'node:crypto';
 import { statementRows } from '../util.js';
-import { dayKey, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, sittingMemo } from './stats.js';
+import { dayKey, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, sittingMemo, sittingParts, unlockMemo } from './stats.js';
 import { achievementTotals, unlockList } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
@@ -497,8 +497,10 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     const achGames = new Set();
     const nameOf = (id) => db.prepare('SELECT name FROM achievements WHERE id = ?').get(id).name; // (two of them are named)
     let unlocked = 0;
+    const unlocksToCome = []; // unlocks dated after now
     for (let k = 0; k < unlocks.length; k++) {
       const u = { t: unlocks.t[k], id: unlocks.id[k], game_id: unlocks.game[k], rarity: Number.isNaN(unlocks.rarity[k]) ? null : unlocks.rarity[k], points: unlocks.points[k] };
+      if (u.t > now) unlocksToCome.push(u);
       if (!(realTime(u.t) && u.t <= now && titles.has(u.game_id))) continue;
       const i = unlocked++;
       const w = at(dk(u.t), 'day', 'unlock');
@@ -512,15 +514,17 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     }
     // unlocks with no time (an Xbox 360 played offline, a Steam game from before unlock times): they
     // count toward what is ahead, as the platform's own totals count them, and mark no day
-    const und = db.prepare(`SELECT a.rarity, a.points, e.game_id FROM achievements a JOIN entries e ON e.id = a.entry_id
-      WHERE a.unlocked = 1 AND e.excluded = 0 AND (a.unlocked_at IS NULL OR a.unlocked_at < ? OR a.unlocked_at > ?)`).all(Date.UTC(1971, 0, 1), now).filter((u) => titles.has(u.game_id));
+    // (added up by game: { game_id, n, rare, ultra, points })
+    const undated = unlockMemo(db, 'unlocks-undated', () => db.prepare(`SELECT e.game_id, COUNT(*) n, SUM(COALESCE(a.rarity <= ${RARE_PERCENT}, 0)) rare, SUM(COALESCE(a.rarity <= ${ULTRA_PERCENT}, 0)) ultra, COALESCE(SUM(a.points), 0) points
+      FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE a.unlocked = 1 AND e.excluded = 0 AND (a.unlocked_at IS NULL OR a.unlocked_at < ?) GROUP BY e.game_id`).all(Date.UTC(1971, 0, 1)));
+    const und = [...undated, ...unlocksToCome.map((u) => ({ game_id: u.game_id, n: 1, rare: u.rarity != null && u.rarity <= RARE_PERCENT ? 1 : 0, ultra: u.rarity != null && u.rarity <= ULTRA_PERCENT ? 1 : 0, points: u.points }))].filter((u) => titles.has(u.game_id));
     const undGames = new Set(und.map((u) => u.game_id).filter((g) => !achGames.has(g)));
-    const undOf = (f) => und.reduce((a, u) => a + f(u), 0);
-    ahead('achievements', unlocked + und.length);
-    if (unlocked + und.length) ahead('ach_games', achGames.size + undGames.size);
-    if (rare) ahead('rare', rare + undOf((u) => (u.rarity != null && u.rarity <= RARE_PERCENT ? 1 : 0)));
-    if (ultra) ahead('ultra_rare', ultra + undOf((u) => (u.rarity != null && u.rarity <= ULTRA_PERCENT ? 1 : 0)));
-    if (score) ahead('gamerscore', score + undOf((u) => u.points || 0));
+    const undOf = (k) => und.reduce((a, u) => a + u[k], 0);
+    ahead('achievements', unlocked + undOf('n'));
+    if (unlocked + undOf('n')) ahead('ach_games', achGames.size + undGames.size);
+    if (rare) ahead('rare', rare + undOf('rare'));
+    if (ultra) ahead('ultra_rare', ultra + undOf('ultra'));
+    if (score) ahead('gamerscore', score + undOf('points'));
     // completions (every achievement, or the platinum) and platinums, once per game, by their day
     const sets = achievementTotals(db).filter((a) => !a.excluded);
     const firstOf = (pick) => {
@@ -558,16 +562,30 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     // (only the sessions a mark can fall on are read: a big library has hundreds of thousands)
     const counted = `FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0`;
     const inOrder = 'ORDER BY s.sort_time, s.id';
-    const sittings = sittingMemo(db, 'milestone-sittings', () => ({
-      count: db.prepare(`SELECT COUNT(*) n ${counted}`).get().n,
-      marks: db.prepare(`SELECT i, t FROM (SELECT s.sort_time t, ROW_NUMBER() OVER (${inOrder}) i ${counted} ${inOrder} LIMIT ${Math.max(...MARKS.sessions)})
-        WHERE i IN (${MARKS.sessions.join(',')}) ORDER BY i`).all(),
-      // (of the long ones, those longer than all before them: only they can reach a mark)
-      long: db.prepare(`SELECT minutes, t FROM (SELECT s.minutes, s.sort_time t, s.id, MAX(s.minutes) OVER (${inOrder} ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) top
-        ${counted} AND s.minutes >= ${MARKS.long_session[0] * 60}) WHERE top IS NULL OR minutes > top ORDER BY t, id`).all(),
-      late: db.prepare(`SELECT s.started_at, s.ended_at ${counted} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-        AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (3, 4)) ${inOrder}`).all(),
-    }));
+    const sittings = sittingMemo(db, 'milestone-sittings', () => {
+      const parts = sittingParts(db, 'milestone-sittings', (from, to, past) => {
+        const some = `${counted}${from == null ? '' : ` AND s.sort_time >= ${from}`}${to == null ? '' : ` AND s.sort_time < ${to}`}`;
+        const count = db.prepare(`SELECT COUNT(*) n ${some}`).get().n;
+        const before = past?.count || 0;
+        const due = MARKS.sessions.map((i) => i - before).filter((i) => i > 0 && i <= count);
+        // (of the long ones, the first at least as long as each mark: only they can reach one)
+        const first = db.prepare(`SELECT s.minutes, s.sort_time t ${some} AND s.minutes >= ? ${inOrder} LIMIT 1`);
+        return {
+          count,
+          marks: !due.length ? [] : db.prepare(`SELECT i + ${before} i, t FROM (SELECT s.sort_time t, ROW_NUMBER() OVER (${inOrder}) i ${some} ${inOrder} LIMIT ${due.at(-1)})
+            WHERE i IN (${due.join(',')}) ORDER BY i`).all(),
+          long: MARKS.long_session.map((h) => first.get(h * 60)),
+          late: db.prepare(`SELECT s.started_at, s.ended_at ${some} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+            AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (3, 4)) ${inOrder}`).all(),
+        };
+      });
+      return {
+        count: parts.reduce((t, p) => t + p.count, 0),
+        marks: parts.flatMap((p) => p.marks),
+        long: MARKS.long_session.map((_, i) => parts.map((p) => p.long[i]).find(Boolean)).filter(Boolean),
+        late: parts.flatMap((p) => p.late),
+      };
+    });
     const sessionCount = sittings.count;
     for (const s of sittings.marks) hit('sessions', s.i, at(dk(s.t), 'day', 'tracked'));
     let longest = 0;

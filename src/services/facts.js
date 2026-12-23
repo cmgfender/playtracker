@@ -13,7 +13,7 @@
 // Each fact comes from a fixed template with the numbers behind it, and carries a score: the most
 // notable come first. Tracked play only: estimated history has no days of its own.
 
-import { libraryMemo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptLibraryMemo, playRows, unmarkedMemo } from './stats.js';
+import { libraryMemo, filter, dayKey, parseDay, dailyTotals, computeStreaks, streakDays, keptLibraryMemo, playRows, playRange, unmarkedMemo } from './stats.js';
 import { recordBasics } from './insights.js';
 import { backlogReality, spanText } from './forecast.js';
 import { fmtMinutes } from '../util.js';
@@ -147,10 +147,12 @@ function ranking(db, { now, today, weekStartsOn }) {
     const from = addDays(today, -(WEEK_DAYS - 1));
     const fade = (day) => FADE * Math.max(0, daysBetween(day, today));
 
-    // every game's tracked life: first and last day, minutes (read along the game index, which
-    // meets the games in order: grouping the rows of the day index sorts all of them first)
-    const lives = new Map(playRows(db, `SELECT p.game_id, MIN(p.day) first, MAX(p.day) last, SUM(p.minutes) m ${tracked.sql.replace('FROM play_days p ', 'FROM play_days p INDEXED BY play_days_game ')} GROUP BY p.game_id`, ...tracked.args)
-      .filter((x) => titles.has(x.game_id)).map((x) => [x.game_id, x]));
+    // every game's tracked life: first and last day, minutes
+    const lives = new Map();
+    for (const x of playRange(db, 'p', { estimates: 'exclude' }, (from) => `SELECT p.game_id, MIN(p.day) first, MAX(p.day) last, SUM(p.minutes) m ${from} GROUP BY p.game_id`)) {
+      const was = lives.get(x.game_id); // (its play before the last few months)
+      if (titles.has(x.game_id)) lives.set(x.game_id, was ? { ...x, first: was.first, m: was.m + x.m } : x);
+    }
     const byMinutes = [...lives.values()].sort((a, b) => b.m - a.m || a.game_id - b.game_id);
     // A game's hours "in all", and its rank, are its lifetime: tracked play alone leaves out what was
     // played before tracking began. Such a game was not "started" on its first tracked day either.

@@ -3,7 +3,7 @@
 // so they match the library, not the tracked-only charts. Achievements are every platform's unlocks:
 // Steam achievements, Xbox achievements and PlayStation trophies alike.
 
-import { dayKey, playedGameIds, keptLibraryMemo } from './stats.js';
+import { dayKey, playedGameIds, keptLibraryMemo, unlockMemo } from './stats.js';
 import { achievementTotals } from './ach-totals.js';
 
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
@@ -39,9 +39,6 @@ export function trophyCase(db, { now = Date.now() } = {}) {
     // games with every achievement unlocked (or the platinum)
     const finished = lists.filter((a) => a.total >= 5 && (a.unlocked === a.total || a.platinums > 0));
     const completed = finished.length;
-    const rare = db.prepare(`SELECT a.name, a.description, a.icon_url, a.rarity, a.unlocked_at, e.game_id, g.title, e.platform FROM achievements a
-      JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get();
     // the shelf of finished sets: one per game (its best copy), a platinum before a 100%, newest first
     const named = db.prepare('SELECT title, cover_url FROM games WHERE id = ?');
     const setOf = new Map();
@@ -53,9 +50,13 @@ export function trophyCase(db, { now = Date.now() } = {}) {
     }
     const shelf = [...setOf.values()].sort((a, b) => (b.done_at || 0) - (a.done_at || 0) || a.title.localeCompare(b.title)).slice(0, 48);
     // the rarest unlocks: one per game, so one hard game does not fill the shelf
-    const rares = db.prepare(`SELECT a.name, a.description, a.icon_url, a.rarity, a.unlocked_at, a.grade, e.game_id, g.title, e.platform FROM achievements a
-      JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 200`).all();
+    // (which they are is looked for once a change of the unlocks: every one is ranked for it)
+    const rareIds = unlockMemo(db, 'trophy-rarest', () => db.prepare(`SELECT a.id FROM achievements a JOIN entries e ON e.id = a.entry_id
+      WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 200`).all().map((r) => r.id));
+    const rareAt = db.prepare(`SELECT a.name, a.description, a.icon_url, a.rarity, a.unlocked_at, a.grade, e.game_id, g.title, e.platform FROM achievements a
+      JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id WHERE a.id = ?`);
+    const rares = rareIds.map((id) => rareAt.get(id));
+    const { grade: _grade, ...rare } = rares[0] || {};
     const rarestSeen = new Set(); const rarest = [];
     for (const r of rares) {
       if (rarestSeen.has(r.game_id)) continue;
@@ -69,7 +70,7 @@ export function trophyCase(db, { now = Date.now() } = {}) {
       minutes, games, platforms,
       achievements: ach.n, gamerscore: ach.gs, platinums: ach.plat || 0, completed,
       shelf, rarest_list: rarest,
-      rarest: rare ? { ...rare, rarity: Math.round(rare.rarity * 100) / 100 } : null,
+      rarest: rares.length ? { ...rare, rarity: Math.round(rare.rarity * 100) / 100 } : null,
       top_game: topInfo ? { game_id: topInfo.id, title: topInfo.title, cover_url: topInfo.cover_url, minutes: top[1], share: minutes ? Math.round((top[1] / minutes) * 1000) / 1000 : 0 } : null,
     };
   });

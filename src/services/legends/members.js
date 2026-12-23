@@ -1,10 +1,8 @@
 // Who belongs to which legend: every game of the library with its series, makers, generation, trends
 // and platforms, and how much of it was played in which year. Worked out once until the next write.
 
-import { scanRows } from '../../util.js';
-import { libraryMemo, playMemo, dayKey } from '../stats.js';
-import { playMonths } from '../play-months.js';
-import { Columns } from '../columns.js';
+import { libraryMemo, dayKey } from '../stats.js';
+import { playMonths, gameYears } from '../play-months.js';
 import { achievementTotals } from '../ach-totals.js';
 import { franchiseIndex } from '../franchises.js';
 import { libraryGames } from '../franchises/library.js';
@@ -91,11 +89,12 @@ export function careerGames(db, { now = Date.now() } = {}) {
     // (a game only on your wish list is no part of your career: it is left out)
     const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, years: [], dated: 0 }]));
     // dated play, by game and year
-    for (const r of playMemo(db, 'game-years', () => new Columns({ game_id: 'int', y: 'text', m: 'num', e: 'num', f: 'text', l: 'text', d: 'int' }, scanRows(db, `SELECT game_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-        FROM play_days INDEXED BY play_days_game WHERE excluded = 0 GROUP BY game_id, y ORDER BY game_id, y`)))) {
+    for (const part of gameYears(db)) for (const r of part) {
       const g = games.get(r.game_id);
       if (!g) continue;
-      g.years.push({ year: Number(r.y), minutes: r.m, estimated: r.e, first: r.f, last: r.l, days: r.d });
+      const year = Number(r.y); const y = g.years.at(-1);
+      // (a year with days in both parts)
+      if (y?.year === year) { y.minutes += r.m; y.estimated += r.e; y.last = r.l; y.days += r.d; } else g.years.push({ year, minutes: r.m, estimated: r.e, first: r.f, last: r.l, days: r.d });
       g.dated += r.m;
     }
     // lifetime minutes by platform, and achievements unlocked

@@ -128,6 +128,16 @@ const heap = typeof process !== 'undefined' ? process.getBuiltinModule?.('node:v
 export const SMALL = heap > 0 && heap < 200 * 1024 * 1024;
 
 /**
+ * On a server with very little memory, lets go of the answers whose keys begin so: the large ones a
+ * page worked from and no longer needs once its own answer is kept. They are worked out again when asked for.
+ */
+export function letGo(db, ...prefixes) {
+  if (!SMALL) return;
+  const { map } = cacheOf(db);
+  for (const key of [...map.keys()]) if (prefixes.some((p) => String(key).startsWith(p))) map.delete(key);
+}
+
+/**
  * memo() for what is worked out from the days of play alone (play_days, play_hours, and the sessions'
  * own times: db.js trackPlay): kept until play changes, not until anything does. Never for a query that
  * reads another table, even in a subquery.
@@ -166,24 +176,52 @@ export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryM
 /**
  * What `read(where)` makes of the days before the last few months, kept while those stay as they are,
  * and what it makes of the days since: [past, recent]. `where(alias)` is the condition on a play_days row;
- * `ofSittings(alias)` the one that keeps a sitting whole, in the recent part when any of it is (its days
+ * `ofSittings(column)` (a sitting's id) the one that keeps a sitting whole, in the recent part when any of it is (its days
  * are always written together, so one that changes sides changes the past too). One part holding
- * everything when there is nothing to tell them apart by.
+ * everything when there is nothing to tell them apart by, or no room to hold the past beside the whole.
  */
 export function playParts(db, key, read) {
-  const past = partOf(db, 'past');
+  const past = SMALL ? null : partOf(db, 'past');
   if (!past) return [read(() => '1', () => '1')];
   const { since } = cacheOf(db).state.get();
-  const late = `(SELECT session_id FROM play_days WHERE day >= '${since}')`;
+  const late = `(SELECT session_id FROM play_days WHERE excluded IN (0, 1) AND estimated IN (0, 1) AND day >= '${since}')`;
   return [
-    keptWhile(db, 'past', key, () => read((p) => `${p}.day < '${since}'`, (p) => `${p}.session_id NOT IN ${late}`)),
-    read((p) => `${p}.day >= '${since}'`, (p) => `${p}.session_id IN ${late}`),
+    keptWhile(db, 'past', key, () => read((p) => `${p}.day < '${since}'`, (id) => `${id} NOT IN ${late}`)),
+    // (estimated named too, so that the index by day is searched for these days, not read through)
+    read((p) => `${p}.estimated IN (0, 1) AND ${p}.day >= '${since}'`, (id) => `${id} IN ${late}`),
   ];
+}
+
+/**
+ * What `read(from, to, past)` makes of the sittings before the last few months (kept while those and the copies
+ * they are of stay as they are), and of those since, given the first: [past, recent]. By sort_time: from <= it < to, either null.
+ */
+export function sittingParts(db, key, read) {
+  if (SMALL || !partOf(db, 'early')) return [read(null, null, null)];
+  const since = startOfDay(parseDay(cacheOf(db).state.get().since));
+  const past = keptWhile(db, 'early', key, () => read(null, since, null));
+  return [past, read(since, null, past)];
+}
+
+/**
+ * The rows of a query over a range of days of every game (`opts` as filter() takes them; sql(from): the query,
+ * given its FROM and WHERE), kept as playRows keeps them, and those of before the last few months for as long
+ * as these stand. The two come one after the other, so a group with days in both has a row of each: only for
+ * a query whose groups are of one month at most, or a caller that adds the rows up.
+ */
+export function playRange(db, alias, opts, sql) {
+  const ask = (o) => { const f = filter(alias, o); return [sql(f.sql), f.args]; };
+  const past = SMALL || opts.gameId || opts.accountId ? null : partOf(db, 'past');
+  const since = past && cacheOf(db).state.get().since;
+  if (!since || (opts.fromDay && opts.fromDay >= since) || (opts.toDay && opts.toDay < since)) { const [q, args] = ask(opts); return playRows(db, q, ...args); }
+  const [q, args] = ask({ ...opts, toDay: dayKey(parseDay(since) - DAY) });
+  const [late, lateArgs] = ask({ ...opts, fromDay: since });
+  return [...keptWhile(db, 'past', `rows:${q}:${JSON.stringify(args)}`, () => db.prepare(q).all(...args)), ...playRows(db, late, ...lateArgs)];
 }
 
 const OTHER_TABLES = /\b(entries|games|sessions|achievements|accounts|settings|game_(?!id\b)\w+|events)\b/i;
 /** More rows than this are read again rather than kept: a long list of them is most of what a small server has to hold. */
-const KEEP_ROWS = 2500;
+const KEEP_ROWS = SMALL ? 500 : 2500;
 /** The rows of a query of play_days or play_hours, kept until play changes (one that reads another table too, or gives a great many rows, is just run). */
 export function playRows(db, sql, ...args) {
   const read = () => db.prepare(sql).all(...args);
@@ -201,7 +239,7 @@ function keptWhile(db, part, key, fn) {
   remember(c, key, v);
   return v;
 }
-const PARTS = { play: (r) => r.play, past: (r) => r.past, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
+const PARTS = { play: (r) => r.play, past: (r) => r.past, early: (r) => `${r.past}|${r.copies}`, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
   lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
   unmarked: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}`,
   library: (r) => `${PARTS.unmarked(r)}|${r.marks}` };
@@ -360,7 +398,7 @@ export function streakDays(db, { gameId, platform } = {}) {
     // and must not come out a hair under it)
     const moved = (own) => db.prepare(`SELECT day, SUM(CASE k WHEN 1 THEN total ELSE 0 END) whole, SUM(minutes) shares FROM (
         SELECT p.day day, p.minutes minutes, s.minutes total, ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.minutes DESC, p.day) k ${from} AND ${own} AND NOT ${close}) GROUP BY day`).all(...f.args);
-    const parts = gameId ? [moved('1')] : playParts(db, `moved:${platform}`, (where, ofSittings) => moved(ofSittings('p')));
+    const parts = gameId ? [moved('1')] : playParts(db, `moved:${platform}`, (where, ofSittings) => moved(ofSittings('s.id')));
     for (const r of parts.flat()) out.set(r.day, Math.round(((out.get(r.day) || 0) - r.shares + r.whole) * 1e9) / 1e9);
     const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end ${from} AND ${close} ORDER BY p.session_id, p.day`).all(...f.args);
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
@@ -486,9 +524,8 @@ export function computeStats(db, opts = {}) {
     const platforms = [...platformMinutes].map(([platform, minutes]) => ({ platform, minutes }))
       .sort((a,b) => b.minutes - a.minutes || (a.platform < b.platform ? -1 : 1));
 
-    const fh = filter('h', range_);
     const hours = Array(24).fill(0);
-    for (const r of playRows(db, `SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`, ...fh.args)) hours[r.hour] = r.m;
+    for (const r of playRange(db, 'h', range_, (from) => `SELECT h.hour, SUM(h.minutes) m ${from} GROUP BY h.hour`)) hours[r.hour] += r.m;
 
     // longest session: walk sessions by minutes (index) for long ranges, by time for short ones
     const lwhere = ["s.kind = 'play'", 'e.excluded = 0', 's.sort_time >= ?', 's.sort_time <= ?'];

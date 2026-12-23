@@ -12,8 +12,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../../src/server.js';
 import { openDb } from '../../src/db.js';
-import { playMemo, playRows, unlockMemo, sittingMemo, dailyTotals, streakDays } from '../../src/services/stats.js';
-import { playMonths, playMonthsTo, gameMonthsTo } from '../../src/services/play-months.js';
+import { playMemo, playRows, unlockMemo, sittingMemo, dailyTotals, streakDays, computeStats } from '../../src/services/stats.js';
+import { playMonths, playMonthsTo, gameMonthsTo, gameYears, gameDays } from '../../src/services/play-months.js';
+import { milestones } from '../../src/services/milestones.js';
+import { facts } from '../../src/services/facts.js';
+import { findings } from '../../src/services/findings.js';
+import { punchcard, weekdayMinutes } from '../../src/services/insights.js';
+import { yearRace, timeMachine } from '../../src/services/showcase.js';
 import { rebuildRollups, flushRollups } from '../../src/services/rollup.js';
 import { historyContext } from '../../src/services/histcontext.js';
 import { clock, local } from './helpers/sessions-stats-harness.js';
@@ -251,7 +256,15 @@ test('the years before stand while recent play changes: 120 changes on either si
     assert.equal(since, '2026-10-01');
     const line = new Date(2026, 9, 1).getTime();
     const past = () => db.prepare('SELECT past FROM temp.play_state').get().past;
-    const read = (d) => JSON.stringify([rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), [...playMonths(d)].map((x) => ({ ...x, m: Math.round(x.m * 1000), e: Math.round(x.e * 1000) }))]);
+    const days = (d) => [rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), [...playMonths(d)].map((x) => ({ ...x, m: Math.round(x.m * 1000), e: Math.round(x.e * 1000) }))];
+    // (and what the pages make of them, every third change: they have more to add up)
+    const pages = (d) => [
+      years(d), [...gameDays(d)].sort((x, y) => x[0] - y[0]).map(([id, x]) => [id, x.first, x.last]), to3(milestones(d, { all: true, limit: 1000 })), to3(facts(d, { limit: 50 })),
+      to3(punchcard(d, { range: 'all' })), to3(punchcard(d, { range: '365d' })), to3(weekdayMinutes(d, { fromDay: '2025-03-01', toDay: '2026-12-22' })), to3(weekdayMinutes(d, { fromDay: '2025-03-01', toDay: '2026-08-31' })),
+      to3(findings(d, { range: '365d', limit: 50 })), to3(findings(d, { range: 'all', limit: 50 })), to3(computeStats(d, { range: 'all', group: 'month' }).hours), to3(yearRace(d)), to3(timeMachine(d, { minMinutes: 1 }))];
+    const read = (d, i = 0) => JSON.stringify(i % 3 ? days(d) : [...days(d), ...pages(d)]);
+    const to3 = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x));
+    const years = (d) => { const by = {}; for (const part of gameYears(d)) for (const x of part) { const y = (by[`${x.game_id} ${x.y}`] ??= { m: 0, d: 0, f: x.f }); y.m += x.m; y.d += x.d; y.l = x.l; } return to3(by); };
     const add = db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, kind, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'play', 'sync', ?)");
     const kept = { recent: 0, all: 0 };
     read(db);
@@ -266,9 +279,9 @@ test('the years before stand while recent play changes: 120 changes on either si
       else db.prepare('DELETE FROM sessions WHERE id = ?').run(some.id);
       flushRollups(db);
       if (near < 0.5) { kept.all++; if (past() === was) kept.recent++; }
-      const got = read(db);
+      const got = read(db, i);
       const fresh = openDb(file31(db, i));
-      try { assert.equal(got, read(fresh), `change ${i}`); } finally { fresh.close(); }
+      try { assert.equal(got, read(fresh, i), `change ${i}`); } finally { fresh.close(); }
     }
     assert.ok(kept.recent > kept.all * 0.9, `recent play leaves the past alone: ${JSON.stringify(kept)}`);
   } finally { await h.close(); }
