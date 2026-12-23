@@ -36,4 +36,5 @@ ARG REVISION=
 ENV VESTIGO_REVISION=$REVISION
 
 STOPSIGNAL SIGTERM
-CMD ["node", "--disable-warning=ExperimentalWarning", "src/server.js"]
+# (--expose-gc: a quiet server gives back the memory a busy moment took, src/services/giveback.js)
+CMD ["node", "--expose-gc", "--disable-warning=ExperimentalWarning", "src/server.js"]

@@ -20,6 +20,7 @@ import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
 import { SyncService } from './services/sync.js';
 import { Prepare } from './services/prepare.js';
+import { GiveBack } from './services/giveback.js';
 import { Answers, trackLibraryState } from './services/answers.js';
 import { keepAnswers } from './services/stats.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -396,6 +397,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
 
   // the slow reads asked for lately, asked again once a change has settled (see services/prepare.js)
   const prepare = new Prepare({ db, router, log: log.scoped('api'), warm: [(d) => warmGameStory(d)] });
+  const giveBack = new GiveBack({ log: log.scoped('api'), idle: () => !prepare.busy && !prepare.running && !sync.running.size, lastRequest: () => prepare.lastRequest });
   app.prepare = prepare;
   const handler = async (req, res) => {
     prepare.begin();
@@ -582,7 +584,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') yamtrack.start(); }
+  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') { yamtrack.start(); giveBack.start(); } }
   let closed = false;
   return {
     server, app,
@@ -592,6 +594,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       closed = true;
       sync.stop();
       prepare.stop();
+      giveBack.stop();
       backups.stop();
       weekly.stop();
       alerts.stop();
