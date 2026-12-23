@@ -611,6 +611,13 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .hero h1 { font-size: 1.3125rem; }
   .hero .big { font-size: 1.625rem; }
 }
+.sg-fb-game { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.sg-fb fieldset { border: 0; margin: 14px 0 0; padding: 0; min-width: 0; display: grid; gap: 8px; }
+.sg-fb legend { padding: 0; margin-bottom: 6px; }
+.sg-fb-opt { display: block; width: 100%; min-height: 48px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sg-fb-opt:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); }
+.sg-fb-opt b { display: block; font-size: 0.875rem; font-weight: 600; }
+.sg-fb-opt span { display: block; font-size: 0.8125rem; color: var(--muted); line-height: 1.35; }
 .stars { display: inline-flex; gap: 2px; }
 .stars button { border: 0; background: none; padding: 2px; cursor: pointer; color: var(--line-strong); }
 .stars button svg { width: 22px; height: 22px; display: block; }
@@ -951,6 +958,7 @@ select.input.sm { padding-right: 26px; }
   .sg-ctl .sg-sel { flex: 1 1 9em; min-width: 0; }
 }
 @media (max-width: 420px) { .sg-act-more .btn svg { display: none; } }
+@media (max-width: 520px) { .sg-act-more { display: grid; grid-template-columns: 1fr 1fr; } }
 
 /* ---------- home: tracking health and what needs attention ---------- */
 .dash-h .eyebrow { margin-bottom: 4px; }
