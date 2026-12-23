@@ -1413,6 +1413,8 @@ kbd svg { width: 11px; height: 11px; }
 .wr-head .brand-mark.wr-mark { width: 40px; height: 40px; border-radius: 12px; align-self: flex-start; margin-top: 0; }
 .wr-mark svg { width: 26px; height: 26px; }
 .wr-head h1 { font-size: 2.125rem; line-height: 1.1; }
+/* a month's name is longer than a year: the controls go below it before it breaks over three lines */
+.wr-head .wr-named { flex-basis: min(100%, 420px); }
 .wr-head p { margin: 6px 0 0; color: var(--muted); }
 .wr-head p b { color: var(--text); }
 .wr-head p.wr-story { color: var(--text); max-width: 62ch; line-height: 1.45; }

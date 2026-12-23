@@ -32,7 +32,7 @@ export async function month(view, asked, stale) {
   const parts = [w.tracked_minutes && `${time(w.tracked_minutes)} tracked`, w.estimated_minutes && `${time(w.estimated_minutes)} from before tracking`].filter(Boolean);
   const head = `<div class="wr-head">
       <span class="brand-mark wr-mark">${MARK}</span>
-      <div class="grow"><h1>${esc(name)} in review</h1>
+      <div class="grow wr-named"><h1>${esc(name)} in review</h1>
         <p>${w.total_minutes ? `You played <b>${time(w.total_minutes)}</b>${w.current ? ' so far' : ''}${parts.length > 1 ? ` · ${parts.join(' + ')}` : w.estimated_minutes ? ` · ${parts[0]}` : ''}.${compared(w)}` : `No hours to show for ${esc(name)}.`}</p></div>
       <div class="wr-ctl">
         <nav class="row wr-years" aria-label="Month">${step(w.prev_month, 'prev')}<span class="wr-y" aria-current="page">${esc(at(key).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }))}</span>${step(w.next_month, 'next')}</nav>
