@@ -8,7 +8,7 @@
 // achievement unlocks, "around March 2015" or "in 2015" for estimated history, "date unknown" for
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
-import { esc, fmtDate, fmtMin, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
+import { esc, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare, fmtRarity } from './shared.js';
 import { BRAND } from '../brand.js';
 
@@ -181,7 +181,7 @@ function recordsGrid(life, r) {
   }
   if (r?.longest_session) {
     const x = r.longest_session;
-    cards.push(`<div class="tc-rec"><div class="tc-lbl">Longest session</div><div class="tc-fig">${esc(fmtMin(x.minutes))}</div>
+    cards.push(`<div class="tc-rec"><div class="tc-lbl">Longest session</div><div class="tc-fig">${bigTime(fmtMin(x.minutes))}</div>
       <div class="tc-what">${game(x.game_id, x.title)}</div><div class="tiny muted">${dayName(x.day)}</div></div>`);
   }
   if (r?.longest_streak) {
@@ -190,7 +190,7 @@ function recordsGrid(life, r) {
       <div class="tc-what">In a row</div><div class="tiny muted">${dayName(x.from)} to ${dayName(x.to)}</div></div>`);
   }
   if (r?.biggest_day) {
-    cards.push(`<div class="tc-rec"><div class="tc-lbl">Biggest day</div><div class="tc-fig">${esc(fmtMin(r.biggest_day.minutes))}</div>
+    cards.push(`<div class="tc-rec"><div class="tc-lbl">Biggest day</div><div class="tc-fig">${bigTime(fmtMin(r.biggest_day.minutes))}</div>
       <div class="tc-what">${dayName(r.biggest_day.day)}</div></div>`);
   }
   if (r?.best_month) {

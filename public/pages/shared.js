@@ -1,6 +1,6 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
-  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
+  esc, gameIdentity, fmtMin, bigTime, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
@@ -152,7 +152,7 @@ const CONF = {
 export const clockWords = (t) => String(t ?? '').replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/g, (_, h, m) => fmtTime(new Date(2024, 0, 1, Number(h), Number(m)).getTime()));
 
 export function kpi(label, value, sub = '', extra = '', cls = '') {
-  return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</div>`;
+  return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${typeof value === 'string' && !value.includes('<') ? bigTime(value) : value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</div>`;
 }
 
 export const hoursVal = (m) => `${fmtHours(m)}<small>h</small>`;

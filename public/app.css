@@ -810,6 +810,8 @@ pre.code { padding: 12px; overflow-x: auto; white-space: pre; display: block; }
 .wrapped { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 .wcard { border-radius: 22px; padding: 22px; min-height: 160px; position: relative; overflow: hidden; border: 1px solid var(--line); background: var(--panel); }
 .wcard .big { font-size: 2.75rem; font-weight: 800; letter-spacing: -.04em; line-height: 1; margin: 10px 0 6px; font-variant-numeric: tabular-nums; }
+/* a big time's h and m sit back, so the numbers are what's read */
+:is(.hero .big, .wcard .big, .kpi .value, .rv, .tc-fig) small.u { font-size: .62em; font-weight: 600; letter-spacing: 0; margin-left: 1px; color: color-mix(in srgb, currentColor 72%, transparent); }
 /* the end mixes in pink at 55%: the accent's own ink still reaches 4.5:1 there for every preset */
 .wcard.g1 { background: linear-gradient(140deg in oklab, var(--accent), color-mix(in oklab, var(--accent) 55%, #db2777)); border: 0; color: var(--on-accent); }
 .wcard.g2 { background: linear-gradient(140deg, #0e7490, #15803d); border: 0; color: #fff; }

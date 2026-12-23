@@ -35,6 +35,9 @@ export function fmtMin(m, { short = false, precise = false } = {}) {
   return r ? `${hours}h ${r}m` : `${hours}h`;
 }
 
+// A time drawn as a big figure: the numbers lead and their h and m sit back. It still reads "1h 30m".
+export const bigTime = (text) => String(text).replace(/(\d)([hm])\b/g, '$1<small class="u">$2</small>');
+
 /** "1 session", "3 sessions" (or a custom plural: plural(n, 'entry', 'entries')). */
 export const plural = (n, word, many = `${word}s`) => `${typeof n === 'number' ? n.toLocaleString() : n} ${n === 1 ? word : many}`;
 
