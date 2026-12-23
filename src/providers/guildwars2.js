@@ -69,7 +69,7 @@ export const guildwars2 = {
     const me = await this.ask(account, ctx, '/account');
     if (!me?.id) throw new ProviderError('Guild Wars 2 did not say whose key this is. Try syncing again later.');
     const list = await this.ask(account, ctx, '/characters?ids=all');
-    if (!Array.isArray(list) || list.some((c) => typeof c?.name !== 'string' || !Number.isFinite(c.age) || c.age < 0)) {
+    if (!Array.isArray(list) || list.some((c) => typeof c?.name !== 'string' || !Number.isFinite(c.age) || c.age < 0 || !time(c.created))) { // (without its date a character would count as a new one)
       throw new ProviderError('Guild Wars 2 returned an incomplete list of characters. Your saved time is unchanged. Try syncing again later.');
     }
     const old = account.state || {};
