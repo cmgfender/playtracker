@@ -181,3 +181,13 @@ test('a number used again and a second library never touch another game’s note
   const again = one.add('Celeste', { minutes: 90 }); await send(one);
   assert.deepEqual(hours(), { ...all, Celeste: '1.5' }); assert.equal(property(v.notes.get('Games/Celeste.md'), 'vestigo_id'), gameNames(one).of(again));
 });
+
+test('a change whose answer was lost, and then taken back, is put right', async () => {
+  const { db, add, settings } = library(); const v = vault(); const id = add('Hades', { rating: 7 });
+  const r = new Reporting({ db, settings, fetch: v.fetch, targets: [obsidian] }); connect(r); await r.send('obsidian');
+  const rate = (n) => db.prepare('UPDATE games SET rating = ? WHERE id = ?').run(n, id); const there = () => property(v.notes.get('Games/Hades.md'), 'rating');
+  rate(9); r.fetch = async (...a) => { const res = await v.fetch(...a); if (a[1].method === 'PUT') throw new TypeError('fetch failed'); return res; };
+  await assert.rejects(r.send('obsidian')); assert.equal(there(), '9');
+  rate(7); r.fetch = v.fetch; assert.equal(r.status('obsidian').pending, 1); await r.send('obsidian');
+  assert.equal(there(), '7'); assert.equal(r.status('obsidian').pending, 0);
+});
