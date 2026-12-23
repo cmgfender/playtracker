@@ -828,7 +828,28 @@ const visible = (el) => (el.checkVisibility ? el.checkVisibility() : !!el.getCli
 let modalSeq = 0;
 
 /**
- * A dialog (a bottom sheet on a phone). The page behind is inert and does not scroll, Tab stays
+ * The page behind a sheet: screen readers pass it by, it does not scroll, and focus stays out of it (the
+ * sheet's backdrop takes the taps). `inert` would do all of that, but it restyles everything on the page
+ * each time a sheet opens and closes, which held up every sheet over a long Library.
+ */
+function holdPage(on) {
+  const app = $('#app');
+  if (on) {
+    if (app.contains(document.activeElement)) document.activeElement.blur();
+    app.setAttribute('aria-hidden', 'true');
+  } else app.removeAttribute('aria-hidden');
+  document.documentElement.style.overflow = on ? 'hidden' : '';
+}
+// (a phone keyboard's next-field button, Tab from the browser's own bar, a page that redraws itself)
+document.addEventListener('focusin', (e) => {
+  const sheet = $$('.overlay:not(.closing)').pop();
+  if (!sheet || !$('#app').contains(e.target)) return;
+  const back = sheet.contains(e.relatedTarget) ? e.relatedTarget : sheet.querySelector('.mh h2');
+  if (back) back.focus({ preventScroll: true }); else e.target.blur();
+});
+
+/**
+ * A dialog (a bottom sheet on a phone). The page behind is out of reach and does not scroll, Tab stays
  * inside, Escape closes the top dialog only, and focus returns to what opened it. It focuses its
  * first field, but on a touch screen its title (no keyboard popping up) unless `autofocus`.
  */
@@ -861,7 +882,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
       m.addEventListener('animationend', gone, { once: true });
       setTimeout(gone, 300);
     }
-    if (!$('.overlay:not(.closing)')) { $('#app').inert = false; document.documentElement.style.overflow = ''; }
+    if (!$('.overlay:not(.closing)')) holdPage(false);
     // back to the opener; if a re-render took it, to the page heading
     const back = opener?.isConnected && opener !== document.body ? opener : ($('.overlay:not(.closing) .modal') || $('#view h1'));
     back?.focus({ preventScroll: true });
@@ -914,8 +935,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   if (window.vestigoApp) dragSheet(m, close, haptic);
   document.addEventListener('keydown', onKey);
   document.body.append(ov);
-  $('#app').inert = true;
-  document.documentElement.style.overflow = 'hidden';
+  holdPage(true);
   onMount?.(m, close);
   // an empty month field reads as empty, not as Chromium's "--------- ----": marked after every way
   // its value can change (typing, a picker, a chip that fills it in)
@@ -947,7 +967,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   // key or tap that opened it is lost (the dialog's name is read with the field)
   if (field && autofocus) field.focus({ preventScroll: true });
   else {
-    h2.focus({ preventScroll: true }); // at once: the opener is inert now
+    h2.focus({ preventScroll: true }); // at once: the opener is out of reach now
     if (field && !matchMedia('(pointer: coarse)').matches) {
       setTimeout(() => { if (document.activeElement === h2) field.focus({ preventScroll: true }); }, 50);
       // a key typed before then goes to the field, not to the heading
@@ -1780,7 +1800,7 @@ addEventListener('resize', () => { clearTimeout(scrollFocusT); scrollFocusT = se
 let held = null;
 let keepT = null;
 let offSince = 0;
-const usable = (el) => !!el?.isConnected && visible(el) && !el.closest('[inert]');
+const usable = (el) => !!el?.isConnected && visible(el) && !el.closest('[inert], #app[aria-hidden]');
 const HEADINGS = 'h1, h2, h3';
 document.addEventListener('focusin', (e) => {
   const el = e.target instanceof Element && e.target.closest('#view, .timer-bar') ? e.target : null;
@@ -1874,8 +1894,7 @@ function render() {
     state.syncing = false;
     state.badges = {};
     $$('.overlay').forEach((o) => o.remove());
-    $('#app').inert = false;
-    document.documentElement.style.overflow = '';
+    holdPage(false);
     setTitle('Sign in');
     $('#app').innerHTML = `<main class="login"><form class="card stack" id="login-form">
       <h1 class="vh">Sign in to ${BRAND.name}</h1><div class="login-head">${brand({ stacked: true, link: false })}${state.sessionEnded

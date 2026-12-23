@@ -2678,7 +2678,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     }
   });
 
-  test('4.6 dialogs: titled by their heading; Tab wraps inside; Escape closes only the top one and focus returns to its opener; the page behind is inert; phone sheets fit, do not scroll the page and focus their title unless they are a search', async () => {
+  test('4.6 dialogs: titled by their heading; Tab wraps inside; Escape closes only the top one and focus returns to its opener; the page behind is out of reach; phone sheets fit, do not scroll the page and focus their title unless they are a search', async () => {
     const d = await visit('/sessions');
     const { page } = d;
     const focus = () => page.evaluate(() => { const a = document.activeElement; return a.id || a.getAttribute('data-close') !== null && 'close' || a.tagName; });
@@ -2688,8 +2688,14 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await modalReady(page);
       const m = page.locator('.modal', { hasText: 'Add play: exact times' });
       assert.equal(await page.evaluate(() => { const m = document.querySelector('.modal'); return document.getElementById(m.getAttribute('aria-labelledby'))?.textContent; }), 'Add play: exact times', 'aria-labelledby names it by its heading');
-      assert.deepEqual(await page.evaluate(() => [document.querySelector('#app').inert, document.documentElement.style.overflow]), [true, 'hidden'], 'the page behind is inert and cannot scroll');
       assert.equal(await focus(), 'gp', 'the search has focus');
+      assert.deepEqual(await page.evaluate(() => {
+        const app = document.querySelector('#app');
+        const behind = document.querySelector('#s-log'); const r = behind.getBoundingClientRect();
+        const tapped = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        behind.focus();
+        return { hidden: app.getAttribute('aria-hidden'), scroll: document.documentElement.style.overflow, tap: app.contains(tapped), focus: document.activeElement.id, inert: app.inert };
+      }), { hidden: 'true', scroll: 'hidden', tap: false, focus: 'gp', inert: false }, 'the page behind is out of reach (without inert, which restyles all of it) and what you type in keeps its focus');
       await m.locator('#log-save').focus();
       await page.keyboard.press('Tab');
       assert.equal(await focus(), 'close', 'Tab on the last control wraps to the first (Close)');
@@ -2698,7 +2704,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await page.keyboard.press('Escape');
       await m.waitFor({ state: 'detached' });
       assert.equal(await focus(), 's-log', 'focus is back on the button that opened it');
-      assert.deepEqual(await page.evaluate(() => [document.querySelector('#app').inert, document.documentElement.style.overflow]), [false, '']);
+      assert.deepEqual(await page.evaluate(() => [document.querySelector('#app').hasAttribute('aria-hidden'), document.documentElement.style.overflow]), [false, '']);
 
       // a dialog over a dialog: Escape closes the top one only
       await page.goto(`${S.origin}/accounts`);
