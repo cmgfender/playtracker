@@ -2,8 +2,13 @@
 // are only where there is more than one to choose from.
 import { providers } from '../providers/index.js';
 
-/** SQL: the account's name where another of its platform is connected too, else NULL (nothing to tell apart). */
-export const accountLabelSql = (a) => `CASE WHEN EXISTS (SELECT 1 FROM accounts o WHERE o.platform = ${a}.platform AND o.id <> ${a}.id) THEN ${a}.name END`;
+/**
+ * SQL: the account's name where another of its platform is connected too, else NULL (nothing to tell apart).
+ * Two with one name (from before names were kept apart) or none carry their number, as the Accounts page does.
+ */
+export const accountLabelSql = (a) => `(SELECT CASE WHEN COUNT(*) = 0 THEN NULL WHEN trim(${a}.name) = '' THEN 'Account ' || ${a}.id
+  WHEN MAX(lower(trim(o.name)) = lower(trim(${a}.name))) = 1 THEN 'Account ' || ${a}.id || ' · ' || trim(${a}.name) ELSE ${a}.name END
+  FROM accounts o WHERE o.platform = ${a}.platform AND o.id <> ${a}.id)`;
 
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 

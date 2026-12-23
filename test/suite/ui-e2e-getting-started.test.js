@@ -505,6 +505,8 @@ visit('library mix • the unlink summary separates hidden play from excluded ti
 
 visit('library mix • two family trackers with the same name and hours stay distinct through Games, Edit and Unlink',async({s,go,p,view})=>{
   const a=await tracker(s,'Family'), b=await tracker(s,'Family');
+  assert.equal(b.name,'Family (2)');
+  s.db.prepare("UPDATE accounts SET name='Family' WHERE id=?").run(b.id); // (as linked before names were kept apart)
   await report(s,a,[['Racing',120]]);
   await report(s,b,[['Puzzle',120]]);
   await go('/accounts');

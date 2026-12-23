@@ -149,7 +149,7 @@ export function register(r, app, ctx) {
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = cleanFields(platform, objectField(c.body, 'config') || {});
     requireFields(platform, config);
-    const name = freeName(db, platform, String(c.body.name || providers[platform].label).trim().slice(0, 80));
+    const name = freeName(db, platform, String(c.body.name || providers[platform].label).slice(0, 80));
     const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
     let schedule = null;
     if (objectField(c.body, 'schedule')) {

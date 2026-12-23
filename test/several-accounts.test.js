@@ -187,6 +187,15 @@ test('names: a second account gets its own, taken ones are refused, and rows say
   assert.equal((await h.call('PATCH', `/accounts/${two.id}`, { name: 'Ben' })).data.name, 'Ben');
 });
 
+test('two accounts that had one name before are told apart by their number', async () => {
+  const h = await library();
+  const ids = [h.add('psn', 'Family', 'A'), h.add('psn', 'family ', 'B'), h.add('psn', 'Cleo'), h.add('psn', ' ', 'D'), h.add('steam', 'Family', 'E')];
+  for (const id of ids) { h.apply(id, [played('g', 'Shared Game', 60)], NOW - 2 * DAY); h.apply(id, [played('g', 'Shared Game', 120)], NOW - DAY); }
+  const rows = (await h.call('GET', '/sessions')).data.items.filter((s) => s.kind === 'play');
+  assert.deepEqual([...new Map(rows.map((s) => [s.account_id, s.account_label]))].sort((x, y) => x[0] - y[0]).map((x) => x[1]),
+    ['Account 1 · Family', 'Account 2 · family', 'Cleo', 'Account 4', null]);
+});
+
 test('an export brought back keeps each person’s hours, once, and again changes nothing', async () => {
   const h = await library();
   const make = async (into) => { const ids = [into.add('psn', 'Anna'), into.add('psn', 'Ben'), into.add('xbox', 'Anna XL')]; return ids; };
