@@ -72,6 +72,36 @@ describe('Vestigo web UI: layout', UI, () => {
     await h.close();
   });
 
+  test('trophies: the bars of what is next line up when one name wraps', async () => {
+    const h = await visit('/milestones', DESKTOP);
+    const tops = await h.page.evaluate(() => {
+      const tile = (name) => `<div class="ms-next"><div>${name}</div><div class="ms-bar"></div><div>1 of 2</div></div>`;
+      const grid = document.createElement('div'); grid.className = 'ms-next-grid'; grid.style.width = '480px';
+      grid.innerHTML = tile('Short') + tile('A name long enough to need a second line in its own column');
+      document.querySelector('#view').append(grid);
+      return [...grid.querySelectorAll('.ms-bar')].map((e) => Math.round(e.getBoundingClientRect().top));
+    });
+    assert.equal(tops[0], tops[1]);
+    await h.close();
+  });
+
+  test('phone: the word Back starts on the page edge', async () => {
+    const h = await visit(`/game/${gameId}`, PHONE);
+    const { icon, edge } = await h.page.evaluate(() => ({
+      icon: document.querySelector('#view .page-back svg').getBoundingClientRect().left,
+      edge: document.querySelector('#view .hero').getBoundingClientRect().left }));
+    assert.ok(Math.abs(icon - edge) <= 2, `icon ${icon}, page ${edge}`);
+    await h.close();
+  });
+
+  test('today: with play on record, finding a game is not a second main button', async () => {
+    const h = await visit('/', DESKTOP);
+    const find = h.page.locator('#view .lo-actions [data-action="palette"]');
+    await find.waitFor();
+    assert.equal(await find.evaluate((e) => e.classList.contains('primary')), false);
+    await h.close();
+  });
+
   test('recent fixes: the type filter stands clear of the list under it', async () => {
     const h = await visit('/librarian/fixes', PHONE);
     const gap = await h.page.evaluate(() => {

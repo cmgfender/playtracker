@@ -265,7 +265,7 @@ function libraryOverview(life, headline) {
     </div>
     <div class="lo-go">
       <div class="lo-actions">
-        ${allHidden ? '<a class="btn primary" href="/library?hidden=only&amp;played=" data-link>View hidden games</a>' : `<button type="button" class="btn primary" data-action="palette">${icon('search')}Find a game</button>
+        ${allHidden ? '<a class="btn primary" href="/library?hidden=only&amp;played=" data-link>View hidden games</a>' : `<button type="button" class="btn${life.total_minutes ? '' : ' primary'}" data-action="palette">${icon('search')}Find a game</button>
         <a class="btn" href="${href()}" data-link>Browse library</a>`}
         <button class="btn lo-add" id="fab-log">${icon('plus')}Add play</button>
       </div>
