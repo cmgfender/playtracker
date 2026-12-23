@@ -1,7 +1,7 @@
 // Legends: the stories in your career. Insights digs for findings and Milestones hands out badges;
 // a legend follows one thread - a series, a maker, a console generation, a trend, a genre, a platform,
 // an era of your own - from where it began to where it stands, and says where it stands among its kind.
-import { esc, fmtMin, fmtDate, plat, platDot, icon, api, plural, setTitle, cover, coverHue, monogram, navigate, modal, toast, fail, confirmBox, imgSrc } from '../app.js';
+import { esc, fmtMin, fmtDate, plat, platDot, icon, api, plural, setTitle, cover, coverHue, monogram, navigate, modal, toast, fail, fieldProblem, confirmBox, imgSrc } from '../app.js';
 import { barChart, mountCharts, BASIS_FILL } from '../charts.js';
 import { emptyState, prose, mainGamesWords } from './shared.js';
 import { lookVars } from './franchises.js';
@@ -235,10 +235,10 @@ export function eraModal(era = null) {
       const save = async () => {
         if (saving) return;
         const name = f.name.value.trim();
-        if (!name) { toast('Give the era a name', { bad: true }); f.name.focus(); return; }
+        if (!name) { fieldProblem(f, f.name, 'Give the era a name'); return; }
         const pad = (n) => String(n).padStart(2, '0');
         const body = { name, from: `${f.fy.value}-${pad(f.fm.value)}`, to: f.ongoing.checked ? '' : `${f.ty.value}-${pad(f.tm.value)}`, note: f.note.value.trim() };
-        if (body.to && body.to < body.from) { toast('An era ends after it begins', { bad: true }); return; }
+        if (body.to && body.to < body.from) { fieldProblem(f, f.ty, 'An era ends after it begins'); return; }
         saving = true;
         try {
           const e = await api(era ? `/legends/eras/${era.id}` : '/legends/eras', { method: era ? 'PATCH' : 'POST', body });

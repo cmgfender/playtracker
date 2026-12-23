@@ -2,7 +2,7 @@
 // the library, first and last played, the first and last achievement, the first tracked session -
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
-import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
+import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, modal, plural, STATUSES, navigate, rerender } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memorySearch } from '../memories.js';
 import { changeToast, effectHtml, playedOnList, uncertainSave, reviewSave } from './fix.js';
@@ -243,7 +243,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
         ${ctx.marks.length ? `<div class="hm-list">${ctx.marks.map(markRow).join('')}</div>` : ''}
         ${ctx.unlocks.before_tracking ? `<p class="tiny muted" style="margin:6px 0 0">${esc(unlockLine(ctx.unlocks))}</p>` : ''}
         ${others}</details>
-      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
+      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a class="link" href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
     // (a game added by hand has no evidence to date it from: automatic would leave it undated)
     foot: `${manual && !byHand ? `<button class="btn ghost" id="h-reset">Go back to ${BRAND.name}’s guess</button>` : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
     onMount(el, close) {
@@ -332,11 +332,11 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
       let saving = false;
       el.querySelector('#h-save').addEventListener('click', async () => {
         if (saving) return;
-        if (!split() && s.value && e.value && e.value < s.value) return toast('Last played is before the start', { bad: true });
-        if (split() && !strReady()) return toast('Give every stretch a start and an end', { bad: true });
+        if (!split() && s.value && e.value && e.value < s.value) return fieldProblem(el, e, 'Last played is before the start');
+        if (split() && !strReady()) { toast('Give every stretch a start and an end', { bad: true }); [...el.querySelectorAll('[data-str] :is([data-s], [data-e])')].find((x) => !x.value)?.focus(); return undefined; }
         const b = body();
         if (byHand) {
-          if (!(Number(el.querySelector('[name=hours]').value || 0) >= 0)) return toast('Enter the hours as a number', { bad: true });
+          if (!(Number(el.querySelector('[name=hours]').value || 0) >= 0)) return fieldProblem(el, el.querySelector('[name=hours]'), 'Enter the hours as a number');
           if (!b.minutes && !ctx.minutes) { close(); return undefined; }
         }
         saving = true;
@@ -644,7 +644,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       const save = async (separate=false) => {
         if (saving) return;
         const title = f.title.value.trim();
-        if (!title) { toast('Enter a title', { bad: true }); f.title.focus(); return; }
+        if (!title) { fieldProblem(f, f.title, 'Enter a title'); return; }
         const past = read();
         if (past.error && (past.minutes > 0 || !past.missing)) { toast(past.error, { bad: true }); past.at.focus(); return; }
         // dates you set, and no hours for them: say so instead of dropping them

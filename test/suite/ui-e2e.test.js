@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  chromium, installFetchGuard, startApp, seed, openPage, waitView, overflow, waitUntil, toast, markToasts, modalReady, toLogForm, contrast,
+  chromium, installFetchGuard, startApp, seed, openPage, waitView, overflow, waitUntil, toast, fieldError, markToasts, modalReady, toLogForm, contrast,
   srgb, sampleContrasts, seedAchievements, chartReport, chartProblems, ringContrast, invariantViolations, viewReady, labelViolations, axeLoaded, DESKTOP, PHONE, PHONE_SMALL, MIN, HOUR, DAY, skipReason,
 } from './helpers/ui-e2e-harness.js';
 const UI = { skip: skipReason || false };
@@ -573,7 +573,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await m.locator('[name=h]').fill('0');
       await m.locator('[name=m]').fill('0');
       await m.locator('#log-save').click();
-      await toast(page, 'Enter a duration');
+      await fieldError(page, 'h', 'Enter a duration');
       assert.equal((await game(g0.id)).summary.sessions, 1, 'nothing logged');
       // 2h 5m that ended two days ago at 20:00 local time
       const end = new Date(NOW - 2 * DAY); end.setHours(20, 0, 0, 0);
@@ -606,7 +606,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await m.waitFor();
       await modalReady(page);
       await m.locator('#log-save').click();
-      await toast(page, 'Pick a game first');
+      await fieldError(page, 'gp', 'Pick a game first');
       await m.locator('#gp').fill('Picker Tar');
       await m.locator('[data-pick]', { hasText: 'Picker Target' }).click();
       await waitUntil(async () => (await m.locator('#gp').inputValue()) === 'Picker Target', { message: 'picked game fills the field' });

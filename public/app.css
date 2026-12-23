@@ -189,6 +189,18 @@ h1[tabindex="-1"]:focus, .modal .mh h2:focus { outline: none; }
 label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .skip { position: absolute; top: 10px; left: 10px; z-index: 300; padding: 10px 16px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 600; box-shadow: var(--shadow); transform: translateY(calc(-100% - 20px)); }
 .skip:focus { transform: none; }
+/* what takes focus scrolls clear of the bars that float over the page: the top bar and tab bar on a phone (and
+   on a desktop zoomed to 200%), a page's own sticky toolbar, and the play timer while one runs
+   (:where: a control with room of its own keeps it) */
+:root { --under-bars: 14px; }
+html.has-timer { --under-bars: 100px; }
+@media (max-width: 860px) {
+  :root { --under-bars: calc(var(--nav-h) + var(--safe-b) + 14px); }
+  html.has-timer { --under-bars: calc(var(--nav-h) + var(--safe-b) + 92px); }
+  html:has(#view .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 84px); }
+  html.has-timer:has(#view .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 160px); }
+}
+:where(#view :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 12px) var(--under-bars); }
 
 /* ---------- shell ---------- */
 .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100dvh; }
@@ -381,7 +393,7 @@ html.has-timer .main { padding-bottom: 108px; }
 @media (min-width: 861px) { html.has-timer .toasts { bottom: 100px; } }
 /* out of the way while you read down a page (it covered buttons and figures); back on the way up */
 .fab { transition: transform .25s ease, opacity .25s ease; }
-body.fab-away .fab { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+body.fab-away .fab:not(:focus-visible) { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .fab { transition: none; } }
 @media (max-width: 860px) {
   .timer-bar { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); width: auto; bottom: calc(var(--nav-h) + var(--safe-b) + 8px); }
@@ -468,7 +480,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .cover .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-weight: 800; font-size: min(0.875rem, 15cqi); line-height: 1.15; overflow-wrap: anywhere; container-type: size; color: var(--ph-ink); letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.3); }
 :root[data-theme="light"] .cover .ph { text-shadow: none; }
 /* a title breaks between words, hyphenated where it must ("Bal-dur's", never "Bald / ur's") */
-.cover .ph .full { overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; font-size: min(1em, 15cqi); }
+.cover .ph .full { overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; font-size: min(1em, 15cqi); }
 /* a thumbnail too small for letters (3-6px initials read as specks) is its tint alone */
 @container (max-width: 22px) { .cover .ph .ini { display: none !important; } }
 /* grid and carousel tiles name the game in their caption, so the cover shows a monogram, not the title again */
@@ -685,7 +697,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .modal { width: min(560px, 100%); max-height: min(86dvh, 900px); overflow: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.8); animation: pop .18s cubic-bezier(.2,.9,.3,1.2); }
 .modal .mh { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 12px; background: var(--panel); }
 .modal .mb { padding: 4px 20px 20px; }
-.modal .mb bdi { overflow-wrap: anywhere; }
+.modal .mb bdi, .modal .mh h2 { min-width: 0; overflow-wrap: anywhere; } /* (one very long word, too) */
 .modal .mf { position: sticky; bottom: 0; display: flex; gap: 10px; justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--line); background: var(--panel); }
 @media (max-width: 600px) {
   .overlay { place-items: end stretch; padding: 0; }
@@ -1097,7 +1109,8 @@ button.attn-card { width: 100%; text-align: left; font: inherit; color: inherit;
 /* ---------- home layout editor ---------- */
 .layout-list { display: flex; flex-direction: column; gap: 6px; }
 .layout-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); }
-.layout-row.off { opacity: .55; }
+.layout-row.off { border-style: dashed; background: none; }
+.layout-row.off .grow { font-weight: 400; color: var(--muted); }
 .layout-row .grow { font-weight: 600; font-size: 0.875rem; }
 .layout-row .d { font-size: 0.75rem; color: var(--muted); font-weight: 400; }
 .layout-row .btn.icon { width: 30px; min-height: 30px; }
@@ -1842,6 +1855,31 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
   .card, .btn, .chip { border-width: 1.5px; }
 }
 
+/* Windows' contrast themes drop fills: what a fill alone says (the chosen segment or chip, a switch, a bar) keeps a mark */
+@media (forced-colors: active) {
+  :is(.seg button, .chip, .set-row, .nav-link, .tabbar a):is(.on, .active) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .switch span, .bar, .bar > i, .dot, .hbar .bar > * { forced-color-adjust: none; }
+  .skip:focus, .toast, .modal, .card { border: 1px solid CanvasText; }
+}
+/* ---------- on paper ---------- */
+/* dark ink on white whatever the theme, without the bars and buttons that only work on a screen; a card or a row is not cut in two */
+@page { margin: 12mm; }
+@media print {
+  :root, :root[data-theme] {
+    --bg: #fff; --bg2: #f4f5f9; --panel: #fff; --panel2: #f3f4f8; --line: #cfd3de; --line-strong: #7c8498; --text: #141824; --muted: #4b5368; --dim: #4b5368;
+    --accent-ink: color-mix(in oklab, var(--accent) 45%, #141824) !important; --accent2-ink: #0e5a6d;
+    --good: #047857; --warn: #b45309; --bad: #b91c1c; --good-ink: #065f46; --warn-ink: #92400e; --bad-ink: #991b1b; --star: #b45309;
+    --gold-ink: #7a5600; --gold-deep: #fff4d6; --shadow: none; --shadow-card: none; color-scheme: light;
+  }
+  html, body, .hero, .card { background: #fff !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; text-shadow: none !important; }
+  .side, .topbar, .tabbar, .timer-bar, .toasts, .fab, .skip, .subnav, .toolbar, .offline-bar, .page-back, .hero-act, .hs-btn, .ptr, #view :is(button.btn, a.btn, .search) { display: none !important; }
+  .main { margin: 0 !important; padding: 0 !important; max-width: none !important; }
+  .card, .kpi, .wcard { box-shadow: none; }
+  .item, .kpi, .wcard, .tile, .sess, tr, .chart, svg { break-inside: avoid; }
+  h1, h2, h3, .card-h, .day-h { break-after: avoid; position: static; }
+}
+
 /* the gear in the phone top bar opens Settings and more (it replaced the More tab) */
 .topbar .top-more { position: relative; }
 .topbar .top-more.active { color: var(--accent-ink); }
@@ -2167,7 +2205,7 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 @media (pointer: coarse) { .fx-choice, .fix-item { min-height: 60px; } }
 @media (prefers-reduced-motion: reduce) { .fx-choice, .fix-item { transition: none; } .fx-choice:active, .fix-item:active { transform: none; } }
 @media (prefers-contrast: more) { .fx-choice, .fix-list, .fx-preview { border-color: var(--line-strong); } }
-.fx-undo .link { display: inline; }
+.fx-undo .link { display: inline; padding-block: 4px; } /* (tall enough to hit: 24px) */
 .fx-more { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 label.fx-choice { position: relative; }
@@ -2280,7 +2318,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .tc-tally li.none { opacity: .45; }
 .tc-row { padding: 14px 0 0; border-top: 1px solid rgba(255, 255, 255, .06); }
 .tc-row-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
-.tc-row-h h3 { margin: 0; font-size: 0.8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #e7e9f0; }
+.tc-row-h h2 { margin: 0; font-size: 0.8125rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #e7e9f0; }
 /* a shelf: one row that scrolls sideways, standing on a lit plank */
 .tc-shelf { position: relative; list-style: none; display: flex; gap: 14px; margin: 0 -24px; padding: 14px 24px 26px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding: 24px; scrollbar-width: thin;
   background: linear-gradient(180deg, transparent calc(100% - 22px), var(--plank-hi) calc(100% - 22px), var(--plank) calc(100% - 20px), #151925 calc(100% - 8px), transparent calc(100% - 8px)) local; }
@@ -2446,6 +2484,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .set-row:active, .set-hit:active { background: color-mix(in srgb, var(--accent) 12%, var(--panel2)); }
 .set-row.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .set-row.on .ttl { font-weight: 600; }
+.set-row.on .set-val { color: color-mix(in oklab, var(--text) 70%, var(--muted)); }
 .set-ic { width: 30px; height: 30px; border-radius: 8px; background: var(--c); color: #fff; }
 .set-ic svg { width: 17px; height: 17px; }
 .set-val { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.8125rem; }
@@ -3024,6 +3063,7 @@ html.in-app.big-type .modal:not(.palette) .mh > .mh-go { font-size: min(1rem, 24
 /* text fields as iOS draws them: the caret shows where you are, with no coloured ring */
 html.in-app .input:focus { border-color: var(--line); }
 html.in-app .input:focus-visible { outline: none; }
+html.in-app select.input:focus-visible { outline: 2px solid var(--accent-ink); } /* (a menu has no caret to show it) */
 /* icons grow with Dynamic Type (as SF Symbols do beside text), up to a cap; the tab bar stays as iOS keeps it */
 html.in-app.big-type #view .btn svg:not(.ic-inline) { width: clamp(17px, .8em, 28px); height: clamp(17px, .8em, 28px); }
 html.in-app.big-type .search svg { width: clamp(17px, .8em, 26px); height: clamp(17px, .8em, 26px); }
@@ -3464,7 +3504,7 @@ html.read-only .start-memories { display:none }
 /* ---------- Checkup (Tidy up): pages/tidy.js ---------- */
 .tidy-find { position: relative; }
 .tidy-search { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--muted); }
-.tidy-search:focus-within { border-color: var(--accent); }
+.tidy-search:focus-within { border-color: var(--accent); outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .tidy-search svg { width: 18px; height: 18px; flex: none; }
 .tidy-search input { flex: 1; min-width: 0; min-height: 48px; border: 0; background: none; color: var(--text); font: inherit; font-size: 1rem; outline: none; }
 .tidy-hits { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); padding: 4px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 12px 32px -12px rgba(0,0,0,.45); }

@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint, longSpan,
+  undoToast, fail, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint, longSpan,
 } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
@@ -697,7 +697,7 @@ export async function game(view, id, stale) {
       el.querySelectorAll('[data-cov]').forEach((b) => b.addEventListener('click', () => { el.querySelector('[name=cover_url]').value = b.dataset.cov; }));
       el.querySelector('#ge-save').addEventListener('click', async () => {
         const f = el.querySelector('#ge');
-        if (!f.title.value.trim()) return toast('Enter a title', { bad: true });
+        if (!f.title.value.trim()) return fieldProblem(f, f.title, 'Enter a title');
         // a save that fails leaves the dialog open, with what was typed
         let r;
         try { r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) { return fail(e); }
