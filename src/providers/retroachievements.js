@@ -80,6 +80,7 @@ const metaOf = (e) => { try { return JSON.parse(e?.meta || '{}') || {}; } catch 
 export const retroachievements = {
   id: 'retroachievements',
   label: 'RetroAchievements',
+  group: 'tracker',
   fields: [
     { key: 'username', label: 'Your RetroAchievements username', type: 'text', required: true, placeholder: 'yourname', help: 'The name on your profile page. Its link works too.' },
     { key: 'api_key', label: 'Web API key', type: 'password', required: true,

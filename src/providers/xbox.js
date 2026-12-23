@@ -347,6 +347,7 @@ export const ZERO_FIX = 2;
 export const xbox = {
   id: 'xbox',
   label: 'Xbox',
+  group: 'store',
   // how many titles titleHistory lists at most (tests lower it)
   titleHistoryCap: TITLE_HISTORY_CAP,
   fields: [

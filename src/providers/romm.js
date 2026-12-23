@@ -39,8 +39,10 @@ const histOf = (e) => { try { return JSON.parse(e?.hist || '{}') || {}; } catch 
 export const romm = {
   id: 'romm',
   label: 'RomM',
+  group: 'server',
+  exact: true, // every session comes with its own start and end
   fields: [
-    { key: 'url', label: 'Your RomM address', type: 'text', required: true, placeholder: 'http://192.168.1.20:8080', help: 'The address you open RomM at, as this app can reach it.' },
+    { key: 'url', label: 'Your RomM address', type: 'text', required: true, placeholder: 'http://192.168.1.20:8080', help: 'The address you open RomM at.' },
     { key: 'token', label: 'Client API token', type: 'password', required: true, placeholder: 'rmm_…',
       steps: [
         'In RomM, open the menu and choose Client API Tokens.',

@@ -1815,7 +1815,18 @@ export function importing(detail) {
 export function syncMessage(detail, account) {
   if (!detail) return detail;
   const remaining = importing(detail);
-  if (state.runtime !== 'ios' && remaining == null) return detail;
+  // (a server of your own: what to look at is its address and whether it is on, not the internet)
+  const own = /^(?:Network error talking to |Request to )((?:\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\]|[\w-]+(?:\.local)?)(?::\d+)?)(?:: | timed out after )/i.exec(detail)?.[1];
+  if (own) return `Couldn’t reach ${own}. Check the address, that it is on${state.runtime === 'ios' ? ', and that your iPhone is on the same network' : ', and that this server can reach it'}.`;
+  // (the same faults from a service on the internet, in words that say what to do)
+  const bad = /^([\w.-]+(?::\d+)?) (?:returned invalid JSON|responded (5\d\d)|responded 40[13] \(check credentials \/ privacy settings\))(?:: (.+))?$/i.exec(detail);
+  if (bad) {
+    const said = bad[3] && !/^[{[<]/.test(bad[3]) && !/invalid JSON/.test(detail) ? ` It said: ${bad[3]}` : '';
+    if (bad[2]) return `${bad[1]} is having trouble (it answered ${bad[2]}). Try again later.${said}`;
+    return /invalid JSON/.test(detail) ? `${bad[1]} sent a web page instead of an answer. It may be down for maintenance: try again later.`
+      : `${bad[1]} refused to answer. Check the name or sign-in, and that your profile there is public.${said}`;
+  }
+  if (state.runtime !== 'ios' && remaining == null) return /^Network error talking to /i.test(detail) ? 'Couldn’t reach the service. Check that this server is online, and try again.' : detail;
   if (remaining != null) {
     const left = `${plural(remaining, 'title')} left.`;
     if (!account) return left; // historical result, not a current instruction

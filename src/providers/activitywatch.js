@@ -31,6 +31,8 @@ const quoted = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 export const activitywatch = {
   id: 'activitywatch',
   label: 'ActivityWatch',
+  group: 'tracker',
+  exact: true, // every session comes with its own start and end
   fields: [
     { key: 'url', label: 'ActivityWatch address', type: 'text', required: true, placeholder: 'http://192.168.1.30:5600', help: 'Your PC’s address. For another device to reach it, set the server’s address to 0.0.0.0 in ActivityWatch’s settings file.' },
     { key: 'programs', label: 'Which program is which game', type: 'textarea', required: true, placeholder: 'Hades.exe = Hades\nwitcher3.exe = The Witcher 3: Wild Hunt', help: 'One on each line: the program as ActivityWatch shows it under Top Applications, an equals sign, then the game.' },

@@ -22,6 +22,8 @@ const named = (id) => id != null && String(id).length <= 100;
 export const gamescrobbler = {
   id: 'gamescrobbler',
   label: 'GameScrobbler',
+  group: 'tracker',
+  exact: true, // every session comes with its own start and end
   fields: [
     { key: 'token', label: 'Personal token', type: 'password', required: true, placeholder: 'gsp_…',
       help: 'In GameScrobbler: Settings, Developer, Tokens. Choose the profile, library and activity permissions, and the longest expiry.', },

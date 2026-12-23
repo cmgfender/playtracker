@@ -17,6 +17,7 @@ const time = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 export const lichess = {
   id: 'lichess',
   label: 'Lichess',
+  group: 'game',
   fields: [
     { key: 'username', label: 'Your Lichess username', type: 'text', required: true, placeholder: 'yourname', help: 'The name on your profile page. Its link works too. No password or key is needed.' },
     { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Asks Lichess whether you are in a game every 2 minutes, so sessions get close start and end times.' },

@@ -1,3 +1,4 @@
+import { bindAddressHints } from '../addresshint.js';
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, icon, api, toast, undoToast, fail, fieldProblem, modal, confirmBox,
   rerender, state, watchSync, syncStarted, syncMessage, importing, busy, plural,
@@ -79,6 +80,21 @@ function capabilityTable(info) {
     ${(c.limitations || []).length ? `<div class="small" style="margin-top:8px"><b>Limitations</b><ul style="margin:6px 0 0;padding-left:18px" class="muted">${c.limitations.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>` : ''}`;
 }
 
+/** Step 2 and 3 of "What happens next": what this service can say about the past, and about new play. */
+function whatHappens(info) {
+  const label = esc(info.label);
+  const past = info.exact ? `Each session ${label} has is added on the day and at the time you played it.`
+    : info.capabilities?.history_anchors || info.capabilities?.last_played ? `Hours from before today are dated from what ${label} reports, so your charts don’t start with one huge day.`
+      : `Hours from before today count in your totals. ${label} doesn’t say when you played them.`;
+  const grows = info.exact ? 'From then on, new sessions are added at each check.' : 'From then on, each time a total grows, that’s a session.';
+  const checks = state.runtime !== 'ios' ? 'Your server checks on its schedule, around the clock.'
+    : info.presence_interval_sec ? `${BRAND.name} watches what you play while it’s open, and checks again in the background when iOS lets it.`
+      : `${BRAND.name} checks while it’s open, and in the background when iOS lets it.`;
+  return [past, `${grows} ${checks}`];
+}
+
+const GROUPS = [['store', 'Consoles and stores'], ['tracker', 'Trackers'], ['game', 'Single games'], ['server', 'Your own server']];
+
 export async function accountModal(platforms, existing = null, label = existing?.name) {
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
@@ -93,25 +109,26 @@ export async function accountModal(platforms, existing = null, label = existing?
         ${info.fields.map((f) => `<div class="field"><label for="acc-field-${f.key}">${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
           ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
-          ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+          ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o[0].toUpperCase() + o.slice(1))}</option>`).join('')}</select>`
             : f.type === 'textarea' ? `<textarea class="input" id="acc-field-${f.key}" name="cfg_${f.key}" rows="4" placeholder="${esc(f.placeholder || '')}" autocomplete="off" autocapitalize="none" spellcheck="false">${esc(a.config[f.key] ?? '')}</textarea>`
-            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
+            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" ${f.key === 'url' ? 'data-address inputmode="url" autocapitalize="none" ' : ''}type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
           ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
-          ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : f.help)}</div>` : ''}</div>`).join('')}
+          ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : f.help)}</div>` : ''}${f.key === 'url' ? `<div class="help" id="acc-field-${f.key}-hint" aria-live="polite"></div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
         <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}`}
         <div id="acc-test-r" class="small"></div>
         ${existing || info.push ? '' : `<div class="acc-next small"><b>What happens next</b><ol>
           <li>${BRAND.name} checks your details and imports the games and playtime this platform shares.</li>
-          <li>Hours from before today are dated from what ${esc(info.label)} reports, so your charts don’t start with one huge day.</li>
-          <li>${state.runtime === 'ios' ? `From then on, each time a total grows, that’s a session. ${BRAND.name} watches what you play while it’s open, and checks again in the background when iOS lets it.` : 'From then on, each time a total grows, that’s a session. Your server checks on its schedule, around the clock.'}</li>
+          <li>${whatHappens(info)[0]}</li>
+          <li>${whatHappens(info)[1]}</li>
         </ol></div>`}
         <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${info.about ? `<p class="small muted">${esc(info.notes)}</p>` : ''}${capabilityTable(info)}</details>
       </form>`,
       foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Unlink account" title="Unlink account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : 'Connect & import'}</button>`,
       onMount(el, close) {
         bindScheduleFields(el, 'a_');
+        bindAddressHints(el, info.label);
         // the sign-in page opens in a new tab; the window is opened before the request so it is not blocked
         el.querySelector('[data-sign-in]')?.addEventListener('click', async () => {
           const w = window.open('about:blank', '_blank');
@@ -309,8 +326,8 @@ export async function accountModal(platforms, existing = null, label = existing?
   modal({
     title: 'Connect an account',
     body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like.</p>
-      <div class="plat-pick">${platforms.filter((p) => !p.push).map((p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${esc(p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`).join('')}</div>
-      ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? Add games and play by hand, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games and play by hand.</p>`).join('')}`,
+      ${[...GROUPS, [null, 'More']].map(([group, name]) => [name, platforms.filter((p) => !p.push && (p.group || null) === group)]).filter(([, list]) => list.length).map(([name, list]) => `<h3 class="plat-group">${name}</h3><div class="plat-pick">${list.map((p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${esc(p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`).join('')}</div>`).join('')}
+      ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Something else? Add games and play by hand, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Something else? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games and play by hand.</p>`).join('')}`,
     onMount(el, close) { el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { close(); pick(b.dataset.p); })); },
   });
 }
@@ -419,7 +436,7 @@ export async function accounts(view, stale) {
         <button class="btn sm ghost" data-toggle="${a.id}">${icon(a.enabled ? 'pause' : 'play')}${a.enabled ? 'Pause' : 'Resume'}</button>
         <a class="btn sm ghost" href="/library?account_id=${a.id}&amp;played=" data-link>${icon('library')}Games</a>
       </div></div>`).join('')}</div>`
-    : `<div class="card">${emptyState('accounts', 'No accounts yet', 'Connect Steam, Xbox, PlayStation or Nintendo. The first sync imports your library and existing playtime as history; later syncs turn new playtime into sessions.', `<button class="btn primary" id="acc-add2">${icon('plus')}Connect an account</button>`)}</div>`}
+    : `<div class="card">${emptyState('accounts', 'No accounts yet', 'Connect Steam, Xbox, PlayStation, Nintendo or another service you play on. The first sync imports your library and existing playtime as history; later syncs turn new playtime into sessions.', `<button class="btn primary" id="acc-add2">${icon('plus')}Connect an account</button>`)}</div>`}
     <details class="card plat-reports" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted">— and how ${BRAND.name} uses it</span></summary>
       <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
     </details>

@@ -254,6 +254,8 @@ Vestigo is not affiliated with Chess.com.
 
 **Reaching it:** ActivityWatch only answers its own PC until you set its server's address to `0.0.0.0` in its settings file. Anyone on your network can then read it, unless you also give it an API key.
 
+**On the iPhone:** not offered. A phone is rarely on the same network as the PC while it is on, so this is for a server.
+
 **Limitations:**
 - A game left open in front, paused, counts as played.
 - While the PC is off nothing is read. The next sync catches up.
