@@ -13,7 +13,7 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { dayKey, playedGameIds, keptLibraryMemo } from './stats.js';
+import { dayKey, playedGameIds, keptLibraryMemo, libraryMemo } from './stats.js';
 import { franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership } from './legends/members.js';
@@ -80,6 +80,12 @@ function offConsole(places, total) {
  * { career, eras: [...], suggested: [...] (eras found in your play, to adopt), series: [...] (the top 8; `series_total` in all), makers, generations (oldest first), trends, genres, platforms }
  * A card: { kind, id, name, tagline?, games, played, minutes, from, to (the years you played it), top, covers }.
  */
+/**
+ * The most played series, as Legends' first page lists them. Kept by itself: it is a few cards, and the
+ * series pages' whole index need not be held for it (a server with very little memory lets that go).
+ */
+export const topSeries = (db, { now = Date.now() } = {}) => libraryMemo(db, `legends:series-top:${dayKey(now)}`, () => franchiseList(db, { now, limit: 8 }));
+
 export function legends(db, settings, { now = Date.now() } = {}) {
   const today = dayKey(now);
   const eras = listEras(settings);
@@ -89,7 +95,7 @@ export function legends(db, settings, { now = Date.now() } = {}) {
     const eraUnlocks = db.prepare(`SELECT COUNT(*) n, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at < ?`);
     const byMinutes = (a, b) => b.minutes - a.minutes || b.games - a.games || a.name.localeCompare(b.name);
-    const fr = franchiseList(db, { now, limit: 8 });
+    const fr = topSeries(db, { now });
     const all = careerPlays([...m.games.values()]);
     return {
       // (its games played: the count every page uses)
