@@ -112,16 +112,39 @@ export const CONSOLE_NAMES = {
   sms: 'Master System', genesis: 'Genesis / Mega Drive', saturn: 'Saturn', dreamcast: 'Dreamcast',
   ps1: 'PlayStation (PS1)', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', psp: 'PSP', vita: 'PS Vita',
   xbox_og: 'Xbox (original)', x360: 'Xbox 360', xone: 'Xbox One', xsx: 'Xbox Series X|S', pc: 'PC', mac: 'Mac', mobile: 'Phone or tablet', arcade: 'Arcade', other: 'Somewhere else',
+  odyssey: 'Magnavox Odyssey', channelf: 'Fairchild Channel F', astrocade: 'Bally Astrocade', odyssey2: 'Magnavox Odyssey 2', intellivision: 'Intellivision',
+  gamewatch: 'Game & Watch', arcadia2001: 'Arcadia 2001', colecovision: 'ColecoVision', vectrex: 'Vectrex', atari5200: 'Atari 5200', sg1000: 'SG-1000',
+  atari7800: 'Atari 7800', tg16: 'TurboGrafx-16', lynx: 'Atari Lynx', neogeo: 'Neo Geo', gamegear: 'Game Gear', cdi: 'Philips CD-i', segacd: 'Sega CD',
+  supervision: 'Watara Supervision', pico: 'Sega Pico', cd32: 'Amiga CD32', '3do': '3DO', jaguar: 'Atari Jaguar', sega32x: 'Sega 32X', pcfx: 'PC-FX',
+  virtualboy: 'Virtual Boy', pippin: 'Apple Pippin', gamecom: 'Game.com', ngp: 'Neo Geo Pocket', wonderswan: 'WonderSwan', nuon: 'Nuon', pokemonmini: 'Pokémon mini',
+  ngage: 'N-Gage', gizmondo: 'Gizmondo', zeebo: 'Zeebo', ouya: 'Ouya', stadia: 'Google Stadia', evercade: 'Evercade', playdate: 'Playdate', appleii: 'Apple II',
+  trs80: 'TRS-80', atari8bit: 'Atari 8-bit', vic20: 'VIC-20', ti99: 'TI-99/4A', bbcmicro: 'BBC Micro', pc88: 'PC-88', zxspectrum: 'ZX Spectrum', c64: 'Commodore 64',
+  pc98: 'PC-98', msx: 'MSX', amstradcpc: 'Amstrad CPC', atarist: 'Atari ST', amiga: 'Amiga', x68000: 'Sharp X68000', fmtowns: 'FM Towns', quest: 'Meta Quest',
+};
+// their hues (close to the machine's own colours), and the letters on their badges; any other gets a hue from its name
+const CONSOLE_HUE = {
+  nes: 4, snes: 262, n64: 140, gamecube: 248, wii: 192, wiiu: 200, switch2: 356, gb: 75, gbc: 285, gba: 236, nds: 210, '3ds': 350, sms: 12, genesis: 214, saturn: 226,
+  dreamcast: 22, ps1: 218, ps2: 230, ps3: 206, ps4: 214, ps5: 222, psp: 196, vita: 204, xbox_og: 104, x360: 92, xone: 120, xsx: 132, atari2600: 28, atari5200: 36,
+  atari7800: 44, lynx: 50, jaguar: 0, gamegear: 172, segacd: 222, sega32x: 48, tg16: 18, neogeo: 46, virtualboy: 356, colecovision: 200, intellivision: 32, c64: 242,
+  amiga: 8, zxspectrum: 300,
+};
+const BADGE = {
+  nes: 'NES', snes: 'SNES', n64: 'N64', gamecube: 'GC', wii: 'Wii', wiiu: 'WiiU', switch2: 'SW2', gb: 'GB', gbc: 'GBC', gba: 'GBA', nds: 'DS', '3ds': '3DS', sms: 'SMS',
+  genesis: 'GEN', saturn: 'SAT', dreamcast: 'DC', ps1: 'PS1', ps2: 'PS2', ps3: 'PS3', ps4: 'PS4', ps5: 'PS5', psp: 'PSP', vita: 'VITA', xbox_og: 'XB', x360: '360',
+  xone: 'ONE', xsx: 'X|S', atari2600: '2600', atari5200: '5200', atari7800: '7800', gamegear: 'GG', segacd: 'SCD', sega32x: '32X', tg16: 'TG16', neogeo: 'NG', ngp: 'NGP',
+  '3do': '3DO', virtualboy: 'VB', c64: 'C64', msx: 'MSX', cd32: 'CD32', cdi: 'CD-i', arcade: 'ARC', pc: 'PC', mac: 'Mac',
 };
 // stores and front ends an import names (src/services/launchers.js)
 const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', itch: 'itch.io', retroarch: 'RetroArch' };
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
-const INITIALS = /^(?:pc|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
+const INITIALS = /^(?:pc|dos|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
   if (PLATFORMS[p]) return PLATFORMS[p];
   let h = 0; for (const c of String(p)) h = (h * 31 + c.charCodeAt(0)) % 360;
-  const label = CONSOLE_NAMES[p] || STORES[p] || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/-/g, ' ').replace(/(^| )\w/g, (c) => c.toUpperCase()));
-  return { label, color: `hsl(${h} 70% 60%)`, short: String(p)[0]?.toUpperCase() || '?' };
+  if (Object.hasOwn(CONSOLE_HUE, p)) h = CONSOLE_HUE[p];
+  const own = (names) => (Object.hasOwn(names, p) ? names[p] : '');
+  const label = own(CONSOLE_NAMES) || own(STORES) || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/-/g, ' ').replace(/(^| )\w/g, (c) => c.toUpperCase()));
+  return { label, color: `hsl(${h} 70% 60%)`, short: own(BADGE) || label[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
 export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
@@ -140,8 +163,8 @@ export function gameIdentity(g) {
     g.status !== 'unset' && STATUSES[g.status]?.label].filter(Boolean).join(' · ');
 }
 export const platTag = (p) => `<span class="plat">${platDot(p)}${esc(plat(p).label)}</span>`;
-/** Account chip: the platform's letter on a tint of its colour, never white text on a solid fill. */
-export const platIcon = (p, size = 34) => `<span class="plat-ic" style="--pc:${plat(p).color};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px" title="${esc(plat(p).label)}" aria-hidden="true">${esc(plat(p).short)}</span>`;
+/** Account chip: the platform's letter (or a console's initials) on a tint of its colour, never white text on a solid fill. */
+export const platIcon = (p, size = 34) => `<span class="plat-ic" style="--pc:${plat(p).color};width:${size}px;height:${size}px;font-size:${Math.round(size * [0.4, 0.4, 0.38, 0.32, 0.26][Math.min(plat(p).short.length, 4)])}px" title="${esc(plat(p).label)}" aria-hidden="true">${esc(plat(p).short)}</span>`;
 
 export const STATUSES = {
   unset: { label: 'No status', cls: '' },

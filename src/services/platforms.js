@@ -52,8 +52,66 @@ export function canonicalPlatform(text) {
   if (!s || NO_PLATFORM.has(s) || s === 'manual' || s === 'custom') return s;
   const key = playedOn(text).platform;
   if (!PLAYED_ON[key] || key === 'other' || key === s) return s;
-  return familyOf(key) === familyOf(s) ? key : s;
+  if (familyOf(key) === familyOf(s)) return key;
+  // a console no account syncs, by any of its names ("Super Nintendo", "Sega Genesis", "Mega Drive"): the
+  // names above are an account's, and a computer or a phone is not one machine
+  return FAMILIES.has(familyOf(s)) || NOT_ONE.has(key) ? s : key;
 }
+const FAMILIES = new Set(FAMILY.map(([fam]) => fam));
+const NOT_ONE = new Set(['pc', 'mac', 'mobile', 'steam', 'xbox']);
+
+/** Changes whenever a console gains a name: a library is then read again once (repairPlatforms). */
+export const PLATFORM_NAMES = 1;
+/**
+ * Copies stored under a name Vestigo did not know as a console then ("super-nintendo", "segagamegear")
+ * take the console's own key, so one console is one platform in charts, filters and eras. No total and no
+ * date changes. A copy whose key is taken by the same game's other spelling stays (merging is your choice).
+ */
+export function repairPlatforms(db) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'platform_names'").get();
+  if (row && Number(row.value) === PLATFORM_NAMES) return 0;
+  const names = db.prepare('SELECT DISTINCT platform FROM entries WHERE account_id IS NULL').all().map((r) => r.platform)
+    .filter((p) => p && !Object.hasOwn(PLAYED_ON, p));
+  const taken = db.prepare('SELECT 1 FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?');
+  const set = db.prepare('UPDATE entries SET platform = ? WHERE id = ?');
+  const moved = new Map(); // entry id -> [its old name, the console]
+  for (const p of names) {
+    for (const e of db.prepare('SELECT id, ext_id, meta FROM entries WHERE account_id IS NULL AND platform = ?').all(p)) {
+      // (a playthrough keeps the name as you typed it; its key was cut to 24 letters, a file's to 32)
+      let typed = null;
+      if (e.ext_id.startsWith('playthrough:')) { try { typed = JSON.parse(e.meta || '{}').played_on; } catch { /* as stored */ } }
+      const name = typeof typed === 'string' && typed ? typed : p.length >= 32 ? CUT[p] || p : p;
+      const key = typed ? playedOn(name).platform : canonicalPlatform(name);
+      if (key === p || !Object.hasOwn(PLAYED_ON, key) || key === 'other' || taken.get(key, e.ext_id)) continue;
+      set.run(key, e.id); // (the day and hour rollups follow: db.js migration 25)
+      moved.set(e.id, [p, key]);
+    }
+  }
+  renameInJournal(db, moved);
+  db.prepare("INSERT INTO settings(key, value) VALUES ('platform_names', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(PLATFORM_NAMES));
+  return moved.size;
+}
+/** What Undo compares and puts back names the console the same way, so a change made before can still be undone. */
+function renameInJournal(db, moved) {
+  if (!moved.size) return;
+  const walk = (v) => {
+    if (!v || typeof v !== 'object') return false;
+    let hit = false;
+    const to = Array.isArray(v) ? null : moved.get(v.id);
+    if (to && v.platform === to[0] && 'ext_id' in v) { v.platform = to[1]; hit = true; }
+    for (const x of Object.values(v)) if (walk(x)) hit = true;
+    return hit;
+  };
+  const save = db.prepare('UPDATE changes SET data = ? WHERE id = ?');
+  for (const { id, data } of db.prepare('SELECT id, data FROM changes').all()) {
+    let d;
+    try { d = JSON.parse(data); } catch { continue; }
+    if (walk(d)) save.run(JSON.stringify(d), id);
+  }
+}
+/** Long names as a file's platform was stored: cut to 32 letters. */
+const CUT = Object.fromEntries(['Super Nintendo Entertainment System', 'Super Nintendo Entertainment System (SNES)', 'Nintendo Entertainment System (NES)', 'Nintendo - Nintendo Entertainment System',
+  'Nintendo - Super Nintendo Entertainment System', 'NEC - PC Engine CD - TurboGrafx-CD', 'NEC - PC Engine - TurboGrafx 16', 'NEC - PC Engine SuperGrafx', 'Nintendo - Family Computer Disk System'].map((n) => [n.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 32), n]));
 
 /** Platform names a file uses when it says nothing about where the game was played. */
 export const NO_PLATFORM = new Set(['', 'import', 'csv', 'json', 'unknown', 'other', 'gametrack', 'yamtrack']);

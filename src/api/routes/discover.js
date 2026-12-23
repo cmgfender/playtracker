@@ -33,7 +33,7 @@ export function register(r, app, ctx) {
     const q = String(c.query.q || '').trim();
     if (!q) throw new HttpError(400, 'q is required');
     return igdbCall(() => igdb().lookup(q));
-  }, { summary: 'Search IGDB by title (to pick a match by hand, or a game to add)', query: { q: 'title' }, returns: '[{ id, name, year, release_date (ms), platforms (short names), cover_url, thumb_url, main, url }]' });
+  }, { summary: 'Search IGDB by title (to pick a match by hand, or a game to add). Games of exactly that name come first', query: { q: 'title, with a console after it to look there: "super metroid snes"' }, returns: '[{ id, name, year, release_date (ms), platforms (short names), played_on? (the console you typed), cover_url, thumb_url, main, url }]' });
   // what "Add a play" offers: the releases a play can be of, their consoles, typical hours
   r.get('/api/v1/games/:id/play-options', async (c) => {
     const id = routeId(c.params.id);

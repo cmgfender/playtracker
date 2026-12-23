@@ -9,33 +9,62 @@ export const memoryKey = s => s.replace(/[™®©℠]/gu,'').normalize('NFKC').t
 // Only for finding candidates. Never use loose matching for the identity of
 // a saved copy, for completion clues or for assigning release dates.
 const roman={ii:2,iii:3,iv:4,v:5,vi:6,vii:7,viii:8,ix:9,xi:11,xii:12,xiii:13,xiv:14,xv:15,xvi:16};
+// A maker in front of its console says nothing new: "Sega Game Gear", "Nintendo SNES".
+const maker=/^(?:nintendo|sega|atari|sony|microsoft|nec|snk|bandai|commodore|sinclair)(?=.)/;
+// Some names of consoles are words of titles too: Dragon Quest, Super Mario Odyssey. Those need the whole
+// box, or "on" before them. Others only open a title: PlayStation All-Stars, Nintendo World Cup.
+const titleWords=new Set(['quest','odyssey','pico','lynx','jaguar','spectrum','other','gen','nomad','windows','computer','phone','android']);
+const titleStarts=new Set(['playstation','xbox','nintendo','mobile','ds','dc','gc','md','sat','ns','pc','mac']);
 const short={ff:'final fantasy',gta:'grand theft auto',mgs:'metal gear solid',thps:'tony hawk pro skater',oot:'ocarina of time'};
 function words(text) {
   return (text.toLowerCase().replace(/['’]/g,'').match(/[\p{L}\p{N}\p{M}]+/gu) || [])
     .map(memoryKey).map(s=>Object.hasOwn(roman,s) ? String(roman[s]) : s==='brothers' ? 'bros' : s);
 }
 export function memorySearch(raw,systems=[]) {
-  const labels=new Map([['playstation1','ps1'],['psx','ps1'],['ngc','gamecube'],['gcn','gamecube'],['nintendogamecube','gamecube']]);
-  for (const s of systems) for (const name of [s.label,s.key]) labels.set(memoryKey(name),s.key);
-  let parts=raw.trim().split(/\s+/), platform='';
+  const labels=new Map([['xbox','xbox_og'],['playstation1','ps1'],['psx','ps1'],['ngc','gamecube'],['gcn','gamecube'],['nintendogamecube','gamecube']]);
+  for (const s of systems) for (const name of [s.label,s.key,...(s.aliases || [])]) labels.set(memoryKey(name),s.key);
+  let parts=raw.trim().split(/\s+/), platform='', also=null;
   // Only strip a complete console name at either end. "64" is part of
   // Mario 64. A console at the start of a title can also be a filter.
   for (let n=Math.min(4,parts.length);n>0 && !platform;n--) {
-    for (const start of [parts.length-n,0]) {
+    // ("32X Star Wars Arcade": the console is the one in front)
+    const ends=memoryKey(parts.slice(-n).join(''))==='arcade' ? [0,parts.length-n] : [parts.length-n,0];
+    for (const start of ends) {
       const name=memoryKey(parts.slice(start,start+n).join(''));
-      const k=labels.get(name);
+      const k=labels.get(name) || (n>1 && labels.get(name.replace(maker,'')));
       if (!k) continue;
+      if (n<parts.length) {
+        const on=start>1 && /^(?:on|for|the|my)$/i.test(parts[start-1]);
+        // A number is the title's: Mario 64.
+        const digits=/^\d+$/.test(name);
+        // "Xbox Halo" and "Combat 2600" can be either: the title is read as typed, and a match on that console counts too.
+        if ((!start && titleStarts.has(name)) || (digits && name!=='64')) {
+          const rest=parts.filter((_,i)=>i<start || i>=start+n).join(' ');
+          also ||= memorySearch(rest+' '+systems.find(s=>s.key===k)?.label,systems);
+        }
+        if (digits || (!on && (titleWords.has(name) || (name==='odyssey2' && start))) || (!start && titleStarts.has(name))) continue;
+      }
       platform=k;
       parts.splice(start,n);
+      // "Super Metroid on SNES", "Sonic for my Game Gear"
+      if (start && parts.length>1) parts=parts.join(' ').replace(/\s+(?:on|for)(?:\s+(?:the|my|an?))?$/i,'').split(' ');
       break;
     }
+  }
+  // "NDS Super Mario 64 DS": the console is named in front too, and the DS at the end can be the title's.
+  for (let n=Math.min(4,parts.length-1);n>0 && platform;n--) {
+    if (labels.get(memoryKey(parts.slice(0,n).join('')))!==platform || titleStarts.has(memoryKey(parts.slice(0,n).join('')))) continue;
+    parts.splice(0,n);
+    break;
   }
   const title=parts.join(' ');
   const needle=memoryKey(title);
   const terms=words(title.replace(/\b(ff|gta|mgs|thps|oot)(?=\b|\d)/gi,s=>short[s.toLowerCase()]+' '));
   const test=g=>{
+    // "Star Wars Arcade" and "Atari Coll" are titles.
+    if (memoryKey(g.title)===memoryKey(raw) || (platform && title && memoryKey(g.title).startsWith(memoryKey(raw)))) return true;
+    if (also?.platform && also.test(g)) return true;
     if (platform && g.platform!==platform) return false;
-    if (memoryKey(raw)===memoryKey(g.title)) return true;
     if (!needle) return !!platform && !title;
     return [g.title,...(g.aliases || [])].some(s=>{
       const name=memoryKey(s);
@@ -62,7 +91,7 @@ export function retroClues(input, games, labels = null) {
     throw new Error('Choose a RetroAchievements User Completion Progress JSON file.');
   }
   const consoles = new Map(Object.entries(labels || {}).flatMap(([k,v])=>[[memoryKey(v),k],[memoryKey(k),k]]));
-  Object.entries({ nintendo64:'n64', nintendogamecube:'gamecube', gamecube:'gamecube', n64:'n64', playstation:'ps1', playstationportable:'psp', megadrive:'genesis', segagenesis:'genesis', genesismegadrive:'genesis', mastersystem:'sms', 'supernintendoentertainmentsystem':'snes', nintendoentertainmentsystem:'nes', xbox:'xbox_og' }).forEach(([k,v]) => consoles.set(k,v));
+  Object.entries({ nintendo64:'n64', nintendogamecube:'gamecube', gamecube:'gamecube', n64:'n64', playstation:'ps1', playstationportable:'psp', megadrive:'genesis', segagenesis:'genesis', genesismegadrive:'genesis', mastersystem:'sms', segasaturn:'saturn', segadreamcast:'dreamcast', famicom:'nes', superfamicom:'snes', atari2600:'atari2600', pcengine:'tg16', turbografx16:'tg16', pcenginecd:'tg16', turbografxcd:'tg16', pcenginecdturbografxcd:'tg16', pcengineturbografx16:'tg16', atarijaguarcd:'jaguar', neogeocd:'neogeo', neogeopocketcolor:'ngp', '32x':'sega32x', sega32x:'sega32x', '3dointeractivemultiplayer':'3do', magnavoxodyssey2:'odyssey2', nintendodsi:'nds', wonderswancolor:'wonderswan', msx2:'msx', 'supernintendoentertainmentsystem':'snes', nintendoentertainmentsystem:'nes', xbox:'xbox_og' }).forEach(([k,v]) => consoles.set(k,v));
   const names = new Map();
   for (const game of games) for (const name of [game.title, ...game.aliases]) {
     const normalized = memoryKey(name);

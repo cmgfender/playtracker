@@ -2,7 +2,7 @@
 
 Librarian brings together **Check hours**, **Remember old games**, **Date old games**, **Duplicates** and **Recent fixes**. The original queue, manual corrections, restore points and undo history remain available. Bookmarks to the original pages still work.
 
-Remember old games has 299 built-in choices across 32 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus PS1, PS2, PS3, handhelds, PC and more. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
+Remember old games has 656 built-in choices across 88 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus around thirty each for NES, SNES, Genesis and Atari 2600, and a few for every other console and home computer, from the Magnavox Odyssey to the Switch 2. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
 
 For a shared name, Remember checks the existing series catalog and its hardware years. A confirmed release can be listed separately from a later remake or reboot. A known copy on a different system also stays available. Check the system badge, then choose Played or Beat it to add an independent copy. Same-system duplicates are checked again on save. An uncertain title stays off the shelf when it might already be in your library. Locked games and different matched IGDB identities are excluded from merge suggestions.
 

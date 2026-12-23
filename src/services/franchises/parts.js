@@ -10,7 +10,8 @@
 // When a game's entries land on different entries of one series, the game is told in parts: each
 // with its entries' minutes and dates and the release it is. Otherwise the game is placed as a whole.
 
-import { PLAYED_ON } from '../playedon.js';
+import { PLAYED_ON, consoleKey } from '../playedon.js';
+import { MORE_OUT, MORE_TO, isMore } from '../../data/consoles.js';
 import { dayKey } from '../stats.js';
 import { BY_KEY, yearless } from './catalog.js';
 import { normalizeTitle } from '../titles.js';
@@ -53,6 +54,9 @@ const HARDWARE = [
   [/atari ?2600/i, 1977, 1992],
 ];
 
+// (keys and names the patterns do not read by themselves)
+const SAME_AS = { __proto__: null, sms: 'master system', xbox_og: 'original xbox', nes: 'nes', snes: 'snes', genesis: 'genesis', atari2600: 'atari 2600', gb: 'game boy', '3ds': '3ds' };
+
 /**
  * The years a game played on this hardware can have come out in, [first, last] (last: null when it
  * is still sold), or null for hardware that says nothing (a PC, or nothing known). A title played on
@@ -61,7 +65,9 @@ const HARDWARE = [
 export function hardwareYears(text) {
   const out = [];
   for (const part of String(text || '').split('+').map((s) => s.trim()).filter(Boolean)) {
-    const hw = HARDWARE.find(([re]) => re.test(part));
+    const key = consoleKey(part);
+    if (isMore(key)) { out.push([Number(MORE_OUT[key].slice(0, 4)), MORE_TO[key] ?? null]); continue; }
+    const hw = HARDWARE.find(([re]) => re.test(part)) || (SAME_AS[key] && HARDWARE.find(([re]) => re.test(SAME_AS[key])));
     if (hw) out.push([hw[1], hw[2]]);
   }
   if (!out.length) return null;

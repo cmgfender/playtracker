@@ -39,9 +39,10 @@ function timing(g,year,hours,kept=false) {
 const otherCopy = (g,labels) => g.also_on?.length ? `<p class="mem-copy">Adds a separate ${esc(labels[g.platform])} copy. Your ${esc(g.also_on.join(', '))} hours stay the same.</p>` : '';
 // Decorative media behind the actual cover. If artwork is unavailable,
 // the built-in selection still has a distinct cartridge or disc sleeve.
-const cartridge = new Set(['nes','snes','n64','gb','gbc','gba','nds','3ds','switch','switch2','vita','genesis','sms','atari2600']);
+const cartridge = new Set(['nes','snes','n64','gb','gbc','gba','nds','3ds','switch','switch2','vita','genesis','sms','atari2600',
+  'atari5200','atari7800','lynx','jaguar','gamegear','sega32x','sg1000','tg16','neogeo','ngp','virtualboy','pokemonmini','wonderswan','supervision','gamecom','ngage','intellivision','colecovision','vectrex','odyssey2','channelf','astrocade','arcadia2001','msx','vic20','ti99','evercade']);
 const sleeve = platform => cartridge.has(platform) ? 'mem-cart' :
-  ['mobile','arcade','pc'].includes(platform) ? 'mem-poster' : 'mem-disc';
+  ['mobile','arcade','pc','odyssey','gamewatch','stadia','playdate','ouya','zeebo','quest'].includes(platform) ? 'mem-poster' : 'mem-disc';
 const option = (value, text, selected) => `<option value="${esc(String(value))}"${selected ? ' selected' : ''}>${esc(String(text))}</option>`;
 
 export async function rememberGames(view, stale) {
@@ -50,7 +51,9 @@ export async function rememberGames(view, stale) {
     await state.memoryDraft.saving.catch(() => {});
     if (stale()) return;
   }
-  const {items,systems,igdb,owned=[]} = await api('/librarian/classics');
+  const {items,systems:all,igdb,owned=[]} = await api('/librarian/classics');
+  // (without IGDB, a system with no built-in games would only show an empty list)
+  const systems = all.filter(s => igdb || [...items,...owned].some(g => g.platform === s.key));
   if (stale()) return;
   const labels = Object.fromEntries(systems.map(s => [s.key, s.label]));
   // Retain unfinished choices in memory during navigation. Neither imported
@@ -74,7 +77,7 @@ export async function rememberGames(view, stale) {
             <label>Release year<select id="mem-era" class="input"></select></label>
             <label><span class="mem-search-label">Find a game</span><input id="mem-find" class="input" type="search" maxlength="90" aria-label="Find a game" placeholder="Search by title"></label>
           </div>
-          <div class="mem-quick" role="group" aria-label="Quick system picks">${[['n64','N64'],['gamecube','GameCube'],['ps1','PS1'],['ps2','PS2'],['ps3','PS3'],['x360','Xbox 360']].map(([k,l]) =>
+          <div class="mem-quick" role="group" aria-label="Quick system picks">${[['atari2600','Atari'],['nes','NES'],['genesis','Genesis'],['snes','SNES'],['gb','Game Boy'],['n64','N64'],['ps1','PS1'],['ps2','PS2'],['gamecube','GameCube'],['xbox_og','Xbox'],['x360','Xbox 360'],['ps3','PS3']].filter(([k]) => systems.some(s => s.key === k)).map(([k,l]) =>
             `<button class="btn sm" data-system="${k}">${l}</button>`).join('')}</div>
         </div>
         <div class="mem-sources">

@@ -16,7 +16,7 @@ const DAY = 86_400_000;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 
 // ---------------------------------------------------------------- the fake IGDB
-const CATALOG = [
+const MAIN_CATALOG = [
   {
     id: 1942, name: 'The Witcher 3: Wild Hunt', slug: 'the-witcher-3-wild-hunt', url: 'https://www.igdb.com/games/the-witcher-3-wild-hunt', category: 0, platforms: [6, 48, 49],
     first_release_date: 1431993600, total_rating: 92.34, total_rating_count: 2100, summary: 'A monster hunter.', cover: { id: 1, image_id: 'cow3' }, artworks: [{ id: 7, image_id: 'arw3' }], screenshots: [{ id: 8, image_id: 'scw3' }],
@@ -41,8 +41,10 @@ const CATALOG = [
 const STEAM = { 292030: 1942 };
 const TTB = { 1942: { id: 1, game_id: 1942, hastily: 51 * 3600, normally: 104 * 3600, completely: 173 * 3600, count: 400 } };
 
-function fakeIgdb() {
-  const calls = { token: 0, games: 0, search: 0, multiquery: 0, external_games: 0, ttb: 0, unauthorized: 0 };
+const CATALOG = MAIN_CATALOG;
+function fakeIgdb(catalog = MAIN_CATALOG) {
+  const calls = { token: 0, games: 0, search: 0, deep: 0, multiquery: 0, external_games: 0, ttb: 0, unauthorized: 0 };
+  let refuseWhere = false; // an IGDB that takes no filter beside a search
   let token = 'tok-1';
   let reject = 0; // reject this many API calls with 401 (an expired token)
   let lifetime = 5_000_000;
@@ -66,15 +68,24 @@ function fakeIgdb() {
         return send(200, uids.flatMap((x) => (STEAM[x] ? [{ id: Number(x) + 5, uid: x, game: STEAM[x], category: 1 }, { id: 1, uid: x, game: 5, category: 5 }] : [])));
       }
       if (u.pathname === '/v4/games' && /search "/.test(body)) {
-        calls.search++;
+        const where = body.match(/where ([^;]*);/)?.[1] || null;
+        calls[where ? 'deep' : 'search']++;
+        if (where && refuseWhere) return send(400, [{ title: 'Syntax Error', status: 400 }]);
         const q = body.match(/search "((?:[^"\\]|\\.)*)";/)[1];
         const words = q.toLowerCase().split(/\W+/).filter(Boolean);
-        return send(200, CATALOG.filter((g) => words.some((w) => g.name.toLowerCase().includes(w)) || (g.alternative_names || []).some((a) => a.name.toLowerCase() === q.toLowerCase())));
+        const list = (name) => (where?.match(new RegExp(`${name} = \\(([^)]*)\\)`))?.[1] || '').split(',').filter(Boolean).map(Number);
+        const types = list('game_type'); const on = list('platforms');
+        const limit = Number(body.match(/limit (\d+);/)?.[1] || 10);
+        // (like IGDB's: every game with a word of the search, in its own order, cut at the limit)
+        return send(200, catalog.filter((g) => words.some((w) => g.name.toLowerCase().includes(w)) || (g.alternative_names || []).some((a) => a.name.toLowerCase() === q.toLowerCase()))
+          .filter((g) => !where || ((!types.length || types.includes(g.category ?? 0)) && (!/version_parent = null/.test(where) || !g.version_parent)
+            && (!on.length || (g.platforms || []).some((x) => on.includes(typeof x === 'object' ? x.id : x)))))
+          .slice(0, limit));
       }
       if (u.pathname === '/v4/games') {
         calls.games++;
         const want = ids(/id = \(([^)]*)\)/).map(Number);
-        return send(200, CATALOG.filter((g) => want.includes(g.id)));
+        return send(200, catalog.filter((g) => want.includes(g.id)));
       }
       if (u.pathname === '/v4/game_time_to_beats') {
         calls.ttb++;
@@ -85,17 +96,17 @@ function fakeIgdb() {
         calls.multiquery++;
         const out = [...body.matchAll(/query games "(q\d+)" \{[^}]*search "((?:[^"\\]|\\.)*)";[^}]*\};/g)].map(([, name, q]) => {
           const words = q.toLowerCase().split(/\W+/).filter(Boolean);
-          return { name, result: CATALOG.filter((g) => words.some((w) => g.name.toLowerCase().includes(w)) || (g.alternative_names || []).some((a) => a.name.toLowerCase() === q.toLowerCase())) };
+          return { name, result: catalog.filter((g) => words.some((w) => g.name.toLowerCase().includes(w)) || (g.alternative_names || []).some((a) => a.name.toLowerCase() === q.toLowerCase())) };
         });
         return send(200, out);
       }
       send(404, { message: 'no such endpoint' });
     });
   });
-  return { server, calls, expire: (n = 1) => { reject = n; }, lifetime: (s) => { lifetime = s; } };
+  return { server, calls, expire: (n = 1) => { reject = n; }, lifetime: (s) => { lifetime = s; }, refuseWhere: (on = true) => { refuseWhere = on; } };
 }
 
-import { storeTitle, searchFor, matchTitle } from '../src/services/igdb.js';
+import { storeTitle, searchFor, matchTitle, shortFor, matchShort, unrun, withoutLabels, shortSearches, onlyNamed } from '../src/services/igdb.js';
 
 describe('a store\'s title, as IGDB would call the game', () => {
   test('the console it is sold for, a preview or edition tag and a bracketed year are the store\'s words', () => {
@@ -202,6 +213,7 @@ describe('IGDB metadata', () => {
     assert.deepEqual({ ...meta(ids.home) }, { igdb_id: null, matched_by: 'none' });
     assert.equal(fake.calls.external_games, 1);
     assert.equal(fake.calls.search, 3, 'one title search per request');
+    assert.equal(fake.calls.deep, 1, 'and a second, among main games, for the one title with no match');
     assert.equal(fake.calls.multiquery, 0);
     assert.ok(igdb.state.samples.some((x) => x.title === 'Wolfenstein 2' && x.matched === 'Wolfenstein II: The New Colossus'), 'samples for the diagnostics');
 
@@ -227,7 +239,7 @@ describe('IGDB metadata', () => {
     const c = await igdb.run();
     assert.equal(c.matched, 1);
     assert.equal(app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(ids.wolf).igdb_id, 25076);
-    assert.equal(app.settings.get('igdb_match_v'), 4);
+    assert.equal(app.settings.get('igdb_match_v'), 6);
     assert.equal(app.db.prepare("SELECT matched_by FROM game_meta WHERE game_id = ?").get(ids.home).matched_by, 'none', 'nothing to find there');
   });
 
@@ -472,5 +484,258 @@ describe('times to beat that cannot be right', () => {
       assert.deepEqual(got, rows.map(([main, extra, complete]) => saneTimes({ main, extra, complete })));
       db.close();
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// IGDB's search ranks a game's seasons, bundles and add-ons above it, and its ten answers held none
+// of the game: on a real library "For Honor" came back as ten of its seasons, "Assassin's Creed" as
+// ten other games of the series, and 108 of 1,687 games had no match. An Xbox 360 title's name is
+// often short for the game's ("Enslaved", "Castlevania LoS", "SplinterCellConviction").
+describe('a title the search buries, and an Xbox 360 title\'s short name', () => {
+  const X360 = { id: 12, name: 'Xbox 360' }; const XONE = { id: 49, name: 'Xbox One' }; const PC = { id: 6, name: 'PC (Microsoft Windows)' };
+  const g = (id, name, platforms, more = {}) => ({ id, name, category: 0, platforms, first_release_date: Date.UTC(2010, 0, 1) / 1000, ...more });
+  const BURIED = [
+    g(22, 'Sid Meier\'s Civilization VI', [XONE, PC]),
+    g(23, 'Civilization VI: Gathering Storm', [XONE, PC], { category: 2 }),
+    ...Array.from({ length: 12 }, (_, i) => g(500 + i, `For Honor: Season ${i + 1}`, [XONE, PC], { category: 7 })),
+    g(1, 'For Honor', [XONE, PC], { first_release_date: Date.UTC(2017, 1, 14) / 1000 }),
+    g(2, 'Castlevania: Lords of Shadow 2', [X360, PC]),
+    g(3, 'Castlevania: Harmony of Despair', [X360]),
+    g(4, 'Castlevania: Lords of Shadow', [X360, PC]),
+    g(5, 'Castlevania: Lords of Shadow - Mirror of Fate HD', [X360, PC]),
+    g(6, 'Enslaved: Odyssey to the West', [X360, PC]),
+    g(7, 'Enslaved: Odyssey to the West - Pigsy\'s Perfect 10', [X360], { category: 1 }),
+    g(8, 'The Bureau: XCOM Declassified', [X360, PC]),
+    g(9, 'Battlefield: Bad Company', [X360]),
+    g(10, 'Battlefield: Bad Company 2', [X360, PC]),
+    g(11, "Tom Clancy's Splinter Cell: Conviction", [X360, PC]),
+    g(12, 'Call of Duty: Modern Warfare 2', [X360, PC]),
+    g(13, 'Call of Duty: Modern Warfare II', [XONE, PC], { first_release_date: Date.UTC(2022, 9, 28) / 1000 }),
+    g(14, 'Call of Duty: Black Ops II', [X360, PC]),
+    g(15, 'Dead Rising 2: Case Zero', [X360]),
+    g(16, 'Dead Rising 2: Case West', [X360]),
+    g(17, 'Viva Piñata', [X360]),
+    g(18, 'Viva Piñata: Trouble in Paradise', [X360]),
+    g(19, 'Rainbow Six Siege', [XONE, PC]),
+    ...Array.from({ length: 12 }, (_, i) => g(600 + i, `Tom Clancy's Rainbow Six Siege: Operation ${i + 1}`, [XONE, PC], { category: 7 })),
+    g(20, 'FIFA 16', [XONE, X360, PC]),
+    g(21, 'Crackdown 3', [XONE, PC]),
+    g(24, 'Chernobylite', [XONE, PC]),
+    g(25, 'Fibbage', [XONE, PC]),
+    g(26, 'Forza Horizon 4', [XONE, PC]),
+  ];
+
+  test('a short name: the name without its subtitle or its series, words run together, initials', () => {
+    for (const [title, name, how] of [
+      ['Enslaved', 'Enslaved: Odyssey to the West', 'part'],
+      ['The Bureau', 'The Bureau: XCOM Declassified', 'part'],
+      ['Modern Warfare 2', 'Call of Duty: Modern Warfare 2', 'part'],
+      ['The Stick of Truth', 'South Park: The Stick of Truth', 'part'],
+      ['Ghost Recon: Future Soldier', "Tom Clancy's Ghost Recon: Future Soldier", 'part'],
+      ['SplinterCellConviction', "Tom Clancy's Splinter Cell: Conviction", 'part'],
+      ['Monkey Island 2: SE', "Monkey Island 2 Special Edition: LeChuck's Revenge", 'part'],
+      ['Turtles In Time RS', 'Teenage Mutant Ninja Turtles: Turtles in Time Re-Shelled', 'part'],
+      ['Castlevania LoS', 'Castlevania: Lords of Shadow', 'whole'],
+      ['Viva Piñata: TIP', 'Viva Piñata: Trouble in Paradise', 'whole'],
+      ['Scene It? BOS!', 'Scene It? Box Office Smash', 'whole'],
+      ['Call of Duty: WaW', 'Call of Duty: World at War', 'whole'],
+      ['COD: Black Ops II', 'Call of Duty: Black Ops II', 'whole'],
+      ['DR2: CASE ZERO', 'Dead Rising 2: Case Zero', 'whole'],
+      ['Marvel Ult. Alliance 2', 'Marvel: Ultimate Alliance 2', 'whole'],
+      ['STAR WARS KOTOR', 'Star Wars: Knights of the Old Republic', 'whole'],
+      ['Fable 2', 'Fable II', 'whole'],
+      // another game: a number or a word the title does not have, with no break before it
+      ['Castlevania LoS', 'Castlevania: Lords of Shadow 2', null],
+      ['Modern Warfare 2', 'Call of Duty: Modern Warfare 3', null],
+      ['DR2: CASE ZERO', 'Dead Rising 2: Case West', null],
+      ['Viva Piñata: TIP', 'Viva Piñata', null],
+      ['Prince of Persia', 'Prince of Persia Classic', null],
+      ['Halo Wars', 'Halo Wars 2', null], ['Portal', 'Portal 2', null], ['Fable II', 'Fable III', null],
+      ['Bassmaster Fishing', 'Bassmaster Fishing 2022', null],
+      ['Geometry Wars Evolved', 'Geometry Wars: Retro Evolved', null],
+      // too little to go by: four letters, or initials alone
+      ['Game', 'Game: The Game', null], ['COD', 'Call of Duty', null],
+      // a letter is not a number, a word is not initials, and one possessive is not a maker's name
+      ['Mega Man X', 'Mega Man 10', null], ['Kinect Me', 'Kinect: Mighty Elephants', null], ['Scene It', 'Scene: Idle Tycoon', null],
+      ['Creed', "Assassin's Creed", null], ['Fable II', 'Fable: Inner Island', null],
+    ]) assert.equal(shortFor(title, name), how, `${title} for ${name}`);
+    assert.equal(unrun('SplinterCellConviction'), 'Splinter Cell Conviction');
+    for (const own of ['BioShock', 'PlayStation All-Stars', 'DmC Devil May Cry', 'LittleBigPlanet 2']) assert.equal(unrun(own), own);
+  });
+
+  test('a store\'s label around the name is left off only as a second try; what is searched for a short name', () => {
+    assert.deepEqual(withoutLabels('EA SPORTS FIFA 16'), ['FIFA 16']);
+    assert.deepEqual(withoutLabels("Tom Clancy's Rainbow Six Siege"), ['Rainbow Six Siege']);
+    assert.deepEqual(withoutLabels('Crackdown 3: Campaign'), ['Crackdown 3']);
+    assert.deepEqual(withoutLabels("Tom Clancy's Ghost Recon Wildlands - Campaign"), ['Ghost Recon Wildlands - Campaign', "Tom Clancy's Ghost Recon Wildlands"]);
+    assert.deepEqual(withoutLabels('Chernobylite Complete Edition'), ['Chernobylite']);
+    assert.deepEqual(withoutLabels('Besiege Console'), ['Besiege']);
+    assert.deepEqual(withoutLabels('Resident Evil Revelations 2 (Episode One)'), ['Resident Evil Revelations 2']);
+    assert.deepEqual(withoutLabels('Fibbage: The Hilarious Bluffing Party Game'), ['Fibbage']);
+    assert.deepEqual(withoutLabels('Crackdown 3: Wrecking Zone'), ['Crackdown 3']);
+    // a Cyrillic letter that looks like a Latin one, in a Latin title
+    assert.deepEqual(withoutLabels('Raji: An Ancient Epi\u0441'), ['Raji: An Ancient Epic', 'Raji']);
+    assert.deepEqual(withoutLabels('\u0421\u0442\u0430\u043b\u043a\u0435\u0440'), [], 'a title in that alphabet is left alone');
+    // a demo, a beta or a test build is never read as the game
+    for (const trial of ['Anthem Demo', "TOM CLANCY'S RAINBOW SIX SIEGE: Beta", 'Forza Horizon 4: Demo', 'Metaphor: ReFantazio - Prologue Demo', 'Sea of Thieves Insider', 'Halo 5: Guardians (Beta)', 'Titanfall 2 Open Multiplayer Tech Test']) assert.deepEqual(withoutLabels(trial), [], trial);
+    // only when one game has the name
+    const sonic = [{ id: 1, name: 'Sonic the Hedgehog', category: 0, platforms: [{ id: 12, name: 'Xbox 360' }] }, { id: 2, name: 'Sonic The Hedgehog', category: 0, platforms: [{ id: 12, name: 'Xbox 360' }] }];
+    assert.equal(onlyNamed('Sonic The Hedgehog', sonic, ['xbox']), null, 'the 2006 game or the arcade one: no telling');
+    assert.equal(onlyNamed('Sonic The Hedgehog', sonic.slice(0, 1), ['xbox']).id, 1);
+    assert.equal(onlyNamed('Sonic The Hedgehog', [{ ...sonic[0], platforms: [{ id: 29, name: 'Sega Mega Drive/Genesis' }] }], ['xbox']), null, 'not a game the copy can be');
+    assert.equal(onlyNamed('Sonic The Hedgehog', [{ ...sonic[0], category: 1 }], ['xbox']), null, 'not an add-on');
+    // a name of its own, a single-word possessive, and nothing left: no second try
+    for (const own of ["Marvel's Spider-Man", "Assassin's Creed", 'Campaign', 'EA SPORTS', 'EA Sports FC', "Tom Clancy's EX", 'Forza Horizon 4']) assert.deepEqual(withoutLabels(own), [], own);
+    // a name with a subtitle of its own gives one too, but is only reached when IGDB has no such game
+    assert.deepEqual(withoutLabels('Halo 5: Guardians'), ['Halo 5']);
+    assert.deepEqual(shortSearches('Marvel Ult. Alliance 2'), ['Marvel Alliance 2', 'Marvel Ult. Alliance', 'Ult. Alliance 2']);
+    assert.deepEqual(shortSearches('Castlevania LoS'), ['Castlevania']);
+    assert.deepEqual(shortSearches('COD: Black Ops II'), ['COD: Black Ops', 'Black Ops II']);
+    assert.deepEqual(shortSearches('Enslaved'), []);
+    assert.deepEqual(shortSearches('Halo HD'), ['Halo'], 'four letters are enough to search for, two are not');
+  });
+
+  // Where each rule begins and ends. With one number or comparison of the rules changed at a time,
+  // 44 of 117 changes went unnoticed by the cases above.
+  test('where the rules for a short name begin and end', () => {
+    for (const [title, name, how] of [
+      // a word written with a full stop is two letters or more
+      ['Marvel Ul. Alliance 2', 'Marvel: Ultimate Alliance 2', 'whole'], ['Marvel U. Alliance 2', 'Marvel: Ultimate Alliance 2', null],
+      // initials are two to six capitals, and their number is the name's
+      ['ABCDEF Game', 'Alpha Beta Charlie Delta Echo Foxtrot Game', 'whole'], ['ABCDEFG Game', 'Alpha Beta Charlie Delta Echo Foxtrot Golf Game', null],
+      ['DR3: CASE ZERO', 'Dead Rising 2: Case Zero', null], ['DR2: CASE ZERO', 'Dead Rising: Case Zero', null],
+      ['Castlevania XoS', 'Castlevania: Lords of Shadow', null], ['', 'Enslaved', null], ['Enslaved', '', null], ['...', '...', null],
+      // one whole word of three letters or more must stand for itself
+      ['Saw II', 'Saw 2', 'whole'], ['It II', 'It 2', null],
+      // part of a name takes five letters; the series a name opens with can be left off from its first word on
+      ['Braid', 'Braid: The Game', 'part'], ['Halo', 'Halo: Combat Evolved', null], ['Reach', 'Halo: Reach', 'part'],
+      ['Rainbow Six Vegas', "Tom Clancy's Rainbow Six Vegas", 'part'],
+    ]) assert.equal(shortFor(title, name), how, `${title} for ${name}`);
+    // up to 12 words in a title and 24 in a name
+    const words = (n, w = 'word') => Array.from({ length: n }, (_, i) => `${w}${String.fromCharCode(97 + i)}`).join(' ');
+    assert.deepEqual([shortFor(words(12), words(12)), shortFor(words(13), words(13))], ['whole', null]);
+    assert.deepEqual([shortFor(words(3), `${words(3)}: ${words(21, 'more')}`), shortFor(words(3), `${words(3)}: ${words(22, 'more')}`)], ['part', null]);
+    // words run together: one word of ten letters or more
+    assert.deepEqual([unrun('DeadRising'), unrun('MaxPayne3')], ['Dead Rising', 'MaxPayne3']);
+    // a look-alike letter or two among four Latin letters each, no more
+    assert.deepEqual(withoutLabels('Epi\u0441s'), ['Epics']);
+    assert.deepEqual(withoutLabels('Epi\u0441'), []);
+    assert.deepEqual(withoutLabels('R\u0430ji Epi\u0441 Game'), ['Raji Epic Game']);
+    assert.deepEqual(withoutLabels('R\u0430ji Epi\u0441 G'), []);
+    assert.deepEqual(withoutLabels('R\u0430ji \u0410n Epi\u0441 Ancient Game'), []);
+  });
+
+  test('the only Xbox 360 main game the short name can be: the whole name before a part of one, and none when two fit', () => {
+    assert.equal(matchShort('Castlevania LoS', BURIED).id, 4, 'not its sequel, nor the game it is only the start of');
+    assert.equal(matchShort('Enslaved', BURIED).id, 6, 'the game, not its add-on');
+    assert.equal(matchShort('SplinterCellConviction', BURIED).id, 11);
+    assert.equal(matchShort('Modern Warfare 2', BURIED).id, 12, 'the one on the Xbox 360, not the 2022 game');
+    assert.equal(matchShort('COD: Black Ops II', BURIED).id, 14);
+    assert.equal(matchShort('DR2: CASE ZERO', BURIED).id, 15);
+    assert.equal(matchShort('Viva Piñata: TIP', BURIED).id, 18);
+    assert.equal(matchShort('Battlefield', BURIED), null, 'Bad Company or Bad Company 2: no telling');
+    assert.equal(matchShort('For Honor', BURIED), null, 'not an Xbox 360 game');
+    // two records of one game (an edition IGDB lists apart) are one game
+    assert.equal(matchShort('Enslaved', [...BURIED, g(60, 'Enslaved: Odyssey to the West', [X360], { total_rating_count: 500 })]).id, 60);
+    // ... the one more people rated, whichever comes first, by either count IGDB gives
+    const twice = [g(1, 'Alpha Protocol', [X360]), g(2, 'Alpha Protocol', [X360], { total_rating_count: 50 })];
+    assert.deepEqual([matchShort('Alpha Protocol', twice).id, matchShort('Alpha Protocol', [...twice].reverse()).id], [2, 2]);
+    const counted = [g(1, 'Alpha Protocol', [X360], { rating_count: 9 }), g(2, 'Alpha Protocol', [X360], { rating_count: 3 })];
+    assert.deepEqual([matchShort('Alpha Protocol', counted).id, matchShort('Alpha Protocol', [...counted].reverse()).id], [1, 1]);
+    // two games the whole name fits are no match, also when a third fits in part
+    const los = [g(4, 'Castlevania: Lords of Shadow', [X360]), g(70, 'Castlevania: Lament of Sorrow', [X360])];
+    assert.equal(matchShort('Castlevania LoS', los), null);
+    assert.equal(matchShort('Castlevania LoS', [...los, g(5, 'Castlevania: Lords of Shadow - Mirror of Fate HD', [X360])]), null);
+    assert.equal(matchShort('Castlevania LoS', [los[0], g(5, 'Castlevania: Lords of Shadow - Mirror of Fate HD', [X360])]).id, 4, 'the whole name before a part of one');
+    // a name IGDB also lists the game under counts as its name: whole there beats part elsewhere
+    assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [X360], { alternative_names: [{ name: 'Enslaved' }] }), g(71, 'Enslaved: Another Game', [X360])]).id, 6);
+    assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [X360]), g(71, 'Enslaved: Another Game', [X360])]), null);
+    // the Xbox 360 however IGDB writes a platform: its id, bare or in a record, its name, its short name
+    for (const platform of [12, { id: 12 }, { name: 'Xbox 360' }, { abbreviation: 'X360' }]) assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [platform])])?.id, 6, JSON.stringify(platform));
+    for (const platform of [49, { id: 49 }, { name: 'Xbox One' }, { abbreviation: 'XONE' }]) assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [platform])]), null, JSON.stringify(platform));
+    assert.equal(matchShort('Enslaved', [{ ...g(6, 'Enslaved: Odyssey to the West', [X360]), id: 0 }]), null);
+  });
+
+  describe('in a library', () => {
+    let fake; let app; let close; let igdb; const ids = {};
+    before(async () => {
+      fake = fakeIgdb(BURIED);
+      await new Promise((r) => fake.server.listen(0, '127.0.0.1', r));
+      const base = `http://127.0.0.1:${fake.server.address().port}`;
+      ({ app, close } = createApp({ dbFile: ':memory:', password: '', scheduler: false, log: quiet }));
+      app.settings.set({ igdb_client_id: 'cid', igdb_client_secret: 'shh' });
+      igdb = new Igdb({ db: app.db, settings: app.settings, log: quiet, api: `${base}/v4`, tokenUrl: `${base}/oauth2/token`, spacing: 0 });
+      const db = app.db;
+      const add = (key, title, devices, platform = 'xbox', ext = key) => {
+        ids[key] = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(title, title.toLowerCase()).lastInsertRowid);
+        db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, meta) VALUES (NULL, ?, ?, ?, ?, 0, 0, ?)').run(ids[key], platform, ext, title, JSON.stringify(devices ? { devices } : {}));
+      };
+      add('honor', 'FOR HONOR', ['XboxOne']);
+      add('los', 'Castlevania LoS', ['Xbox360']);
+      add('enslaved', 'Enslaved', ['Xbox360', 'XboxOne']);
+      add('conviction', 'SplinterCellConviction', ['Xbox360']);
+      add('blops', 'COD: Black Ops II', null, 'xbox', 'import:trueachievements 360:blops');
+      add('battlefield', 'Battlefield', ['Xbox360']);
+      add('bureau', 'The Bureau', ['XboxOne']);   // a short name, but not an Xbox 360 title's: left alone
+      add('odd', 'Nothing Like It', ['Xbox360']);
+      add('siege', "Tom Clancy's Rainbow Six Siege", ['XboxOne']);
+      add('fifa', 'EA SPORTS FIFA 16', ['XboxOne']);
+      add('crackdown', 'Crackdown 3: Campaign', ['XboxOne']);
+      add('civ', "Sid Meier's Civilization VI", ['XboxOne']);
+      add('chernobylite', 'Chernobylite Complete Edition', ['XboxOne']);
+      add('fibbage', 'Fibbage: The Hilarious Bluffing Party Game', ['XboxOne']);
+      add('demo', 'Forza Horizon 4: Demo', ['XboxOne']);   // a demo is not the game
+    });
+    after(() => { close(); fake.server.close(); });
+    const meta = (key) => ({ ...app.db.prepare('SELECT igdb_id, matched_by FROM game_meta WHERE game_id = ?').get(ids[key]) });
+
+    test('an IGDB that takes no filter beside a search leaves them unmatched, as before', async () => {
+      fake.refuseWhere();
+      const c = await igdb.run();
+      assert.deepEqual([c.looked, c.matched, c.none], [15, 2, 13]);
+      assert.equal(app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(ids.chernobylite).igdb_id, 24, 'an edition IGDB does not list apart is the game, as before');
+      assert.equal(app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(ids.civ).igdb_id, 22, 'a name IGDB has as it is needs no second try');
+      assert.equal(igdb.state.last_error, null);
+      fake.refuseWhere(false);
+    });
+
+    test('a better matcher looks again: the buried game is found among main games, the short names are read', async () => {
+      // (what the pass above stored is what an older version left: no match, not due again for two weeks)
+      app.settings.set({ igdb_match_v: 4 });
+      assert.equal(igdb.candidates(300).length, 0);
+      const c = await igdb.run();
+      assert.deepEqual([c.looked, c.matched, c.by_title, c.by_second_search, c.none], [13, 9, 9, 9, 4]);
+      assert.deepEqual(meta('fibbage'), { igdb_id: 25, matched_by: 'title' }, 'a subtitle only the store has');
+      assert.deepEqual(meta('siege'), { igdb_id: 19, matched_by: 'title' }, 'IGDB dropped the maker\'s name, and the search gave ten of its seasons');
+      assert.deepEqual(meta('fifa'), { igdb_id: 20, matched_by: 'title' });
+      assert.deepEqual(meta('crackdown'), { igdb_id: 21, matched_by: 'title' });
+      assert.deepEqual(meta('honor'), { igdb_id: 1, matched_by: 'title' }, 'the search alone gave ten of its seasons');
+      assert.deepEqual(meta('los'), { igdb_id: 4, matched_by: 'title' });
+      assert.deepEqual(meta('enslaved'), { igdb_id: 6, matched_by: 'title' });
+      assert.deepEqual(meta('conviction'), { igdb_id: 11, matched_by: 'title' });
+      assert.deepEqual(meta('blops'), { igdb_id: 14, matched_by: 'title' }, 'a TrueAchievements copy of an Xbox 360 game');
+      for (const none of ['battlefield', 'bureau', 'odd', 'demo']) assert.deepEqual(meta(none), { igdb_id: null, matched_by: 'none' }, none);
+      assert.equal(app.db.prepare('SELECT name FROM game_meta WHERE game_id = ?').get(ids.los).name, 'Castlevania: Lords of Shadow');
+      // the refresh that checks a title match against its platform keeps them
+      app.db.prepare('UPDATE game_meta SET fetched_at = 0 WHERE igdb_id IS NOT NULL').run();
+      const again = await igdb.run();
+      assert.deepEqual([again.refreshed, again.dropped ?? 0], [11, 0]);
+    });
+
+    test('a short name is searched for again in the order its searches are given, from the first, until one game fits', async () => {
+      const asked = [];
+      const real = igdb.searchMain;
+      // (an IGDB whose search knows only whole names: the game comes back for "Marvel Alliance 2" alone)
+      igdb.searchMain = async (text) => { asked.push(text); return text === 'Marvel Alliance 2' ? [g(80, 'Marvel: Ultimate Alliance 2', [X360])] : []; };
+      try {
+        const found = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: ['xbox'], x360: true });
+        assert.equal(found.match?.id, 80);
+        assert.deepEqual(asked.slice(-1), ['Marvel Alliance 2'], 'and no search after the one that found it');
+        asked.length = 0;
+        const none = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: ['xbox'], x360: false });
+        assert.equal(none.match, null, 'not an Xbox 360 title: its name is not read as a short one');
+        assert.ok(!asked.includes('Marvel Alliance 2'), asked.join(' | '));
+      } finally { igdb.searchMain = real; }
+    });
   });
 });

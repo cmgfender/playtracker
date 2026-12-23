@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
-import { canonicalPlatform, rememberSeparatePlays } from './services/platforms.js';
+import { canonicalPlatform, rememberSeparatePlays, repairPlatforms } from './services/platforms.js';
 import { BRAND } from './brand.js';
 import { FIRST_DATE } from './util.js';
 import { env } from './env.js';
@@ -594,6 +594,7 @@ export function openDb(file) {
   migrate(db);
   rememberSeparatePlays(db);
   titleRules(db);
+  platformNames(db);
   impossibleValues(db);
   plannerStats(db);
   trackPlay(db);
@@ -723,6 +724,11 @@ export function titleRules(db) {
   } catch {
     return false; // a read-only copy (the Apple TV's): keyed by the device that writes it
   }
+}
+
+/** Copies stored under another name of a console take its own (services/platforms.js), once per change of the names. */
+function platformNames(db) {
+  try { return tx(db, () => repairPlatforms(db)); } catch { return 0; } // (a read-only copy: the device that writes it does)
 }
 
 /**

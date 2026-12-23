@@ -4,19 +4,25 @@
 // (IGDB's where it is set up, else the consoles that had games that year), the typical times to
 // offer as hours, and whether to ask if you finished it.
 import { playedOn, PLAYED_ON } from './playedon.js';
+import { MORE_FROM, MORE_TO, isMore } from '../data/consoles.js';
+import { consoleLaunch } from './legends/consoles.js';
 import { launchDay, shelfGame } from './release-catalog.js';
 import { originalOf, originalBefore as originalFor, versionYear } from './originals.js';
 
 // launch years and the last year with new games (kept equal to public/playtext.js: a test holds it)
-export const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
-export const END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017 };
-const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => LAUNCH[b] - LAUNCH[a]);
-const HANDHELD = new Set(['gb', 'gbc', 'gba', 'nds', '3ds', 'psp', 'vita']);
+export const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025, ...MORE_FROM };
+export const END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017, ...MORE_TO };
+const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => isMore(a) - isMore(b) || LAUNCH[b] - LAUNCH[a]);
+const HANDHELD = new Set(['gb', 'gbc', 'gba', 'nds', '3ds', 'psp', 'vita', 'gamewatch', 'gamegear', 'lynx', 'virtualboy', 'ngp', 'wonderswan', 'gamecom', 'pokemonmini', 'ngage', 'gizmondo', 'supervision', 'playdate', 'evercade']);
+// ... and of the less known ones, those people had when few others were out
+const EARLY = new Set(['colecovision', 'intellivision', 'atari5200', 'atari7800', 'odyssey2', 'gamewatch']);
 // IGDB's short platform names, as names Vestigo reads (its "XBOX" is the original Xbox)
 const IGDB_ON = { PS1: 'ps1', PS: 'ps1', PSX: 'ps1', PS2: 'ps2', PS3: 'ps3', PS4: 'ps4', PS5: 'ps5', X360: 'x360', XONE: 'xone', XBOX: 'xbox_og', 'Series X|S': 'xsx',
   N64: 'n64', NGC: 'gamecube', GC: 'gamecube', Wii: 'wii', WiiU: 'wiiu', NES: 'nes', SNES: 'snes', 'Game Boy': 'gb', GB: 'gb', GBC: 'gbc', GBA: 'gba', NDS: 'nds', DS: 'nds', '3DS': '3ds',
   PSP: 'psp', Vita: 'vita', PC: 'pc', DOS: 'pc', Linux: 'pc', Mac: 'mac', DC: 'dreamcast', Saturn: 'saturn', SAT: 'saturn', Genesis: 'genesis', 'Genesis/MegaDrive': 'genesis', 'Genesis/Megadrive': 'genesis',
   Switch: 'switch', 'Switch 2': 'switch2', iOS: 'mobile', Android: 'mobile', Mobile: 'mobile', Atari2600: 'atari2600', SMS: 'sms' };
+// (IGDB's year is the first anywhere: a Famicom game of 1983 is a NES game, though the NES reached America in 1985)
+const firstYear = (k) => Math.min(LAUNCH[k] || 0, Number(consoleLaunch(k)?.slice(0, 4)) || Infinity);
 const bare = (t) => String(t || '').toLowerCase().replace(/\s*\((?:19|20)\d{2}\)$/, '').replace(/[^a-z0-9]+/g, '');
 export const yearless = (t) => String(t || '').replace(/\s*\((?:19|20)\d{2}\)$/, '');
 
@@ -36,10 +42,10 @@ export function consolesFromIgdb(hits, title, year) {
   const seen = new Set(); const out = [];
   for (const p of mine.flatMap((h) => h.platforms || [])) {
     const c = IGDB_ON[p] ? playedOn(IGDB_ON[p]) : playedOn(p);
-    if (seen.has(c.platform) || (year && (LAUNCH[c.platform] || 0) > year + 1)) continue;
+    if (seen.has(c.platform) || (year && firstYear(c.platform) > year + 1)) continue;
     seen.add(c.platform); out.push(c);
   }
-  const rank = (c) => (c.platform === 'mobile' ? 4 : LAUNCH[c.platform] == null && !['pc', 'mac'].includes(c.platform) ? 3 : HANDHELD.has(c.platform) ? 2 : ['pc', 'mac'].includes(c.platform) ? 1 : 0);
+  const rank = (c) => (c.platform === 'mobile' ? 4 : isMore(c.platform) ? (EARLY.has(c.platform) ? 0.5 : 2.5) : LAUNCH[c.platform] == null && !['pc', 'mac'].includes(c.platform) ? 3 : HANDHELD.has(c.platform) ? 2 : ['pc', 'mac'].includes(c.platform) ? 1 : 0);
   const got = out.map((c, i) => [c, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([c]) => c);
   return got.filter((c) => c.platform !== 'mobile' || got.length === 1).slice(0, 6);
 }
@@ -47,7 +53,7 @@ export function consolesFromIgdb(hits, title, year) {
 /** The consoles that had games in a year: up to four home consoles (newest first), PC, one handheld. */
 export function consolesOfYear(year) {
   if (!year) return [];
-  const keys = aliveIn(year);
+  const keys = aliveIn(year).filter((k) => !isMore(k) || EARLY.has(k));
   return [...keys.filter((k) => !HANDHELD.has(k)).slice(0, 4), 'pc', ...keys.filter((k) => HANDHELD.has(k)).slice(0, 1)].map((k) => playedOn(k));
 }
 
