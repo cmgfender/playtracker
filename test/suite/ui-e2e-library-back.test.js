@@ -94,6 +94,25 @@ test('Back to a long Library • straight to the top, and back twice', UI, async
   } finally { await h.close(); }
 });
 
+test('Back to a long Library • the games do not wait for the shelves above them, and stay put when those come', UI, async () => {
+  const h = await deep({ path: '/library' });
+  const { page } = h;
+  try {
+    assert.ok(await page.locator('.shelf-tile').count() > 0, 'this library has a shelf');
+    let late;
+    const slow = new Promise((resolve) => { late = resolve; });
+    await page.route((u) => u.pathname === '/api/v1/games' && u.searchParams.get('limit') === '12', async (route) => { await slow; await route.continue(); });
+    const was = await there(h, 'Garden 1430');
+    near(await at(page, 'Garden 1430'), was, 'before the shelves');
+    assert.equal(await page.locator('.shelf-tile').count(), 0);
+    late();
+    await page.locator('.shelf-tile').first().waitFor({ state: 'attached' });
+    await page.waitForTimeout(400);
+    near(await at(page, 'Garden 1430'), was, 'after the shelves');
+    assert.equal(await page.evaluate(() => document.querySelector('#lib-shelves').style.height), '');
+  } finally { await h.close(); }
+});
+
 test('Back to a long Library • a page that cannot be read says so where it belongs', UI, async () => {
   const h = await deep();
   const { page } = h;

@@ -141,7 +141,7 @@ export async function library(view, stale) {
     const starts = [];
     for (let i = 0; i < grid.children.length; i += grid.children[i].matches('.lib-gap') ? 1 : PAGE) starts.push(grid.children[i].getBoundingClientRect().top);
     const space = parseFloat(style.rowGap) || 0;
-    return { ...list, shape: shape(), space, top: Math.round(starts[0] + window.scrollY), tall: starts.slice(1).map((y, i) => Math.round((y - starts[i] - space) * 100) / 100) };
+    return { ...list, shape: shape(), shelves: box.getBoundingClientRect().top - $('#lib-shelves').getBoundingClientRect().top, space, top: Math.round(starts[0] + window.scrollY), tall: starts.slice(1).map((y, i) => Math.round((y - starts[i] - space) * 100) / 100) };
   };
   /** The pages of a list left at `back` that were in sight, as [first, last], or null when all are needed. */
   const inSight = () => {
@@ -814,11 +814,26 @@ export async function library(view, stale) {
   const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
   const rows = shelves();
   const offset = Number.isSafeInteger(place?.offset) && place.offset > 0 && place.offset % PAGE === 0 ? place.offset : 0;
-  await load(offset, back?.games, inSight());
-  if (back) await rows;
-  // (once the page is at its place: at the top, where it begins, every gap would be near)
-  const near = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !stale()) fill(e.target); }, { rootMargin: '1200px 0px' });
-  setTimeout(() => { for (const gap of gaps()) near.observe(gap); }, 300);
+  const sight = inSight();
+  const shelfBox = $('#lib-shelves');
+  // shelves above the screen keep the height they had, so the games needn't wait for them
+  const shelved = sight && back.y > back.top;
+  if (shelved) Object.assign(shelfBox.style, { height: `${back.shelves}px`, overflow: 'clip' });
+  await load(offset, back?.games, sight);
+  if (back && !shelved) await rows;
+  // Once the page is at its place (it begins at the top, where every gap would be near):
+  if (sight) setTimeout(async () => {
+    await rows.catch(() => {});
+    if (stale()) return;
+    if (shelved) {
+      const y = box.getBoundingClientRect().top;
+      Object.assign(shelfBox.style, { height: '', overflow: '' });
+      const moved = box.getBoundingClientRect().top - y;
+      if (moved) window.scrollBy(0, moved);
+    }
+    const near = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !stale()) fill(e.target); }, { rootMargin: '1200px 0px' });
+    for (const gap of gaps()) near.observe(gap);
+  }, 300);
   if (place) {
     const my = seq;
     // Late shelves change the position of everything below them. Never take
