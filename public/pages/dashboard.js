@@ -120,7 +120,7 @@ function firstActions(accounts, platforms) {
         : `<button class="btn first-connect" data-ck="connect" aria-label="Connect an account" aria-describedby="first-accounts">${label('Connect an account',esc(platList(platforms) || 'Import games and hours'),'accounts')}</button>`}
       <button class="btn" id="dash-log" aria-label="Add play" aria-describedby="first-plus">${label('Add play','Say what you played, like “2 hours of Hades”','plus')}</button>
       <a class="btn" href="/librarian/remember" data-link aria-label="Remember old games" aria-describedby="first-book">${label('Remember old games','Pick a console. Dates and hours are optional.','book')}</a>
-      <a class="btn" href="/settings#import" data-link aria-label="Import CSV / JSON" aria-describedby="first-upload">${label('Import CSV / JSON','Review a file before saving','upload')}</a>
+      <a class="btn" href="/settings#import" data-link aria-label="Import CSV / JSON" aria-describedby="first-upload">${label('Import CSV / JSON','From a spreadsheet, Playnite, GameTrack and more','upload')}</a>
     </div>`;
 }
 

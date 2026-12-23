@@ -83,9 +83,26 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
     try {
       await page.goto(`${S.origin}/settings#import`);
       await waitView(page);
-      await page.getByText('Moving from another app').click();
+      await page.getByText('Moving from a launcher or emulator').click();
       assert.equal(await page.locator('label:has(#imp-folder)').isVisible(), false);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing runs off the side');
+    } finally { await h.close(); }
+  });
+
+  test('a picture, a document or an Excel file is named for what it is, and sends nothing', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      const sent = [];
+      page.on('request', (r) => { if (r.url().includes('/import')) sent.push(r.url()); });
+      await page.goto(`${S.origin}/settings#import`);
+      await waitView(page);
+      for (const [name, words] of [['games.PNG', 'This is a picture or video, not a list of games.'], ['games.docx', 'This is a document, not a list of games.'], ['games.xlsx', 'save or export it as CSV']]) {
+        await page.locator('#imp-file').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('PK\u0003\u0004 x, y') });
+        await page.locator('#imp-r').getByText(words).waitFor();
+      }
+      assert.deepEqual(sent, []);
+      assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
 });
