@@ -34,6 +34,7 @@ Game covers, achievement icons and platform art load straight from where they ar
 Only if you turn them on in Settings, the server also talks to:
 
 - **Your Yamtrack server**, at the address you give, to send your games and playtime there.
+- **Wikidata** (by the Wikimedia Foundation), to look for the games IGDB has no match for: their titles and Steam app ids.
 - **A webhook address** you choose (for example Discord or Slack), which receives sync results or a weekly summary: game titles and play time, never your sign-ins.
 
 ## Local network

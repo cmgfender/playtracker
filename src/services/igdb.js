@@ -25,6 +25,7 @@ import { tx, libraryLease } from '../db.js';
 import { normalizeTitle } from './titles.js';
 import { reconcileAssumed } from './assumed.js';
 import { httpJson, spacer, ProviderError } from '../providers/http.js';
+import { Wikidata } from './wikidata.js';
 
 const DAY = 86_400_000;
 const API = 'https://api.igdb.com/v4';
@@ -350,7 +351,8 @@ export function matchVersion(db, id) {
 
 export class Igdb {
   /** opts.api / opts.tokenUrl: other endpoints (tests); opts.spacing: ms between requests. */
-  constructor({ db, settings, log, api = API, tokenUrl = TOKEN_URL, spacing = 320 } = {}) {
+  constructor({ db, settings, log, api = API, tokenUrl = TOKEN_URL, spacing = 320, wikidata = new Wikidata() } = {}) {
+    this.wikidata = wikidata;
     this.db = db;
     this.settings = settings;
     this.log = log;
@@ -456,6 +458,25 @@ export class Igdb {
       if (m || i >= tries.length) return { match: m, candidates: pool };
       for (const c of await this.searchMain(tries[i], [X360])) if (!seen.has(c.id)) { seen.add(c.id); pool.push(c); }
     }
+  }
+
+  /**
+   * The match for a game no search here found, through Wikidata's link to its IGDB page: by its Steam
+   * app id, else by a name it has in some language, and only where one game alone has that name and
+   * fits the copy: { match, how }, or null.
+   */
+  async matchWikidata(g) {
+    const platforms = String(g.platforms || '').split(',').filter(Boolean);
+    const read = async (slugs) => (slugs.length ? (await this.query('games', `${SEARCH_FIELDS}; where slug = (${slugs.slice(0, 20).map(quote).join(',')}); limit 20;`)) || [] : [])
+      .filter((c) => slugs.includes(c.slug) && fits(c, platforms)).sort((a, b) => Number(isMain(b)) - Number(isMain(a)));
+    if (g.steam_appid) {
+      const [match] = await read(await this.wikidata.bySteam(g.steam_appid));
+      if (match) return { match, how: 'steam' };
+    }
+    const title = storeTitle(g.title).title;
+    const games = [];
+    for (const slugs of await this.wikidata.byName(title)) { const [c] = await read(slugs); if (c) games.push(c); }
+    return new Set(games.map((c) => c.id)).size === 1 ? { match: games[0], how: 'title' } : null;
   }
 
   /** IGDB games for Steam app ids: Map(appid -> igdb game id). */
@@ -571,6 +592,9 @@ export class Igdb {
       ORDER BY m.game_id IS NOT NULL, minutes DESC, g.id LIMIT ?`).all(MAX_TRIES, now - RETRY_NONE_AFTER, now - REFRESH_AFTER, limit);
   }
 
+  /** Look again, at the next pass, for the games nothing was found for. */
+  forgetMisses() { this.db.prepare("DELETE FROM game_meta WHERE igdb_id IS NULL AND matched_by = 'none' AND locked = 0").run(); }
+
   /** How far matching has got: { total, matched, unmatched, pending, by: { steam, title, manual } }. */
   coverage() {
     const r = this.db.prepare(`SELECT COUNT(*) total, COUNT(m.game_id) looked, SUM(m.igdb_id IS NOT NULL) matched,
@@ -596,7 +620,7 @@ export class Igdb {
     // a better matcher looks again at the games the last one found nothing for
     const matchV = this.settings.get('igdb_match_v') || 1;
     if (matchV < MATCH_VERSION) {
-      this.db.prepare("DELETE FROM game_meta WHERE igdb_id IS NULL AND matched_by = 'none' AND locked = 0").run();
+      this.forgetMisses();
       // (3) matches made by title alone are read again, and dropped where the game cannot be that copy
       if (matchV < 3) this.db.prepare("UPDATE game_meta SET fetched_at = 0 WHERE igdb_id IS NOT NULL AND matched_by = 'title' AND locked = 0").run();
       this.settings.set({ igdb_match_v: MATCH_VERSION });
@@ -633,6 +657,7 @@ export class Igdb {
       }
       const rest = fresh.filter((g) => !ids.has(g.id));
       let answered = 0;
+      let wikidata = this.settings.get('igdb_wikidata') === true;
       for (const part of chunks(rest, SEARCH_BATCH)) {
         const found = await this.search(part.map((g) => ({ key: g.id, title: g.title })));
         if (retired()) return null;
@@ -650,9 +675,18 @@ export class Igdb {
             if (m) counts.by_second_search = (counts.by_second_search || 0) + 1;
             if (deeper.candidates.length) cands = cands.length ? [...cands, ...deeper.candidates] : deeper.candidates;
           }
+          let how = 'title';
+          if (!m && wikidata) {
+            // (Wikidata out of reach never fails a pass: it is left alone until the next)
+            let found = null;
+            try { found = await this.matchWikidata(g); } catch (err) { wikidata = false; this.log?.warn(`Wikidata could not be asked: ${err.message}`); }
+            if (retired()) return null;
+            if (!current(g.id)) continue;
+            if (found) { m = found.match; how = found.how; counts.by_wikidata = (counts.by_wikidata || 0) + 1; }
+          }
           // what came back for the last few titles, for diagnostics
           this.state.samples = [{ title: g.title, searched: searchFor(g.title), candidates: cands.slice(0, 5).map((c) => c.name), matched: m ? m.name : null }, ...(this.state.samples || [])].slice(0, 8);
-          if (m) ids.set(g.id, [m.id, 'title']); else this.store(g.id, null, 'none');
+          if (m) ids.set(g.id, [m.id, how]); else this.store(g.id, null, 'none');
           if (!m) counts.none++;
         }
         this.state.done += part.length;
