@@ -266,7 +266,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     importedById: db.prepare(`SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id LIKE 'import:%'
       AND json_extract(hist, '$.source.id') = ? AND json_extract(hist, '$.source.account') = ? ORDER BY id`),
     namePlatform: db.prepare('UPDATE entries SET platform = ? WHERE id = ?'),
-    findImported: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id'),
+    // (asked for every row of a file: platform by platform, since the index starts with the platform)
+    findImported: db.prepare(`WITH RECURSIVE p(name) AS (SELECT MIN(platform) FROM entries WHERE account_id IS NULL
+        UNION ALL SELECT (SELECT MIN(platform) FROM entries WHERE account_id IS NULL AND platform > p.name) FROM p WHERE p.name IS NOT NULL)
+      SELECT e.* FROM p JOIN entries e ON e.platform = p.name WHERE e.account_id IS NULL AND e.ext_id = ? ORDER BY e.id`),
     raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
     insEntry: db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, 0, ?, ?, ?)'),
     getEntry: db.prepare('SELECT * FROM entries WHERE id = ?'),
