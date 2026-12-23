@@ -132,7 +132,7 @@ export async function franchises(view, stale) {
     <div id="fr-host"></div>`;
   const host = view.querySelector('#fr-host');
   if (!r.total) {
-    host.innerHTML = `<div class="card">${emptyState('grid', 'No series yet', 'Series show up as soon as your library holds a game of one: the big ones (Halo, Final Fantasy, Resident Evil…) with every entry in release order, the rest from IGDB and the titles.')}</div>`;
+    host.innerHTML = `<div class="card">${emptyState('grid', 'No series yet', 'Add a game that belongs to a series, such as Halo or Final Fantasy, and the series shows up here with every game in it, in the order they came out.', `<a class="btn primary" href="/library" data-link>${icon('library')}Go to Library</a>`)}</div>`;
     return;
   }
   // how you left it is in the address, so Back from a series returns to the same list
@@ -263,7 +263,7 @@ export function youWords(y, series = '', { first = true } = {}) {
   const out = [];
   if (first && y.first.position > 1) out.push(`You came in at <b>${t(y.first)}</b>, the ${ordinal(y.first.position)} main game.`);
   if (y.skipped.length) out.push(`Skipped on the way to ${t(y.latest)}: ${names(y.skipped, series)}.`);
-  if (y.caught_up) out.push(`You are caught up: you have played the newest, ${t(y.latest)}.`);
+  if (y.caught_up) out.push(y.played === y.total ? 'You are caught up: you have played every main game.' : `You have played the newest one, ${t(y.latest)}.`);
   else if (y.since.length) out.push(`Out since ${t(y.latest)}, the latest you played: ${names(y.since, series)}.`);
   return out;
 }

@@ -30,6 +30,7 @@ test('the hardware a game was played on says when it can have come out', () => {
   assert.equal(entryYear({ hardware: 'BEE', first_played_at: at(2026) }, 1998), 2025, 'a Switch 2 copy is no 1998 release');
   assert.equal(entryYear({ hardware: 'N64', manual_start: at(1998, 11) }, 2026), 1998, 'played on the N64 in 1998: not the 2026 remake');
   assert.equal(entryYear({ hardware: null, first_tracked_at: at(2019) }, 2023), 2019, 'not after it was first played');
+  assert.equal(entryYear({ hardware: null, first_tracked_at: at(2026) }, null), null, 'only the day tracking began is known: no release year');
   assert.equal(entryYear({ hardware: null }, 2016), 2016, 'nothing known: the game\'s year');
   assert.equal(entryYear({ hardware: 'BEE', first_played_at: at(2020) }, 1998), 2025, 'a first play before the hardware existed is not believed');
 });
@@ -83,6 +84,17 @@ test('the same game on Steam and on Xbox is one release: never told in parts', (
     { id: 1, platform: 'steam', ext_id: '1240440', title: 'Halo Infinite', minutes: 300, hardware: null, first_day: '2022-01-01', last_day: '2022-02-01' },
     { id: 2, platform: 'xbox', ext_id: '2043073184', title: 'Halo Infinite', minutes: 700, hardware: null, first_day: '2021-12-08', last_day: '2023-01-01' }] };
   assert.equal(partsOf(g), null);
+});
+
+test('with no release year known, the day tracking began rules out later releases and names none', () => {
+  const at = (y) => new Date(y, 5, 1).getTime();
+  const copy = (id, platform, title, y) => ({ id, platform, ext_id: String(id), title, minutes: 60, hardware: null, first_tracked_at: at(y) });
+  const game = (title, a, b) => ({ id: 1, title, release_year: null, state: 'played', minutes: 120, platforms: [], entries: [a, b] });
+  // tracked since the year the Tarnished Edition came out: still the game its title names
+  assert.equal(partsOf(game('ELDEN RING', copy(1, 'steam', 'ELDEN RING', 2026), copy(2, 'psn', 'ELDEN RING', 2024))), null);
+  // tracked since 2012: not the 2018 game of the same name
+  const parts = partsOf(game('God of War', copy(1, 'psn', 'God of War', 2012), copy(2, 'steam', 'God of War', 2022)));
+  assert.deepEqual(parts.map((p) => p.release_year).sort(), [2005, 2018]);
 });
 
 test('a library of games of one entry each is placed as before (no entries are read for them)', () => {
