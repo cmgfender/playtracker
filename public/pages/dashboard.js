@@ -311,7 +311,6 @@ export async function dashboard(view, stale) {
     api('/which-days').catch(() => null),
     api('/same-play').catch(() => null),
     api('/statuses/suggestions').catch(() => null),
-    reviewYear() ? refreshYear() : null, // (whether that year has play to review)
   ]);
   const slow = () => ({
     recap: on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
@@ -319,6 +318,7 @@ export async function dashboard(view, stale) {
     almost: on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
   });
   const summary = api('/summary');
+  const years = reviewYear() ? refreshYear() : null; // (whether that year has play to review)
   const early = lsGet(FIRSTRUN) === '1' ? null : fast();
   const d = await summary;
   if (stale()) return;
@@ -344,6 +344,7 @@ export async function dashboard(view, stale) {
   const wk = d.week; const mo = d.month;
   const streak = mo.streaks.current;
   const [heat, upNext, dupes, hist, brief, still, gaps, same, sugg] = await (early || fast());
+  await years;
   if (stale()) return;
   const asked = { slow: slow() };
   // a slow section that answers within a moment is drawn with the page (no card popping in when
