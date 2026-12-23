@@ -1753,12 +1753,15 @@ describe('Vestigo web UI (no password)', UI, () => {
       const left = await page.evaluate(() => {
         const m = document.querySelector('main.leaving');
         if (!m) return null;
+        // a finger or pointer finds only the page itself, never a button on it
+        const box = [...m.querySelectorAll('a, button')].map((el) => el.getBoundingClientRect()).find((r) => r.width > 8 && r.height > 8 && r.top > 90 && r.bottom < innerHeight - 90);
+        const covered = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === m;
         // a tap on it does nothing: not the page's own handlers, not a link
         let reached = false; m.addEventListener('click', () => { reached = true; });
         const link = m.querySelector('a[data-link]'); const at = location.pathname; link.click();
-        return { hidden: m.getAttribute('aria-hidden'), ids: !!m.querySelector('[id]') || !!m.id, focus: m.contains(document.activeElement), reached, moved: location.pathname !== at };
+        return { hidden: m.getAttribute('aria-hidden'), ids: !!m.querySelector('[id]') || !!m.id, focus: m.contains(document.activeElement), reached, covered, moved: location.pathname !== at };
       });
-      assert.deepEqual(left, { hidden: 'true', ids: false, focus: false, reached: false, moved: false }, 'the page being left takes no taps or focus and has given up its ids');
+      assert.deepEqual(left, { hidden: 'true', ids: false, focus: false, reached: false, covered: true, moved: false }, 'the page being left takes no taps or focus and has given up its ids');
       await page.locator('#view .lib-grid .skel').first().waitFor({ timeout: 3000 });
       const sk = await page.evaluate(() => ({
         tiles: document.querySelectorAll('#view .lib-grid .skel').length, kpis: document.querySelectorAll('#view .kpis .skel').length, busy: document.querySelector('#view').getAttribute('aria-busy'),
