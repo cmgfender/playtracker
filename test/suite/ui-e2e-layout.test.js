@@ -107,8 +107,9 @@ describe('Vestigo web UI: layout', UI, () => {
     // a session known only from two checks, as the page itself writes it
     const mark = await h.page.evaluate(async (now) => {
       const { sessionItem } = await import('/pages/shared.js');
+      const ten = new Date(now).setHours(10, 0, 0, 0) - 24 * 3600e3; // 10 AM to 2 PM: no one part of the day holds it
       const list = document.createElement('div'); list.className = 'card list';
-      list.innerHTML = sessionItem({ id: 1, game_id: 1, title: 'Balatro', platform: 'steam', kind: 'session', source: 'sync', confidence: 'medium', minutes: 67, window_start: now - 9 * 3600e3, window_end: now - 5 * 3600e3 });
+      list.innerHTML = sessionItem({ id: 1, game_id: 1, title: 'Balatro', platform: 'steam', kind: 'session', source: 'sync', confidence: 'medium', minutes: 67, window_start: ten, window_end: ten + 4 * 3600e3 });
       document.querySelector('#view').append(list);
       const e = list.querySelector('.sub .badge.approx');
       return { there: !!e, width: e?.getBoundingClientRect().width, time: list.querySelector('.when-c')?.textContent };
